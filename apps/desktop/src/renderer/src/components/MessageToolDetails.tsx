@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, FileDiff } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, FileDiff } from 'lucide-react'
 import { countDiffLines, t, type ItemView } from '@qn/codex-client'
 import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-tools'
 import { FileChangeActions } from '../features/files'
@@ -8,7 +8,7 @@ import { diffRows, lineCount, tailLines } from '../lib/diff'
 import { motionEnabled } from '../lib/motion'
 import { useMessageFileContext } from './useMessageFileContext'
 import { TerminalIcon } from './TerminalIcon'
-import { Badge } from './ui'
+import { Badge, IconButton } from './ui'
 
 export const statusTone = (status: string): 'muted' | 'accent' | 'danger' | 'ok' => {
   if (/fail|error|denied|declined/i.test(status)) return 'danger'
@@ -66,10 +66,14 @@ export function ToolPages<T>({ items, renderItem, className }: {
   const { currentPage, lastPage, start, end, visible } = toolPage(items, page)
   return (
     <>
-      {lastPage > 0 && <div className="my-1 flex max-w-72 items-center justify-between gap-2 text-qn-muted">
-        <button type="button" className="qn-button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t('上一批')}</button>
-        <span aria-live="polite">{start + 1}–{end} / {items.length}</span>
-        <button type="button" className="qn-button" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>{t('下一批')}</button>
+      {lastPage > 0 && <div className="my-1 flex items-center gap-1 text-ui-sm text-qn-muted">
+        <IconButton label={t('上一批')} size="sm" className="disabled:pointer-events-none" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+          <ChevronLeft size={14} aria-hidden />
+        </IconButton>
+        <span aria-live="polite" className="min-w-16 text-center tabular-nums">{start + 1}–{end} / {items.length}</span>
+        <IconButton label={t('下一批')} size="sm" className="disabled:pointer-events-none" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>
+          <ChevronRight size={14} aria-hidden />
+        </IconButton>
       </div>}
       <div key={currentPage} className={className}>
         {visible.map((item, index) => renderItem(item, start + index))}
@@ -124,9 +128,9 @@ function DiffBlock({ text }: { text: string }) {
             key={index}
             className={`whitespace-pre px-3 ${
               row.kind === 'add'
-                ? 'bg-emerald-500/10 text-emerald-300'
+                ? 'bg-qn-ok/10 text-qn-git-ok'
                 : row.kind === 'remove'
-                  ? 'bg-red-500/10 text-red-300'
+                  ? 'bg-qn-danger/10 text-qn-git-danger'
                   : row.kind === 'meta'
                     ? 'text-qn-dim'
                     : 'text-qn-text/85'
@@ -183,11 +187,14 @@ export function CommandDetails({ item, running }: { item: Extract<ItemView, { ki
 }
 
 export function FileChangeItem({ item }: { item: Extract<ItemView, { kind: 'fileChange' }> }) {
+  // Claude 在等待用户审批时就会上报拟写入的文件，此时还没有写入结果。
+  const count = item.changes.length
+  const tone = statusTone(item.status)
+  const summary = tone === 'danger' || item.status === 'interrupted' ? t('文件改动未完成')
+    : !count ? t('等待改动内容…')
+      : tone === 'ok' ? t('编辑了 {count} 个文件', { count }) : t('文件改动（{count}），等待结果', { count })
   return (
-    <ToolRow
-      icon={<FileDiff size={14} />}
-      summary={item.changes.length === 0 ? t('等待改动内容…') : t('编辑了 {count} 个文件', { count: item.changes.length })}
-    >
+    <ToolRow icon={<FileDiff size={14} />} summary={summary}>
       <FileChangeDetails changes={item.changes} />
     </ToolRow>
   )
@@ -204,7 +211,7 @@ function FileChangeDetails({ changes }: { changes: Extract<ItemView, { kind: 'fi
             <span className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90">{change.path}</span>
             <Badge>{change.kind}</Badge>
             <span className="shrink-0 font-mono text-ui-sm">
-              {add > 0 && <span className="text-emerald-400">+{add}</span>} {del > 0 && <span className="text-red-400">−{del}</span>}
+              {add > 0 && <span className="text-qn-git-ok">+{add}</span>} {del > 0 && <span className="text-qn-git-danger">−{del}</span>}
             </span>
             {context && (
               <FileChangeActions

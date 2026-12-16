@@ -71,10 +71,12 @@ export function MessageItem({
   active,
   showStreamingDots,
   onResend,
+  onOpenRewindMenu,
   revisionScope,
   resendNote,
   submission,
   continueAction,
+  retryAction,
   onFork,
   showActions = true,
   replyTimeInSummary = false,
@@ -86,11 +88,13 @@ export function MessageItem({
   showStreamingDots?: boolean
   /** 编辑并重发；不传表示这条消息现在不能改（运行中或该消息无法定位到回退边界）。 */
   onResend?: Resend
+  onOpenRewindMenu?: () => void
   revisionScope?: string
   /** 编辑时显示的历史回退说明。 */
   resendNote?: string
   submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
+  retryAction?: ContinueAction
   /** 从这条回复所在轮次分叉；仅回复消息使用。 */
   onFork?: () => void
   /** 只在每轮最后一条回复下常驻操作入口；中间的过程说明不再逐条挂「⋯」。 */
@@ -101,7 +105,7 @@ export function MessageItem({
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend}
-        resendNote={resendNote} revisionScope={revisionScope} submission={submission} continueAction={continueAction} />
+        resendNote={resendNote} onOpenRewindMenu={onOpenRewindMenu} revisionScope={revisionScope} submission={submission} continueAction={continueAction} retryAction={retryAction} />
     case 'agent':
       return (
         <div className="px-1 py-1" aria-label={agentName}>
@@ -110,7 +114,7 @@ export function MessageItem({
             <Markdown text={item.text} streaming={item.streaming === true} />
           </div>
           {showActions && !item.streaming && (
-            <MessageActions text={item.text} onQuote={onQuote} getPlainText={() => markdownRef.current?.innerText ?? item.text} onFork={onFork} />
+            <MessageActions text={item.text} model={item.model} onQuote={onQuote} getPlainText={() => markdownRef.current?.innerText ?? item.text} onFork={onFork} />
           )}
         </div>
       )

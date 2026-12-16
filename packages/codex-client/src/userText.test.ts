@@ -51,3 +51,23 @@ it('没有文件名的旧纯图片消息可预览和移除，保留的图片仍�
   expect(draft.text).toBe('[image.png] [image-2.png]')
   expect(editQueuedMessage('', '[image-2.png]', input, [], [0])).toEqual({ text: '', input: [secondImage] })
 })
+
+it('单图消息不追加附图编号，回读时按正文里唯一的图片引用还原文件名', () => {
+  const longName = 'a-long-filename-for-a-screenshot.png'
+  const text = appendImageNote(`看 [${longName}] 这里`, [longName])
+  expect(text).toBe(`看 [${longName}] 这里`)
+  expect(splitUserText(text, [], 1).images).toEqual([longName])
+  // 旧消息仍带编号时照常解析。
+  expect(splitUserText(`看 [x.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [x.png]`, [], 1)).toMatchObject({ text: '看 [x.png]', images: ['x.png'] })
+  const draft = queuedMessageDraft(text, [firstImage])
+  expect(draft.text).toBe(`看 ${imagePlaceholder(longName)} 这里`)
+  expect(draft.images.map(({ name }) => name)).toEqual([longName])
+})
+
+it('单图正文里有多个图片名、普通文本或多张图时不推断文件名', () => {
+  expect(splitUserText('对比 [a.png] 和 [b.png]', [], 1).images).toEqual([])
+  expect(splitUserText('保留 [普通文本]', [], 1).images).toEqual([])
+  expect(splitUserText('看 [a.png]', [], 2).images).toEqual([])
+  expect(splitUserText('看 [a.png]').images).toEqual([])
+  expect(appendImageNote('[a.png] [b.png]', ['a.png', 'b.png'])).toContain('2. [b.png]')
+})

@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { HistoryPageCache } from '../historyPages'
+import { HistoryMessageCache } from '../historyMessages'
 import { readPiThread } from './history'
 import { emptyMapState } from './items'
 import {
@@ -61,7 +65,7 @@ class FakeProcess {
   readonly written: string[] = []
   ended = false
   killed = false
-  pid = 4242
+  pid: number | undefined = 4242
   private stdoutCb: ((chunk: Buffer | string) => void) | null = null
   private errorCb: ((err: Error) => void) | null = null
   private exitCb: ((code: number | null, signal: NodeJS.Signals | null) => void) | null = null
@@ -184,6 +188,28 @@ describe('PiRpcProcess', () => {
     expect(child.ended).toBe(true)
   })
 
+  it.each([true, false])('停止先等待 stdin EOF 收尾，超时才向进程发送强制信号（正常退出 %s）', async (graceful) => {
+    const { rpc, child } = makeHarness()
+    // 使用假进程，禁止调用真实的 Windows taskkill。
+    child.pid = undefined
+    const kill = vi.spyOn(child, 'kill').mockImplementation(() => child.emitExit(null))
+    vi.useFakeTimers()
+    try {
+      rpc.start()
+      const stopping = rpc.forceClose(1_000)
+      expect(child.ended).toBe(true)
+      expect(kill).not.toHaveBeenCalled()
+      if (graceful) child.emitExit()
+      else await vi.advanceTimersByTimeAsync(1_000)
+      await stopping
+      expect(kill).toHaveBeenCalledTimes(graceful ? 0 : 1)
+      expect(rpc.running).toBe(false)
+    } finally {
+      vi.useRealTimers()
+      rpc.close()
+    }
+  })
+
   it('stdout 出现非 JSON 行只记日志，不解析 stderr 为协议数据', () => {
     const { rpc, child, logs } = makeHarness()
     rpc.start()
@@ -199,10 +225,13 @@ describe('PiRpcProcess', () => {
     const meta = { id: threadId, cwd: '/work' }
     const session = { meta, turnId: null, userItemIds: new Map(), state: emptyMapState() }
     const pages = new HistoryPageCache()
-    const context = { ensureRpc: async () => rpc, pages, reportContextUsage: () => {}, touch: () => {} }
+    const context = { ensureRpc: async () => rpc, pages, messages: new HistoryMessageCache(), reportContextUsage: () => {}, touch: () => {} }
     const params = { itemsView: 'full', limit: 2 }
     const firstRequest = readPiThread('thread/turns/list', params, threadId, meta, session, context)
-    await Promise.resolve()
+    // 读历史前要先核对会话文件版本，命令不是同一微任务里写出的。
+    for (let wait = 0; wait < 500 && child.written.length === 0; wait++) {
+      await new Promise((resolve) => setTimeout(resolve, 1))
+    }
     const { id } = JSON.parse(child.written[0]!) as { id: string }
     // 把 id 放在 data 后面，确保大响应兼容合法的 JSON 字段顺序。
     child.emitStdout('{"type":"response","success":true,"data":{"messages":[')
@@ -222,6 +251,55 @@ describe('PiRpcProcess', () => {
     expect(logs).toEqual([])
     pages.clear()
     rpc.close()
+  })
+
+  it('会话文件未变化时不再向 pi 重读消息，文件变化后重新读取', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'qn-pi-history-cache-'))
+    const sessionFile = path.join(dir, 'session.jsonl')
+    writeFileSync(sessionFile, '{"a":1}\n')
+    const { rpc, child, logs } = makeHarness()
+    rpc.start()
+    const threadId = 'session'
+    const meta = { id: threadId, cwd: '/work', sessionFile }
+    const session = { meta, turnId: null, userItemIds: new Map(), state: emptyMapState() }
+    const context = {
+      ensureRpc: async () => rpc,
+      pages: new HistoryPageCache(),
+      messages: new HistoryMessageCache(),
+      reportContextUsage: () => {},
+      touch: () => {},
+    }
+    const params = { includeTurns: true }
+    const reply = async (index: number) => {
+      // 读历史前要先 stat 会话文件，命令不是同一微任务里写出的。
+      for (let wait = 0; wait < 500 && child.written.length <= index; wait++) {
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      }
+      const { id } = JSON.parse(child.written[index]!) as { id: string }
+      child.emitStdout(`{"type":"response","success":true,"data":{"messages":[` +
+        `{"role":"user","content":"问题"},{"role":"assistant","content":[{"type":"text","text":"回答"}]}` +
+        `]},"id":"${id}"}\n`)
+    }
+    try {
+      const first = readPiThread('thread/read', params, threadId, meta, session, context)
+      await reply(0)
+      expect(await first).toMatchObject({ thread: { turns: [{ status: 'completed' }] } })
+      expect(child.written).toHaveLength(1)
+
+      expect(await readPiThread('thread/read', params, threadId, meta, session, context))
+        .toMatchObject({ thread: { turns: [{ status: 'completed' }] } })
+      expect(child.written).toHaveLength(1)
+
+      writeFileSync(sessionFile, '{"a":1}\n{"b":2}\n')
+      const changed = readPiThread('thread/read', params, threadId, meta, session, context)
+      await reply(1)
+      await changed
+      expect(child.written).toHaveLength(2)
+      expect(logs).toEqual([])
+    } finally {
+      rpc.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('超出历史硬上限时立即拒绝对应请求，跳过剩余字节并继续接收响应', async () => {

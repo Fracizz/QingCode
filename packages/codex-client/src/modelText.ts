@@ -8,17 +8,30 @@ const CLAUDE_DEFAULT_MODEL = 'default'
 const legacyClaudeName = /^(claude-[a-z0-9][a-z0-9.-]*(?:\[[a-z0-9]+\])?) \((.+)\)$/i
 
 /**
- * 按钮与提示共用名称，当前模型被隐藏时只显示通用名称。
+ * 按钮与提示共用名称。隐藏名单只过滤候选列表，当前会话实际使用的模型始终显示名称。
  * 没有解析出模型（列表加载失败或为空）时强度只是本机偏好残留，不显示，免得出现“模型 · 中”。
  */
 export function modelPickerLabels(
   selected: { model: string; displayName: string } | undefined,
-  hidden: readonly string[] | undefined,
   effortText: string,
 ) {
   const effort = selected ? effortText : ''
-  const name = selected && !hidden?.includes(selected.model) ? translateMessage(selected.displayName) : t('模型')
+  const name = selected ? translateMessage(selected.displayName) : t('模型')
   return { name, effort, tooltip: effort ? `${name} · ${effort}` : name }
+}
+
+const claudeModelId = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i
+
+/**
+ * Claude 完整模型 ID → 简短名称，如 claude-opus-5-5 → Opus 5.5。
+ * 终端聊天在模型列表加载前只有 CLI 回报的 ID，按钮不能直接露出原始 ID；无法识别时原样返回。
+ */
+export function claudeModelName(id: string): string {
+  const match = claudeModelId.exec(id.trim())
+  if (!match) return id
+  const [, family = '', major, minor, longContext] = match
+  const name = `${family.charAt(0).toUpperCase()}${family.slice(1).toLowerCase()} ${major}${minor ? '.' + minor : ''}`
+  return longContext ? `${name} (1M)` : name
 }
 
 export function modelDisplayFields(model: string, entry: Record<string, unknown>, agent?: AgentKind): {
@@ -42,6 +55,27 @@ export function modelDisplayFields(model: string, entry: Record<string, unknown>
   return { displayName, ...(resolvedModel ? { resolvedModel } : {}) }
 }
 
+const EFFORT_LABELS: Record<string, string> = {
+  // i18n-ignore: 同一原文在关闭按钮上译作 Close，这里按语言单独取值
+  none: getLocale() === 'en' ? 'Off' : '关闭',
+  // i18n-ignore: 同上
+  off: getLocale() === 'en' ? 'Off' : '关闭',
+  auto: t('自动'),
+  minimal: t('最低'),
+  low: t('低'),
+  medium: t('中'),
+  high: t('高'),
+  xhigh: t('超高'),
+  max: t('极高'),
+  ultra: t('极致'),
+  persistent: t('持续'),
+}
+
+export function effortLabel(effort: string | null | undefined): string {
+  if (!effort) return ''
+  return EFFORT_LABELS[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)
+}
+
 /** 中文界面统一用自己的说明，未知档位才回落到服务端原文；英文界面优先显示服务端英文原文。 */
 const EFFORT_HINTS: Record<string, string> = {
   none: t('不做额外推理，响应最快'),
@@ -53,6 +87,7 @@ const EFFORT_HINTS: Record<string, string> = {
   xhigh: t('推理非常深入，耗时更长'),
   max: t('尽可能深入推理，耗时与额度消耗明显增加'),
   ultra: t('最深推理，最慢、最耗额度'),
+  persistent: t('持续处理耗时较长的任务'),
 }
 
 export function effortHint(effort: string, fallback = ''): string {

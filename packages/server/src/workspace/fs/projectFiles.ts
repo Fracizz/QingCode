@@ -2,7 +2,7 @@ import { constants, promises as fs, type Dirent, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { isProjectCredentialFile, type FsReadResult, type ProjectFileChunk, type ProjectFileEntry, type ProjectFileList } from '@qn/protocol'
+import { BINARY_CHUNK_BYTES, BinaryFileChunk, PROJECT_CHUNK_BYTES, isProjectCredentialFile, type FsReadResult, type ProjectFileChunk, type ProjectFileEntry, type ProjectFileList } from '@qn/protocol'
 import { nativeAgentCwd } from '../paths'
 import { WorkspaceError, type WorkspaceContext } from '../registry'
 import { isSkippedDir } from './ignore'
@@ -13,7 +13,6 @@ import { previewOpenFile } from './ops'
 const MAX_DIRECTORY_ENTRIES = 2000
 const MAX_SEARCH_ENTRIES = 10_000
 const MAX_CANCELLED_SEARCHES = 256
-const MAX_CHUNK = 256 * 1024
 
 type ProjectSearches = { active: Map<string, AbortController>; cancelled: Set<string> }
 const searches = new WeakMap<WorkspaceContext, ProjectSearches>()
@@ -203,12 +202,16 @@ function versionOf(stat: Stats): string {
   return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':')
 }
 
-export function readProjectFile(params: Record<string, unknown>): Promise<ProjectFileChunk> {
+export function readProjectFile(
+  params: Record<string, unknown>, ctx?: Pick<WorkspaceContext, 'protocol'>,
+): Promise<ProjectFileChunk | BinaryFileChunk> {
   return runFs(async () => {
     const offset = params.offset ?? 0
-    const length = params.length ?? MAX_CHUNK
+    const binary = params.binary === true && (ctx?.protocol ?? 1) >= 2
+    const maxChunk = binary ? BINARY_CHUNK_BYTES : PROJECT_CHUNK_BYTES
+    const length = params.length ?? maxChunk
     if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
-      typeof length !== 'number' || !Number.isInteger(length) || length < 1 || length > MAX_CHUNK ||
+      typeof length !== 'number' || !Number.isInteger(length) || length < 1 || length > maxChunk ||
       (params.version !== undefined && (typeof params.version !== 'string' || params.version.length > 160))) {
       throw new WorkspaceError('params', '下载分块参数无效')
     }
@@ -216,6 +219,7 @@ export function readProjectFile(params: Record<string, unknown>): Promise<Projec
       if ((params.version !== undefined && params.version !== version) || offset > stat.size) throw fileChanged()
       const buffer = await readHandleRange(handle, stat.size, offset, length)
       if (buffer.length !== Math.min(length, stat.size - offset)) throw fileChanged()
+      if (binary) return new BinaryFileChunk(buffer, stat.size, version)
       return { content: buffer.toString('base64'), length: buffer.length, size: stat.size, version }
     })
   })

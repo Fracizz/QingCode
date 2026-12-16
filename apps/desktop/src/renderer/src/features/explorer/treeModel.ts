@@ -75,6 +75,9 @@ function comparable(path: string, style: PathStyle): string {
   return style === 'windows' ? value.toLowerCase() : value
 }
 
+/** 供外部按路径建索引，与树内部的路径比较规则一致。 */
+export const pathKey = comparable
+
 function prefix(key: string): string {
   return key.endsWith('/') ? key : `${key}/`
 }

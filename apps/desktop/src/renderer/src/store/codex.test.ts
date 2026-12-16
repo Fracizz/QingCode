@@ -12,6 +12,9 @@ import { useDock } from './dock'
 import { useModels } from './models'
 import { useTargets } from './targets'
 import { useThreadPrefs } from './threadPrefs'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 const { callMock, listeners } = vi.hoisted(() => ({
   callMock: vi.fn(),
@@ -836,6 +839,39 @@ it('Claude 和 pi 尚未就绪时先展示 Codex 的首批会话', async () => {
   expect(threadListFor(store(), scope.targetId, scope.cwd)).toMatchObject({ loading: false, error: null })
 })
 
+it('Codex 升级期间暂时不可用，装回后自动复查、补读列表并切回 Codex 草稿', async () => {
+  const scope = { targetId: 'local', cwd: '/work' }
+  let available = false
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    if (params?.method === 'codex.probe') return { available }
+    const msg = params?.msg
+    if (method === 'codex.send' && params?.agent === 'codex' && msg?.method === 'thread/list') {
+      queueMicrotask(() => emitRecv({ id: msg.id, result: { data: [{ id: 'restored', cwd: scope.cwd }] } }))
+      return {}
+    }
+    return fakeCall(method, params)
+  })
+  useTargets.setState({ states: { local: { state: 'ready' } } } as never)
+  const store = useCodex.getState
+  store().setContext(scope.targetId, scope.cwd)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await store().refreshThreads(scope)
+    expect(store().agents.local?.codex.state).toBe('unavailable')
+    expect(store().currentAgent).not.toBe('codex')
+    expect(threadListFor(store(), scope.targetId, scope.cwd)?.threads).toEqual([])
+
+    available = true
+    await vi.advanceTimersByTimeAsync(5_000)
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(threadListFor(store(), scope.targetId, scope.cwd)?.threads.map(({ id }) => id)).toEqual(['restored']))
+    expect(store().agents.local?.codex.state).toBe('ready')
+    expect(store().currentAgent).toBe('codex')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it.each(['codex', 'claude', 'pi'] as const)('%s 列表补页超时后保留缓存和已读页，重试成功后更新列表', async (agent) => {
   const store = useCodex.getState
   const scope = { targetId: 'local', cwd: '/work' }
@@ -1431,7 +1467,7 @@ describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => 
     store().setSideDraft('首条追问')
     const side = () => store().sideChats[currentChatKey(store())]
     const sending = store().sendSide('首条追问', 'queue')
-    expect(side()).toMatchObject({ threadId: null, initialSend: { text: '首条追问', pending: true } })
+    expect(side()).toMatchObject({ threadId: null, draft: '', initialSend: { text: '首条追问', pending: true } })
     failOpen(new Error('无法启动 Agent'))
     await sending
     expect(side()).toMatchObject({
@@ -1451,7 +1487,7 @@ describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => 
     expect(store().currentThreadId).toBe('parent')
     expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', draft: '', annotations: [] })
     const creation = agent === 'codex'
-      ? { method: 'thread/fork', params: { threadId: 'parent', ephemeral: true, excludeTurns: true } }
+      ? { method: 'thread/fork', params: { threadId: 'parent', ephemeral: true, excludeTurns: true, developerInstructions: expect.stringContaining('侧聊') } }
       : { method: 'thread/fork', params: { threadId: 'parent', lastTurnId: 'saved', excludeTurns: true } }
     expect(callMock.mock.calls.map(([, params]) => params)).toContainEqual(expect.objectContaining({
       agent, msg: expect.objectContaining(creation),
@@ -1587,6 +1623,37 @@ it('结束侧聊失败时保留面板、草稿和排队消息，允许重试', a
   await store().endSideChat(true)
   expect(store().sideChats).toEqual({})
   expect(store().pendingSends[queueKey]).toBeUndefined()
+})
+
+it.each([true, false])('Codex 普通侧聊只发送自己的任务，追问复用侧聊（已有结束轮次 %s）', async (saved) => {
+  const store = useCodex.getState
+  useCodex.setState({ currentThreadId: 'parent', currentAgent: 'codex' })
+  await store().ensureOpen('local', 'codex')
+  const items = [{ id: 'q', type: 'userMessage', content: [{ type: 'text', text: '构建页为什么为空？', text_elements: [] }] }]
+  emitRecv({ method: 'turn/started', params: { threadId: 'parent', turn: { id: 'first', status: 'inProgress', items } } })
+  if (saved) {
+    emitRecv({ method: 'turn/completed', params: { threadId: 'parent', turn: { id: 'first', status: 'completed', items } } })
+  }
+  store().toggleSideChat()
+  expect(store().sideChats[currentChatKey(store())]?.annotations).toEqual([])
+  await expect(store().sendSide('发布记录支持重试', 'queue')).resolves.toBe(true)
+  emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } })
+  store().toggleSideChat()
+  store().toggleSideChat()
+  await expect(store().sendSide('只做这个', 'queue')).resolves.toBe(true)
+  const requests = callMock.mock.calls.map(([, params]) => params?.msg).filter(Boolean)
+  const created = requests.filter(msg => msg.method === 'thread/fork' || msg.method === 'thread/start')
+  expect(created).toMatchObject([{
+    method: saved ? 'thread/fork' : 'thread/start',
+    params: {
+      ...(saved ? { threadId: 'parent', lastTurnId: 'first' } : {}),
+      ephemeral: true, developerInstructions: expect.stringContaining('只处理'),
+    },
+  }])
+  expect(requests.filter(msg => msg.method === 'turn/start').map(msg => msg.params)).toMatchObject([
+    { threadId: 't1', input: [{ type: 'text', text: '发布记录支持重试' }] },
+    { threadId: 't1', input: [{ type: 'text', text: '只做这个' }] },
+  ])
 })
 
 it.each(['claude', 'pi'] as const)('%s 首轮未结束时侧聊退回临时会话，没有引用时补上主聊摘录', async (agent) => {
@@ -1962,7 +2029,7 @@ it('重开临时侧聊后按原顺序保留队列，用户确认后才发送', a
 
   callMock.mockImplementation(async (method: string, params?: CallParams) => {
     if (params?.msg?.method === 'thread/fork') {
-      expect(params.msg.params).toEqual({ threadId: 'parent', ephemeral: true, excludeTurns: true })
+      expect(params.msg.params).toEqual({ threadId: 'parent', ephemeral: true, excludeTurns: true, developerInstructions: expect.stringContaining('侧聊') })
       emitRecv({ id: params.msg.id, result: { thread: { id: 't2', ephemeral: true, status: { type: 'idle' }, turns: [] } } })
       return {}
     }

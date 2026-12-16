@@ -51,18 +51,23 @@ function bottomOf(scroll: HTMLElement): number {
   return Math.max(0, scroll.scrollHeight - scroll.clientHeight)
 }
 
+function chatAnchorTop(scroll: HTMLElement, anchor: HTMLElement): number {
+  const offset = anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12
+  return Math.max(0, Math.min(scroll.scrollTop + offset, bottomOf(scroll)))
+}
+
 function editingMessage(scroll: HTMLElement): boolean {
   const editor = scroll.ownerDocument.activeElement?.closest('[data-chat-revision]')
   return !!editor && scroll.contains(editor)
 }
 
-export function useChatHistory({ flow, chatKey, active = true, visible = true, animateFromThread, historyCursor, loadEarlierHistory }: {
+export function useChatHistory({ flow, chatKey, active = true, visible = true, animateFromThread, hasEarlier, loadEarlierHistory }: {
   flow: readonly TurnEntry[]
   chatKey: string | null
   active?: boolean
   visible?: boolean
   animateFromThread?: string | null
-  historyCursor?: ThreadView['historyCursor']
+  hasEarlier?: boolean
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -119,7 +124,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     const content = contentRef.current
-    if (!visible || !scroll || !content) return
+    if (!visible || !scroll || !content || typeof ResizeObserver === 'undefined') return
     // 图片、折叠工具组和输入框都能改变视口，只有正在跟随最新消息时才自动贴底。
     const observer = new ResizeObserver(() => {
       if (following.current && !editingMessage(scroll)) scroll.scrollTop = bottomOf(scroll)
@@ -170,8 +175,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
         .find((node) => node.dataset[jump.anchor] === jump.id)
       if (anchor) {
         if (jump.anchor !== 'turnAnchor') anchor.focus({ preventScroll: true })
-        const offset = anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12
-        const destination = Math.max(0, Math.min(scroll.scrollTop + offset, bottomOf(scroll)))
+        const destination = chatAnchorTop(scroll, anchor)
         stopScrollAnimation()
         scrollAnimation.current = smoothScroll(scroll, () => destination, {
           onDone: () => {
@@ -181,7 +185,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
         })
       }
     } else if (following.current && !hasNewer && !editingMessage(scroll)) scroll.scrollTop = bottomOf(scroll)
-  }, [flow, chatKey, active, visible, historyStart, historyCursor, hasNewer, bottom, follow, stopScrollAnimation])
+  }, [flow, chatKey, active, visible, historyStart, hasEarlier, hasNewer, bottom, follow, stopScrollAnimation])
 
   const setStart = (index: number, offset = 0) => {
     setHistoryStart({ chatKey, index, key: flow[index]?.key, offset })
@@ -227,7 +231,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
       reveal()
       return
     }
-    if (!historyCursor) return
+    if (!hasEarlier) return
     const load = { key: chatKey }
     setHistoryLoad(load)
     try {
@@ -269,7 +273,8 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
   }, [hasNewer, bottom, follow, stopScrollAnimation])
 
   return {
-    scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
+    chatKey, scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasEarlier: firstVisible > 0 || hasEarlier,
+    hasNewer, historyLoading, historyError, stopScrollAnimation,
     jumpToTurn, jumpToEntry, jumpToAttention, showEarlier, showNewer, onScroll, scrollToBottom,
   }
 }

@@ -1,5 +1,6 @@
+import { isTerminalModelId } from '../../protocol/src/terminalChat'
 import { t } from '../../protocol/src/i18n'
-import { withoutProjectToolGuide } from '../../protocol/src/projectBridge'
+import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../protocol/src/projectBridge'
 import type { UserInput } from './codex-types'
 import { formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
 import {
@@ -161,7 +162,8 @@ function userText(value: unknown): string {
     const text = scalarText(record.text)
     if (text) parts.push(text)
   }
-  return withoutProjectToolGuide(parts.join('\n'))
+  // 桌面追加的项目工具说明（及已归档派发功能的旧说明块）只给 Agent 看，界面不显示。
+  return withoutAgentToolGuide(withoutProjectToolGuide(parts.join('\n')))
 }
 
 function reasoningText(value: unknown): string {
@@ -228,6 +230,8 @@ export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean,
       const completedAtMs = positive(item.completedAtMs) ?? completionTime
       const questions = Array.isArray(item.questions) ? parseAsyncQuestions(id, item.questions) : []
       return { kind: 'agent', id, text: scalarText(item.text), streaming: streaming && !completedAtMs,
+        // 只接受本条回复的实际来源。历史记录不能用当前选中的模型补齐。
+        ...(typeof item.model === 'string' && isTerminalModelId(item.model) ? { model: item.model } : {}),
         ...(questions.length ? { asyncQuestions: questions } : {}),
         ...(completedAtMs ? { completedAtMs } : {}) }
     }

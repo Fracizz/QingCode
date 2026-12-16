@@ -67,6 +67,10 @@ describe('diffStat', () => {
     expect(diffStat(SAMPLE)).toEqual({ add: 3, remove: 2 })
     expect(diffStat('')).toEqual({ add: 0, remove: 0 })
   })
+
+  it('文件头和正文中的连续加减号按所在位置区分', () => {
+    expect(diffStat('--- a/x\n+++ b/x\n@@ -1 +1 @@\n---old\n+++new\n')).toEqual({ add: 1, remove: 1 })
+  })
 })
 
 describe('applyUnifiedDiff', () => {
@@ -115,5 +119,25 @@ describe('applyUnifiedDiff', () => {
   it('hunk 行号与原文不匹配时标记 applied:false', () => {
     const result = applyUnifiedDiff('a\nb\n', '@@ -8 +8 @@\n x\n-y\n+z\n')
     expect(result.applied).toBe(false)
+  })
+
+  it('保留正文中的连续加减号和末尾换行', () => {
+    const diff = '--- a/x\n+++ b/x\n@@ -1 +1 @@\n---old\n+++new\n'
+    expect(applyUnifiedDiff('--old\n', diff)).toEqual({ text: '++new\n', applied: true })
+  })
+
+  it('零上下文插入发生在指定行之后，保留未修改的结尾', () => {
+    expect(applyUnifiedDiff('a\nb', '@@ -1,0 +2 @@\n+x\n')).toEqual({ text: 'a\nx\nb', applied: true })
+  })
+
+  it('能区分去掉和补上末尾换行，删除最后一行时保留前一行的换行', () => {
+    expect(applyUnifiedDiff('a\n', '@@ -1 +1 @@\n-a\n+a\n\\ No newline at end of file\n').text).toBe('a')
+    expect(applyUnifiedDiff('a', '@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a\n').text).toBe('a\n')
+    expect(applyUnifiedDiff('a\nb\n', '@@ -2 +1,0 @@\n-b\n').text).toBe('a\n')
+  })
+
+  it('删除行内容不符或片段不完整时标记 applied:false', () => {
+    expect(applyUnifiedDiff('a\n', '@@ -1 +1 @@\n-b\n+c\n').applied).toBe(false)
+    expect(applyUnifiedDiff('a\n', '@@ -1 +1 @@\n-a\n').applied).toBe(false)
   })
 })

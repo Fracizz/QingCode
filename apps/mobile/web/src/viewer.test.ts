@@ -1,10 +1,10 @@
+import { isMarkdownPath } from '@qn/codex-client'
 import { describe, expect, it } from 'vitest'
 import {
   appendRead,
   classifyDiffLine,
   diffRows,
   formatBytes,
-  isMarkdownPath,
   nextOffset,
   numberLines,
   parentDir,
@@ -112,6 +112,7 @@ describe('Markdown 预览辅助', () => {
   it('按扩展名识别 Markdown', () => {
     expect(isMarkdownPath('docs/README.md')).toBe(true)
     expect(isMarkdownPath('notes.MARKDOWN')).toBe(true)
+    expect(isMarkdownPath('C:\\repo\\guide.MDX')).toBe(true)
     expect(isMarkdownPath('src/main.ts')).toBe(false)
   })
 

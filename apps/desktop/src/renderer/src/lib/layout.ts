@@ -36,12 +36,15 @@ export type LayoutPrefs = {
   sidebarWidth: number
   sidebarCollapsed: boolean
   chatWidth: ChatWidth
+  /** 「本轮交付」卡片只留标题行，主聊与终端聊天共用。 */
+  turnDeliveryCollapsed: boolean
 }
 
 export const DEFAULT_LAYOUT: LayoutPrefs = {
   sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   sidebarCollapsed: false,
   chatWidth: 'default',
+  turnDeliveryCollapsed: false,
 }
 
 export function clampSidebarWidth(width: number, windowWidth?: number): number {
@@ -64,6 +67,7 @@ export function parseLayoutPrefs(raw: string | null | undefined): LayoutPrefs {
       ),
       sidebarCollapsed: value.sidebarCollapsed === true,
       chatWidth: value.chatWidth === 'wide' ? 'wide' : DEFAULT_LAYOUT.chatWidth,
+      turnDeliveryCollapsed: value.turnDeliveryCollapsed === true,
     }
   } catch {
     return { ...DEFAULT_LAYOUT }

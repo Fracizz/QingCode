@@ -61,6 +61,40 @@ export function defaultModelWindow(model: string | null | undefined, usedTokens?
   return window < EXTENDED_WINDOW && typeof usedTokens === 'number' && usedTokens > window ? EXTENDED_WINDOW : window
 }
 
+const DEFAULT_AUTO_COMPACT_WINDOW = 400_000
+/** 官方说明中默认在 400K 附近自动压缩的原生 1M 模型：https://code.claude.com/docs/en/model-config#default-auto-compact-thresholds */
+const AUTO_COMPACT_MODELS = /^claude-(?:fable-5|sonnet-5|haiku-5-5|opus-(?:4-[78]|5))(?:-|$)/
+/** 更早的 CLI 用满模型窗口才压缩。 */
+export const AUTO_COMPACT_DEFAULT_SINCE = '2.1.334'
+
+/** 没有状态栏读数时的自动压缩窗口。占用已超过默认值说明本会话用的是更大的窗口，此时不猜。 */
+export function defaultAutoCompactWindow(model: string | null | undefined, modelWindow: number | null, usedTokens: number): number | undefined {
+  return modelWindow === EXTENDED_WINDOW && usedTokens <= DEFAULT_AUTO_COMPACT_WINDOW && AUTO_COMPACT_MODELS.test(modelKey(model) ?? '')
+    ? DEFAULT_AUTO_COMPACT_WINDOW : undefined
+}
+
+/**
+ * CLI 状态栏只给取整后的百分比，不给自动压缩窗口。按取整区间反推，在区间内依次取上次的结果、
+ * 模型窗口（关闭自动压缩时）和最整的数，这样用同一份 token 数算出的百分比与 CLI 一致。
+ */
+export function inferAutoCompactWindow(
+  inputTokens: number, usedPercent: number, contextWindowSize: number, previous?: number,
+): number | null {
+  // 0% 无法反推，100% 可能是封顶值。
+  if (inputTokens <= 0 || usedPercent <= 0 || usedPercent >= 100) return null
+  const min = inputTokens * 100 / (usedPercent + 0.5)
+  const max = Math.min(contextWindowSize, inputTokens * 100 / Math.max(usedPercent - 0.5, 0.01))
+  if (min > max) return null
+  for (const known of [previous, contextWindowSize, DEFAULT_AUTO_COMPACT_WINDOW]) {
+    if (known !== undefined && known >= min && known <= max) return known
+  }
+  for (const step of [100_000, 50_000, 10_000, 5_000, 1_000]) {
+    const rounded = Math.ceil(min / step) * step
+    if (rounded <= max) return rounded
+  }
+  return Math.round((min + max) / 2)
+}
+
 /** result.modelUsage 里窗口最大的模型即主会话模型（与 items.ts 取窗口的口径一致）。 */
 export function resultModelWindow(result: unknown): { model: string | null; window: number } | null {
   const usage = typeof result === 'object' && result !== null ? (result as Record<string, unknown>).modelUsage : null

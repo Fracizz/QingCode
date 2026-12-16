@@ -40,11 +40,13 @@ export type DefaultCommandDeps<S extends string = string> = {
   addProject?: () => void
   /** 添加远程连接 */
   addTarget?: () => void
+  /** 导入本机 Codex 与 Cursor 用过的项目 */
+  importProjects?: () => void
   /** 导入旧版 QingCode 数据 */
   importLegacy?: () => void
-  /** 打开手机连接设置 */
+  /** 打开移动端访问设置 */
   openMobile?: () => void
-  /** 重新进入首次使用引导的「检查 Agent」一步 */
+  /** 重新进入首次使用引导的「准备 AI 助手」一步 */
   checkAgents?: () => void
   /** 重新加载窗口 */
   reloadWindow?: () => void
@@ -197,9 +199,9 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
   push(
     deps.openMobile && {
       id: 'app.mobile',
-      title: t('手机连接'),
+      title: t('移动端访问'),
       category: t('应用'),
-      keywords: ['mobile', 'android', '配对', '手机连接', 'pairing', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      keywords: ['mobile', 'android', '配对', '手机连接', 'hub', '直连', '网页', '移动端访问', 'pairing', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
       run: deps.openMobile,
     },
   )
@@ -210,6 +212,15 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
       category: t('应用'),
       keywords: ['agent', 'install', 'login', '安装', '登录', '检查', '引导', '检查 Agent 环境', 'check agent setup', 'onboarding', 'setup', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
       run: deps.checkAgents,
+    },
+  )
+  push(
+    deps.importProjects && {
+      id: 'app.importProjects',
+      title: t('导入 Codex 和 Cursor 项目'),
+      category: t('应用'),
+      keywords: ['import', 'codex', 'cursor', 'project', '迁移', '项目', '导入 Codex 和 Cursor 项目', 'import Codex and Cursor projects', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+      run: deps.importProjects,
     },
   )
   push(

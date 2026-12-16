@@ -1,6 +1,6 @@
 // 手机端状态纯逻辑：未知 JSON 的归一化、事件折叠、注释拼接。无 DOM / 网络依赖。
-import { ELICITATION_METHOD, approvalResponse, describeThreadError, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
-import { isValidHost, normalizeFingerprint, parsePort } from './link'
+import { ELICITATION_METHOD, approvalResponse, chatUnavailableMessage, describeThreadError, isChatUnavailableError, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
+import { formatAddress, isValidHost, normalizeFingerprint, parseLanEndpoint, parsePort } from './link'
 import type { AgentKind, Connection, Project, SshAuth, Target, TargetState, TargetStateEvent } from './types'
 
 type JsonRecord = Record<string, unknown>
@@ -263,6 +263,7 @@ export function parseConnections(raw: string | null): Connection[] {
     const host = text(entry.host)
     const port = parsePort(entry.port)
     if (!id || !token || !fp || !isValidHost(host) || port === null) continue
+    const lan = parseLanEndpoint(entry.lan)
     connections.push({
       id,
       name: text(entry.name) || host,
@@ -273,6 +274,7 @@ export function parseConnections(raw: string | null): Connection[] {
       desktopName: text(entry.desktopName),
       createdAt: number(entry.createdAt, 0),
       ...(text(entry.pairingId) ? { pairingId: text(entry.pairingId) } : {}),
+      ...(lan ? { lan: formatAddress(lan.host, lan.port) } : {}),
     })
   }
   return connections
@@ -297,6 +299,7 @@ export function makeId(): string {
 }
 
 export function friendlyError(err: unknown, fallback: string): string {
+  if (isChatUnavailableError(err)) return chatUnavailableMessage()
   if (typeof err === 'string' && err.trim()) return describeThreadError(err.trim())
   if (isRecord(err)) {
     const message = text(err.message) || text(err.error)
@@ -369,15 +372,12 @@ export function toThreadSummaries(value: unknown, agent: AgentKind = 'codex'): T
       ...(forkedFrom ? { forkedFrom } : {}),
     })
   }
-  return summaries.sort(byCreatedAt)
+  return summaries.sort(byUpdatedAt)
 }
 
-/** 会话创建时间；缺失时退回 updatedAt，保证旧缓存也能排序。 */
-export const threadCreatedAt = (thread: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>) => thread.createdAt ?? thread.updatedAt
-
-/** 按创建时间从新到旧排列。 */
-export const byCreatedAt = (a: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>, b: Pick<ThreadSummary, 'createdAt' | 'updatedAt'>) =>
-  threadCreatedAt(b) - threadCreatedAt(a)
+/** 按更新时间从新到旧排列，与电脑侧栏的会话顺序一致。 */
+export const byUpdatedAt = (a: Pick<ThreadSummary, 'updatedAt'>, b: Pick<ThreadSummary, 'updatedAt'>) =>
+  b.updatedAt - a.updatedAt
 
 /** 目录浏览：Windows 与 POSIX 路径都要能回到上一级。 */
 export function parentPath(path: string): string | null {

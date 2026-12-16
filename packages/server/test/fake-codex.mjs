@@ -12,6 +12,7 @@ const log = (text) => {
 let input = ''
 let ticks = 0
 let scheduledThreadId
+let resetCredit = 'available'
 
 function handle(msg) {
   if (msg.method === 'initialize') {
@@ -50,6 +51,20 @@ function handle(msg) {
   }
   if (msg.method === 'fake/exit') {
     process.exit(3)
+    return
+  }
+  if (scheduleCwd && msg.method === 'account/rateLimits/read') {
+    // 一张还剩 45 秒过期的重置卡，已进入「过期前一分钟」。
+    write({ id: msg.id, result: { rateLimits: {}, rateLimitResetCredits: { availableCount: 1, credits: [{
+      id: 'card-1', resetType: 'codexRateLimits', status: resetCredit, grantedAt: 1,
+      expiresAt: Math.floor(Date.now() / 1000) + 45, title: null, description: null,
+    }] } } })
+    return
+  }
+  if (scheduleCwd && msg.method === 'account/rateLimitResetCredit/consume') {
+    const valid = msg.params?.creditId === 'card-1' && typeof msg.params.idempotencyKey === 'string' && resetCredit === 'available'
+    if (valid) resetCredit = 'redeemed'
+    write({ id: msg.id, result: { outcome: valid ? 'reset' : 'noCredit' } })
     return
   }
   if (msg.method === 'thread/start' && msg.params?.sandbox === 'read-only') {

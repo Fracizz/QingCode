@@ -3,14 +3,16 @@ import {
   queuedMessageDraft, resolveAccessMode, retainDraftAttachments, sessionAccessOptions,
   type QueuedMessageImage, type QueuedMessageSkill, type SessionAccessSelection, t, translateMessage,
 } from '@qn/codex-client'
-import { CornerDownRight, GitBranch, ListOrdered, ListStart, MessageSquarePlus, MoreHorizontal, Pencil, X } from 'lucide-react'
+import { CornerDownRight, GitBranch, ListStart, MessageSquarePlus, Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { DraftImage } from '../composerLogic'
 import { queuedInput, UNCONFIRMED_QUEUED_SEND, type QueuedSend } from '../queuedSends'
 import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
 import { MODE_ICONS } from './AccessModePicker'
+import { ChatQueueCard, ChatQueueRow } from '../../../../desktop/src/renderer/src/components/ChatQueue'
+import { ChatQueueActionSheet, ChatQueueMore, ChatQueueRemove } from './ChatQueueActions'
 import { Composer } from './Composer'
-import { Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
+import { Badge, Button, Dialog, LoadingIcon, Note, NoteClose, SheetAction, useNoticeDismissal } from './ui'
 
 const newChatActions = [
   { mode: 'start', label: t('新对话开始'), Icon: MessageSquarePlus },
@@ -54,6 +56,8 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
       unlock.current?.()
     }
   }, [])
+  const first = queue?.[0]
+  const errorNote = useNoticeDismissal(first?.error ? first.id + ':' + first.error : null)
   if (!queue?.length) return null
 
   async function reserveForEdit(id: string): Promise<boolean> {
@@ -122,7 +126,6 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
     }
   }
 
-  const first = queue[0]
   const restoreArchived = AGENT_CAPABILITIES[agent].archive && isArchivedThreadError(first?.error)
   const edited = queue.find((item) => item.id === edit?.id)
   const removedImages = edit?.initialImages.filter((image) => !edit.images.includes(image)).map(({ index }) => index) ?? []
@@ -179,25 +182,21 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   }
   const canSendFirst = !running && !resumingId && !steeringId && !edit && !destination
   return (
-    <section className="qn-queue" aria-label={t('发送队列')}>
-      <details className="qn-details qn-queue-details" open>
-        <summary>
-          <ListOrdered size={15} className="mr-1.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">{queue.length === 1 ? t('1 条消息排队') : t('{count} 条消息排队', { count: queue.length })}</span>
-          {first?.error && <Badge tone="warn">{t('已暂停')}</Badge>}
-          {!first?.error && first?.relayAccepted && <Badge>{t('电脑代发')}</Badge>}
-          {!first?.error && !first?.relayAccepted && !connected && <Badge tone="warn">{t('等待重连')}</Badge>}
-        </summary>
-        {first?.error && (
+    <>
+      <ChatQueueCard mobile count={queue.length} paused={!!first?.error}
+        status={first?.relayAccepted ? <Badge>{t('电脑代发')}</Badge> : !connected ? <Badge tone="warn">{t('等待重连')}</Badge> : undefined}
+        beforeList={
+        first?.error && (
           <div className="mb-1 flex items-center gap-2 text-xs text-qn-warn">
-            <span className="min-w-0 flex-1 wrap-anywhere" role="status">
+            {!errorNote.hidden && <span className="min-w-0 flex-1 wrap-anywhere" role="status">
               {restoreArchived ? t('对话已归档') : translateMessage(describeThreadError(first.error))}
-            </span>
+            </span>}
             <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!connected || !canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving}
               onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : t('继续发送')}</Button>
+            {!errorNote.hidden && <NoteClose onClose={errorNote.dismiss} />}
           </div>
-        )}
-        <ul className="qn-scroll qn-queue-list" aria-label={t('待发送的消息')}>
+        )
+      }>
           {queue.map((message, index) => {
             const access = accessOption(accessPreference ?? message.accessMode)
             const AccessIcon = access ? MODE_ICONS[access.mode] : null
@@ -208,23 +207,10 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
             const legacyRelay = waitingForLegacyRelay(message)
             const busy = steering || resuming || legacyRelay || message.sending || message.saving
             return (
-              <li key={message.id} className="qn-queue-item">
-                {/* 访问模式与输入框一致只用盾牌图标，档位名留给读屏。 */}
-                {access && AccessIcon && (
-                  <AccessIcon size={14} strokeWidth={1.9} role="img" aria-label={access.label}
-                    className={`shrink-0 ${access.warning ? 'text-qn-danger' : 'text-qn-warn'}`} />
-                )}
-                {message.compact ? (
-                  <p className="flex min-w-0 flex-1 items-center gap-2">
-                    <code className="qn-inline-code">{COMPACT_COMMAND}</code>
-                    {message.compactInstructions && <span className="truncate text-qn-muted">{message.compactInstructions}</span>}
-                  </p>
-                ) : (
-                  <p className="min-w-0 flex-1 truncate">
-                    {formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}
-                  </p>
-                )}
-                <div className="flex shrink-0 items-center gap-0.5">
+              <ChatQueueRow mobile key={message.id} leading={access && AccessIcon && (
+                <AccessIcon size={14} strokeWidth={1.9} role="img" aria-label={access.label}
+                  className={`shrink-0 ${access.warning ? 'text-qn-danger' : 'text-qn-warn'}`} />
+              )} actions={<>
                   {busy ? (
                     <span className="flex items-center gap-1 text-xs text-qn-muted" role="status">
                       {(resuming || message.sending) && <LoadingIcon />}
@@ -241,27 +227,31 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                         onClick={() => void sendFirst(message.id)}>{t('立即发送')}</Button>
                     )}
                     {!message.compact && !parseAsyncQuestionReply(message.text) && (
-                      <Button variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog"
-                        onClick={() => setActionsFor(message.id)}>
-                        <MoreHorizontal size={17} aria-hidden />
-                      </Button>
+                      <ChatQueueMore onClick={() => setActionsFor(message.id)} />
                     )}
                   </>}
-                  <Button variant="ghost" className="qn-icon-button" aria-label={t('移除排队消息 {index}', { index: index + 1 })}
+                  <ChatQueueRemove index={index}
                     disabled={queueOffline || steering || legacyRelay || message.sending || message.saving}
-                    aria-description={queueOfflineReason} onClick={() => remove(message.id)}>
-                    <X size={16} aria-hidden />
-                  </Button>
-                </div>
-              </li>
+                    reason={queueOfflineReason} onClick={() => remove(message.id)} />
+              </>}>
+                {message.compact ? (
+                  <p className="flex min-w-0 flex-1 items-center gap-2">
+                    <code className="qn-inline-code">{COMPACT_COMMAND}</code>
+                    {message.compactInstructions && <span className="truncate text-qn-muted">{message.compactInstructions}</span>}
+                  </p>
+                ) : (
+                  <p className="min-w-0 flex-1 truncate">
+                    {formatQueuedMessageText(displayAsyncQuestionReply(message.text), message.attachments) || t('附件或引用')}
+                  </p>
+                )}
+              </ChatQueueRow>
             )
           })}
-        </ul>
-      </details>
+      </ChatQueueCard>
       {/* 低频操作收进底部面板：一行只留引导、更多、移除，正文不再被挤成几个字。 */}
       {actionMessage && (
-        <Dialog title={t('排队消息')} onClose={() => setActionsFor(null)}>
-          <blockquote className="qn-sheet-quote">{formatQueuedMessageText(actionMessage.text, actionMessage.attachments) || t('附件或引用')}</blockquote>
+        <ChatQueueActionSheet onClose={() => setActionsFor(null)}
+          preview={formatQueuedMessageText(actionMessage.text, actionMessage.attachments) || t('附件或引用')}>
           {queueOfflineReason && <Note message={queueOfflineReason} />}
           {actionSteerBlock && <Note message={actionSteerBlock} />}
           {/* 与项目工具菜单同一套轻量动作行：操作项只是选择，不需要卡片套卡片和进入箭头。 */}
@@ -284,7 +274,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
               void startEdit(actionMessage)
             }}>{t('重新编辑')}</SheetAction>
           </div>
-        </Dialog>
+        </ChatQueueActionSheet>
       )}
       {edit && edited && (
         <Dialog title={t('重新编辑排队消息')} onClose={() => { if (!saving) closeEditor() }}>
@@ -326,6 +316,6 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
           </div>
         </Dialog>
       )}
-    </section>
+    </>
   )
 }

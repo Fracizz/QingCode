@@ -42,6 +42,9 @@ import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../..
 import { Checkbox, ErrorNote, IconButton, Modal } from '../../components/ui'
 import { cn } from '../../lib/cn'
 import { addProjectMention } from '../composer/projectMention'
+import { decorationFor } from '../git/gitDecorations'
+import type { StatusTone } from '../git/gitModel'
+import { useGitDecorations } from '../git/useGitDecorations'
 import { downloadProjectFile } from '../workspace/download'
 import { openFile } from '../workspace/openers'
 import { useSetting } from '../settings/settingsStore'
@@ -64,6 +67,13 @@ import {
 
 const OVERSCAN = 8
 const EMPTY_TREE = createTreeState()
+const gitToneClass: Record<StatusTone, string> = {
+  muted: 'text-qn-muted',
+  accent: 'text-qn-git-accent',
+  ok: 'text-qn-git-ok',
+  warn: 'text-qn-git-warn',
+  danger: 'text-qn-git-danger',
+}
 
 type Editing = { draft: TreeDraft; name: string; error: string | null }
 type DeleteTarget = { path: string; kind: ExplorerEntryKind }
@@ -116,13 +126,13 @@ function entryIcon(name: string, kind: ExplorerEntryKind | 'placeholder', expand
   if (kind === 'placeholder') return null
   if (kind === 'dir') {
     return expanded
-      ? <FolderOpen size={14} className="shrink-0 text-amber-300" />
-      : <Folder size={14} className="shrink-0 text-amber-300" />
+      ? <FolderOpen size={14} className="shrink-0 text-qn-warn" />
+      : <Folder size={14} className="shrink-0 text-qn-warn" />
   }
   if (kind === 'symlink') return <FolderSymlink size={14} className="shrink-0 text-qn-brand" />
   const dot = name.lastIndexOf('.')
   const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
-  if (IMAGE_EXT.has(ext)) return <ImageIcon size={14} className="shrink-0 text-violet-300" />
+  if (IMAGE_EXT.has(ext)) return <ImageIcon size={14} className="shrink-0 text-qn-accent" />
   if (DATA_EXT.has(ext)) return <FileJson size={14} className="shrink-0 text-qn-warn" />
   if (TEXT_EXT.has(ext)) return <FileText size={14} className="shrink-0 text-qn-muted" />
   if (CODE_EXT.has(ext)) return <FileCode2 size={14} className="shrink-0 text-qn-accent" />
@@ -172,6 +182,8 @@ export function FileExplorer({
   const [notice, setNotice] = useState<string | null>(null)
   const [viewport, setViewport] = useState({ top: 0, height: 320 })
   const containerRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const gitDecorations = useGitDecorations(targetId, root, panelRef)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -451,6 +463,8 @@ export function FileExplorer({
 
     const node = row.node
     const expandable = node.kind === 'dir' || node.kind === 'symlink'
+    const git = node.kind === 'placeholder' ? undefined : decorationFor(gitDecorations, node.path)
+    const gitTone = git && gitToneClass[git.tone]
     return (
       <div
         key={row.key}
@@ -461,7 +475,7 @@ export function FileExplorer({
         aria-selected={selected}
         aria-expanded={expandable ? node.expanded : undefined}
         style={{ ...position, paddingLeft: 6 + node.depth * 14 }}
-        data-qn-tip={node.kind === 'placeholder' ? undefined : node.path}
+        data-qn-tip={node.kind === 'placeholder' ? undefined : git ? `${node.path} · ${git.label}` : node.path}
         className={cn(
           'flex cursor-default select-none items-center gap-1 pr-2 outline-none',
           selected ? 'bg-qn-accent/20' : 'hover:bg-qn-fg/5',
@@ -489,16 +503,22 @@ export function FileExplorer({
           <span className="w-3 shrink-0" />
         )}
         {entryIcon(node.name, node.kind, node.expanded)}
-        <span className="min-w-0 flex-1 truncate">{node.name}</span>
+        <span className={cn('min-w-0 flex-1 truncate', gitTone)}>{node.name}</span>
         {node.kind === 'symlink' && (
           <span className="shrink-0 text-qn-dim" style={{ fontSize: Math.max(10, fontSize - 2) }}>{t('链接')}</span>
+        )}
+        {git && (
+          <span role="img" aria-label={git.label} data-git-status={git.letter || 'folder'}
+            className={cn('flex w-4 shrink-0 items-center justify-center font-mono', gitTone)} style={{ fontSize: detailFontSize }}>
+            {git.letter || <span className="size-1.5 rounded-full bg-current" />}
+          </span>
         )}
       </div>
     )
   }
 
   return (
-    <div className={cn('flex min-h-0 flex-col bg-qn-sidebar text-qn-text', className)}>
+    <div ref={panelRef} className={cn('flex min-h-0 flex-col bg-qn-sidebar text-qn-text', className)}>
       <div className="flex shrink-0 items-center gap-0.5 border-b border-qn-border px-2 py-1.5">
         <IconButton label={t('刷新')} onClick={() => void actions.refresh(targetId, root)}>
           <RotateCw size={14} />

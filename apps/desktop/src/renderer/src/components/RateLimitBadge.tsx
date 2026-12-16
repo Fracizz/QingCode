@@ -4,6 +4,7 @@ import {
   t,
   accountReadErrorText,
   claudeQuotaReportedAt,
+  claudeQuotaBlocked,
   claudeQuotaResetAt,
   claudeQuotaSource,
   formatCachedQuotaTime,
@@ -16,6 +17,7 @@ import {
   severityForPercent,
   tightestPercent,
   windowLabel,
+  type ClaudeRateLimitSnapshot,
   type RateLimitWindow,
   type UsageReport,
 } from '@qn/codex-client'
@@ -297,11 +299,19 @@ export function RateLimitDetails({ targetId, agent }: {
 export function RateLimitBadge({
   targetId,
   agent = DEFAULT_AGENT,
+  terminalQuota,
 }: {
   targetId: string | null
   agent?: AgentKind
+  terminalQuota?: ClaudeRateLimitSnapshot
 }) {
-  const entry = useQuotaEntry(targetId, agent)
+  const reported = useQuotaEntry(targetId, agent)
+  // 屏幕读数仅补足当前标题栏缺少的窗口，不写入账号缓存，也不用它判断是否阻断发送。
+  const entry = agent === 'claude' && terminalQuota && !claudeQuotaBlocked(reported?.snapshot) &&
+    (reported?.cached || !claudeHasWindows(reported?.snapshot))
+    ? { account: null, loading: false, error: null, costByThread: {}, ...reported,
+        snapshot: terminalQuota, updatedAt: null, cached: undefined }
+    : reported
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const titleId = useId()

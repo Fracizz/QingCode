@@ -110,7 +110,7 @@ function encodeParam(value: string): string {
     .replace(/\./g, '%2E')
 }
 
-export function buildPairingLink(info: PairingInfo): string {
+export function buildPairingLink(info: PairingInfo, lan?: string): string {
   const query = [
     'v=1',
     `host=${encodeParam(info.host.trim())}`,
@@ -118,12 +118,13 @@ export function buildPairingLink(info: PairingInfo): string {
     `fp=${encodeParam(normalizeFingerprint(info.fp) ?? info.fp.trim())}`,
     `name=${encodeParam(info.name.trim())}`,
     `code=${encodeParam(info.code)}`,
+    ...(lan ? [`lan=${encodeURIComponent(lan)}`] : []),
   ].join('&')
   return `${PAIR_SCHEME}?${query}`
 }
 
-export function buildConnectionInfo(info: PairingInfo): ConnectionInfo {
-  const link = buildPairingLink(info)
+export function buildConnectionInfo(info: PairingInfo, lan?: string): ConnectionInfo {
+  const link = buildPairingLink(info, lan)
   const text = [
     CONNECTION_INFO_TITLE,
     `电脑：${info.name.trim() || '未命名电脑'}`, // i18n-ignore: 整段连接信息按组合模板登记

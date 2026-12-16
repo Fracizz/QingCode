@@ -6,7 +6,7 @@ import { addEnglishMessages, applyNotification, CodexRpc, getLocale, setLocale, 
 import { LOCAL_TARGET, type Project, type SshTarget, type TargetStateEvent } from '../../../../shared/backendApi'
 import { useSettings } from '../../features/settings/settingsStore'
 import { useAgentTerminals } from '../../features/terminal/agentTerminals'
-import { terminalScope, useTerminalDock } from '../../features/terminal/dockState'
+import { currentTerminalScope, terminalScope, useTerminalDock } from '../../features/terminal/dockState'
 import { AppUpdateDialog } from '../../features/updates/AppUpdateDialog'
 import componentsEn from '../../i18n/components.en'
 import { sessionKey } from '../../lib/agents'
@@ -149,16 +149,16 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onMobile={onMobile} onRemoteConnections={onRemoteConnections} onImport={onImport} onSettings={onSettings}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
 
-    const mobileButton = host.querySelector('button[aria-label="手机连接"]')!
+    const mobileButton = host.querySelector('button[aria-label="移动端访问"]')!
     await act(() => {
       mobileButton.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
       vi.advanceTimersByTime(tooltipDelay)
     })
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('手机连接')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('移动端访问')
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
-    for (const [label, onClick] of [['手机连接', onMobile], ['远程连接', onRemoteConnections], ['导入旧版', onImport], ['设置', onSettings]] as const) {
+    for (const [label, onClick] of [['移动端访问', onMobile], ['远程连接', onRemoteConnections], ['导入旧版', onImport], ['设置', onSettings]] as const) {
       const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
       expect(button.textContent).toBe('')
       expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
@@ -841,13 +841,13 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   const originalLayout = localStorage.getItem(layoutKey)
   const remote: SshTarget = { id: 'search-remote', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }
   const project: Project = { id: 'alpha', targetId: remote.id, name: 'Alpha', path: '/D:/Work/Alpha', lastOpenedAt: 0, trusted: true }
-  // Claude 默认在终端中打开；这里验证对话内打开，显式设为对话模式。
+  // Claude 只在终端运行；这里用 pi 验证对话内打开，显式设为对话模式。
   useSettings.setState({ settings: { ...originalSettings, agents: { ...originalSettings.agents,
-    [remote.id]: { claude: { enabled: true, conversationMode: 'chat' } } } } })
+    [remote.id]: { pi: { enabled: true, conversationMode: 'chat' } } } } })
   const projectTreeKey = `qn.projects.tree.${remote.id}`
   const originalProjectTree = localStorage.getItem(projectTreeKey)
   const hidden = { ...project, id: 'hidden', name: '隐藏项目', path: '/hidden', hidden: true }
-  const older: ThreadSummary = { id: 'old', agent: 'claude', title: '历史对话', preview: 'Old Alpha summary', cwd: 'd:\\work\\alpha', updatedAt: 1 }
+  const older: ThreadSummary = { id: 'old', agent: 'pi', title: '历史对话', preview: 'Old Alpha summary', cwd: 'd:\\work\\alpha', updatedAt: 1 }
   const hiddenThread = { ...older, id: 'hidden-thread', title: '隐藏对话', cwd: hidden.path }
   const recent = Array.from({ length: 25 }, (_, index) => ({ ...older, id: `new-${index}`, title: `近期对话 ${index}`, preview: '', updatedAt: 2 + index }))
   const open = vi.fn<typeof originalCodex.openThread>(async (threadId, agent = older.agent) => {
@@ -930,7 +930,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId: remote.id, cwd: null })
     await act(async () => { finishLoading() })
     expect(results()).toEqual(['历史对话Alpha · 远端'])
-    expect(host.querySelector('[data-search-result]')?.lastElementChild?.getAttribute('data-qn-tip')).toBe('Claude')
+    expect(host.querySelector('[data-search-result]')?.lastElementChild?.getAttribute('data-qn-tip')).toBe('Pi')
     await query('Alpha')
     expect(results()).toEqual(['历史对话Alpha · 远端'])
     await act(() => projectsScope!.click())
@@ -953,7 +953,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(button.getAttribute('aria-expanded')).toBe('false')
     if (layout === 'grouped') expect(groupState()).toBe('true')
     expect(scrolled).toEqual([])
-    expect(useUi.getState().threadListReveal?.threadKey).toBe('claude:old')
+    expect(useUi.getState().threadListReveal?.threadKey).toBe('pi:old')
 
     await act(() => useCodex.setState({ currentAgent: older.agent, currentThreadId: older.id, openingThread: null }))
     expect(scrolled).toEqual([])
@@ -1004,7 +1004,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     expect(scrolled).toEqual([threadRow, projectRow, projectRow, projectRow])
     expect(scrollOptions.at(-1)?.block).toBe('center')
 
-    const nextThread = host.querySelector<HTMLButtonElement>('[data-sort-row="claude:new-0"] button')!
+    const nextThread = host.querySelector<HTMLButtonElement>('[data-sort-row="pi:new-0"] button')!
     await act(() => {
       nextThread.focus()
       nextThread.click()
@@ -1151,11 +1151,69 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
   }
 })
 
+it('上下文停在独立工作区时，点击选中项目里的会话先切回本项目再打开', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalSettings = useSettings.getState().settings
+  const target: SshTarget = {
+    id: 'worker-context-test', kind: 'ssh', name: '远端', host: 'example', port: 22, username: 'user', auth: { kind: 'agent' },
+  }
+  const project: Project = { id: 'qingcode', targetId: target.id, name: 'QingCode', path: '/qingcode', lastOpenedAt: 0, trusted: true }
+  const origin: ThreadSummary = { id: 'origin', agent: 'codex', title: '项目内的对话', preview: '', cwd: project.path, updatedAt: 1 }
+  useSettings.setState({ settings: { ...originalSettings, agents: { ...originalSettings.agents,
+    [target.id]: { codex: { enabled: true, conversationMode: 'chat' } } } } })
+  const calls: string[] = []
+  const select = vi.fn(async (picked: Project) => {
+    calls.push('select')
+    useCodex.setState({ currentTargetId: picked.targetId, currentCwd: picked.path, currentThreadId: null })
+  })
+  const open = vi.fn<typeof originalCodex.openThread>(async () => { calls.push('open') })
+  useProjects.setState({
+    byTarget: { [target.id]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map([[target.id, { projectId: project.id, collapsedIds: [] }]]),
+    targetId: target.id, selectedId: project.id, load: vi.fn(async () => undefined), select,
+  })
+  useTargets.setState({ selectedId: target.id })
+  // 打开过独立工作区里的会话：项目仍是选中状态，但会话上下文停在该工作区。
+  useCodex.setState({
+    currentTargetId: target.id, currentCwd: '/qingcode/.worktrees/task-1', currentThreadId: 'worker', openingThread: null,
+    openThread: open, refreshThreads: vi.fn(async () => undefined),
+    threadLists: { [JSON.stringify([target.id, project.path])]: {
+      targetId: target.id, cwd: project.path, threads: [origin], loading: false, error: null,
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+
+  try {
+    await act(() => root.render(<TooltipProvider><ProjectTree target={target} onSelectTarget={vi.fn()} /></TooltipProvider>))
+    const row = [...host.querySelectorAll<HTMLButtonElement>('[data-sort-row] button')].find((button) => button.textContent?.includes(origin.title))!
+    expect(row).toBeTruthy()
+    await act(() => row.click())
+    expect(select).toHaveBeenCalledExactlyOnceWith(project)
+    expect(open).toHaveBeenCalledExactlyOnceWith(origin.id, origin.agent)
+    expect(calls).toEqual(['select', 'open'])
+    expect(useCodex.getState().currentCwd).toBe(project.path)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    localStorage.removeItem(`qn.projects.tree.${target.id}`)
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    useSettings.setState({ settings: originalSettings })
+    vi.unstubAllGlobals()
+  }
+})
+
 it('项目默认展开并预览 10 条，增减条数时保留当前对话，显示更多只临时生效', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
+  const originalTerminals = useAgentTerminals.getState()
   const originalSettings = useSettings.getState().settings
   const originalPrefs = useThreadPrefs.getState()
   const targetId = LOCAL_TARGET.id
@@ -1194,12 +1252,35 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     expect(rows()[9]?.textContent).toBe('对话 20')
     expect(more().textContent).toBe('显示更多（11 条）')
 
+    // 即使预览范围外还有 8 个终端，会话和当前项合计也只能显示 5 条。
+    const links = Object.fromEntries(threads.slice(5, 13).map(({ id }) => [`codex:${id}`, { termId: `term-${id}`, cwd }]))
+    await act(() => {
+      setCount(5)
+      useAgentTerminals.setState({ links: { [targetId]: links } })
+    })
+    expect(rows()).toHaveLength(5)
+    expect(rows()[4]?.getAttribute('aria-current')).toBe('true')
+    expect(more().textContent).toBe('显示更多（16 条）')
+    await act(() => more().click())
+    expect(rows()).toHaveLength(15)
+    expect(more().textContent).toBe('显示更多（6 条）')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="收起 · 预览项目"]')!.click())
+    expect(rows()).toHaveLength(5)
+    await act(() => useAgentTerminals.setState(originalTerminals, true))
+
     await act(() => setCount(20))
     expect(rows()).toHaveLength(20)
     expect(more().textContent).toBe('显示更多（1 条）')
     await act(() => setCount(1))
     expect(rows()).toHaveLength(1)
     expect(rows()[0]?.getAttribute('aria-current')).toBe('true')
+    await act(() => more().click())
+    expect(rows()).toHaveLength(11)
+    expect(rows()[10]?.getAttribute('aria-current')).toBe('true')
+    expect(more().textContent).toBe('显示更多（10 条）')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="收起 · 预览项目"]')!.click())
+    expect(rows()).toHaveLength(1)
+    await act(() => more().click())
     await act(() => more().click())
     expect(rows()).toHaveLength(21)
     expect(more().textContent).toBe('收起')
@@ -1238,6 +1319,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     await act(() => root.unmount())
     host.remove()
     localStorage.removeItem(`qn.projects.tree.${targetId}`)
+    useAgentTerminals.setState(originalTerminals, true)
     useSettings.setState({ settings: originalSettings })
     useThreadPrefs.setState(originalPrefs, true)
     useProjects.setState(originalProjects, true)
@@ -1247,19 +1329,22 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
   }
 })
 
-it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不是项目行', async () => {
+it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
   const originalCodex = useCodex.getState()
   const originalPrefs = useThreadPrefs.getState()
+  const originalSettings = useSettings.getState().settings
+  const originalUi = useUi.getState()
+  const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   const originalDock = useTerminalDock.getState()
   const originalTerminals = useAgentTerminals.getState()
   const targetId = LOCAL_TARGET.id
   const project: Project = { id: 'term-highlight', targetId, name: '终端项目', path: '/term', lastOpenedAt: 0, trusted: true }
   const cwd = project.path
   const threads: ThreadSummary[] = [
-    { id: 'a', title: '普通对话', preview: '', agent: 'claude', cwd, updatedAt: 2 },
+    { id: 'a', title: '普通对话', preview: '', agent: 'codex', cwd, updatedAt: 2 },
     { id: 'b', title: '终端对话', preview: '', agent: 'claude', cwd, updatedAt: 1 },
   ]
   const scope = terminalScope(targetId, cwd)
@@ -1270,7 +1355,7 @@ it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不
   useTargets.setState({ selectedId: targetId, states: { [targetId]: { id: targetId, state: 'ready' } } })
   useThreadPrefs.setState({ byTarget: { [targetId]: emptyThreadPrefs() } })
   useCodex.setState({
-    currentTargetId: targetId, currentCwd: cwd, currentAgent: 'claude', currentThreadId: null, openingThread: null,
+    currentTargetId: targetId, currentCwd: cwd, currentAgent: 'codex', currentThreadId: null, openingThread: null,
     threadLists: { [JSON.stringify([targetId, cwd])]: { targetId, cwd, threads, loading: false, error: null } },
     refreshThreads: vi.fn(async () => undefined),
   })
@@ -1290,7 +1375,7 @@ it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不
     await act(() => useTerminalDock.getState().remember(scope, { expanded: true }))
     expect(projectHighlighted()).toBe(false)
     expect(row('claude:b').getAttribute('aria-current')).toBe('true')
-    expect(row('claude:a').getAttribute('aria-current')).toBeNull()
+    expect(row('codex:a').getAttribute('aria-current')).toBeNull()
 
     // 切到普通 Shell 标签时没有对应会话，回到高亮项目行。
     await act(() => useTerminalDock.getState().remember(scope, { activeId: 't2' }))
@@ -1300,12 +1385,58 @@ it('项目草稿页最大化显示 Agent 终端时，高亮对应会话行而不
     // 打开聊天后以当前聊天为准。
     await act(() => useTerminalDock.getState().remember(scope, { activeId: 't1' }))
     await act(() => useCodex.setState({ currentThreadId: 'a' }))
-    expect(row('claude:a').getAttribute('aria-current')).toBe('true')
+    expect(row('codex:a').getAttribute('aria-current')).toBe('true')
     expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+
+    // 终端在同一作用域内盖住已打开的对话，侧栏只标记当前可见的会话。
+    const conversationScope = currentTerminalScope(useCodex.getState())
+    await act(() => useTerminalDock.setState({ openScopes: new Set([conversationScope]),
+      preferences: { [conversationScope]: { expanded: true, activeId: 't1' } } }))
+    expect(row('codex:a').getAttribute('aria-current')).toBeNull()
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    await act(() => useTerminalDock.setState({ openScopes: new Set() }))
+    expect(row('codex:a').getAttribute('aria-current')).toBe('true')
+    expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+
+    // 已关联会话与尚未写入历史的终端都占用预览名额。
+    await act(() => {
+      useSettings.setState({ settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount: 1 } } })
+      useAgentTerminals.setState({ entries: { [targetId]: [
+        { termId: 't3', kind: 'pi', cwd, windows: false, startedAt: 3 },
+        { termId: 't2', kind: 'claude', cwd, windows: false, startedAt: 2 },
+      ] } })
+    })
+    expect(row('codex:a').getAttribute('aria-current')).toBe('true')
+    expect(row('claude:b')).toBeNull()
+    expect(host.querySelectorAll('[data-term-row]')).toHaveLength(0)
+    await act(() => useTerminalDock.setState({ openScopes: new Set([conversationScope]) }))
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    expect(row('codex:a')).toBeNull()
+    await act(() => useTerminalDock.getState().remember(conversationScope, { activeId: 't2' }))
+    const visibleRows = () => host.querySelectorAll('[role="group"][aria-label="终端项目对话列表"] > :is([data-term-row], [data-sort-row])')
+    const pending = () => host.querySelector('[data-term-row="t2"] button')
+    expect(pending()?.getAttribute('aria-current')).toBe('true')
+    expect(visibleRows()).toHaveLength(1)
+    expect(host.querySelector('button[aria-label="显示更多（3 条） · 终端项目"]')).toBeTruthy()
+
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+    const locate = (termId: string) => useUi.getState().revealThreadList({ targetId, projectId: project.id, threadKey: null, termId })
+    await act(() => locate('t2'))
+    expect(document.activeElement).toBe(pending())
+    expect(visibleRows()).toHaveLength(1)
+    await act(() => locate('t1'))
+    expect(document.activeElement).toBe(row('claude:b'))
+    expect(pending()?.getAttribute('aria-current')).toBe('true')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="收起 · 终端项目"]')!.click())
+    expect(visibleRows()).toHaveLength(1)
   } finally {
     await act(() => root.unmount())
     host.remove()
     localStorage.removeItem(`qn.projects.tree.${targetId}`)
+    if (originalScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScroll)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    useUi.setState(originalUi, true)
+    useSettings.setState({ settings: originalSettings })
     useTerminalDock.setState(originalDock, true)
     useAgentTerminals.setState(originalTerminals, true)
     useThreadPrefs.setState(originalPrefs, true)

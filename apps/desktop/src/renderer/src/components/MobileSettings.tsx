@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { Check, Copy, Eye, EyeOff, Plus, QrCode, RotateCw, ShieldCheck, Smartphone, Trash2, Wifi } from 'lucide-react'
+import { Check, Copy, Eye, EyeOff, Globe, Plus, QrCode, RotateCw, ShieldCheck, Smartphone, Trash2, Wifi } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
+import { cn } from '../lib/cn'
 import {
   buildAddressOptions,
   buildSettingsPatch,
+  buildWebLinkOptions,
+  deviceSource,
   draftFromSettings,
   formatDeviceTime,
   gatewayStatus,
@@ -13,13 +16,18 @@ import {
   isValidPairingCode,
   normalizePublicAddress,
   parsePort,
+  type AddressOption,
   type SettingsDraft,
 } from '../lib/mobileSettings'
 import { useMobile } from '../store/mobile'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
+import { ConnectionQr } from './ConnectionQr'
+import { HubSettings } from './HubSettings'
 import { Select, TabsContent, TabsList, TabsRoot, TabsTrigger } from './primitives'
 import { Badge, Checkbox, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
+
+const PAIR_CHECK_MS = 3000
 
 function Section({ title, action, children }: { title: ReactNode; action?: ReactNode; children: ReactNode }) {
   return (
@@ -33,12 +41,52 @@ function Section({ title, action, children }: { title: ReactNode; action?: React
   )
 }
 
-function ConnectionQr({ label, rows }: { label: string; rows: string[] }) {
+function AccessRow({
+  label, value, options, onChange, copyLabel, copied = false, onCopy, disabled, qrLabel, expanded, loading, onQr,
+}: {
+  label: string
+  value: string
+  options: AddressOption[]
+  onChange: (value: string) => void
+  copyLabel: string
+  copied?: boolean
+  onCopy: () => void
+  disabled: boolean
+  qrLabel: string
+  expanded: boolean
+  loading: boolean
+  onQr: () => void
+}) {
+  const CopyIcon = copied ? Check : Copy
+  const groups = [
+    { label: t('局域网地址'), options: options.filter((item) => item.kind === 'lan') },
+    { label: t('对外地址'), options: options.filter((item) => item.kind === 'public') },
+  ].filter((group) => group.options.length).map((group) => ({
+    label: group.label,
+    options: group.options.map(({ value }) => ({ value, label: value })),
+  }))
+
   return (
-    <svg role="img" aria-label={label} viewBox={`-4 -4 ${rows.length + 8} ${rows.length + 8}`}
-      className="h-52 w-52 bg-white" shapeRendering="crispEdges">
-      <path fill="#000" d={rows.map((row, y) => Array.from(row, (module, x) => module === '1' ? `M${x} ${y}h1v1h-1z` : '').join('')).join('')} />
-    </svg>
+    <div className="flex flex-wrap items-center gap-2">
+      <Select aria-label={label} className="min-w-0 flex-[1_1_15rem] font-mono" value={value}
+        groups={groups} onValueChange={onChange} disabled={!options.length}
+        placeholder={t('（暂无可用的连接地址）')} />
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="qn-button-subtle flex items-center gap-1.5" disabled={disabled} onClick={onCopy}>
+          <CopyIcon size={14} aria-hidden />
+          <span className="grid">
+            <span className={`col-start-1 row-start-1 ${copied ? 'invisible' : ''}`} aria-hidden={copied || undefined}>
+              {copyLabel}
+            </span>
+            {copied && <span className="col-start-1 row-start-1">{t('已复制')}</span>}
+          </span>
+        </button>
+        <button type="button" className="qn-button-subtle flex items-center gap-1.5 aria-expanded:text-qn-accent"
+          aria-label={qrLabel} aria-expanded={expanded} disabled={disabled || loading} onClick={onQr}>
+          <QrCode size={15} aria-hidden /> {t('二维码')}
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -67,8 +115,10 @@ export function MobileSettings() {
   const [confirmRegen, setConfirmRegen] = useState(false)
   const [tab, setTab] = useState('settings')
   const [pairQr, setPairQr] = useState<{ address: string; rows: string[] } | null>(null)
+  const [pairedNow, setPairedNow] = useState(false)
   const [loadingQr, setLoadingQr] = useState(false)
   const [copiedWebLink, setCopiedWebLink] = useState<{ link: string } | null>(null)
+  const [selectedLink, setSelectedLink] = useState('')
   const [webQr, setWebQr] = useState<{ link: string; rows: string[] } | null>(null)
   const [loadingWebQr, setLoadingWebQr] = useState(false)
 
@@ -97,7 +147,6 @@ export function MobileSettings() {
     [settings],
   )
   const lanOptions = options.filter((option) => option.kind === 'lan')
-  const publicOptions = options.filter((option) => option.kind === 'public')
   const address = options.some((option) => option.value === selectedAddress)
     ? selectedAddress
     : (options[0]?.value ?? '')
@@ -108,9 +157,31 @@ export function MobileSettings() {
   const passwordError =
     draft?.password && !isValidPairingCode(draft.password) ? t('配对密码需为 6–20 位且不含空白字符') : null
   const status = gatewayStatus(settings)
-  const webLinks = new Set(settings?.webHttpAddresses ?? [])
-  if (settings?.running && settings.webOrigin) webLinks.add(`${settings.webOrigin}/web/`)
-
+  // 只看已保存的设置，勾选后没点保存不算完成。
+  const accessReady = !!settings?.enabled && settings.hasPassword && !dirty
+  const qrShown = pairQr?.address === address && !dirty
+  const guideSteps = [
+    { text: t('勾选「启用手机直连」，自己设一个 6–20 位的配对密码，再点「保存设置」。'), done: accessReady },
+    { text: t('在下方「Android 配对」里点「二维码」。'), done: accessReady && qrShown },
+    { text: t('在手机上打开 QingCode，点「扫码连接」，对准二维码。'), done: pairedNow },
+  ]
+  const guideStep = pairedNow ? -1 : guideSteps.findIndex((step) => !step.done)
+  const awaitingFirstPhone = !!settings && qrShown && devices.length === 0
+  useEffect(() => {
+    if (!awaitingFirstPhone) return
+    // 展示二维码期间查询是否已配对，让用户在电脑上也能看到连接成功。
+    const timer = window.setInterval(() => {
+      void call('mobile.devices').then((next) => {
+        if (!next.length) return
+        useMobile.setState({ devices: next })
+        setPairedNow(true)
+      }, () => undefined)
+    }, PAIR_CHECK_MS)
+    return () => window.clearInterval(timer)
+  }, [awaitingFirstPhone])
+  const webLinks = buildWebLinkOptions(settings, options)
+  const webLink = webLinks.find((item) => item.value === selectedLink)?.value ?? webLinks[0]?.value
+  const copied = !!webLink && copiedWebLink?.link === webLink
   const patch = (part: Partial<SettingsDraft>) => setDraft((value) => (value ? { ...value, ...part } : value))
 
   async function showQr() {
@@ -186,20 +257,7 @@ export function MobileSettings() {
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-qn-inset px-3 py-2">
-        <Smartphone size={16} className="shrink-0 text-qn-accent" />
-        <span className="text-ui">{t('手机网关')}</span>
-        <Badge tone={status.tone}>{status.label}</Badge>
-        <span className="font-mono text-ui-sm text-qn-muted">0.0.0.0:{settings?.port ?? 38500}</span>
-        <span className="min-w-0 flex-1" />
-        {busy && <Spinner label={busy} />}
-        <IconButton label={t('刷新状态')} className="h-7 w-7" disabled={busy !== null} onClick={() => void load()}>
-          <RotateCw size={14} />
-        </IconButton>
-      </div>
       <div className="space-y-2">
-        {status.detail && <p className="text-ui-sm text-qn-muted">{translateMessage(status.detail)}</p>}
-        {settings?.error && <ErrorNote message={settings.error} onRetry={() => void retry()} />}
         <ErrorNote message={error} onClose={dismissError} />
         <ErrorNote message={formError} onClose={() => setFormError(null)} />
         <FeedbackRow
@@ -211,22 +269,56 @@ export function MobileSettings() {
 
       <form onSubmit={(event) => void submit(event)}>
         <TabsRoot value={tab} onValueChange={setTab}>
-          <TabsList aria-label={t('手机连接设置')} className="mb-4 mt-2 border-b border-qn-border pb-2">
-            <TabsTrigger value="settings">{t('连接设置')}</TabsTrigger>
+          <TabsList aria-label={t('移动端访问设置')} className="mb-4 mt-2 flex-wrap border-b border-qn-border pb-2">
+            <TabsTrigger value="settings">{t('直连访问')}</TabsTrigger>
+            <TabsTrigger value="hub">QingCode Hub</TabsTrigger>
             <TabsTrigger value="addresses">{t('连接地址')}</TabsTrigger>
             <TabsTrigger value="devices">{t('已配对设备（{count}）', { count: devices.length })}</TabsTrigger>
             <TabsTrigger value="security">{t('安全')}</TabsTrigger>
           </TabsList>
 
           <TabsContent value="settings" className="space-y-4">
-            <Checkbox checked={draft?.enabled ?? false} onChange={(value) => patch({ enabled: value })}>
-              {t('启用手机连接（关闭后手机无法连接这台电脑）')}
-            </Checkbox>
+            {settings && (devices.length === 0 || pairedNow) && (
+              <section aria-label={t('第一次连接手机')} className="rounded-xl bg-qn-inset px-4 py-3">
+                <h3 className="text-ui font-medium text-qn-text">{pairedNow ? t('手机连上了，现在可以在手机上继续对话') : t('第一次连接手机？照这三步做')}</h3>
+                <ol className="mt-2 space-y-1.5 text-ui-sm leading-5 text-qn-muted">
+                  {guideSteps.map((step, index) => (
+                    <li key={step.text} className="flex gap-2" aria-current={index === guideStep ? 'step' : undefined}>
+                      <span aria-hidden className={cn(
+                        'flex size-5 shrink-0 items-center justify-center rounded-full text-ui-xs',
+                        index === guideStep ? 'bg-qn-brand text-qn-bg' : 'bg-qn-fg/[0.06] text-qn-muted',
+                      )}>
+                        {step.done || pairedNow ? <Check size={12} /> : index + 1}
+                      </span>
+                      <span className={cn('min-w-0', index === guideStep && 'text-qn-text')}>{step.text}</span>
+                    </li>
+                  ))}
+                </ol>
+                <p className="mt-2 text-ui-sm leading-5 text-qn-muted">
+                  {t('手机和电脑要连同一个 Wi-Fi。不在一起时，用上方的「QingCode Hub」或「连接地址」。iPhone 请用下面的「手机网页版」。')}
+                </p>
+              </section>
+            )}
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <Checkbox checked={draft?.enabled ?? false} onChange={(value) => patch({ enabled: value })}>
+                  {t('启用手机直连（局域网或手动转发）')}
+                </Checkbox>
+                <Badge tone={status.tone}>{status.label}</Badge>
+                <IconButton label={t('刷新状态')} className="ml-auto h-7 w-7" disabled={busy !== null} onClick={() => void load()}>
+                  <RotateCw size={14} />
+                </IconButton>
+              </div>
+              {busy && <Spinner label={busy} />}
+              {settings?.error
+                ? <ErrorNote message={settings.error} onRetry={() => void retry()} />
+                : status.detail && <p className="text-ui-sm text-qn-muted">{status.detail}</p>}
+            </div>
             <Checkbox checked={draft?.terminalEnabled ?? false} onChange={(value) => patch({ terminalEnabled: value })}>
               {t('允许本人已配对的手机在项目中打开终端')}
             </Checkbox>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-[10rem_1fr]">
-              <FormField label={t('监听端口')} hint={t('端口修改后，可在手机端编辑已保存的连接。')} error={portError}>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
+              <FormField label={t('监听端口')} hint={t('更改后请更新手机上保存的端口。')} error={portError}>
                 {(control) => (
                   <input
                     {...control}
@@ -237,7 +329,7 @@ export function MobileSettings() {
                   />
                 )}
               </FormField>
-              <FormField label={t('配对密码')} hint={t('6–20 位、区分大小写；用本机系统加密保存，不会写进日志。')} error={passwordError}>
+              <FormField label={t('直连配对密码')} hint={t('6–20 位，区分大小写，由系统加密保存。')} error={passwordError}>
                 {(control) => (
                   <div className="flex gap-1.5">
                     <input
@@ -260,103 +352,79 @@ export function MobileSettings() {
                 )}
               </FormField>
             </div>
-            <Section title={t('手机网页版')}>
-              <Checkbox checked={draft?.webHttpEnabled ?? false} onChange={(value) => patch({ webHttpEnabled: value })}>
-                {t('启用网页 HTTP，与 Android 共用监听端口')}
-              </Checkbox>
-              <FormField label={t('网页版外部地址')} hint={t('同机 TCP 转发使用 IP 地址时可留空。使用反向代理时可粘贴完整网页链接。')}>
-                {(control) => <input {...control} className="qn-input" type="url" autoComplete="off"
-                  placeholder="https://qingcode.example.com/web/" value={draft?.webOrigin ?? ''}
-                  onChange={(event) => patch({ webOrigin: event.target.value })} />}
-              </FormField>
-              {[...webLinks].map((webLink) => {
-                const copied = copiedWebLink?.link === webLink
-                const CopyIcon = copied ? Check : Copy
-                return (
-                  <div key={webLink} className="space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted">{webLink}</span>
-                      <button type="button" className="qn-button flex shrink-0 items-center gap-1.5" onClick={() => {
+            <div className="border-t border-qn-border pt-3">
+              <Section title={<><Smartphone size={15} />{t('Android 配对')}</>} action={
+                <button type="button" className="text-ui-sm text-qn-accent hover:underline" onClick={() => setTab('addresses')}>
+                  {t('管理地址')}
+                </button>
+              }>
+                <AccessRow
+                  label={t('连接地址')} value={address} options={options}
+                  onChange={(value) => { setSelectedAddress(value); setPairQr(null); clearManualCopy() }}
+                  copyLabel={t('复制连接信息')} onCopy={() => void copyInfo(address)}
+                  disabled={!address || !settings?.hasPassword || dirty || busy !== null}
+                  qrLabel={t('显示配对二维码')} expanded={pairQr?.address === address && !dirty} loading={loadingQr}
+                  onQr={() => { if (pairQr?.address === address) setPairQr(null); else void showQr() }}
+                />
+                <p className="text-ui-sm text-qn-muted">
+                  {dirty || !settings?.hasPassword
+                    ? t('请先保存配对设置，再复制连接信息。')
+                    : t('在 Android 上扫码或从剪贴板导入。连接信息含配对密码，请勿转发。')}
+                </p>
+                {pairQr?.address === address && !dirty && (
+                  <div className="space-y-2">
+                    <ConnectionQr label={t('手机配对二维码')} rows={pairQr.rows} />
+                    <p className="text-ui-sm text-qn-muted">{t('二维码含配对密码，请用自己的手机扫描。')}</p>
+                  </div>
+                )}
+                {manualCopy && (
+                  <div className="space-y-1.5">
+                    <textarea
+                      aria-label={t('可手动复制的连接信息')}
+                      className="qn-input h-24 resize-none font-mono text-ui-sm"
+                      readOnly
+                      value={manualCopy}
+                      onFocus={(event) => event.currentTarget.select()}
+                    />
+                    <button className="qn-button-subtle px-2.5 py-1 text-ui-sm" type="button" onClick={clearManualCopy}>
+                      {t('收起')}
+                    </button>
+                  </div>
+                )}
+              </Section>
+            </div>
+            <div className="border-t border-qn-border pt-3">
+              <Section title={<><Globe size={15} />{t('手机网页版')}</>} action={
+                <button type="button" className="text-ui-sm text-qn-accent hover:underline" onClick={() => setTab('addresses')}>
+                  {t('网页版外部地址')}
+                </button>
+              }>
+                <Checkbox checked={draft?.webHttpEnabled ?? false} onChange={(value) => patch({ webHttpEnabled: value })}>
+                  {t('启用网页 HTTP，与 Android 共用监听端口')}
+                </Checkbox>
+                {webLink && (
+                  <>
+                    <AccessRow
+                      label={t('网页访问地址')} value={webLink} options={webLinks}
+                      onChange={(value) => { setSelectedLink(value); setWebQr(null); setCopiedWebLink(null) }}
+                      copyLabel={t('复制网页链接')} copied={copied} disabled={dirty || busy !== null}
+                      onCopy={() => {
                         void copyText(webLink).then((ok) => {
                           setCopiedWebLink(ok ? { link: webLink } : null)
                           if (!ok) setFormError(t('复制网页版链接失败'))
                         })
-                      }}>
-                        <CopyIcon size={14} aria-hidden />
-                        <span className="grid">
-                          <span className={`col-start-1 row-start-1 ${copied ? 'invisible' : ''}`} aria-hidden={copied || undefined}>
-                            {t('复制网页版链接')}
-                          </span>
-                          {copied && <span className="col-start-1 row-start-1">{t('已复制')}</span>}
-                        </span>
-                      </button>
-                      <IconButton label={t('显示网页二维码')} disabled={loadingWebQr || busy !== null}
-                        onClick={() => void toggleWebQr(webLink)}>
-                        <QrCode size={16} />
-                      </IconButton>
-                    </div>
-                    {webQr?.link === webLink && <ConnectionQr label={t('手机网页二维码')} rows={webQr.rows} />}
-                  </div>
-                )
-              })}
-            </Section>
-            <Section title={t('导入到手机')} action={
-              <button type="button" className="text-ui-sm text-qn-accent hover:underline" onClick={() => setTab('addresses')}>
-                {t('管理地址')}
-              </button>
-            }>
-              <div className="flex gap-2">
-                <Select
-                  aria-label={t('连接地址')}
-                  className="min-w-0 flex-1"
-                  value={address}
-                  disabled={options.length === 0}
-                  placeholder={t('（暂无可用的连接地址）')}
-                  onValueChange={(value) => { setSelectedAddress(value); setPairQr(null) }}
-                  groups={[
-                    { label: t('局域网地址'), options: lanOptions.map((option) => ({ value: option.value, label: option.value })) },
-                    { label: t('对外地址'), options: publicOptions.map((option) => ({ value: option.value, label: option.value })) },
-                  ].filter((group) => group.options.length > 0)}
-                />
-                <button
-                  className="qn-button flex shrink-0 items-center gap-1.5"
-                  type="button"
-                  disabled={!address || !settings?.hasPassword || dirty || busy !== null}
-                  onClick={() => void copyInfo(address)}
-                >
-                  <Copy size={14} /> {t('复制连接信息')}
-                </button>
-                <IconButton label={t('显示配对二维码')} disabled={!address || !settings?.hasPassword || dirty || busy !== null || loadingQr}
-                  onClick={() => { if (pairQr) setPairQr(null); else void showQr() }}>
-                  <QrCode size={16} />
-                </IconButton>
-              </div>
-              <p className="text-ui-sm text-qn-muted">
-                {dirty || !settings?.hasPassword
-                  ? t('请先保存配对设置，再复制连接信息。')
-                  : t('在手机版选择「从剪贴板导入」。信息含配对密码，请只发给自己。')}
-              </p>
-              {pairQr?.address === address && !dirty && (
-                <div className="space-y-2">
-                  <ConnectionQr label={t('手机配对二维码')} rows={pairQr.rows} />
-                  <p className="text-ui-sm text-qn-muted">{t('二维码含配对密码，请用自己的手机扫描。')}</p>
-                </div>
-              )}
-              {manualCopy && (
-                <div className="space-y-1.5">
-                  <textarea
-                    aria-label={t('可手动复制的连接信息')}
-                    className="qn-input h-24 resize-none font-mono text-ui-sm"
-                    readOnly
-                    value={manualCopy}
-                    onFocus={(event) => event.currentTarget.select()}
-                  />
-                  <button className="qn-button-subtle px-2.5 py-1 text-ui-sm" type="button" onClick={clearManualCopy}>
-                    {t('收起')}
-                  </button>
-                </div>
-              )}
-            </Section>
+                      }}
+                      qrLabel={t('显示网页二维码')} expanded={webQr?.link === webLink && !dirty} loading={loadingWebQr}
+                      onQr={() => void toggleWebQr(webLink)}
+                    />
+                    {webLink.startsWith('http://') && (
+                      <p className="text-ui-sm text-qn-muted">{t('HTTP 未加密，仅在可信网络中使用。公网访问请使用 HTTPS。')}</p>
+                    )}
+                    {webQr?.link === webLink && !dirty && <ConnectionQr label={t('手机网页二维码')} rows={webQr.rows} />}
+                  </>
+                )}
+              </Section>
+            </div>
           </TabsContent>
 
           <TabsContent value="addresses" className="space-y-5">
@@ -416,6 +484,13 @@ export function MobileSettings() {
               </div>
               <p className="text-ui-sm text-qn-dim">{t('frp / 端口转发等公网地址，填手机实际访问的地址和端口；保存后生效。')}</p>
             </Section>
+            <div className="border-t border-qn-border pt-4">
+              <FormField label={t('网页版外部地址')} hint={t('同机 TCP 转发使用 IP 地址时可留空。使用反向代理时可粘贴完整网页链接。')}>
+                {(control) => <input {...control} className="qn-input" type="url" autoComplete="off"
+                  placeholder="https://qingcode.example.com/web/" value={draft?.webOrigin ?? ''}
+                  onChange={(event) => patch({ webOrigin: event.target.value })} />}
+              </FormField>
+            </div>
           </TabsContent>
 
           <TabsContent value="devices">
@@ -428,7 +503,7 @@ export function MobileSettings() {
               }
             >
               {devices.length === 0 ? (
-                <EmptyState>{t('还没有配对设备。到「连接设置」复制连接信息，再从手机版粘贴导入。')}</EmptyState>
+                <EmptyState>{t('还没有配对设备。请在「直连访问」或「QingCode Hub」中获取配对信息。')}</EmptyState>
               ) : (
                 <ul className="space-y-1.5">
                   {devices.map((device) => (
@@ -440,7 +515,7 @@ export function MobileSettings() {
                           {t('配对 {paired} · 最近在线 {seen} · {ip}', {
                             paired: formatDeviceTime(device.pairedAt),
                             seen: formatDeviceTime(device.lastSeenAt),
-                            ip: device.lastIp || t('未知 IP'),
+                            ip: deviceSource(device.lastIp),
                           })}
                         </div>
                       </div>
@@ -504,15 +579,20 @@ export function MobileSettings() {
               )}
             </Section>
           </TabsContent>
+          <TabsContent value="hub">
+            {tab === 'hub' && <HubSettings />}
+          </TabsContent>
         </TabsRoot>
-        <div className="mt-4 flex items-center justify-between gap-3 border-t border-qn-border pt-4">
-          <span className="text-ui-sm text-qn-muted" role="status">
-            {dirty ? t('有未保存的修改') : t('电脑需保持运行，手机才能连接。')}
-          </span>
-          <button className="qn-button shrink-0" type="submit" disabled={!draft || busy !== null}>
-            {t('保存设置')}
-          </button>
-        </div>
+        {(tab === 'settings' || tab === 'addresses' || (dirty && tab !== 'hub')) && (
+          <div className="mt-4 flex items-center justify-between gap-3 border-t border-qn-border pt-4">
+            <span className="text-ui-sm text-qn-muted" role="status">
+              {dirty ? t('有未保存的修改') : t('电脑需保持运行，手机才能连接。')}
+            </span>
+            <button className="qn-button shrink-0" type="submit" disabled={!draft || !dirty || busy !== null}>
+              {t('保存设置')}
+            </button>
+          </div>
+        )}
       </form>
     </div>
   )

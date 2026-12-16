@@ -96,6 +96,8 @@ function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): AgentPrefs 
   // 缺省取该 Agent 的默认入口，只保存与默认不同的值。
   if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
     && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode
+  if (AGENT_CAPABILITIES[agent].terminalChat && record.terminalView === 'chat') prefs.terminalView = 'chat'
+  if (AGENT_CAPABILITIES[agent].sdkChat && record.terminalView === 'sdk') prefs.terminalView = 'sdk'
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
     if (path) prefs.path = path
@@ -215,6 +217,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
       if (agent === 'codex' && typeof item.promptSuggestions === 'boolean') prefs.promptSuggestions = item.promptSuggestions
       if (agent === 'codex' && typeof item.backgroundTasks === 'boolean') prefs.backgroundTasks = item.backgroundTasks
       if (isAgentConversationMode(item.conversationMode)) prefs.conversationMode = item.conversationMode
+      if (item.terminalView === 'sdk' || item.terminalView === 'chat' || item.terminalView === 'terminal') prefs.terminalView = item.terminalView
       if (typeof item.path === 'string') {
         const path = trimPath(item.path)
         if (path !== undefined) prefs.path = path
@@ -392,7 +395,7 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'about'
 
 // i18n-ignore: 名词“连接”与连接按钮的动词同形，英文不同，不能共用词条
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
@@ -411,7 +414,8 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标，以及启动时的自动连接'), keywords: ['连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
-  { id: 'mobile', label: t('手机连接'), description: t('手机网关、配对与证书'), keywords: ['手机连接', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'mobile', label: t('移动端访问'), description: t('直连、QingCode Hub 与设备配对'), keywords: ['手机连接', 'hub', '直连', '网页', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、移动端访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'about', label: t('关于'), description: t('版本与第三方声明'), keywords: ['关于', 'about'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
@@ -489,7 +493,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showTurnDelivery',
     section: 'appearance',
     title: t('本轮交付卡片'),
-    description: t('主对话足够宽时，在右侧显示待处理事项、子代理、后台任务、本轮文件改动和验证结果。'),
+    description: t('主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本轮文件改动和验证结果。点卡片标题可收起。'),
     keywords: ['本轮', '交付', '待处理', '后台任务', '文件改动', '验证', '布局', 'turn', 'delivery', 'background tasks', 'summary', 'verification', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
@@ -568,13 +572,20 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'terminal',
     title: t('在终端中打开'),
     description: t('勾选的 Agent 新建对话时在项目终端里运行官方程序，输入和审批都在终端里完成。'),
-    keywords: ['终端模式', '对话模式', '命令行', 'agent', 'codex', 'claude', 'pi', 'open in terminal', 'terminal mode', 'cli'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['终端聊天', 'terminal chat', '终端模式', '对话模式', '命令行', 'agent', 'codex', 'claude', 'pi', 'open in terminal', 'terminal mode', 'cli'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'terminalView',
+    section: 'terminal',
+    title: t('Claude 对话模式'),
+    description: t('默认使用终端。终端聊天沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
+    keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'terminalPrewarm',
     section: 'terminal',
     title: t('终端预热'),
-    description: t('在后台提前为当前项目准备一个终端，上面勾选的 Agent 也会提前启动，打开更快。Claude 在专用目录预热，打开时自动切到当前项目，切换项目后也能直接使用。'),
+    description: t('后台为当前项目准备终端和勾选的 Agent。Windows 目标连接就绪后，Claude 就会在专用目录预热，打开时自动切到当前项目。'),
     keywords: ['预热', '启动', '加速', 'prewarm', 'warm up', 'startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
@@ -639,8 +650,22 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'mobile',
     section: 'mobile',
-    title: t('手机连接'),
-    keywords: ['手机', '配对', '网关', '证书', '地址', 'frp', '设备', '密码', 'mobile', '手机连接', 'pairing', 'gateway', 'certificate', 'address', 'device', 'password', 'phone'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    title: t('移动端访问'),
+    keywords: ['手机', '配对', '网关', '证书', '地址', 'frp', '设备', '密码', 'mobile', '手机连接', 'hub', '直连', '网页', '移动端访问', 'pairing', 'gateway', 'certificate', 'address', 'device', 'password', 'phone'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'exportConfig',
+    section: 'transfer',
+    title: t('导出配置'),
+    description: t('把所选内容保存为一个 JSON 文件，可在这台或另一台电脑上导入。'),
+    keywords: ['导出配置', '备份', '迁移', '换电脑', 'export', 'backup', 'migrate', 'settings file'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'importConfig',
+    section: 'transfer',
+    title: t('导入配置'),
+    description: t('选择文件后先显示明细，确认后才写入。'),
+    keywords: ['导入配置', '恢复', '还原', '迁移', 'import', 'restore', 'migrate', 'settings file'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'about',

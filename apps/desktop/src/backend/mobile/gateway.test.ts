@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
-import { request as httpsRequest, type RequestOptions } from 'node:https'
+import { Agent as HttpsAgent, request as httpsRequest, type RequestOptions } from 'node:https'
 import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -586,6 +586,25 @@ describe('手机网关 HTTPS 集成', () => {
   beforeAll(startGatewayFixture)
   afterAll(stopGatewayFixture)
 
+  it('连续请求复用同一条 TLS 连接，空闲保留时间长于安卓端共用连接的 30 秒', async () => {
+    const agent = new HttpsAgent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: false })
+    const probe = () => new Promise<{ localPort?: number; keepAlive?: string | string[] }>((resolve, reject) => {
+      const req = httpsRequest({ host: '127.0.0.1', port, path: '/probe', agent }, (res) => {
+        const localPort = res.socket.localPort
+        res.resume().once('end', () => resolve({ localPort, keepAlive: res.headers['keep-alive'] }))
+      })
+      req.once('error', reject).end()
+    })
+    try {
+      const first = await probe()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(first.keepAlive).toBe('timeout=45')
+      expect((await probe()).localPort).toBe(first.localPort)
+    } finally {
+      agent.destroy()
+    }
+  })
+
   it('探针 → 失败锁定 → 配对 → RPC → 事件 → 撤销全流程', async () => {
     expect(port).toBeGreaterThan(0)
     expect(identityChecks).toBe(0)
@@ -634,6 +653,14 @@ describe('手机网关 HTTPS 集成', () => {
       expect(targets.json()).toEqual([LOCAL_TARGET, remote])
     } finally {
       router.register('targets.list', () => [LOCAL_TARGET])
+    }
+
+    // 机型随已授权请求更新，缺失或编码损坏时保留上次的名称。
+    for (const [header, name] of [['%E5%B0%8F%E7%B1%B3%2014', '小米 14'], ['%E5%B0', '小米 14'], [undefined, '小米 14']] as const) {
+      const named = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token,
+        header ? { 'X-QingCode-Device-Name': header } : {})
+      expect(named.status).toBe(200)
+      expect((await deviceStore.list()).map((device) => device.name)).toEqual([name])
     }
 
     // 电脑端隐藏的项目不下发给手机。
@@ -787,7 +814,7 @@ describe('手机网关 HTTPS 集成', () => {
     expect(agents.status).toBe(200)
     expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true,
       queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true,
-      agentTerminals: true, conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' }, terminalEnabled: false })
+      agentTerminals: true, terminalChatDiscovery: true, conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' }, terminalEnabled: false })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
@@ -891,8 +918,11 @@ describe('手机网关 HTTPS 集成', () => {
     })
     expect(tooLarge.status).toBe(413)
 
+    const onlineId = (await deviceStore.list())[0]!.id
+    expect(gateway?.isDeviceOnline(onlineId)).toBe(false)
     const stream = openEventStream(token)
     await stream.ready
+    expect(gateway?.isDeviceOnline(onlineId)).toBe(true)
     router.emit('server.evt', { targetId: 'local', name: 'term.data', payload: { termId: 't1', seq: 1, data: 'dGVzdA==' } })
     router.emit('target.state', { id: 'local', state: 'ready' })
     expect(await stream.event).toEqual({
@@ -910,6 +940,7 @@ describe('手机网关 HTTPS 集成', () => {
     if (!deviceId) throw new Error('配对后缺少设备 id')
     await deviceStore.revoke(deviceId)
     gateway?.disconnectDevice(deviceId)
+    expect(gateway?.isDeviceOnline(deviceId)).toBe(false)
     const revoked = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
     expect(revoked.status).toBe(401)
   }, 20_000)
@@ -1636,7 +1667,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect(calls).toEqual([
         { targetId: 'local', agent: 'codex', method: 'thread/resume', params: { threadId: params.threadId, excludeTurns: true } },
         { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
-          threadId: params.threadId, cursor: 'newest', limit: 8, sortDirection: 'desc', itemsView: 'full',
+          threadId: params.threadId, cursor: 'newest', limit: 32, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
       calls.length = 0
@@ -1648,7 +1679,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect(calls).toEqual([
         { targetId: 'local', agent: 'codex', method: 'thread/read', params: { threadId: params.threadId, includeTurns: false } },
         { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
-          threadId: params.threadId, cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
+          threadId: params.threadId, cursor: null, limit: 32, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
       expect((await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params: {} }, token)).status).toBe(400)
@@ -1767,7 +1798,7 @@ describe('手机网关 HTTPS 集成', () => {
     }
   }, 20_000)
 
-  it('Agent 回放只到请求设备，实时时序与游标前的审批保留', async () => {
+  it('Agent 分页回放只到请求设备，跨页重复的未决审批只发一次，保留游标前的审批', async () => {
     const a = await deviceStore.add({ name: '重连手机', ip: '127.0.0.1', now })
     const b = await deviceStore.add({ name: '在线手机', ip: '127.0.0.1', now })
     const seen: GatewayEvent[] = []
@@ -1782,6 +1813,7 @@ describe('手机网关 HTTPS 集成', () => {
     const agent = 'claude'
     const delta = { method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'r', itemId: 'i', delta: 'test' } }
     const request = { id: 19, method: 'item/commandExecution/requestApproval', params: { threadId: 't' } }
+    const recent = { ...request, id: 20 }
     const backgroundTaskSnapshot = { method: 'qingcode/backgroundTasks/snapshot', params: {
       threads: [{ threadId: 't', tasks: [{ id: 'build', type: 'local_bash', description: '构建' }] }],
     } }
@@ -1791,10 +1823,11 @@ describe('手机网关 HTTPS 集成', () => {
       cursors.push(params.sinceSeq as number)
       if (params.sinceSeq === 2) {
         router.emit('codex.recv', { targetId, agent, seq: 5, msg: finished })
-        return { events: [{ seq: 3, msg: delta }], lastSeq: 4, truncated: false,
-          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true, backgroundTaskSnapshot, pendingInteractionIds: [19] }
+        return { events: [{ seq: 3, msg: recent }], lastSeq: 4, truncated: false,
+          next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true, backgroundTaskSnapshot, pendingInteractionIds: [19, 20] }
       }
-      return { events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }], lastSeq: 4, truncated: false, next: null, accessModes: true }
+      return { events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }, { seq: 3, msg: recent }],
+        lastSeq: 4, truncated: false, next: null, accessModes: true }
     }
     try {
       await Promise.all([first.ready, second.ready])
@@ -1806,12 +1839,12 @@ describe('手机网关 HTTPS 集成', () => {
       await Promise.all([first.event, second.event])
       expect(cursors).toEqual([2, 3])
       expect(seen).toMatchObject([
-        { payload: { seq: 3, replay: true } },
+        { payload: { seq: 3, replay: true, msg: recent } },
         { payload: { seq: 4, replay: true } },
         { payload: { seq: 1, replay: true, msg: request } },
         { payload: { seq: null, replay: true, msg: backgroundTaskSnapshot, backgroundTaskSeq: 4 } },
         { payload: { agent, seq: 5, msg: finished } },
-        { name: 'mobile.replay.complete', payload: { pendingInteractionIds: [19] } },
+        { name: 'mobile.replay.complete', payload: { pendingInteractionIds: [19, 20] } },
       ])
       expect(other).toMatchObject([{ payload: { agent, seq: 5, msg: finished } }])
     } finally {
@@ -1885,4 +1918,53 @@ describe('手机网关 HTTPS 集成', () => {
       gateway?.setTerminalEnabled(false)
     }
   }, 20_000)
+
+  it('Hub 独立监听只接受原生 TLS，临时码轮换、超时和并发消费不影响局域网', async () => {
+    const current = gateway!
+    const hubPort = await current.openHubListener(certificate!)
+    const hub = (path: string, body?: unknown, token?: string) =>
+      requestJson(path, body === undefined ? 'GET' : 'POST', body, token, {}, undefined, hubPort)
+    const pair = (code: string) => hub('/pair', { code, deviceName: 'Hub' })
+    try {
+      expect(await current.openHubListener(certificate!)).toBe(hubPort)
+      expect(hubPort).not.toBe(port)
+      expect((await hub('/probe')).json()).toMatchObject({ fingerprint: certificate!.fingerprint })
+      current.setWebOrigin('https://qingcode.example.test')
+      current.configureWebHttp(true)
+      expect((await requestJson('/web/probe', 'GET', undefined, undefined,
+        { Host: 'qingcode.example.test' }, undefined, hubPort)).status).toBe(404)
+      await expect(requestJson('/web/', 'GET', undefined, undefined, {}, hubPort)).rejects.toThrow()
+      expect((await pair(PAIR_CODE)).status).toBe(401)
+      const expired = current.issueHubCode()
+      now += 300_000
+      expect((await pair(expired)).status).toBe(401)
+      const replaced = current.issueHubCode()
+      const code = current.issueHubCode()
+      expect(code).toMatch(/^[a-zA-Z0-9_-]{20}$/)
+      expect((await pair(replaced)).status).toBe(401)
+      expect((await requestJson('/pair', 'POST', { code })).status).toBe(401)
+      for (let i = 0; i < 9; i++) await pair('invalid')
+      expect((await pair('invalid')).status).toBe(429)
+      const results = await Promise.all([pair(code), pair(code)])
+      expect(results.map((item) => item.status).sort()).toEqual([200, 401])
+      const { token } = results.find((item) => item.status === 200)!.json() as { token: string }
+      const list = { method: 'targets.list', params: {} }
+      expect((await hub('/rpc', list, token)).status).toBe(200)
+      expect((await deviceStore.list()).find((item) => item.name === 'Hub')?.lastIp).toBe('hub')
+      expect((await requestJson('/rpc', 'POST', list, token)).status).toBe(200)
+      await current.stop()
+      expect((await hub('/rpc', list, token)).status).toBe(200)
+      const old = current.issueHubCode()
+      await current.closeHubListener()
+      expect(() => current.issueHubCode()).toThrow()
+      const newPort = await current.openHubListener(certificate!)
+      expect((await requestJson('/pair', 'POST', { code: old }, undefined, {}, undefined, newPort)).status).toBe(401)
+    } finally {
+      await current.closeHubListener()
+      current.setWebOrigin('')
+      current.configureWebHttp(false)
+      await current.start(port, certificate!)
+    }
+    expect((await requestJson('/probe', 'GET')).status).toBe(200)
+  })
 })

@@ -202,6 +202,41 @@ describe('TargetManager', () => {
     }
   })
 
+  it.each(['完成', '失败', '手动断开'] as const)('旧 Server 断开后等待替换命令%s再处理重连', async (outcome) => {
+    vi.useFakeTimers()
+    let finish!: (updated: boolean) => void
+    let replacementSignal: AbortSignal | undefined
+    const replacement = new Promise<boolean>((resolve) => { finish = resolve })
+    const stale = Object.assign(new FakeLink(), {
+      retryUpgrade: vi.fn((signal: AbortSignal) => {
+        replacementSignal = signal
+        return replacement
+      }),
+    })
+    const { manager, hooks, links } = harness(() => links.length ? new FakeLink() : stale)
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      expect(stale.retryUpgrade).toHaveBeenCalledOnce()
+      hooks[0]?.onClose(new ServerClientError('server_restart', '旧 Server 正在重启'))
+      await vi.advanceTimersByTimeAsync(2_000)
+      await manager.checkAfterResume()
+      expect(replacementSignal?.aborted).toBe(false)
+      expect(links).toHaveLength(1)
+
+      if (outcome === '手动断开') {
+        manager.disconnect('local')
+        expect(replacementSignal?.aborted).toBe(true)
+      }
+      finish(outcome === '完成')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(links).toHaveLength(outcome === '手动断开' ? 1 : 2)
+      expect(manager.getState('local')).toBe(outcome === '手动断开' ? 'idle' : 'ready')
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
   it('旧版每分钟检查一次，有终端时保持旧版，终端结束后更新', async () => {
     vi.useFakeTimers()
     const link = Object.assign(new FakeLink(), { retryUpgrade: vi.fn(async () => true) })

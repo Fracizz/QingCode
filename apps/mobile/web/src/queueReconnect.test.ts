@@ -140,6 +140,21 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     expect(queue()).toEqual([])
 
     sendUnavailable = true
+    await expect(advance(state().send('自动重试仍失败'), 100)).resolves.toBe(true)
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(sent('自动重试仍失败')).toHaveLength(2)
+    expect(queue()[0]).toMatchObject({ text: '自动重试仍失败', sending: false, error: '目标未连接' })
+    const failedId = queue()[0]!.id
+    sendUnavailable = false
+    await advance(state().retryQueuedSend(), 1800)
+    expect(sent('自动重试仍失败')).toHaveLength(3)
+    for (const [, , params] of sent('自动重试仍失败')) {
+      expect(params).toMatchObject({ msg: { params: { clientUserMessageId: failedId } } })
+    }
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '自动重试仍失败')).toHaveLength(1)
+    expect(queue()).toEqual([])
+
+    sendUnavailable = true
     await expect(advance(state().send('等待重试时移除'), 100)).resolves.toBe(true)
     state().removeQueuedSend(queue()[0]!.id)
     sendUnavailable = false
@@ -231,6 +246,10 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '结果丢失')).toHaveLength(1)
     expect(queue()[0]).toMatchObject({ text: '结果丢失', sending: false, error: UNCONFIRMED_QUEUED_SEND })
     expect(sent('结果丢失')).toHaveLength(1)
+    await advance(state().retryQueuedSend(), 1800)
+    expect(queue()).toEqual([])
+    expect(sent('结果丢失')).toHaveLength(1)
+    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '结果丢失')).toHaveLength(1)
 
     opened.mockRejectedValue(new Error('电脑当前不可达'))
     await disconnect()

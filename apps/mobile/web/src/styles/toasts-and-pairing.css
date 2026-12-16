@@ -87,7 +87,9 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 40px;
+  min-height: 44px;
+  padding: 6px 0;
+  line-height: 1.45;
 }
 
 .qn-onboard-steps li + li { border-top: 1px solid var(--qn-edge); }
@@ -106,6 +108,14 @@
 }
 
 .qn-onboard .qn-empty-action { margin-top: 0; }
+
+.qn-onboard-hint {
+  margin: 0;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
 
 .qn-imported {
   display: flex;

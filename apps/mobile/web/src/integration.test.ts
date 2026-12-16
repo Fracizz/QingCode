@@ -13,6 +13,9 @@ import { defaultAgentFor, displayedAccessMode, selectedAccessMode, selectedCompa
 import { EventStreamController } from './transport'
 import type { AgentKind, ProbeResult, Project } from './types'
 import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useWorkspace } from './workspace'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -57,10 +60,12 @@ describe('模拟网关全链路', () => {
       await state().selectProject('p-local')
       useApp.setState({ page: 'chat', selectedAgent: agent, selectedThreadId: null })
       const png = 'data:image/png;base64,QUJD'
+      state().setDraftText('第一条')
       const sending = state().send('第一条', [{ type: 'image', url: png }])
       const key = draftKey(conn.id, 'local', 'p-local', agent, null, conn.fp)
       const preview = state().sendPreviews[key]
       expect(preview).toMatchObject({ text: '第一条', pending: true, images: [png] })
+      expect(state().draftText).toBe('')
       expect(state().selectedThreadId).toBeNull()
 
       releaseStart()
@@ -72,8 +77,11 @@ describe('模拟网关全链路', () => {
 
       rejectTurn = true
       state().setDraftText('第二条')
-      await expect(state().send('第二条')).resolves.toBe(false)
-      expect(state().draftText).toBe('第二条')
+      const second = state().send('第二条')
+      expect(state().draftText).toBe('')
+      state().setDraftText('同时写的下一条')
+      await expect(second).resolves.toBe(false)
+      expect(state().draftText).toBe('第二条\n\n同时写的下一条')
       expect(users()).toMatchObject([
         { id: preview?.id, text: '第一条' },
         { text: '第二条', sendError: 'unconfirmed' },
@@ -352,6 +360,66 @@ describe('模拟网关全链路', () => {
     }
   })
 
+  it('导入局域网候选后保留公网主地址，手工改地址仍沿用现有授权', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const before = new Set(state().connections.map(({ id }) => id))
+    const pairing = { host: 'hub.example.com', port: 9101, lan: '10.20.30.40:38500', name: 'Hub 电脑', fp: MOCK_FP, code: 'mock1234' }
+    const pair = vi.spyOn(gateway, 'pair')
+    try {
+      state().openAddForm()
+      state().setFormPaste(buildConnectionInfo(pairing).text)
+      state().parsePaste()
+      await state().pairAndSave()
+      const conn = state().connections.find(({ id }) => !before.has(id))!
+      expect(conn).toMatchObject({ host: pairing.host, port: pairing.port, lan: pairing.lan })
+      expect(parseConnections(await gateway.storageGet('connections'))).toContainEqual(conn)
+
+      state().openEditForm(conn.id)
+      state().updateDraft('port', '9102')
+      await state().saveEdit()
+      const updated = state().connections.find(({ id }) => id === conn.id)
+      expect(updated).toMatchObject({ host: pairing.host, port: 9102, token: conn.token })
+      expect(updated).not.toHaveProperty('lan')
+      expect(pair).toHaveBeenCalledTimes(1)
+    } finally {
+      pair.mockRestore()
+      for (const { id } of state().connections) if (!before.has(id)) await state().removeConnection(id)
+    }
+  })
+
+  it('局域网配对的电脑改走 Hub 时沿用授权，私网地址保留为候选线路', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const before = new Set(state().connections.map(({ id }) => id))
+    const pair = vi.spyOn(gateway, 'pair')
+    const hubHost = `${'a'.repeat(32)}.203.0.113.10.qnhub.invalid`
+    try {
+      state().openAddForm()
+      state().setFormPaste(buildConnectionInfo({ host: '192.168.1.20', port: 38500, name: '局域网电脑', fp: MOCK_FP, code: 'mock1234' }).text)
+      state().parsePaste()
+      await state().pairAndSave()
+      const conn = state().connections.find(({ id }) => !before.has(id))!
+      expect(conn).not.toHaveProperty('lan')
+
+      await state().routeViaHub(conn.id, hubHost, 16003)
+      const updated = state().connections.find(({ id }) => id === conn.id)!
+      expect(updated).toEqual({ ...conn, host: hubHost, port: 16003, lan: '192.168.1.20:38500' })
+      expect(parseConnections(await gateway.storageGet('connections'))).toContainEqual(updated)
+      expect(state().activeId).toBe(conn.id)
+      expect(pair).toHaveBeenCalledTimes(1)
+
+      // 再次点连接时地址已是 Hub，不再改写记录。
+      await state().routeViaHub(conn.id, hubHost, 16003)
+      expect(state().connections.find(({ id }) => id === conn.id)).toBe(updated)
+    } finally {
+      pair.mockRestore()
+      for (const { id } of state().connections) if (!before.has(id)) await state().removeConnection(id)
+    }
+  })
+
   it('从剪贴板导入到流式回复都能走通', async () => {
     let port!: MockNativePort
     const gateway = createGateway((hub) => port = new MockNativePort(hub))
@@ -444,8 +512,11 @@ describe('模拟网关全链路', () => {
     expect(discoveryRequests).toContainEqual({
       targetId: 'local', method: 'codex.status', params: { agent: 'pi' },
     })
-    expect(discoveryRequests.filter((params) => (params as { method?: string }).method === 'codex.status')).toHaveLength(3)
-    expect(discoveryRequests).not.toContainEqual(expect.objectContaining({ method: 'codex.open' }))
+    // Claude 默认只读元数据，daemon 总报告未运行，首页直接打开它；Codex 和 pi 只接已运行的。
+    expect(discoveryRequests.filter((params) => (params as { method?: string }).method === 'codex.status')).toHaveLength(2)
+    expect(discoveryRequests.filter((params) => (params as { method?: string }).method === 'codex.open')).toEqual([
+      { targetId: 'local', method: 'codex.open', params: { agent: 'claude' } },
+    ])
     expect(discoveryRequests).not.toContainEqual(expect.objectContaining({
       method: 'codex.attach', params: expect.objectContaining({ agent: 'pi' }),
     }))
@@ -470,6 +541,15 @@ describe('模拟网关全链路', () => {
     }
     await expect(staleDiscovery).resolves.toEqual([])
     discovery.mockRestore()
+
+    // 下拉刷新是明确请求：未运行的 Agent 也打开读取；这里 pi 未安装，打开失败后只是没有结果。
+    const manualDiscovery = vi.spyOn(gateway, 'rpc')
+    const manualThreads = await state().discoverWorkspaceSessions([discoveryProject], true)
+    expect(manualThreads.map((thread) => thread.agent).sort()).toEqual(['claude', 'codex'])
+    expect(manualDiscovery.mock.calls).toContainEqual([
+      edited, 'server.req', { targetId: 'local', method: 'codex.open', params: { agent: 'pi' } },
+    ])
+    manualDiscovery.mockRestore()
 
     state().requestConnect('ssh-93')
     expect(state().credential?.targetId).toBe('ssh-93')
@@ -529,6 +609,60 @@ describe('模拟网关全链路', () => {
     }
     await state().refreshThreads()
     expect(state().agentErrors.codex).toBeUndefined()
+
+    // 其他读取失败同样保留正在显示的会话，不能一次抖动就把整组清空。
+    const listFailure = vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+      const [, method, params] = args
+      const request = params as { agent?: string; msg?: { id: string; method: string } }
+      if (method !== 'codex.send' || request.agent !== 'codex' || request.msg?.method !== 'thread/list') return gatewayRpc(...args)
+      state().handleGatewayEvent({ name: 'codex.recv', payload: {
+        targetId: 'local', agent: 'codex', seq: null,
+        msg: { id: request.msg.id, error: { code: -32000, message: 'rollout 读取失败' } },
+      } })
+      return Promise.resolve(undefined) as ReturnType<typeof gateway.rpc>
+    })
+    try {
+      await state().refreshThreads()
+      expect(state().agentErrors.codex).toBeTruthy()
+      expect(state().threadsError).toBeNull()
+      expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toEqual(['codex:t-demo', 'claude:c-demo'])
+    } finally {
+      listFailure.mockRestore()
+    }
+
+    // 下拉刷新只等各 Agent 的首页，Codex 的后续分页在后台继续合并。
+    let releaseSecondPage!: () => void
+    const secondPageGate = new Promise<void>((resolve) => { releaseSecondPage = resolve })
+    const twoPages = vi.spyOn(gateway, 'rpc').mockImplementation((...args) => {
+      const [, method, params] = args
+      const request = params as { agent?: string; msg?: { id: string; method: string; params: { cursor?: string } } }
+      if (method !== 'codex.send' || request.agent !== 'codex' || request.msg?.method !== 'thread/list') return gatewayRpc(...args)
+      const { id, params: listParams } = request.msg
+      const reply = (result: unknown) => state().handleGatewayEvent({ name: 'codex.recv', payload: {
+        targetId: 'local', agent: 'codex', seq: null, msg: { id, result },
+      } })
+      const thread = (threadId: string, updatedAt: number) => ({
+        id: threadId, preview: threadId, name: threadId, cwd: 'D:\\code\\qingcode-next', createdAt: updatedAt, updatedAt,
+        status: { type: 'idle' }, turns: [], modelProvider: 'openai', source: 'cli', path: null, cliVersion: '0', gitInfo: null,
+      })
+      if (listParams.cursor) void secondPageGate.then(() => reply({ data: [thread('t-older', 1)], nextCursor: null, backwardsCursor: null }))
+      else reply({ data: [thread('t-demo', 2)], nextCursor: 'page-2', backwardsCursor: null })
+      return Promise.resolve(undefined) as ReturnType<typeof gateway.rpc>
+    })
+    try {
+      await state().refreshThreads({ untilFirstPage: true })
+      expect(state().threadsLoading).toBe(true)
+      expect(state().threads.some((item) => item.id === 't-demo')).toBe(true)
+      const full = state().refreshThreads()
+      releaseSecondPage()
+      await full
+      expect(state().threadsLoading).toBe(false)
+      expect(state().threads.map((item) => `${item.agent}:${item.id}`)).toContain('codex:t-older')
+    } finally {
+      releaseSecondPage()
+      twoPages.mockRestore()
+    }
+    await state().refreshThreads()
 
     const cursors: (string | null)[] = []
     // 打开 Claude 会话后会另外按轮次摘要到更早的页里补读计划清单。

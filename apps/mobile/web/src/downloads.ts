@@ -1,6 +1,6 @@
 // 网页把原文件交给浏览器下载。Android 的原生前台服务另有应用内进度和完成提示。
 import { t, translateMessage } from '@qn/codex-client'
-import { callDevice, getGateway } from './client'
+import { callDevice, deviceConnectionParams, getGateway } from './client'
 import { projectConnection, type DeviceDownload, type ProjectFile } from './projectApi'
 import { toast, type ToastTone } from './toast'
 import type { Project } from './types'
@@ -28,7 +28,7 @@ export async function startProjectDownload(
   if (!connection) throw new Error(t('请先连接电脑'))
   // 原生前台服务经网关逐块读取完整原文件，退出预览或切到后台时继续。
   const started = await callDevice<DeviceDownload | null>('download.start', {
-    host: connection.host, port: connection.port, fp: connection.fp, token: connection.token,
+    ...await deviceConnectionParams(connection),
     projectId: project.id, targetId: project.targetId, path: file.path, name: file.name, size: file.size,
   }, 300_000)
   if (started) {

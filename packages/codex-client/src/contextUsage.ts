@@ -1,8 +1,15 @@
 import { getLocale, t } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { ItemView, ThreadView } from './conversation'
+import type { TerminalChatState } from './terminalChat'
 
-export type ContextUsage = { percent: number; used: number; window: number }
+export type ContextUsage = {
+  percent: number
+  used: number
+  window: number
+  /** 按自动压缩窗口计算且小于模型完整窗口时，另给出后者。 */
+  modelWindow?: number
+}
 
 export type EstimatedTurnUsage = { tokens: number }
 
@@ -19,15 +26,21 @@ function nonnegative(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 }
 
-/** 缺少本轮 token 数或上下文窗口时无法估计占用。 */
+/**
+ * 缺少本轮 token 数或上下文窗口时无法估计占用。
+ * 有自动压缩窗口时与 Claude CLI 状态栏口径一致：输入 token（含缓存）除以自动压缩窗口。
+ */
 export function contextUsage(value: unknown): ContextUsage | null {
   if (typeof value !== 'object' || value === null) return null
-  const usage = value as { modelContextWindow?: unknown; last?: { totalTokens?: unknown } }
-  const window = usage.modelContextWindow
-  const used = usage.last?.totalTokens
+  const usage = value as { modelContextWindow?: unknown; autoCompactWindow?: unknown; last?: { totalTokens?: unknown; inputTokens?: unknown } }
+  const compactWindow = nonnegative(usage.autoCompactWindow)
+  const window = compactWindow || usage.modelContextWindow
+  const used = compactWindow ? nonnegative(usage.last?.inputTokens) ?? usage.last?.totalTokens : usage.last?.totalTokens
   if (typeof window !== 'number' || !Number.isFinite(window) || window <= 0
     || typeof used !== 'number' || !Number.isFinite(used) || used < 0) return null
-  return { used, window, percent: Math.min(100, Math.round((used / window) * 100)) }
+  const modelWindow = nonnegative(usage.modelContextWindow)
+  return { used, window, percent: Math.min(100, Math.round((used / window) * 100)),
+    ...(modelWindow !== null && modelWindow > window ? { modelWindow } : {}) }
 }
 
 type UsageReport = Partial<Record<'totalTokens' | 'inputTokens' | 'cachedInputTokens' | 'cacheWriteInputTokens' | 'outputTokens' | 'reasoningOutputTokens', unknown>>
@@ -43,7 +56,7 @@ function usageRows(snapshot?: UsageReport) {
     ? [] : [{ label, count, included }])
 }
 
-export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: ThreadView) {
+export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: ThreadView, terminal?: TerminalChatState) {
   const usage = contextUsage(value)
   const report = typeof value === 'object' && value !== null
     ? value as { last?: UsageReport; total?: UsageReport; estimated?: unknown }
@@ -69,14 +82,17 @@ export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: T
       stats: [
         { label: t('已用'), count: usage.used },
         { label: t('剩余'), count: Math.max(0, usage.window - usage.used) },
-        { label: t('窗口上限'), count: usage.window },
+        ...(usage.modelWindow === undefined ? [{ label: t('窗口上限'), count: usage.window }] : [
+          { label: t('自动压缩窗口'), count: usage.window },
+          { label: t('模型完整窗口'), count: usage.modelWindow },
+        ]),
       ],
       estimated: report?.estimated === true,
     },
     recent,
     session: sessionTokens === null ? null : { title: t('对话累计用量'), tokens: sessionTokens, rows: usageRows(session),
       estimatedCost: sessionCost === null ? null : formatEstimatedUsd(sessionCost) },
-    tools: thread ? turnToolUsage(thread) : null,
+    tools: terminal ? terminalToolUsage(terminal) : thread ? turnToolUsage(thread) : null,
   }
 }
 
@@ -106,10 +122,19 @@ function turnToolUsage(thread: ThreadView) {
   if (!turn?.itemIds.length) return null
   // 只统计这一轮实际收到的调用条目，重放、结束通知与子代理状态更新不重复计数。
   const ids = new Set(turn.itemIds)
+  return toolUsage(thread.items.filter((item) => ids.delete(item.id)), !!activeId)
+}
+
+function terminalToolUsage({ items, working, blocked }: TerminalChatState) {
+  // 终端没有结构化轮次 ID。历史页没有读到本轮提问时不显示不完整的计数。
+  const start = items.findLastIndex((item) => item.kind === 'user')
+  return start < 0 ? null : toolUsage(items.slice(start + 1), working || blocked)
+}
+
+function toolUsage(items: ItemView[], active: boolean) {
   const counts = new Map<string, number>()
   let total = 0
-  for (const item of thread.items) {
-    if (!ids.delete(item.id)) continue
+  for (const item of items) {
     const name = toolName(item)
     if (!name) continue
     counts.set(name, (counts.get(name) ?? 0) + 1)
@@ -123,7 +148,7 @@ function turnToolUsage(thread: ThreadView) {
     const count = total - visible.reduce((shown, row) => shown + row.count, 0)
     visible.push({ label: t('其余工具'), count })
   }
-  return { title: activeId ? t('本轮工具调用') : t('最近一轮工具调用'), total, rows: visible }
+  return { title: active ? t('本轮工具调用') : t('最近一轮工具调用'), total, rows: visible }
 }
 
 export function formatTokenCount(value: number): string {

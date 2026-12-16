@@ -1,6 +1,11 @@
 import { asyncQuestionAnswerState, isAbsolutePath, joinPath, normalizePath, projectPathKey,
   type ApprovalView, type ItemView, type ThreadView } from '@qn/codex-client'
 
+/** 卡片只用到轮次和条目，终端聊天据此提供等价数据。 */
+export type DeliveryView = Pick<ThreadView, 'items' | 'status' | 'activeTurnId' | 'turns'>
+/** 等用户处理的审批或提问。 */
+export type DeliveryAttention = { key: string; title: string; question: boolean }
+
 type Command = Extract<ItemView, { kind: 'command' }>
 type ChangedFile = { path: string; diff?: string }
 type Check = { command: Command; label: string; status: 'running' | 'passed' | 'failed' }
@@ -22,23 +27,28 @@ function checkLabel(command: string): string | undefined {
   if (checkProgram.test(script) || (script !== label && checkScript.test(script))) return label
 }
 
-export function turnDelivery(view: ThreadView | undefined, cwd: string): { files: ChangedFile[]; checks: Check[] } {
+export function turnDelivery(view: DeliveryView | undefined, cwd: string): { files: ChangedFile[]; checks: Check[] } {
   if (!view) return { files: [], checks: [] }
   const turn = view.activeTurnId ? view.turns?.findLast(({ id }) => id === view.activeTurnId)
     : view.status === 'running' ? undefined : view.turns?.at(-1)
   const remaining = new Set(turn?.itemIds)
   const files = new Map<string, ChangedFile>()
   const checks = new Map<string, Check | null>()
+  const addFiles = (changes: readonly ChangedFile[]) => {
+    for (const change of changes) {
+      const path = isAbsolutePath(change.path) ? normalizePath(change.path) : cwd ? joinPath(cwd, change.path) : change.path
+      const key = projectPathKey(path)
+      if (key && !files.has(key)) files.set(key, { path, diff: change.diff })
+    }
+  }
   for (let index = view.items.length - 1; index >= 0 && remaining.size; index--) {
     const item = view.items[index]!
     if (!remaining.delete(item.id)) continue
     if (item.kind === 'fileChange' && item.status === 'completed') {
-      for (const change of item.changes) {
-        const path = isAbsolutePath(change.path) ? normalizePath(change.path) : cwd ? joinPath(cwd, change.path) : change.path
-        const key = projectPathKey(path)
-        if (key && !files.has(key)) files.set(key, { path, diff: change.diff })
-      }
+      addFiles(item.changes)
     } else if (item.kind === 'command') {
+      // 命令失败也可能已经改了文件。
+      if (item.fileChanges) addFiles(item.fileChanges)
       const label = checkLabel(item.command)
       const key = JSON.stringify([projectPathKey(item.cwd || cwd), label])
       if (!label || checks.has(key)) continue
@@ -57,6 +67,10 @@ export function turnDelivery(view: ThreadView | undefined, cwd: string): { files
 
 export function approvalAttentionKey(requestId: ApprovalView['requestId']): string {
   return `approval:${JSON.stringify(requestId)}`
+}
+
+export function approvalAttention(approvals: readonly ApprovalView[]): DeliveryAttention[] {
+  return approvals.map(({ requestId, title, questions }) => ({ key: approvalAttentionKey(requestId), title, question: !!questions }))
 }
 
 export function unansweredDeliveryQuestions(items: readonly ItemView[], queue?: readonly { text: string }[]) {

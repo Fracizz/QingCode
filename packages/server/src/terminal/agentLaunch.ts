@@ -4,9 +4,13 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  AGENT_CAPABILITIES,
   agentTerminalArgs,
   agentTerminalPresetsSessionId,
   isAgentSessionId,
+  isTerminalModelId,
+  normalizeTerminalForkName,
+  TERMINAL_EFFORT_LEVELS,
   type AgentKind,
   type ScheduleRuntime,
   type TermAgentInfo,
@@ -17,6 +21,7 @@ import { agentConfigEnv, parseAgentConfigDir } from '../agentHost'
 import { claudeCandidates, defaultClaudeResolveEnv } from '../claude/resolve'
 import { codexCandidates, defaultCodexResolveEnv } from '../codexHost'
 import { piCandidates } from '../pi/resolve'
+import { compareVersions } from '../workspace/agents/updatesLogic'
 
 const KINDS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 const RUNTIME_KEYS = ['codexPath', 'codexHome', 'claudePath', 'claudeConfigDir', 'piPath'] as const
@@ -63,6 +68,24 @@ export function parseAgentLaunch(value: unknown, platform: NodeJS.Platform = pro
     if (raw.fork && !launch.from) throw paramsError('agent.fork 需要同时提供 agent.from')
     launch.fork = raw.fork
   }
+  if (launch.fork) {
+    const name = normalizeTerminalForkName(raw.forkName)
+    if (name) launch.forkName = name
+  }
+  // 模型与强度会成为 CLI 参数，只接受模型 ID 字符集和官方档位；续接与分支沿用原会话配置。
+  if (raw.model !== undefined) {
+    if (kind !== 'claude' || launch.from || typeof raw.model !== 'string' || !isTerminalModelId(raw.model)) {
+      throw paramsError('agent.model 只能用于新建 Claude 会话，且必须是合法的模型 ID')
+    }
+    launch.model = raw.model
+  }
+  if (raw.effort !== undefined) {
+    if (kind !== 'claude' || launch.from || typeof raw.effort !== 'string' || !TERMINAL_EFFORT_LEVELS.includes(raw.effort)) {
+      throw paramsError('agent.effort 只能用于新建 Claude 会话，且必须是官方档位')
+    }
+    launch.effort = raw.effort
+  }
+  if (raw.newChat === true && !launch.from && AGENT_CAPABILITIES[kind].terminalChat) launch.newChat = true
   return launch
 }
 
@@ -92,6 +115,8 @@ export interface AgentLaunchPlan {
   /** 叠加到终端环境上的变量 */
   env: Record<string, string>
   info: TermAgentInfo
+  /** 实际经 `--effort` 传给 CLI 的档位，作为终端聊天的初始思考强度 */
+  effort?: string
 }
 
 function windowsPowerShell(env: NodeJS.ProcessEnv): string {
@@ -100,14 +125,27 @@ function windowsPowerShell(env: NodeJS.ProcessEnv): string {
 }
 
 /** 追加到 CLI 的参数与环境，如 Claude 状态 Hook 的 `--settings`（见 claudeHookServer.ts）。 */
-export type AgentLaunchExtras = { args: string[]; env: Record<string, string> }
+export type AgentLaunchExtras = {
+  args: string[]
+  env: Record<string, string>
+  /** 普通 Claude 终端在返回 Shell 之前使聊天输入失效。 */
+  markClaudeExit?: boolean
+}
 
-export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras): AgentLaunchPlan {
+const FORK_NAME_ENV = 'QINGCODE_TERMINAL_FORK_NAME'
+
+export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras, version?: string): AgentLaunchPlan {
   const { kind, from, fork } = launch
   const runtime = launch.runtime ?? {}
   const sessionId = agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined
   const executable = deps.resolveExecutable(kind, runtime) ?? kind
-  const cliArgs = [...(extras?.args ?? []), ...agentTerminalArgs(kind, { sessionId: from && !fork ? undefined : sessionId, from, fork })]
+  // 旧版 CLI 不认识 --effort 会直接退出；版本未知或过低时只传模型，强度沿用 CLI 自身配置。
+  const effortSince = AGENT_CAPABILITIES[kind].terminalEffortFlagSince
+  const effort = launch.effort && version && effortSince && (compareVersions(version, effortSince) ?? -1) >= 0 ? launch.effort : undefined
+  const cliArgs = [...(extras?.args ?? []), ...agentTerminalArgs(kind, {
+    sessionId: from && !fork ? undefined : sessionId, from, fork,
+    ...(!from && launch.model ? { model: launch.model } : {}), ...(!from && effort ? { effort } : {}),
+  })]
 
   const configEnv: Record<string, string> = {}
   if (kind === 'claude' && runtime.claudeConfigDir) {
@@ -120,22 +158,37 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   // 用 pi 官方的进程级开关直接开启自报（只作用于本进程，不改用户配置）。
   if (kind === 'pi') configEnv.PI_PROGRAM_STATUS = '1'
   if (extras) Object.assign(configEnv, extras.env)
+  const since = AGENT_CAPABILITIES[kind].terminalForkNameSince
+  const supportsName = version && since && (compareVersions(version, since) ?? -1) >= 0
+  let forkName = from && fork && supportsName ? normalizeTerminalForkName(launch.forkName) : undefined
+  if (forkName && deps.platform === 'win32') {
+    // Windows PowerShell 把参数转为原生命令行；批处理包装还会再经过 cmd 解析。
+    const unsafe = /\.(cmd|bat)$/i.test(executable) ? /["%!^&|<>()]/g : /"/g
+    forkName = forkName.replace(unsafe, (char) => String.fromCharCode(char.charCodeAt(0) + 0xfee0))
+  }
+  // 名称来自对话标题，交给 Shell 以数据展开，不能嵌入启动脚本。
+  if (forkName) configEnv[FORK_NAME_ENV] = forkName
   const info: TermAgentInfo = {
     kind,
     ...(sessionId ? { sessionId } : {}),
     ...(from ? { from } : {}),
     ...(fork ? { fork: true } : {}),
+    ...(forkName ? { forkName } : {}),
   }
 
   if (deps.platform === 'win32') {
     // ConPTY 后端会给每个参数加引号，.cmd 包装经 cmd /c 转义不可靠；交给 PowerShell 的 & 调用，退出后保留 Shell。
-    const command = `& ${[executable, ...cliArgs].map(quotePowerShell).join(' ')}`
-    return { shell: windowsPowerShell(deps.env), args: ['-NoLogo', '-NoExit', '-Command', command], env: configEnv, info }
+    const nameArg = !forkName ? '' : kind === 'claude' ? ` ('--name=' + $env:${FORK_NAME_ENV})` : ` '--name' $env:${FORK_NAME_ENV}`
+    let command = `& ${[executable, ...cliArgs].map(quotePowerShell).join(' ')}${nameArg}`
+    if (extras?.markClaudeExit) command += "; [Console]::Write(([char]27).ToString() + ']777;qn-claude-exit' + [char]7)"
+    return { shell: windowsPowerShell(deps.env), args: ['-NoLogo', '-NoExit', '-Command', command], env: configEnv, info, ...(effort && !from ? { effort } : {}) }
   }
   // 登录 Shell 加载用户 PATH（nvm 等），CLI 退出后 exec 回到交互式 Shell。
   const shell = deps.defaultShell
-  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}; exec ${quotePosix(shell)} -l`
-  return { shell, args: ['-l', '-c', line], env: configEnv, info }
+  const nameArg = !forkName ? '' : kind === 'claude' ? ` --name="$${FORK_NAME_ENV}"` : ` --name "$${FORK_NAME_ENV}"`
+  const mark = extras?.markClaudeExit ? "printf '\\033]777;qn-claude-exit\\007'; " : ''
+  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; ${mark}exec ${quotePosix(shell)} -l`
+  return { shell, args: ['-l', '-c', line], env: configEnv, info, ...(effort && !from ? { effort } : {}) }
 }
 
 function isFile(file: string): boolean {

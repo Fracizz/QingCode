@@ -16,6 +16,8 @@ type UiState = LayoutPrefs & {
   /** 目录选择器要把项目加到哪个目标；为空时用当前活动目标。 */
   directoryPickerTarget: string | null
   threadListReveal: ThreadListReveal | null
+  /** 项目菜单「组成项目组」的一次性请求，由 App 打开创建项目对话框的组合模式。 */
+  projectGroupRequest: { targetId: string; path: string } | null
   /** 侧栏收起再展开时沿用已经应用的最近更新顺序。 */
   recentProjectRecency: ReadonlyMap<string, number> | null
   setSidebarWidth: (width: number) => void
@@ -23,8 +25,10 @@ type UiState = LayoutPrefs & {
   revealThreadList: (request: ThreadListReveal) => void
   finishThreadListReveal: (request: ThreadListReveal) => void
   setChatWidth: (width: ChatWidth) => void
+  toggleTurnDelivery: () => void
   openDirectoryPicker: (targetId?: string) => void
   closeDirectoryPicker: () => void
+  requestProjectGroup: (targetId: string, path: string) => void
 }
 
 const readLayout = (): LayoutPrefs => {
@@ -35,9 +39,9 @@ const readLayout = (): LayoutPrefs => {
   }
 }
 
-const saveLayout = ({ sidebarWidth, sidebarCollapsed, chatWidth }: LayoutPrefs): void => {
+const saveLayout = ({ sidebarWidth, sidebarCollapsed, chatWidth, turnDeliveryCollapsed }: LayoutPrefs): void => {
   try {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ sidebarWidth, sidebarCollapsed, chatWidth }))
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ sidebarWidth, sidebarCollapsed, chatWidth, turnDeliveryCollapsed }))
   } catch {
     // 存储不可用时只影响下次启动的布局记忆。
   }
@@ -48,6 +52,7 @@ export const useUi = create<UiState>((set, get) => ({
   directoryPickerOpen: false,
   directoryPickerTarget: null,
   threadListReveal: null,
+  projectGroupRequest: null,
   recentProjectRecency: null,
 
   setSidebarWidth: (width) => {
@@ -82,6 +87,12 @@ export const useUi = create<UiState>((set, get) => ({
     saveLayout(get())
   },
 
+  toggleTurnDelivery: () => {
+    set({ turnDeliveryCollapsed: !get().turnDeliveryCollapsed })
+    saveLayout(get())
+  },
+
   openDirectoryPicker: (targetId) => set({ directoryPickerOpen: true, directoryPickerTarget: targetId ?? null }),
   closeDirectoryPicker: () => set({ directoryPickerOpen: false, directoryPickerTarget: null }),
+  requestProjectGroup: (targetId, path) => set({ projectGroupRequest: { targetId, path } }),
 }))

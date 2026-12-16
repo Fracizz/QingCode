@@ -1,23 +1,61 @@
 // 手机端「在终端中打开 Agent」的请求：新建对话按默认方式改走终端、对话里「在终端中继续」都经这里，
 // 由根组件 TerminalLauncher 打开全屏终端页，避免依赖某个页面恰好挂载了项目工具。
-import { AGENT_CAPABILITIES } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, terminalForkTitle } from '@qn/codex-client'
+import type { TermAgentLaunch } from '@qn/protocol'
+import { createContext } from 'react'
 import { create } from 'zustand'
-import { agentConversationMode, type MobileAgentSettings } from './agents'
+import { mobileChatEnabled, agentConversationMode, type MobileAgentSettings } from './agents'
 import type { AgentKind, Project } from './types'
 
-export type MobileTerminalLaunch = { kind: AgentKind; from?: string; fork?: boolean }
+export type MobileTerminalLaunch = Omit<TermAgentLaunch, 'runtime'>
+
+/** startedAt：点击的时刻，新建对话的等待从这里连续计起。 */
+export type TerminalLaunchRequest = { desktopId: string; project: Project; launch?: MobileTerminalLaunch; focus?: string; id: number; startedAt?: number }
 
 type LaunchState = {
-  request: { desktopId: string; project: Project; launch?: MobileTerminalLaunch; focus?: string; id: number } | null
+  request: TerminalLaunchRequest | null
+  /** 离开时仍在发送的终端页：保持挂载但不可见，等本次发送核对完再卸载。 */
+  background: TerminalLaunchRequest[]
 }
 
-export const useTerminalLaunch = create<LaunchState>(() => ({ request: null }))
+export const useTerminalLaunch = create<LaunchState>(() => ({ request: null, background: [] }))
+
+// 每个终端页里正在发送的聊天。发送要读终端画面核对回显，页面卸载会中断投递。
+const sending = new Map<number, Set<object>>()
+
+/** 终端聊天上报本页是否有正在进行的发送；后台页的发送全部结束后卸载。 */
+export function reportTerminalLaunchSending(id: number, token: object, busy: boolean): void {
+  let set = sending.get(id)
+  if (busy) {
+    if (!set) sending.set(id, set = new Set())
+    set.add(token)
+    return
+  }
+  if (!set?.delete(token) || set.size) return
+  sending.delete(id)
+  const { background } = useTerminalLaunch.getState()
+  if (background.some((page) => page.id === id)) {
+    useTerminalLaunch.setState({ background: background.filter((page) => page.id !== id) })
+  }
+}
+
+/** 终端页内的聊天经它上报发送状态；不在终端页（如项目工具）时为 null。 */
+export const TerminalLaunchSending = createContext<((token: object, busy: boolean) => void) | null>(null)
+
+/** 同一项目的页面仍在后台发送时，新页面先等它结束：同一台手机对同一终端只能保留一个订阅。 */
+export function waitsForBackground(request: TerminalLaunchRequest, background: TerminalLaunchRequest[]): boolean {
+  return background.some((page) => page.desktopId === request.desktopId &&
+    page.project.targetId === request.project.targetId && page.project.id === request.project.id)
+}
 
 let nextId = 0
 
 /** 打开项目终端页；带 launch 时在其中新建该 Agent 的终端。 */
-export function launchTerminal(desktopId: string, project: Project, launch?: MobileTerminalLaunch): void {
-  useTerminalLaunch.setState({ request: { desktopId, project, launch, id: ++nextId } })
+export function launchTerminal(desktopId: string, project: Project, launch?: MobileTerminalLaunch, sourceTitle?: string): void {
+  const forkName = launch?.fork && AGENT_CAPABILITIES[launch.kind].terminalForkNameSince ? terminalForkTitle(sourceTitle) : undefined
+  useTerminalLaunch.setState({ request: {
+    desktopId, project, launch: launch && forkName ? { ...launch, forkName } : launch, id: ++nextId, startedAt: Date.now(),
+  } })
 }
 
 /** 打开项目终端页并选中已有终端：在终端里运行的会话从对话列表或对话页转到这里。 */
@@ -26,13 +64,21 @@ export function focusTerminal(desktopId: string, project: Project, termId: strin
 }
 
 export function closeTerminalLaunch(): void {
-  useTerminalLaunch.setState({ request: null })
+  const { request, background } = useTerminalLaunch.getState()
+  // 发送尚未核对完时转入后台继续，结束后自动卸载；回到列表不应中断已点发送的消息。
+  if (request && sending.get(request.id)?.size) useTerminalLaunch.setState({ request: null, background: [...background, request] })
+  else useTerminalLaunch.setState({ request: null })
 }
 
-/** 新建对话的入口：terminal 表示在终端打开；fallback 表示电脑设为终端但未开启手机终端，退回对话。 */
-export function newConversationRoute(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' | 'fallback' {
-  if (agentConversationMode(settings, targetId, agent) !== 'terminal') return 'chat'
-  return settings?.terminalEnabled === false ? 'fallback' : 'terminal'
+/**
+ * 新建对话的入口：terminal 表示在终端打开；fallback 表示电脑设为终端但未开启手机终端，退回对话；
+ * unavailable 表示 Agent 只在终端运行（如 Claude），但电脑版本过旧或未开启手机终端，无法新建。
+ */
+export function newConversationRoute(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' | 'fallback' | 'unavailable' {
+  const chat = mobileChatEnabled(settings, targetId, agent)
+  if (agentConversationMode(settings, targetId, agent) !== 'terminal') return chat ? 'chat' : 'unavailable'
+  if (settings?.terminalEnabled === false) return chat ? 'fallback' : 'unavailable'
+  return 'terminal'
 }
 
 /**

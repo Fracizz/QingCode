@@ -3,9 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { GitCommit, GitStatusResult, WorkspaceMethod, WorkspaceMethods } from '@qn/protocol'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContext } from '../registry'
 import { gitHandlers } from './index'
+import * as gitRunner from './run'
 
 const dirs: string[] = []
 const ctx: WorkspaceContext = {
@@ -21,11 +22,11 @@ async function call<T>(method: WorkspaceMethod, params: Record<string, unknown>)
   return (await handler(params, ctx)) as T
 }
 
-function git(cwd: string, args: string[]): string {
+function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C' },
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C', ...env },
   })
 }
 
@@ -53,9 +54,9 @@ function read(dir: string, name: string): string {
   return fs.readFileSync(path.join(dir, name), 'utf8')
 }
 
-function commitAll(dir: string, message: string): string {
+function commitAll(dir: string, message: string, date?: string): string {
   git(dir, ['add', '.'])
-  git(dir, ['commit', '-qm', message])
+  git(dir, ['commit', '-qm', message], date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : undefined)
   return git(dir, ['rev-parse', 'HEAD']).trim()
 }
 
@@ -89,7 +90,8 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
   it('git.branchStatus 区分空分支、已分叉上游和分离 HEAD', async () => {
     const cwd = makeRepo()
     type BranchStatus = WorkspaceMethods['git.branchStatus']['result']
-    await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({ branch: 'main', ahead: 0, behind: 0 })
+    const root = fs.realpathSync(cwd)
+    await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({ root, branch: 'main', ahead: 0, behind: 0 })
     write(cwd, 'base.txt', 'base')
     const common = commitAll(cwd, 'base')
     git(cwd, ['branch', 'upstream'])
@@ -102,10 +104,22 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
     commitAll(cwd, 'local')
     write(cwd, 'untracked.txt', 'untracked')
     await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({
-      branch: 'main', upstream: 'upstream', ahead: 1, behind: 1,
+      root, branch: 'main', upstream: 'upstream', ahead: 1, behind: 1,
     })
     git(cwd, ['switch', '--detach', common])
-    await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({ branch: null, ahead: 0, behind: 0 })
+    await expect(call<BranchStatus>('git.branchStatus', { cwd })).resolves.toEqual({ root, branch: null, ahead: 0, behind: 0 })
+  })
+
+  it('从子目录读取独立工作树的根目录和分支', async () => {
+    const cwd = makeRepo()
+    git(cwd, ['commit', '--allow-empty', '-qm', 'base'])
+    const worktree = path.join(tempDir('qn-git-worktree-'), 'linked worktree')
+    git(cwd, ['worktree', 'add', '-qb', 'feature', worktree])
+    const nested = path.join(worktree, 'src')
+    fs.mkdirSync(nested)
+    await expect(call('git.branchStatus', { cwd: nested })).resolves.toEqual({
+      root: fs.realpathSync(worktree), branch: 'feature', ahead: 0, behind: 0,
+    })
   })
 
   it('git.remotes 按 cwd 查找最近的仓库并返回可复制的抓取地址', async () => {
@@ -264,6 +278,29 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
     })
   }, 30_000)
 
+  it('git.log 在时间戳乱序的合并中仍把父提交排在子提交之后', async () => {
+    const cwd = makeRepo()
+    const date = (day: number) => `2020-01-0${day}T00:00:00Z`
+    write(cwd, 'base.txt', 'base')
+    const base = commitAll(cwd, 'base', date(5))
+    git(cwd, ['switch', '-qc', 'side'])
+    write(cwd, 'side.txt', 'side')
+    const side = commitAll(cwd, 'side', date(6))
+    git(cwd, ['switch', '-q', 'main'])
+    write(cwd, 'main.txt', 'main')
+    const main = commitAll(cwd, 'main', date(1))
+    git(cwd, ['merge', '-q', '--no-ff', '-m', 'merge', 'side'], { GIT_COMMITTER_DATE: date(7) })
+    const head = git(cwd, ['rev-parse', 'HEAD']).trim()
+
+    type Result = WorkspaceMethods['git.log']['result']
+    const { commits } = await call<Result>('git.log', { cwd, limit: 3 })
+    expect(commits[0]).toMatchObject({ hash: head, parents: [main, side] })
+    expect(commits.slice(1).map(({ hash }) => hash)).toEqual(expect.arrayContaining([main, side]))
+    expect(await call<Result>('git.log', { cwd, skip: 2, limit: 2 })).toMatchObject({
+      commits: [{ hash: commits[2]!.hash }, { hash: base }],
+    })
+  })
+
   it('git.diff：工作区、暂存、commit、未跟踪文件', async () => {
     const dir = makeRepo()
     write(dir, 'a.txt', 'a\nb\nc\n')
@@ -290,6 +327,14 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
     })
     expect(staged.diff).toContain('+B')
 
+    write(dir, 'a.txt', 'a\ncurrent\nc\n')
+    const index = await call<{ content: string }>('git.show', { cwd: dir, path: 'a.txt', ref: ':0' })
+    expect(index.content).toBe('a\nB\nc\n')
+    const unstaged = await call<{ diff: string }>('git.diff', { cwd: dir, path: 'a.txt' })
+    expect(unstaged.diff).toContain('-B\n+current')
+    const fromHead = await call<{ diff: string }>('git.diff', { cwd: dir, path: 'a.txt', fromHead: true })
+    expect(fromHead.diff).toContain('-b\n+current')
+
     const commitDiff = await call<{ diff: string }>('git.diff', {
       cwd: dir,
       commit: first,
@@ -304,7 +349,21 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
     })
     expect(untracked.diff).toContain('+new line')
     expect(untracked.truncated).toBe(false)
+
+    for (const name of ['-', '--stat']) {
+      write(dir, name, 'dash file\n')
+      const { diff } = await call<{ diff: string }>('git.diff', { cwd: dir, path: name })
+      expect(diff).toContain('+dash file')
+    }
   }, 30_000)
+
+  it('没有首个提交的仓库也可对比已暂存的新文件与空基线', async () => {
+    const cwd = makeRepo()
+    write(cwd, 'first.txt', 'first\n')
+    git(cwd, ['add', 'first.txt'])
+    const { diff } = await call<{ diff: string }>('git.diff', { cwd, path: 'first.txt', fromHead: true })
+    expect(diff).toContain('+first')
+  })
 
   it('git.show：正文、对象不存在、二进制', async () => {
     const dir = makeRepo()
@@ -334,6 +393,125 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
       binary: true,
       exists: true,
     })
+  }, 30_000)
+
+  it('git.show 不把超出读取上限的旧文件当作完整内容交给差异视图', async () => {
+    const cwd = makeRepo()
+    write(cwd, 'large.txt', 'x'.repeat(2 * 1024 * 1024 + 1))
+    commitAll(cwd, 'large')
+    await expect(call('git.show', { cwd, path: 'large.txt' })).rejects.toMatchObject({ code: 'too_large' })
+  }, 30_000)
+
+  it.skipIf(process.platform === 'win32')('仓库名末尾的空格不能把操作转到相邻仓库', async () => {
+    const parent = tempDir('qn-git-space-')
+    const sibling = path.join(parent, 'app')
+    const cwd = sibling + ' '
+    for (const dir of [sibling, cwd]) {
+      fs.mkdirSync(dir)
+      git(dir, ['init', '-q', '-b', 'main'])
+      write(dir, 'a.txt', 'new')
+    }
+    await call('git.stage', { cwd, paths: ['a.txt'] })
+    expect(git(sibling, ['ls-files'])).toBe('')
+    expect(git(cwd, ['ls-files'])).toBe('a.txt\n')
+  })
+
+  it('路径列表在文件名中间截断时停止清理', async () => {
+    const cwd = makeRepo()
+    write(cwd, 'long', 'keep')
+    write(cwd, 'longer', 'selected')
+    const run = gitRunner.runGit
+    const spy = vi.spyOn(gitRunner, 'runGit').mockImplementation((dir, args, options) =>
+      run(dir, args, args[0] === 'status' ? { ...options, maxStdout: '? long'.length } : options))
+    try {
+      await expect(call('git.discard', { cwd, paths: ['longer'], includeUntracked: true }))
+        .rejects.toMatchObject({ code: 'too_large' })
+      expect(read(cwd, 'long')).toBe('keep')
+      expect(read(cwd, 'longer')).toBe('selected')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('带方括号的文件名只影响选中的路径，不匹配相邻文件', async () => {
+    const cwd = makeRepo()
+    const selected = '[id].txt'
+    const params = { cwd, paths: [selected] }
+    write(cwd, selected, 'base\n')
+    write(cwd, 'i.txt', 'base\n')
+    commitAll(cwd, 'init')
+    write(cwd, selected, 'selected\n')
+    write(cwd, 'i.txt', 'other\n')
+
+    const { diff } = await call<{ diff: string }>('git.diff', { cwd, path: selected })
+    expect(diff).toContain('+selected')
+    expect(diff).not.toContain('+other')
+    await call('git.stage', params)
+    expect(git(cwd, ['diff', '--cached', '--name-only', '-z'])).toBe(selected + '\0')
+    git(cwd, ['add', 'i.txt'])
+    await call('git.unstage', params)
+    expect(git(cwd, ['diff', '--cached', '--name-only', '-z'])).toBe('i.txt\0')
+    await call('git.discard', params)
+    expect(read(cwd, selected)).toBe('base\n')
+    expect(read(cwd, 'i.txt')).toBe('other\n')
+  }, 30_000)
+
+  it('清理带方括号的未跟踪文件时保留相邻文件', async () => {
+    const cwd = makeRepo()
+    write(cwd, '[id].txt', 'selected')
+    write(cwd, 'i.txt', 'other')
+    await call('git.discard', { cwd, paths: ['[id].txt'], includeUntracked: true })
+    expect(fs.existsSync(path.join(cwd, '[id].txt'))).toBe(false)
+    expect(read(cwd, 'i.txt')).toBe('other')
+  }, 30_000)
+
+  it('取消暂存时恢复删除和重命名的旧路径，不改工作区', async () => {
+    const cwd = makeRepo()
+    write(cwd, 'deleted.txt', 'deleted')
+    write(cwd, 'old.txt', 'renamed')
+    commitAll(cwd, 'init')
+    git(cwd, ['rm', 'deleted.txt'])
+    git(cwd, ['mv', 'old.txt', 'new.txt'])
+    await call('git.unstage', { cwd, paths: ['deleted.txt'] })
+    expect(git(cwd, ['ls-files', '--', 'deleted.txt'])).toBe('deleted.txt\n')
+    await call('git.unstage', { cwd, paths: ['old.txt', 'new.txt'] })
+    expect(git(cwd, ['diff', '--cached', '--name-only'])).toBe('')
+    expect(fs.existsSync(path.join(cwd, 'deleted.txt'))).toBe(false)
+    expect(fs.existsSync(path.join(cwd, 'old.txt'))).toBe(false)
+    expect(read(cwd, 'new.txt')).toBe('renamed')
+  }, 30_000)
+
+  it.skipIf(process.platform === 'win32')('POSIX 文件名中的反斜杠不会误操作同名子目录文件', async () => {
+    const cwd = makeRepo()
+    fs.mkdirSync(path.join(cwd, 'sub'))
+    write(cwd, 'sub/file', 'nested')
+    write(cwd, 'sub\\file', 'literal')
+    const paths = ['sub\\file']
+    await call('git.stage', { cwd, paths })
+    expect(git(cwd, ['ls-files', '-z'])).toBe('sub\\file\0')
+    await call('git.unstage', { cwd, paths })
+    await call('git.discard', { cwd, paths, includeUntracked: true, source: 'index' })
+    expect(fs.existsSync(path.join(cwd, 'sub\\file'))).toBe(false)
+    expect(read(cwd, 'sub/file')).toBe('nested')
+  }, 30_000)
+
+  it('从暂存区放弃仅撤销未暂存修改，未指定来源仍按 HEAD 恢复', async () => {
+    const cwd = makeRepo()
+    write(cwd, 'both', 'base')
+    commitAll(cwd, 'init')
+    write(cwd, 'both', 'staged')
+    write(cwd, 'added', 'new')
+    git(cwd, ['add', '.'])
+    write(cwd, 'both', 'work')
+    write(cwd, 'added', 'more')
+    expect((await call<GitStatusResult>('git.status', { cwd })).supportsDiscardUnstaged).toBe(true)
+    await call('git.discard', { cwd, paths: ['both', 'added'], source: 'index' })
+    expect(read(cwd, 'both')).toBe('staged')
+    expect(read(cwd, 'added')).toBe('new')
+    expect(git(cwd, ['diff'])).toBe('')
+    await call('git.discard', { cwd, paths: ['both'] })
+    expect(read(cwd, 'both')).toBe('base')
+    expect(git(cwd, ['show', ':both'])).toBe('staged')
   }, 30_000)
 
   it('git.unstage / git.discard（含空仓库与 includeUntracked）', async () => {

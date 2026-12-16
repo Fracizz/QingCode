@@ -3,6 +3,46 @@
   background: color-mix(in srgb, var(--color-qn-warn) 6%, var(--color-qn-card));
 }
 
+.qn-card.qn-approval-compact {
+  padding: 8px 10px 2px;
+}
+
+.qn-pre.qn-compact-approval-body {
+  margin-block-end: 6px;
+  overflow: hidden;
+  padding: 6px 8px;
+}
+
+.qn-compact-approval-detail {
+  max-block-size: 72px;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.qn-compact-approval-detail[data-expanded="true"] {
+  max-block-size: min(34dvh, 15rem);
+  overflow: auto;
+}
+
+.qn-compact-approval-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 2px;
+}
+
+.qn-compact-approval-footer .qn-button {
+  font-size: 12px;
+}
+
+.qn-approval-compact button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
 /* 自由回答与选项用不同底色区分，点按时填充轻微提亮。 */
 .qn-input.qn-answer-field {
   border: 0;
@@ -19,12 +59,11 @@
   position: relative;
   z-index: 1;
   flex-shrink: 0;
-  margin: 6px 12px 0;
+  margin: 6px 12px 4px;
   padding: 0 4px 0 12px;
 }
 /*
- * 排队卡片叠在输入框正上方（z-index 更高），共用的 24px 大投影会落到输入框顶部形成一道灰雾；
- * 改用贴边的短投影，两张卡读作一组，上下边界都干净。
+ * 队列与输入框各有自己的边界。短投影避免压住输入框顶部。
  */
 .qn-queue.qn-queue { box-shadow: 0 2px 10px var(--qn-composer-shadow); }
 .qn-queue-details > summary { min-height: 36px; font-size: 12.5px; }
@@ -43,7 +82,7 @@
 }
 /* 展开清单后当前步骤已在列表里，摘要行不再重复。 */
 .qn-queue-list {
-  max-height: min(26dvh, 9rem);
+  max-height: min(26cqh, 9rem);
   margin: 0;
   padding: 0 0 2px;
   overflow-y: auto;
@@ -67,4 +106,9 @@
   background: var(--qn-accent-surface);
   color: var(--color-qn-accent);
   font-size: 12.5px;
+}
+
+/* 仍可点按查看原因，不用 disabled。 */
+.qn-queue-steer[aria-disabled="true"]:not(:disabled) {
+  color: var(--color-qn-muted);
 }

@@ -4,6 +4,7 @@ import { redactToken } from '../remoteCommands'
 import { RouterError } from '../router'
 import { defaultSecretCipher, type SecretCipher } from '../secretStore'
 import type {
+  HubPairingInfo,
   MobileConnectionInfo,
   MobileDevice,
   MobileRegenerateResult,
@@ -12,6 +13,7 @@ import type {
 } from '../../shared/backendApi'
 import { loadOrCreateCertificate, type MobileCertificate } from './cert'
 import { MobileGateway, type RouterGateway } from './gateway'
+import { HubService, isHubLanAddress } from './hubService'
 import { buildConnectionInfo, formatAddress, parseAddress } from './link'
 import { DeviceStore, deviceFilePath } from './pairing'
 import {
@@ -56,6 +58,7 @@ export class MobileService {
   private readonly settings: MobileSettingsStore
   private readonly deviceStore: DeviceStore
   private readonly gateway: MobileGateway
+  readonly hub: HubService
   private certificate: MobileCertificate | null = null
   private stateError: string | undefined
   private queue: Promise<unknown> = Promise.resolve()
@@ -64,7 +67,8 @@ export class MobileService {
     this.userData = options.userData
     this.ready = options.userData.trim() !== ''
     this.desktopName = options.desktopName?.trim() || hostname().trim() || 'QingCode Next'
-    this.settings = new MobileSettingsStore(options.userData, options.cipher ?? defaultSecretCipher())
+    const cipher = options.cipher ?? defaultSecretCipher()
+    this.settings = new MobileSettingsStore(options.userData, cipher)
     this.deviceStore = new DeviceStore(deviceFilePath(this.settings.directory), options.now)
     this.gateway = new MobileGateway({
       router: options.router,
@@ -72,6 +76,7 @@ export class MobileService {
       getPairingCode: () => this.settings.getPassword(),
       desktopName: this.desktopName,
       version: options.version ?? '0.0.1',
+      hubWebDirectory: this.settings.directory,
       webPushDirectory: this.settings.directory,
       operationDirectory: join(this.settings.directory, 'operations'),
       ...(options.now ? { now: options.now } : {}),
@@ -80,11 +85,19 @@ export class MobileService {
       ...(options.bindHost ? { bindHost: options.bindHost } : {}),
       ...(options.webRoot ? { webRoot: options.webRoot } : {}),
     })
+    this.hub = new HubService(this.ready ? this.settings.directory : '', cipher, this.desktopName, this.gateway)
+  }
+
+  hubWeb() {
+    return this.gateway.hubWebStatus
   }
 
   async start(): Promise<void> {
     try {
-      await this.enqueue(() => this.applySafely())
+      await this.enqueue(async () => {
+        await this.applySafely()
+        if (this.ready) await this.hub.start(await this.certificateNow())
+      })
     } catch (err) {
       this.stateError = describeError(err)
     }
@@ -92,6 +105,14 @@ export class MobileService {
 
   getSettings(): Promise<MobileSettings> {
     return this.enqueue(() => this.snapshot())
+  }
+
+  getHubPairingInfo(): Promise<HubPairingInfo> {
+    return this.enqueue(() => {
+      const port = this.gateway.boundPort
+      const lan = port ? lanAddressesFromInterfaces(networkInterfaces(), port).find(isHubLanAddress) : undefined
+      return this.hub.pairingInfo(lan)
+    })
   }
 
   saveSettings(params: MobileSettingsInput): Promise<MobileSettings> {
@@ -156,7 +177,8 @@ export class MobileService {
   devices(): Promise<MobileDevice[]> {
     return this.enqueue(async () => {
       this.assertReady()
-      return this.deviceStore.list()
+      const devices = await this.deviceStore.list()
+      return devices.map((device) => ({ ...device, online: this.gateway.isDeviceOnline(device.id) }))
     })
   }
 
@@ -176,6 +198,7 @@ export class MobileService {
       await this.deviceStore.revokeAll()
       this.gateway.disconnectAllDevices()
       const certificate = await this.regenerateCertificate()
+      await this.hub.replaceCertificate(certificate)
       await this.applySafely()
       return { fingerprint: certificate.fingerprint }
     })
@@ -183,6 +206,7 @@ export class MobileService {
 
   dispose(): Promise<void> {
     return this.enqueue(async () => {
+      await this.hub.dispose()
       await this.gateway.stop()
     })
   }
@@ -265,7 +289,7 @@ export class MobileService {
 
   private async applyNow(): Promise<void> {
     const settings = await this.settings.read()
-    this.gateway.setTerminalEnabled(settings.enabled && settings.terminalEnabled === true)
+    this.gateway.setTerminalEnabled(settings.terminalEnabled === true)
     this.gateway.setWebOrigin(settings.enabled ? settings.webOrigin ?? '' : '')
     this.gateway.configureWebHttp(settings.enabled && settings.webHttpEnabled === true, settings.publicAddresses)
     const certificate = await this.certificateNow()

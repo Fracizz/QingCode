@@ -269,7 +269,6 @@
 
 .qn-thread-list-toggle {
   display: inline-flex;
-  flex: 0 0 auto;
   align-items: center;
   gap: 5px;
   min-width: 44px;
@@ -280,6 +279,10 @@
   color: var(--color-qn-text);
   font-size: 13px;
   font-weight: 600;
+}
+
+.qn-thread-list-toggle {
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
@@ -310,10 +313,10 @@
 }
 
 .qn-thread-list-toggle:active { background: var(--color-qn-control-active); }
-:is(.qn-thread-list-toggle, .qn-project-thread-toggle):focus {
+:is(.qn-thread-list-toggle, .qn-project-thread-toggle, .qn-workspace-sort):focus {
   outline: none;
 }
-:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle:focus-visible, .qn-project-thread-toggle:focus-visible > .qn-project-thread-capsule) {
+:where(:root:not([data-qn-pointer-focus])) :is(.qn-thread-list-toggle:focus-visible, .qn-workspace-sort:focus-visible > .qn-workspace-sort-chip, .qn-project-thread-toggle:focus-visible > .qn-project-thread-capsule) {
   outline: 2px solid var(--color-qn-outline-hover);
   outline-offset: -2px;
 }
@@ -360,15 +363,63 @@
 .qn-project-filter ~ .qn-list-label { margin-top: 10px; }
 
 .qn-session-toolbar {
-  flex-wrap: wrap;
+  justify-content: flex-start;
   align-items: center;
-  margin-inline-start: 0;
+  margin-inline: 0;
 }
 
-.qn-session-toolbar .qn-thread-list-toggle { padding-inline-start: 0; }
+.qn-session-toolbar .qn-thread-list-toggle { padding-inline: 0; }
 .qn-session-toolbar .qn-thread-list-toggle:active { background: transparent; }
 .qn-session-toolbar .qn-thread-list-toggle:active > svg {
   color: color-mix(in srgb, var(--color-qn-muted), var(--color-qn-text));
+}
+
+/* 按钮本身保留 44px 触控区，只绘制内部与标题文字同高的胶囊，避免高亮时出现大方块。 */
+.qn-workspace-sort {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 44px;
+  height: 44px;
+  margin-inline-start: 4px;
+  padding: 0;
+  background: transparent;
+  color: var(--color-qn-muted);
+}
+
+.qn-workspace-sort-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding-inline: 8px 10px;
+  border-radius: 999px;
+  background: var(--color-qn-raised);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.qn-workspace-sort[aria-pressed="true"] { color: var(--color-qn-accent); }
+.qn-workspace-sort[aria-pressed="true"] > .qn-workspace-sort-chip {
+  background: var(--color-qn-nav-selected);
+}
+
+.qn-workspace-sort:active > .qn-workspace-sort-chip { background: var(--color-qn-control-active); }
+
+.qn-workspace-sort-dot {
+  position: absolute;
+  inset-block-start: -1px;
+  inset-inline-end: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-qn-accent);
+  box-shadow: 0 0 0 2px var(--color-qn-bg);
+  pointer-events: none;
 }
 
 .qn-workspace-search {
@@ -585,6 +636,8 @@
   font-weight: 600;
 }
 
+.qn-session-more + .qn-session-more { flex: 0 0 72px; }
+
 .qn-session-more svg { transition: transform var(--qn-motion-short) ease-out; }
 
 .qn-session-more[aria-expanded="true"] svg {
@@ -734,6 +787,21 @@
   transition: background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
 }
 
+/* 长档位名随按钮整体换行，避免英文单词在等宽格内断开。 */
+.qn-efforts {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.qn-efforts > button {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.qn-efforts:lang(en) > button {
+  min-width: 20%;
+}
+
 .qn-segment > button:active { background: var(--qn-press); }
 .qn-segment > button:focus-visible {
   outline-color: var(--color-qn-muted);
@@ -744,36 +812,6 @@
   background: var(--qn-segment-thumb, var(--color-qn-segment-thumb));
   color: var(--color-qn-segment-text);
   font-weight: 600;
-}
-
-.qn-button.qn-workspace-sort {
-  min-height: 44px;
-  max-width: 100%;
-  margin-inline-start: auto;
-  padding-inline: 10px;
-  font-size: var(--text-compact);
-}
-
-.qn-button.qn-workspace-sort[data-active="true"] {
-  background-color: var(--color-qn-nav-selected);
-}
-
-.qn-workspace-sort-clock {
-  position: relative;
-  flex: none;
-}
-
-.qn-workspace-sort[data-active="true"] .qn-workspace-sort-clock { color: var(--color-qn-accent); }
-
-.qn-workspace-sort-dot {
-  position: absolute;
-  inset-block-start: -3px;
-  inset-inline-end: -3px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--color-qn-accent);
-  pointer-events: none;
 }
 
 .qn-hint {

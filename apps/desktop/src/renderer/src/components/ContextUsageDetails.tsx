@@ -1,8 +1,77 @@
-import { contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type ThreadView } from '@qn/codex-client'
+import { useId, type ReactNode } from 'react'
+import { X } from 'lucide-react'
+import { contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type TerminalChatState, type ThreadView } from '@qn/codex-client'
 import { cn } from '../lib/cn'
+import { ContextRing } from './ModelPicker'
+import { PopoverAnchor, PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
+import { IconButton } from './ui'
 
-export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; agent: AgentKind }) {
-  const { overview, recent, session, tools } = contextUsageDetails(thread?.tokenUsage, agent, thread)
+type UsageSource = { agent: AgentKind; thread?: ThreadView; terminal?: TerminalChatState }
+
+export function ContextUsagePopover({ agent, thread, terminal, interactive = true, open, onOpenChange, children }: UsageSource & {
+  interactive?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  children?: ReactNode
+}) {
+  const titleId = useId()
+  const tokenUsage = terminal ? terminal.tokenUsage : thread?.tokenUsage
+  return (
+    <PopoverRoot open={open} onOpenChange={onOpenChange}>
+      {interactive ? (
+        <PopoverTrigger asChild><ContextRing tokenUsage={tokenUsage} /></PopoverTrigger>
+      ) : (
+        <>
+          {open && <PopoverAnchor asChild><span aria-hidden className="w-0 self-stretch" /></PopoverAnchor>}
+          <ContextRing tokenUsage={tokenUsage} />
+        </>
+      )}
+      <PopoverContent
+        side="top"
+        align="end"
+        aria-labelledby={titleId}
+        onOpenAutoFocus={interactive ? undefined : (event) => event.preventDefault()}
+        className="qn-chat-float flex max-h-(--radix-popover-content-available-height) w-[min(368px,calc(100vw-32px))] flex-col overflow-hidden"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1 pt-2">
+          <h2 id={titleId} className="text-ui-sm font-semibold">{t('对话用量')}</h2>
+          <PopoverClose asChild><IconButton label={t('关闭')} tooltip={false} size="sm"><X size={14} /></IconButton></PopoverClose>
+        </div>
+        <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-3 pb-2 pt-1">
+          <ContextUsageDetails thread={thread} agent={agent} terminal={terminal} />
+        </div>
+        {children}
+      </PopoverContent>
+    </PopoverRoot>
+  )
+}
+
+/** 共用用量面板的压缩操作；排队、附带指示和实际提交由会话能力决定。 */
+export function ContextCompactAction({ blocked, willQueue, compacting, onConfirm, children }: {
+  blocked?: string | null
+  willQueue?: boolean
+  compacting?: boolean
+  onConfirm: () => void
+  children?: ReactNode
+}) {
+  return (
+    <div className="shrink-0 border-t border-qn-border px-3 py-2">
+      {children}
+      <div className="flex items-center justify-between gap-2.5">
+        <p className="min-w-0 text-ui-xs leading-4 text-qn-muted">{blocked ?? (willQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
+          : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
+        <PopoverClose asChild>
+          <button type="button" className="qn-button shrink-0 px-2.5 py-1 text-ui-sm" disabled={!!blocked} onClick={onConfirm}>
+            {compacting ? t('正在压缩对话…') : willQueue ? t('排队压缩') : t('压缩对话')}
+          </button>
+        </PopoverClose>
+      </div>
+    </div>
+  )
+}
+
+export function ContextUsageDetails({ thread, agent, terminal }: UsageSource) {
+  const { overview, recent, session, tools } = contextUsageDetails(terminal ? terminal.tokenUsage : thread?.tokenUsage, agent, thread, terminal)
   const percent = overview?.percent ?? 0
   return (
     <div className="space-y-2.5 text-ui-sm leading-[1.35]">
@@ -21,7 +90,7 @@ export function ContextUsageDetails({ thread, agent }: { thread?: ThreadView; ag
             <div className={cn('h-full rounded-full', percent >= 90 ? 'bg-qn-danger' : percent >= 75 ? 'bg-qn-warn' : 'bg-qn-accent')}
               style={{ width: `${percent}%` }} />
           </div>
-          <dl className="grid grid-cols-3 gap-2 rounded-lg bg-qn-inset px-2.5 py-1.5" aria-label="Tokens">
+          <dl className={cn('grid gap-2 rounded-lg bg-qn-inset px-2.5 py-1.5', overview.stats.length > 3 ? 'grid-cols-2' : 'grid-cols-3')} aria-label="Tokens">
             {overview.stats.map(({ label, count }) => (
               <div key={label} className="min-w-0">
                 <dt className="text-ui-xs text-qn-muted">{label}</dt>

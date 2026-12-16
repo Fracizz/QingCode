@@ -16,7 +16,8 @@ const THUMBNAIL_CACHE_LIMIT = 60
 /** 远程目标每张缩略图都要一次往返，按 目标 + 路径 缓存；null 表示读取失败或过大。 */
 const thumbnails = new Map<string, Promise<string | null>>()
 
-function loadThumbnail(targetId: string, path: string): Promise<string | null> {
+/** 读取目标机图片为 data URL；恢复的终端聊天草稿也用它补回预览。 */
+export function loadThumbnail(targetId: string, path: string): Promise<string | null> {
   const key = `${targetId}\n${path}`
   const cached = thumbnails.get(key)
   if (cached) return cached

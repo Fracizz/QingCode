@@ -198,7 +198,7 @@ describe('界面元数据与合规文案', () => {
 
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
-      'general', 'appearance', 'agents', 'terminal', 'connections', 'plugins', 'usage', 'mobile', 'about',
+      'general', 'appearance', 'agents', 'terminal', 'connections', 'plugins', 'usage', 'mobile', 'transfer', 'about',
     ])
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
@@ -217,7 +217,7 @@ describe('filterSettings', () => {
   })
 
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
-    expect(filterSettings('外观 终端').itemIds).toEqual(['terminalFontSize'])
+    expect(filterSettings('外观 终端').itemIds).toEqual(['showTurnDelivery', 'terminalFontSize'])
     expect(filterSettings('webgl').itemIds).toEqual(['terminalGpuAcceleration'])
     expect(filterSettings('webgl').sections).toEqual([{ id: 'terminal', itemIds: ['terminalGpuAcceleration'] }])
     expect(filterSettings('appearance').sections.map(({ id }) => id)).toEqual(['appearance'])
@@ -238,6 +238,8 @@ describe('filterSettings', () => {
     expect(filterSettings('agent codex').sections.map((s) => s.id)).toContain('agents')
     expect(filterSettings('新对话默认 Agent').sections).toEqual([{ id: 'agents', itemIds: ['defaultAgent'] }])
     expect(filterSettings('终端预热').sections).toEqual([{ id: 'terminal', itemIds: ['terminalPrewarm'] }])
+    expect(filterSettings('默认聊天').itemIds).toEqual(['terminalView'])
+    expect(filterSettings('终端对话默认视图').itemIds).toEqual(['terminalView'])
     expect(filterSettings('在终端中打开').sections).toEqual([{ id: 'terminal', itemIds: ['terminalMode'] }])
   })
 

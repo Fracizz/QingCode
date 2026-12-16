@@ -185,3 +185,21 @@ test('同层产物和旧目录按版本一起计算，整组清理旧版', () =>
     expect(existsSync(file)).toBe(true)
   }
 })
+
+test('清理本机旧版本时一并移除 Hub 部署包', () => {
+  const release = join(root, 'release')
+  mkdirSync(release)
+  const suffixes = ['x64.exe', 'android.apk', 'hub-linux-x64.tar.gz', 'hub-linux-arm64.tar.gz']
+  const files = (version: string) => [...suffixes.map((suffix) => `QingCode-Next-${version}-${suffix}`), `SHA256SUMS-${version}.txt`]
+    .map((name) => join(release, name))
+  for (const beta of [1, 2, 3]) {
+    for (const file of files(`0.0.7-beta.${beta}`)) {
+      writeFileSync(file, 'package')
+      utimesSync(file, beta * 1000, beta * 1000)
+    }
+  }
+
+  expect(pruneReleaseVersions(release)).toEqual(['0.0.7-beta.1'])
+  expect(files('0.0.7-beta.1').some((file) => existsSync(file))).toBe(false)
+  expect(files('0.0.7-beta.2').every((file) => existsSync(file))).toBe(true)
+})

@@ -1,5 +1,5 @@
 // 终端预热的纯逻辑：规格签名、路径比较、声明差集、过期与 LRU、异常退出退避。不碰任何 IO。
-import type { TermAgentLaunch } from '@qn/protocol'
+import type { ScheduleRuntime, TermAgentLaunch } from '@qn/protocol'
 
 /** 声明有效期；客户端每 5 分钟续一次。 */
 export const PREWARM_TTL_MS = 10 * 60 * 1000
@@ -24,9 +24,9 @@ export function canonicalJson(value: unknown): string {
     .join(',')}}`
 }
 
-/** Agent 规格只取 kind 与 runtime；from/fork 属于一次性启动，不参与预热。 */
+/** Agent 规格取 kind、runtime 与新会话的模型和强度；from/fork 属于一次性启动，不参与预热。 */
 export function agentSpec(agent: TermAgentLaunch): string {
-  return `${AGENT_SPEC_PREFIX}${canonicalJson({ kind: agent.kind, runtime: agent.runtime ?? {} })}`
+  return `${AGENT_SPEC_PREFIX}${canonicalJson({ kind: agent.kind, runtime: agent.runtime ?? {}, model: agent.model, effort: agent.effort })}`
 }
 
 /** 声明转成去重后的规格集合；同一 cwd 每个规格最多一个隐藏终端。 */
@@ -143,6 +143,8 @@ export const ROAMING_GRACE_MS = 15 * 1000
 /** 输出静止这么久且启动满 ROAMING_MIN_AGE_MS 才视为可输入。 */
 export const ROAMING_QUIET_MS = 1000
 export const ROAMING_MIN_AGE_MS = 2000
+/** 已画出 Claude 输入提示符时只等一轮重绘，免受启动后状态栏刷新影响。 */
+export const ROAMING_PROMPT_QUIET_MS = 300
 /** 输入 `/cd` 与回车之间的间隔：一次写入会被 CLI 当作粘贴，回车只换行不提交。 */
 export const ROAMING_SUBMIT_DELAY_MS = 300
 /** 等待切换确认的上限，超时结束该进程并在目标目录正常启动。 */
@@ -152,18 +154,49 @@ export const ROAMING_WAIT_MS = 10 * 1000
 export const ROAMING_WAIT_POLL_MS = 200
 /** 续接时等待 CLI 换到原会话的上限（含加载会话记录），超时结束该进程，在目标目录正常启动。 */
 export const ROAMING_RESUME_TIMEOUT_MS = 10 * 1000
+/** 分支时等待 CLI 换到新会话的上限（含复制原会话记录），超时结束该进程，在目标目录正常启动。 */
+export const ROAMING_BRANCH_TIMEOUT_MS = 15 * 1000
+/** 续接刚完成时界面还在重绘；输出静止这么久才提交 `/branch`，等不到就按上限继续。 */
+export const ROAMING_BRANCH_QUIET_MS = 400
+export const ROAMING_BRANCH_QUIET_TIMEOUT_MS = 5 * 1000
+/** 分支命令；官方 `/branch` 不接受参数，新会话名由 CLI 按原标题加「(Branch)」生成。 */
+export const ROAMING_BRANCH_COMMAND = '/branch'
+/** `/branch` 的最低 CLI 版本：官方 CHANGELOG 自 2.1.292 起记载该命令，更早的版本未确认。 */
+export const ROAMING_BRANCH_FIRST_VERSION = '2.1.292'
+
+/** 定时额度预热：等 CLI 就绪、确认提交和等一轮结束的上限。 */
+export const WARMUP_READY_TIMEOUT_MS = 60 * 1000
+export const WARMUP_SUBMIT_TIMEOUT_MS = 15 * 1000
+export const WARMUP_TURN_TIMEOUT_MS = 5 * 60 * 1000
+
+/**
+ * 定时额度预热的结果：unavailable 无法启动 CLI；needsUser 停在登录等需要用户处理的提示；
+ * unconfirmed 没有确认提示词已提交；exited 为 CLI 中途退出或被停止。
+ */
+export type ClaudeWarmupOutcome =
+  | 'completed' | 'rateLimited' | 'turnFailed' | 'unavailable' | 'needsUser' | 'unconfirmed' | 'timeout' | 'exited'
+
+export interface ClaudeWarmupOptions {
+  runtime: ScheduleRuntime
+  prompt: string
+  signal: AbortSignal
+  /** 一轮完成后、结束 CLI 之前调用：状态栏要等回复后才上报额度。 */
+  onCompleted?: () => Promise<void>
+}
 
 export function isRoamingAgent(agent: TermAgentLaunch | undefined): boolean {
   return !!agent && ROAMING_AGENT_KINDS.has(agent.kind)
 }
 
 /**
- * 续接原会话（from 且不分支）能否领取跨项目条目：领取后先 `/cd` 再 `/resume <id>`，省掉 CLI 冷启动。
- * 只限 Claude：它的 `/resume` 接受会话 id，切换结果由 SessionStart Hook 带回的会话 id 确认（2.1.340 实测）。
- * 分支没有对应 `--fork-session` 的斜杠命令，仍冷启动。
+ * 从原会话启动（带 from，续接或分支）能否领取跨项目条目：领取后先 `/cd` 再 `/resume <id>`，
+ * 分支再提交一次 `/branch`，都省掉 CLI 冷启动。
+ * 只限 Claude：它的 `/resume` 接受会话 id，`/branch` 从当前会话分出新会话，
+ * 两次切换都由 SessionStart Hook 带回的会话 id 确认（`/resume` 2.1.340、`/branch` 2.1.346 实测）。
+ * `/branch` 的版本门槛另见 ROAMING_BRANCH_FIRST_VERSION，由 manager 按本次预热进程的 CLI 版本判断。
  */
 export function roamingResumeSpec(agent: TermAgentLaunch | undefined): string | null {
-  if (!agent || !ROAMING_AGENT_KINDS.has(agent.kind) || !agent.from || agent.fork) return null
+  if (!agent || !ROAMING_AGENT_KINDS.has(agent.kind) || !agent.from) return null
   return agentSpec(agent)
 }
 
@@ -197,10 +230,42 @@ export function hasVisibleText(plain: string): boolean {
   return compact(plain).length > 0
 }
 
+/** Claude 欢迎屏已经绘制输入区时，启动阶段无需等满通用的静止时间。 */
+export function hasRoamingInputPrompt(plain: string): boolean {
+  const text = compact(plain)
+  const banner = text.lastIndexOf('claudecode')
+  return banner >= 0 && text.indexOf('❯', banner) >= 0 && !isTrustPrompt(plain)
+}
+
 /** 专用空目录的首次信任提示；只在该目录自动确认，目标项目的信任提示交给用户。 */
 export function isTrustPrompt(plain: string): boolean {
   const text = compact(plain)
   return text.includes('trustthisfolder') || text.includes('trustthefilesinthisfolder')
+}
+
+/** 信任菜单最多按几次「下」去找「是」；超出说明菜单不认识，停止代答。 */
+export const ROAMING_TRUST_MAX_MOVES = 3
+const KEY_DOWN = '\x1b[B'
+
+/**
+ * 专用空目录信任菜单的下一步按键：光标在「是」时回车，在「否」时先下移。
+ * 旧版 CLI 默认选中「1. Yes, proceed」；2.1.347 起默认选中「No, exit」，直接回车会退出 CLI。
+ * 认不出当前选项时返回 null，不代答。
+ */
+export function roamingTrustKey(plain: string): '\r' | typeof KEY_DOWN | null {
+  if (!isTrustPrompt(plain)) return null
+  const index = plain.lastIndexOf('❯')
+  if (index < 0) return null
+  const choice = compact(plain.slice(index + 1))
+  if (/^(?:\d+\.)?yes/.test(choice)) return '\r'
+  if (/^(?:\d+\.)?no/.test(choice)) return KEY_DOWN
+  return null
+}
+
+/** `/cd` 切到未信任目录时 CLI 先询问是否信任；这是用户项目的信任，不代答，立即放弃领取。 */
+export function isMoveTrustPrompt(plain: string): boolean {
+  const text = compact(plain)
+  return text.includes('isthisadirectoryyoucreatedoroneyoutrust') || text.includes('yes,movehere')
 }
 
 /** 登录、升级等需要用户处理的提示：遇到就不领取，也不代答。 */

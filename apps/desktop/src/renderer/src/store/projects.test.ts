@@ -276,6 +276,40 @@ it('隐藏保留项目信任，删除后即使列表刷新失败也清理项目�
   expect(useProjects.getState().pinned).toEqual([])
 })
 
+it('批量删除与隐藏跨目标逐项提交，失败项保留并返回原因', async () => {
+  save.mockResolvedValueOnce([project('a', 3), project('b', 2)]).mockResolvedValueOnce([project('c', 1, 'remote')])
+  const { load, togglePin, removeMany, setHiddenMany } = useProjects.getState()
+  await load('local')
+  await load('remote')
+  togglePin('a')
+  const all = ['local', 'remote'].flatMap((id) => projectListOf(useProjects.getState(), id).projects)
+
+  save.mockReset()
+  save.mockImplementation(async (method: string, params: { id: string }) => {
+    if (params.id === 'b') throw new Error('磁盘已满')
+    return { ...all.find(({ id }) => id === params.id)!, hidden: true }
+  })
+  const hideErrors = await setHiddenMany(all, true)
+  expect([...hideErrors.keys()]).toEqual(['b'])
+  expect(hideErrors.get('b')).toContain('磁盘已满')
+  expect(['local', 'remote'].flatMap((id) => projectListOf(useProjects.getState(), id).projects.map((item) => [item.id, item.hidden === true])))
+    .toEqual([['a', true], ['b', false], ['c', true]])
+
+  save.mockReset()
+  save.mockImplementation(async (method: string, params: { id?: string; targetId?: string }) => {
+    if (method === 'projects.list') return params.targetId === 'local' ? [project('b', 2)] : []
+    if (params.id === 'b') throw new Error('主机未连接')
+  })
+  const removeErrors = await removeMany(['a', 'b', 'c'])
+  expect([...removeErrors.keys()]).toEqual(['b'])
+  expect(projectIds()).toEqual(['b'])
+  expect(projectIds('remote')).toEqual([])
+  expect(useProjects.getState().pinned).toEqual([])
+  // 每个受影响的目标只刷新一次列表。
+  expect(save.mock.calls.filter(([method]) => method === 'projects.list').map(([, params]) => params))
+    .toEqual([{ targetId: 'local' }, { targetId: 'remote' }])
+})
+
 it('按最近打开重排普通项目，置顶项目仍排在前面', async () => {
   save.mockResolvedValueOnce([project('a', 3), project('b', 2), project('c', 1)])
   const { load, move, togglePin, sortByRecent } = useProjects.getState()
@@ -327,5 +361,30 @@ it('混排按筛选主机重置最近顺序，保留置顶、其他主机和新�
     expect(JSON.parse(localStorage.getItem('qn.projects.mixedOrder')!)).toEqual(mixedIds())
   } finally {
     useTargets.setState({ targets: previous })
+  }
+})
+
+it('切目标前已按会话目录打开对话时，不恢复上次项目覆盖它', async () => {
+  const last = project('last', 1, 'remote')
+  const mirror = { ...project('mirror', 2, 'remote'), path: '/mirror' }
+  localStorage.setItem('qn.projects.tree.remote', JSON.stringify({ projectId: last.id, collapsedIds: [] }))
+  const previous = useCodex.getState()
+  try {
+    // 会话在独立工作区：不是任何项目，保持会话上下文，不选项目。
+    useCodex.setState({ currentTargetId: 'remote', currentCwd: '/worktrees/task' })
+    save.mockResolvedValueOnce([last, mirror])
+    useProjects.getState().setActiveTarget('remote')
+    await vi.waitFor(() => expect(useProjects.getState().byTarget.remote?.loading).toBe(false))
+    expect(useProjects.getState().selectedId).toBeNull()
+    expect(useCodex.getState().currentCwd).toBe('/worktrees/task')
+
+    // 会话目录正是某个项目时选中该项目，仍不切换上下文。
+    useProjects.setState({ targetId: null, selectedId: null })
+    useCodex.setState({ currentCwd: '/mirror' })
+    useProjects.getState().setActiveTarget('remote')
+    expect(useProjects.getState().selectedId).toBe(mirror.id)
+    expect(useCodex.getState().currentCwd).toBe('/mirror')
+  } finally {
+    useCodex.setState({ currentTargetId: previous.currentTargetId, currentCwd: previous.currentCwd })
   }
 })

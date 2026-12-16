@@ -1,16 +1,21 @@
-import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t, type MobileServerCall } from '@qn/codex-client'
+import { isPdfPath, isHtmlPath, MAX_HTML_PREVIEW_BYTES, t, type MobileServerCall } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
 import { appendRead, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
 
+/** 终端可以从工作台直接打开，后台对话选中的目标不一定是当前终端的目标。 */
+type TerminalSource = { targetId: string; cwd: string }
+
 /** 只读查看页：文件（fs.read）或改动卡片自带的差异。手机版不提供 Git 差异。 */
 export type ViewerState = {
   mode: 'file' | 'diff'
+  terminal?: TerminalSource
   targetId: string
   path: string
   cwd: string
   line: number | null
+  view?: 'preview' | 'source'
   loading: boolean
   loadingMore: boolean
   error: string | null
@@ -24,9 +29,10 @@ export type ViewerState = {
 export type DiffRequest = { path: string; diff?: string | null }
 
 export type FileViewerActions = {
-  openFile: (location: FileLocation) => Promise<void>
+  openFile: (location: FileLocation, terminal?: TerminalSource) => Promise<void>
   loadMoreFile: () => Promise<void>
-  openDiff: (request: DiffRequest) => Promise<void>
+  openDiff: (request: DiffRequest, terminal?: TerminalSource) => Promise<void>
+  setViewerView: (view: 'preview' | 'source') => void
   closeViewer: () => void
 }
 
@@ -42,8 +48,8 @@ export function createFileViewer(
   }
 
   const actions: FileViewerActions = {
-    openFile: async (location) => {
-      const targetId = get().selectedTargetId
+    openFile: async (location, terminal) => {
+      const targetId = terminal?.targetId ?? get().selectedTargetId
       if (!targetId || !location.path) return
       const token = ++viewerToken
       set({
@@ -51,7 +57,8 @@ export function createFileViewer(
           mode: 'file',
           targetId,
           path: location.path,
-          cwd: currentCwd(get()),
+          terminal,
+          cwd: terminal?.cwd ?? currentCwd(get()),
           line: location.line ?? null,
           loading: true,
           loadingMore: false,
@@ -65,8 +72,8 @@ export function createFileViewer(
       })
       try {
         // HTML 预览需要完整内容，首次读取覆盖预览上限。普通文本继续按块读。
-        const params = isImagePath(location.path)
-          ? { path: location.path, encoding: 'base64' as const }
+        const params = isImagePath(location.path) || isPdfPath(location.path)
+          ? { path: location.path, encoding: 'base64' as const, ...(isPdfPath(location.path) ? { length: 5 * 1024 * 1024 } : {}) }
           : { path: location.path, length: isHtmlPath(location.path) ? MAX_HTML_PREVIEW_BYTES : READ_CHUNK_BYTES }
         const result = parseFsRead(await serverReq(targetId, { method: 'fs.read', params }), location.path)
         if (!result) throw new Error(t('电脑返回的文件内容格式不正确'))
@@ -97,8 +104,8 @@ export function createFileViewer(
       }
     },
 
-    openDiff: async (request) => {
-      const targetId = get().selectedTargetId
+    openDiff: async (request, terminal) => {
+      const targetId = terminal?.targetId ?? get().selectedTargetId
       if (!targetId || !request.path) return
       // 只显示 Agent 改动卡片自带的 diff，不再读取 Git 工作区。
       const diff = typeof request.diff === 'string' && request.diff.trim() ? request.diff : null
@@ -108,7 +115,8 @@ export function createFileViewer(
           mode: 'diff',
           targetId,
           path: request.path,
-          cwd: currentCwd(get()),
+          terminal,
+          cwd: terminal?.cwd ?? currentCwd(get()),
           line: null,
           loading: false,
           loadingMore: false,
@@ -121,6 +129,8 @@ export function createFileViewer(
         },
       })
     },
+
+    setViewerView: (view) => patchViewer(viewerToken, { view }),
 
     closeViewer: () => {
       viewerToken += 1

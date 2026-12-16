@@ -388,7 +388,7 @@
       padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
     }
 
-    /* 排队、引导区是对话页里独立的卡片，跟随阅读列对齐输入框。 */
+    /* 独立队列卡与输入框跟随同一阅读列。 */
     .qn-queue {
       margin-inline: max(12px, calc((100% - var(--qn-column)) / 2));
     }
@@ -404,6 +404,13 @@
 
     .qn-header.qn-chat-header {
       padding-inline: max(16px, calc((100% - var(--qn-column)) / 2 - 4px));
+    }
+
+    /* 墨晕按 360:420 的原始比例显示。拉满整屏会从下方裁掉渐隐区，露出一条直边。 */
+    .qn-ink {
+      left: auto;
+      width: 560px;
+      height: calc(var(--qn-top) + 654px);
     }
 
     /* 底部弹层在宽屏上收成居中卡片，四角圆角并离开屏幕底边，不再像手机那样贴底铺满。 */

@@ -1,6 +1,7 @@
+import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { useMessageRevision } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
-import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, X } from 'lucide-react'
+import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
 import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft,
@@ -19,14 +20,17 @@ export function isLongUserText(text: string): boolean {
   return text.length > 600 || text.split('\n').length > 8
 }
 
-export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope, submission, continueAction }: {
+export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendNote, revisionScope, submission, continueAction, retryAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   onQuote?: (text: string) => void
   onResend?: Resend
+  onOpenRewindMenu?: () => void
   resendNote?: string
   revisionScope?: string
   submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
+  /** 发送失败（未写出回车）时原样重发。 */
+  retryAction?: ContinueAction
 }) {
   const [expanded, setExpanded] = useState(false)
   const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
@@ -35,7 +39,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
   const [menu, setMenu] = useState(false)
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
-  const parsed = splitUserText(item.text, item.skills)
+  const parsed = splitUserText(item.text, item.skills, item.images?.length)
   const timestamp = formatSentTime(item.sentAt)
   const body = userMessageDraft(parsed)
   const files = userFileReferences(item, parsed)
@@ -127,7 +131,7 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
             if (part.kind === 'annotation') return (
               <div key={index} className="qn-sent-context qn-sent-annotation">
                 <figure className="qn-sent-source">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}<FindQuote before={item.id} text={part.quote} /></figcaption>
                   <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
                 </figure>
                 {part.text && <div className="qn-sent-comment">
@@ -159,9 +163,16 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
         </div>}
       </div>
       {item.sendError && (
-        <span role="status" className="mt-1 flex items-center gap-1.5 text-xs text-qn-danger">
-          <CircleAlert size={14} aria-hidden />
-          {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+        <span className="mt-1 flex items-center gap-1.5 text-xs text-qn-danger">
+          <span role="status" className="flex items-center gap-1.5">
+            <CircleAlert size={14} aria-hidden />
+            {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+          </span>
+          {retryAction && (
+            <Button variant="ghost" className="qn-user-action qn-send-retry" {...retryAction}>
+              <RotateCcw size={14} aria-hidden />{t('重新发送')}
+            </Button>
+          )}
         </span>
       )}
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
@@ -221,6 +232,12 @@ export function UserMessage({ item, onQuote, onResend, resendNote, revisionScope
               {saving ? t('提交中…') : t('重新发送')}
             </Button>
           </form>
+          {onOpenRewindMenu && <div className="mt-3 border-t border-qn-divider pt-3">
+            <Button className="w-full" disabled={saving} onClick={onOpenRewindMenu}>
+              <RotateCcw size={16} aria-hidden />{t('打开回退菜单')}
+            </Button>
+            <p className="mt-2 text-xs text-qn-muted">{t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}</p>
+          </div>}
         </Dialog>
       )}
     </div>

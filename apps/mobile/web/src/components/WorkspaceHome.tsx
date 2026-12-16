@@ -1,6 +1,7 @@
-import { projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
-import { ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
+import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
+import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
@@ -8,6 +9,7 @@ import { toast } from '../toast'
 import type { Project, Target } from '../types'
 import {
   filterProjects,
+  excludeDisabledTargets,
   filterWorkspaceTargets,
   applyGroupOrder,
   groupWorkspaceThreads,
@@ -24,7 +26,6 @@ import {
   stickyGroupOrder,
   useWorkspace,
   useWorkspacePreferences,
-  visibleWorkspaceThreads,
   workspaceGroupKey,
   workspaceProjectKey,
   workspaceProjectRecency,
@@ -242,7 +243,6 @@ export function WorkspaceHome() {
   const isSessions = tab === 'sessions'
   const setTab = useWorkspace((s) => s.setTab)
   const desktopId = useApp((s) => s.activeId)
-  const archived = useApp((s) => s.archivedThreads)
   const connected = useApp((s) => s.eventsConnected)
   const repairReason = useApp((s) => s.activeId ? s.needsRepair[s.activeId] : undefined)
   const beginRepair = useApp((s) => s.beginRepair)
@@ -265,11 +265,13 @@ export function WorkspaceHome() {
     : 0)
   const preferences = useWorkspacePreferences()
   const allowCached = !repairReason && (!connected || !targets.length)
-  const displayTargets = targets.length ? targets : cachedTargets
+  const knownTargets = targets.length ? targets : cachedTargets
+  const displayTargets = useMemo(() => knownTargets.filter((target) => !isTargetDisabled(target)), [knownTargets])
   const selectedProjectTarget = displayTargets.find((target) => target.id === projectTargetId)
   const activeProjectTarget = selectedProjectTarget?.id ?? null
   const projects = useMemo(() => repairReason ? emptyProjects
-    : filterWorkspaceTargets(projectList?.items ?? emptyProjects, targets), [projectList?.items, repairReason, targets])
+    : excludeDisabledTargets(filterWorkspaceTargets(projectList?.items ?? emptyProjects, targets), knownTargets),
+  [projectList?.items, repairReason, targets, knownTargets])
   const projectGroups = useMemo(() => {
     const matched = filterProjects(projects, displayTargets, query, activeProjectTarget)
     const byTarget = new Map<string, Target | undefined>(displayTargets.map((target) => [target.id, target]))
@@ -278,7 +280,7 @@ export function WorkspaceHome() {
       matched.filter((item) => item.targetId === targetId), preferences?.projectOrders[targetId]), preferences?.pinnedProjects, workspaceProjectKey) }))
       .filter(({ rows }) => rows.length > 0)
   }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached])
-  const visibleThreads = useMemo(() => visibleWorkspaceThreads(threadList, desktopId, archived), [threadList, desktopId, archived])
+  const visibleThreads = useVisibleWorkspaceThreads(threadList, projects, isSessions)
   const allGroups = useMemo(() => groupWorkspaceThreads(visibleThreads, projects, '', preferences), [visibleThreads, projects, preferences])
   // 记录完整列表的手动顺序，搜索时隐藏的项目也保留原位。
   const baseOrder = useMemo(() => {
@@ -356,16 +358,18 @@ export function WorkspaceHome() {
           {isSessions && <div className="qn-list-label qn-session-toolbar">
             <ThreadListToggle label={t('全部对话')} count={threadCount} expanded={threadListExpanded}
               controls={threadListId} onToggle={toggleThreadList} />
-            {desktopId && <Button className="qn-workspace-sort" data-active={sortByRecentUpdate} onClick={() => {
+            {desktopId && <button type="button" className="qn-workspace-sort" aria-label={sortActionLabel} aria-pressed={sortByRecentUpdate} onClick={() => {
               if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
-              else setWorkspaceSortByRecentUpdate(desktopId, !sortByRecentUpdate)
+              else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
+              else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
             }}>
-              <span className="qn-workspace-sort-clock" aria-hidden>
-                <Clock size={17} />
-                {pendingRecency && <span className="qn-workspace-sort-dot" />}
+              {/* 触控区保持 44px，可见部分收成胶囊；始终用文字写明当前排序，单独一个图标看不出用途。 */}
+              <span className="qn-workspace-sort-chip">
+                {sortByRecentUpdate ? <Clock size={14} aria-hidden /> : <ArrowUpDown size={14} aria-hidden />}
+                <span aria-hidden>{sortByRecentUpdate ? t('最近更新') : t('手动排序')}</span>
+                {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
               </span>
-              {sortActionLabel}
-            </Button>}
+            </button>}
           </div>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
             {showSearch && <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')}
@@ -444,7 +448,7 @@ export function WorkspaceHome() {
                 </SortableList>
               ) : (
                 <Empty>
-                  <p>{query ? t('没有匹配的对话。') : t('还没有最近访问的对话。')}</p>
+                  <p>{query ? t('没有匹配的对话。') : t('还没有最近访问的对话。选一个项目，就能开始聊。')}</p>
                   <button type="button" className="qn-empty-action qn-pressable" onClick={() => { setQuery(''); setTab('projects') }}>{t('选择项目')}</button>
                 </Empty>
               )
@@ -466,7 +470,7 @@ export function WorkspaceHome() {
                 </section>
               )) : (
                 <Empty>
-                  {searching ? t('没有匹配的项目。') : activeProjectTarget === null ? t('在目标中选择或添加项目。') : t('此连接下暂无项目。')}
+                  {searching ? t('没有匹配的项目。') : activeProjectTarget === null ? t('还没有项目。点「管理目标与项目」，选一台电脑，再添加项目文件夹。') : t('此连接下暂无项目。')}
                 </Empty>
               )
             )}

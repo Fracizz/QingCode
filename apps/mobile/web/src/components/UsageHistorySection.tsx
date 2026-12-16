@@ -4,15 +4,24 @@ import {
   importedUsageMetrics,
   importedUsageSummary,
   localUsageDate,
+  revealSelectedUsageBar,
   t,
   USAGE_REPORT_RANGES,
+  usageChartDayText,
+  usageChartLegend,
+  usageChartSelectedDay,
+  usageChartStackText,
+  usageChartWeekdays,
+  type UsageChart,
+  type UsageChartDay,
   usageReportSource,
   usageReportTime,
   type AccountUsageDay,
   type UsageReport,
   type UsageReportRange,
 } from '@qn/codex-client'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import '../../../../../packages/codex-client/src/usageCharts.css'
 import { Button, Loading } from './ui'
 
 /** loading 为 true 时：尚无报表就显示加载行，已有报表则在标题旁提示刷新中，避免查询慢时卡片空白或跳动。 */
@@ -59,14 +68,85 @@ function ImportedUsageDetails({ report }: { report: UsageReport }) {
             <dt>{label}</dt><dd><strong>{value}</strong>{unit && <span>{unit}</span>}</dd>
           </div>)}
         </dl>
+        {summary.daily.length > 0 && <DailyChart days={summary.daily} />}
+        <UsageCharts chart={summary.chart} stacked />
         {summary.daily.length > 0 ? <>
-          <DailyChart days={summary.daily} />
           <p className="qn-usage-note">{breakdownTitle}</p>
           <dl className="qn-usage-rows">
             {breakdown.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>
         </> : <p className="qn-usage-empty-text">{t('所选范围暂无用量记录')}</p>}
       </>}
+    </>
+  )
+}
+
+export function UsageCharts({ chart, stacked = false }: { chart: UsageChart; stacked?: boolean }) {
+  const [selected, setSelected] = useState<string | null>(null)
+  const stack = useRef<HTMLDivElement>(null)
+  const selectedBar = useRef<HTMLButtonElement>(null)
+  const shown = usageChartSelectedDay(chart, selected)
+  useLayoutEffect(() => revealSelectedUsageBar(stack.current, selectedBar.current), [shown?.date, chart.days.length])
+  if (!shown) return null
+  const legend = stacked ? usageChartLegend(chart) : []
+  const selectDay = (day: UsageChartDay) => ({
+    'aria-pressed': day.date === shown.date,
+    onClick: () => setSelected(day.date),
+  })
+  return (
+    <>
+      <figure className="qn-usage-visual" aria-label={t('用量日历')}>
+        <figcaption><strong>{t('用量日历')}</strong><span>{usageChartDayText(shown)}</span></figcaption>
+        <div className="qn-usage-calendar">
+          {usageChartWeekdays().map((weekday, index) => <span key={index} aria-hidden>{weekday}</span>)}
+          {chart.days.map((day, index) => (
+            <button key={day.date} type="button" aria-label={usageChartDayText(day)} {...selectDay(day)}
+              style={index === 0 ? { gridColumnStart: chart.firstColumn } : undefined}>
+              <span className="qn-usage-key-swatch" data-level={day.level} aria-hidden />
+              <span aria-hidden>{day.date.endsWith('-01') ? formatUsageDay(day.date) : Number(day.date.slice(-2))}</span>
+            </button>
+          ))}
+        </div>
+        <ul className="qn-usage-visual-key">
+          <li><span className="qn-usage-key-swatch" data-level="missing" aria-hidden />{t('暂无记录')}</li>
+          <li><span className="qn-usage-key-swatch" data-level="zero" aria-hidden />{t('零用量')}</li>
+          <li>
+            {t('用量低')}
+            {[1, 2, 3, 4].map((level) => <span key={level} className="qn-usage-key-swatch" data-level={level} aria-hidden />)}
+            {t('用量高')}
+          </li>
+        </ul>
+      </figure>
+      {stacked && <figure className="qn-usage-visual" aria-label={t('每日分类用量')}>
+        <figcaption><strong>{t('每日分类用量')}</strong><span>{usageChartDayText(shown)}</span></figcaption>
+        <div className="qn-usage-stack" ref={stack}>
+          {chart.days.map((day) => (
+            <button key={day.date} type="button" ref={day.date === shown.date ? selectedBar : undefined}
+              aria-label={usageChartStackText(day, legend)} {...selectDay(day)}>
+              <span className="qn-usage-stack-slot" aria-hidden>
+                {day.tokens && day.breakdown ? (
+                  <span className="qn-usage-stack-col" style={{ height: `max(3px, ${day.tokens / chart.max * 100}%)` }}>
+                    {legend.map(({ category }) => {
+                      const tokens = day.breakdown?.[category] ?? 0
+                      return tokens > 0 && <span key={category} data-category={category}
+                        style={{ flex: tokens }} />
+                    })}
+                  </span>
+                ) : <span className="qn-usage-stack-col h-1" data-level={day.level} />}
+              </span>
+              <span aria-hidden>{formatUsageDay(day.date)}</span>
+            </button>
+          ))}
+        </div>
+        <ul className="qn-usage-visual-key">
+          {legend.map(({ category, label }) => (
+            <li key={category}>
+              <span className="qn-usage-key-swatch" data-category={category} aria-hidden />{label}
+              {shown.breakdown && <strong className="tabular-nums text-qn-text">{formatTokens(shown.breakdown[category])}</strong>}
+            </li>
+          ))}
+        </ul>
+      </figure>}
     </>
   )
 }

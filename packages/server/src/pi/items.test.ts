@@ -46,6 +46,15 @@ function replay(events: unknown[], state0 = emptyMapState()): {
   return { notes, state, turnEnd }
 }
 
+it('回复只显示每条 assistant 消息上报的模型，切换后不改写之前的回复', () => {
+  const message = (model: string) => ({ role: 'assistant', model, content: [{ type: 'text', text: '回复' }] })
+  const { notes } = replay(['first', 'second'].flatMap((model) => [
+    { type: 'message_start', message: message(model) }, { type: 'message_end', message: message(model) },
+  ]))
+  expect(notes.filter((n) => n.method === 'item/completed').map((n) => n.params.item))
+    .toMatchObject([{ model: 'first' }, { model: 'second' }])
+})
+
 it('shell 快照追加、替换和结算时保留真实退出码', () => {
   const tool = { toolCallId: 'shell', toolName: 'bash' }
   const content = (text: string) => [{ type: 'text', text }]

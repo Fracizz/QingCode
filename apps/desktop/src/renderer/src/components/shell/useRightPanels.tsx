@@ -3,7 +3,7 @@ import { Check, FileText, Globe, PanelRightOpen } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useFiles } from '../../features/files'
-import { collapseTerminal, useTerminalDockExpanded } from '../../features/terminal/dockState'
+import { useTerminalDockExpanded } from '../../features/terminal/dockState'
 import { transitionLayout } from '../../lib/viewTransition'
 import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
 import { currentChatKey, currentSideChat, useCodex } from '../../store/codex'
@@ -55,7 +55,7 @@ export function useRightPanels() {
   const previewRequest = useBrowserPreview((s) => s.request)
   const preview = view === 'preview' ? previewRequest : null
 
-  const previewVisible = view === 'preview' && !terminalExpanded && !!preview
+  const previewVisible = view === 'preview' && !!preview
   const toolVisible = view === 'chat' ? tool : null
   const pickerVisible = view === 'chat' && picker
   const filesVisible = view === 'chat' && filesOpen && hasFiles
@@ -75,11 +75,10 @@ export function useRightPanels() {
     updateLayout(() => {
       if (panel === 'preview') {
         if (checked) closeBrowserPreview()
-        else if (preview) collapseTerminal()
         else showBrowser(targetId, cwd)
         return
       }
-      // 侧聊挂在主聊区里，必须还原终端；工具与文件在终端旁，保持终端最大化。
+      // 侧聊挂在主聊区里，必须还原终端；浏览器、工具与文件在终端旁，保持终端最大化。
       if (panel === 'sideChat' && (view !== 'chat' || terminalExpanded)) showChat()
       else if (view !== 'chat') showWorkspaceDock()
       // 选择页与工具同宽，选工具时由 showTool 原位替换；其他面板先关掉选择页。

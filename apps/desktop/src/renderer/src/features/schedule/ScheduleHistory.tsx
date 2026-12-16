@@ -9,7 +9,9 @@ import { useTargets } from '../../store/targets'
 import { getAccessMode } from '../access/accessModel'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt } from '../workspace/serverCall'
-import { AGENTS, formatTime, reasons, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
+import {
+  AGENTS, formatTime, kindLabels, reasons, scheduleCall, scheduleError, statuses, warmupText, type ScheduleProject,
+} from './scheduleApi'
 
 function useScheduleData<T>(targetId: string, load: () => Promise<T>) {
   const [data, setData] = useState<T>()
@@ -71,12 +73,14 @@ export function HistoryDialog({ targetId, project, task, close }: {
     {data?.length === 0 && <p className="text-qn-muted">{t('暂无运行记录')}</p>}
     {data && data.length > 0 && <ul className="divide-y divide-qn-card-divider rounded-xl bg-qn-card px-3 shadow-[var(--qn-card-shadow)]">
       {data.map((run: ScheduleRun) => <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-        <div>
+        <div className="min-w-0">
           <p className="text-qn-text">{statuses[run.status]}</p>
-          <p className="text-qn-muted">
+          <p className="wrap-anywhere text-qn-muted">
             {formatTime(run.startedAt ?? run.scheduledAt ?? run.finishedAt!)} · {AGENTS[run.agent]}
+            {run.kind && run.kind !== 'prompt' && <> · {kindLabels[run.kind]}</>}
             {run.reason && <> · {reasons[run.reason]}</>}
           </p>
+          {run.warmup && <p className="wrap-anywhere text-qn-muted">{warmupText(run.warmup)}</p>}
         </div>
         {run.threadId && <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5"
           onClick={() => openRun({ ...run, threadId: run.threadId! })}><CalendarClock size={14} />{t('打开对话')}</button>}

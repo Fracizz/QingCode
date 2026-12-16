@@ -36,8 +36,12 @@ function buildIco(images) {
   return Buffer.concat([header, dir, ...images.map((x) => x.png)])
 }
 
+function svgForSize(size) {
+  return svg.replace('<svg ', `<svg width="${size}" height="${size}" `)
+}
+
 async function render(win, size) {
-  const html = `<html><body style="margin:0;background:transparent">${svg.replace('<svg ', `<svg width="${size}" height="${size}" `)}</body></html>`
+  const html = `<html><body style="margin:0;background:transparent">${svgForSize(size)}</body></html>`
   await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
   win.setContentSize(size, size)
   await new Promise((r) => setTimeout(r, 150))

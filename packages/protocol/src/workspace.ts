@@ -109,6 +109,21 @@ export type FsChangedEvt = { paths: string[] }
 
 export type ProjectFileEntry = { path: string; name: string; kind: 'dir' | 'file'; size: number; mtimeMs: number }
 export type ProjectFileList = { entries: ProjectFileEntry[]; truncated: boolean }
+export type FsRepoCandidate = { path: string; name: string; depth: number }
+/** isRepo：所选目录自身就是 Git 仓库；truncated：达到数量或时间上限，结果不完整 */
+export type FsRepoScan = { path: string; isRepo: boolean; repos: FsRepoCandidate[]; truncated: boolean }
+export const PROJECT_CHUNK_BYTES = 256 * 1024
+export const BINARY_CHUNK_BYTES = 1024 * 1024
+
+/** 仅在协议 2 及以上且下载方显式请求时使用，手机和旧连接保留 Base64。 */
+export class BinaryFileChunk {
+  constructor(readonly content: Uint8Array, readonly size: number, readonly version: string) {}
+
+  get length(): number {
+    return this.content.byteLength
+  }
+}
+
 export type ProjectFileChunk = { content: string; length: number; size: number; version: string }
 
 export function isProjectCredentialFile(name: string): boolean {
@@ -130,6 +145,8 @@ export type GitFileStatus = {
 }
 
 export type GitBranchStatus = {
+  /** 当前 Git 工作树的根目录。旧版轻量状态接口可能省略。 */
+  root?: string
   /** detached 时为 null */
   branch: string | null
   upstream?: string
@@ -141,6 +158,10 @@ export type GitStatusResult = GitBranchStatus & {
   root: string
   head: string | null
   files: GitFileStatus[]
+  /** 支持 git.discard 从暂存区恢复工作区。旧服务始终使用 HEAD。 */
+  supportsDiscardUnstaged?: true
+  /** 文件操作按字面路径匹配，保留 POSIX 文件名中的反斜杠。 */
+  supportsLiteralPaths?: true
 }
 
 export type GitBranch = { name: string; upstream?: string; head: string }
@@ -172,11 +193,13 @@ export interface WorkspaceMethods {
   'fs.project.list': { params: { root: string; path?: string; hidden?: boolean }; result: ProjectFileList }
   'fs.project.search': { params: { root: string; path?: string; query: string; hidden?: boolean; limit?: number; searchId?: string }; result: ProjectFileList }
   'fs.project.searchCancel': { params: { searchId: string }; result: Record<string, never> }
-  'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string }; result: ProjectFileChunk }
+  'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string; binary?: boolean }; result: ProjectFileChunk | BinaryFileChunk }
   'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   'fs.temp.imagePreview': { params: { path: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
+  /** 扫描父目录下的 Git 仓库，供添加项目组时选择；不跟随符号链接，进入仓库后不再向下 */
+  'fs.findRepos': { params: { path: string; maxDepth?: number; limit?: number }; result: FsRepoScan }
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
   'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }
@@ -184,7 +207,7 @@ export interface WorkspaceMethods {
   'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
   'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }
   'git.diff': {
-    params: { cwd: string; path?: string; staged?: boolean; contextLines?: number; commit?: string }
+    params: { cwd: string; path?: string; staged?: boolean; fromHead?: boolean; contextLines?: number; commit?: string }
     result: { diff: string; truncated: boolean }
   }
   'git.show': {
@@ -194,7 +217,7 @@ export interface WorkspaceMethods {
   'git.stage': { params: { cwd: string; paths: string[] }; result: Record<string, never> }
   'git.unstage': { params: { cwd: string; paths: string[] }; result: Record<string, never> }
   'git.discard': {
-    params: { cwd: string; paths: string[]; includeUntracked?: boolean }
+    params: { cwd: string; paths: string[]; includeUntracked?: boolean; source?: 'index' }
     result: Record<string, never>
   }
   'git.commit': {
@@ -258,6 +281,8 @@ export type TermErrorCode =
   | 'term_exited'
   /** 写入队列积压，客户端应稍后重试 */
   | 'term_backpressure'
+  /** 聊天的回车在写入终端之前就被拒绝，同一发送 ID 也没有写出过：内容一定没有提交 */
+  | 'term_input_rejected'
   /** term.write 单次超过 1 MiB 原始字节 */
   | 'term_input_too_large'
   | 'term_spawn_failed'
@@ -317,10 +342,13 @@ export type TermAgentStatus = {
   kind?: TermAgentBlockKind
   /** CLI 自报的一行说明，已去控制字符，最长 200 字 */
   msg?: string
+  /** 本轮已停下、仍在后台运行的任务数（命令、监视、子代理等）。state 不变，仍可发送消息；缺省表示没有或目标版本较旧。 */
+  backgroundTasks?: number
   source: 'hook' | 'program' | 'output'
 }
 
 export type TermInfo = {
+  terminalChat?: boolean
   termId: string
   cwd: string
   shell: string
@@ -349,7 +377,15 @@ export type TermInfo = {
   prewarmed?: true
   /** Agent 在 CLI 里切换后的当前目录（如 Claude 的 /cd），与 cwd 不同时才有；客户端据此解析输出里的相对路径。变化经 evt term.activity 推送 */
   agentCwd?: string
+  /** Claude 终端聊天的共享队列摘要：有待发消息时才有。客户端据此在聊天隐藏或卸载时仍可代发，变化经 evt term.activity 推送 */
+  chatQueue?: TermChatQueueSummary
 }
+
+/** 当前会话的待发队列。scheduled 表示已绑定原轮、原轮正常结束后可自动发送；暂停或待核对时为 false。 */
+export type TermChatQueueSummary = { sessionId: string; items: number; scheduled: boolean }
+
+/* 对话列表发现终端时只传关联与展示字段，不下发启动参数、进程信息或终端输出里的地址。 */
+export type TerminalThreadInfo = Pick<TermInfo, 'termId' | 'agent' | 'cwd' | 'startedAt' | 'alive' | 'exit' | 'busy' | 'status' | 'terminalChat'>
 
 export type TermOpenResult = TermInfo & { created: boolean }
 
@@ -359,6 +395,12 @@ export type TermPrewarmParams = {
   /** 预热一个普通 Shell（默认 Shell，无自定义 shell/args/env） */
   shell: boolean
   /** 预热这些 Agent 的终端（只允许 kind 与 runtime，不允许 from/fork） */
+  agents: TermAgentLaunch[]
+} | {
+  /** Windows 连接就绪时仅预热专用目录里的 Claude。省略 cwd，旧 daemon 会拒绝并沿用项目声明。 */
+  scope: 'connection'
+  cwd?: never
+  shell: false
   agents: TermAgentLaunch[]
 }
 
@@ -395,7 +437,7 @@ export type TermExitEvt = { termId: string } & TermExitInfo
 export type TermResizedEvt = { termId: string; cols: number; rows: number; by: number | null }
 /**
  * evt `term.activity`：终端运行状态变化，发给调用过 term.list/open/attach 的全部连接；status 缺省表示无状态或已清除。
- * agent 只在终端里的会话换了 id 时带上（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork，或客户端经 term.agentSession 告知的 Codex 会话），客户端据此把终端改关联到新会话。
+ * agent 在 Claude 首发撤销 newChat 标记或终端里的会话换了 id 时带上（Claude 的 /clear、/resume，pi 的 /new、/resume、/fork，或客户端经 term.agentSession 告知的 Codex 会话），客户端据此把终端改关联到新会话。
  */
 export type TermActivityEvt = {
   termId: string
@@ -404,6 +446,8 @@ export type TermActivityEvt = {
   agent?: TermAgentInfo
   /** Agent 当前目录变化时附带（回到启动目录时为启动目录） */
   agentCwd?: string
+  /** 同 TermInfo.chatQueue；新版服务每次活动都带上当前摘要，缺省表示没有待发消息 */
+  chatQueue?: TermChatQueueSummary
 }
 /** evt `term.url`：终端输出里新出现的本地服务地址，发送范围同 term.activity；url 保留原始 host（0.0.0.0 由客户端换成 localhost），host 为 URL 形式（IPv6 带方括号） */
 export type TermUrlEvt = { termId: string; url: string; host: string; port: number }
@@ -416,6 +460,11 @@ export interface WorkspaceMethods {
   /** 声明式：对 cwd 计算规格差集，异步补齐隐藏终端；返回该 cwd 当前就绪与准备中的数量 */
   'term.prewarm': { params: TermPrewarmParams; result: TermPrewarmResult }
   /** data 为 base64；返回实际接受的原始字节数 */
+  'term.chatQueue': { params: import('./terminalChat').TerminalQueueParams; result: import('./terminalChat').TerminalQueueSnapshot }
+  'term.chatRead': { params: import('./terminalChat').TerminalChatReadParams; result: import('./terminalChat').TerminalChatReadResult }
+  'term.chatInput': { params: import('./terminalChat').TerminalChatInputParams; result: import('./terminalChat').TerminalChatInputResult }
+  /** 仅由用户在会话内确认「完全访问」触发；终端 id 与输出序号保持连续 */
+  'term.chatRestart': { params: import('./terminalChat').TerminalChatRestartParams; result: Record<string, never> }
   'term.write': { params: { termId: string; data: string }; result: { acceptedBytes: number } }
   /** applied:false 表示后端不支持运行时改尺寸（script 兜底），尺寸保持不变 */
   'term.resize': {

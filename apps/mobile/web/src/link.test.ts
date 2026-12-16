@@ -5,6 +5,7 @@ import {
   CONNECTION_INFO_TITLE,
   draftFromInfo,
   formatAddress,
+  hubRoutedConnection,
   isValidHost,
   isValidPairingCode,
   normalizeFingerprint,
@@ -84,6 +85,19 @@ describe('buildPairingLink / parsePairingLink', () => {
     expect(isValidHost('')).toBe(false)
   })
 
+  it('v1 链接仅保留一条有效的私网 IPv4 候选，旧链接仍可正常解析', () => {
+    const info = { ...INFO, lan: '172.16.4.2:38500' }
+    const link = buildPairingLink(info)
+    expect(parsePairingLink(link)).toEqual(info)
+    expect(draftFromInfo(info)).toEqual(info)
+    expect(parsePairingLink(link.replace('v=1&', ''))).toEqual(INFO)
+    expect(parsePairingLink(`${link}&lan=10.0.0.2:38500`)).toEqual(INFO)
+    for (const lan of ['10.0.0.02:38500', '192.168.256.1:38500', '172.32.0.1:38500', '8.8.8.8:1',
+      '127.0.0.1:38500', '100.64.1.1:38500', '[fd00::1]:38500', 'pc.local:38500', '10.0.0.1:65536']) {
+      expect(parsePairingLink(`${buildPairingLink(INFO)}&lan=${encodeURIComponent(lan)}`)).toEqual(INFO)
+    }
+  })
+
   it('拒绝版本不符、指纹/端口/主机不合法或缺字段', () => {
     const base = buildPairingLink(INFO)
     expect(parsePairingLink(base.replace('v=1', 'v=2'))).toBeNull()
@@ -122,5 +136,20 @@ describe('isValidPairingCode', () => {
     expect(isValidPairingCode('abcde')).toBe(false)
     expect(isValidPairingCode('a'.repeat(21))).toBe(false)
     expect(isValidPairingCode('abc 123')).toBe(false)
+  })
+})
+
+describe('hubRoutedConnection', () => {
+  const hub = `${'a'.repeat(32)}.203.0.113.10.qnhub.invalid`
+  it('改走 Hub 主地址，私网旧地址保留为局域网候选', () => {
+    const conn = { id: 'c', host: '192.168.1.20', port: 38500, token: 't' }
+    expect(hubRoutedConnection(conn, hub, 16003)).toEqual({ id: 'c', host: hub, port: 16003, token: 't', lan: '192.168.1.20:38500' })
+  })
+  it('公网旧地址不作候选，沿用原有局域网候选；已是 Hub 地址时原样返回', () => {
+    const conn = { host: 'frp.example.com', port: 7001, lan: '10.0.0.5:38500' }
+    expect(hubRoutedConnection(conn, hub, 16003)).toEqual({ host: hub, port: 16003, lan: '10.0.0.5:38500' })
+    expect(hubRoutedConnection({ host: 'frp.example.com', port: 7001 }, hub, 16003)).toEqual({ host: hub, port: 16003 })
+    const routed = { host: hub, port: 16003 }
+    expect(hubRoutedConnection(routed, hub, 16003)).toBe(routed)
   })
 })

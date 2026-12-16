@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
 import type { RequestId, ServerNotification, ServerRequest, Thread, Turn, UserInput } from './codex-types'
 import {
@@ -25,7 +25,7 @@ import {
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
 import { pendingSteerItem, steerOutcome } from './steerDelivery'
 import { backgroundWorkLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
-import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn } from './turnDiagnostics'
+import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn, subscribeToTurnStall, turnStall, turnStallLabel } from './turnDiagnostics'
 import { groupTurns, streamingReplyId } from './turnGroups'
 
 type Params = Record<string, unknown>
@@ -97,6 +97,83 @@ it('pi 重试占用当前轮错误提示，恢复后清除，旧轮事件不会�
     retry, recovery,
   ])
   expect(next.threads[threadId]).toMatchObject({ activeTurnId: 'next', error: '新错误' })
+})
+
+describe('轮次停滞提示', () => {
+  const threadId = 'stalled-thread'
+  const turn = { id: 'stalled-turn', status: 'inProgress', items: [] }
+  const params = { threadId, turnId: turn.id }
+  const minutes = (count: number) => vi.advanceTimersByTime(count * 60_000)
+  const started = () => applyNotification(emptyState(), note('turn/started', { threadId, turn }))
+  const label = (state: ConversationState, ready = true) => turnStallLabel(turnStall(state.threads[threadId], ready))
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('五分钟没有进展后提示，有新输出即收起，分钟数逐分钟更新', () => {
+    let state = applyNotification(started(), note('item/agentMessage/delta', { ...params, itemId: 'answer', delta: '开始' }))
+    const changed = vi.fn()
+    const unsubscribe = subscribeToTurnStall(turnStall(state.threads[threadId], true)!.deadline, changed)
+    vi.advanceTimersByTime(5 * 60_000 - 1)
+    expect(label(state)).toBeNull()
+    expect(changed).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(label(state)).toBe('已 5 分钟没有新进展，可继续等待或停止本轮')
+    expect(label(state, false)).toBeNull()
+    expect(changed).toHaveBeenCalledTimes(1)
+    minutes(2)
+    expect(changed).toHaveBeenCalledTimes(3)
+    expect(label(state)).toContain('7 分钟')
+    unsubscribe()
+    minutes(5)
+    expect(changed).toHaveBeenCalledTimes(3)
+
+    state = applyNotification(state, note('item/agentMessage/delta', { ...params, itemId: 'answer', delta: '继续' }))
+    expect(label(state)).toBeNull()
+    minutes(6)
+    expect(label(applyNotification(state, note('turn/completed', { threadId, turn: { ...turn, status: 'completed' } })))).toBeNull()
+  })
+
+  it('命令运行中放宽到十五分钟，后台任务通知不算进展', () => {
+    let state = applyNotification(started(), note('item/started', { ...params, item: { ...item('commandExecution', 'command'), status: 'inProgress' } }))
+    minutes(14)
+    state = applyNotification(state, note('qingcode/backgroundTasks/updated', { threadId, tasks: [] }))
+    expect(label(state)).toBeNull()
+    minutes(1)
+    expect(label(state)).toContain('15 分钟')
+  })
+
+  it('等待审批期间不提示，处理后重新计时', () => {
+    let state = applyServerRequest(started(), {
+      id: 'approval', method: 'item/commandExecution/requestApproval', params: { ...params, itemId: 'command', command: 'ls' },
+    } as unknown as ServerRequest)
+    minutes(30)
+    expect(label(state)).toBeNull()
+    state = resolveServerRequest(state, 'approval')
+    expect(state.threads[threadId]?.pendingApprovals).toHaveLength(0)
+    expect(label(state)).toBeNull()
+    minutes(5)
+    expect(label(state)).toContain('5 分钟')
+  })
+
+  it('子代理运行期间不提示', () => {
+    const state = applyNotification(started(), note('item/started', { ...params, item: {
+      id: 'spawn', type: 'collabAgentToolCall', tool: 'wait', status: 'inProgress', senderThreadId: threadId,
+      receiverThreadIds: ['child'], prompt: null, agentsStates: { child: { status: 'running', message: null } },
+    } }))
+    expect(state.threads[threadId]?.items[0]?.kind).toBe('subagent')
+    minutes(30)
+    expect(label(state)).toBeNull()
+  })
+
+  it('打开已在运行的会话从当时起算，重新载入同一轮不清零', () => {
+    const raw = { id: threadId, status: { type: 'active', activeFlags: [] }, turns: [turn] } as unknown as LoadableThread
+    let state = loadThread(emptyState(), raw)
+    expect(label(state)).toBeNull()
+    minutes(4)
+    state = loadThread(state, raw)
+    minutes(1)
+    expect(label(state)).toContain('5 分钟')
+  })
 })
 
 it('仅在线且已确认开轮的 Codex 会在无输出时显示等待说明', () => {

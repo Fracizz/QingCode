@@ -1,3 +1,4 @@
+import { FindQuote } from './ChatFind'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
@@ -26,7 +27,7 @@ import { IconButton } from './ui'
 export type ContinueAction = { disabled: boolean; onClick: () => void }
 
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, revisionScope, onRewind, continueAction }: {
+export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
@@ -35,7 +36,10 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   editNote?: string
   revisionScope?: string
   onRewind?: () => void
+  onOpenRewindMenu?: () => void
   continueAction?: ContinueAction
+  /** 发送失败（未写出回车）时原样重发。 */
+  retryAction?: ContinueAction
 }) {
   const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
   const edit = onEdit || revisionDraft?.saving ? revisionDraft : null
@@ -72,7 +76,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const currentContext = useMessageFileContext()
   const context = attachmentContext ?? currentContext
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
-  const parsed = splitUserText(item.text, item.skills)
+  const parsed = splitUserText(item.text, item.skills, item.images?.length)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
   const skillInputs = item.inputExtras?.filter((entry) => entry.type === 'skill')
@@ -106,7 +110,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const hasText = Boolean(revision?.text.trim())
   const canSave = Boolean(onEdit && revision && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
-  const pendingSteerLabel = item.pendingSteer ? t('等待读取引导…') : undefined
+  // 发出后、记录确认前在时间旁显示发送中，与主聊一致。
+  const pendingSteerLabel = item.pendingSteer ? t('等待读取引导…') : item.pending ? t('正在发送…') : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = skills.map((name) => ({ name }))
@@ -267,6 +272,11 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             {edit.failed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}
           </div>
           <div className="mt-2 flex shrink-0 flex-wrap justify-end gap-1.5 text-ui-sm">
+            {onOpenRewindMenu && <button type="button" disabled={saving} onClick={onOpenRewindMenu}
+              className="qn-button-subtle mr-auto inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-ui-sm disabled:opacity-40"
+              data-qn-tip={t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}>
+              <RotateCcw size={14} aria-hidden />{t('打开回退菜单')}
+            </button>}
             <button type="button" disabled={saving} className="qn-button-subtle rounded-md px-2.5 py-1 text-ui-sm disabled:opacity-40"
               onClick={cancel}>{t('取消')}</button>
             <button type="submit" disabled={!canSave || saving}
@@ -283,7 +293,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             if (part.kind === 'annotation') return (
               <div key={index} className="qn-sent-context qn-sent-annotation">
                 <figure className="qn-sent-source">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
+                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}<FindQuote before={item.id} text={part.quote} /></figcaption>
                   <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
                 </figure>
                 {part.text && <div className="qn-sent-comment">
@@ -302,12 +312,20 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
         </div>
       )}
       {item.sendError && (
-        <span role="status" className="flex items-center gap-1.5 text-ui-sm text-qn-danger">
-          <CircleAlert size={14} aria-hidden />
-          {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+        <span className="flex items-center gap-1.5 text-ui-sm text-qn-danger">
+          <span role="status" className="flex items-center gap-1.5">
+            <CircleAlert size={14} aria-hidden />
+            {item.sendError === 'unconfirmed' ? t('消息送达未确认') : t('发送失败')}
+          </span>
+          {retryAction && (
+            <button type="button" disabled={retryAction.disabled} onClick={retryAction.onClick}
+              className="qn-press inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40">
+              <RotateCcw size={13} aria-hidden />{t('重新发送')}
+            </button>
+          )}
         </span>
       )}
-      {edit === null && (pendingSteerLabel || timestamp || parsed.text.trim() || onEdit || onRewind || continueAction) && (
+      {edit === null && (pendingSteerLabel || timestamp || parsed.text.trim() || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
         <div className="flex h-6 items-center gap-1 text-ui-sm text-qn-muted">
           {pendingSteerLabel && (
             <Tip label={pendingSteerLabel}>
@@ -336,8 +354,14 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           {continueAction && (
             <IconButton label={t('继续')} size="sm" {...continueAction}><Play size={14} aria-hidden /></IconButton>
           )}
-          {onRewind && (
+          {onRewind ? (
             <IconButton label={t('回滚文件到此轮开始前')} size="sm" onClick={onRewind}>
+              <RotateCcw size={14} />
+            </IconButton>
+          ) : onOpenRewindMenu && (
+            // 终端聊天没有按轮回滚：入口与主聊同位置，实际由 CLI 的回退菜单选择消息和范围。
+            <IconButton label={t('打开回退菜单')} size="sm" onClick={onOpenRewindMenu} tooltip={false}
+              data-qn-tip={t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}>
               <RotateCcw size={14} />
             </IconButton>
           )}

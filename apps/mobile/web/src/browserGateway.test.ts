@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { BrowserGateway } from './browserGateway'
+import { BrowserGateway, browserDeviceModel } from './browserGateway'
 
 const SESSION = { id: 'web-device', desktopName: 'PC', version: '1', fingerprint: 'ab'.repeat(32), createdAt: 1 }
 const origin = new URL('https://qingcode.example.test:8443')
@@ -42,6 +42,20 @@ it('导入连接信息时先核对网关指纹，匹配后才提交配对密码'
   expect(JSON.parse(fetcher.mock.calls[2]![1]!.body as string)).toMatchObject({
     code: 'pairing-test', fingerprint: SESSION.fingerprint,
   })
+})
+
+it('配对时使用浏览器能提供的机型，取不到时回退为 Web', async () => {
+  const android = (device: string) => `Mozilla/5.0 (Linux; Android 14; ${device}) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36`
+  const hints = (model: string) => ({ getHighEntropyValues: async () => ({ model }) })
+  await expect(browserDeviceModel({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' })).resolves.toBe('iPhone')
+  await expect(browserDeviceModel({ userAgent: android('K'), userAgentData: hints('Pixel 8') })).resolves.toBe('Pixel 8')
+  await expect(browserDeviceModel({ userAgent: android('zh-cn; 23127PN0CC Build/UKQ1.230804.001') })).resolves.toBe('23127PN0CC')
+  await expect(browserDeviceModel({ userAgent: android('SM-S9180') })).resolves.toBe('SM-S9180')
+  await expect(browserDeviceModel({ userAgent: android('K'), userAgentData: hints('') })).resolves.toBe('Web')
+  await expect(browserDeviceModel({
+    userAgent: android('K'), userAgentData: { getHighEntropyValues: () => Promise.reject(new Error('denied')) },
+  })).resolves.toBe('Web')
+  await expect(browserDeviceModel({ userAgent: 'Mozilla/5.0 (Android 14; Mobile; rv:130.0) Gecko/130.0 Firefox/130.0' })).resolves.toBe('Web')
 })
 
 it('网页登录限流时读取网关返回的剩余等待时间', async () => {

@@ -1,6 +1,6 @@
 import { t } from '@qn/codex-client'
 
-async function toPng(image: HTMLImageElement): Promise<Blob> {
+export async function toPng(image: HTMLImageElement): Promise<Blob> {
   await image.decode()
   const canvas = document.createElement('canvas')
   canvas.width = image.naturalWidth
@@ -16,10 +16,14 @@ async function toPng(image: HTMLImageElement): Promise<Blob> {
   })
 }
 
-export async function copyImage(image: HTMLImageElement): Promise<boolean> {
+export function copyImage(image: HTMLImageElement): Promise<boolean> {
+  return copyPng(() => toPng(image))
+}
+
+export async function copyPng(render: () => Promise<Blob>): Promise<boolean> {
   if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') return false
 
-  const png = toPng(image)
+  const png = render()
   // 剪贴板可能在读取图片数据前就拒绝写入。
   void png.catch(() => undefined)
   try {

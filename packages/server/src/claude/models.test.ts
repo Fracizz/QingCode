@@ -41,6 +41,7 @@ describe('静态别名列表', () => {
       inputModalities: ['text', 'image'],
     })
     for (const row of rows) {
+      expect(row.aliasFallback).toBe(true)
       expect(String(row.description)).toContain('别名，由 Claude 自身配置解析')
       expect(row.supportedReasoningEfforts).toEqual(
         CLAUDE_EFFORTS.map((effort) => ({ reasoningEffort: effort, description: '' })),
@@ -86,8 +87,10 @@ describe('supportedModels() 结果映射', () => {
       { reasoningEffort: 'high', description: '' },
       { reasoningEffort: 'max', description: '' },
     ])
-    // 快速模式是 Claude 自己的 flag，不是 Codex 的 serviceTier，不能声明该能力。
-    expect(rows[0]?.serviceTiers).toEqual([])
+    expect(rows[0]?.supportsFastMode).toBe(true)
+    expect(rows[1]?.supportsFastMode).toBe(false)
+    expect(rows[0]?.serviceTiers).toEqual([{ id: 'fast', name: 'Fast', description: '' }])
+    expect(rows[1]?.serviceTiers).toEqual([])
     expect(rows[1]).toMatchObject({ model: 'haiku', isDefault: false, supportedReasoningEfforts: [], defaultReasoningEffort: null })
     expect((rows[2]?.supportedReasoningEfforts as unknown[]) ?? []).toHaveLength(CLAUDE_EFFORTS.length)
   })
@@ -117,8 +120,8 @@ describe('supportedModels() 结果映射', () => {
 })
 
 describe('turn/start 覆盖项', () => {
-  it('default 别名 → 不覆盖；非法 effort 与 serviceTier 一律忽略', () => {
-    expect(parseOverrides({ model: 'default', effort: 'high', serviceTier: 'fast' }, NO_OVERRIDES)).toEqual({
+  it('default 别名 → 不覆盖；非法 effort 与其他 Agent 的 serviceTier 一律忽略', () => {
+    expect(parseOverrides({ model: 'default', effort: 'high', serviceTier: 'priority' }, NO_OVERRIDES)).toEqual({
       model: null,
       effort: 'high',
     })
@@ -126,10 +129,15 @@ describe('turn/start 覆盖项', () => {
       model: 'opus',
       effort: null,
     })
-    expect(parseOverrides({ serviceTier: 'fast' }, { model: 'sonnet', effort: 'low' })).toEqual({
-      model: 'sonnet',
+    expect(parseOverrides({ serviceTier: 'fast' }, { model: 'opus', effort: 'low' })).toEqual({
+      model: 'opus',
       effort: 'low',
+      fastMode: true,
     })
+    // 未给档位时沿用会话当前速度，null 恢复标准。
+    const fast = { model: 'opus', effort: 'low', fastMode: true } as const
+    expect(parseOverrides({}, fast)).toEqual(fast)
+    expect(parseOverrides({ serviceTier: null }, fast)).toEqual({ model: 'opus', effort: 'low' })
     expect(parseOverrides({ model: null }, { model: 'sonnet', effort: 'low' })).toEqual({
       model: null,
       effort: 'low',
@@ -139,6 +147,7 @@ describe('turn/start 覆盖项', () => {
   it('只把非空覆盖项放进新 query 的 options', () => {
     expect(queryOverrides(NO_OVERRIDES)).toEqual({})
     expect(queryOverrides({ model: 'opus', effort: 'xhigh' })).toEqual({ model: 'opus', effort: 'xhigh' })
+    expect(queryOverrides({ model: null, effort: null, fastMode: true })).toEqual({ settings: { fastMode: true } })
   })
 
   it('settingsDiff 只返回变化字段，null 表示恢复 Claude 自身默认', () => {
@@ -148,6 +157,8 @@ describe('turn/start 覆盖项', () => {
       effort: 'max',
     })
     expect(settingsDiff({ model: null, effort: null }, { model: 'sonnet', effort: null })).toEqual({ model: 'sonnet' })
+    expect(settingsDiff(NO_OVERRIDES, { ...NO_OVERRIDES, fastMode: true })).toEqual({ fastMode: true })
+    expect(settingsDiff({ ...NO_OVERRIDES, fastMode: true }, NO_OVERRIDES)).toEqual({ fastMode: false })
   })
 
   it('Thread 形状用 v2 的 model / reasoningEffort 字段名', () => {

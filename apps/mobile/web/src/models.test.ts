@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   EMPTY_PREFS,
+  effortHint,
   effortLabel,
   overridesFor,
   parsePrefs,
@@ -80,6 +81,18 @@ describe('model/list 归一化与选择', () => {
     expect(claude[1]).toMatchObject(fable)
   })
 
+  it('持续档按模型能力显示，恢复时保留原始 ID，切换模型后回落', () => {
+    const options = toModelOptions([
+      { model: 'astra', supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'persistent' }] },
+      ...RAW.data,
+    ], 'codex')
+    const prefs = parsePrefs(JSON.stringify({ codex: { model: 'astra', effort: 'persistent' } })).codex!
+    expect(triggerLabel(resolveSelection(options, prefs))).toBe('astra · 持续')
+    expect(effortHint('persistent')).toContain('耗时较长')
+    expect(overridesFor('codex', options, prefs).effort).toBe('persistent')
+    expect(overridesFor('codex', options, pickModel(options, prefs, 'gpt-big')).effort).toBe('low')
+  })
+
   it('换模型时清掉新模型不支持的强度', () => {
     expect(pickModel(models, { model: 'gpt-big', effort: 'high', serviceTier: null }, 'gpt-small')).toEqual({
       model: 'gpt-small',
@@ -107,9 +120,10 @@ describe('turn/start 覆盖项', () => {
     expect(overridesFor('codex', [], { model: 'x', effort: 'high', serviceTier: 'priority' })).toEqual({})
   })
 
-  it('Claude / pi 只发显式选过的项，且不发 serviceTier', () => {
-    expect(overridesFor('claude', models, EMPTY_PREFS)).toEqual({})
-    expect(overridesFor('claude', models, { model: 'gpt-small', effort: null, serviceTier: 'priority' })).toEqual({ model: 'gpt-small' })
+  it('Claude / pi 只发显式选过的模型与强度，没有速度档的模型不发 serviceTier', () => {
+    const plain = models.map((model) => ({ ...model, serviceTiers: [] }))
+    expect(overridesFor('claude', plain, EMPTY_PREFS)).toEqual({})
+    expect(overridesFor('claude', plain, { model: 'gpt-small', effort: null, serviceTier: null })).toEqual({ model: 'gpt-small' })
     expect(overridesFor('pi', models, { model: null, effort: 'high', serviceTier: null })).toEqual({ effort: 'high' })
   })
 

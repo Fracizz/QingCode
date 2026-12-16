@@ -5,6 +5,7 @@ import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
 import { HelpMenu } from '../../features/help/HelpMenu'
 import { attentionCount } from '../../features/schedule/scheduleApi'
+import { useScheduleSeen } from '../../features/schedule/scheduleSeen'
 import { openScheduleCenter, useSchedules } from '../../features/schedule/scheduleStore'
 import { Segmented } from '../../features/settings/fields'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
@@ -33,6 +34,7 @@ import { TargetConnectError, TargetSectionHeader, type TargetActions } from './T
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 import { useSidebarSort } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
+import { useTerminalDockExpanded } from '../../features/terminal/dockState'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -182,9 +184,13 @@ export function Sidebar({
     return orderChanged ? latestRecency : undefined
   })
   const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : recent ? t('切回手动排序') : t('按最近更新排序')
-  const schedulesView = useDock((s) => s.view === 'schedules')
-  const isDraft = useCodex((s) => s.currentThreadId === null) && !schedulesView
-  const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget))
+  // 终端最大化时盖住主区，侧栏改由正在显示的终端会话行标为当前，顶部入口不再高亮。
+  const terminalExpanded = useTerminalDockExpanded()
+  const dockView = useDock((s) => s.view)
+  const schedulesView = dockView === 'schedules' && !terminalExpanded
+  const isDraft = useCodex((s) => s.currentThreadId === null) && dockView !== 'schedules' && !terminalExpanded
+  const seenRuns = useScheduleSeen((s) => s.runs)
+  const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget, seenRuns))
   const [version, setVersion] = useState('')
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
@@ -525,7 +531,7 @@ export function Sidebar({
 
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1.5">
         <div className="flex max-w-full flex-wrap gap-0.5">
-          <IconButton label={t('手机连接')} size="sm" onClick={onMobile}>
+          <IconButton label={t('移动端访问')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
           </IconButton>
           <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>

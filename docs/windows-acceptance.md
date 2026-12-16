@@ -138,6 +138,8 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
 - [ ] Windows 远端（SSH）部署：探测退化为 cmd/PowerShell 分支、`node -e` base64url 脚本写文件、
       SFTP `/C:/...` 路径、WMI 拉起 daemon 与断线不丢会话。
 - [ ] Windows 退出重开及覆盖安装后，开启恢复上次目标，配置至少四台自动连接 SSH 主机，其中一台离线。记录当前项目与首批会话出现的时间，确认离线主机不会挡住当前目标，后台连接按侧栏优先分批启动。覆盖安装时同时检查旧 Server 上正在运行的会话，待空闲后确认升级及重连。
+- [ ] 分别经 Windows 本机命名管道、Windows SSH 和开启直连加速的 Windows SSH 连接旧 Server。连接时保持一个用户终端打开，确认终端正常运行且仍显示「Server 待更新」。关闭终端后确认替换命令在旧连接断开后继续执行，自动重连到新版并清除「Server 待更新」。
+- [ ] 在已支持空闲升级的 Windows SSH Server 上保留多个已完成、有会话 ID 的 Agent 终端，开启终端休眠后连接带新版 Server 的电脑。核对空闲满 1 分钟后可自动更新，重连后可从历史继续。分别在等待期内从手机发送新任务、等待审批、保留终端草稿或排队消息、关闭休眠、打开普通 Shell，核对更新继续等待。
 - [ ] Windows 目标机没有 Node 时，从连接设置或测试连接确认通过 SSH 安装。验证上传中取消后可重试，安装成功后已保存的目标自动重连并部署 Server，测试连接的草稿可继续保存。手动安装命令仍可复制。
 - [ ] 直连会话禁止调用 `server.shutdown` / `direct.reload` / `direct.status`（`forbidden`）。
 - [ ] 本机未安装 codex，需在 10.87 或 93 上验证 codex `app-server` 真实启动（`codex.open` → 初始化 → 流式消息）。

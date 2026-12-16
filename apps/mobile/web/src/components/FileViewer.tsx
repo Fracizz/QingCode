@@ -1,6 +1,9 @@
-import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
+import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
+import { MermaidBlock } from './MermaidBlock'
+import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
+import { isHtmlPath, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
-import { Code, Copy, Download, Eye } from 'lucide-react'
+import { Code, Copy, Download, Eye, Link2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { browserBuild } from '../browserGateway'
 import { copyWithFeedback } from '../clipboard'
@@ -12,10 +15,10 @@ import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
-import { diffRows, formatBytes, isMarkdownPath, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
+import { diffRows, formatBytes, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
-import { Badge, Button, Header, Loading, LoadingIcon, Note } from './ui'
+import { Badge, Button, Dialog, Header, Loading, LoadingIcon, Note } from './ui'
 import { ZoomableImage } from './ZoomableImage'
 
 const DIFF_CLASS: Record<DiffRow['kind'], string> = {
@@ -99,7 +102,7 @@ function FileDownloadButton({ desktopId, project, path, name, size }: {
 
   return (
     <>
-      <Button variant="ghost" className="ml-auto shrink-0 px-3 text-xs" onClick={() => void download()} disabled={starting}>
+      <Button variant="ghost" className="shrink-0 px-3 text-xs" onClick={() => void download()} disabled={starting}>
         {starting ? <LoadingIcon size={16} /> : <Download size={16} strokeWidth={1.75} aria-hidden />}
         {t('下载')}
       </Button>
@@ -117,33 +120,36 @@ export function FileViewer() {
   const loadMore = useApp((s) => s.loadMoreFile)
   const openFile = useApp((s) => s.openFile)
   const openDiff = useApp((s) => s.openDiff)
-  // 记下用户手动切换过视图的文件；换文件后自动回到默认视图。
-  const [flipped, setFlipped] = useState<string | null>(null)
+  const setView = useApp((s) => s.setViewerView)
+  const terminal = viewer?.terminal
+  const markdownRef = useRef<HTMLDivElement>(null)
   const viewKey = viewer ? `${viewer.path}:${viewer.line ?? ''}` : ''
   const markdownActions = useMemo<FileActions | null>(() => viewer?.mode === 'file' ? {
     cwd: parentDir(viewer.path),
-    openFile: (location) => void openFile(location),
-    openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
-  } : null, [viewer?.mode, viewer?.path, openFile, openDiff])
+    openFile: (location) => void openFile(location, terminal),
+    openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }, terminal),
+  } : null, [viewer?.mode, viewer?.path, openFile, openDiff, terminal])
 
+  const file = viewer?.file
+  const pdfRef = useMemo(() => file && pdfFrameRef(file.path, file.content, file.encoding, file.truncated), [file])
   if (!viewer) return null
-  const file = viewer.file
-  const kind = file ? viewKind(file) : null
+  const kind = pdfRef ? 'pdf' : file ? viewKind(file) : null
   const title = basename(viewer.path) || viewer.path
   const download = desktopId && file && viewer.mode === 'file' && (browserBuild || getWindowNativePort())
     ? projectFileLocation(projects, viewer.targetId, viewer.path)
     : null
   const imageRequested = viewer.mode === 'file' && isImagePath(viewer.path)
   const markdown = viewer.mode === 'file' && kind === 'text' && isMarkdownPath(viewer.path)
+  const mermaid = viewer.mode === 'file' && kind === 'text' && isMermaidPath(viewer.path) && !!file && !file.truncated
   const html = viewer.mode === 'file' && kind === 'text' && isHtmlPath(viewer.path) &&
     !!file && !file.truncated && file.size <= MAX_HTML_PREVIEW_BYTES
-  // 带行号跳转时默认源码，预览只使用完整的 HTML 文件。
-  const preview = (markdown || html) && (!viewer.line) !== (flipped === viewKey)
+  const preview = (markdown || html || mermaid) && (viewer.view ? viewer.view === 'preview' : markdown || !viewer.line)
   const htmlPreview = preview && html
 
-  return (
+  const label = t('查看 {name}', { name: title })
+  const content = (
     <div className="qn-viewer" data-image={imageRequested || undefined}
-      role="dialog" aria-modal="true" aria-label={t('查看 {name}', { name: title })}>
+      role={terminal ? undefined : 'dialog'} aria-modal={terminal ? undefined : true} aria-label={terminal ? undefined : label}>
       <Header
         title={viewer.mode === 'diff' ? t('差异 · {name}', { name: title }) : title}
         subtitle={viewer.path}
@@ -152,12 +158,12 @@ export function FileViewer() {
           <>
             <Button variant="ghost" className="qn-header-icon size-11 shrink-0" aria-label={t('复制路径')}
               title={t('复制路径')} onClick={() => void copyWithFeedback(viewer.path, { success: t('已复制路径') })}>
-              <Copy size={19} aria-hidden />
+              <Link2 size={19} aria-hidden />
             </Button>
-            {(markdown || html) && (
+            {(markdown || html || mermaid) && (
               <Button variant="ghost" className="qn-header-icon" aria-pressed={!preview}
-                aria-label={preview ? t('查看源码') : html ? t('HTML 预览') : t('Markdown 预览')}
-                onClick={() => setFlipped(flipped === viewKey ? null : viewKey)}>
+                aria-label={preview ? t('查看源码') : html ? t('HTML 预览') : mermaid ? t('Mermaid 预览') : t('Markdown 预览')}
+                onClick={() => setView(preview ? 'source' : 'preview')}>
                 {preview ? <Code size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
               </Button>
             )}
@@ -165,14 +171,14 @@ export function FileViewer() {
           </>
         )}
       />
-      <div className={`qn-body qn-scroll${kind === 'image' || htmlPreview ? ' flex flex-col' : ''}`}>
+      <div className={`qn-body qn-scroll${kind === 'image' || htmlPreview || pdfRef ? ' flex flex-col' : ''}`}>
         {viewer.notice && <Note message={viewer.notice} tone="warn" />}
         {viewer.error && (viewer.mode === 'diff' ? <Note message={viewer.error} tone="warn" /> : (
           <Note
             message={viewer.error}
             tone="error"
             actionLabel={t('重试')}
-            onAction={() => void (file ? loadMore() : openFile({ path: viewer.path, ...(viewer.line ? { line: viewer.line } : {}) }))}
+            onAction={() => void (file ? loadMore() : openFile({ path: viewer.path, ...(viewer.line ? { line: viewer.line } : {}) }, terminal))}
           />
         ))}
         {viewer.loading && <Loading text={imageRequested ? t('正在读取图片…') : t('正在读取文件…')} />}
@@ -184,7 +190,7 @@ export function FileViewer() {
               <Button
                 variant="ghost"
                 className="ml-auto px-3 py-1 text-xs"
-                onClick={() => void openFile({ path: viewer.path })}
+                onClick={() => void openFile({ path: viewer.path }, terminal)}
               >
                 {t('查看文件')}
               </Button>
@@ -199,25 +205,42 @@ export function FileViewer() {
               <span>{formatBytes(file.size)}</span>
               {viewer.line && <span>{t('· 第 {line} 行', { line: viewer.line })}</span>}
               {file.truncated && <Badge tone="warn">{t('已截断')}</Badge>}
-              {desktopId && download && (
-                <FileDownloadButton key={JSON.stringify([desktopId, viewer.targetId, download.project.id, download.path])}
-                  desktopId={desktopId} project={download.project} path={download.path} name={title} size={file.size} />
-              )}
+              <div className="ml-auto flex shrink-0 items-center">
+                {kind === 'text' && (
+                  <Button variant="ghost" className="shrink-0 px-3 text-xs" disabled={!file.content}
+                    onClick={(event) => void copyWithFeedback(file.content, {
+                      from: event.currentTarget,
+                      success: file.truncated ? t('文件未完整加载，仅复制了已加载的内容') : t('已复制全文'),
+                      // 系统提示不会说明只复制了一部分，截断时保留应用内提示。
+                      showSuccessInApp: file.truncated,
+                    })}>
+                    <Copy size={16} strokeWidth={1.75} aria-hidden />
+                    {t('复制全文')}
+                  </Button>
+                )}
+                {desktopId && download && (
+                  <FileDownloadButton key={JSON.stringify([desktopId, viewer.targetId, download.project.id, download.path])}
+                    desktopId={desktopId} project={download.project} path={download.path} name={title} size={file.size} />
+                )}
+              </div>
             </div>
             {kind === 'image' && (
               <ZoomableImage key={file.path} src={imageDataUrl(file.content, file.path)} alt={title}
                 error={<Note message={t('无法显示这张图片，文件内容可能不完整')} tone="warn" />} />
             )}
+            {pdfRef && <iframe title={title} ref={pdfRef} className="min-h-0 w-full flex-1 border-0" />}
             {kind === 'binary' && (
               <Note message={t('这是二进制文件，无法以文本显示。')} />
             )}
             {preview && markdown && (
               <FileActionsContext.Provider value={markdownActions}>
-                <div className="qn-markdown qn-markdown-file break-words text-sm">
-                  <Markdown text={file.content} streaming={false} interactiveTables={false} />
+                <div ref={markdownRef} className="qn-markdown qn-markdown-file break-words text-sm">
+                  <Markdown text={file.content} streaming={false} interactiveTables={false}
+                    sourceLocation={viewer.line ? { line: viewer.line, container: markdownRef } : undefined} />
                 </div>
               </FileActionsContext.Provider>
             )}
+            {preview && mermaid && <MermaidBlock key={viewKey} code={file.content} file />}
             {htmlPreview && <HtmlPreview content={file.content} title={title} />}
             {kind === 'text' && !preview && <TextView content={file.content} line={viewer.line} />}
             {kind === 'text' && file.truncated && (
@@ -235,4 +258,8 @@ export function FileViewer() {
       </div>
     </div>
   )
+  // 原生全屏终端位于浏览器顶层，普通页面的固定定位查看器会被它遮住。
+  return terminal
+    ? <Dialog title={label} placement="full" hideHeader onClose={close}>{content}</Dialog>
+    : content
 }

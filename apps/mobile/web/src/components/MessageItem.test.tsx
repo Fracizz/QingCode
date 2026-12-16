@@ -96,10 +96,10 @@ it('手机版长按链接可复制路径，并可在新标签页打开网页', a
   const press = (element: Element, type: string, clientX = 0) => {
     element.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', isPrimary: true, clientX }))
   }
-  const actions = { cwd: '/repo', openFile: vi.fn(), openDiff: vi.fn() }
+  const actions = { cwd: '/repo', openFile: vi.fn(), openDiff: vi.fn(), downloadSandbox: vi.fn() }
   try {
     await act(() => root.render(<FileActionsContext.Provider value={actions}>
-      <Markdown text={`[文档](${url}) · [文件](./src/a.ts#L42)`} streaming={false} />
+      <Markdown text={`[文档](${url}) · [文件](./src/a.ts#L42) · [报告](sandbox:/mnt/data/test.md) · [附件](sandbox:/mnt/data/test.zip)`} streaming={false} />
     </FileActionsContext.Provider>))
     const file = host.querySelector<HTMLElement>('[role="link"]')!
     await act(() => {
@@ -112,7 +112,16 @@ it('手机版长按链接可复制路径，并可在新标签页打开网页', a
       press(file, 'pointerdown')
       vi.advanceTimersByTime(500)
     })
-    await act(() => action('复制路径').click())
+    await act(() => {
+      press(file, 'pointerup')
+      press(document.querySelector('dialog[open]')!, 'click')
+      press(action('复制路径'), 'click')
+    })
+    expect(copy).not.toHaveBeenCalled()
+    await act(() => {
+      press(action('复制路径'), 'pointerdown')
+      press(action('复制路径'), 'click')
+    })
     expect(copy).toHaveBeenCalledExactlyOnceWith('copy', '/repo/src/a.ts', null)
     expect(actions.openFile).not.toHaveBeenCalled()
     await act(() => file.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
@@ -128,6 +137,17 @@ it('手机版长按链接可复制路径，并可在新标签页打开网页', a
     await act(() => host.querySelector('a')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
     await act(() => action('在新标签页中打开').click())
     expect(open).toHaveBeenCalledExactlyOnceWith(url, '_blank', 'noopener,noreferrer')
+    const [, report, archive] = host.querySelectorAll<HTMLElement>('[role="link"]')
+    await act(() => report!.click())
+    expect(actions.openFile).toHaveBeenLastCalledWith({ path: '/mnt/data/test.md' })
+    await act(() => {
+      press(report!, 'pointerdown')
+      vi.advanceTimersByTime(500)
+    })
+    await act(() => action('下载').click())
+    expect(actions.downloadSandbox).toHaveBeenCalledExactlyOnceWith('/mnt/data/test.md')
+    await act(() => archive!.click())
+    expect(actions.downloadSandbox).toHaveBeenLastCalledWith('/mnt/data/test.zip')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -181,6 +201,14 @@ it('提交失败后在同一条用户气泡下显示状态，确认送达后清�
     await act(() => root.render(<MessageItem item={{ ...message, pending: true, sendError: 'failed' }} />))
     expect(host.querySelector('.qn-user-bubble[data-send-error="failed"]')?.textContent).toBe(message.text)
     expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')
+    expect(host.querySelector('.qn-send-retry')).toBeNull()
+    const retry = vi.fn()
+    await act(() => root.render(<MessageItem item={{ ...message, pending: true, sendError: 'failed' }}
+      retryAction={{ disabled: false, onClick: retry }} />))
+    const button = host.querySelector<HTMLButtonElement>('.qn-send-retry')
+    expect(button?.textContent).toBe('重新发送')
+    await act(() => button?.click())
+    expect(retry).toHaveBeenCalledOnce()
     await act(() => root.render(<MessageItem item={message} />))
     expect(host.querySelector('.qn-user-bubble')?.textContent).toBe(message.text)
     expect(host.querySelector('[role="status"]')).toBeNull()
@@ -241,9 +269,10 @@ it('手机对话的沙箱图片文字链接打开看图页，与正文图片按�
   const dark = 'data:image/png;base64,AQ=='
   const load = vi.fn((href: string) => Promise.resolve(href === first ? light : dark))
   const openFile = vi.fn()
+  const downloadSandbox = vi.fn()
   const text = `[**浅色预览**](${first}) · ![深色预览](${second}) · [项目文件](./src/a.ts)`
   try {
-    await act(() => root.render(<FileActionsContext.Provider value={{ cwd: '/repo', openFile, openDiff: vi.fn() }}>
+    await act(() => root.render(<FileActionsContext.Provider value={{ cwd: '/repo', openFile, openDiff: vi.fn(), downloadSandbox }}>
       <SandboxImageLoaderContext.Provider value={load}>
         <Markdown text={text} streaming={false} />
       </SandboxImageLoaderContext.Provider>
@@ -251,6 +280,9 @@ it('手机对话的沙箱图片文字链接打开看图页，与正文图片按�
     expect(load.mock.calls).toEqual([[first], [second]])
     const preview = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:has(strong)')!
     expect(preview.textContent).toBe('浅色预览')
+    await act(() => preview.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await act(() => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((btn) => btn.textContent === '下载')!.click())
+    expect(downloadSandbox).toHaveBeenCalledExactlyOnceWith('/mnt/data/light.png')
     await act(() => preview.click())
     expect(host.querySelector('dialog[data-placement="full"] img')?.getAttribute('src')).toBe(light)
     expect(openFile).not.toHaveBeenCalled()
@@ -739,6 +771,32 @@ it('展开文件改动后可预览并打开完整差异', async () => {
     expect(host.querySelector('pre')).toBeNull()
   } finally {
     await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('手机已完成的 Mermaid 围栏可放大并切换源码，普通代码保持原样', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const preview = await import('@qn/codex-client/browser/mermaidPreview')
+  const observer = vi.spyOn(preview, 'observeMermaid').mockImplementation((_element, _code, update) => {
+    update('data:image/svg+xml,test')
+    return () => {}
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const text = '```mermaid\nflowchart LR\n A-->B\n```\n\n```ts\nconst a = 1\n```'
+  try {
+    await act(() => root.render(<Markdown text={text} streaming />))
+    expect(observer).not.toHaveBeenCalled()
+    await act(() => root.render(<Markdown text={text} streaming={false} />))
+    expect(host.querySelector('button[aria-haspopup="dialog"] img[alt="Mermaid"]')).not.toBeNull()
+    expect(host.querySelector('pre')?.textContent).toContain('const a')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看源码"]')!.click())
+    expect(host.querySelector('pre')?.textContent).toContain('A-->B')
+  } finally {
+    await act(() => root.unmount())
+    observer.mockRestore()
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

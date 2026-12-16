@@ -1,12 +1,32 @@
 // 终端里 Agent 的状态与「对话列表 ↔ Agent 终端」的关联：电脑侧栏与手机对话列表共用的纯逻辑。
 // 在终端里运行的会话照常出现在对话列表中，但打开时应转到终端，不在对话里续用同一会话，避免与 CLI 同写。
 import { t } from '../../protocol/src/i18n'
+import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
+import { isAgentSessionId, normalizeTerminalForkName, TERMINAL_FORK_NAME_LIMIT, type TermAgentInfo, type TermAgentLaunch } from '../../protocol/src/agentTerminal'
 import type { AgentKind } from '../../protocol/src/messages'
-import type { TermAgentStatus, TermInfo } from '../../protocol/src/workspace'
+import type { TermAgentStatus, TermInfo, TerminalThreadInfo } from '../../protocol/src/workspace'
+
+/** 只从「新对话」调用。手动启动的终端即使支持聊天，也不提前占用对话行。 */
+export function newTerminalConversation(kind: AgentKind, terminalView?: string): Omit<TermAgentLaunch, 'runtime'> {
+  return AGENT_CAPABILITIES[kind].terminalChat && terminalView === 'chat' ? { kind, newChat: true } : { kind }
+}
+
+export function terminalForkTitle(source: string | undefined): string | undefined {
+  const title = normalizeTerminalForkName(source)
+  if (!title) return undefined
+  const suffixLength = t('{title}（分支）', { title: '' }).length
+  return t('{title}（分支）', { title: Array.from(title).slice(0, TERMINAL_FORK_NAME_LIMIT - suffixLength).join('').trimEnd() })
+}
+
+/** 本轮已停下，但后台任务还在运行。此时仍可发送消息，出错和等待用户的状态优先显示。 */
+function hasBackgroundWork(status: TermAgentStatus | undefined): boolean {
+  return !!status?.backgroundTasks && (status.state === 'done' || status.state === 'idle')
+}
 
 /** 状态的说明文字；CLI 自报的一行说明放在后面。 */
 export function terminalStatusLabel(status: TermAgentStatus | undefined): string | null {
   if (!status) return null
+  if (hasBackgroundWork(status)) return t('后台任务仍在运行…')
   const base = status.state === 'working' ? t('运行中')
     : status.state === 'blocked'
       ? status.kind === 'permission' ? t('等待审批') : status.kind === 'auth' ? t('需要登录') : t('等待回答')
@@ -20,9 +40,10 @@ export function terminalStatusLabel(status: TermAgentStatus | undefined): string
 
 /**
  * 对话行首状态：审批与提问沿用对话里的待处理图标，登录提示按需要回答处理；
- * 一轮完成后、终端被看到之前与对话一样显示「有新结果」。
+ * 一轮完成后、终端被看到之前与对话一样显示「有新结果」。后台任务仍在运行时与普通对话一样算运行中。
  */
 export function terminalThreadStatus(status: TermAgentStatus | undefined, seen = false): 'running' | 'pending' | 'input' | 'failed' | 'unread' | null {
+  if (hasBackgroundWork(status)) return 'running'
   switch (status?.state) {
     case 'working': return 'running'
     case 'blocked': return status.kind === 'permission' ? 'pending' : 'input'
@@ -56,11 +77,24 @@ export function terminalSessionId(info: Pick<TermInfo, 'agent'>): string | undef
   return agent.sessionId ?? (agent.from && !agent.fork ? agent.from : undefined)
 }
 
+/** 只从当前会话分支。新分支尚未上报自己的 ID 时，不能再次分支它的父会话。 */
+export function terminalForkRequest(
+  agent: TermAgentInfo | undefined, launchable: readonly AgentKind[], title?: string,
+): Omit<TermAgentLaunch, 'runtime'> | undefined {
+  if (!agent || !launchable.includes(agent.kind)) return undefined
+  const { kind } = agent
+  const capabilities = AGENT_CAPABILITIES[kind]
+  const from = terminalSessionId({ agent })
+  if (!capabilities.terminalMode || !capabilities.fork || !isAgentSessionId(from)) return undefined
+  const forkName = capabilities.terminalForkNameSince && terminalForkTitle(title)
+  return { kind, from, fork: true, ...(forkName ? { forkName } : {}) }
+}
+
 /**
  * 按终端列表算出哪些会话正在终端里运行、哪些因空闲休眠结束。
  * 同一会话若有多个终端，取最近启动的那个。
  */
-export function terminalThreadLinks(terminals: readonly TermInfo[]): {
+export function terminalThreadLinks(terminals: readonly TerminalThreadInfo[]): {
   running: Record<string, TerminalThreadLink>
   hibernated: Record<string, true>
 } {

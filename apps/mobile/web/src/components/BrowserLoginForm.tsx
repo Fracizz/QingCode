@@ -86,7 +86,7 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
         {needsRepair && <Note tone="warn" message={t('网页登录已失效，请重新登录')} />}
         {imported && <Note tone="ok" message={t('已导入 {name} 的连接信息', { name: connectionName(imported.name) })}
           onClose={busy ? undefined : () => { setImported(null); setCode(''); setError(null) }} />}
-        <Field label={t('配对密码')} hint={t('使用电脑端「设置 → 手机连接」中的配对密码。')}>
+        <Field label={t('配对密码')} hint={t('就是你在电脑端「设置 → 移动端访问」里设的密码，忘了可以在那里重新设。')}>
           <input className="qn-input" name="code" type="password" autoComplete="off" autoCapitalize="none"
             spellCheck={false} required minLength={6} maxLength={20} disabled={busy} value={code}
             onChange={(event) => { setCode(event.target.value); setError(null) }} />

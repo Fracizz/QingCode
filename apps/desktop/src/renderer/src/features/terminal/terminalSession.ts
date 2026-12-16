@@ -4,7 +4,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import type { TermActivityEvt, TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, TermOutputChunk, TermResizedEvt } from '@qn/protocol'
-import { parseOsc52, t, translateMessage, type FileLocation } from '@qn/codex-client'
+import { parseOsc52, terminalChatScreen, t, translateMessage, type FileLocation } from '@qn/codex-client'
 import { SerializeAddon } from '../../../../../../../vendor/xterm-addon-serialize/serialize.mjs'
 import type { TerminalGpuAcceleration } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES } from '../../../../shared/fontSizes'
@@ -16,6 +16,7 @@ import { THEME_CHANGE_EVENT } from '../../lib/theme'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { planTerminalReplay } from './terminalModel'
 import { createTerminalPathExistence } from './terminalPathExistence'
+import { terminalFileLinkGesture } from './terminalFileLinkActions'
 import { terminalBufferText, terminalFileLinks, terminalOscFileLocation, visibleTerminalOutput } from './terminalOutput'
 import { formatTerminalPaths, isLargePaste, pasteBatchName, terminalShell } from './terminalAttachments'
 import { isTerminalAgentForeground, terminalKeyAction, terminalNewlineSequence } from './terminalKeys'
@@ -37,14 +38,20 @@ export type TerminalSessionHooks = {
   /** 终端内快捷键命中的自定义键；返回非空时由会话发送并吞掉这次按键。 */
   customKey?: (event: KeyboardEvent) => TerminalKeyInput | null
   /** 附件路径成功粘贴进终端后通知界面记入附件列表。 */
-  onAttachmentsPasted?: (items: Array<{ path: string; pasted: boolean }>) => void
-  /** 鼠标移入终端里的文件链接时给出位置（视口坐标），移出时为 null；界面据此显示链接操作卡片。 */
+  onAttachmentsPasted?: (items: Array<{ path: string; pasted: boolean }>, sessionId: string | undefined) => void
+  /**
+   * 鼠标移入终端里的文件链接时给出位置（视口坐标），移出时为 null；界面据此显示链接操作卡片。
+   * 单击链接时带 pinned，卡片立即出现并保持到点击别处、按 Esc 或滚动。
+   */
   onFileLinkHover?: (hover: TerminalFileLinkHover | null) => void
+  /** Shift+Ctrl（macOS Shift+⌘）单击文件链接：交给运行 QingCode 的电脑上的默认程序。 */
+  onFileLinkSystemOpen?: (location: FileLocation) => void
   /** 屏幕上第一次出现可见字符（不只是控制序列）时通知一次，界面据此结束启动动效。 */
   onFirstContent?: () => void
+  onScreenParsed?: () => void
 }
 
-export type TerminalFileLinkHover = { location: FileLocation; x: number; y: number }
+export type TerminalFileLinkHover = { location: FileLocation; x: number; y: number; pinned?: boolean }
 
 export type { TerminalKeyInput } from './terminalKeySender'
 
@@ -244,8 +251,12 @@ export function mountTerminalSession(
     appSelection = ''
     reportSelection()
   }
+  // 记下左键按下位置，抬起时移动过就算拖选，不弹出链接卡片。
+  let pointerDownAt: { x: number; y: number } | null = null
   const onPointerDown = (event: MouseEvent) => {
-    if (event.button === 0) clearAppSelection()
+    if (event.button !== 0) return
+    pointerDownAt = { x: event.clientX, y: event.clientY }
+    clearAppSelection()
   }
   const onPointerUp = (event: MouseEvent) => {
     if (event.button === 0) lastPointerUp = Date.now()
@@ -285,7 +296,9 @@ export function mountTerminalSession(
   let snapshotUnsupported = false
   let starting = info.created === true
   let visible = false
+  let interactive = true
   let visibilityVersion = 0
+  let pasteSessionId = info.agent?.sessionId
   let ready = false
   let disposed = false
   let activeConnection = 0
@@ -359,13 +372,18 @@ export function mountTerminalSession(
     })
   }
 
-  /** Ctrl/Cmd+单击打开终端里的文件；与正文路径识别共用同一手势与目录检查。 */
+  /**
+   * 终端里的文件链接（OSC 8 与正文路径共用）：单击弹出操作卡片，Ctrl/Cmd+单击在应用内打开，
+   * Shift+Ctrl/Cmd+单击用默认程序打开。有选区或拖选时不响应。
+   */
   const openTerminalFile = (event: MouseEvent, location: FileLocation) => {
-    if (!onOpenFile) return
-    const modifier = window.qn?.platform === 'darwin' ? event.metaKey : event.ctrlKey
-    if (!visible || event.button !== 0 || !modifier || terminal.hasSelection()) return
+    if (!onOpenFile || !visible || terminal.hasSelection()) return
+    const gesture = terminalFileLinkGesture(event, window.qn?.platform === 'darwin', pointerDownAt)
+    if (!gesture) return
     event.preventDefault()
-    openFileLocation(location)
+    if (gesture === 'open') openFileLocation(location)
+    else if (gesture === 'system') hooks.onFileLinkSystemOpen?.(location)
+    else hooks.onFileLinkHover?.({ location, x: event.clientX, y: event.clientY, pinned: true })
   }
 
   function hoverFileLink(event: MouseEvent, location: FileLocation | null) {
@@ -467,7 +485,7 @@ export function mountTerminalSession(
   /** 快捷键栏发送：按键盘输入写入（不走粘贴），回车单独延迟发送并按顺序排队，避免 TUI 把它当作同一次粘贴。 */
   const keySender = createTerminalKeySender({
     write: (text) => write(encoder.encode(text)),
-    canWrite: () => !disposed && status.writable,
+    canWrite: () => !disposed && interactive && status.writable,
     enterDelayMs: TERMINAL_KEY_ENTER_DELAY_MS,
   })
   const sendKey = (input: TerminalKeyInput) => keySender.send(input)
@@ -491,6 +509,7 @@ export function mountTerminalSession(
     let pending: TermOutputChunk[] | null = []
     let exitDuringAttach: TermExitInfo | undefined
     let resizeDuringAttach: TermResizedEvt | undefined
+    let agentDuringAttach: TermActivityEvt['agent']
     let drawingSnapshot = false
 
     const writeOutput = (chunk: TermOutputChunk) => {
@@ -501,6 +520,7 @@ export function mountTerminalSession(
         renderedSeq = chunk.seq
         scheduleSnapshot()
         checkContent()
+        if (!status.attaching && renderedSeq === lastSeq) hooks.onScreenParsed?.()
       })
     }
     const onTerminalEvent = <T extends { termId: string }>(name: string, event: (payload: T) => void) =>
@@ -531,14 +551,22 @@ export function mountTerminalSession(
         if (!pending && !drawingSnapshot) resize(dimensions.cols, dimensions.rows)
       }),
       onTerminalEvent<TermErrorEvt>('term.error', ({ message }) => update({ error: translateMessage(message) })),
-      onTerminalEvent<TermActivityEvt>('term.activity', ({ agentCwd }) => {
+      onTerminalEvent<TermActivityEvt>('term.activity', ({ agentCwd, agent }) => {
         if (agentCwd) linkCwd = agentCwd
+        // 同一 PTY 可以直接切换会话。即使很快切回，也要取消原先未完成的粘贴。
+        if (pending && agent) agentDuringAttach = agent
+        if (agent && agent.sessionId !== pasteSessionId) {
+          pasteSessionId = agent.sessionId
+          visibilityVersion += 1
+        }
       }),
     ]
     void serverCall(targetId, 'term.attach', { termId, sinceSeq }).then((result) => {
       if (!current()) return
       // 断线期间可能又 /cd 过：以接回时的目录为准。
       linkCwd = result.agentCwd ?? result.cwd
+      // 接回期间收到的会话切换优先于早先生成的终端快照。
+      pasteSessionId = (agentDuringAttach ?? result.agent)?.sessionId
       const applyReplay = () => {
         if (!current()) return
         try {
@@ -581,6 +609,7 @@ export function mountTerminalSession(
             renderedSeq = replayedThrough
             checkContent()
             update({ attaching: false, writable: result.alive && !status.exit })
+            if (renderedSeq === lastSeq) hooks.onScreenParsed?.()
             if (replay.historyLost && status.writable && status.supportsResize) repaint()
             else scheduleFit()
             scheduleSnapshot()
@@ -615,12 +644,12 @@ export function mountTerminalSession(
   const pasteGuard = () => {
     const connection = activeConnection
     const version = visibilityVersion
-    return () => !disposed && connection === activeConnection && version === visibilityVersion && status.writable
+    return () => !disposed && interactive && connection === activeConnection && version === visibilityVersion && status.writable
   }
 
   /** 把附件换成目标机路径后按终端类型转义，经 bracketed paste 填入；不会附带回车。 */
   const pasteAttachments = async (sources: TerminalAttachmentSource[], current = pasteGuard()) => {
-    if (!sources.length || !status.writable) return false
+    if (!sources.length || !interactive || !status.writable) return false
     try {
       const { paths, skipped, pasted } = await prepareTerminalAttachments(targetId, info, sources)
       if (!current()) return false
@@ -632,7 +661,7 @@ export function mountTerminalSession(
         return false
       }
       terminal.paste(text)
-      hooks.onAttachmentsPasted?.(paths.map((path, index) => ({ path, pasted: pasted[index] === true })))
+      hooks.onAttachmentsPasted?.(paths.map((path, index) => ({ path, pasted: pasted[index] === true })), pasteSessionId)
       return true
     } catch (err) {
       if (current()) {
@@ -655,17 +684,25 @@ export function mountTerminalSession(
   }
 
   const paste = async () => {
-    if (!visible || !status.writable) return
+    if (!visible || !interactive || !status.writable) return
     const current = pasteGuard()
     terminal.focus()
+    const readSucceeded = () => {
+      if (!current()) return false
+      // 重试只撤销剪贴板的旧提示，保留连接或终端本身的错误。
+      if (status.error === t('无法读取系统剪贴板') || status.error === t('剪贴板图片过大，无法作为终端附件')) {
+        update({ error: null })
+      }
+      return true
+    }
     try {
       if (!window.qn.readTerminalClipboardPayload) {
         const text = await window.qn.readTerminalClipboard()
-        if (text && current()) terminal.paste(text)
+        if (readSucceeded() && text) terminal.paste(text)
         return
       }
       const payload = await window.qn.readTerminalClipboardPayload()
-      if (!current()) return
+      if (!readSucceeded()) return
       if (payload.kind === 'files') await pasteAttachments(payload.paths.map((path) => ({ kind: 'path', path })), current)
       else if (payload.kind === 'image') await pasteAttachments([{ kind: 'bytes', name: payload.name, data: payload.data }], current)
       else if (payload.kind === 'tooLarge') update({ error: t('剪贴板图片过大，无法作为终端附件') })
@@ -678,9 +715,10 @@ export function mountTerminalSession(
     }
   }
 
+  const focus = () => { if (interactive && visible) terminal.focus() }
   /** 长文本面板填入：只在终端开着 bracketed paste 或文本只有一行时直接填入，避免多行在 Shell 里被逐行执行。 */
   const fillText = (text: string) => {
-    if (!status.writable || !text) return false
+    if (!interactive || !status.writable || !text) return false
     if (!terminal.modes.bracketedPasteMode && /[\r\n]/.test(text)) return false
     terminal.focus()
     terminal.paste(text)
@@ -699,9 +737,10 @@ export function mountTerminalSession(
     title,
   })
   const insertNewline = () => {
-    if (status.writable) write(encoder.encode(terminalNewlineSequence(info.agent)))
+    if (interactive && status.writable) write(encoder.encode(terminalNewlineSequence(info.agent)))
   }
   terminal.attachCustomKeyEventHandler((event) => {
+    if (!interactive) return false
     // 按键（复制快捷键除外）多半会让程序取消选区或改写屏幕，程序内选区随之作废。
     if (event.type === 'keydown' && !['Control', 'Shift', 'Alt', 'Meta'].includes(event.key) &&
       !(event.key.toLowerCase() === 'c' && (event.ctrlKey || event.metaKey))) clearAppSelection()
@@ -762,8 +801,23 @@ export function mountTerminalSession(
         publishSnapshot()
       }
       visible = next
-      if (visible && focus) terminal.focus()
+      if (visible && focus && interactive) terminal.focus()
       scheduleFit()
+    },
+    setInteractive(next: boolean) {
+      if (interactive === next) return
+      interactive = next
+      if (!interactive) {
+        // 保留解析与应答终端查询，取消来自隐藏界面的输入和还在等待的粘贴。
+        visibilityVersion += 1
+        keySender.cancel()
+        terminal.textarea?.blur()
+      }
+    },
+    screenSeq: () => renderedSeq,
+    chatScreen(): string[] | null {
+      if (disposed || !ready || !status.writable || status.attaching || renderedSeq !== lastSeq) return null
+      return terminalChatScreen(terminal.buffer.active, terminal.rows)
     },
     copy,
     async copyVisibleOutput() {
@@ -774,7 +828,7 @@ export function mountTerminalSession(
     pasteAttachments: (sources: TerminalAttachmentSource[]) => pasteAttachments(sources),
     /** 把目标机上已有的路径按终端类型转义后粘贴，不附带回车。 */
     pastePaths(paths: string[]) {
-      if (!status.writable || !paths.length) return false
+      if (!interactive || !status.writable || !paths.length) return false
       const text = formatTerminalPaths(paths, terminalShell(info))
       if (text === null) {
         update({ error: t('附件路径包含无法安全粘贴的字符') })
@@ -787,7 +841,7 @@ export function mountTerminalSession(
     fillText,
     canFillMultiline: () => terminal.modes.bracketedPasteMode,
     exportText: () => terminalBufferText(terminal),
-    focus: () => terminal.focus(),
+    focus,
     selection: currentSelection,
     selectAll: () => terminal.selectAll(),
     scrollToBottom: () => terminal.scrollToBottom(),
@@ -795,6 +849,10 @@ export function mountTerminalSession(
     clearOutput,
     insertNewline,
     sendKey,
+    /** 收回用户在聊天中放弃的原生菜单。此时终端已隐藏，不受 interactive 限制。 */
+    pressEscape() {
+      if (!disposed && status.writable) write(encoder.encode('\x1b'))
+    },
     find(query: string, backward: boolean, incremental: boolean) {
       if (!query) {
         search.clearDecorations()
@@ -806,7 +864,7 @@ export function mountTerminalSession(
     },
     clearSearch() {
       search.clearDecorations()
-      terminal.focus()
+      focus()
     },
     attach,
     openFileLocation,

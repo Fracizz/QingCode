@@ -9,6 +9,9 @@ import { useProjects } from '../../store/projects'
 import { useUi } from '../../store/ui'
 import { TooltipProvider } from '../primitives'
 import { MainHeader } from './MainHeader'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 it.each(['codex', 'claude', 'pi'] as const)('%s 点击刷新对话列表后，焦点回到菜单按钮且提示不重开', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -113,21 +116,26 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 可从会话菜单开启侧聊�
   const initial = useCodex.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
+  const forkThread = vi.fn(async () => true)
   const sideToggle = () => host.querySelector<HTMLButtonElement>('[aria-label="展开侧边对话"], [aria-label="收起侧边对话"]')
   const openMenu = () => act(() => host.querySelector('button[aria-label="对话操作"]')!
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
   const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     .find((element) => element.textContent === label)
   try {
-    useCodex.setState({ currentTargetId: 'local', currentAgent: agent, currentThreadId: null, currentCwd: '/project', sideChats: {} })
+    useCodex.setState({ currentTargetId: 'local', currentAgent: agent, currentThreadId: null, forkThread, currentCwd: '/project', sideChats: {} })
     await act(() => root.render(<TooltipProvider><MainHeader /></TooltipProvider>))
     // 新对话没有会话可挂侧聊，菜单里也不给入口。
     await openMenu()
     expect(menuItem('开启侧边对话')).toBeUndefined()
+    expect(menuItem('创建分支对话')).toBeUndefined()
     await act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
 
     await act(() => useCodex.setState({ currentThreadId: 'parent' }))
     expect(sideToggle()).toBeNull()
+    await openMenu()
+    await act(() => menuItem('创建分支对话')!.click())
+    expect(forkThread).toHaveBeenCalledExactlyOnceWith('parent', agent)
     await openMenu()
     await act(() => menuItem('开启侧边对话')!.click())
     expect(currentSideChat(useCodex.getState())).toMatchObject({ open: true })

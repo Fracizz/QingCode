@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Layers, Square, X } from 'lucide-react'
 import {
   AGENT_CAPABILITIES, backgroundTaskDetails, backgroundTaskKey, backgroundTaskOutputPreview, backgroundTaskRows, backgroundTaskStatus,
-  backgroundTaskTypeLabel, t, type BackgroundTaskView, type ThreadView,
+  backgroundTaskTypeLabel, t, type BackgroundTaskView, type ItemView, type ThreadView,
 } from '@qn/codex-client'
 import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
@@ -13,7 +13,22 @@ import { LoadingIcon } from './LoadingIcon'
 import { PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { Badge, IconButton } from './ui'
 
-export function useBackgroundTasks(chat: ChatAddress | null, view: ThreadView | undefined) {
+export type BackgroundTasksState = {
+  tasks: BackgroundTaskView[]
+  items: ItemView[] | undefined
+  scope: string
+  agent: ChatAddress['agent']
+  connected: boolean
+  selectedKey: string | null
+  selectedTask: BackgroundTaskView | undefined
+  choose: (task: BackgroundTaskView | null) => void
+  stopping: (task: BackgroundTaskView) => boolean
+  stopTask?: (task: BackgroundTaskView) => Promise<boolean>
+  /** 任务由终端里的 CLI 管理，不能在这里停止时提供前往终端的入口。 */
+  onTerminal?: () => void
+}
+
+export function useBackgroundTasks(chat: ChatAddress | null, view: ThreadView | undefined): BackgroundTasksState | null {
   const key = chat ? sessionKey(chat.targetId, chat.agent) : null
   const threadId = chat?.threadId
   const supported = useCodex((s) => chat && key
@@ -72,7 +87,7 @@ export function useBackgroundTasks(chat: ChatAddress | null, view: ThreadView | 
 
 /** 当前会话的任务列表，查看详情和停止使用不同的入口。 */
 export function BackgroundTasksPanel({ state, compact, inDeliveryCard, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default }: {
-  state: NonNullable<ReturnType<typeof useBackgroundTasks>>
+  state: BackgroundTasksState
   compact?: boolean
   inDeliveryCard?: boolean
   contentWidthClassName?: string
@@ -129,7 +144,7 @@ export function BackgroundTasksPanel({ state, compact, inDeliveryCard, contentWi
 }
 
 function BackgroundTaskDetails({ state, task, active }: {
-  state: NonNullable<ReturnType<typeof useBackgroundTasks>>
+  state: BackgroundTasksState
   task: BackgroundTaskView
   active: boolean
 }) {
@@ -164,14 +179,23 @@ function BackgroundTaskDetails({ state, task, active }: {
         {backgroundTaskOutputPreview(output)}
       </pre>
     </details>}
-    {active && !finished && <div className="space-y-2 border-t border-qn-border pt-2">
+    {active && !finished && state.onTerminal && <div className="space-y-2 border-t border-qn-border pt-2">
+      <p className="text-qn-muted">{t('在终端输入 /tasks 可查看输出或停止任务。')}</p>
+      <div className="flex justify-end">
+        <button type="button" className="qn-button-subtle" onClick={() => {
+          state.choose(null)
+          state.onTerminal?.()
+        }}>{t('前往终端')}</button>
+      </div>
+    </div>}
+    {active && !finished && state.stopTask && <div className="space-y-2 border-t border-qn-border pt-2">
       {showConfirmation && <p>{t('停止这项后台任务？')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {showConfirmation ? <>
           <button type="button" className="qn-button" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
           <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text" onClick={() => {
             setConfirming(false)
-            void state.stopTask(task)
+            void state.stopTask?.(task)
           }}>{t('确认停止')}</button>
         </> : <button type="button" className="qn-button inline-flex items-center gap-1.5 text-qn-danger"
           disabled={!canStop} onClick={() => setConfirming(true)}>

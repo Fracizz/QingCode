@@ -1,12 +1,15 @@
+import { ChatFind } from './ChatFind'
+import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { ChevronDown, ListChecks, Maximize2, MessagesSquare, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
+import { ChevronDown, GitBranch, ListChecks, Maximize2, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, translateMessage, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
+import { useTurnStall } from '../lib/useTurnStall'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { threadKey, type ThreadSummary } from '../lib/threads'
@@ -24,7 +27,7 @@ import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
 import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
-import { ChatApprovals, ChatHistoryButton, ChatJumpToBottom, ChatTranscript } from './ChatTranscript'
+import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
@@ -32,8 +35,9 @@ import { TurnProgress, TurnStopped } from './MessageItem'
 import { ModelPicker } from './ModelPicker'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { ResizeHandle } from './ResizeHandle'
-import { SelectionLayer } from './SelectionLayer'
+import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
 import { SendQueue } from './SendQueue'
+import { ChatInputArea, ChatSideHeader } from './ChatLayout'
 import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
@@ -129,10 +133,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const historyCursor = side?.expired ? undefined : view?.historyCursor
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
   const loadSideHistory = useCallback((beforeApply: () => void) => loadEarlierHistory(beforeApply, ownerKey), [loadEarlierHistory, ownerKey])
-  const { scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasNewer, historyLoading, historyError,
-    showEarlier, showNewer, onScroll, scrollToBottom } = useChatHistory({
-    flow: timeline, chatKey: chatKey ?? ownerKey, active: !!sideOpen, visible, historyCursor, loadEarlierHistory: loadSideHistory,
+  const history = useChatHistory({
+    flow: timeline, chatKey: chatKey ?? ownerKey, active: !!sideOpen, visible, hasEarlier: !!historyCursor, loadEarlierHistory: loadSideHistory,
   })
+  const { scrollRef, visibleFlow, jumpToEntry, scrollToBottom } = history
   const streamingId = running ? streamingReplyId(view) : undefined
   const interrupted = !side?.expired && !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
@@ -140,8 +144,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const errorEntryKey = currentTurnErrorEntryKey(view)
   const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !timeline.some((entry) => entry.key === errorEntryKey))
   const waitDeadline = quietTurnDeadline(agent, view, visible && !!sideOpen && !side?.expired && targetState === 'ready' && !!opened && !openError)
+  const stalled = useTurnStall(view, visible && !!sideOpen && !side?.expired && targetState === 'ready' && !!opened && !openError)
   const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
-    && (running ? waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
+    && (running ? stalled !== null || waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const capabilities = AGENT_CAPABILITIES[agent]
   const untrusted = useCwdUntrusted(sideTargetId ?? null, sideCwd)
@@ -219,6 +224,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
 
   if (!sideOpen || !sideTargetId || !sideAgent) return null
 
+  const canFork = side.forked && capabilities.fork
   const pendingBranch = !sideThreadId && usesPersistentSideFork(agent)
   const temporaryBranch = !side.forked && !pendingBranch && (side.inheritedContext ?? temporaryForkAvailable)
   const status = side.ending ? t('正在结束') : side.restoring ? t('正在打开分支')
@@ -248,8 +254,48 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     : running || sending || !!queueLength || !!approvals.length || compacting || side.busy || side.ending
       ? t('请先等待当前操作结束') : null
 
+  const header = (
+    <ChatSideHeader title={chatTitle || (side.forked ? t('分支对话') : t('侧边对话'))} subtitle={<>
+          <span className="shrink-0">{agentLabel(agent)}</span>
+          <span aria-hidden>·</span>
+          {temporaryBranch && <span className="shrink-0">{t('临时分支')}</span>}
+          {temporaryBranch && status && <span aria-hidden>·</span>}
+          <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
+            {status ?? (temporaryBranch ? null : side.forked || pendingBranch ? t('分支对话') : t('临时对话'))}
+          </span>
+      </>} tools={<>
+        <ChatFindButton />
+        {rpc && sideThreadId && !side.expired && (canFork || capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
+          <Menu>
+            <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
+            <MenuContent align="end">
+              {canFork && <MenuItem icon={<GitBranch size={15} />} disabled={offline || side.busy || side.ending || side.restoring}
+                onSelect={() => void useCodex.getState().forkThread(sideThreadId, sideAgent)}>{t('创建分支对话')}</MenuItem>}
+              {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={15} />} disabled={offline}
+                onSelect={() => setThreadAction('goal')}>{t('对话目标')}</MenuItem>}
+              {capabilities.nativeReview && <MenuItem icon={<ListChecks size={15} />} disabled={!!reviewBlocked}
+                onSelect={() => setThreadAction('review')}>{t('Codex 代码评审')}</MenuItem>}
+            </MenuContent>
+          </Menu>
+        )}
+        {side.forked && sideThreadId && (
+          <IconButton label={t('在主区打开分支')} tooltip={false} data-qn-tip={promotionBlock ?? t('在主区打开分支')}
+            aria-disabled={!!promotionBlock} className="aria-disabled:opacity-40"
+            onClick={() => { if (!promotionBlock) void useCodex.getState().promoteSideChat() }}>
+            <Maximize2 size={15} />
+          </IconButton>
+        )}
+        <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={closeSideChat}>
+          <PanelRightClose size={16} />
+        </IconButton>
+        <IconButton label={side.forked ? t('关闭分支对话') : t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => setConfirmEnd(true)}>
+          <X size={16} />
+        </IconButton>
+      </>} />
+  )
+
   return (
-    <aside
+    <aside data-chat-find-scope=""
       ref={panelRef}
       aria-label={t('侧边对话')}
       className={`${visible ? 'flex' : 'hidden'} ${docked ? 'relative' : 'absolute inset-y-0 right-0 shadow-[var(--qn-shadow-dialog)]'} qn-side-chat qn-vt-side-chat z-20 min-h-0 max-w-full shrink-0 flex-col border-l border-qn-border bg-qn-bg [container-type:size]`}
@@ -268,123 +314,47 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           className="absolute inset-y-0 -left-[5px]"
         />
       )}
-      <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
-        <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-        <div className="min-w-0 flex-1 leading-4">
-          <h2 className="truncate text-ui-md font-medium text-qn-text" data-qn-tip={chatTitle || undefined} data-qn-tip-align="start">
-            {chatTitle || (side.forked ? t('分支对话') : t('侧边对话'))}
-          </h2>
-          <div className="flex min-w-0 items-center gap-1.5 text-ui-xs text-qn-muted">
-            <span className="shrink-0">{agentLabel(agent)}</span>
-            <span aria-hidden>·</span>
-            {temporaryBranch && <span className="shrink-0">{t('临时分支')}</span>}
-            {temporaryBranch && status && <span aria-hidden>·</span>}
-            <span className={approvals.length && !side.ending && !side.expired ? 'truncate text-qn-warn' : 'truncate'} role="status">
-              {status ?? (temporaryBranch ? null : side.forked || pendingBranch ? t('分支对话') : t('临时对话'))}
-            </span>
-          </div>
-        </div>
-        <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
-          {rpc && sideThreadId && !side.expired && (capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
-            <Menu>
-              <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
-              <MenuContent align="end">
-                {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={15} />} disabled={offline}
-                  onSelect={() => setThreadAction('goal')}>{t('对话目标')}</MenuItem>}
-                {capabilities.nativeReview && <MenuItem icon={<ListChecks size={15} />} disabled={!!reviewBlocked}
-                  onSelect={() => setThreadAction('review')}>{t('Codex 代码评审')}</MenuItem>}
-              </MenuContent>
-            </Menu>
-          )}
-          {side.forked && sideThreadId && (
-            <IconButton label={t('在主区打开分支')} tooltip={false} data-qn-tip={promotionBlock ?? t('在主区打开分支')}
-              aria-disabled={!!promotionBlock} className="aria-disabled:opacity-40"
-              onClick={() => { if (!promotionBlock) void useCodex.getState().promoteSideChat() }}>
-              <Maximize2 size={15} />
-            </IconButton>
-          )}
-          <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={closeSideChat}>
-            <PanelRightClose size={16} />
-          </IconButton>
-          <IconButton label={side.forked ? t('关闭分支对话') : t('结束侧边对话')} tooltipSide="bottom" danger disabled={endDisabled} onClick={() => setConfirmEnd(true)}>
-            <X size={16} />
-          </IconButton>
-        </div>
-      </header>
+      <ChatFind chatKey={chatKey ?? ownerKey} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
+        header={header} cursor={historyCursor} loadEarlier={() => loadSideHistory(() => {})} onJump={jumpToEntry}>
       {threadAction && rpc && sideThreadId && !side.expired && (
         <CodexThreadActions key={chatKey ?? undefined} action={threadAction} rpc={rpc} threadId={sideThreadId}
           offline={offline} untrusted={untrusted} reviewBlocked={reviewBlocked} onClose={() => setThreadAction(null)} />
       )}
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <SelectionLayer
-          layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])}
-          containerRef={scrollRef}
-          className={`qn-scroll min-h-0 min-w-0 flex-1 overflow-y-auto pb-6 pt-2 [scrollbar-gutter:stable_both-edges] ${SIDE_CHAT_CONTENT_PADDING_CLASS}${pinned ? ' [overflow-anchor:none]' : ''}`}
-          onScroll={onScroll}
-          showSideAction={false}
-          onSide={() => undefined}
-          onAdd={addSideAnnotation}
-        >
-          <div ref={contentRef} className={`mx-auto flex min-h-full flex-col ${contentWidthClassName}`}>
-            {!side.expired && targetState !== 'ready' && <ChatTargetNote targetId={sideTargetId} onConnect={onConnect} />}
-            {targetState === 'ready' && openError && <div className="mb-3"><ErrorNote message={openError} /></div>}
-            {showWelcome ? (
-              <div className="flex flex-1 items-center justify-center">
-                <EmptyState>{annotationCount ? t('引用会随追问发送。') : pendingBranch
-                  ? t('侧聊会从最近已结束的轮次创建分支，首轮未结束时改用附带摘录的临时对话。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
-              </div>
-            ) : (
-              <div className="space-y-4 pt-4">
-                {(firstVisible > 0 || historyCursor) && (
-                  <ChatHistoryButton disabled={historyLoading} onClick={() => void showEarlier()}>
-                    {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
-                  </ChatHistoryButton>
-                )}
-                {historyError && <div role="alert" className="text-center text-ui-md text-qn-danger">{translateMessage(historyError)}</div>}
-                <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
-                  <SubagentAvatarsContext.Provider value={avatars}>
-                    <MessageFileContext.Provider value={attachmentContext}>
-                      <ChatTranscript entries={visibleFlow} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
-                        replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
-                        messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
-                    </MessageFileContext.Provider>
-                  </SubagentAvatarsContext.Provider>
-                </SubagentRpcContext.Provider>
-                {hasNewer && <ChatHistoryButton onClick={showNewer}>{t('查看较新消息')}</ChatHistoryButton>}
-                {!hasNewer && interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
-                {!hasNewer && showProgress && <TurnProgress activity={running ? view.activity : undefined}
-                  backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} />}
-                {!hasNewer && chat && chatKey && <ChatApprovals chat={chat}
-                  chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
-                  respondApproval={respondApproval} respondUserInput={respondUserInput} />}
-              </div>
-            )}
-            {showCurrentError && <div className="mt-4"><TurnErrorNote error={turnError} retrying={running} retry={view?.retry} /></div>}
-          </div>
-        </SelectionLayer>
-        {!pinned && <ChatJumpToBottom onClick={scrollToBottom} />}
-      </div>
-      <div className="shrink-0">
-        {backgroundTasks && (
-          <BackgroundTasksPanel state={backgroundTasks} compact contentWidthClassName={contentWidthClassName} />
+      <ChatReadingArea history={history} contentWidthClassName={contentWidthClassName}
+        layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])} onAdd={addSideAnnotation}>
+        {!side.expired && targetState !== 'ready' && <ChatTargetNote key={sideTargetId} targetId={sideTargetId} onConnect={onConnect} />}
+        {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
+          <ErrorNote key={sessionId} className="mb-3" message={openError} />
         )}
-        <div className="qn-scroll max-h-[25cqh] space-y-2 overflow-y-auto pb-1 empty:hidden">
-          <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
-            resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact
-            onSteer={scrollToBottom} contentWidthClassName={contentWidthClassName} />
-          {side.expired && !side.restoring && (
-            <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
-              <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
-                <button type="button" className="qn-button-subtle text-ui-md" disabled={side.busy || sendingQueued}
-                  onClick={() => void useCodex.getState().restartSideChat()}>
-                  {side.forked ? t('重新打开分支') : t('重新开始侧聊')}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-        {commandMessage && !activeCommand && <div role="status" className={`${SIDE_CHAT_CONTENT_PADDING_CLASS} py-1 text-ui text-qn-muted`}>{commandMessage}</div>}
-        <Composer
+        {showWelcome ? (
+          <div className="flex flex-1 items-center justify-center">
+            <EmptyState>{annotationCount ? t('引用会随追问发送。') : pendingBranch
+              ? t('侧聊会从最近已结束的轮次创建分支，首轮未结束时改用附带摘录的临时对话。') : t('可以在主对话选中文字，引用到这里。')}</EmptyState>
+          </div>
+        ) : (
+          <ChatHistoryWindow history={history} latest={<>
+            {interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
+            {showProgress && <TurnProgress activity={running ? view.activity : undefined}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled} />}
+            {chat && chatKey && <ChatApprovals chat={chat}
+              chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
+              respondApproval={respondApproval} respondUserInput={respondUserInput} />}
+          </>}>
+            <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
+              <SubagentAvatarsContext.Provider value={avatars}>
+                <MessageFileContext.Provider value={attachmentContext}>
+                  <ChatTranscript entries={visibleFlow} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
+                    replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
+                    messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
+                </MessageFileContext.Provider>
+              </SubagentAvatarsContext.Provider>
+            </SubagentRpcContext.Provider>
+          </ChatHistoryWindow>
+        )}
+        {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} retrying={running} retry={view?.retry} />}
+      </ChatReadingArea>
+      </ChatFind>
+      <ChatInputArea composer={<Composer
           key={ownerKey}
           queuedEdit={queueEdit.actions}
           piExtensionUi={view?.piExtensionUi}
@@ -412,7 +382,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}
           onSend={submit}
           continueAction={editing ? undefined : continueAction}
-          onInterrupt={() => void interruptSide()}
+          onInterrupt={interruptSide}
           running={running}
           compacting={compacting}
           compactionStarting={compactionStarting}
@@ -436,8 +406,25 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             draftSelection={draftModel && { prefs: draftModel, onChange: (prefs) =>
               updateSideDraft(ownerKey, side.draftId, (current) => current.busy ? {} : { draftModel: prefs }) }} />}
           trailing={<ChatContextUsage commands={commands} currentAgent={agent} currentThreadId={sideThreadId} compacting={compacting} view={view} />}
-        />
-      </div>
+        />}>
+        {backgroundTasks && (
+          <BackgroundTasksPanel state={backgroundTasks} compact contentWidthClassName={contentWidthClassName} />
+        )}
+          <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
+            resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact
+            onSteer={scrollToBottom} contentWidthClassName={contentWidthClassName} />
+          {side.expired && !side.restoring && (
+            <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
+              <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
+                <button type="button" className="qn-button-subtle text-ui-md" disabled={side.busy || sendingQueued}
+                  onClick={() => void useCodex.getState().restartSideChat()}>
+                  {side.forked ? t('重新打开分支') : t('重新开始侧聊')}
+                </button>
+              </div>
+            </div>
+          )}
+        {commandMessage && !activeCommand && <div role="status" className={`${SIDE_CHAT_CONTENT_PADDING_CLASS} py-1 text-ui text-qn-muted`}>{commandMessage}</div>}
+      </ChatInputArea>
       <ChatCommandDialogs commands={commands} currentTargetId={sideTargetId} currentAgent={agent} access={access} />
       {confirmEnd && (
         <Modal title={side.forked ? t('关闭分支对话？') : t('结束侧边对话？')} onClose={() => setConfirmEnd(false)}

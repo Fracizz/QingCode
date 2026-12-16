@@ -42,9 +42,9 @@ export function AttachmentChip({
       <span className="flex min-w-0 items-center gap-1 text-qn-danger">
         <CircleAlert size={11} className="shrink-0" /> <span className="truncate">{item.error ? translateMessage(item.error) : t('上传失败')}</span>
       </span>
-    ) : (
+    ) : item.size !== undefined ? (
       <span className="text-qn-dim">{formatBytes(item.size)}</span>
-    )
+    ) : null
   return (
     <div
       className="group/att relative flex h-14 min-w-0 max-w-[min(100%,15rem)] items-center gap-2.5 rounded-lg bg-qn-fg/[0.07] pl-2.5 pr-3"

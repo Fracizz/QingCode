@@ -1,0 +1,138 @@
+import {
+  embeddedImageName, isTerminalChatSkill, isTerminalLiveText, splitUserText, t, translateMessage, type ItemView, type UserInput, type TerminalChatController, type TerminalChatState,
+} from '@qn/codex-client'
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
+import { lateRevisionConfirmation } from '../composer/useMessageRevision'
+
+type HistoryOptions = {
+  state: TerminalChatState | null
+  controller: RefObject<TerminalChatController | null>
+  pending: RefObject<boolean>
+  scope: string
+  enabled: boolean
+  /** 重新上传历史图片，返回目标机路径。未提供时带图消息不可编辑。 */
+  uploadImages?: (files: File[]) => Promise<string[]>
+  onSent: () => void
+  onTerminal: () => void
+  onError: (message: string | null) => void
+}
+
+type UserItem = Extract<ItemView, { kind: 'user' }>
+
+/** 转录只保存图片内容，原文件可能已被清理，重发前还原成文件。扩展名以实际格式为准。 */
+export function historyImageFiles(item: UserItem): File[] | null {
+  const images = item.images ?? []
+  const { images: names } = splitUserText(item.text, item.skills, images.length)
+  const files = images.flatMap((src, index) => {
+    const match = /^data:image\/(png|jpeg|gif|webp);base64,([a-z\d+/=]+)$/iu.exec(src)
+    if (!match) return []
+    const format = match[1]!.toLowerCase()
+    const stem = (names[index] ?? embeddedImageName(src, index)).replace(/\.[^.]*$/u, '') || 'image'
+    try {
+      const bytes = Uint8Array.from(atob(match[2]!), (character) => character.charCodeAt(0))
+      return [new File([bytes], `${stem}.${format === 'jpeg' ? 'jpg' : format}`, { type: `image/${format}` })]
+    } catch {
+      return []
+    }
+  })
+  return files.length === images.length ? files : null
+}
+
+/** 历史操作单独提交，不能消费主输入框的草稿、图片、引用或快捷标签。 */
+export function useTerminalHistory(options: HistoryOptions) {
+  const { state, enabled, scope } = options
+  const history = state?.history
+  const idle = enabled && !!state && !state.working && !state.sending && !state.blocked && !state.queueBusy
+  const writable = idle && !!state.writable
+  // 刚发出就停止时，CLI 会把原文退回自己的输入框，此时不可直接写入。重发与输入框发送一样，先由 CLI 暂存这份草稿。
+  const canEdit = writable || (idle && !!state.canStashPrompt)
+  const canUpload = !!options.uploadImages
+  const latest = useRef(options)
+  useLayoutEffect(() => { latest.current = options })
+  return useMemo(() => {
+    const submit = async (text: string, action: 'edit' | 'continue' | 'rewind', item?: UserItem) => {
+      const { controller, pending, onError, uploadImages } = latest.current
+      const previews = item?.images?.length ? item.images : undefined
+      const current = controller.current
+      if (!(action === 'edit' ? canEdit : writable) || !current || pending.current || document.hidden) return false
+      // 与输入框同一套准入：普通正文，或当前 PTY 已发现的技能加参数。其余命令仍只能从输入框发起。
+      if (action === 'edit' && !isTerminalLiveText(text, latest.current.state?.pathMessages) &&
+        (previews || !isTerminalChatSkill(text, latest.current.state?.skills))) {
+        onError(t('请在聊天输入框中单独发送命令或技能。'))
+        return false
+      }
+      pending.current = true
+      onError(null)
+      try {
+        const onLate = item && lateRevisionConfirmation(scope, item.id)
+        let paths: string[] | undefined
+        if (item && previews) {
+          const files = historyImageFiles(item)
+          try {
+            paths = files && uploadImages ? await uploadImages(files) : undefined
+          } catch (error) {
+            if (controller.current === current) {
+              onError(error instanceof Error && error.message ? translateMessage(error.message) : t('附件上传失败'))
+            }
+            return false
+          }
+          // 少传一张就会改变原意，宁可保留编辑稿。上传期间切走对话也不再发送。
+          if (controller.current !== current) return false
+          if (paths?.length !== previews.length) {
+            onError(t('附件上传失败'))
+            return false
+          }
+        }
+        const sent = paths ? await current.send(text, paths, onLate, previews)
+          : onLate ? await current.send(text, undefined, onLate) : await current.send(text)
+        if (sent && controller.current === current && latest.current.enabled) {
+          if (action === 'rewind') latest.current.onTerminal()
+          else latest.current.onSent()
+        }
+        return sent
+      } catch {
+        if (controller.current === current) onError(t('发送失败'))
+        return false
+      } finally {
+        pending.current = false
+      }
+    }
+    const continueAction = history?.interruptedUserId && !state?.working ? {
+      disabled: !writable, onClick: () => { void submit(t('继续'), 'continue') },
+    } : undefined
+    // 发送失败的气泡可原样重发，与输入框草稿互不影响；成功后由原发送的回执清除同一份草稿。
+    const retry = async (id: string) => {
+      const { controller, pending, onError } = latest.current
+      const current = controller.current
+      if (!current?.retry || pending.current || document.hidden) return
+      pending.current = true
+      onError(null)
+      try {
+        if (await current.retry(id) && controller.current === current && latest.current.enabled) latest.current.onSent()
+      } catch {
+        if (controller.current === current) onError(t('发送失败'))
+      } finally {
+        pending.current = false
+      }
+    }
+    const message = (item: ItemView) => {
+      const retryAction = item.kind === 'user' && item.sendError === 'failed' && state?.submission?.item.id === item.id
+        ? { disabled: !enabled || !state.canRetry || !!state.sending, onClick: () => { void retry(item.id) } } : undefined
+      if (item.kind !== 'user' || !history) return retryAction ? { retryAction } : {}
+      return {
+        retryAction,
+        revisionScope: scope,
+        // 编辑器单独给出的正文不含附图编号，优先用带编号的完整正文，图片与文件名才能对应。
+        onEdit: canEdit && history.editable.has(item.id) && (!item.images?.length || canUpload)
+          ? (text: string, input: UserInput[]) => submit(input.find((entry) => entry.type === 'text')?.text ?? text, 'edit', item) : undefined,
+        editNote: t('修改后的消息将在当前对话开启新一轮。'),
+        continueAction: item.id === history.interruptedUserId ? continueAction : undefined,
+      }
+    }
+    return {
+      message,
+      continueAction,
+      rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
+    }
+  }, [history, scope, writable, canEdit, canUpload, enabled, state?.working, state?.rewindPicker, state?.submission, state?.canRetry, state?.sending, state?.skills])
+}

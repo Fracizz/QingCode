@@ -8,7 +8,7 @@ export type OpenFileRequest = {
   /** 1 起始 */
   line?: number
   column?: number
-  /** 从预览入口打开 HTML 时显示对应文件标签，有行号则定位到源码。 */
+  /** 从预览入口打开文件时优先显示预览。 */
   preview?: boolean
 }
 
@@ -19,10 +19,10 @@ export type OpenDiffRequest = {
   /** 仓库内任意目录，供 git.* 使用 */
   cwd: string
   /**
-   * worktree：HEAD ↔ 工作区（默认）；staged：HEAD ↔ 暂存区；
+   * worktree：HEAD ↔ 工作区（默认）；unstaged：暂存区 ↔ 工作区；staged：HEAD ↔ 暂存区；
    * commit：该提交相对父提交（需 commit）；text：直接展示给定 diff 文本
    */
-  mode?: 'worktree' | 'staged' | 'commit' | 'text'
+  mode?: 'worktree' | 'unstaged' | 'staged' | 'commit' | 'text'
   commit?: string
   diff?: string
   title?: string

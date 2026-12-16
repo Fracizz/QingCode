@@ -1,6 +1,6 @@
 # Java 纯逻辑小测
 
-`PureLogicTest.java` 只依赖 JDK，覆盖 JSON、证书指纹、配对链接、文件名、分块限制、图片签名、在线更新 URL 校验、界面语言判定及屏幕圆角间距。在仓库根目录运行：
+`PureLogicTest.java` 只依赖 JDK，覆盖 JSON、证书指纹、配对链接、Hub 登录码、文件名、分块限制、图片签名、在线更新 URL 校验、界面语言判定、机型名称及屏幕圆角间距。在仓库根目录运行：
 
 ```powershell
 $jdk = 'D:\code\.qn-toolchain\jdk'
@@ -9,9 +9,11 @@ New-Item -ItemType Directory -Force -Path apps/mobile/android/build/test-classes
   apps/mobile/android/src/com/qingcode/next/Json.java `
   apps/mobile/android/src/com/qingcode/next/EventLines.java `
   apps/mobile/android/src/com/qingcode/next/Fingerprints.java `
+  apps/mobile/android/src/com/qingcode/next/HubLogin.java `
   apps/mobile/android/src/com/qingcode/next/BridgeException.java `
   apps/mobile/android/src/com/qingcode/next/NativeFileRules.java `
   apps/mobile/android/src/com/qingcode/next/LanguageRules.java `
+  apps/mobile/android/src/com/qingcode/next/DeviceNameRules.java `
   apps/mobile/android/src/com/qingcode/next/ScreenCorner.java `
   apps/mobile/android/tests/PureLogicTest.java
 & "$jdk\bin\java.exe" -cp apps/mobile/android/build/test-classes com.qingcode.next.PureLogicTest
@@ -22,3 +24,18 @@ New-Item -ItemType Directory -Force -Path apps/mobile/android/build/test-classes
 从更新弹层开始下载后点「后台下载」，锁屏或划掉任务。再次打开「关于与更新」可读取同一下载的进度，下载完成后仍需点按安装并通过系统确认。分别测试弱网、切换路由和 Android 13 及以上允许或拒绝通知权限。下载继续与否以应用内进度和已校验的结果为准。
 
 覆盖安装使用已发布的 Rust 0.1.23 APK 作基线。对两个 APK 执行 `aapt2 dump badging` 和 `apksigner verify --print-certs`，确认包名和证书 SHA-256 一致、新包的 `versionCode` 更大。真机先装 Rust 版，再安装新版，检查系统显示更新且桌面只有一个 QingCode 图标。再以更高版本号重复，确认新版可继续覆盖升级。
+
+## Hub 单端口 TLS 测试
+
+在仓库根目录用 Bash 和 JDK 17 运行回环 HTTPS 测试。测试服务器从真实握手读取 SNI，覆盖四个手机网关路径、连续 RPC 的连接复用与到期更换、纯 IP 管理连接、错误设备地址和不受信任的证书。
+
+```bash
+hub_test_dir=$(mktemp -d)
+keytool -genkeypair -noprompt -alias local -keyalg EC -groupname secp256r1 \
+  -dname CN=localhost -validity 1 -keystore "$hub_test_dir/server.p12" \
+  -storetype PKCS12 -storepass test-only
+javac --release 17 -encoding UTF-8 -d "$hub_test_dir" \
+  apps/mobile/android/src/com/qingcode/next/{BridgeException,HubIpRoute,PinnedFactories}.java \
+  apps/mobile/android/tests/HubIpRouteTest.java
+java -cp "$hub_test_dir" com.qingcode.next.HubIpRouteTest "$hub_test_dir/server.p12"
+```

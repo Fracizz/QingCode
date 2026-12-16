@@ -1,6 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { useEffect, useId, useRef, useState } from 'react'
-import { useProjectTerminalSync } from '../agentTerminals'
+import { useProjectTerminalSync, useVisibleWorkspaceThreads } from '../agentTerminals'
 import { agentLabel, threadKey } from '../agents'
 import { pageName } from '../names'
 import { targetAgents, useApp } from '../store'
@@ -12,7 +12,7 @@ import { SearchField } from './SearchField'
 import { WorkspaceIcon, WorkspaceThreadRow } from './WorkspaceHome'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
-import { groupWorkspaceThreads, placeWorkspaceThread, useWorkspacePreferences } from '../workspace'
+import { groupWorkspaceThreads, openWorkspaceThread, placeWorkspaceThread, useWorkspacePreferences } from '../workspace'
 
 export function ThreadsPage() {
   const projects = useApp((s) => s.projects)
@@ -26,7 +26,6 @@ export function ThreadsPage() {
   const targets = useApp((s) => s.targets)
   const goBack = useApp((s) => s.goBack)
   const refreshThreads = useApp((s) => s.refreshThreads)
-  const openThread = useApp((s) => s.openThread)
   const preferences = useWorkspacePreferences()
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
@@ -49,7 +48,11 @@ export function ThreadsPage() {
   const project = projects.find((item) => item.id === selectedProjectId)
   useProjectTerminalSync(project)
   const agents = targetAgents({ agentSettings }, selectedTargetId)
-  const shown = project ? groupWorkspaceThreads(threads.map((thread) => ({ ...thread, targetId: project.targetId, projectId: project.id })), [project], query, preferences)[0]?.threads ?? [] : []
+  const visible = useVisibleWorkspaceThreads(
+    project ? threads.map((thread) => ({ ...thread, targetId: project.targetId, projectId: project.id })) : [],
+    project ? [project] : [],
+  )
+  const shown = project ? groupWorkspaceThreads(visible, [project], query, preferences)[0]?.threads ?? [] : []
 
   return (
     <>
@@ -68,7 +71,8 @@ export function ThreadsPage() {
         }
       />
       <PullToRefresh className="qn-body qn-scroll" label={t('项目对话')}
-        disabled={!desktopId || !!needsRepair || (connected && loading)} connection="reuse" onRefresh={refreshThreads}>
+        disabled={!desktopId || !!needsRepair || (connected && loading)} connection="reuse"
+        onRefresh={() => refreshThreads({ untilFirstPage: true })}>
         {threadsError ? (
           <Note message={threadsError} tone="error" actionLabel={t('重试')} onAction={() => void refreshThreads()} />
         ) : (
@@ -89,9 +93,9 @@ export function ThreadsPage() {
             onToggle={() => setExpanded((value) => !value)} />
         </div>}
         <div id={listId} hidden={!expanded}>
-          {threads.length > 0 && <SearchField label={t('搜索对话')} query={query} onChange={setQuery} />}
-          {(loading || !settled) && threads.length === 0 && !threadsError && <Loading text={t('正在读取对话…')} />}
-          {settled && !loading && shown.length === 0 && !threadsError && (
+          {visible.length > 0 && <SearchField label={t('搜索对话')} query={query} onChange={setQuery} />}
+          {(loading || !settled) && visible.length === 0 && !threadsError && <Loading text={t('正在读取对话…')} />}
+          {(settled || visible.length > 0) && !loading && shown.length === 0 && !threadsError && (
             <Empty>{query ? t('没有匹配的对话。') : t('还没有对话。点「新建对话」开始。')}</Empty>
           )}
           {shown.length > 0 && (
@@ -100,7 +104,7 @@ export function ThreadsPage() {
               disabled={Boolean(query.trim()) || !desktopId || !project} className="qn-list-group qn-list-plain mt-3"
               label={t('{name} 的对话', { name: project?.name ?? '' })}
               onMove={(from, to) => { if (desktopId && project) placeWorkspaceThread(desktopId, project, shown, from, to) }}>
-              {(thread) => <WorkspaceThreadRow thread={thread} project={project} onOpen={() => void openThread(thread.id, thread.agent)} />}
+              {(thread) => <WorkspaceThreadRow thread={thread} project={project} onOpen={() => { if (project) void openWorkspaceThread(thread, project) }} />}
             </SortableList>
           )}
         </div>

@@ -28,6 +28,7 @@ const HOME_PREFIX = /^~[\\/]/
 const FRAGMENT = /^L?(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C(\d+))?)?$/i
 const COLON_SUFFIX = /:(\d+)(?::(\d+))?$/
 const SEPARATORS = /[\\/]+/
+const MARKDOWN_EXTS = new Set(['.md', '.markdown', '.mdown', '.mkd', '.mdx'])
 
 const IMAGE_MIMES: Record<string, string> = {
   '.png': 'image/png',
@@ -157,6 +158,10 @@ export function extname(path: string): string {
 
 export function isImagePath(path: string): boolean {
   return extname(path).toLowerCase() in IMAGE_MIMES
+}
+
+export function isMarkdownPath(path: string): boolean {
+  return MARKDOWN_EXTS.has(extname(path).toLowerCase())
 }
 
 /** 图片按扩展名取 MIME；svg 走 XML 类型但同样按 <img> 显示。 */

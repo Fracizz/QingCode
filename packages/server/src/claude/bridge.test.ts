@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
 import type { Json } from '../agentV2'
+import { ProjectExtraDirs } from '../projectDirs'
 
 const mockSdk = vi.hoisted(() => ({ query: vi.fn<ClaudeDeps['query']>() }))
 vi.mock('@anthropic-ai/claude-agent-sdk', () => mockSdk)
@@ -149,8 +150,8 @@ function harness(options: {
   sessionReader?: ClaudeBridgeOptions['sessionReader']
   stateDir?: string
   idleTimeoutMs?: number
-  usageProbe?: boolean
   commands?: unknown[]
+  extraDirs?: ProjectExtraDirs
 } = {}): Harness {
   const sent: Harness['sent'] = []
   const recv: Harness['recv'] = []
@@ -195,90 +196,21 @@ function harness(options: {
       return { path: 'C:/fake/claude.exe', version: options.version ?? '2.1.331' }
     },
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
-    usageProbe: options.usageProbe ?? false,
+    extraDirs: options.extraDirs,
   })
   return { bridge, sent, recv, events, queries }
 }
 
-it('缓存读取不启动 CLI，详情只有周额度时补查，手动刷新共用 15 分钟间隔', async () => {
-  const h = harness({
-    usageProbe: true,
-    commands: [{ name: 'usage' }],
-    accountInfo: async () => ({ subscriptionType: 'max', apiKeySource: 'none' }),
-  })
-  const resetsAt = new Date(Date.now() + 3_600_000).toISOString()
-  const systemNow = Date.now
-  let advance = 0
-  const now = vi.spyOn(Date, 'now').mockImplementation(() => systemNow() + advance)
+it('查询额度与模型不会启动 SDK 会话', async () => {
+  const h = harness({})
   try {
     await h.bridge.open({})
-    h.bridge.handleClientMessage(1, { id: 'cached', method: 'qingcode/claude/quota/read', params: { mode: 'cache' } }, true)
-    expect(((await response(h, 'cached')).result as Json).rateLimits).toMatchObject({ primary: null })
+    for (const method of ['qingcode/claude/quota/read', 'account/rateLimits/read', 'model/list']) {
+      request(h, method, method, { mode: 'detail' })
+      await response(h, method)
+    }
     expect(h.queries).toHaveLength(0)
-
-    request(h, 'start', 'thread/start', { cwd: '/work' })
-    const { thread } = (await response(h, 'start')).result as { thread: { id: string } }
-    request(h, 'send', 'turn/start', { threadId: thread.id, input: [{ type: 'text', text: '检查额度' }] })
-    await response(h, 'send')
-    h.queries[0]!.emit({
-      type: 'rate_limit_event',
-      rate_limit_info: {
-        status: 'allowed',
-        unifiedWindows: { seven_day: { utilization: 0.01, resetsAt: Date.parse(resetsAt) / 1000 } },
-      },
-    })
-    await until(() => hasNote(h, 'account/rateLimits/updated'))
-    request(h, 'cached-week', 'qingcode/claude/quota/read', { mode: 'cache' })
-    expect(((await response(h, 'cached-week')).result as Json).rateLimits).toMatchObject({
-      limitId: 'claude-sdk-windows', primary: null, secondary: { usedPercent: 1 },
-    })
-    expect(h.queries).toHaveLength(1)
-
-    advance = 1
-    h.bridge.handleClientMessage(1, { id: 'r1', method: 'qingcode/claude/quota/read', params: { mode: 'detail' } }, true)
-    expect(((await response(h, 'r1')).result as Json).rateLimits).toMatchObject({
-      primary: null, secondary: { usedPercent: 1 },
-    })
-    expect(h.queries).toHaveLength(2)
-    const probe = h.queries[1]!
-    expect(probe.options).toMatchObject({ persistSession: false, maxTurns: 1, settingSources: [] })
-    h.queries[0]!.emit({
-      type: 'rate_limit_event',
-      rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.27, resetsAt: Date.parse(resetsAt) / 1000 },
-    })
-    await until(() => h.recv.some(({ msg }) =>
-      (((msg.params as Json | undefined)?.rateLimits as Json | undefined)?.primary as Json | undefined)?.usedPercent === 27))
-    advance = 2
-    probe.emit({ type: 'assistant', usage_report: { rate_limits: { limits: [
-      { kind: 'weekly_all', percent: 93, resets_at: resetsAt, scope: null },
-    ] } } })
-    probe.emit({ type: 'result', subtype: 'success', local_command: 'usage', num_turns: 0 })
-    await until(() => h.recv.some(({ msg }) =>
-      ((msg.params as Json | undefined)?.rateLimits as Json | undefined)?.limitId === 'claude-cli-usage'))
-    expect(probe.closed).toBe(true)
-
-    advance = 895_000
-    request(h, 'r2', 'account/rateLimits/read', {})
-    expect(((await response(h, 'r2')).result as Json).rateLimits).toMatchObject({
-      limitId: 'claude-cli-usage', mixedSources: true,
-      primary: { usedPercent: 27, windowDurationMins: 300 }, secondary: { usedPercent: 93 },
-    })
-    expect(h.queries).toHaveLength(2)
-
-    advance = 900_001
-    request(h, 'detail', 'qingcode/claude/quota/read', { mode: 'detail' })
-    expect(((await response(h, 'detail')).result as Json).rateLimits).toMatchObject({ limitId: 'claude-cli-usage' })
-    expect(h.queries).toHaveLength(2)
-
-    request(h, 'manual', 'account/rateLimits/read', {})
-    await response(h, 'manual')
-    expect(h.queries).toHaveLength(3)
-    h.queries[2]?.emit({ type: 'result', subtype: 'success', local_command: 'usage', num_turns: 0 })
-    await until(() => h.queries[2]?.closed === true)
-    request(h, 'after-legacy-report', 'qingcode/claude/quota/read', { mode: 'cache' })
-    expect(((await response(h, 'after-legacy-report')).result as Json).rateLimits).toMatchObject({ limitId: 'claude-cli-usage' })
   } finally {
-    now.mockRestore()
     h.bridge.shutdown()
   }
 })
@@ -330,6 +262,43 @@ it('Claude 存储路径优先使用会话 Hook，重启后仍能定位文件名�
   } finally {
     h.bridge.shutdown()
     restarted.bridge.shutdown()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('历史文件未变化时复用上一次读到的消息，文件变化后重新整份读取', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-history-cache-'))
+  const profile = path.join(root, 'profile')
+  const project = path.join(profile, 'projects', '-work')
+  const id = '00000000-0000-4000-8000-0000000000aa'
+  const transcript = path.join(project, `${id}.jsonl`)
+  const messages = vi.fn(async () => [
+    { message: { id: 'm1', role: 'user', content: [{ type: 'text', text: '历史问题' }] } },
+    { message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: '历史回答' }] } },
+  ])
+  const sessionReader = () => ({
+    listSessions: async () => [{ sessionId: id, cwd: '/work' }],
+    getSessionInfo: async (sessionId: string) => ({ sessionId, cwd: '/work' }),
+    getSessionMessages: messages,
+  })
+  const h = harness({ stateDir: root, sessionReader })
+  const read = async (requestId: string) => {
+    request(h, requestId, 'thread/read', { threadId: id, includeTurns: true })
+    return response(h, requestId)
+  }
+  try {
+    mkdirSync(project, { recursive: true })
+    writeFileSync(transcript, '{"a":1}\n')
+    await h.bridge.open({ claudeConfigDir: profile })
+    expect((await read('first')).result).toMatchObject({ thread: { turns: [{ status: 'completed' }] } })
+    expect(messages).toHaveBeenCalledTimes(1)
+    expect((await read('again')).result).toMatchObject({ thread: { turns: [{ status: 'completed' }] } })
+    expect(messages).toHaveBeenCalledTimes(1)
+    writeFileSync(transcript, '{"a":1}\n{"b":2}\n')
+    await read('changed')
+    expect(messages).toHaveBeenCalledTimes(2)
+  } finally {
+    h.bridge.shutdown()
     rmSync(root, { recursive: true, force: true })
   }
 })
@@ -386,6 +355,11 @@ it('Claude 历史只匹配当前配置的普通会话文件，重复文件和临
 
 function request(h: Harness, id: string, method: string, params?: Json): void {
   h.bridge.handleClientMessage(1, { id, method, ...(params ? { params } : {}) })
+}
+
+async function call(h: Harness, id: string, method: string, params: Json) {
+  request(h, id, method, params)
+  return (await response(h, id)) as { result?: unknown; error?: { code: number; message: string } }
 }
 
 async function response(h: Harness, id: string, timeoutMs = 3000): Promise<Json> {
@@ -976,6 +950,65 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     h.bridge.shutdown()
   })
 
+  it('终端聊天只执行模型命令不占历史名额，出现正文后同一 ID 重新列出', async () => {
+    const latest = { sessionId: 'pending', summary: '/model', firstPrompt: '/model', lastModified: 2_001, fileSize: 500 }
+    const older = { sessionId: 'older', summary: '实际提问', lastModified: 1_000 }
+    const messages = [
+      '<local-command-caveat>ignore</local-command-caveat>',
+      '<command-name>/model</command-name><command-args>sonnet</command-args>',
+      '<local-command-stdout>Set model</local-command-stdout>',
+    ]
+    const read = vi.fn(async () => messages.map((content) => ({ message: { role: 'user', content } })))
+    const h = harness({ listSessions: async (options) => options?.offset ? [older] : [latest], getSessionMessages: read })
+    await h.bridge.open({})
+    try {
+      const params = { cwd: ['/work'], limit: 1 }
+      for (const id of ['first', 'refresh']) {
+        expect((await call(h, id, 'thread/list', params)).result).toMatchObject({
+          data: [{ id: 'older' }], emptySessionIds: ['pending'],
+        })
+      }
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(read).toHaveBeenCalledWith('pending', { dir: '/work' })
+      messages.push('第一条消息')
+      latest.lastModified++
+      const result = (await call(h, 'after', 'thread/list', params)).result
+      expect(result).toMatchObject({ data: [{ id: 'pending', preview: '第一条消息' }] })
+      expect(result).not.toHaveProperty('emptySessionIds')
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(h.queries).toHaveLength(0)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('空历史和本地命令不进列表，已命名、图片、技能、回复和读取失败的会话保留', async () => {
+    const sessions = [
+      { sessionId: 'empty', summary: '  ' }, { sessionId: 'cd', summary: '/cd' },
+      { sessionId: 'effort', summary: '/effort' }, { sessionId: 'image' }, { sessionId: 'reply' },
+      { sessionId: 'named', customTitle: '检查' }, { sessionId: 'skill', summary: '/review' }, { sessionId: 'failed' },
+    ]
+    const read = vi.fn(async (id: string) => {
+      if (id === 'failed') throw new Error('unavailable')
+      if (id === 'empty') return []
+      if (id === 'reply') return [{ message: { role: 'assistant', content: '回复' } }]
+      const content = id === 'image' ? [{ type: 'image' }] : '/' + id
+      return [{ message: { role: 'user', content } }]
+    })
+    const h = harness({ listSessions: async () => sessions, getSessionMessages: read })
+    await h.bridge.open({})
+    try {
+      const result = (await call(h, 'list', 'thread/list', { cwd: '/work' })).result
+      expect(result).toMatchObject({
+        data: ['image', 'reply', 'named', 'skill', 'failed'].map((id) => ({ id })),
+        emptySessionIds: ['empty', 'cd', 'effort'],
+      })
+      expect(read.mock.calls.map(([id]) => id)).toEqual(['empty', 'cd', 'effort', 'image', 'reply', 'failed'])
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('跨项目查询按更新时间合并，并保留原项目目录', async () => {
     const h = harness({ listSessions: async (options) => {
       expect(options).toMatchObject({ limit: 2, includeWorktrees: false })
@@ -1211,12 +1244,13 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       threadId,
       input: [{ type: 'text', text: '用 Bash 运行 echo qn-ok' }],
     })
-    await response(h, 'r-turn2')
+    const next = await response(h, 'r-turn2')
     expect(h.queries).toHaveLength(1)
-    request(h, 'r-interrupt', 'turn/interrupt', { threadId, turnId: 'whatever' })
-    expect(await response(h, 'r-interrupt')).toMatchObject({ result: {} })
-    expect(query?.interrupted).toBe(1)
+    const nextTurnId = ((next.result as Json).turn as Json).id
+    request(h, 'r-interrupt', 'turn/interrupt', { threadId, turnId: nextTurnId })
+    await until(() => query?.interrupted === 1)
     query?.emit({ type: 'result', subtype: 'error_during_execution', errors: [], usage: {} })
+    expect(await response(h, 'r-interrupt')).toMatchObject({ result: {} })
     await until(() => h.recv.filter((e) => e.msg.method === 'turn/completed').length === 2)
     const interrupted = h.recv
       .filter((e) => e.msg.method === 'turn/completed')
@@ -1580,6 +1614,132 @@ const messageStart = (extra: Json = {}) => ({
 
 const taskLevel = (...tasks: Json[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks })
 
+describe('Claude 停止卡住的轮次', () => {
+  it.each([true, false])('及时收到 SDK 回执=%s，也以轮次结束确认停止', async (ack) => {
+    const h = harness()
+    try {
+      const { threadId, turnId, query, notes } = await startedTurn(h)
+      query.interrupt = vi.fn(() => ack ? Promise.resolve() : new Promise<void>(() => {}))
+      request(h, 'stop', 'turn/interrupt', { threadId, turnId })
+      h.bridge.handleClientMessage(2, { id: 'duplicate', method: 'turn/interrupt', params: { threadId, turnId } })
+      await until(() => vi.mocked(query.interrupt).mock.calls.length === 1)
+      expect(h.bridge.activeTurns).toBe(1)
+      query.emit({ type: 'result', subtype: 'error_during_execution' })
+      expect((await response(h, 'stop')).result).toEqual({})
+      expect((await response(h, 'duplicate')).result).toEqual({})
+      expect(notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
+      expect(query.interrupt).toHaveBeenCalledOnce()
+      expect(query.closed).toBe(false)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('停止超时关闭当前 query，已保存的对话在同一 ID 续接', async () => {
+    const h = harness()
+    try {
+      const { threadId, turnId, query, notes } = await startedTurn(h)
+      query.interrupt = () => new Promise(() => {})
+      query.emit({ type: 'assistant', message: { id: 'running-command', content: [
+        { type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'sleep 30' } },
+      ] } })
+      await until(() => notes('item/started').length > 0)
+      vi.useFakeTimers()
+      request(h, 'stop', 'turn/interrupt', { threadId, turnId })
+      await vi.advanceTimersByTimeAsync(8_000)
+      vi.useRealTimers()
+      expect((await response(h, 'stop')).result).toEqual({})
+      expect(query.closed).toBe(true)
+      expect(notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
+      expect(notes('item/completed')).toContainEqual(expect.objectContaining({
+        item: expect.objectContaining({ type: 'commandExecution', status: 'failed', exitCode: null }),
+      }))
+      request(h, 'again', 'turn/start', { threadId, input: [{ type: 'text', text: '继续' }] })
+      expect((await response(h, 'again')).error).toBeUndefined()
+      expect(h.queries[1]!.options?.resume).toBe(threadId)
+    } finally {
+      vi.useRealTimers()
+      h.bridge.shutdown()
+    }
+  })
+
+  it('首轮超时退出且没有落盘时，用原会话 ID 重开', async () => {
+    const h = harness()
+    try {
+      await h.bridge.open({})
+      const created = await call(h, 'new', 'thread/start', { cwd: '/work' })
+      const threadId = ((created.result as Json).thread as Json).id as string
+      const send = { threadId, input: [{ type: 'text', text: '开始' }] }
+      await call(h, 'send', 'turn/start', send)
+      vi.useFakeTimers()
+      request(h, 'stop', 'turn/interrupt', { threadId })
+      await vi.advanceTimersByTimeAsync(8_000)
+      vi.useRealTimers()
+      expect((await response(h, 'stop')).result).toEqual({})
+      expect((await call(h, 'retry', 'turn/start', send)).error).toBeUndefined()
+      expect(h.queries[1]!.options?.sessionId).toBe(threadId)
+      expect(h.queries[1]!.options?.resume).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+      h.bridge.shutdown()
+    }
+  })
+
+  it('保留当前会话的后台任务，超时报告未确认且仍能重试', async () => {
+    const h = harness()
+    try {
+      const { threadId, turnId, query, notes } = await startedTurn(h)
+      let rejectOld!: (err: Error) => void
+      const interrupt = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+        .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectOld = reject }))
+      query.interrupt = interrupt
+      query.emit(taskLevel({ task_id: 'build' }))
+      await until(() => h.bridge.backgroundTasks === 1)
+      vi.useFakeTimers()
+      request(h, 'stop', 'turn/interrupt', { threadId, turnId })
+      await vi.advanceTimersByTimeAsync(8_000)
+      vi.useRealTimers()
+      expect((await response(h, 'stop')).error).toMatchObject({ code: -32000 })
+      expect(h.bridge.activeTurns).toBe(1)
+      expect(query.closed).toBe(false)
+      expect(h.bridge.backgroundTasks).toBe(1)
+      request(h, 'retry', 'turn/interrupt', { threadId, turnId })
+      await until(() => interrupt.mock.calls.length === 2)
+      rejectOld(new Error('旧请求超时'))
+      await sleep(0)
+      query.emit({ type: 'result', subtype: 'error_during_execution', errors: ['Stopped'] })
+      expect((await response(h, 'retry')).result).toEqual({})
+      expect(notes('turn/completed')).toMatchObject([{ turn: { id: turnId, status: 'interrupted' } }])
+    } finally {
+      vi.useRealTimers()
+      h.bridge.shutdown()
+    }
+  })
+
+  it('等待撤回时原轮结束，迟到的请求不会停止下一轮', async () => {
+    const h = harness()
+    try {
+      const { threadId, turnId, query, notes } = await startedTurn(h)
+      let release!: (value: boolean) => void
+      const withdraw = vi.fn(() => new Promise<boolean>((resolve) => { release = resolve }))
+      Object.assign(query, { cancelAsyncMessage: withdraw })
+      await call(h, 'steer', 'turn/steer', { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: '补充' }] })
+      request(h, 'stop', 'turn/interrupt', { threadId, turnId })
+      await until(() => withdraw.mock.calls.length > 0)
+      query.emit({ type: 'result', subtype: 'success' })
+      expect((await response(h, 'stop')).result).toEqual({})
+      await call(h, 'next', 'turn/start', { threadId, input: [{ type: 'text', text: '下一轮' }] })
+      release(true)
+      expect((await call(h, 'stale', 'turn/interrupt', { threadId, turnId })).error).toMatchObject({ code: -32602 })
+      expect(query.interrupted).toBe(0)
+      expect(notes('turn/started')).toHaveLength(2)
+      expect(h.bridge.activeTurns).toBe(1)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+})
+
 describe('Claude 后台任务与自行续跑', () => {
   it('后台任务运行期间不做空闲关闭，任务清空后重新计时', async () => {
     const h = harness({ idleTimeoutMs: 30 })
@@ -1645,9 +1805,9 @@ describe('Claude 后台任务与自行续跑', () => {
       await until(() => notes('item/completed').some((params) => params.turnId === autoId))
 
       request(h, 'stop', 'turn/interrupt', { threadId })
-      await response(h, 'stop')
-      expect(query.interrupted).toBe(1)
+      await until(() => query.interrupted === 1)
       query.emit({ type: 'result', subtype: 'error_during_execution' })
+      await response(h, 'stop')
       await until(() => h.bridge.activeTurns === 0)
       expect(notes('turn/completed')[1]).toMatchObject({ turn: { id: autoId, status: 'interrupted' } })
     } finally {
@@ -1738,7 +1898,7 @@ describe('Claude 停止时的待处理引导', () => {
     })
     await response(h, 'steer')
     request(h, 'stop', 'turn/interrupt', { threadId: turn.threadId })
-    await response(h, 'stop')
+    await until(() => turn.query.interrupted === 1)
     return turn
   }
 
@@ -1824,9 +1984,10 @@ describe('Claude 停止时撤回排队消息', () => {
     try {
       const { threadId, first, query, notes, order } = await steered(h, async () => true)
       request(h, 'stop', 'turn/interrupt', { threadId })
-      expect((await response(h, 'stop')).result).toEqual({})
+      await until(() => query.interrupted === 1)
       expect(order).toEqual([`cancel:${steer}`, 'interrupt'])
       query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuids: [first], queued_turn_count: 0 })
+      expect((await response(h, 'stop')).result).toEqual({})
       await until(() => h.bridge.activeTurns === 0)
       expect(notes('turn/started')).toHaveLength(1)
       expect(notes('item/completed').some((params) => (params.item as Json).id === steer)).toBe(false)
@@ -1843,8 +2004,9 @@ describe('Claude 停止时撤回排队消息', () => {
     try {
       const { threadId, first, query } = await steered(h, cancel)
       request(h, 'stop', 'turn/interrupt', { threadId })
-      await response(h, 'stop')
+      await until(() => query.interrupted === 1)
       query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuids: [first], queued_turn_count: 1 })
+      await response(h, 'stop')
       query.emit(messageStart({ user_message_uuid: steer }))
       await until(() => query.interrupted === 2)
       query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuid: steer, queued_turn_count: 0 })
@@ -1862,9 +2024,10 @@ describe('Claude 停止时撤回排队消息', () => {
       request(h, 'append', 'turn/start', { threadId, input: [{ type: 'text', text: '追加' }], clientUserMessageId: appended })
       await response(h, 'append')
       request(h, 'stop', 'turn/interrupt', { threadId })
-      await response(h, 'stop')
+      await until(() => query.interrupted === 1)
       expect(order).toEqual([`cancel:${steer}`, `cancel:${appended}`, 'interrupt'])
-      expect(query.interrupted).toBe(1)
+      query.emit({ type: 'result', subtype: 'error_during_execution' })
+      await response(h, 'stop')
     } finally {
       h.bridge.shutdown()
     }
@@ -1881,13 +2044,14 @@ describe('Claude 停止时撤回排队消息', () => {
         await until(() => notes('item/completed').length === 1)
       }
       request(h, 'stop', 'turn/interrupt', { threadId })
-      await response(h, 'stop')
+      await until(() => query.interrupted === 1)
       expect(order).toEqual(confirmed ? ['interrupt'] : [`cancel:${steer}`, 'interrupt'])
       if (confirmed) {
         expect(h.bridge.activeTurns).toBe(1)
         query.emit({ type: 'result', subtype: 'error_during_execution', user_message_uuid: steer })
         await until(() => notes('turn/completed').length === 2)
       }
+      await response(h, 'stop')
       expect(h.bridge.activeTurns).toBe(0)
       expect(notes('turn/completed')[1]).toMatchObject({ turn: { status: 'interrupted' } })
     } finally {
@@ -2013,6 +2177,32 @@ describe('Claude 会话空闲状态', () => {
     }
   })
 
+  it('项目附加目录交给 additionalDirectories，并读取其中的 CLAUDE.md', async () => {
+    const extra = mkdtempSync(path.join(tmpdir(), 'qn-claude-extra-'))
+    const extraDirs = new ProjectExtraDirs()
+    extraDirs.set([{ cwd: '/work', dirs: [extra, path.join(extra, 'missing')] }])
+    const h = harness({ extraDirs })
+    try {
+      const { query } = await startedTurn(h)
+      expect(query.options?.additionalDirectories).toEqual([extra])
+      expect(query.options?.env?.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD).toBe('1')
+    } finally {
+      h.bridge.shutdown()
+      rmSync(extra, { recursive: true, force: true })
+    }
+  })
+
+  it('没有附加目录时不传相关选项', async () => {
+    const h = harness()
+    try {
+      const { query } = await startedTurn(h)
+      expect(query.options).not.toHaveProperty('additionalDirectories')
+      expect(query.options?.env).not.toHaveProperty('CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD')
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('普通轮次等待结果，自行开始的轮次可由空闲状态收尾', async () => {
     const h = harness()
     try {
@@ -2127,11 +2317,6 @@ describe('Claude 会话空闲状态', () => {
 })
 
 describe('Claude 的 qingcode 方法', () => {
-  const call = async (h: Harness, id: string, method: string, params: Json) => {
-    request(h, id, method, params)
-    return (await response(h, id)) as { result?: unknown; error?: { code: number; message: string } }
-  }
-
   it('MCP 操作只管理空闲会话中已发现的服务', async () => {
     const h = harness()
     try {
@@ -2303,7 +2488,10 @@ describe('Claude 的 qingcode 方法', () => {
     try {
       const { threadId, query } = await startedTurn(h)
       expect(query.options?.perTaskStopAffordance).toBe(true)
-      expect((await call(h, 'interrupt', 'turn/interrupt', { threadId })).result).toEqual({})
+      request(h, 'interrupt', 'turn/interrupt', { threadId })
+      await until(() => query.interrupted === 1)
+      query.emit({ type: 'result', subtype: 'error_during_execution' })
+      expect((await response(h, 'interrupt')).result).toEqual({})
       expect(query.interrupted).toBe(1)
     } finally {
       h.bridge.shutdown()

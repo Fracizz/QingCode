@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { encodeFrame, FrameDecoder, FrameError, MAX_FRAME_BYTES } from './index'
+import { BINARY_CHUNK_BYTES, BinaryFileChunk, encodeFrame, FrameDecoder, FrameError, MAX_FRAME_BYTES } from './index'
 
 function makeFrame(payload: string | Uint8Array, declaredLength?: number): Uint8Array {
   const bytes = typeof payload === 'string' ? new TextEncoder().encode(payload) : payload
@@ -78,6 +78,30 @@ describe('encodeFrame', () => {
 })
 
 describe('FrameDecoder', () => {
+  it('二进制下载响应可与 JSON 帧混排，任意字节及空文件原样保留', () => {
+    const bytes = Uint8Array.from({ length: 256 }, (_, i) => i)
+    const responses = [bytes, new Uint8Array()].map((content, id) => ({
+      t: 'res', id, ok: true, result: new BinaryFileChunk(content, content.length, 'v1'),
+    }))
+    const wire = concat([...responses.map(encodeFrame), encodeFrame({ t: 'evt' })])
+    const decoder = new FrameDecoder()
+    const received = Array.from(wire).flatMap((byte) => decoder.push(Uint8Array.of(byte)))
+    expect(received).toEqual([...responses, { t: 'evt' }])
+  })
+
+  it('拒绝截断、超限或元数据不完整的二进制下载响应', () => {
+    const response = (size: number) => ({
+      t: 'res', id: 1, ok: true, result: new BinaryFileChunk(new Uint8Array(size), size, 'v1'),
+    })
+    expect(() => encodeFrame(response(BINARY_CHUNK_BYTES + 1))).toThrow(FrameError)
+    const truncated = encodeFrame(response(3)).subarray(4, -1)
+    const decoder = new FrameDecoder()
+    for (const payload of [truncated, Uint8Array.of(0), Uint8Array.of(0, 123, 125, 10)]) {
+      expect(() => decoder.push(makeFrame(payload))).toThrow(FrameError)
+    }
+    expect(decoder.push(encodeFrame('ok'))).toEqual(['ok'])
+  })
+
   it('一次推入多帧（粘包）', () => {
     const frames = [encodeFrame({ n: 1 }), encodeFrame('中文'), encodeFrame([1, 2, 3])]
     expect(new FrameDecoder().push(concat(frames))).toEqual([{ n: 1 }, '中文', [1, 2, 3]])

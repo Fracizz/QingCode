@@ -75,7 +75,7 @@ export const useMobile = create<MobileState>((set, get) => {
     manualCopy: null,
 
     load: async () => {
-      await run(t('加载手机连接设置'), t('加载手机连接设置失败'), async () => {
+      await run(t('加载移动端访问设置'), t('加载移动端访问设置失败'), async () => {
         const [nextSettings, devices] = await Promise.all([
           call('mobile.getSettings'),
           call('mobile.devices'),
@@ -85,7 +85,7 @@ export const useMobile = create<MobileState>((set, get) => {
     },
 
     save: (patch) =>
-      run(t('保存手机连接设置'), t('保存手机连接设置失败'), async () => {
+      run(t('保存移动端访问设置'), t('保存移动端访问设置失败'), async () => {
         const next = await call('mobile.saveSettings', patch)
         set({ settings: next })
         showNotice(t('设置已保存'))

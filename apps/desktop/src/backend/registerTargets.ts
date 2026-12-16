@@ -13,8 +13,10 @@ import { backendConfig } from './config'
 import { receiveAgentProjectRequest } from './agentProjects'
 import type { BackendDiagnostics } from './diagnostics'
 import { normalizeProjectPath, readProjects } from './projectStore'
+import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { registerPluginMethods } from './registerPlugins'
 import { registerUsageReportMethods } from './registerUsageReports'
+import { readLocalSshHosts } from './localSshHosts'
 import { redactToken } from './remoteCommands'
 import { RouterError, type BackendRouter } from './router'
 import { loadSecret } from './secretStore'
@@ -89,6 +91,10 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     ...backendConfig,
     emit,
     onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
+    beforeReady: async (targetId, link) => {
+      const projects = await readProjects(backendConfig.userData)
+      await syncProjectExtraDirs((method, params) => link.request(method, params, 3_000), extraDirsEntries(projects, targetId))
+    },
     onRetry: (id, attempt, delay, reason) => diagnostics?.retry(id, attempt, delay, reason),
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
   })
@@ -199,6 +205,8 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       throw new RouterError('connect_failed', redactToken(err instanceof Error ? err.message : String(err)))
     }
   })
+
+  router.register('ssh.localHosts', () => readLocalSshHosts())
 
   router.register('target.forceUpdate', (params) => manager.forceUpdate(requireId(params)))
 
@@ -410,11 +418,15 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       if (method === 'schedule.upsert' && isRecord(value)) {
         const continuing = typeof value.threadId === 'string'
         const hasSkills = Array.isArray(value.skills) && value.skills.length > 0
-        if (continuing || hasSkills) {
-          // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话或技能。
+        const warmup = value.kind === 'warmup'
+        const resetCredit = value.kind === 'resetCredit'
+        const interval = warmup && isRecord(value.cadence) && value.cadence.intervalHours !== undefined
+        if (continuing || hasSkills || warmup || resetCredit) {
+          // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话、技能、任务类型或预热间隔。
           const capabilities = await manager.request(targetId, 'schedule.capabilities', {})
           if (!isRecord(capabilities) || (continuing && capabilities.continueThread !== true) ||
-            (hasSkills && capabilities.skills !== true)) {
+            (hasSkills && capabilities.skills !== true) || (warmup && capabilities.warmup !== true) ||
+            (interval && capabilities.warmupInterval !== true) || (resetCredit && capabilities.resetCredit !== true)) {
             throw new RouterError('method', '目标服务版本过旧，请升级后使用定时任务。')
           }
         }

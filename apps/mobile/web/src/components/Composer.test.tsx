@@ -304,9 +304,9 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
   const root = createRoot(host)
   const onSend = vi.fn<(text: string, attachments: UserInput[], mode: SendMode) => Promise<boolean>>().mockResolvedValue(false)
   const onInterrupt = vi.fn()
-  const render = (text: string, canSteer = true) => act(() => root.render(
+  const render = (text: string, canSteer = true, pendingAgent?: 'codex' | 'claude' | 'pi') => act(() => root.render(
     <Composer draftKey="running-test" text={text} onChangeText={() => {}} onSend={onSend} onInterrupt={onInterrupt}
-      running sending={false} annotations={[]} onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}}
+      running sending={!!pendingAgent} agent={pendingAgent} annotations={[]} onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}}
       quoteDraft={null} onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={canSteer} />,
   ))
   const send = () => host.querySelector<HTMLButtonElement>('.qn-send-button')!
@@ -318,6 +318,12 @@ it('运行中点按发送键按设置发送，不能引导时显示排队', asyn
     expect(onInterrupt).toHaveBeenCalledOnce()
     expect(onSend).not.toHaveBeenCalled()
     expect(host.querySelector('textarea')!.value).toBe('补充')
+    for (const agent of ['codex', 'claude', 'pi'] as const) {
+      await render('补充', true, agent)
+      await act(() => host.querySelector<HTMLButtonElement>('[aria-label="停止运行"]')!.click())
+      expect(host.querySelector('textarea')!.value).toBe('补充')
+    }
+    expect(onInterrupt).toHaveBeenCalledTimes(4)
     await act(() => useMobilePreferences.setState({ runningSend: 'steer' }))
     await render('补充')
     expect(send().getAttribute('aria-label')).toBe('引导')
@@ -367,7 +373,7 @@ it('外接键盘用方向键选择项目文件，Enter 或 Tab 只插入路径',
         input.dispatchEvent(new Event('input', { bubbles: true }))
       })
       await act(() => vi.advanceTimersByTimeAsync(200))
-      expect(suggest).toHaveBeenCalledWith(project, '', expect.any(AbortSignal))
+      expect(suggest).toHaveBeenCalledWith(project, '', expect.any(AbortSignal), undefined)
       await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
       expect(host.querySelector('[aria-current="true"]')?.textContent).toBe('b.md')
       await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
@@ -471,7 +477,7 @@ it('选图在光标处插入可预览的省略标签，移除与发送都对应�
     expect(host.querySelector('dialog[open] [aria-label="切换图片"]')).toBeNull()
     await act(() => host.querySelector<HTMLButtonElement>('dialog[open] [aria-label="关闭"]')!.click())
     await act(() => host.querySelector<HTMLButtonElement>('.qn-send-button')!.click())
-    expect(onSend).toHaveBeenCalledWith(`看 [${name}] 这里\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [${name}]`,
+    expect(onSend).toHaveBeenCalledWith(`看 [${name}] 这里`,
       [{ type: 'image', url: first.dataUrl }], 'queue')
     expect(host.querySelectorAll('.qn-composer-image-reference')).toHaveLength(1)
   } finally {

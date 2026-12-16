@@ -1,29 +1,4 @@
-type SourceNode = {
-  type: string
-  tagName?: string
-  position?: { start: { line: number }; end: { line: number } }
-  properties?: Record<string, unknown>
-  children?: SourceNode[]
-}
-
-const startAttribute = 'data-qn-source-start'
-const endAttribute = 'data-qn-source-end'
-
-export function addMarkdownSourceLines() {
-  function mark(node: SourceNode): SourceNode {
-    if (node.children) node.children = node.children.map(mark)
-    if (!node.position) return node
-    const properties = {
-      [startAttribute]: node.position.start.line,
-      [endAttribute]: node.position.end.line,
-    }
-    if (node.type === 'element') node.properties = { ...node.properties, ...properties }
-    // 紧凑列表和多行段落中的文字需要保留各自的源码位置。
-    if (node.type === 'text') return { type: 'element', tagName: 'span', properties, children: [node] }
-    return node
-  }
-  return (root: SourceNode) => { mark(root) }
-}
+import { markdownSourceStart as startAttribute, markdownSourceEnd as endAttribute } from '@qn/codex-client/browser/markdownSourceLines'
 
 function lineBreaks(value: string): number {
   return value.match(/\r\n|[\r\n]/g)?.length ?? 0

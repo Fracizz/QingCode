@@ -102,3 +102,79 @@ it('按项目名称或路径查询，切换布局和主机时保留查询条件'
     vi.unstubAllGlobals()
   }
 })
+
+it('批量管理只处理筛选后可见的勾选项目，支持 Shift 连选、二次确认和失败重试', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const projects = ['Alpha', 'Beta', 'Gamma', 'Delta'].map((name): Project => (
+    { id: name, targetId: LOCAL_TARGET.id, name, path: `/${name}`, lastOpenedAt: 0, trusted: true, ...(name === 'Delta' ? { hidden: true } : {}) }
+  ))
+  const setHiddenMany = vi.fn(async () => new Map<string, string>())
+  const removeMany = vi.fn(async (ids: readonly string[]) => new Map(ids.includes('Beta') ? [['Beta', '主机未连接']] : []))
+  useProjects.setState({
+    byTarget: { [LOCAL_TARGET.id]: { projects, loading: false, error: null } }, pinned: [], mixedOrder: [], setHiddenMany, removeMany,
+  })
+  useTargets.setState({ targets: [LOCAL_TARGET] })
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  const button = (text: string) => [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === text)!
+  const box = (name: string) => [...document.querySelectorAll('li')].find((item) => item.textContent?.includes(name))!
+    .querySelector<HTMLButtonElement>('[role="checkbox"]')!
+  const checked = () => [...document.querySelectorAll('li')].filter((item) => item.querySelector('[aria-checked="true"]'))
+    .map((item) => item.querySelector('[data-qn-tip]')?.textContent)
+  const click = (element: Element, shiftKey = false) =>
+    act(async () => { element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey })) })
+  const search = async (value: string) => act(() => {
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索项目名称或路径"]')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+  try {
+    await act(() => root.render(<TooltipProvider><ProjectManagerDialog initialLayout="grouped" onClose={() => {}} /></TooltipProvider>))
+    expect(document.querySelector('li [role="checkbox"]')).toBeNull()
+    await click(button('批量管理'))
+    expect(document.querySelector('[aria-label^="拖动排序"]')).toBeNull()
+    expect(document.querySelector('li')?.draggable).toBe(false)
+    expect(button('隐藏').disabled && button('取消隐藏').disabled && button('删除').disabled).toBe(true)
+
+    await click(box('Alpha'))
+    await click(box('Gamma'), true)
+    expect(checked()).toEqual(['Alpha', 'Beta', 'Gamma'])
+    expect(button('取消隐藏').disabled).toBe(true)
+
+    // 搜索后不可见的勾选项目不参与操作。
+    await search('alpha')
+    await click(button('隐藏'))
+    expect(setHiddenMany).toHaveBeenCalledExactlyOnceWith([projects[0]], true)
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('已隐藏 1 个项目。')
+    await search('')
+    expect(checked()).toEqual(['Beta', 'Gamma'])
+
+    // 确认期间改动勾选需要重新确认。
+    await click(button('删除'))
+    expect(removeMany).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(button('取消'))
+    await click(box('Delta'))
+    expect(button('确认删除 3 个项目')).toBeUndefined()
+    await click(button('删除'))
+    await click(button('确认删除 3 个项目'))
+    expect(removeMany).toHaveBeenCalledExactlyOnceWith(['Beta', 'Gamma', 'Delta'])
+    expect(checked()).toEqual(['Beta'])
+    expect([...document.querySelectorAll('li')].find((item) => item.textContent?.includes('Beta'))?.textContent).toContain('主机未连接')
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('1 个项目处理失败')
+
+    await click(button('退出批量管理'))
+    expect(document.querySelector('li [role="checkbox"]')).toBeNull()
+    await click(button('批量管理'))
+    expect(checked()).toEqual([])
+  } finally {
+    await act(() => root.unmount())
+    container.remove()
+    useProjects.setState(originalProjects)
+    useTargets.setState(originalTargets)
+    vi.unstubAllGlobals()
+  }
+})

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EditorView } from '@codemirror/view'
 import { deleteCharBackward, undo } from '@codemirror/commands'
-import { act, createRef, useState } from 'react'
+import { act, createRef, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { rememberAccessMode } from '../features/access/accessModel'
@@ -442,7 +442,7 @@ it('运行中默认排队，支持右键选择与备用快捷键，保留手动�
   const root = createRoot(host)
   const onSend = vi.fn()
   const onInterrupt = vi.fn()
-  const render = (value: string, patch: { steerBlocked?: boolean; running?: boolean } = {}) => act(() => root.render(
+  const render = (value: string, patch: Partial<Pick<ComponentProps<typeof Composer>, 'agent' | 'running' | 'sending' | 'steerBlocked'>> = {}) => act(() => root.render(
     <TooltipProvider>
       <Composer suggestionBoundaryRef={createRef<HTMLDivElement>()} agent="codex" value={value} onChange={() => {}}
         onSend={onSend} onInterrupt={onInterrupt} running sending={false} error={null} onClearError={() => {}} {...patch} />
@@ -462,6 +462,18 @@ it('运行中默认排队，支持右键选择与备用快捷键，保留手动�
     expect(button('排队')).toBeNull()
     await act(() => button('停止运行')!.click())
     expect(onInterrupt).toHaveBeenCalledOnce()
+
+    for (const agent of ['codex', 'claude', 'pi'] as const) {
+      let finishStop!: () => void
+      onInterrupt.mockImplementationOnce(() => new Promise<void>((resolve) => { finishStop = resolve }))
+      await render('', { agent, sending: true })
+      expect(button('停止运行')?.disabled).toBe(false)
+      await act(() => button('停止运行')!.click())
+      expect(button('正在中断')?.disabled).toBe(true)
+      expect(button('正在中断')?.getAttribute('aria-busy')).toBe('true')
+      await act(() => finishStop())
+      expect(button('停止运行')?.disabled).toBe(false)
+    }
 
     await render('补充')
     expect(button('停止运行')).not.toBeNull()

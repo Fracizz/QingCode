@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { MobileAgentSettings } from './agents'
-import { canContinueInTerminal, newConversationRoute, terminalPastePath, terminalRelativePath } from './terminalLaunch'
+import type { Project } from './types'
+import {
+  canContinueInTerminal, closeTerminalLaunch, focusTerminal, launchTerminal, newConversationRoute, reportTerminalLaunchSending,
+  terminalPastePath, terminalRelativePath, useTerminalLaunch, waitsForBackground,
+} from './terminalLaunch'
 
 describe('终端上传路径缩短', () => {
   it('在启动目录下改用相对路径，保留原分隔符', () => {
@@ -29,21 +33,35 @@ describe('新建对话入口', () => {
   it('按目标 × Agent 的默认方式分流，旧电脑一律走对话', () => {
     expect(newConversationRoute(settings(), 'ssh1', 'claude')).toBe('terminal')
     expect(newConversationRoute(settings(), 'ssh1', 'codex')).toBe('chat')
-    expect(newConversationRoute(settings(), 'local', 'claude')).toBe('chat')
-    expect(newConversationRoute(settings({ agentTerminals: undefined }), 'ssh1', 'claude')).toBe('chat')
-    expect(newConversationRoute(null, 'ssh1', 'claude')).toBe('chat')
+    expect(newConversationRoute(settings(), 'local', 'pi')).toBe('chat')
+    expect(newConversationRoute(settings({ agentTerminals: undefined }), 'ssh1', 'codex')).toBe('chat')
+    expect(newConversationRoute(null, 'ssh1', 'codex')).toBe('chat')
+  })
+
+  it('只在终端运行的 Claude：存量「对话」设置按终端处理，旧电脑或未开手机终端时不可新建', () => {
+    expect(newConversationRoute(settings(), 'local', 'claude')).toBe('terminal')
+    const chat = settings({ agents: { ssh1: { claude: { enabled: true, conversationMode: 'chat' } } } })
+    expect(newConversationRoute(chat, 'ssh1', 'claude')).toBe('terminal')
+    const sdk = settings({ terminalEnabled: false, agents: { ssh1: { claude: { enabled: true, terminalView: 'sdk' } } } })
+    expect(newConversationRoute(sdk, 'ssh1', 'claude')).toBe('chat')
+    expect(newConversationRoute(sdk, 'local', 'claude')).toBe('unavailable')
+    expect(newConversationRoute(settings({ agentTerminals: undefined }), 'ssh1', 'claude')).toBe('unavailable')
+    expect(newConversationRoute(null, 'ssh1', 'claude')).toBe('unavailable')
+    expect(newConversationRoute(settings({ terminalEnabled: false }), 'ssh1', 'claude')).toBe('unavailable')
   })
 
   it('电脑未保存时按网关下发的默认入口，显式保存优先', () => {
     const defaults = { conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' } } as const
     expect(newConversationRoute(settings(defaults), 'local', 'claude')).toBe('terminal')
     expect(newConversationRoute(settings(defaults), 'local', 'codex')).toBe('chat')
-    const chat = settings({ ...defaults, agents: { ssh1: { claude: { enabled: true, conversationMode: 'chat' } } } })
-    expect(newConversationRoute(chat, 'ssh1', 'claude')).toBe('chat')
+    const chat = settings({ ...defaults, agents: { ssh1: { pi: { enabled: true, conversationMode: 'chat' } } }, conversationDefaults: { ...defaults.conversationDefaults, pi: 'terminal' } })
+    expect(newConversationRoute(chat, 'ssh1', 'pi')).toBe('chat')
+    expect(newConversationRoute(chat, 'local', 'pi')).toBe('terminal')
   })
 
   it('电脑未开启手机终端时退回对话', () => {
-    expect(newConversationRoute(settings({ terminalEnabled: false }), 'ssh1', 'claude')).toBe('fallback')
+    const pi = settings({ terminalEnabled: false, agents: { ssh1: { pi: { enabled: true, conversationMode: 'terminal' } } } })
+    expect(newConversationRoute(pi, 'ssh1', 'pi')).toBe('fallback')
   })
 
   it('对话转终端需要网关支持且终端已开启', () => {
@@ -65,5 +83,30 @@ describe('上传路径转义', () => {
 
   it('含控制字符时拒绝', () => {
     expect(terminalPastePath('/srv/a\nb', 'pty')).toBeNull()
+  })
+})
+
+describe('离开终端页时的后台发送', () => {
+  const project = { id: 'p1', targetId: 't1', name: 'app' } as Project
+
+  it('发送未结束时转入后台，结束后卸载；空闲时直接关闭', () => {
+    useTerminalLaunch.setState({ request: null, background: [] })
+    focusTerminal('d1', project, 'term1')
+    const page = useTerminalLaunch.getState().request!
+    const token = {}
+    reportTerminalLaunchSending(page.id, token, true)
+    closeTerminalLaunch()
+    expect(useTerminalLaunch.getState()).toMatchObject({ request: null, background: [page] })
+    // 同一项目的新页面要等后台发送结束，其他项目不受影响。
+    launchTerminal('d1', project)
+    expect(waitsForBackground(useTerminalLaunch.getState().request!, useTerminalLaunch.getState().background)).toBe(true)
+    expect(waitsForBackground({ ...page, project: { ...project, id: 'p2' } }, [page])).toBe(false)
+    reportTerminalLaunchSending(page.id, token, false)
+    expect(useTerminalLaunch.getState().background).toEqual([])
+    const next = useTerminalLaunch.getState().request!
+    closeTerminalLaunch()
+    expect(useTerminalLaunch.getState()).toMatchObject({ request: null, background: [] })
+    reportTerminalLaunchSending(next.id, token, false)
+    expect(useTerminalLaunch.getState().background).toEqual([])
   })
 })

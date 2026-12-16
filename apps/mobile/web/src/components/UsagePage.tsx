@@ -1,6 +1,7 @@
 import {
   CLAUDE_WAITING_FOR_QUOTA,
   accountReadErrorText,
+  accountUsageChart,
   accountUsageMetrics,
   claudeHasWindows,
   claudeQuotaReportedAt,
@@ -43,7 +44,7 @@ import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
 import { ResetCreditsSummary } from './RateLimitView'
 import { useCcusageInstallHint } from './ccusageInstall'
-import { DailyChart, UsageHistorySection } from './UsageHistorySection'
+import { DailyChart, UsageCharts, UsageHistorySection } from './UsageHistorySection'
 import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
 
 type QuotaAgent = 'codex' | 'claude'
@@ -451,6 +452,7 @@ function UsageStats({ usage, today, now }: {
   usage: AccountUsage | null | undefined; today: ReturnType<typeof todayAccountUsageMetric>; now: number
 }) {
   const days = recentUsageDays(usage, USAGE_DAYS)
+  const chart = usage && accountUsageChart(usage.daily, new Date(now))
   const metrics = usage ? accountUsageMetrics(usage, days) : []
   return (
     <>
@@ -468,6 +470,7 @@ function UsageStats({ usage, today, now }: {
         ))}
       </dl>
       {days.length > 0 && <DailyChart days={days} now={now} />}
+      {chart?.latest && <UsageCharts chart={chart} />}
     </>
   )
 }

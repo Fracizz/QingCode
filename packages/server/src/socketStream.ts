@@ -10,7 +10,7 @@ export class SocketStream implements FramedStream {
   }
 
   write(bytes: Uint8Array): boolean {
-    return this.socket.write(Buffer.from(bytes))
+    return this.socket.write(bytes)
   }
 
   on(ev: 'data', cb: (b: Uint8Array) => void): unknown

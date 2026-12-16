@@ -9,7 +9,7 @@
 - 本机 `C:\Users\Administrator\AppData\Roaming\npm\node_modules\@earendil-works\pi-coding-agent\docs\`
   `rpc.md`、`rpc-commands.md`、`json.md`、`message-types.md`、`session-format.md`、`sessions.md`、`windows.md`
 - 上游：<https://github.com/earendil-works/pi> （`packages/coding-agent/src/modes/rpc/`）
-- 白名单见 `docs/agent-adapters.md` §2；只用 `pi --mode rpc`，不碰任何私有接口/私有存储。
+- 交互使用 `pi --mode rpc`。只读数据来源见 `docs/agent-adapters.md` §2。
 
 ## 支持 / 不支持决定表
 
@@ -26,7 +26,7 @@
 | `thread/compact/start` | 支持 | 官方 RPC `compact`，通过轮次和 `contextCompaction` 条目播报结果，可用 `abort` 中断 |
 | `turn/start` | 支持**纯文本与 base64 图片** | `prompt {message, images?}`；`disposition=handled` 时本次输入不启动 run，桥自行收尾（扩展命令另行启动了 run 则等 `agent_settled`）。发送前 pi 已自行开跑时拒绝 |
 | `turn/steer` | 支持**纯文本与 base64 图片** | 校验 `expectedTurnId`，调用官方 `steer {message, images?}`，以原生 `message_start` 确认用户消息送达 |
-| `turn/interrupt` | 支持 | 按 `docs/rpc-commands.md` 先 `clear_queue` 再 `abort`，撤掉未送达的引导；以 `agent_settled {aborted:true}` 映射 `turn/completed {status:'interrupted'}`，另设 1.5s 兜底。`clear_queue` 失败时仍发 `abort`；清不掉且还有未送达引导时（旧版 pi），持久会话在 `abort` 后结束进程 |
+| `turn/interrupt` | 支持 | 按 `docs/rpc-commands.md` 先 `clear_queue` 再 `abort`，撤掉未送达的引导。同一轮的重复请求合并处理。`abort` 成功后等待 `agent_settled`，旧版缺少该事件时以 1.5 秒为限。`abort` 失败、超时或仍有可能迟到的输入时，先关 stdin 请求正常退出，必要时强制结束该会话进程，确认退出后才报告中断 |
 | `model/list` | 优先借用运行中的会话进程调用 `get_available_models` / `get_state` / `get_available_thinking_levels`，结果缓存；首次无缓存时由目标机用离线 RPC 读取 | 预取采用官方 `--no-session --no-tools --no-extensions --offline`，读完即退出，两端共用结果；`turn/start` 的 `model`/`effort` 经 `set_model` / `set_thinking_level` 切换 |
 | `skills/list` | 借用运行中的会话进程 | 官方 RPC `get_commands`，只取 `source: 'skill'`，结果按 cwd 缓存；不为此启动进程，也不扫描资源目录。提示模板与扩展命令仍可直接输入 |
 | `qingcode/commands/list` | 借用该会话运行中的进程 | 官方 RPC `get_commands`（扩展命令、提示模板、技能），返回 `{name, description}`，pi 不提供 `argumentHint`；没有运行中的进程时返回空列表（R9）。内置 TUI 命令不在其中 |
@@ -102,7 +102,7 @@ goto :eof
 
 1. 协议：`pi --mode rpc` 官方 JSONL over stdio，命令/事件形状取自上列 pi 包内文档；会话列表只读解析官方公开的
    `session-format.md`。无私有 HTTP / 私有 RPC。
-2. 凭据与私有存储：**否**。不读 `auth.json`、models 配置、钥匙串；不改 `settings.json` / `config.toml`；
+2. 凭据与配置：不读 `auth.json`、models 配置、钥匙串，不改 `settings.json` / `config.toml`。
    会话文件只读，取 header、首条用户消息、会话名、模型与思考档位；子进程原样继承 `process.env`，不注入任何变量。
 3. 身份：不新增 `clientInfo`（pi 桥没有 app-server 握手）；v2 线程归属写 `pi-rpc` / `qingcode-next`，
    不冒充 codex/claude 官方客户端；未声明 experimental 能力。

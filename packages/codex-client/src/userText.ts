@@ -1,7 +1,7 @@
 import type { UserInput } from './codex-types'
 import type { ItemView } from './conversationState'
-import { attachmentReferenceText, attachmentTextPattern, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
-import { basename } from './fileLocations'
+import { attachmentDraftText, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
+import { basename, isImagePath } from './fileLocations'
 import { hasSkillToken, takeSkillTokens } from './skillTokens'
 
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
@@ -32,6 +32,8 @@ export type QueuedMessageSkill = Pick<Extract<UserInput, { type: 'skill' }>, 'na
 type QueuedImage = { index: number; name: string; dataUrl?: string }
 export type QueuedMessageImage = QueuedImage & { dataUrl: string }
 
+const imageCount = (input: readonly UserInput[]) => input.filter(({ type }) => type === 'image' || type === 'localImage').length
+
 function queuedImages(input: readonly UserInput[], names: readonly string[]): QueuedImage[] {
   let position = 0
   return input.flatMap((item, index) => {
@@ -44,12 +46,10 @@ function queuedImages(input: readonly UserInput[], names: readonly string[]): Qu
 }
 
 export function queuedMessageDraft(text: string, input: readonly UserInput[]) {
-  const images = queuedImages(input, splitNotes(text).images).filter((image): image is QueuedMessageImage => !!image.dataUrl)
+  const images = queuedImages(input, splitNotes(text, imageCount(input)).images).filter((image): image is QueuedMessageImage => !!image.dataUrl)
   const body = formatQueuedMessageText(text, input, { trim: false })
   if (!body.trim() && images.length) return { text: images.map(({ name }) => imagePlaceholder(name)).join(' '), images }
-  const labels = new Map(images.map(({ name }) => [attachmentReferenceText(name), imagePlaceholder(name)]))
-  const pattern = attachmentTextPattern(labels.keys())
-  return { text: pattern ? body.replace(new RegExp(pattern, 'g'), (token) => labels.get(token) ?? token) : body, images }
+  return { text: attachmentDraftText(body, images), images }
 }
 
 export function editQueuedMessage(original: string, draft: string, input: readonly UserInput[],
@@ -61,7 +61,7 @@ export function editQueuedMessage(original: string, draft: string, input: readon
   let notes = original.slice(queuedMessageBody(original, input).length).trim()
   const removed = new Set<number>()
   if (removedImages) {
-    const originalNotes = splitNotes(original)
+    const originalNotes = splitNotes(original, imageCount(input))
     const images = queuedImages(input, originalNotes.images)
     if (images.some((image) => image.dataUrl)) {
       for (const image of images) {
@@ -89,7 +89,14 @@ function trailingNote<T>(body: string, title: string, parse: (line: string) => T
   return { body: body.slice(0, index).replace(/\s+$/, ''), items: items as T[] }
 }
 
-function splitNotes(text: string): { body: string; fileRefs: FileRef[]; images: string[]; fileNote: string } {
+/** 单图消息不带附图编号：正文里恰好引用了一个图片文件名时，它就是这张图的名字。 */
+function singleImageName(body: string): string | undefined {
+  const names = new Set(Array.from(body.matchAll(/\[([^\[\]\n]+)\]/g), (match) => match[1]!).filter(isImagePath))
+  return names.size === 1 ? [...names][0] : undefined
+}
+
+/** imageCount：消息实际附带的图片数，只有一张且没有附图编号时才从正文推断文件名。 */
+function splitNotes(text: string, imageCount = 0): { body: string; fileRefs: FileRef[]; images: string[]; fileNote: string } {
   let body = text
   // 附件说明由桥接或 adaptTurnInput 追加在最后，附图说明在它之前。
   const files = trailingNote(body, ATTACHMENT_NOTE, (line) => {
@@ -100,7 +107,11 @@ function splitNotes(text: string): { body: string; fileRefs: FileRef[]; images: 
   if (files) body = files.body
   const images = trailingNote(body, IMAGE_NOTE, (line) => IMAGE_LINE.exec(line)?.[2])
   if (images) body = images.body
-  return { body, fileRefs: files?.items ?? [], images: images?.items ?? [], fileNote: files ? text.slice(files.body.length).trim() : '' }
+  const single = !images && imageCount === 1 ? singleImageName(body) : undefined
+  return {
+    body, fileRefs: files?.items ?? [], images: images?.items ?? (single ? [single] : []),
+    fileNote: files ? text.slice(files.body.length).trim() : '',
+  }
 }
 
 /** 摘要只展示用户输入，保留正文原有的附件引用和技能命令。 */
@@ -109,8 +120,8 @@ export function stripUserAttachmentNotes(text: string): string {
 }
 
 /** 桥接历史把附件、附图编号和技能写入正文，先拆开才能只编辑用户输入。 */
-export function splitUserText(text: string, structuredSkills: readonly string[] = []) {
-  const notes = splitNotes(text)
+export function splitUserText(text: string, structuredSkills: readonly string[] = [], imageCount = 0) {
+  const notes = splitNotes(text, imageCount)
   const attachments = { files: notes.fileRefs.map(({ path }) => path), fileRefs: notes.fileRefs, images: notes.images }
   if (structuredSkills.length) return { text: notes.body, skills: [...structuredSkills], ...attachments }
   let body = notes.body

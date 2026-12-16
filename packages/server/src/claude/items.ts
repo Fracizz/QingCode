@@ -54,6 +54,7 @@ interface TaskNotificationState {
 export interface MapState {
   nextItem: number
   messageId: string | null
+  messageModel?: string
   blockIds: Record<string, string>
   blockText: Record<string, string>
   blockKinds: Record<string, string>
@@ -121,6 +122,7 @@ function cloneState(state: MapState): MapState {
   return {
     nextItem: state.nextItem,
     messageId: state.messageId,
+    messageModel: state.messageModel,
     blockIds: { ...state.blockIds },
     blockText: { ...state.blockText },
     blockKinds: { ...state.blockKinds },
@@ -239,18 +241,23 @@ export function liveItems(state: MapState): V2Item[] {
 }
 
 /** 仍在 inProgress 的 item 在轮次结束时补 completed，避免界面一直显示运行中。 */
-export function finishPendingItems(ctx: MapContext, state: MapState, failed = false): V2Notification[] {
+export type TurnResultStatus = 'completed' | 'failed' | 'interrupted'
+
+export function finishPendingItems(ctx: MapContext, state: MapState, outcome: TurnResultStatus): V2Notification[] {
   const out: V2Notification[] = []
+  const interrupted = outcome === 'interrupted'
   for (const id of state.order) {
     const item = state.items[id]
     if (!isRecord(item) || item.status !== 'inProgress') continue
     // 退出计划模式没收到结果不能算批准：客户端据 completed 切回原访问档位。
     const unapproved = item.type === 'dynamicToolCall' && item.tool === 'ExitPlanMode'
-    let completed: V2Item = { ...item, status: failed || unapproved ? 'failed' : 'completed' }
-    if (completed.type === 'commandExecution' && completed.exitCode === null) {
-      completed.exitCode = failed ? 1 : 0
+    const status = interrupted && item.type === 'contextCompaction' ? 'interrupted'
+      : outcome === 'completed' && !unapproved ? 'completed' : 'failed'
+    let completed: V2Item = { ...item, status }
+    if (!interrupted && completed.type === 'commandExecution' && completed.exitCode === null) {
+      completed.exitCode = status === 'failed' ? 1 : 0
     }
-    if (isSubagentItem(completed)) completed = saveCard(state, settleActivity(completed, failed ? 'failed' : 'completed'))
+    if (isSubagentItem(completed)) completed = saveCard(state, settleActivity(completed, status === 'completed' ? 'completed' : 'failed'))
     state.items[id] = completed
     out.push(itemCompleted(ctx, completed))
   }
@@ -290,6 +297,7 @@ function mapStreamEvent(message: Json, ctx: MapContext, state: MapState, out: V2
   switch (event.type) {
     case 'message_start': {
       state.messageId = scalarText(asRecord(event.message)?.id) || null
+      state.messageModel = scalarText(asRecord(event.message)?.model) || undefined
       return
     }
     case 'content_block_start': {
@@ -329,7 +337,7 @@ function mapStreamEvent(message: Json, ctx: MapContext, state: MapState, out: V2
       if (!id || state.blockPhase?.[id] === 'done') return
       const text = state.blockText[id] ?? ''
       const item =
-        state.blockKinds[id] === 'thinking' ? reasoningItem(id, text) : agentMessageItem(id, text)
+        state.blockKinds[id] === 'thinking' ? reasoningItem(id, text) : agentMessageItem(id, text, state.messageModel)
       recordItem(state, item)
       state.blockPhase = { ...(state.blockPhase ?? {}), [id]: 'done' }
       out.push(itemCompleted(ctx, item))
@@ -350,7 +358,7 @@ function emitFinalBlock(
   out: V2Notification[],
 ): void {
   const phase = state.blockPhase?.[id]
-  const unchanged = phase === 'done' && state.blockText[id] === text
+  const unchanged = phase === 'done' && state.blockText[id] === text && (!item.model || item.model === state.items[id]?.model)
   state.blockText[id] = text
   recordItem(state, item)
   const phases = state.blockPhase ??= {}
@@ -432,7 +440,7 @@ function mapAssistant(message: Json, ctx: MapContext, state: MapState, out: V2No
     const type = scalarText(block.type)
     if (type === 'text') {
       const id = assistantBlockId(ctx, state, messageId, index, 'text', scalarText(block.text))
-      const item = agentMessageItem(id, scalarText(block.text))
+      const item = agentMessageItem(id, scalarText(block.text), payload.model ?? (state.messageId === messageId ? state.messageModel : undefined))
       emitFinalBlock(ctx, state, id, item, scalarText(block.text), out)
     } else if (type === 'thinking') {
       const id = assistantBlockId(ctx, state, messageId, index, 'thinking', scalarText(block.thinking))
@@ -524,7 +532,7 @@ function mapUser(
   }
 }
 
-function turnOutcome(message: Json, interrupted: boolean | undefined): { status: string; error: string | null } {
+function turnOutcome(message: Json, interrupted: boolean | undefined): { status: TurnResultStatus; error: string | null } {
   const subtype = scalarText(message.subtype)
   const errors = Array.isArray(message.errors) ? message.errors.map(scalarText).filter(Boolean) : []
   const detail = errors.join('\n') || scalarText(message.result)
@@ -625,7 +633,7 @@ function mapMessage(
         recordItem(state, interrupted)
         out.push(itemCompleted(ctx, interrupted))
       }
-      out.push(...finishPendingItems(ctx, state, status === 'failed'))
+      out.push(...finishPendingItems(ctx, state, status === 'failed' ? 'failed' : 'completed'))
       const items = state.order.map((id) => state.items[id]).filter(isRecord)
       const turn = buildTurn(ctx.turnId, items, status, error)
       const durationMs = finite(msg.duration_ms)

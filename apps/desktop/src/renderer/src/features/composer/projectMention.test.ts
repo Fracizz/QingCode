@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { addProjectFileReference, addProjectMention, addProjectTerminalQuote, prepareProjectDiffAnnotation, receiveProjectMentions, receiveTerminalProjectInput } from './projectMention'
+import { addProjectFileReference, addProjectMention, addProjectTerminalQuote, addTerminalAnnotation, prepareProjectDiffAnnotation, receiveProjectMentions, receiveTerminalProjectInput } from './projectMention'
 
 it('只向同一目标、同一项目的活动输入框添加路径', () => {
   const receive = vi.fn()
@@ -119,4 +119,23 @@ it('终端对话最大化时引用填进 Agent 终端，不写进被盖住的主
     closeTerminal()
   }
   expect(addProjectMention('ssh', '/work', 'a.ts')).toBe(false)
+})
+
+it('网页批注只填进当前 Agent 终端，没有终端或终端无法输入时不写主对话', () => {
+  const quote = vi.fn()
+  const fill = vi.fn(() => true)
+  const closeChat = receiveProjectMentions('ssh', '/work', { mention: vi.fn(), quote, quoteKey: 'draft' })
+  expect(addTerminalAnnotation('ssh', '/work', '元素：#a', '改大')).toBe(false)
+  const closeTerminal = receiveTerminalProjectInput('ssh', '/work', { preferred: () => true, fill })
+  try {
+    expect(addTerminalAnnotation('ssh', '/work', '元素：#a', '改大')).toBe(true)
+    expect(fill).toHaveBeenCalledExactlyOnceWith('> 元素：#a\n\n改大\n\n')
+    expect(addTerminalAnnotation('ssh', '/other', '元素：#a', '改大')).toBe(false)
+    fill.mockReturnValue(false)
+    expect(addTerminalAnnotation('ssh', '/work', '元素：#a', '改大')).toBe(false)
+    expect(quote).not.toHaveBeenCalled()
+  } finally {
+    closeChat()
+    closeTerminal()
+  }
 })

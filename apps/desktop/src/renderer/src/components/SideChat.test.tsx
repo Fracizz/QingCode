@@ -13,6 +13,9 @@ import { useThreadPrefs } from '../store/threadPrefs'
 import { TooltipProvider } from './primitives'
 import { ThreadRow } from './shell/ThreadRow'
 import { SideChat } from './SideChat'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 it('侧聊在工作区暂时测不到宽度时保留上次布局，恢复后跟随实际大小', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -142,6 +145,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
   const transport = new BackendCodexTransport(chat.targetId, chat.agent)
   const rpc = new CodexRpc(transport)
   const send = vi.fn(async () => true)
+  const forkThread = vi.fn(async () => true)
   const sendRevision = vi.fn(async () => true)
   useCodex.setState({
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
@@ -161,7 +165,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
-    send, sendRevision,
+    send, sendRevision, forkThread,
   })
   useTargets.setState({ states: { [chat.targetId]: { id: chat.targetId, state: 'ready' } } })
   useCodex.getState().openSideChat()
@@ -178,6 +182,11 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     </TooltipProvider>))
     expect(host.querySelector('aside header h2')?.textContent).toBe('分支会话')
     expect(host.querySelector('aside header [role="status"]')?.textContent).toBe('分支对话')
+    await act(() => host.querySelector('aside button[aria-label="对话命令"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const fork = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === '创建分支对话')!
+    await act(() => fork.click())
+    expect(forkThread).toHaveBeenCalledExactlyOnceWith(chat.threadId, agent)
     const promote = host.querySelector<HTMLButtonElement>('button[aria-label="在主区打开分支"]')!
     expect(promote.getAttribute('aria-disabled')).toBe('false')
     expect(promote.getAttribute('data-qn-tip')).toBe('在主区打开分支')

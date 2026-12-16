@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type DOMAttributes } from 'react'
 import { flushSync } from 'react-dom'
-import { dropIndex, shiftFor } from '@qn/codex-client/browser/sortable'
+import { dropIndex, edgeScrollDelta, shiftFor } from '@qn/codex-client/browser/sortable'
 import type { ListPlacement } from '../../lib/listOrder'
 
 type Row = { id: string; group: number }
@@ -8,14 +8,6 @@ type Move = (id: string, anchorId: string, placement: ListPlacement) => void
 export type SidebarSortProps = Pick<DOMAttributes<HTMLElement>, 'onPointerDown' | 'onClickCapture' | 'onKeyDown'>
 
 const dragThreshold = 4
-
-function edgeScroll(list: DOMRect, x: number, y: number) {
-  if (x < list.left || x > list.right || y < list.top || y > list.bottom) return 0
-  const edge = Math.min(48, list.height / 2)
-  if (y < list.top + edge) return -Math.ceil(12 * (list.top + edge - y) / edge)
-  if (y > list.bottom - edge) return Math.ceil(12 * (y - list.bottom + edge) / edge)
-  return 0
-}
 
 function compactRows(list: HTMLElement, source: HTMLElement, scroller: HTMLElement) {
   const { overflowAnchor } = scroller.style
@@ -76,7 +68,7 @@ function trackSort(
 
   function scroll() {
     frame = 0
-    const delta = edgeScroll(scroller.getBoundingClientRect(), x, y)
+    const delta = edgeScrollDelta(scroller.getBoundingClientRect(), x, y)
     const before = scroller.scrollTop
     scroller.scrollTop += delta
     if (before === scroller.scrollTop) return

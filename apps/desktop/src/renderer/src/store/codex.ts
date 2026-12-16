@@ -1,3 +1,4 @@
+import { agentChatEnabled } from '@qn/protocol'
 import { create } from 'zustand'
 import {
   AGENT_CAPABILITIES, applyBackgroundTaskList, approvalResponse, archiveThread, clearDraftThread,
@@ -14,7 +15,7 @@ import {
 } from '../features/access/accessModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { useDock } from './dock'
-import { prefsFor, useModels } from './models'
+import { useModels } from './models'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
@@ -42,26 +43,25 @@ export const useCodex = create<CodexState>((set, get) => {
     pausePending: (chat, message) => sending.pausePending(chat, message),
     archiveInactiveLocalThreads: (days, isCurrent) => archiveInactiveLocalThreads(days, isCurrent),
   })
-  const { patchSession, ensureOpen, defaultFor, configDirFor, probeAgents, interruptFor, requireThreadSession, withSession, init } = sessions
-  const changingParentThreads = new Set<string>()
+  const { patchSession, ensureOpen, defaultFor, draftFor, configDirFor, probeAgents, interruptFor, requireThreadSession, withSession, init } = sessions
   const submitting = new Set<string>()
   const threads = createCodexThreads({ get, set }, {
-    sessions, changingParentThreads, clearAllDrafts: () => clearAllDrafts(),
+    sessions, clearAllDrafts: () => clearAllDrafts(),
     threadHasWork: (chat) => sending.threadHasWork(chat),
     pausePending: (chat, error) => sending.pausePending(chat, error),
     flushPending: (chat) => sending.flushPending(chat),
   })
-  const { refreshThreadListsFor, removeFromThreadLists, archiveInactiveLocalThreads,
+  const { setThreadChange, refreshThreadListsFor, removeFromThreadLists, archiveInactiveLocalThreads,
     onThreadUnarchived, threadNavigationToken, invalidateThreadNavigation } = threads
   const sides = createCodexSideChats({ get, set }, {
-    sessions, changingParentThreads, submitting,
+    sessions, submitting,
     interruptAndWait: (session, threadId, turnId, mode) => sending.interruptAndWait(session, threadId, turnId, mode),
     updatePending: (chat, update) => sending.updatePending(chat, update),
     pausePending: (chat, error) => sending.pausePending(chat, error),
     inheritThreadPrefs: (source, threadId) => sending.inheritThreadPrefs(source, threadId),
   })
   const { patchSide, expireSides, dropSide, sideHasWork } = sides
-  const sending = createCodexSending({ get, set }, { sessions, threads, sides, changingParentThreads, submitting })
+  const sending = createCodexSending({ get, set }, { sessions, threads, sides, submitting })
   const { threadHasWork, flushPending } = sending
 
   function onSessionNotification({ key, targetId, agent, rpc }: TargetSession, notification: ServerNotification) {
@@ -189,14 +189,15 @@ export const useCodex = create<CodexState>((set, get) => {
   async function removeParentThread(
     chat: ChatAddress,
     action: 'archive' | 'delete',
-    { batch, allowRunning = false }: {
+    { batch, allowRunning = false, closeTerminal }: {
       batch?: { cwd: string; thread: ThreadSummary; refreshCwds: Set<string | null> }
       allowRunning?: boolean
+      closeTerminal?: () => Promise<void>
     } = {},
   ): Promise<ThreadRemovalFailure | null> {
     const { targetId, agent, threadId } = chat
     const key = pendingSendKey(chat)
-    if (changingParentThreads.has(key)) return { message: t('正在更新该对话，请稍后重试'), notice: true }
+    if (get().threadChanges.has(key)) return { message: t('正在更新该对话，请稍后重试'), notice: true }
     if (isOpeningChat(get(), chat)) {
       return { message: t('请等待对话打开后重试'), notice: true }
     }
@@ -219,8 +220,16 @@ export const useCodex = create<CodexState>((set, get) => {
     if (sides.some(([, side]) => sideHasWork(side))) {
       return { message: t('请先停止侧聊并处理审批或排队消息'), notice: true }
     }
-    changingParentThreads.add(key)
+    setThreadChange(key, action)
     try {
+      // 关闭终端也是归档的一部分，等待目标机响应时不能重复关闭或重新打开。
+      if (action === 'archive' && closeTerminal) {
+        try {
+          await closeTerminal()
+        } catch (error) {
+          return { message: friendlyError(error, t('关闭终端失败')), notice: true }
+        }
+      }
       const session = await requireThreadSession(targetId, agent)
       if (hasWork()) throw new Error(busyMessage)
       if (action === 'delete' && allowRunning && agent === 'claude') {
@@ -257,7 +266,7 @@ export const useCodex = create<CodexState>((set, get) => {
     } catch (error) {
       return { message: friendlyError(error, action === 'archive' ? t('归档失败') : t('删除失败')) }
     } finally {
-      changingParentThreads.delete(key)
+      setThreadChange(key, null)
     }
   }
 
@@ -270,7 +279,7 @@ export const useCodex = create<CodexState>((set, get) => {
       return false
     }
     const chat = { targetId, agent, threadId }
-    const failure = await removeParentThread(chat, action, { allowRunning: options?.allowRunning })
+    const failure = await removeParentThread(chat, action, options)
     if (!failure) return true
     set((state) => failure.notice ? { notice: failure.message } : failureFor(state, chat, failure.message))
     return false
@@ -285,6 +294,7 @@ export const useCodex = create<CodexState>((set, get) => {
     currentAgent: DEFAULT_AGENT,
     draftAgentExplicit: false,
     threadLists: {},
+    threadChanges: new Map(),
     sending: false,
     sendingMessage: null,
     access: emptyAccessMemory,
@@ -312,7 +322,7 @@ export const useCodex = create<CodexState>((set, get) => {
         currentThreadId: null,
         openingThread: null,
         missingThread: null,
-        currentAgent: targetId ? defaultFor(targetId) : DEFAULT_AGENT,
+        currentAgent: targetId ? draftFor(targetId) : DEFAULT_AGENT,
         error: null,
       })
       if (refresh && targetId) void get().refreshThreads()
@@ -329,19 +339,21 @@ export const useCodex = create<CodexState>((set, get) => {
       invalidateThreadNavigation()
       clearAllDrafts()
       const targetId = get().currentTargetId
+      // 只在终端运行的 Agent（如 Claude）没有草稿，退回可对话的默认 Agent。
+      const picked = agent && agentChatEnabled(agent, targetId ? useSettings.getState().settings.agents[targetId]?.[agent] : undefined) ? agent : undefined
       set((state) => ({
         currentThreadId: null,
         openingThread: null,
         missingThread: null,
-        currentAgent: agent ?? (targetId ? defaultFor(targetId) : state.currentAgent),
-        draftAgentExplicit: agent !== undefined,
+        currentAgent: picked ?? (targetId ? draftFor(targetId) : AGENT_CAPABILITIES[state.currentAgent].chat ? state.currentAgent : DEFAULT_AGENT),
+        draftAgentExplicit: picked !== undefined,
         error: null,
       }))
     },
 
     setDraftAgent: (agent) => {
       set((state) => {
-        if (state.currentThreadId || state.sending) return state
+        if (state.currentThreadId || state.sending || !agentChatEnabled(agent, state.currentTargetId ? useSettings.getState().settings.agents[state.currentTargetId]?.[agent] : undefined)) return state
         if (state.currentAgent === agent) return state.draftAgentExplicit ? state : { draftAgentExplicit: true }
         return { currentAgent: agent, draftAgentExplicit: true, error: null, access: resetDraftAccess(state.access) }
       })
@@ -517,17 +529,13 @@ export const useCodex = create<CodexState>((set, get) => {
       })
       if (!result || !targetId) return false
       useThreadPrefs.getState().setForkedFrom(targetId, threadKey(agent, result.thread.id), threadId)
-      const prefs = prefsFor(useModels.getState(), targetId, agent, threadId)
       set((state) => ({ access: inheritBranchAccess(state.access, { targetId, agent, threadId }, result.thread.id,
         useSettings.getState().settings.general.globalAccessModes) }))
       patchSession(sessionKey(targetId, agent), (value) => ({
         ...value,
         state: loadThread(value.state, result.thread),
       }))
-      const view = get().sessions[sessionKey(targetId, agent)]?.state.threads[result.thread.id]
-      const saved = view?.lastTurnConfig ?? view?.savedConfig
-      useModels.getState().rememberThreadPrefs(targetId, agent, result.thread.id,
-        { ...prefs, seen: saved && { model: saved.model, effort: saved.effort } })
+      sending.inheritThreadPrefs({ targetId, agent, threadId }, result.thread.id)
       // 分支会复制原标题，自动加 (n) 后缀区分；改名失败只保留原标题。
       const title = forkedThreadTitle(get(), targetId, agent, threadId)
       const session = get().sessions[sessionKey(targetId, agent)]

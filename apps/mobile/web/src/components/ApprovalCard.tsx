@@ -1,6 +1,7 @@
 import { t, translateMessage } from '@qn/codex-client'
 import type { ApprovalView } from '@qn/codex-client'
-import { ListTodo, ShieldAlert } from 'lucide-react'
+import { ListTodo } from 'lucide-react'
+import { ChatApprovalDetail, ChatRequestButton, ChatRequestCard } from '../../../../desktop/src/renderer/src/components/ChatRequestCard'
 import { availableApprovalDecisions, type MobileApprovalDecision } from '../state'
 import type { AgentKind } from '../types'
 import { Markdown } from './MessageItem'
@@ -61,28 +62,23 @@ export function ApprovalCard({ approval, agent, plan, submitting, offline, onDec
     )
   }
   return (
-    <Card className="qn-approval">
-      <div className="mb-2 flex items-center gap-2">
-        <ShieldAlert size={16} className="shrink-0 text-qn-warn" aria-hidden />
-        <span className="min-w-0 flex-1 text-sm font-medium break-words">{translateMessage(approval.title)}</span>
-        <Badge tone="warn">{submitting ? t('正在提交') : t('待审批')}</Badge>
-      </div>
-      <pre className="qn-pre qn-scroll mb-3 max-h-40 overflow-auto whitespace-pre-wrap text-xs">{approval.detail}</pre>
+    <ChatRequestCard mobile kind="approval" title={translateMessage(approval.title)} status={submitting ? t('正在提交') : t('待审批')} busy={submitting}>
+      <ChatApprovalDetail mobile>{approval.detail}</ChatApprovalDetail>
       {decisions.length === 0 ? (
         <p className="text-sm text-qn-muted">{t('请在电脑上处理这个请求。')}</p>
       ) : (
         // 「允许」是主操作；拒绝类放后面，避免误触。
         <div className="grid grid-cols-2 gap-2" aria-busy={submitting}>
           {[...decisions].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((decision) => (
-            <Button key={decision} className={`px-2 text-compact${decisions.length % 2 === 1 && decision === 'accept' ? ' col-span-2' : ''}`}
+            <ChatRequestButton mobile key={decision} className={decisions.length % 2 === 1 && decision === 'accept' ? 'col-span-2' : undefined}
               disabled={submitting || offline}
               variant={decision === 'accept' ? 'primary' : decision === 'decline' || decision === 'cancel' ? 'danger' : 'default'}
               onClick={() => onDecide(decision)}>
               {labels[decision]}
-            </Button>
+            </ChatRequestButton>
           ))}
         </div>
       )}
-    </Card>
+    </ChatRequestCard>
   )
 }

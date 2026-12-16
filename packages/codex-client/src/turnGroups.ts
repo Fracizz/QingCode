@@ -139,7 +139,10 @@ export function turnTimeline(items: readonly ItemView[], turns: readonly TurnMet
 /** 按用户消息切轮；进行中的那一轮保持展开，方便看实时进度。 */
 export function groupTurns(
   items: readonly ItemView[], turns: readonly TurnMeta[] | undefined, running: boolean,
-  { includeSubagents = false }: { includeSubagents?: boolean } = {},
+  { includeSubagents = false, estimateDurationFromMessages = false }: {
+    includeSubagents?: boolean
+    estimateDurationFromMessages?: boolean
+  } = {},
 ): TurnEntry[] {
   // 多轮共用一个条目索引，避免长会话的每个折叠组都扫描整份历史。
   const turnsByItem = new Map<string, TurnMeta[]>()
@@ -153,6 +156,9 @@ export function groupTurns(
   }
   const out: TurnEntry[] = []
   let itemsInSegment: ItemView[] = []
+  // 压缩、切换模型、引导和答题会把一轮切成几段。记住最初的提问时间，整轮耗时只显示在最后一个工作摘要上。
+  let turnSentAt: number | undefined
+  let turnWork: Extract<TurnEntry, { kind: 'work' }> | undefined
   const flush = (live: boolean) => {
     if (itemsInSegment.length === 0) return
     const segment = itemsInSegment
@@ -160,6 +166,10 @@ export function groupTurns(
     const head = segment[0]!.kind === 'user' ? segment[0]! : null
     const rest = head ? segment.slice(1) : segment
     if (head) out.push({ kind: 'item', key: head.id, item: head })
+    if (head?.kind === 'user' && head.steering !== 'currentTurn' && !head.answeredQuestions?.length) {
+      turnSentAt = head.sentAt
+      turnWork = undefined
+    }
     let finalIndex = -1
     for (let i = rest.length - 1; i >= 0; i--) {
       const item = rest[i]!
@@ -169,19 +179,33 @@ export function groupTurns(
       }
     }
     const process = finalIndex >= 0 ? rest.slice(0, finalIndex) : rest
+    const finalReply = rest[finalIndex]
+    const reply = finalReply?.kind === 'agent' && !finalReply.streaming
+      ? { id: finalReply.id, completedAtMs: finalReply.completedAtMs } : undefined
+    // 终端历史可能从轮次中间开始，或者在最后一条正文之后还有工具步骤。
+    // 只有已加载原始提问并以回复结束时，才用两条消息的时间估算耗时。
+    const completedAt = reply?.completedAtMs
+    const elapsed = estimateDurationFromMessages && !live && finalIndex === rest.length - 1 &&
+      turnSentAt !== undefined && completedAt !== undefined ? completedAt - turnSentAt : NaN
+    const estimated = Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null
     if (live || !process.some((item) => isTool(item) && !isEmptyReasoning(item))) {
+      // 后续只有正文时没有新的工作摘要，由前一段显示整轮耗时。仍在运行时先不显示。
+      if (estimateDurationFromMessages && turnWork && rest.length) turnWork.durationMs = estimated
       out.push(...groupFlow(rest))
       return
     }
-    const finalReply = rest[finalIndex]
-    out.push({
+    const work: Extract<TurnEntry, { kind: 'work' }> = {
       kind: 'work',
       key: `work-${process[0]!.id}`,
-      durationMs: turnDuration(segment, turnsByItem),
+      durationMs: turnDuration(segment, turnsByItem) ?? estimated,
       entries: groupFlow(process),
-      ...(finalReply?.kind === 'agent' && !finalReply.streaming
-        ? { reply: { id: finalReply.id, completedAtMs: finalReply.completedAtMs } } : {}),
-    })
+      ...(reply ? { reply } : {}),
+    }
+    if (estimateDurationFromMessages) {
+      if (turnWork) turnWork.durationMs = null
+      turnWork = work
+    }
+    out.push(work)
     if (finalIndex >= 0) out.push(...groupFlow(rest.slice(finalIndex)))
   }
   // 主对话在页头集中展示子代理，保留它们在时间线中的位置以定位停止提示。
@@ -194,6 +218,11 @@ export function groupTurns(
     } else if (includeSubagents || entry.item.kind !== 'subagent') {
       if (entry.item.kind === 'notice') {
         flushSegment()
+        // 中断和接口错误会结束本轮，之后自动续跑的内容不沿用原提问时间。
+        if (entry.item.persistent) {
+          turnSentAt = undefined
+          turnWork = undefined
+        }
         out.push(entry)
         continue
       }

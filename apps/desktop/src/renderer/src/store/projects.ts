@@ -1,6 +1,6 @@
-import { t } from '@qn/codex-client'
+import { projectPathKey, t } from '@qn/codex-client'
 import { create } from 'zustand'
-import type { Project } from '../../../shared/backendApi'
+import { LOCAL_TARGET, type BackendMethods, type Project, type ProjectGroupImport } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
 import { moveId, orderByIds as orderProjects, type ListPlacement } from '../lib/listOrder'
@@ -47,13 +47,25 @@ type ProjectsState = {
   collapseAll: (targetId: string) => Promise<void>
   /** trusted 为用户在信任确认框里的选择，省略时沿用已保存的状态。 */
   add: (targetId: string, path: string, trusted?: boolean, name?: string) => Promise<Project | null>
+  /** 把父目录保存为项目组并加入所选子目录，返回项目组。 */
+  importGroup: (input: ProjectGroupImport) => Promise<Project | null>
+  /** 批量添加本机目录并打开第一个，返回打开的项目。 */
+  addLocal: (projects: BackendMethods['projects.addLocal']['params']['projects'], trusted: boolean) => Promise<Project | null>
+  /** 把成员移出项目组，回到顶层显示。 */
+  leaveGroup: (project: Project) => Promise<void>
   setTrusted: (project: Project, trusted: boolean) => Promise<void>
   remove: (id: string) => Promise<void>
+  /** 批量移除项目，单个失败不影响其余项目；返回各失败项目的原因。 */
+  removeMany: (ids: readonly string[]) => Promise<Map<string, string>>
   rename: (project: Project, name: string) => Promise<void>
+  /** 保存附加目录，成功返回 true；失败时在项目列表显示错误。 */
+  setExtraDirs: (project: Project, extraDirs: string[]) => Promise<boolean>
   pinned: string[]
   togglePin: (id: string) => void
   /** 隐藏项目：写入后端 projects.json，电脑侧栏与手机端都不显示，记录与会话保留。 */
   setHidden: (project: Project, hidden: boolean) => Promise<void>
+  /** 批量隐藏或恢复显示，单个失败不影响其余项目；返回各失败项目的原因。 */
+  setHiddenMany: (projects: readonly Project[], hidden: boolean) => Promise<Map<string, string>>
   move: (id: string, anchorId: string, placement: ProjectPlacement) => void
   /** 把某个目标的普通项目按最近打开时间重排（置顶组保持手动顺序）。 */
   sortByRecent: (targetId: string) => void
@@ -218,21 +230,56 @@ export const useProjects = create<ProjectsState>((set, get) => {
         ...updateList(state, targetId, (list) => ({ ...list, error: null })),
         treeByTarget: rememberTree(state.treeByTarget, targetId, {
           projectId: id,
-          collapsedIds: collapsedIds.filter((item) => item !== id),
+          // 成员显示在项目组的折叠区里，打开成员时一并展开所属项目组。
+          collapsedIds: collapsedIds.filter((item) => item !== id && item !== project.groupId),
         }),
       }
     })
     useCodex.getState().setContext(project.targetId, project.path, true)
   }
 
+  /** 后端已移除项目，刷新失败时侧栏也不能保留旧记录与信任状态。 */
+  const forgetProject = (id: string, targetId: string | null) => {
+    const wasSelected = get().selectedId === id
+    patch((state) => {
+      const change: Patch = state.mixedOrder.includes(id)
+        ? rememberMixedOrder(state.mixedOrder.filter((item) => item !== id))
+        : {}
+      if (state.pinned.includes(id)) {
+        change.pinned = state.pinned.filter((item) => item !== id)
+        writeIds(PIN_KEY, change.pinned)
+      }
+      if (targetId) {
+        const list = projectListOf(state, targetId)
+        const projects = list.projects.filter((item) => item.id !== id)
+        Object.assign(change, updateList(state, targetId, () => ({ ...list, projects })), {
+          treeByTarget: pruneTree(state.treeByTarget, targetId, projects),
+        })
+      }
+      if (wasSelected) change.selectedId = null
+      return change
+    })
+    if (wasSelected) useCodex.getState().setContext(targetId, null)
+    if (targetId) useProjectTrust.getState().setTargetProjects(targetId, projectListOf(get(), targetId).projects)
+  }
+
   /** 活动目标还没打开项目时，恢复它上次打开的项目（不刷新 lastOpenedAt）。 */
   const restoreSelection = (targetId: string) => {
     const state = get()
     if (state.targetId !== targetId || state.selectedId !== null) return
-    const projectId = state.treeByTarget.get(targetId)?.projectId
-    const project = projectListOf(state, targetId).projects.find(({ id }) => id === projectId)
-    if (!project) return
+    const projects = projectListOf(state, targetId).projects
     const chat = useCodex.getState()
+    // 切目标时已按会话目录打开了该目标上的对话（定时任务记录、独立工作区等），恢复上次项目会把刚打开的会话换成草稿；
+    // 此时只在该目录正是某个项目时选中它，其余保持原上下文。
+    if (chat.currentTargetId === targetId && chat.currentCwd) {
+      const key = projectPathKey(chat.currentCwd)
+      const current = projects.find(({ path }) => projectPathKey(path) === key)
+      if (current) patch(() => ({ selectedId: current.id }))
+      return
+    }
+    const projectId = state.treeByTarget.get(targetId)?.projectId
+    const project = projects.find(({ id }) => id === projectId)
+    if (!project) return
     patch(() => ({ selectedId: project.id }))
     if (chat.currentTargetId !== targetId || chat.currentCwd !== project.path) {
       chat.setContext(targetId, project.path, useTargets.getState().states[targetId]?.state === 'ready')
@@ -328,11 +375,13 @@ export const useProjects = create<ProjectsState>((set, get) => {
       }
     },
 
-    setExpanded: ({ targetId, id }, expanded) => {
+    setExpanded: ({ targetId, id, groupId }, expanded) => {
       const { treeByTarget } = get()
       const tree = treeByTarget.get(targetId) ?? readTree(targetId) ?? { projectId: null, collapsedIds: [] }
-      if (tree.collapsedIds.includes(id) !== expanded) return
-      const collapsedIds = expanded ? tree.collapsedIds.filter((item) => item !== id) : [...tree.collapsedIds, id]
+      // 展开成员时所属项目组也要展开，否则成员仍藏在折叠区里。
+      const opening = expanded ? [id, ...(groupId ? [groupId] : [])] : []
+      if (expanded ? !opening.some((item) => tree.collapsedIds.includes(item)) : tree.collapsedIds.includes(id)) return
+      const collapsedIds = expanded ? tree.collapsedIds.filter((item) => !opening.includes(item)) : [...tree.collapsedIds, id]
       set({ treeByTarget: rememberTree(treeByTarget, targetId, { ...tree, collapsedIds }) })
     },
 
@@ -383,38 +432,73 @@ export const useProjects = create<ProjectsState>((set, get) => {
       return project
     },
 
+    importGroup: async (input) => {
+      let group: Project
+      try {
+        ({ group } = await call('projects.importGroup', input))
+      } catch (err) {
+        setError(input.targetId, friendlyError(err, t('添加项目组失败')))
+        return null
+      }
+      // 成员较多，直接重新读取完整列表（同时刷新信任索引），再打开项目组。
+      await get().load(input.targetId)
+      activate(projectListOf(get(), input.targetId).projects.find(({ id }) => id === group.id) ?? group)
+      return group
+    },
+
+    addLocal: async (items, trusted) => {
+      const targetId = LOCAL_TARGET.id
+      let first: Project | undefined
+      try {
+        [first] = await call('projects.addLocal', { projects: items, trusted })
+      } catch (err) {
+        setError(targetId, friendlyError(err, t('添加项目失败')))
+        return null
+      }
+      await get().load(targetId)
+      if (!first) {
+        setError(targetId, t('所选目录已不存在。'))
+        return null
+      }
+      const { id } = first
+      const project = projectListOf(get(), targetId).projects.find((item) => item.id === id) ?? first
+      activate(project)
+      return project
+    },
+
+    leaveGroup: async (project) => {
+      if (!project.groupId) return
+      try {
+        await call('projects.save', { id: project.id, targetId: project.targetId, path: project.path, groupId: null })
+        await get().load(project.targetId)
+      } catch (err) {
+        setError(project.targetId, friendlyError(err, t('移出项目组失败')))
+      }
+    },
+
     remove: async (id) => {
       const targetId = targetOfProject(get(), id) ?? get().targetId
-      try {
-        await call('projects.remove', { id })
-        const wasSelected = get().selectedId === id
-        // 后端已移除项目，刷新失败时侧栏也不能保留旧记录与信任状态。
-        patch((state) => {
-          const change: Patch = state.mixedOrder.includes(id)
-            ? rememberMixedOrder(state.mixedOrder.filter((item) => item !== id))
-            : {}
-          if (state.pinned.includes(id)) {
-            change.pinned = state.pinned.filter((item) => item !== id)
-            writeIds(PIN_KEY, change.pinned)
-          }
-          if (targetId) {
-            const list = projectListOf(state, targetId)
-            const projects = list.projects.filter((item) => item.id !== id)
-            Object.assign(change, updateList(state, targetId, () => ({ ...list, projects })), {
-              treeByTarget: pruneTree(state.treeByTarget, targetId, projects),
-            })
-          }
-          if (wasSelected) change.selectedId = null
-          return change
-        })
-        if (wasSelected) useCodex.getState().setContext(targetId, null)
-        if (targetId) {
-          useProjectTrust.getState().setTargetProjects(targetId, projectListOf(get(), targetId).projects)
-          await get().load(targetId)
+      const message = (await get().removeMany([id])).get(id)
+      if (message && targetId) setError(targetId, message)
+    },
+
+    removeMany: async (ids) => {
+      const failures = new Map<string, string>()
+      const changedTargets = new Set<string>()
+      // 后端按写锁逐个处理，这里依次提交，已完成的项目立即从列表消失。
+      for (const id of ids) {
+        const targetId = targetOfProject(get(), id) ?? get().targetId
+        try {
+          await call('projects.remove', { id })
+        } catch (err) {
+          failures.set(id, friendlyError(err, t('删除项目失败')))
+          continue
         }
-      } catch (err) {
-        if (targetId) setError(targetId, friendlyError(err, t('删除项目失败')))
+        forgetProject(id, targetId)
+        if (targetId) changedTargets.add(targetId)
       }
+      await Promise.all([...changedTargets].map((targetId) => get().load(targetId)))
+      return failures
     },
 
     setTrusted: async (project, trusted) => {
@@ -447,6 +531,23 @@ export const useProjects = create<ProjectsState>((set, get) => {
         replaceProject(saved, (value) => value)
       } catch (err) {
         setError(project.targetId, friendlyError(err, t('重命名项目失败')))
+      }
+    },
+
+    setExtraDirs: async (project, extraDirs) => {
+      try {
+        const saved = await call('projects.save', {
+          id: project.id,
+          targetId: project.targetId,
+          name: project.name,
+          path: project.path,
+          extraDirs,
+        })
+        replaceProject(saved, (value) => value)
+        return true
+      } catch (err) {
+        setError(project.targetId, friendlyError(err, t('更新附加目录失败')))
+        return false
       }
     },
 
@@ -529,19 +630,28 @@ export const useProjects = create<ProjectsState>((set, get) => {
     },
 
     setHidden: async (project, hidden) => {
-      if ((project.hidden === true) === hidden) return
-      try {
-        const saved = await call('projects.save', {
-          id: project.id,
-          targetId: project.targetId,
-          name: project.name,
-          path: project.path,
-          hidden,
-        })
-        replaceProject(saved, (value, item) => ({ ...item, hidden: value.hidden === true }))
-      } catch (err) {
-        setError(project.targetId, friendlyError(err, t('更新项目显示状态失败')))
+      const message = (await get().setHiddenMany([project], hidden)).get(project.id)
+      if (message) setError(project.targetId, message)
+    },
+
+    setHiddenMany: async (projects, hidden) => {
+      const failures = new Map<string, string>()
+      for (const project of projects) {
+        if ((project.hidden === true) === hidden) continue
+        try {
+          const saved = await call('projects.save', {
+            id: project.id,
+            targetId: project.targetId,
+            name: project.name,
+            path: project.path,
+            hidden,
+          })
+          replaceProject(saved, (value, item) => ({ ...item, hidden: value.hidden === true }))
+        } catch (err) {
+          failures.set(project.id, friendlyError(err, t('更新项目显示状态失败')))
+        }
       }
+      return failures
     },
 
     move: (id, anchorId, placement) => {

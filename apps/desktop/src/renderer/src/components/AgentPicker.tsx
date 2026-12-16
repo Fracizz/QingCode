@@ -1,3 +1,4 @@
+import { agentChatEnabled } from '@qn/protocol'
 import { useRef, useState } from 'react'
 import { Check, ChevronDown, Pin, PinOff, RotateCw } from 'lucide-react'
 import { agentAuthStatusLabel, agentPresetModelAvailable, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentAuthStatus, type AgentPreset } from '@qn/codex-client'
@@ -6,6 +7,7 @@ import { AGENTS, agentLabel, availabilityReason, sessionKey } from '../lib/agent
 import { queryAgentAuth } from '../lib/agentAuth'
 import { agentPrefs, useSettings } from '../features/settings'
 import { useCodex } from '../store/codex'
+import { startConversation } from '../features/terminal/agentConversation'
 import { useModels } from '../store/models'
 import { useProjects } from '../store/projects'
 import { isCwdUntrusted } from '../store/projectTrust'
@@ -20,6 +22,19 @@ import { Badge, Modal } from './ui'
  * 不可用的 Agent 置灰并给出原因（未安装/未登录），不隐藏，方便用户知道还能装什么。
  */
 export function AgentPicker({ targetId, agent, locked }: { targetId: string | null; agent: AgentKind; locked: boolean }) {
+  if (locked) {
+    return (
+      <span className="inline-flex h-8 items-center gap-1.5 px-2 text-ui text-qn-muted">
+        <AgentIcon agent={agent} size={14} />
+        {agentLabel(agent)}
+      </span>
+    )
+  }
+
+  return <DraftAgentPicker targetId={targetId} agent={agent} />
+}
+
+function DraftAgentPicker({ targetId, agent }: { targetId: string | null; agent: AgentKind }) {
   const statuses = useCodex((s) => (targetId ? s.agents[targetId] : undefined))
   const setDraftAgent = useCodex((s) => s.setDraftAgent)
   const probeAgents = useCodex((s) => s.probeAgents)
@@ -124,15 +139,6 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
     }
   }
 
-  if (locked) {
-    return (
-      <span className="inline-flex h-8 items-center gap-1.5 px-2 text-ui text-qn-muted">
-        <AgentIcon agent={agent} size={14} />
-        {agentLabel(agent)}
-      </span>
-    )
-  }
-
   return (
     <>
     <Menu>
@@ -165,11 +171,13 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
               disabled={status?.state === 'unavailable'}
               icon={<AgentIcon agent={item} size={16} />}
               hint={item === agent ? <Check size={14} className="text-qn-text" /> : undefined}
-              onSelect={() => setDraftAgent(item)}
+              // 当前目标仅启用终端时，选择后直接在项目终端里新建会话。
+              onSelect={() => agentChatEnabled(item, targetId ? settings.agents[targetId]?.[item] : undefined) ? setDraftAgent(item) : void startConversation({ agent: item })}
             >
               <span className="flex items-center gap-1.5">
                 {agentLabel(item)}
                 {item === defaultAgent && <Badge>{t('默认')}</Badge>}
+                {!agentChatEnabled(item, targetId ? settings.agents[targetId]?.[item] : undefined) && <Badge>{t('在终端中运行')}</Badge>}
               </span>
               <span className="block truncate text-ui-sm text-qn-dim">{translateMessage(availabilityReason(item, status))}</span>
               {authentication && status?.state !== 'unavailable' && (
@@ -184,7 +192,7 @@ export function AgentPicker({ targetId, agent, locked }: { targetId: string | nu
           <MenuSeparator />
           <MenuLabel>{t('对话预设')}</MenuLabel>
           {presets.map((preset) => <MenuItem key={preset.id} icon={<AgentIcon agent={preset.agent} size={16} />}
-            disabled={!targetId || !agentPrefs(settings, targetId, preset.agent).enabled || statuses?.[preset.agent]?.state === 'unavailable'}
+            disabled={!targetId || !agentChatEnabled(preset.agent, targetId ? settings.agents[targetId]?.[preset.agent] : undefined) || !agentPrefs(settings, targetId, preset.agent).enabled || statuses?.[preset.agent]?.state === 'unavailable'}
             onSelect={() => {
               const option = sessionAccessOptions(preset.agent).find((item) => item.mode === preset.accessMode)
               if (option?.warning) {

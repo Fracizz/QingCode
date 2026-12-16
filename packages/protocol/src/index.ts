@@ -61,9 +61,9 @@ export type {
   ThreadAttentionEvent,
 } from './messages'
 
-export { AGENT_CAPABILITIES, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
+export { AGENT_CAPABILITIES, agentChatEnabled, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities, PiExtensionUi } from './agents'
-export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId } from './agentTerminal'
+export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS } from './agentTerminal'
 export type { AgentConversationMode, TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 export {
   AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
@@ -80,7 +80,7 @@ export * from './usageReports'
 export { attachFramedStream } from './node'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'
 
-export { isProjectCredentialFile } from './workspace'
+export { BINARY_CHUNK_BYTES, PROJECT_CHUNK_BYTES, BinaryFileChunk, isProjectCredentialFile } from './workspace'
 export type {
   WorkspaceErrorCode,
   FsKind,
@@ -96,6 +96,8 @@ export type {
   ProjectFileEntry,
   ProjectFileList,
   ProjectFileChunk,
+  FsRepoCandidate,
+  FsRepoScan,
   GitFileStatus,
   GitBranchStatus,
   GitStatusResult,
@@ -111,6 +113,8 @@ export type {
   TermOpenParams,
   TermExitInfo,
   TermInfo,
+  TermChatQueueSummary,
+  TerminalThreadInfo,
   TermOpenResult,
   TermOutputChunk,
   TermSnapshot,
@@ -143,12 +147,14 @@ export type { Locale, LocalePreference, MessageParams } from './i18n'
 export { redact } from './redact'
 
 export type {
-  ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleMethods,
-  ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime, ScheduleSkill, ScheduleSummary,
+  ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleKind,
+  ScheduleMethods, ScheduleQuotaWindow, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime,
+  ScheduleSkill, ScheduleSummary, ScheduleWarmupResult,
 } from './schedule'
 export {
-  defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleModel,
-  scheduleAccessModes, scheduleSkillsInPrompt, SCHEDULE_MODEL_MAX,
+  defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleKind, parseScheduleModel,
+  SCHEDULE_INTERVAL_HOURS, scheduleAccessModes, scheduleDayMinutes, scheduleKinds, scheduleSkillsInPrompt,
+  SCHEDULE_MODEL_MAX, SCHEDULE_WARMUP_PROMPT,
 } from './schedule'
 
 export {
@@ -165,6 +171,17 @@ export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, P
 
 export {
   PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, PROJECT_TOOL_GUIDE_START, PROJECT_TOOL_GUIDE_END,
-  parseProjectBridgeAction, withoutProjectToolGuide,
+  parseProjectBridgeAction, withoutAgentToolGuide, withoutProjectToolGuide,
 } from './projectBridge'
 export type { ProjectBridgeAction } from './projectBridge'
+export {
+  MAX_PROJECT_EXTRA_DIRS, PROJECT_EXTRA_DIRS_METHOD, isAbsoluteTargetPath, sanitizeProjectExtraDirs, targetPathKey, trimTargetPath,
+} from './projectDirs'
+export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirsSetResult } from './projectDirs'
+
+export type * from './terminalChat'
+export {
+  CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalSkillName, terminalSkillInvocation, canCompleteTerminalSkill, claudeSwitchPrompt, isTerminalChatCommand,
+  isQueueMessage, isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalModelLabel,
+} from './terminalChat'
+export type * from './terminalTranscript'

@@ -143,3 +143,42 @@ it('展开长历史时限制挂载范围，回到末尾后继续跟随新消息'
     vi.unstubAllGlobals()
   }
 })
+
+it('查找结果可跳到虚拟窗口以外的旧消息，继续翻页后仍按消息 ID 定位', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const base = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+  base.mockImplementation(function (this: HTMLElement) {
+    const index = this.dataset.chatEntry ? Array.from(this.parentElement!.children).indexOf(this) : 0
+    return new DOMRect(0, index * 24, 100, 24)
+  })
+  let jump!: (id: string) => void
+  function Conversation({ older }: { older: number }) {
+    const timeline = chatTimeline(Array.from({ length: 500 + older }, (_, i) =>
+      ({ kind: 'user', id: String(i - older), text: '正文' })), [], false)
+    const view = useChatScroll({
+      chatKey: 'a', timeline, historyCursor: null, approvalCount: 0, progress: null,
+      interrupted: false, turnError: undefined, pendingSteerCount: 0, loadEarlierHistory: async () => {},
+    })
+    jump = view.jumpToEntry
+    return <div ref={view.scrollRef}><div ref={view.contentRef}>
+      {timeline.slice(view.firstVisible, view.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
+    </div></div>
+  }
+  try {
+    await act(() => root.render(<Conversation older={0} />))
+    expect(host.querySelector('[data-chat-entry="100"]')).toBeNull()
+    await act(() => jump('100'))
+    expect(host.firstElementChild?.scrollTop).toBe(30 * 24 - 12)
+    await act(() => root.render(<Conversation older={200} />))
+    expect(host.querySelector('[data-chat-entry="100"]')).not.toBeNull()
+    await act(() => jump('490'))
+    expect(host.querySelector('[data-chat-entry="490"]')).not.toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    base.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

@@ -1,0 +1,105 @@
+// Claude 终端聊天的侧边对话：与主聊侧聊对齐，从当前终端会话分出一个新的 Claude 终端，在右侧以聊天视图打开。
+// 终端模式不使用 SDK，分支仍由官方 CLI 的 --resume/--fork-session 创建；关闭时结束分支终端，分支会话留在会话列表。
+import { AGENT_CAPABILITIES, type TermInfo } from '@qn/protocol'
+import { t, terminalForkTitle, translateMessage } from '@qn/codex-client'
+import { create } from 'zustand'
+import { friendlyError } from '../../lib/errors'
+import { useTargets } from '../../store/targets'
+import { useSettings } from '../settings/settingsStore'
+import { serverCall } from '../workspace/serverCall'
+import { terminalAgentLaunch } from './agentConversation'
+import { agentTerminalEntries, useAgentTerminals } from './agentTerminals'
+import { useTerminalDock } from './dockState'
+
+/** send：用户已选择直接发送（排队消息「侧边栏继续」），侧聊就绪后自动发出；否则只预填。 */
+export type TerminalSideSeed = { id: number; text: string; send?: true }
+
+export type TerminalSideChat = {
+  targetId: string
+  cwd: string
+  /** 主终端聊天的会话；分支从这里创建。 */
+  parent: string
+  open: boolean
+  opening?: boolean
+  error?: string
+  info?: TermInfo
+  /** 待填入侧聊输入框的内容，由侧聊视图按 id 消费一次。 */
+  seed?: TerminalSideSeed
+}
+
+export type TerminalSideRequest = { targetId: string; cwd: string; parent: string; title?: string; draft?: string; send?: true }
+
+type State = {
+  chats: Record<string, TerminalSideChat>
+  /** 打开或展开 owner（主终端聊天）对应的侧聊；draft 预填到侧聊输入框，带 send 时就绪后自动发送。 */
+  open: (owner: string, request: TerminalSideRequest) => Promise<void>
+  collapse: (owner: string) => void
+  toggle: (owner: string, request: TerminalSideRequest) => void
+  /** 结束分支终端并移除侧聊。分支会话保留在会话列表中，可从列表继续。 */
+  end: (owner: string) => Promise<boolean>
+}
+
+/** 侧聊终端归属单独的作用域，不出现在项目终端标签里。 */
+export const terminalSideScope = (owner: string) => 'side:' + owner
+
+let seedId = 0
+
+export const useTerminalSideChats = create<State>((set, get) => {
+  const patch = (owner: string, change: Partial<TerminalSideChat>) => set((state) => {
+    const current = state.chats[owner]
+    return current ? { chats: { ...state.chats, [owner]: { ...current, ...change } } } : state
+  })
+  return {
+    chats: {},
+    open: async (owner, { targetId, cwd, parent, title, draft, send }) => {
+      const seed = draft ? { id: ++seedId, text: draft, ...(send ? { send } : {}) } : undefined
+      const current = get().chats[owner]
+      if (current && (current.info || current.opening)) {
+        patch(owner, { open: true, ...(seed ? { seed } : {}) })
+        return
+      }
+      set((state) => ({ chats: { ...state.chats, [owner]: { targetId, cwd, parent, open: true, opening: true, ...(seed ? { seed } : {}) } } }))
+      const termId = crypto.randomUUID()
+      useTerminalDock.getState().rememberOwner(targetId, termId, terminalSideScope(owner))
+      try {
+        const forkName = AGENT_CAPABILITIES.claude.terminalForkNameSince ? terminalForkTitle(title) : undefined
+        const agent = terminalAgentLaunch(useSettings.getState().settings, targetId,
+          { kind: 'claude', from: parent, fork: true, ...(forkName ? { forkName } : {}) })
+        const info = await serverCall(targetId, 'term.open', { cwd, termId, agent })
+        // 视图挂载前输出由 daemon 缓冲，与新建终端标签一致。
+        void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})
+        const terminals = useAgentTerminals.getState()
+        const added = agentTerminalEntries([info])
+        if (added.length) terminals.setEntries(targetId, [...(terminals.entries[targetId] ?? []).filter((entry) => entry.termId !== info.termId), ...added])
+        terminals.bump()
+        if (get().chats[owner]) patch(owner, { opening: false, info })
+        else void serverCall(targetId, 'term.close', { termId: info.termId }).catch(() => {})
+      } catch (error) {
+        patch(owner, { opening: false, error: translateMessage(friendlyError(error, t('创建分支对话失败'))) })
+      }
+    },
+    collapse: (owner) => patch(owner, { open: false }),
+    toggle: (owner, request) => {
+      if (get().chats[owner]?.open) get().collapse(owner)
+      else void get().open(owner, request)
+    },
+    end: async (owner) => {
+      const chat = get().chats[owner]
+      if (!chat) return true
+      let closed = true
+      if (chat.info) {
+        // 终端可能已自行退出；关闭失败时仍卸下侧聊，分支终端留在侧栏对话列表中可另行结束。
+        closed = await serverCall(chat.targetId, 'term.close', { termId: chat.info.termId }).then(() => true, (error: unknown) => {
+          useTargets.setState({ notice: translateMessage(friendlyError(error, t('关闭终端失败'))) })
+          return false
+        })
+        useAgentTerminals.getState().bump()
+      }
+      set((state) => {
+        const { [owner]: _removed, ...chats } = state.chats
+        return { chats }
+      })
+      return closed
+    },
+  }
+})

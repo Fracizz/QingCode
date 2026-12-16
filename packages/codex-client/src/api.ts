@@ -27,21 +27,25 @@ import { isThreadOutcome } from './threadStatus'
 export type CodexRpcLike = Pick<CodexRpc, 'request'>
 export const THREAD_LIST_PAGE_SIZE = 40
 
+// Claude 桥可额外指出已核对的空会话，供增量合并列表的客户端清理旧缓存。
+type ListedThreads = ThreadListResponse & { emptySessionIds?: string[] }
+
 export async function listThreads(
   rpc: CodexRpcLike,
   cwd?: string | string[] | null,
   limit?: number,
   options?: { archived?: boolean; signal?: AbortSignal; onPage?: (threads: Thread[]) => void; pageSize?: number },
-): Promise<ThreadListResponse> {
+): Promise<ListedThreads> {
   if (limit !== undefined && limit <= 0) return { data: [], nextCursor: null, backwardsCursor: null }
   const threads = new Map<string, Thread>()
+  const empty = new Set<string>()
   const seenCursors = new Set<string>()
   let nextCursor: string | null = null
   let backwardsCursor: string | null = null
   do {
     options?.signal?.throwIfAborted()
     const size = Math.min(limit === undefined ? Infinity : limit - threads.size, options?.pageSize ?? Infinity)
-    const page: ThreadListResponse = await rpc.request('thread/list', {
+    const page: ListedThreads = await rpc.request('thread/list', {
       ...(cwd === undefined ? {} : { cwd }),
       ...(Number.isFinite(size) ? { limit: size } : {}),
       ...(options?.archived === undefined ? {} : { archived: options.archived }),
@@ -50,6 +54,9 @@ export async function listThreads(
     })
     options?.signal?.throwIfAborted()
     if (!nextCursor) backwardsCursor = page?.backwardsCursor ?? null
+    if (Array.isArray(page.emptySessionIds)) {
+      for (const id of page.emptySessionIds) if (typeof id === 'string' && id) empty.add(id)
+    }
     const added: Thread[] = []
     for (const thread of Array.isArray(page?.data) ? page.data : []) {
       if (thread?.id && !threads.has(thread.id)) {
@@ -63,7 +70,8 @@ export async function listThreads(
     if (!nextCursor || seenCursors.has(nextCursor) || (limit !== undefined && threads.size >= limit)) break
     seenCursors.add(nextCursor)
   } while (nextCursor)
-  return { data: [...threads.values()], nextCursor, backwardsCursor }
+  for (const id of empty) if (threads.has(id)) empty.delete(id)
+  return { data: [...threads.values()], nextCursor, backwardsCursor, ...(empty.size ? { emptySessionIds: [...empty] } : {}) }
 }
 
 export function startThread(
@@ -99,7 +107,28 @@ export function isThreadListTimeout(error: unknown): boolean {
   return message === 'Codex request timed out: thread/list'
 }
 
+/** daemon 拒绝只在终端运行的 Agent（Claude）的对话请求时返回的错误码。 */
+export const CHAT_UNAVAILABLE_CODE = 'chat_unavailable'
+
+const chatUnavailableText = (message: string) => /\bchat_unavailable\b/.test(message)
+  || message.trim() === 'Claude 只能在终端中使用。' // i18n-ignore: 兼容只保留 daemon 原始文案的旧网关。
+
+/** 错误码可能在顶层、JSON-RPC 的 data 里，或只出现在报错文本中。 */
+export function isChatUnavailableError(err: unknown): boolean {
+  if (typeof err === 'string') return chatUnavailableText(err)
+  if (!err || typeof err !== 'object') return false
+  const record = err as { code?: unknown; message?: unknown; data?: unknown }
+  if (record.code === CHAT_UNAVAILABLE_CODE || record.data === CHAT_UNAVAILABLE_CODE) return true
+  if (record.data && typeof record.data === 'object' && (record.data as { code?: unknown }).code === CHAT_UNAVAILABLE_CODE) return true
+  return typeof record.message === 'string' && chatUnavailableText(record.message)
+}
+
+export function chatUnavailableMessage(): string {
+  return t('当前模式仅支持终端。请在终端中新建或续接会话，或在电脑的终端设置中选择 SDK。')
+}
+
 export function describeThreadError(message: string): string {
+  if (isChatUnavailableError(message)) return chatUnavailableMessage()
   if (isThreadListTimeout(message)) return t('加载对话列表超时')
   if (isArchivedThreadError(message)) return translateMessage(ARCHIVED_THREAD_ERROR)
   if (isCodexHistoryMissing(message)) {
@@ -309,7 +338,7 @@ export async function readThreadHistoryPage(
   const cursor = earlier?.turns ?? null
   let page: ThreadTurnsListResponse
   try {
-    page = await fitHistoryPage(8, (limit) => rpc.request('thread/turns/list', {
+    page = await fitHistoryPage(32, (limit) => rpc.request('thread/turns/list', {
       threadId, cursor, limit, sortDirection: 'desc', itemsView: 'full',
     }), isCurrent)
   } catch (error) {
@@ -421,13 +450,14 @@ export function deleteThread(rpc: CodexRpcLike, threadId: string): Promise<unkno
 
 /** 从会话历史分叉出一个新会话（Codex 的 thread/fork）；给出 lastTurnId 时只保留到该轮（含）。 */
 export function forkThread(
-  rpc: CodexRpcLike, threadId: string, lastTurnId?: string, options?: { ephemeral?: true; excludeTurns?: true },
+  rpc: CodexRpcLike, threadId: string, lastTurnId?: string, options?: { ephemeral?: true; excludeTurns?: true; developerInstructions?: string },
 ): Promise<ThreadForkResponse> {
   return rpc.request('thread/fork', {
     threadId, ...(lastTurnId ? { lastTurnId } : {}),
     // Codex 的分页会话要求临时分支省略回包里的轮次，分支仍会继承模型上下文。
     ...(options?.ephemeral ? { ephemeral: true } : {}),
     ...(options?.ephemeral || options?.excludeTurns ? { excludeTurns: true } : {}),
+    ...(options?.developerInstructions ? { developerInstructions: options.developerInstructions } : {}),
   })
 }
 

@@ -1,0 +1,160 @@
+# QingCode Hub 自托管
+
+QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问其手机网关。桌面主动连接 Hub，手机到桌面的 TLS 由桌面终止。电脑通过「设置 → 移动端访问 → QingCode Hub」登录和共享。Android 在连接页登录 Hub 后可以查看与撤销电脑。无需单独的管理网页。
+
+## 构建
+
+每个发行版在 [GitHub Releases](https://github.com/Fracizz/QingCode/releases) 附带 Linux x64 和 arm64 部署包 `QingCode-Next-<版本>-hub-linux-<架构>.tar.gz`。包内有静态二进制 `hub`、本说明、Dockerfile 和两份 Compose 配置，解压后可在该目录直接运行下文的命令，无需安装 Go。
+
+从源码构建时，使用 Go 1.22 或更新版本，在仓库的 `apps/hub` 目录运行以下命令。
+
+```sh
+go build .
+```
+
+## IP 直连部署
+
+将示例地址替换为服务器公网 IPv4。管理、反向隧道和全部电脑默认共用 TCP 16003，服务器只需开放这一个端口。
+
+```sh
+./hub -host 203.0.113.10 -listen :16003 -data ./hub-data
+```
+
+首次启动后在服务器另一个私有终端为自己创建普通用户，在桌面登录。下面的登录码仅显示一次，账号生效最多需要 5 秒。
+
+```sh
+./hub -host 203.0.113.10 -listen :16003 -data ./hub-data -login-code -user alice
+```
+
+请使用支持单端口模式的新版 Android 客户端。配对信息内的 `<设备 ID>.<IPv4>.qnhub.invalid` 用于 TLS SNI 分流，APK 直接拨其中的 IP，无需注册域名或配置 DNS。Hub 管理连接直接使用 IP。APK 在建立业务连接前仍需校验电脑证书指纹。用手机登录 Hub 可以管理电脑的公网登记，不能代替电脑生成的一次性手机配对码。Safari 网页入口需要下方的域名模式及独立网页证书。
+
+如需兼容不支持这种 SNI 的旧版 Android，可另行指定 `-ports 17601-17620`，为每台电脑分配独立端口。这是另一种数据目录模式。
+
+### 使用 Docker Compose 运行 IP 模式
+
+```sh
+export HUB_HOST=203.0.113.10
+sudo install -d -m 0700 -o 65532 -g 65532 hub-data
+docker compose up -d --build
+docker compose exec hub /hub -host "$HUB_HOST" -listen :16003 -data /data -login-code -user alice
+```
+
+使用对应服务器架构的静态二进制。文件名为 `hub`。也可以在 Linux 中执行 `CGO_ENABLED=0 go build -trimpath -o hub .`。若使用其他管理端口，生成登录码时的 `-listen` 必须匹配实际管理端口。
+
+## 可选的域名部署
+
+有域名时，推荐使用同一 TCP 443 端口提供控制接口和全部手机连接。
+
+1. 将 `hub.example.com` 和 `*.relay.example.com` 的 DNS 记录指向服务器。使用域名服务的 DNS 解析模式，或配置保持原始 TLS 的 TCP 转发。
+2. 将服务器的 TCP 443 路由到 Hub，并给 Hub 进程绑定该端口的权限。
+3. 启动 Hub。
+
+```sh
+./hub -host hub.example.com -domain relay.example.com -listen :443 -ports 443 -data ./hub-data
+```
+
+桌面使用 `hub.example.com:443` 管理设备和建立转发连接。Android 使用 `<设备 ID>.relay.example.com:443` 和电脑的 TLS 指纹。已在电脑配置网页 TLS 的设备可以使用 `w-<设备 ID>.relay.example.com:443`，浏览器信任的证书由该电脑提供。域名模式按 TLS ClientHello 的 SNI 分流。若 `-host` 是 IP，控制连接使用不含 SNI 的 ClientHello。需要分开监听时可以将管理端口改成 `-listen :16000`，并保留 `-ports 443`。
+
+### 使用 Docker Compose 运行域名模式
+
+在 Linux 上准备与服务器架构一致、文件名为 `hub` 的静态二进制，和同目录下的 Dockerfile、.dockerignore、compose.domain.yaml。源码构建可用 `CGO_ENABLED=0 go build -trimpath -o hub .`。使用全新的部署目录，替换以下两个域名。
+
+```sh
+export HUB_HOST=hub.example.com HUB_DOMAIN=relay.example.com
+sudo install -d -m 0700 -o 65532 -g 65532 hub-data
+docker compose -f compose.domain.yaml up -d --build
+docker compose -f compose.domain.yaml exec hub /hub -host "$HUB_HOST" -listen :443 -data /data -login-code -user alice
+```
+
+Compose 以非 root 用户运行，服务和数据目录的 UID 都是 65532。启用用户命名空间映射时，宿主机目录需对应映射后的 UID。重新进入终端后记得恢复上述环境变量。镜像只包含服务端程序。
+
+## 登录与运行
+
+以下示例使用域名和 443。IP 模式替换为实际公网 IP 和管理端口（上例为 16003）。
+
+首次启动生成账号 key 和十年期自签 TLS 身份。启动日志输出公开的证书 DER SHA-256 指纹。启动后，以同一个用户运行以下命令取得登录码，粘贴到桌面 Hub 设置。
+
+```sh
+./hub -login-code -host hub.example.com -listen :443 -data ./hub-data
+```
+
+`-login-code` 读取既有的身份文件，在标准输出显示完整账号登录码。请在私有终端运行。手机只需远程对话时，直接使用桌面生成的配对信息。手机需要管理电脑时，请另外使用普通用户登录码。管理员登录码可管理全部电脑，请仅在自己的可信电脑使用。
+
+### 多用户
+
+建议按人分发普通用户登录码。在服务运行期间，在服务器的私有终端执行以下命令。用户名由小写字母开头，只允许小写字母、数字、下划线和连字符，最长 40 位。
+
+```sh
+./hub -host hub.example.com -listen :443 -data ./hub-data -login-code -user alice
+```
+
+- 普通用户登录码只显示一次，保存在可信密码管理器中。相同用户的电脑和 Android 可共用该码。Hub 只保存摘要 `users/alice.sha256`。同名创建会被拒绝。
+- 用户只能列出、登记和撤销自己的电脑，每人最多 16 台。管理员能查看和撤销所有电脑，无法用管理登录码直接获得手机网关授权。
+- 要停用用户，执行 `./hub -host hub.example.com -data ./hub-data -disable-user alice`。账号变更会在下一次轮询生效，正常不超过 5 秒。停用会释放所有该账号的地址并断开隧道。重建同名账号不会继承旧授权。
+- 撤销一台电脑仅使其当前中继凭据失效，仍持有登录码的人可以重新登记。如果普通登录码泄露，请停用对应账号。手机丢失时，需在电脑的「已配对设备」撤销手机，避免其继续通过其他直连地址访问。
+
+### 常驻服务
+
+Linux 上可以给 Hub 建立专用用户，并用 systemd 保持运行。以下示例将二进制放在 `/usr/local/bin/qingcode-hub`，服务名为 `qingcode-hub`。
+
+```ini
+[Unit]
+Description=QingCode Hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=qingcode-hub
+StateDirectory=qingcode-hub
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/qingcode-hub -host hub.example.com -domain relay.example.com -listen :443 -ports 443 -data /var/lib/qingcode-hub
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+整个 `-data` 目录对应一个运行实例。备份该目录可保留 Hub 指纹、账号、授权及流量。敏感文件权限均为 `0600`。
+
+- `account.key` 保存管理员密钥。
+- `tls.pem` 保存管理 TLS 证书和私钥。
+- `devices.json` 保存登记设备、设备密钥散列和累计流量。登记及撤销立即写盘。流量和最近在线时间每 5 秒及正常关停时写盘。强制停止可能丢失最后一次写盘以后的统计。
+
+原数据目录继续使用同一种端口模式。独立端口模式的端口范围需包含已登记的端口。改变主机或端口、切换端口模式前需要规划电脑重新登记与手机重新导入。重启后，设备第一次发起长轮询时恢复在线。撤销会断开在用的中继并使该设备密钥失效。
+
+## 手机访问
+
+电脑登录后勾选「通过 Hub 共享这台电脑」，点击「生成配对信息」。Android 扫码或粘贴，首次配对需要公网连通。信息含随机单次码，5 分钟过期，重新生成会使旧码失效。局域网网关可独立关闭。开启时，配对链接可能携带一个私网 IPv4 备用地址。关闭 Hub 不会撤销本机手机授权，关闭所有远程入口需要同时检查原直连和 FRP 设置。
+
+### 可选的 iPhone 和浏览器入口
+
+在域名模式打开共享后，桌面会显示本机专属的网页域名、证书链与私钥文件路径。使用自有证书管理工具为这个确切域名签发浏览器信任的证书（例如通过 DNS-01），将 PEM 完整证书链写到 `mobile/hub-web-cert.pem`，匹配的 PEM 私钥写到 `mobile/hub-web-key.pem`，只允许当前用户读取。证书的 DNS SAN 必须精确匹配，不要向多台电脑分发通配符私钥。安装或续期后关闭并重新开启 Hub 共享。Hub 不代办证书申请或续期。若更换登记导致设备 ID 改变，网页域名也会改变。
+
+用手机相机扫描网页地址二维码，进入网页后通过「导入连接信息」扫描或粘贴上方新生成的配对信息。每个客户端各用一次新码。网页证书独立于 Android 指纹，Hub 网页使用同源安全 Cookie，不支持 Web Push。公网网页信任 DNS 和证书签发体系，域名控制者可能另行申请证书。中心能观察连接元数据和流量，但正常中继不解析手机请求正文。手机连接与本机/SSH 目标仍需要电脑在线。
+
+## 管理接口
+
+控制连接为 TLS 上的 HTTP/1.1。客户端在发出凭据前固定 Hub 的证书指纹。POST 接受 JSON 对象。应用接口错误返回非 2xx 和 `{"error":"…"}`。
+
+| 方法和路径 | Bearer 凭据 | 请求及响应 |
+| --- | --- | --- |
+| `GET /v1/devices` | 账号 key | `{"devices":[…]}` |
+| `POST /v1/register` | 账号 key | `{"name":"…","fingerprint":"…"}` → `{"device":{…},"secret":"…"}`。每次登记分配独立授权。 |
+| `POST /v1/revoke` | 账号 key | `{"id":"…"}` → `{"ok":true}` |
+| `POST /v1/wait` | 设备密钥 | `{}` → `{"stream":"…"}` 或约 20 秒后 `{"stream":null}` |
+| `POST /v1/stream` | 设备密钥 | `{"stream":"…"}`，请求头包含 `Connection: Upgrade` 和 `Upgrade: qingcode-relay`，成功后以 HTTP 101 升级为双向字节流。 |
+
+普通用户登记的电脑还带有 `user`。设备字段为 `id`、`name`、`host`、`port`、`fingerprint`、`online`、`lastSeenAt` 和 `bytes`。设备指纹是电脑 TLS 证书 DER 的 SHA-256，编码为 64 位小写十六进制。时间使用 Unix 毫秒，设备首次连接前为 0。流量为双向转发字节数。长轮询、活跃流和最近 30 秒的设备信号都算在线。每个流 ID 只能由对应的设备密钥领取一次，并在 12 秒后失效。
+
+公网入口按来源 IP 约束连接速率，IPv6 按 /64 计数。每台电脑最多同时占用 24 条待转发或活跃的连接。每条流的每个方向约束在 8 MiB/s，空闲 2 分钟关闭。Hub 公网端口只接受 TLS 握手开头的连接。
+
+## 本地验收
+
+```sh
+go test -race ./...
+go vet ./...
+go build .
+```

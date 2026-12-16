@@ -5,6 +5,7 @@ import type { AgentInstallResult, AgentInstallSource } from '@qn/protocol'
 import type { AgentKind, AgentPrefs } from '../../../../shared/backendApi'
 import { AGENTS, agentLabel } from '../../lib/agents'
 import { queryAgentAuth } from '../../lib/agentAuth'
+import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
 import { useTargets } from '../../store/targets'
 import { AgentInstallDialog } from '../../features/settings/AgentInstallDialog'
@@ -17,11 +18,26 @@ import { targetDisplayName } from '../targetName'
 import { Badge } from '../ui'
 import { FirstRunSteps } from './FirstRunPane'
 import {
+  firstRunAgentAuthUnknown,
   firstRunAgentNeedsLogin,
   firstRunAgentUsable,
   firstRunDefaultAgent,
   type FirstRunAgentCheck,
 } from './firstRunAgents'
+
+/** 一句话说明各 Agent 是谁家的、用什么账号，帮没用过的人挑一个。 */
+const AGENT_INTROS: Record<AgentKind, string> = {
+  codex: t('OpenAI 出品，用 ChatGPT 账号登录'),
+  claude: t('Anthropic 出品，用 Claude 账号登录'),
+  pi: t('开源，可接入多家模型，需要自己配置'),
+}
+
+/** 登录由用户本人在官方程序里完成，这里只说明在终端里输入什么。 */
+const LOGIN_STEPS: Record<AgentKind, string> = {
+  codex: t('按回车，再按提示登录。'),
+  claude: t('按回车，再输入 /login，按提示登录。'),
+  pi: t('按回车，再按官方说明选择模型服务并填好账号。'),
+}
 
 type Checks = Partial<Record<AgentKind, FirstRunAgentCheck>>
 
@@ -94,17 +110,19 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-2 pb-6 pt-5 text-center">
       <FirstRunSteps current={2} />
-      <h1 className="mt-5 text-3xl font-semibold tracking-tight text-qn-text">{t('检查 Agent')}</h1>
+      <h1 className="mt-5 text-3xl font-semibold tracking-tight text-qn-text">{t('准备 AI 助手')}</h1>
       <p className="mt-2 max-w-lg text-ui-lg text-qn-muted">
-        {t('对话需要「{target}」上至少有一种 Agent 已安装并登录。', { target: targetName })}
+        <span className="block">{t('挑一个 AI 助手（Agent）帮你干活，装好并登录一个就够。')}</span>
+        <span className="block">{t('它要装在项目所在的「{target}」上。', { target: targetName })}</span>
       </p>
 
-      <ul aria-label={t('Agent 检查结果')} className="mt-6 grid w-full max-w-lg gap-2 text-left">
+      <ul aria-label={t('AI 助手检查结果')} className="mt-6 grid w-full max-w-lg gap-2 text-left">
         {visible.map((agent) => {
           const check = checks[agent]
           const info = SETTINGS_AGENT_INFO.find((item) => item.id === agent)
           const usable = firstRunAgentUsable(agent, check)
           const needsLogin = firstRunAgentNeedsLogin(agent, check)
+          const note = 'mt-2 border-t border-qn-card-divider pt-2 text-ui-sm leading-5 text-qn-muted'
           return (
             <li key={agent} className="rounded-xl border border-qn-outline bg-qn-inset px-4 py-3">
               <div className="flex items-center gap-3">
@@ -113,8 +131,9 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
                   <div className="flex items-center gap-1.5 font-medium text-qn-text">
                     {agentLabel(agent)}
                     {selected === agent && <Badge tone="accent">{t('默认')}</Badge>}
+                    <span className="min-w-0 truncate text-ui-sm font-normal text-qn-muted">{statusText(agent, check, ready, checking)}</span>
                   </div>
-                  <div className="mt-0.5 truncate text-ui-sm text-qn-muted">{statusText(agent, check, ready, checking)}</div>
+                  <div className="mt-0.5 text-ui-sm text-qn-muted">{AGENT_INTROS[agent]}</div>
                 </div>
                 {check?.found === false && ready && (
                   <button
@@ -141,12 +160,22 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
                 {usable && selected === agent && <Check size={16} className="shrink-0 text-qn-ok" aria-hidden />}
               </div>
               {(needsLogin || (agent === 'pi' && check?.found === true)) && info && (
-                <p className="mt-2 border-t border-qn-card-divider pt-2 text-ui-sm leading-5 text-qn-muted">
-                  {info.loginPrefix}{' '}
-                  <code className="rounded-md bg-qn-fg/[0.06] px-1 py-0.5 font-mono text-ui-sm text-qn-text">{info.loginCommand}</code>{' '}
-                  {info.loginSuffix}
-                  {needsLogin && <span className="block">{t('完成后点「重新检测」。')}</span>}
-                </p>
+                <div className={note}>
+                  <p>{needsLogin ? t('还差登录，需要你自己来：') : t('第一次用需要先配置，已经配置过可以跳过：')}</p>
+                  <ol className="mt-1 list-decimal space-y-1 pl-5">
+                    <li>{t('点窗口顶部的「终端」，下方会打开一个命令窗口。')}</li>
+                    <li>
+                      {t('输入')}{' '}
+                      <code className="rounded-md bg-qn-fg/[0.06] px-1 py-0.5 font-mono text-ui-sm text-qn-text">{info.loginCommand}</code>{' '}
+                      <CopyCommand command={info.loginCommand} />{' '}
+                      {LOGIN_STEPS[agent]}
+                    </li>
+                    {needsLogin && <li>{t('登录成功后，回来点下面的「重新检测」。')}</li>}
+                  </ol>
+                </div>
+              )}
+              {firstRunAgentAuthUnknown(agent, check) && (
+                <p className={note}>{t('没能确认是否已登录。如果你平时能正常使用它，可以点「先进去看看」直接开始。')}</p>
               )}
             </li>
           )
@@ -154,7 +183,7 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
       </ul>
 
       <p className="mt-4 max-w-lg text-ui-sm text-qn-muted">
-        {t('检测只运行 --version 并通过官方程序查询登录状态，不读取凭据。登录由你本人在官方程序中完成。')}
+        {t('这里只检查有没有安装、是否登录，不会读取你的账号和密码。')}
       </p>
       <div className="mt-4 flex flex-wrap justify-center gap-2">
         <button
@@ -168,7 +197,7 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
         {selected ? (
           <button type="button" className="qn-button" onClick={() => onDone(selected)}>{t('开始对话')}</button>
         ) : (
-          <button type="button" className="qn-button-subtle" onClick={() => onDone()}>{t('跳过，稍后在设置中处理')}</button>
+          <button type="button" className="qn-button-subtle" onClick={() => onDone()}>{t('先进去看看')}</button>
         )}
       </div>
 
@@ -188,12 +217,22 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
   )
 }
 
+function CopyCommand({ command }: { command: string }) {
+  const [copied, setCopied] = useState<boolean>()
+  return (
+    <button type="button" className="text-qn-accent hover:underline"
+      onClick={async (event) => setCopied(await copyText(command, event.currentTarget))}>
+      {copied === undefined ? t('复制命令') : copied ? t('已复制') : t('复制失败')}
+    </button>
+  )
+}
+
 function statusText(agent: AgentKind, check: FirstRunAgentCheck | undefined, ready: boolean, checking: boolean): string {
   if (!ready) return t('等待连接后检测')
   if (!check) return checking ? t('检测中…') : t('等待连接后检测')
   if (check.error) return check.error
   if (!check.found) return t('未安装')
   const installed = check.version ? t('已安装 · {version}', { version: check.version }) : t('已安装')
-  if (agent === 'pi') return t('{status} · 认证跟随所选提供方', { status: installed })
+  if (agent === 'pi') return installed
   return check.auth ? `${installed} · ${agentAuthStatusLabel(check.auth)}` : installed
 }

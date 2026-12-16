@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGateway, setGateway } from '../client'
@@ -9,7 +9,8 @@ import type { Connection } from '../types'
 import { startWorkspaceObserver, useWorkspace, workspaceProjectKey, type WorkspaceThread } from '../workspace'
 import { ChatPage } from './ChatPage'
 import { ConnectionsPage } from './ConnectionPages'
-import { PullToRefresh } from './PullToRefresh'
+import { PullToRefresh, usePullToRefresh } from './PullToRefresh'
+import { SessionSwitcher } from './SessionSwitcher'
 import { ThreadsPage } from './ThreadsPage'
 import { WorkspaceHome } from './WorkspaceHome'
 
@@ -71,12 +72,33 @@ describe('下拉刷新手势', () => {
     expect(host.querySelector('[role="status"]')).toBeNull()
   })
 
-  it('普通滚动、横滑、输入、弹层和取消的触摸不刷新', async () => {
+  it('拖动过程只更新提示，不重绘所在页面', async () => {
+    let renders = 0
+    function Page() {
+      const scroll = useRef<HTMLElement>(null)
+      const { indicator } = usePullToRefresh(scroll, {})
+      renders++
+      return <><main ref={scroll}>内容</main>{indicator}</>
+    }
+    await act(() => root.render(<Page />))
+    const main = host.querySelector('main')!
+    const before = renders
+    await act(() => { touch(main, 'touchstart', start) })
+    for (const clientY of [80, 110, 140, 180]) await act(() => { touch(main, 'touchmove', { ...start, clientY }) })
+    expect(host.querySelector('[role="status"]')).not.toBeNull()
+    expect(renders).toBe(before)
+    await act(() => { touch(main, 'touchcancel', down, []) })
+    expect(host.querySelector('[role="status"]')).toBeNull()
+    expect(renders).toBe(before)
+  })
+
+  it('普通滚动、横滑、输入、浮层和取消的触摸不刷新', async () => {
     const refresh = vi.fn().mockResolvedValue(undefined)
     await act(() => root.render(
       <PullToRefresh label="列表" className="qn-body" onRefresh={refresh}>
         <input type="search" />
         <dialog open><p>弹层内容</p></dialog>
+        <div role="menu"><button role="menuitem">菜单项</button></div>
       </PullToRefresh>,
     ))
     const main = host.querySelector('main')!
@@ -87,6 +109,7 @@ describe('下拉刷新手势', () => {
       pull(main, { ...start, clientY: 80 })
       pull(host.querySelector('input')!)
       pull(host.querySelector('dialog p')!)
+      pull(host.querySelector('[role="menuitem"]')!)
       touch(main, 'touchstart', start)
       expect(touch(main, 'touchmove', { ...start, clientX: 15 }).defaultPrevented).toBe(false)
       touch(main, 'touchmove', down)
@@ -125,7 +148,7 @@ it.each([
   refreshThreads.mockClear()
   await act(() => pull(host.querySelector(`main[aria-label="${label}"]`)!))
   if (page === 'threads') {
-    expect(refreshThreads).toHaveBeenCalledOnce()
+    expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ untilFirstPage: true })
     expect(loadProjects).not.toHaveBeenCalled()
   } else if (page === 'connections') {
     expect(host.querySelector('.qn-connection-card > .qn-dot:last-child')).not.toBeNull()
@@ -350,14 +373,17 @@ it('最近更新仅在顺序有变化时提示，点时钟或下拉后才重排'
   const pending = () => clock().querySelector('.qn-workspace-sort-dot')
 
   await act(() => root.render(<WorkspaceHome />))
-  expect(clock().dataset.active).toBe('false')
-  expect(clock().textContent).toBe('按最近更新排序')
+  expect(clock().previousElementSibling).toBe(host.querySelector('.qn-thread-list-toggle'))
+  expect(clock().getAttribute('aria-pressed')).toBe('false')
+  expect(clock().getAttribute('aria-label')).toBe('按最近更新排序')
+  expect(clock().textContent).toBe('手动排序')
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   await act(() => clock().click())
-  expect(clock().dataset.active).toBe('true')
+  expect(clock().getAttribute('aria-pressed')).toBe('true')
   expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
   expect(pending()).toBeNull()
-  expect(clock().textContent).toBe('切回手动排序')
+  expect(clock().getAttribute('aria-label')).toBe('切回手动排序')
+  expect(clock().textContent).toBe('最近更新')
 
   // 更新时间变动但项目相对位置不变，时钟不显示提示点。
   await act(() => useWorkspace.setState(({ threads }) => ({
@@ -380,7 +406,7 @@ it('最近更新仅在顺序有变化时提示，点时钟或下拉后才重排'
   const refreshed = rows.map((thread) => ({ ...thread, updatedAt: thread.id === '2' ? 1_000 : 4_000 })).reverse()
   await act(() => useWorkspace.setState({ threads: { [desktopId]: refreshed } }))
   expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
-  expect(clock().textContent).toBe('按最新活动重新排序')
+  expect(clock().getAttribute('aria-label')).toBe('按最新活动重新排序')
   expect(pending()).not.toBeNull()
   await act(() => root.render(null))
   await act(() => root.render(<WorkspaceHome />))
@@ -391,7 +417,7 @@ it('最近更新仅在顺序有变化时提示，点时钟或下拉后才重排'
   loadProjects.mockClear()
   await act(() => clock().click())
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
-  expect(clock().dataset.active).toBe('true')
+  expect(clock().getAttribute('aria-pressed')).toBe('true')
   expect(pending()).toBeNull()
   expect(loadProjects).not.toHaveBeenCalled()
 
@@ -402,7 +428,7 @@ it('最近更新仅在顺序有变化时提示，点时钟或下拉后才重排'
   expect(pending()).toBeNull()
 
   await act(() => clock().click())
-  expect(clock().dataset.active).toBe('false')
+  expect(clock().getAttribute('aria-pressed')).toBe('false')
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   expect(useWorkspace.getState().preferences[desktopId]).toBe(preferences)
 })
@@ -442,7 +468,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手�
   setGateway(createGateway())
   const stop = startWorkspaceObserver()
   const projectOrder = () => [...host.querySelectorAll('.qn-group-title h2')].map((heading) => heading.textContent)
-  const dot = () => host.querySelector('.qn-workspace-sort-clock .qn-workspace-sort-dot')
+  const dot = () => host.querySelector('.qn-workspace-sort .qn-workspace-sort-dot')
   const complete = (seq: number, replay: boolean) => useApp.getState().handleGatewayEvent({
     name: 'codex.recv', payload: {
       targetId: 'remote', ...(agent === 'codex' ? {} : { agent }), seq, replay,
@@ -469,5 +495,66 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在电脑完成轮次后，手�
   } finally {
     stop()
     setGateway(null)
+  }
+})
+
+it('工作台缓存写入失败时仍立即记住时钟模式和顺序，冷启动与切换对话沿用同一顺序', async () => {
+  const desktopId = 'workspace-sort-reopen'
+  const connection: Connection = {
+    id: desktopId, host: 'localhost', port: 38500, name: '电脑', desktopName: '电脑', fp: 'first', createdAt: 0,
+  }
+  const items = ['甲', '乙'].map((name, i) => ({ id: String(i), targetId: 'local', name, path: '/p/' + i, lastOpenedAt: 0 }))
+  const rows = items.map((project, i): WorkspaceThread => ({
+    id: project.id, projectId: project.id, targetId: 'local', cwd: project.path, agent: 'codex',
+    title: project.name, preview: '', createdAt: 10 - i, updatedAt: 100 + i,
+  }))
+  const gateway = createGateway()
+  const saved = JSON.stringify({ [desktopId]: { fingerprint: connection.fp, sortByRecentUpdate: false, projects: items, threads: rows } })
+  vi.spyOn(gateway, 'storageGet').mockImplementation(async (key) => key === 'workspace.sessions' ? saved : null)
+  vi.spyOn(gateway, 'storageSet').mockRejectedValue(new Error('cache unavailable'))
+  setGateway(gateway)
+  const clock = () => host.querySelector<HTMLButtonElement>('.qn-workspace-sort')!
+  const order = () => [...host.querySelectorAll('.qn-group-title h2, .qn-switcher-list h3')].map((node) => node.textContent)
+  useApp.setState({ page: 'workspace', activeId: desktopId, connections: [connection], eventsConnected: false,
+    projects: items, targets: [{ id: 'local', name: '本机', kind: 'local' }] })
+  let stop = startWorkspaceObserver()
+  const restart = async (loadConnectionsFirst: boolean) => {
+    await act(() => root.render(null))
+    stop()
+    useWorkspace.setState(initialWorkspace)
+    if (!loadConnectionsFirst) useApp.setState({ activeId: null, connections: [] })
+    stop = startWorkspaceObserver()
+    await act(async () => { await Promise.resolve() })
+    if (!loadConnectionsFirst) useApp.setState({ activeId: desktopId, connections: [connection] })
+    await act(() => root.render(<WorkspaceHome />))
+  }
+  try {
+    await act(() => root.render(<WorkspaceHome />))
+    expect(order()).toEqual(['甲', '乙'])
+    await act(() => clock().click())
+    expect(order()).toEqual(['乙', '甲'])
+    await restart(false)
+    expect(clock().getAttribute('aria-pressed')).toBe('true')
+    expect(order()).toEqual(['乙', '甲'])
+    await act(() => root.render(<SessionSwitcher sidebar onClose={() => {}} />))
+    expect(order()).toEqual(['乙', '甲'])
+    await act(() => root.render(<WorkspaceHome />))
+    await act(() => useWorkspace.setState({ threads: { [desktopId]: [{ ...rows[0]!, updatedAt: 500 }, rows[1]!] } }))
+    await act(() => clock().click())
+    await restart(true)
+    expect(order()).toEqual(['甲', '乙'])
+    expect(clock().getAttribute('aria-label')).toBe('按最新活动重新排序')
+    await act(() => clock().click())
+    await act(() => clock().click())
+    await restart(false)
+    expect(clock().getAttribute('aria-pressed')).toBe('false')
+    expect(order()).toEqual(['甲', '乙'])
+    await act(() => clock().click())
+    await act(() => useApp.setState({ connections: [{ ...connection, fp: 'replacement' }] }))
+    expect(clock().getAttribute('aria-pressed')).toBe('false')
+  } finally {
+    stop()
+    setGateway(null)
+    localStorage.clear()
   }
 })

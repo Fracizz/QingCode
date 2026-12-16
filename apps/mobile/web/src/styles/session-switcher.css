@@ -22,7 +22,10 @@
   min-height: 0;
   flex-direction: column;
   gap: 8px;
+  /* 底色铺到分隔线，分隔条左半边不再露出一道页面底色。 */
+  margin-inline-end: -12px;
   padding: 4px 12px 8px;
+  padding-inline-end: 24px;
   background: var(--color-qn-panel);
 }
 
@@ -94,16 +97,12 @@
   margin-top: 0;
 }
 
-.qn-switcher-list .qn-thread-content[aria-current="true"]::before {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
-  width: 2px;
-  background: var(--color-qn-accent);
-  content: "";
+/* 项目名与下方对话标题左对齐，来源标签的负边距也不会被列表裁掉。 */
+.qn-switcher-list .qn-group-heading {
+  padding-inline-start: 10px;
 }
 
-.qn-session-sidebar .qn-list-row {
+:is(.qn-session-sidebar, .qn-session-drawer) .qn-list-row {
   padding-inline: 10px 4px;
 }
 
@@ -115,6 +114,11 @@
 /* 对话的阅读列在右栏内居中，列表和输入框各自滚动或贴底。 */
 .qn-chat-layout[data-wide="true"] .qn-chat-surface > div > .qn-body {
   padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
+}
+
+/* 左栏常驻时顶栏没有切换按钮，标题与正文对齐，右侧按钮与输入框右缘对齐。 */
+.qn-chat-layout[data-wide="true"] .qn-header.qn-chat-header {
+  padding-inline: max(20px, calc((100% - var(--qn-column)) / 2 + 4px)) max(16px, calc((100% - var(--qn-column)) / 2));
 }
 
 .qn-dialog.qn-session-drawer[open] {
@@ -130,3 +134,22 @@
 }
 
 .qn-session-drawer > .qn-dialog-panel > :first-child { margin-bottom: 0; }
+
+/* 平板竖屏放不下常驻左栏，切换页收成左侧面板，右侧保留当前对话，点遮罩即可关闭。 */
+@media (min-width: 720px) {
+  :where(:root:not([data-qn-compact-viewport])) {
+    .qn-dialog.qn-session-drawer[open] {
+      justify-content: flex-start;
+    }
+
+    .qn-dialog.qn-session-drawer[data-placement="full"] > .qn-dialog-panel {
+      max-width: 380px;
+      padding-inline-end: 14px;
+      box-shadow: var(--qn-elev-3);
+    }
+
+    .qn-dialog.qn-session-drawer[data-placement="full"][open][data-entering] > .qn-dialog-panel {
+      animation-name: qn-back-in;
+    }
+  }
+}

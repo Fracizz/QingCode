@@ -8,6 +8,8 @@ import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 export type ModelOptionLike = {
   model: string
   isDefault: boolean
+  /** 目标还没读到真实模型表时给出的官方别名表。 */
+  aliasFallback?: boolean
   hidden?: boolean
   efforts: { value: string }[]
   defaultEffort: string | null
@@ -79,12 +81,25 @@ export function matchModelOption(models: readonly ModelOptionLike[], id: string)
   let best: ModelOptionLike | undefined
   for (const item of models) {
     const alias = base(item.model)
-    if (!alias || item.model === 'default' || !target.includes(alias)) continue
+    if (!alias || item.model === 'default' || !containsAlias(target, alias)) continue
     const plain = item.model.toLowerCase() === alias
     const bestPlain = best ? best.model.toLowerCase() === base(best.model) : false
     if (!best || (plain && !bestPlain) || (plain === bestPlain && alias.length > base(best.model).length)) best = item
   }
   return best?.model ?? null
+}
+
+/**
+ * 别名出现在完整 ID 里；以版本号结尾的别名后面不能紧跟更细的版本号。
+ * 否则 claude-opus-5-5 会因包含更长的 claude-opus-5 而被对应成旧版本（该项常被隐藏，按钮只剩“模型”）。
+ * opus 这类不带版本的别名照常匹配 claude-opus-5-5。
+ */
+function containsAlias(target: string, alias: string): boolean {
+  if (!/\d$/.test(alias)) return target.includes(alias)
+  for (let index = target.indexOf(alias); index >= 0; index = target.indexOf(alias, index + 1)) {
+    if (!/^[-._]?\d/.test(target.slice(index + alias.length))) return true
+  }
+  return false
 }
 
 /** 配置 → 选项；模型为 null 表示跟随默认模型。 */
@@ -134,8 +149,17 @@ export function historyModelPrefs(
 }
 
 /**
+ * 记录里没有模型（从未指定模型的会话开出的分支），或记录的模型已不在真实列表里（如先按别名表记下）。
+ * Codex 的空模型表示跟随默认模型。别名表不完整，不能据此判断模型已下线。
+ */
+function missingModel(agent: AgentKind, models: readonly ModelOptionLike[], own: ThreadModelPrefs): boolean {
+  if (!own.model) return agent !== 'codex'
+  return !models.some((item) => item.aliasFallback || item.model === own.model)
+}
+
+/**
  * 本机已有会话记录时对照会话历史：
- * - 历史与记录时看到的一致：返回 null，保持本机选择；
+ * - 历史与记录时看到的一致：返回 null，保持本机选择；记录里没有可用的模型时从历史补上；
  * - 历史已变但就是本机的选择（如本机发送后重新打开）：只更新 seen；
  * - 历史变成了别的模型或强度（另一端用它发过消息）：采用历史，历史没回报的字段保留本机值。
  */
@@ -151,6 +175,11 @@ export function reconcileThreadPrefs(
     return historyModelPrefs(agent, models, own, saved)
   }
   if (own.seen && sameModelConfig(models, own.seen, saved, agent)) {
+    const restored = missingModel(agent, models, own) ? historyModelPrefs(agent, models, own, saved) : null
+    // 只补模型，强度和速度可能是尚未发送的改选。default 只表示没有指定模型，不算历史里的模型。
+    if (restored && restored.model !== 'default') {
+      return { ...restored, effort: own.effort ?? restored.effort, serviceTier: own.serviceTier }
+    }
     // 老记录只记了模型和强度，首次获得速度时补上比较基准，保留尚未发送的选择。
     return own.seen.serviceTier === undefined && saved.serviceTier !== undefined
       ? { ...own, seen: { ...saved } } : null

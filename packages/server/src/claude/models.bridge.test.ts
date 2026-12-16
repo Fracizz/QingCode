@@ -1,6 +1,6 @@
 /**
  * 模型选择全链路（假 Query）：无会话只读静态别名、真实表缓存、新会话 options、
- * 已有会话 setModel / applyFlagSettings、serviceTier 忽略、thread/read 带当前配置。
+ * 已有会话 setModel / applyFlagSettings、快速模式、thread/read 带当前配置。
  */
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { ServerMessage } from '@qn/protocol'
@@ -171,14 +171,14 @@ describe('Claude 模型/强度选择（桥层）', () => {
       input: textInput(),
       model: 'opus',
       effort: 'xhigh',
-      serviceTier: 'fast',
+      serviceTier: 'priority',
     })
     expect(((await response(h, 'turn-1')).result as Json).turn).toMatchObject({ status: 'inProgress' })
     const query = h.queries[0]
     expect(h.queries).toHaveLength(1)
     expect(query?.options?.model).toBe('opus')
     expect(query?.options?.effort).toBe('xhigh')
-    // serviceTier 不支持，不能偷偷写进 settings/fastMode。
+    // 其他 Agent 的档位 ID 不能开启 Claude 快速模式。
     expect(query?.options?.settings).toBeUndefined()
     await until(() => notes(h, 'turn/started').length === 1)
     expect(notes(h, 'turn/started')[0]?.params).toMatchObject({
@@ -198,7 +198,7 @@ describe('Claude 模型/强度选择（桥层）', () => {
       { reasoningEffort: 'high', description: '' },
       { reasoningEffort: 'max', description: '' },
     ])
-    expect(rows[0]?.serviceTiers).toEqual([])
+    expect(rows[0]?.serviceTiers).toEqual(rows[0]?.supportsFastMode ? [{ id: 'fast', name: 'Fast', description: '' }] : [])
     expect(query?.modelReads).toBe(1)
     // 拿到真实表后广播一次，客户端据此替换会话开启前缓存的别名列表。
     expect(notes(h, 'qingcode/models/updated')).toHaveLength(1)
@@ -215,7 +215,7 @@ describe('Claude 模型/强度选择（桥层）', () => {
     h.bridge.shutdown()
   }, 10_000)
 
-  it('已有会话用 setModel / applyFlagSettings({effortLevel}) 切换，忽略 serviceTier', async () => {
+  it('已有会话用 setModel / applyFlagSettings({effortLevel}) 切换，忽略其他 Agent 的 serviceTier', async () => {
     const h = harness()
     await h.bridge.open({})
     request(h, 't0', 'thread/start', { cwd: '/work' })
@@ -242,7 +242,7 @@ describe('Claude 模型/强度选择（桥层）', () => {
       input: textInput('第二句'),
       model: 'haiku',
       effort: 'low',
-      serviceTier: 'fast',
+      serviceTier: 'priority',
     })
     await response(h, 'turn-b')
     expect(h.queries).toHaveLength(1)
@@ -267,6 +267,35 @@ describe('Claude 模型/强度选择（桥层）', () => {
     expect(notes(h, 'turn/started').at(-1)?.params).toMatchObject({ model: null, reasoningEffort: 'low' })
     h.bridge.shutdown()
   }, 10_000)
+
+  it('快速模式随会话启动，在线恢复标准，不可用时只提示一次', async () => {
+    const h = harness()
+    await h.bridge.open({})
+    request(h, 'thread', 'thread/start', { cwd: '/work' })
+    const threadId = (((await response(h, 'thread')).result as Json).thread as Json).id as string
+    const turn = async (id: string, extra: Json, result: Json = {}) => {
+      const completed = notes(h, 'turn/completed').length
+      request(h, id, 'turn/start', { threadId, input: textInput(id), ...extra })
+      expect(await response(h, id)).toHaveProperty('result.turn.status', 'inProgress')
+      h.queries[0]!.emit({ type: 'result', subtype: 'success', is_error: false, ...result })
+      await until(() => notes(h, 'turn/completed').length === completed + 1)
+    }
+    const blocked = { fast_mode_state: 'off', fast_mode_disabled_reason: 'extra_usage_disabled' }
+    await turn('a', { serviceTier: 'fast' }, blocked)
+    const query = h.queries[0]!
+    expect(query.options?.settings).toEqual({ fastMode: true })
+    await turn('b', { serviceTier: 'fast' }, blocked)
+    expect(query.flagCalls).toEqual([])
+    expect(notes(h, 'qingcode/pi/sessionNotice').map((note) => note.params)).toEqual([
+      expect.objectContaining({ threadId, kind: 'fastModeUnavailable', reason: 'extra_usage_disabled' }),
+    ])
+    await turn('c', { serviceTier: null }, blocked)
+    expect(query.flagCalls).toEqual([{ fastMode: false }])
+    expect(notes(h, 'qingcode/pi/sessionNotice')).toHaveLength(1)
+    await turn('d', { serviceTier: 'fast' }, { fast_mode_state: 'on' })
+    expect(query.flagCalls).toEqual([{ fastMode: false }, { fastMode: true }])
+    h.bridge.shutdown()
+  })
 
   it('强度切换失败保留已应用的模型，且消息只在用户重试成功后发送', async () => {
     const h = harness()

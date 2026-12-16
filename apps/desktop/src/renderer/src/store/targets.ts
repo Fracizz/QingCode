@@ -97,9 +97,10 @@ function saveSidebarIds(key: string, ids: string[]): void {
   }
 }
 
-/** 侧栏要铺开的目标：本机 + 用户加入的 + 当前活动目标，按目标列表顺序。 */
+/** 侧栏要铺开的目标：本机 + 用户加入的 + 当前活动目标，按目标列表顺序。已禁用的目标不显示，重新启用后恢复原位。 */
 export function sidebarTargets(targets: Target[], sidebarIds: string[], selectedId: string): Target[] {
-  return targets.filter((target) => target.id === 'local' || target.id === selectedId || sidebarIds.includes(target.id))
+  return targets.filter((target) => !isTargetDisabled(target)
+    && (target.id === 'local' || target.id === selectedId || sidebarIds.includes(target.id)))
 }
 
 export function needsSshPassword(target: Target | undefined): boolean {

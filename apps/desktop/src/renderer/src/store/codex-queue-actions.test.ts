@@ -256,9 +256,10 @@ describe('排队消息操作', () => {
       expect(calls().find((msg) => msg.method === 'thread/fork')?.params).toEqual({ threadId })
     } else {
       expect(methods()).not.toContain('thread/fork')
-      expect(calls().find((msg) => msg.method === 'thread/start')?.params).toMatchObject({ ephemeral: true })
+      expect(calls().find((msg) => msg.method === 'thread/start')?.params).toMatchObject({
+        ephemeral: true, developerInstructions: expect.stringContaining('侧聊'),
+      })
       expect(calls().at(-1)?.params.input).toMatchObject([
-        { type: 'text', text: '> 本轮问题：主聊原问题\n' },
         { type: 'text', text: '接着做' }, image,
       ])
     }
@@ -323,7 +324,9 @@ describe('排队消息操作', () => {
     await useCodex.getState().send('分支里做', { ...chat, input })
     expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'side-continue')).toBe(true)
     const fork = calls().find((msg) => msg.method === 'thread/fork')
-    expect(fork?.params).toEqual({ threadId, lastTurnId: 'active', ephemeral: true, excludeTurns: true })
+    expect(fork?.params).toEqual({
+      threadId, lastTurnId: 'active', ephemeral: true, excludeTurns: true, developerInstructions: expect.stringContaining('侧聊'),
+    })
     expect(calls().at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'forked-thread', input } })
     expect(methods()).not.toContain('thread/name/set')
     expect(pending()).toEqual([])

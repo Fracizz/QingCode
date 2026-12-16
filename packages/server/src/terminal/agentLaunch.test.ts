@@ -29,6 +29,12 @@ describe('agentTerminalArgs', () => {
 })
 
 describe('parseAgentLaunch', () => {
+  it('仅新建终端聊天保留入口标记，续接和其他 Agent 忽略它', () => {
+    expect(parseAgentLaunch({ kind: 'claude', newChat: true }).newChat).toBe(true)
+    expect(parseAgentLaunch({ kind: 'claude', from: 'abc', newChat: true }).newChat).toBeUndefined()
+    for (const kind of ['codex', 'pi']) expect(parseAgentLaunch({ kind, newChat: true }).newChat).toBeUndefined()
+  })
+
   it('拒绝非法会话 id 与无来源的分支', () => {
     expect(() => parseAgentLaunch({ kind: 'claude', from: 'a; rm -rf /' })).toThrow()
     expect(() => parseAgentLaunch({ kind: 'claude', fork: true })).toThrow()
@@ -38,6 +44,22 @@ describe('parseAgentLaunch', () => {
   it('保留合法字段并去掉空路径', () => {
     expect(parseAgentLaunch({ kind: 'codex', runtime: { codexPath: ' ', codexHome: '/h/.codex' }, from: 'abc', fork: true }, 'linux'))
       .toEqual({ kind: 'codex', runtime: { codexHome: '/h/.codex' }, from: 'abc', fork: true })
+  })
+
+  it('模型与强度只用于新建 Claude 会话，且只接受模型 ID 与官方档位', () => {
+    expect(parseAgentLaunch({ kind: 'claude', model: 'claude-opus-5-5[1m]', effort: 'high' }))
+      .toEqual({ kind: 'claude', model: 'claude-opus-5-5[1m]', effort: 'high' })
+    expect(() => parseAgentLaunch({ kind: 'claude', model: 'opus; rm -rf /' })).toThrow()
+    expect(() => parseAgentLaunch({ kind: 'claude', effort: 'turbo' })).toThrow()
+    expect(() => parseAgentLaunch({ kind: 'claude', from: 'abc', model: 'opus' })).toThrow()
+    expect(() => parseAgentLaunch({ kind: 'codex', effort: 'high' })).toThrow()
+  })
+
+  it('只有分支接受名称，换行和控制字符不会进入 CLI 参数', () => {
+    expect(parseAgentLaunch({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一\n阶段二\u001b（分支）' }))
+      .toEqual({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一 阶段二 （分支）' })
+    expect(parseAgentLaunch({ kind: 'claude', from: 'abc', forkName: '续接不能改名' }))
+      .toEqual({ kind: 'claude', from: 'abc' })
   })
 })
 
@@ -58,6 +80,19 @@ describe('planAgentLaunch', () => {
     // Codex 不能预先指定 id；pi 分支也不能。
     expect(planAgentLaunch({ kind: 'codex' }, deps()).info).toEqual({ kind: 'codex' })
     expect(planAgentLaunch({ kind: 'pi', from: 'p', fork: true }, deps()).info).toEqual({ kind: 'pi', from: 'p', fork: true })
+  })
+
+  it('新建 Claude 会话带模型；强度仅在已验证的 CLI 版本上传入', () => {
+    const launch = { kind: 'claude' as const, model: 'claude-sonnet-5-5', effort: 'xhigh' }
+    const current = planAgentLaunch(launch, deps(), undefined, '2.1.346')
+    expect(current.args[2]).toBe('/home/u/.local/bin/claude --session-id 11111111-2222-3333-4444-555555555555 --model claude-sonnet-5-5 --effort xhigh; exec /bin/zsh -l')
+    expect(current.effort).toBe('xhigh')
+    // 旧版或版本未知的 CLI 不认识 --effort 会直接退出，只传模型。
+    for (const version of ['2.1.300', undefined]) {
+      const old = planAgentLaunch(launch, deps(), undefined, version)
+      expect(old.args[2]).toBe('/home/u/.local/bin/claude --session-id 11111111-2222-3333-4444-555555555555 --model claude-sonnet-5-5; exec /bin/zsh -l')
+      expect(old.effort).toBeUndefined()
+    }
   })
 
   it('找不到可执行文件时交给 Shell 按 PATH 查找', () => {
@@ -131,6 +166,38 @@ describe('对话转终端：fork 在 Windows / POSIX 都只用官方参数', () 
       .toBe(`& 'C:\\bin\\pi.cmd' '--fork' 'pi-a'`)
   })
 
+  it('Claude 和 pi 创建分支时原生保存标题，标题通过环境交给 Shell', () => {
+    const forkName = "deploy's pkg & k3s（分支）"
+    const claude = planAgentLaunch({ kind: 'claude', from: 'old', fork: true, forkName }, posix(), undefined, '2.1.319')
+    const pi = planAgentLaunch({ kind: 'pi', from: 'old', fork: true, forkName }, posix(), undefined, '1.6.1')
+    expect(claude.args[2]).toContain('--fork-session --resume old --name="$QINGCODE_TERMINAL_FORK_NAME"')
+    expect(pi.args[2]).toContain('--fork old --name "$QINGCODE_TERMINAL_FORK_NAME"')
+    for (const plan of [claude, pi]) {
+      expect(plan.args.join(' ')).not.toContain(forkName)
+      expect(plan.env.QINGCODE_TERMINAL_FORK_NAME).toBe(forkName)
+      expect(plan.info.forkName).toBe(forkName)
+    }
+  })
+
+  it('Windows 批处理垫片不会将标题标点解释为命令或变量', () => {
+    const plan = planAgentLaunch({ kind: 'pi', from: 'old', fork: true, forkName: '"A&B | %PATH%! (fork)' }, win(), undefined, '1.6.1')
+    expect(plan.args[3]).toContain("'--fork' 'old' '--name' $env:QINGCODE_TERMINAL_FORK_NAME")
+    expect(plan.env.QINGCODE_TERMINAL_FORK_NAME).toBe('＂A＆B ｜ ％PATH％！ （fork）')
+  })
+
+  it('旧版 CLI、Codex 和直接续接沿用原启动参数', () => {
+    const forkName = '阶段一（分支）'
+    for (const [kind, version, fork] of [
+      ['claude', '2.1.75', true], ['pi', '0.77.0', true], ['codex', '0.175.0', true],
+      ['claude', undefined, true], ['claude', '2.1.319', false],
+    ] as const) {
+      const plan = planAgentLaunch({ kind, from: 'old', fork, forkName }, posix(), undefined, version)
+      expect(plan.args[2]).not.toContain('--name')
+      expect(plan.env.QINGCODE_TERMINAL_FORK_NAME).toBeUndefined()
+      expect(plan.info.forkName).toBeUndefined()
+    }
+  })
+
   it('启动命令不带自动审批或 prompt 注入参数', () => {
     for (const factory of [posix, win]) {
       for (const launch of [
@@ -140,6 +207,9 @@ describe('对话转终端：fork 在 Windows / POSIX 都只用官方参数', () 
       ] as const) {
         const command = planAgentLaunch(launch, factory()).args.join(' ')
         expect(command).not.toMatch(/dangerously|bypassPermissions|--print|\s-p\b/)
+        // 放权只能由会话内确认后的重启附带，启动请求里的同名字段一律忽略。
+        const parsed = parseAgentLaunch({ ...launch, fullAccess: true, access: 'fullAccess', args: ['--dangerously-skip-permissions'] })
+        expect(planAgentLaunch(parsed, factory()).args.join(' ')).not.toMatch(/dangerously|bypassPermissions/)
         // 对话侧会话 id 原样交给 CLI，保证官方 CLI 能认出原会话。
         expect(command).toContain(launch.from)
       }

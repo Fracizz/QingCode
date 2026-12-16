@@ -1,0 +1,154 @@
+package com.qingcode.next;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.net.SocketTimeoutException;
+import java.net.URL;
+
+final class NativeHub {
+  private final SecureStorage storage;
+
+  NativeHub(SecureStorage storage) {
+    this.storage = storage;
+  }
+
+  JSONObject login(Object code) throws Exception {
+    HubLogin next = HubLogin.parse(code);
+    if (readLogin() != null) throw new BridgeException("bad_request", "请先退出登录，再连接其他 Hub 账号。");
+    devices(next);
+    saveLogin((String) code);
+    return session(next);
+  }
+
+  JSONObject status() throws Exception {
+    return session(readLogin());
+  }
+
+  JSONObject logout() throws Exception {
+    saveLogin(null);
+    return session(null);
+  }
+
+  JSONObject devices() throws Exception {
+    return devices(requireLogin());
+  }
+
+  JSONObject revoke(Object raw) throws Exception {
+    if (!(raw instanceof String) || ((String) raw).trim().isEmpty() || ((String) raw).length() > 128) {
+      throw new BridgeException("bad_request", "请选择有效的 Hub 设备。");
+    }
+    JSONObject result = exchange(requireLogin(), "/v1/revoke", new JSONObject().put("id", raw));
+    if (!Boolean.TRUE.equals(result.opt("ok"))) throw invalidResponse();
+    return new JSONObject().put("ok", true);
+  }
+
+  private static JSONObject devices(HubLogin login) throws Exception {
+    JSONArray raw = exchange(login, "/v1/devices", null).optJSONArray("devices");
+    if (raw == null) throw invalidResponse();
+    JSONArray devices = new JSONArray();
+    for (int i = 0; i < raw.length(); i++) {
+      JSONObject row = raw.optJSONObject(i);
+      if (row == null) throw invalidResponse();
+      devices.put(device(row, login.key));
+    }
+    return new JSONObject().put("devices", devices);
+  }
+
+  private static JSONObject exchange(HubLogin login, String path, JSONObject body) throws BridgeException {
+    Object result;
+    try {
+      result = PinnedHttps.exchangeJson(new URL("https://" + login.endpoint() + path),
+        login.fingerprint, login.key, body);
+    } catch (BridgeException error) {
+      // Hub 的错误正文可能包含请求数据，桥上只回传固定的本地提示。
+      switch (error.code) {
+        case "unauthorized": throw new BridgeException("unauthorized", "Hub 拒绝了访问请求。");
+        case "gateway": throw new BridgeException("gateway", "未找到该 Hub 记录。");
+        case "protocol": throw invalidResponse();
+        default: throw new BridgeException("server", "Hub 无法完成请求。");
+      }
+    } catch (SocketTimeoutException error) {
+      throw new BridgeException("network", "等待 Hub 响应超时。");
+    } catch (Exception error) {
+      if (PinnedHttps.isFingerprintFailure(error)) {
+        throw new BridgeException("fingerprint", "Hub 证书指纹与登录码不一致。");
+      }
+      throw new BridgeException("network", "无法连接到 Hub。");
+    }
+    if (!(result instanceof JSONObject)) throw invalidResponse();
+    return (JSONObject) result;
+  }
+
+  private static JSONObject device(JSONObject row, String key) throws JSONException, BridgeException {
+    String id = publicString(row, "id", 128, key);
+    String name = publicString(row, "name", 255, key);
+    String host = publicString(row, "host", 253, key);
+    String fingerprint = publicString(row, "fingerprint", 64, key);
+    Object online = row.opt("online");
+    long port = integer(row, "port", 1, 65535);
+    long lastSeenAt = integer(row, "lastSeenAt", 0, 8640000000000000L);
+    long bytes = integer(row, "bytes", 0, 9007199254740991L);
+    if (!HubLogin.validHost(host) || !HubLogin.validFingerprint(fingerprint) || !(online instanceof Boolean)) {
+      throw invalidResponse();
+    }
+    // 只回传管理界面需要的字段，避免未知字段（包括任何设备密钥）进入页面。
+    JSONObject result = new JSONObject().put("id", id).put("name", name).put("host", host)
+      .put("port", port).put("fingerprint", fingerprint).put("online", online)
+      .put("lastSeenAt", lastSeenAt).put("bytes", bytes);
+    Object user = row.opt("user");
+    if (user instanceof String && ((String) user).matches("[a-z][a-z0-9_-]{0,39}")) result.put("user", user);
+    return result;
+  }
+
+  private static String publicString(JSONObject row, String field, int limit, String key) throws BridgeException {
+    Object raw = row.opt(field);
+    if (!(raw instanceof String)) throw invalidResponse();
+    String value = (String) raw;
+    if (value.isEmpty() || value.length() > limit || value.contains(key)) throw invalidResponse();
+    return value;
+  }
+
+  private static long integer(JSONObject row, String field, long min, long max) throws BridgeException {
+    Object raw = row.opt(field);
+    if (!(raw instanceof Number)) throw invalidResponse();
+    double value = ((Number) raw).doubleValue();
+    if (!Double.isFinite(value) || value != Math.floor(value) || value < min || value > max) throw invalidResponse();
+    return (long) value;
+  }
+
+  private HubLogin requireLogin() throws BridgeException {
+    HubLogin login = readLogin();
+    if (login == null) throw new BridgeException("unauthorized", "请先登录 QingCode Hub。");
+    return login;
+  }
+
+  private HubLogin readLogin() throws BridgeException {
+    try {
+      String code = storage.getHubLogin();
+      return code == null ? null : HubLogin.parse(code);
+    } catch (Exception error) {
+      throw new BridgeException("storage", "无法从系统凭据存储读取已保存的 Hub 登录信息。");
+    }
+  }
+
+  private void saveLogin(String code) throws BridgeException {
+    try {
+      storage.setHubLogin(code);
+    } catch (Exception error) {
+      if (code == null) throw new BridgeException("storage", "无法移除已保存的 Hub 登录信息。");
+      throw new BridgeException("storage", "无法在安全的系统凭据存储中保存 Hub 登录信息。");
+    }
+  }
+
+  private static JSONObject session(HubLogin login) throws JSONException {
+    JSONObject result = new JSONObject();
+    if (login != null) result.put("endpoint", login.endpoint());
+    return result;
+  }
+
+  private static BridgeException invalidResponse() {
+    return new BridgeException("protocol", "Hub 返回了无效响应。");
+  }
+}

@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases"><img src="https://img.shields.io/github/v/release/Fracizz/QingCode?include_prereleases&sort=date&label=release&labelColor=333333&color=4ECDB5" alt="latest release" /></a>
+  <a href="https://github.com/Fracizz/QingCode/releases"><img src="https://img.shields.io/github/downloads/Fracizz/QingCode/total?label=downloads&labelColor=333333&color=4ECDB5" alt="total downloads" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="platforms" />
 </p>
 
@@ -38,7 +39,7 @@
 3. Open QingCode. The local target is available by default. Add remote machines from the sidebar or **Settings → Connections**.
 4. Click **Add project (+)** next to Workspaces in the sidebar and pick a host and project directory. Confirm whether to trust the project the first time you open it.
 5. Press `Ctrl+N` for a new session, choose the agent, model, and access mode in the composer, and send a message.
-6. To continue on your phone, enable the gateway in **Settings → Mobile connection** and scan the pairing code with the Android app.
+6. To continue on your phone, enable the gateway in **Settings → Mobile access** and scan the pairing code with the Android app.
 
 Upgrading from the old QingCode? See [Migrating from the old version](#migrating-from-the-old-version).
 

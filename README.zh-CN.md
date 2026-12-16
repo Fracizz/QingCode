@@ -21,6 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases"><img src="https://img.shields.io/github/v/release/Fracizz/QingCode?include_prereleases&sort=date&label=release&labelColor=333333&color=4ECDB5" alt="最新版本" /></a>
+  <a href="https://github.com/Fracizz/QingCode/releases"><img src="https://img.shields.io/github/downloads/Fracizz/QingCode/total?label=%E6%80%BB%E4%B8%8B%E8%BD%BD%E9%87%8F&labelColor=333333&color=4ECDB5" alt="总下载量（含旧版）" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="支持平台" />
 </p>
 
@@ -38,7 +39,7 @@
 3. 打开 QingCode。桌面版会用自带的 Node.js 启动本机服务，无需另外安装 Node.js。远程机器可在侧栏或「设置 → 连接」中添加。
 4. 点击侧栏「工作区」右侧的 **新增项目（＋）**，选择主机和项目目录。首次打开时确认是否信任该项目。
 5. 按 `Ctrl+N` 新建对话，在输入框选择 Agent、模型和访问模式后发送消息。
-6. 需要在手机上继续时，到「设置 → 手机连接」启用网关，用 Android 端扫码配对。
+6. 需要在手机上继续时，到「设置 → 移动端访问」启用网关，用 Android 端扫码配对。
 
 从旧版 QingCode 升级见[从旧版迁移](#从旧版迁移)。
 

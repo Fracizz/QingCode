@@ -1,4 +1,4 @@
-import { memo, useCallback, useSyncExternalStore } from 'react'
+import { memo, useCallback, useRef, useSyncExternalStore } from 'react'
 import { FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -26,28 +26,32 @@ function ReplyTime({ completedAtMs, className }: { completedAtMs: number; classN
   return time && <time className={className} dateTime={time.dateTime} data-qn-tip={time.full}>{time.label}</time>
 }
 
-function AgentMessage({ id, text, streaming, completedAtMs, showStreamingDots, onFork }: {
-  id: string; text: string; streaming: boolean; completedAtMs?: number; showStreamingDots?: boolean
+function AgentMessage({ id, text, model, streaming, completedAtMs, showStreamingDots, onFork }: {
+  id: string; text: string; model?: string; streaming: boolean; completedAtMs?: number; showStreamingDots?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
 }) {
+  const content = useRef<HTMLDivElement>(null)
   return (
     <div className="group/msg">
       {!streaming && completedAtMs !== undefined && <ReplyTime completedAtMs={completedAtMs} className="mb-1 block text-ui-sm tabular-nums text-qn-muted" />}
-      <div className={cn('qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
+      <div ref={content} className={cn('qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
-      {!streaming && <MessageActions markdown={text} onContinue={onFork?.(id)} />}
+      {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onContinue={onFork?.(id)} />}
     </div>
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, waitDeadline }: { activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number }) {
+export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled }: {
+  activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; stalled?: string | null
+}) {
   const subscribe = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
   const waiting = useSyncExternalStore(subscribe, () => quietTurnLabel(waitDeadline))
-  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : waiting ?? backgroundLabel ?? t('正在处理…')
+  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? backgroundLabel ?? t('正在处理…')
   return (
     <FeedbackRow
       message={message}
+      dismissible={false}
       icon={<ThinkingIndicator paused={activity === 'input' || activity === 'pending'} />}
       className="qn-message-activity text-ui leading-6 text-qn-muted"
     />
@@ -78,8 +82,11 @@ type MessageItemProps = {
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
   revisionScope?: string
   continueAction?: ContinueAction
+  retryAction?: ContinueAction
   /** 重发会分出新会话时的说明；有值时编辑框里常驻显示。 */
   editNote?: string
+  /** 由用户在原终端另选历史消息和恢复范围。 */
+  onOpenRewindMenu?: () => void
   /** 把文件回到这条消息所在轮次开始前。 */
   onRewind?: () => void
 }
@@ -89,15 +96,15 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, revisionScope, onRewind, continueAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
         onEdit={onEdit} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
-        onRewind={item.pending ? undefined : onRewind} />
+        retryAction={retryAction} onRewind={item.pending ? undefined : onRewind} onOpenRewindMenu={onOpenRewindMenu} />
     case 'agent':
       return item.text.trim()
-        ? <AgentMessage id={item.id} text={item.text} streaming={item.streaming === true}
+        ? <AgentMessage id={item.id} text={item.text} model={item.model} streaming={item.streaming === true}
           completedAtMs={replyTimeInSummary ? undefined : item.completedAtMs} showStreamingDots={showStreamingDots} onFork={onFork} />
         : null
     case 'reasoning':

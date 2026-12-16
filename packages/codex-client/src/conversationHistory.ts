@@ -134,6 +134,8 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   if (turns.size || previous?.turns) next.turns = [...turns.values()]
   if (status === 'running') {
     next.activity = reportedActivity === 'pending' || reportedActivity === 'input' ? reportedActivity : 'running'
+    // 刚打开的运行中会话不知道此前多久没有进展，从现在算起，避免误报。
+    next.lastProgressAtMs = (activeTurnId && previous?.activeTurnId === activeTurnId ? previous.lastProgressAtMs : undefined) ?? Date.now()
     if (activeTurnId && previous?.activeTurnId === activeTurnId) {
       next.error = previous.error
       next.retry = previous.retry

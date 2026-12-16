@@ -1,43 +1,53 @@
-import { ArrowDown, Bot, Copy, Ellipsis, FileText, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
-import { useProjectTerminalSync, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
+import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
+import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
+import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { agentLabel, agentPlaceholder, sessionKey } from '../agents'
+import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
 import { getCorrectedBrowserWidth, subscribeToBrowserWidth } from '../browserViewport'
+import { useResumeGrace } from '../calmWarning'
 import { readChatFont } from '../chatFont'
+import { useTurnStall } from '../useTurnStall'
 import { dismissToast, toast } from '../toast'
 import { copyWithFeedback } from '../clipboard'
+import { browserBuild } from '../browserGateway'
+import { startProjectDownload } from '../downloads'
+import { sandboxDownloadLocation, projectRpc } from '../projectApi'
+import { basename } from '../fileLinks'
+import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { getGateway } from '../client'
 import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { activeConnection } from '../store/chatState'
-import { chatTimeline, isChatVisible, replyPhase } from '../chatGroups'
+import { chatTimeline, isChatVisible, replyProgressLabel } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences, workspaceProject } from '../workspace'
 import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
+import { ChatReadingArea } from './ChatReadingArea'
+import { ChatHeader, ChatSurface } from './ChatSurface'
 import { ChatTranscript } from './ChatTranscript'
 import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
 import { CodexThreadActions } from './CodexThreadActions'
+import { mobileHistoryScope } from './InputHistoryDialog'
 import { Composer } from './Composer'
 import { ContextUsage } from './ContextUsage'
 import { FileActionsContext, MessageItem, type FileActions } from './MessageItem'
 import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
-import { scrollToPendingCard, usePendingCardsInView } from './pendingCards'
-import { ProjectTools, type ProjectToolAction } from './ProjectTools'
+import { usePendingAttention } from './pendingCards'
+import { DownloadConfirm, ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
 import { SessionSwitcher } from './SessionSwitcher'
 import { skillsKey, useSkills } from '../skills'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
-import { Button, Dialog, Empty, Header, Note, SheetAction } from './ui'
+import { Button, Dialog, Note, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const NO_ITEMS: ItemView[] = []
@@ -87,7 +97,7 @@ export function ChatPage() {
   )
 }
 
-function ChatComposer(props: Omit<Extract<ComponentProps<typeof Composer>, { queuedEdit?: undefined }>, 'text' | 'images' | 'annotations'>) {
+function ChatComposer(props: Omit<Extract<ComponentProps<typeof Composer>, { queuedEdit?: undefined; terminal?: never }>, 'text' | 'images' | 'annotations'>) {
   const text = useApp((state) => state.draftText)
   const images = useApp((state) => state.draftImages)
   const annotations = useApp((state) => state.annotations)
@@ -147,6 +157,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const sending = useApp((s) => s.sending)
   const setDraftText = useApp((s) => s.setDraftText)
   const eventsConnected = useApp((s) => s.eventsConnected)
+  const resuming = useResumeGrace()
   const targetReady = useApp((s) => !!selectedTargetId && s.targetStates[selectedTargetId]?.state === 'ready')
   const needsRepair = useApp((s) => (activeId ? s.needsRepair[activeId] : undefined))
   const beginRepair = useApp((s) => s.beginRepair)
@@ -165,7 +176,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   const chatKey = JSON.stringify([activeId, fingerprint, selectedTargetId, selectedAgent, selectedProjectId, selectedThreadId, localDraft?.id])
   const historyScope = activeId && selectedTargetId
-    ? JSON.stringify([activeId, fingerprint ?? null, selectedTargetId, selectedProjectId]) : null
+    ? mobileHistoryScope(activeId, fingerprint, selectedTargetId, selectedProjectId) : null
   const hasInputHistory = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope).length > 0)
   const [historyDialogKey, setHistoryDialogKey] = useState<string | null>(null)
   useEffect(() => { setHistoryDialogKey(null) }, [chatKey])
@@ -184,7 +195,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const activeCommand = commandDialog?.key === chatKey ? commandDialog.id : null
   const commandMessage = commandFeedback?.key === chatKey ? commandFeedback.message : null
   const [chatFont] = useState(readChatFont)
-  const [selection, setSelection] = useState<{ key: string; text: string } | null>(null)
   const previewKey = activeId && selectedTargetId
     ? draftKey(activeId, selectedTargetId, selectedProjectId, selectedAgent, localDraft ? `draft:${localDraft.id}` : selectedThreadId, fingerprint ?? null)
     : null
@@ -248,6 +258,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const waitDeadline = quietTurnDeadline(selectedAgent, view, !!(!cached && eventsConnected && targetReady && session?.opened && !session.linkInterrupted))
   const subscribeToWait = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
   const waiting = useSyncExternalStore(subscribeToWait, () => quietTurnLabel(waitDeadline))
+  const stalled = useTurnStall(view, !!(!cached && eventsConnected && targetReady && session?.opened && !session.linkInterrupted))
   const currentStop = running && stopRequest?.chatKey === chatKey && stopRequest.turnId === interruptTurnIdOf(view) ? stopRequest : null
   const stopping = currentStop !== null
   // 中断失败回来时本轮可能已结束或已切走，只对仍在运行的同一轮提示失败。
@@ -270,7 +281,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
-        : waiting ?? (waitingForTurnItems ? null : t('{agent} {phase}…', { agent: agentLabel(selectedAgent), phase: replyPhase(items, activeItemIds) }))
+        : stalled ?? waiting ?? (waitingForTurnItems ? null : replyProgressLabel(agentLabel(selectedAgent), items, activeItemIds))
     : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
@@ -299,8 +310,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const pendingSteerCount = useMemo(() => items.filter((item) => item.kind === 'user' && item.pendingSteer).length, [items])
   const loadEarlierHistory = useApp((s) => s.loadEarlierHistory)
   const liveHistoryCursor = eventsConnected && !cached ? view?.historyCursor : null
-  const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom, enterFrom,
-    updateScroll, showEarlier, showNewer, jumpToLatest } = useChatScroll({
+  const scroll = useChatScroll({
     chatKey, timeline, historyCursor: liveHistoryCursor, approvalCount: approvals.length,
     progress, interrupted, turnError: currentError, pendingSteerCount, loadEarlierHistory,
     readingPosition: cached?.position,
@@ -309,31 +319,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         { targetId: selectedTargetId, agent: selectedAgent, threadId: selectedThreadId }, position) }
       : undefined,
   })
-  const pendingCards = approvals.length + asyncQuestionCards
-  const pendingCardsInView = usePendingCardsInView(scrollRef, pendingCards)
-  const attention = pendingCards > 0 && !pendingCardsInView ? {
-    kind: approvals.every((item) => item.questions?.length) ? 'answer' as const : 'approval' as const,
-    count: pendingCards,
-    onClick: () => scrollToPendingCard(scrollRef.current, jumpToLatest),
-  } : null
+  const { scrollRef, firstVisible, lastVisible, enterFrom, jumpToLatest } = scroll
+  const attention = usePendingAttention(scrollRef, jumpToLatest, approvals.length + asyncQuestionCards,
+    approvals.every((item) => !!item.questions?.length))
   const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
-
-  useLayoutEffect(() => {
-    const capture = () => {
-      const range = window.getSelection()
-      const transcript = scrollRef.current
-      const text = range && transcript?.contains(range.anchorNode) && transcript.contains(range.focusNode)
-        ? range.toString().trim().slice(0, 4000) : ''
-      setSelection(text ? { key: chatKey, text } : null)
-    }
-    document.addEventListener('selectionchange', capture)
-    return () => document.removeEventListener('selectionchange', capture)
-  }, [chatKey])
 
   const project = projects.find((item) => item.id === selectedProjectId)
   // 会话仍在 Agent 终端里运行时对话只读，输入转到终端；终端因空闲休眠结束时「在终端中继续」按原会话续接。
   useProjectTerminalSync(project)
   const terminalLink = useTerminalThreadLink(activeId, project?.targetId, project?.id, selectedAgent, selectedThreadId)
+  useMarkTerminalSeen(activeId, project?.targetId, project?.id, terminalLink?.termId, terminalLink?.status?.state === 'done')
   const terminalHibernated = useTerminalThreadHibernated(activeId, project?.targetId, project?.id, selectedAgent, selectedThreadId)
   // 与电脑侧栏一致：在终端里运行的对话点开即进终端。列表点击时终端关联可能还没同步到，
   // 打开后短时间内查到关联就自动转一次；之后（含从终端返回）停在只读对话页，不再强制跳转。
@@ -359,7 +354,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     || (firstUser?.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ').trim().slice(0, 60) : '')
   const subtitleProject = threadTitle ? project?.name : undefined
   const statusLabel = !selectedThreadId ? null : versionIncompatible ? t('版本不兼容')
-    : !eventsConnected ? t('等待重连') : syncError ? t('对话同步未完成') : syncing ? t('正在同步对话…')
+    : !eventsConnected ? resuming ? t('正在同步对话…') : t('等待重连') : syncError ? t('对话同步未完成') : syncing ? t('正在同步对话…')
     : sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)]
   const cwd = currentCwd({ projects, selectedProjectId })
   // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。
@@ -395,14 +390,38 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   }, [commandThreadId, skillRpc, commandPhase, eventsConnected])
   const imageUnavailable = resolveSelection(models ?? [], modelPrefs).model?.imageInput === false
     ? t('当前模型不支持图片') : undefined
+  const [download, setDownload] = useState<ComponentProps<typeof BrowserDownloadDialog> | null>(null)
+  const downloadRequest = useRef(0)
+  useEffect(() => {
+    setDownload(null)
+    return () => { downloadRequest.current++ }
+  }, [chatKey])
+  const downloadSandbox = useCallback(async (path: string) => {
+    if (!activeId || !selectedTargetId) return
+    const location = sandboxDownloadLocation(selectedTargetId, path)
+    if (!location) return
+    // 快速点按多个附件时，只展示最后一次选择的文件，切换会话后忽略旧响应。
+    const request = ++downloadRequest.current
+    try {
+      const { size } = await projectRpc<{ size: number }>(location.project, 'mobile.files.read',
+        { path: location.path, offset: 0, length: 1 }, activeId)
+      const state = useApp.getState()
+      if (request !== downloadRequest.current || state.activeId !== activeId || state.selectedTargetId !== selectedTargetId) return
+      const file = { path: location.path, name: basename(path), size }
+      setDownload({ desktopId: activeId, project: location.project, file, onClose: () => setDownload(null) })
+    } catch (error) {
+      if (request === downloadRequest.current) toast(friendlyError(error, t('下载失败')), { tone: 'error' })
+    }
+  }, [activeId, selectedTargetId])
   const fileActions = useMemo<FileActions>(() => ({
+    downloadSandbox,
     cwd,
     skillPath: (name) => skills?.find((skill) => skill.name === name)?.path,
     openFile: (location) => void openFile(location),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
     annotateDiff: selectedThreadId && previewKey ? (text) => setQuote({ key: chatKey, text }) : undefined,
     diffHasSourceLines: selectedAgent === 'codex',
-  }), [cwd, openFile, openDiff, skills, selectedThreadId, selectedAgent, previewKey, chatKey])
+  }), [cwd, downloadSandbox, openFile, openDiff, skills, selectedThreadId, selectedAgent, previewKey, chatKey])
   const loadSandboxImage = useMemo(() => connection && selectedTargetId
     ? (url: string) => getGateway().rpc(connection, 'mobile.image.preview', { targetId: selectedTargetId, url })
     : null, [connection, selectedTargetId])
@@ -456,7 +475,16 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     ...(AGENT_CAPABILITIES[selectedAgent].sessionStoragePath ? [{ icon: FileText, label: t('复制对话存储路径'), disabled: copying,
       onClick: () => void copyConversation('storagePath') }] : []),
   ] : []
+  // 与桌面侧栏相同，Claude SDK 和 pi 在运行中从最近已结束的轮次分支。
+  const needsForkBoundary = selectedAgent !== 'codex' && isActiveThread(sessionStatus(view, thread?.activity))
+  const forkBoundary = needsForkBoundary ? view?.turns?.findLast((turn) => turn.outcome)?.id : undefined
   const conversationActions: ProjectToolAction[] = [
+    ...(selectedThreadId && selectedTargetId && view && !terminalLink && AGENT_CAPABILITIES[selectedAgent].fork
+      && mobileChatEnabled(agentSettings, selectedTargetId, selectedAgent) ? [{
+      icon: GitBranch, label: t('创建分支对话'),
+      disabled: syncing || !eventsConnected || !session?.opened || commandPending || (needsForkBoundary && !forkBoundary),
+      onClick: () => void forkFromTurn(forkBoundary),
+    }] : []),
     ...(hasInputHistory ? [{ icon: History, label: t('输入历史'), disabled: sending, onClick: () => setHistoryDialogKey(chatKey) }] : []),
     ...copyActions,
     ...(subagents.length ? [{ icon: Bot, label: `${t('子代理')} · ${subagents.length}`, onClick: () => changeDockSheet('subagents') }] : []),
@@ -469,7 +497,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       icon: SquareTerminal, label: t('在终端中继续'), disabled: syncing || !eventsConnected || (!terminalHibernated && !session?.opened),
       onClick: () => launchTerminal(activeId, project, terminalHibernated
         ? { kind: selectedAgent, from: selectedThreadId }
-        : { kind: selectedAgent, from: selectedThreadId, fork: true }),
+        : { kind: selectedAgent, from: selectedThreadId, fork: true }, threadTitle),
     }] : []),
   ]
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
@@ -566,7 +594,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     return () => void forkFromTurn(turnId)
   }
 
-  async function forkFromTurn(turnId: string) {
+  async function forkFromTurn(turnId?: string) {
     if (commandPending) return
     setCommandPending(true)
     try {
@@ -602,26 +630,20 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   return (
     <SandboxImageLoaderContext.Provider value={loadSandboxImage}>
-      <Header
-        className="qn-chat-header"
-        title={threadTitle || project?.name || t('对话')}
-        icon={!wide && (
-          <Button variant="ghost" className="qn-header-icon qn-header-island size-[44px] shrink-0" onClick={switchSession}
-            aria-label={t('切换对话')} title={t('切换对话')} aria-haspopup="dialog" aria-expanded={drawerOpen}>
-            <MenuLinesIcon />
-          </Button>
-        )}
-        subtitle={
-          // 项目名可能很长：只让项目名截断，状态与 Agent 始终可见。
-          <span className="flex min-w-0 items-center gap-1">
-            {statusLabel && <span className="shrink-0">{statusLabel} ·</span>}
-            {subtitleProject && <span className="min-w-0 truncate">{subtitleProject}</span>}
-            <span className="shrink-0">{subtitleProject ? '· ' : ''}{agentLabel(selectedAgent)}</span>
-          </span>
-        }
-        right={(!wide || project || conversationActions.length > 0) && (
-          // 右侧操作收进一个悬浮按钮组，与左侧会话切换按钮呼应，标题区不再被分隔线截断。
-          <div className="qn-header-island">
+      {download && download.desktopId === activeId && download.project.targetId === selectedTargetId && (
+        browserBuild ? <BrowserDownloadDialog {...download} /> : (
+          <DownloadConfirm file={download.file} onClose={download.onClose} onConfirm={() => {
+            download.onClose()
+            void startProjectDownload(download.desktopId, download.project, download.file)
+              .catch((error) => toast(friendlyError(error, t('下载失败')), { tone: 'error' }))
+          }} />
+        )
+      )}
+      <ChatHeader title={threadTitle || project?.name || t('对话')} project={subtitleProject || undefined}
+        agent={agentLabel(selectedAgent)} status={statusLabel}
+        switchSession={!wide ? { onClick: switchSession, open: drawerOpen } : undefined}
+        actions={(!wide || project || conversationActions.length > 0) && (
+          <>
             {/* 常驻新建入口：不必先回到会话列表；无当前项目时由按钮内弹出项目选择。 */}
             {!wide && <NewSessionButton project={project} projects={projects} iconOnly icon={MessageCirclePlus} className="qn-header-icon h-[44px] w-[50px] shrink-0" />}
             {/* 对话中直接进入项目文件、终端等页面，不必先退回项目列表。 */}
@@ -630,7 +652,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             {!project && conversationActions.length > 0 && <Button variant="ghost" className="qn-header-icon size-[44px]"
               aria-label={t('对话操作')} aria-haspopup="dialog" aria-expanded={conversationMenu === chatKey}
               onClick={() => setConversationMenu(chatKey)}><Ellipsis size={20} aria-hidden /></Button>}
-          </div>
+          </>
         )}
       />
       {!project && conversationMenu === chatKey && (
@@ -643,7 +665,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </Dialog>
       )}
       {needsRepair && activeId && (
-        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2">
+        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2 empty:hidden">
           <Note
             tone="warn"
             message={t('电脑连接需要重新配对')}
@@ -652,82 +674,55 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           />
         </div>
       )}
-      {eventsConnected && syncError && (
-        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2" role="status">
-          <Note message={syncError} tone="warn" actionLabel={t('重试')}
+      {eventsConnected && syncError && !isMissingPiExecutable(syncError) && (
+        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2 empty:hidden" role="status">
+          <Note key={chatKey} message={syncError} tone="warn" actionLabel={t('重试')}
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>
       )}
-      <div className="qn-chat-surface" style={{ '--chat-font': `${chatFont}px` } as CSSProperties}>
-        <div className="relative flex min-h-0 flex-1 flex-col">
-          <div ref={scrollRef} className="qn-body qn-scroll qn-pull-scroll" onScroll={updateScroll} aria-busy={reconnectPull.refreshing}>
-            {!versionIncompatible && !syncing && session?.openError && (
-              <Note message={session.openError} tone="error" actionLabel={t('重试')}
-                onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
-            )}
-            {!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted && <Empty>{t('发送消息开始对话。')}</Empty>}
-            <div ref={contentRef} className="space-y-4">
-              {(firstVisible > 0 || liveHistoryCursor) && (
-                <Button variant="ghost" className="mx-auto flex" disabled={historyLoading} onClick={() => void showEarlier()}>
-                  {historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}
-                </Button>
-              )}
-              {historyError && <Note message={historyError} tone="error" />}
-              <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
-                view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
-                currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
-                interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={currentError} retry={retry}
-                submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
-                  ? () => void cancelLocalDraftSend() : undefined}
-                requestsOffline={threadActionOffline} replyOffline={threadActionOffline || sending}
-                onQuote={(text) => setQuote({ key: chatKey, text })}
-                revisionFor={revisionFor} forkAction={forkAction} />
-              {lastVisible < timeline.length && (
-                <Button variant="ghost" className="mx-auto flex" onClick={showNewer}>{t('查看较新消息')}</Button>
-              )}
-            </div>
-          </div>
-          {reconnectPull.indicator}
-          {/* 右上角保留子代理记录入口，也会提示任务清单、后台任务和不在屏幕内的待回答、待审批。 */}
-          <FileActionsContext.Provider value={fileActions}>
+      <ChatSurface font={chatFont}
+        reading={<ChatReadingArea chatKey={chatKey} items={items} entries={timeline} scroll={scroll} refresh={reconnectPull}
+          cursor={liveHistoryCursor} hasEarlier={!!liveHistoryCursor} loadEarlier={() => loadEarlierHistory(() => {})}
+          onQuote={(text) => setQuote({ key: chatKey, text })}
+          empty={!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted}
+          notice={!versionIncompatible && !syncing && session?.openError && !isMissingPiExecutable(session.openError) && (
+            <Note key={chatKey} message={session.openError} tone="error" actionLabel={t('重试')}
+              onAction={() => { if (selectedTargetId) void ensureOpen(selectedTargetId, selectedAgent) }} />
+          )}
+          status={<FileActionsContext.Provider value={fileActions}>
             <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}
               scrollRef={scrollRef} plan={view?.plan} running={running} subagents={subagents} threads={relatedThreads}
               rpc={eventsConnected && session?.opened ? session.rpc : null} attention={attention}
               renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
-          </FileActionsContext.Provider>
-          {(selection?.key === chatKey || awayFromBottom) && (
-            <div className="qn-chat-float-actions">
-              {selection?.key === chatKey && (
-                <Button className="qn-quote-selection"
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => { setQuote(selection); window.getSelection()?.removeAllRanges(); setSelection(null) }}>
-                  {t('引用选中文字')}
-                </Button>
-              )}
-              {awayFromBottom && (
-                <Button variant="ghost" className="qn-jump-latest" aria-label={t('回到最新消息')} onClick={jumpToLatest}>
-                  <ArrowDown size={18} strokeWidth={1.9} aria-hidden />
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-        <QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />
+          </FileActionsContext.Provider>}>
+          <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
+            view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
+            currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
+            interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={currentError} retry={retry}
+            submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
+              ? () => void cancelLocalDraftSend() : undefined}
+            requestsOffline={threadActionOffline} replyOffline={threadActionOffline || sending}
+            onQuote={(text) => setQuote({ key: chatKey, text })}
+            revisionFor={revisionFor} forkAction={forkAction} />
+        </ChatReadingArea>}
+        queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />}
+        notices={<>
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
-          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2">
-            <Note tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}
+          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">
+            <Note key={chatKey} tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}
               actionLabel={pendingDraftAction}
               onAction={() => void (canOpenOriginal
                 ? useApp.getState().continueLocalDraftConversation() : cancelLocalDraftSend())} />
           </div>
         )}
         {terminalLink && project && activeId && (
-          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2">
-            <Note message={t('该对话正在终端中运行，请在终端里继续输入。')} actionLabel={t('转到终端')}
+          <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">
+            <Note key={chatKey} message={t('该对话正在终端中运行，请在终端里继续输入。')} actionLabel={t('转到终端')}
               onAction={() => focusTerminal(activeId, project, terminalLink.termId)} />
           </div>
         )}
-        <ChatComposer
+        </>}
+        composer={<ChatComposer
           key={chatKey}
           piExtensionUi={view?.piExtensionUi}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
@@ -798,8 +793,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                 onCompact: (instructions) => void compactConversation(instructions),
               } : undefined} />
           }
-        />
-      </div>
+        />} />
       {activeCommand === 'help' && <Dialog title={t('对话命令')} onClose={closeCommand}>
         <ul className="space-y-2">{chatCommandsForAgent(selectedAgent).filter(({ id }) => !MOBILE_HIDDEN_COMMANDS.includes(id)).map(({ id, name, description }) => (
           <li key={name}><span className="font-medium">/{name}</span> <span className="text-sm text-qn-muted">{commandReason(id) ?? description}</span></li>
@@ -833,15 +827,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </Dialog>
       )}
     </SandboxImageLoaderContext.Provider>
-  )
-}
-
-/** 会话切换按钮：长短两道横线，比侧栏图标更轻，表达“打开会话列表”。 */
-function MenuLinesIcon() {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-      <path d="M4 8h16M4 16h10" />
-    </svg>
   )
 }
 

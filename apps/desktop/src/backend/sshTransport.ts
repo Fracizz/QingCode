@@ -226,8 +226,8 @@ export async function uploadSshNodeFile(client: Client, localPath: string, remot
   }
 }
 
-export async function execChecked(client: Client, command: string, timeoutMs?: number): Promise<ExecResult> {
-  const result = await execCommand(client, command, timeoutMs)
+export async function execChecked(client: Client, command: string, timeoutMs?: number, signal?: AbortSignal): Promise<ExecResult> {
+  const result = await execCommand(client, command, timeoutMs, signal)
   // stdout 可能含 ensure 的 token，失败信息只引用 stderr。
   if (result.code !== 0) {
     const detail = redactToken(result.stderr)

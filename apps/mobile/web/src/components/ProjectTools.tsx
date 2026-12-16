@@ -16,7 +16,6 @@ import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { SearchField } from './SearchField'
 import { AgentTag, Button, Dialog, Empty, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { toast } from '../toast'
-import './terminal.css'
 
 const TerminalPanel = lazy(async () => ({ default: (await import('./TerminalPanel')).TerminalPanel }))
 
@@ -79,7 +78,7 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
       {tool === 'terminal' && (
         <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" hideHeader onClose={() => setTool(null)}>
           <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在加载终端…')}</p>}>
-            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} onClose={() => setTool(null)} />
+            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} onClosePage={() => setTool(null)} />
           </Suspense>
         </Dialog>
       )}
@@ -412,9 +411,9 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
 }
 
 /** 下载确认：说明保存位置与后台进行，确定后立即关闭，不等下载结束。 */
-function DownloadConfirm({ file, otherJob, onConfirm, onClose }: {
-  file: ProjectFile
-  otherJob: string | null
+export function DownloadConfirm({ file, otherJob, onConfirm, onClose }: {
+  file: Pick<ProjectFile, 'name' | 'size'>
+  otherJob?: string | null
   onConfirm: () => void
   onClose: () => void
 }) {
@@ -427,7 +426,7 @@ function DownloadConfirm({ file, otherJob, onConfirm, onClose }: {
       {otherJob && <p className="mt-2 text-xs text-qn-warn">{t('正在下载 {name}，完成后可继续下载其他文件。', { name: otherJob })}</p>}
       <div className="mt-4 grid grid-cols-2 gap-2">
         <Button onClick={onClose}>{t('取消')}</Button>
-        <Button variant="primary" disabled={Boolean(otherJob)} onClick={onConfirm}>{t('确定')}</Button>
+        <Button variant="primary" disabled={Boolean(otherJob)} onClick={onConfirm}>{t('下载')}</Button>
       </div>
     </Dialog>
   )

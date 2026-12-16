@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as client from '../client'
+import { useApp } from '../store'
+import type { Connection } from '../types'
+import { ConnectionsPage } from './ConnectionPages'
+
+const env = vi.hoisted(() => ({ browser: false }))
+vi.mock('../browserGateway', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../browserGateway')>(),
+  get browserBuild() { return env.browser },
+}))
+
+const endpoint = '203.0.113.10:17600'
+const desktop = {
+  id: 'a'.repeat(32), name: 'Work PC', host: `${'a'.repeat(32)}.203.0.113.10.qnhub.invalid`,
+  port: 17600, fingerprint: 'b'.repeat(64), online: true, lastSeenAt: 1760000000000, bytes: 1024, user: 'team',
+}
+const laptop = {
+  ...desktop, id: 'c'.repeat(32), name: 'Laptop', host: `${'c'.repeat(32)}.203.0.113.10.qnhub.invalid`,
+  fingerprint: 'd'.repeat(64), online: false, lastSeenAt: 0, bytes: 0,
+}
+
+const initialApp = useApp.getState()
+const dialogPrototype = HTMLDialogElement.prototype
+const dialogMethods = {
+  showModal(this: HTMLDialogElement) { this.open = true },
+  close(this: HTMLDialogElement) { this.open = false },
+}
+const originalDialog = Object.getOwnPropertyDescriptors(dialogPrototype)
+let host: HTMLDivElement
+let root: Root
+
+function button(label: string, within: ParentNode = host) {
+  const control = [...within.querySelectorAll('button')].find((item) =>
+    item.getAttribute('aria-label') === label || item.textContent === label)
+  expect(control, label).toBeDefined()
+  return control!
+}
+
+function mockHub(initiallySignedIn: boolean) {
+  let signedIn = initiallySignedIn
+  let devices = [desktop, laptop]
+  return vi.spyOn(client, 'callDevice').mockImplementation(async (method, params) => {
+    switch (method) {
+      case 'hub.status': return signedIn ? { endpoint } : {}
+      case 'hub.login':
+        signedIn = true
+        return { endpoint }
+      case 'hub.devices': return { devices }
+      case 'hub.revoke':
+        devices = devices.filter(({ id }) => id !== (params as { id: string }).id)
+        return { ok: true }
+      case 'hub.logout':
+        signedIn = false
+        return {}
+      default: throw new Error(`Unexpected native method ${method}`)
+    }
+  })
+}
+
+beforeEach(() => {
+  env.browser = false
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('QnNative', { request: vi.fn() })
+  for (const [name, value] of Object.entries(dialogMethods)) {
+    Object.defineProperty(dialogPrototype, name, { configurable: true, value })
+  }
+  useApp.setState({ booting: false, connections: [], refreshStatuses: vi.fn().mockResolvedValue(undefined) })
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(() => root.unmount())
+  host.remove()
+  useApp.setState(initialApp)
+  for (const name of Object.keys(dialogMethods)) {
+    const original = originalDialog[name as keyof typeof dialogMethods]
+    if (original) Object.defineProperty(dialogPrototype, name, original)
+    else Reflect.deleteProperty(dialogPrototype, name)
+  }
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('保存 Hub 登录、查看和刷新设备，确认撤销后移除记录，退出后恢复登录入口', async () => {
+  const native = mockHub(false)
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('QingCode Hub').click())
+  const dialog = host.querySelector('dialog[open]')!
+  const input = dialog.querySelector('input')!
+  expect(input.type).toBe('password')
+  expect(native.mock.calls).toEqual([['hub.status', {}]])
+
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, ' qnhub://login?test ')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(() => button('登录', dialog).click())
+  expect(native).toHaveBeenCalledWith('hub.login', { code: 'qnhub://login?test' })
+  expect(dialog.textContent).toContain('Work PC')
+  expect(dialog.textContent).toContain('Laptop')
+  expect(dialog.textContent).toContain('在线')
+  expect(dialog.textContent).toContain('离线')
+  expect(dialog.textContent).toContain('1 KiB')
+  expect(dialog.textContent).toContain(endpoint)
+  expect(dialog.textContent).not.toContain('qnhub.invalid')
+
+  await act(() => button('刷新 Hub 设备', dialog).click())
+  expect(native.mock.calls.filter(([method]) => method === 'hub.devices')).toHaveLength(2)
+  await act(() => button('撤销 Laptop 的 Hub 共享', dialog).click())
+  expect(native).not.toHaveBeenCalledWith('hub.revoke', expect.anything())
+  await act(() => button('确认撤销', dialog).click())
+  expect(native).toHaveBeenCalledWith('hub.revoke', { id: laptop.id })
+  expect(dialog.textContent).not.toContain('Laptop')
+
+  await act(() => button('退出登录', dialog).click())
+  expect(native).toHaveBeenCalledWith('hub.logout', {})
+  expect(dialog.textContent).not.toContain('Work PC')
+  expect(dialog.querySelector('input')?.value).toBe('')
+})
+
+it('仅按电脑证书指纹重用已有配对，优先打开 Hub 地址', async () => {
+  const native = mockHub(true)
+  const routeViaHub = vi.fn().mockResolvedValue(undefined)
+  const openAddForm = vi.fn()
+  const lanConnection: Connection = {
+    id: 'lan', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: '192.168.1.2', port: 38500, createdAt: 1,
+  }
+  const hubConnection = { ...lanConnection, id: 'hub', host: desktop.host, port: desktop.port }
+  const unrelated = { ...lanConnection, id: 'unrelated', name: laptop.name, host: laptop.host, port: laptop.port }
+  useApp.setState({ connections: [lanConnection, unrelated, hubConnection], routeViaHub, openAddForm })
+  await act(() => root.render(<ConnectionsPage />))
+  expect(host.textContent).not.toContain('qnhub.invalid')
+  await act(() => button('QingCode Hub').click())
+  await act(() => button('连接 Work PC').click())
+  expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('hub', desktop.host, desktop.port)
+  expect(host.querySelector('dialog[open]')).toBeNull()
+
+  await act(() => button('QingCode Hub').click())
+  expect(host.textContent).toContain('生成一次性配对二维码')
+  await act(() => button('扫码或手动添加', host.querySelector('dialog[open]')!).click())
+  expect(routeViaHub).toHaveBeenCalledTimes(1)
+  expect(openAddForm).toHaveBeenCalledOnce()
+  expect(native.mock.calls.every(([method]) => method === 'hub.status' || method === 'hub.devices')).toBe(true)
+})
+
+it('只有局域网配对时也通过 Hub 连接，保存失败则留在弹窗里提示', async () => {
+  mockHub(true)
+  const routeViaHub = vi.fn().mockRejectedValueOnce(new Error('本地存储暂不可用')).mockResolvedValue(undefined)
+  const lanConnection: Connection = {
+    id: 'lan', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: '192.168.1.2', port: 38500, createdAt: 1,
+  }
+  useApp.setState({ connections: [lanConnection], routeViaHub })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('QingCode Hub').click())
+  await act(() => button('连接 Work PC').click())
+  expect(routeViaHub).toHaveBeenCalledWith('lan', desktop.host, desktop.port)
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('本地存储暂不可用')
+
+  await act(() => button('连接 Work PC', dialog).click())
+  expect(routeViaHub).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('dialog[open]')).toBeNull()
+})
+
+it('当前电脑已经过 Hub 连接时显示已连接，不再提示连接，也不重复 Hub 地址和在线时间', async () => {
+  mockHub(true)
+  const routeViaHub = vi.fn().mockResolvedValue(undefined)
+  const connection: Connection = {
+    id: 'hub', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: desktop.host, port: desktop.port, createdAt: 1,
+  }
+  useApp.setState({ connections: [connection], activeId: 'hub', eventsConnected: true, needsRepair: {}, routeViaHub })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('QingCode Hub').click())
+  const dialog = host.querySelector('dialog[open]')!
+  const card = dialog.querySelector('li')!
+  expect(card.querySelector('.qn-badge')?.textContent).toBe('已连接')
+  expect(card.querySelector('[aria-label="连接 Work PC"]')).toBeNull()
+  expect(card.textContent).not.toContain(endpoint)
+  expect(card.textContent).not.toContain('最近在线')
+  await act(() => button('查看主机', card).click())
+  expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('hub', desktop.host, desktop.port)
+  expect(host.querySelector('dialog[open]')).toBeNull()
+
+  // 事件流断开后恢复为可连接。
+  await act(() => useApp.setState({ eventsConnected: false }))
+  await act(() => button('QingCode Hub').click())
+  expect(host.querySelector('dialog[open] li .qn-badge')?.textContent).toBe('在线')
+  button('连接 Work PC')
+})
+
+it('当前经局域网连接时说明线路并可改用 Hub，已配对但离线的电脑不提供连接按钮', async () => {
+  mockHub(true)
+  const routeViaHub = vi.fn().mockResolvedValue(undefined)
+  const lanConnection: Connection = {
+    id: 'lan', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: '192.168.1.2', port: 38500, createdAt: 1,
+  }
+  const offline = { ...lanConnection, id: 'offline', name: laptop.name, fp: laptop.fingerprint, host: laptop.host, port: laptop.port }
+  useApp.setState({ connections: [lanConnection, offline], activeId: 'lan', eventsConnected: true, needsRepair: {}, routeViaHub })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('QingCode Hub').click())
+  const [current, other] = host.querySelectorAll('dialog[open] li')
+  expect(current!.querySelector('.qn-badge')?.textContent).toBe('已连接')
+  expect(current!.textContent).toContain('当前使用 192.168.1.2:38500，未经过 Hub。')
+  expect(other!.querySelector('.qn-badge')?.textContent).toBe('离线')
+  expect(other!.textContent).toContain('电脑未连接到 Hub')
+  expect([...other!.querySelectorAll('button')].map((item) => item.textContent)).toEqual(['撤销'])
+  await act(() => button('改用 Hub 连接', current!).click())
+  expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('lan', desktop.host, desktop.port)
+})
+
+it('浏览器构建不显示 Hub 入口，即使环境存在同名原生桥', async () => {
+  env.browser = true
+  const native = mockHub(false)
+  await act(() => root.render(<ConnectionsPage />))
+  expect(host.textContent).toContain('配对密码')
+  expect(host.textContent).not.toContain('QingCode Hub')
+  expect(native).not.toHaveBeenCalled()
+})

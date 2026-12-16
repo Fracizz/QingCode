@@ -1,19 +1,27 @@
 import { create } from 'zustand'
-import type { GitBranch, GitBranchStatus, GitCommit, GitStatusResult } from '@qn/protocol'
+import type { FsChangedEvt, GitBranch, GitBranchStatus, GitCommit, GitStatusResult } from '@qn/protocol'
 import { t } from '@qn/codex-client'
-import { serverCall } from '../workspace/serverCall'
+import { isSamePath, isWithinPath } from '../explorer/treeModel'
+import { onServerEvt, serverCall } from '../workspace/serverCall'
 import {
   branchesStale,
   describeGitError,
   mergeLogFirstPage,
+  needsLiteralPath,
   repoKey,
   sameBranchStatus,
   sameBranches,
+  sameCommitTopology,
   sameStatus,
 } from './gitModel'
 
 // 面板可见期间轮询与窗口聚焦刷新在模块级维护，组件挂载/卸载只登记与注销。
 const POLL_MS = 5_000
+// 文件树另有 fs.changed 触发刷新，轮询只兜底命令行提交和未监听目录，间隔放宽以照顾大仓库。
+const TREE_POLL_TICKS = 3
+const CHANGE_DELAY_MS = 1_000
+// 构建或安装依赖时文件持续变化，限制由此触发的 git status 频率。
+const CHANGE_MIN_GAP_MS = 5_000
 const LOG_PAGE = 30
 
 export type GitCommitFile = { path: string; origPath?: string; status: string }
@@ -92,30 +100,76 @@ const refreshWithLog = new Map<string, boolean>()
 const paging = new Set<string>()
 const readingFiles = new Map<string, Promise<GitCommitFile[]>>()
 
-type PollingView = 'panel' | 'badge'
-type RepoContext = { targetId: string; cwd: string; panel: number; badge: number }
+type PollingView = 'panel' | 'tree' | 'badge'
+type RepoContext = {
+  targetId: string
+  cwd: string
+  panel: number
+  tree: number
+  badge: number
+  ticks: number
+  changeTimer: ReturnType<typeof setTimeout> | null
+  changedAt: number
+}
 const visibleRepos = new Map<string, RepoContext>()
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let listenersAttached = false
 
 const isHidden = (): boolean => typeof document !== 'undefined' && document.hidden === true
 
-function refreshVisible(includeLog: boolean): void {
+const isPlainFolder = (key: string): boolean => {
+  const code = useGit.getState().repos[key]?.errorCode
+  return code === 'not_repo' || code === 'git_missing'
+}
+
+/** foreground 表示窗口刚回到前台，此时连同历史整刷。 */
+function refreshVisible(foreground: boolean): void {
   if (isHidden()) return
   const state = useGit.getState()
   for (const [key, context] of visibleRepos) {
     // 操作期间的状态以操作结束后的整刷为准，跳过轮询。
     if (state.repos[key]?.operation) continue
-    if (context.panel) void state.refresh(context.targetId, context.cwd, includeLog)
-    else void state.refreshBranch(context.targetId, context.cwd)
+    if (context.panel) {
+      void state.refresh(context.targetId, context.cwd, foreground)
+      continue
+    }
+    if (context.tree) {
+      context.ticks += 1
+      // 普通目录不反复探测，回到前台时再试，以便识别新初始化的仓库。
+      const due = foreground || (context.ticks % TREE_POLL_TICKS === 0 && !isPlainFolder(key))
+      if (due) {
+        void state.refresh(context.targetId, context.cwd, false)
+        continue
+      }
+    }
+    if (context.badge) void state.refreshBranch(context.targetId, context.cwd)
   }
 }
 
-/** 可见的面板和分支徽标共用轮询。只有徽标可见时只读取分支及上游状态。 */
+/** 文件变化后刷新文件树标识。在途的读取可能早于这次变化，等它结束再读一次。 */
+function scheduleChangedRefresh(key: string, context: RepoContext): void {
+  if (context.changeTimer !== null) return
+  const delay = Math.max(CHANGE_DELAY_MS, context.changedAt + CHANGE_MIN_GAP_MS - Date.now())
+  context.changeTimer = setTimeout(() => {
+    void (async () => {
+      await refreshing.get(key)
+      context.changeTimer = null
+      context.changedAt = Date.now()
+      const state = useGit.getState()
+      // 等待期间可能已切走。操作结束后会自行整刷。
+      if (visibleRepos.get(key) !== context || !context.tree || isHidden() || state.repos[key]?.operation) return
+      await state.refresh(context.targetId, context.cwd, false)
+    })()
+  }, delay)
+}
+
+/** 可见的面板、文件树和分支徽标共用轮询。文件树降频读取完整状态，只有徽标时仅读取分支及上游。 */
 export function startGitPolling(targetId: string, cwd: string, view: PollingView = 'panel'): () => void {
   const key = repoKey(targetId, cwd)
   const existing = visibleRepos.get(key)
-  const context = existing ?? { targetId, cwd, panel: 0, badge: 0 }
+  const context: RepoContext = existing ?? {
+    targetId, cwd, panel: 0, tree: 0, badge: 0, ticks: 0, changeTimer: null, changedAt: 0,
+  }
   context[view] += 1
   if (!existing) visibleRepos.set(key, context)
 
@@ -135,7 +189,11 @@ export function startGitPolling(targetId: string, cwd: string, view: PollingView
     if (done) return
     done = true
     context[view] -= 1
-    if (context.panel || context.badge) return
+    if (!context.tree && context.changeTimer !== null) {
+      clearTimeout(context.changeTimer)
+      context.changeTimer = null
+    }
+    if (context.panel || context.tree || context.badge) return
     visibleRepos.delete(key)
     if (visibleRepos.size === 0 && pollTimer !== null) {
       clearInterval(pollTimer)
@@ -144,8 +202,8 @@ export function startGitPolling(targetId: string, cwd: string, view: PollingView
   }
 }
 
-function branchFields({ branch, upstream, ahead, behind }: GitBranchStatus): GitBranchStatus {
-  return { branch, upstream, ahead, behind }
+function branchFields({ root, branch, upstream, ahead, behind }: GitStatusResult): GitBranchStatus {
+  return { root, branch, upstream, ahead, behind }
 }
 
 async function readBranch(targetId: string, cwd: string): Promise<GitBranchStatus> {
@@ -196,6 +254,15 @@ export const useGit = create<GitStore>((set, get) => {
     }
   }
 
+  // 旧目标会把文件名当成通配模式。批量操作整批拒绝，避免只改了部分文件。
+  const checkPaths = (targetId: string, cwd: string, paths: string[]) => {
+    const status = repo(repoKey(targetId, cwd)).status
+    if (!status?.supportsLiteralPaths && paths.some(needsLiteralPath)) {
+      throw new Error(t('目标服务可能把文件名当成路径模式，请先升级目标服务。'))
+    }
+    return status
+  }
+
   return {
     repos: {},
 
@@ -208,6 +275,8 @@ export const useGit = create<GitStore>((set, get) => {
         let branchStatus: GitBranchStatus | null
         try {
           branchStatus = await readBranch(targetId, cwd)
+          // 旧版轻量接口省略根目录时，沿用 Git 面板已查到的根目录。
+          if (!branchStatus.root && previousStatus) branchStatus = { ...branchStatus, root: previousStatus.root }
         } catch (err) {
           const { code } = describeGitError(err)
           if (code !== 'not_repo' && code !== 'git_missing') return
@@ -277,10 +346,11 @@ export const useGit = create<GitStore>((set, get) => {
           const log = await serverCall(targetId, 'git.log', { cwd, limit: LOG_PAGE, skip: 0 })
           patch(key, (prev) => {
             const next: Partial<GitRepoState> = {}
-            const merged = mergeLogFirstPage(prev.commits, log.commits)
+            const fullPage = log.commits.length >= LOG_PAGE
+            const merged = mergeLogFirstPage(prev.commits, log.commits, fullPage)
             if (merged) {
               next.commits = merged
-              next.hasMore = log.commits.length >= LOG_PAGE
+              next.hasMore = fullPage
             }
             if (prev.historyError !== null) next.historyError = null
             return next
@@ -299,24 +369,37 @@ export const useGit = create<GitStore>((set, get) => {
     loadMore: async (targetId, cwd) => {
       const key = repoKey(targetId, cwd)
       const current = repo(key)
-      if (paging.has(key) || !current.hasMore || current.loading) return
+      const last = current.commits.at(-1)
+      if (paging.has(key) || !current.hasMore || current.loading || !last) return
       paging.add(key)
       patch(key, { logLoading: true })
       try {
         const result = await serverCall(targetId, 'git.log', {
           cwd,
-          limit: LOG_PAGE,
-          skip: current.commits.length,
+          limit: LOG_PAGE + 1,
+          skip: current.commits.length - 1,
         })
-        patch(key, (prev) => ({
-          commits: [...prev.commits, ...result.commits],
-          hasMore: result.commits.length >= LOG_PAGE,
-          logLoading: false,
-        }))
+        if (repo(key).commits !== current.commits) return
+        // 多取上一页最后一条来核对分页边界；边界变化后，即使首页相同也要丢掉旧分页。
+        const [anchor, ...commits] = result.commits
+        const seen = new Set(current.commits.map(({ hash }) => hash))
+        if (!anchor || !sameCommitTopology(last, anchor) || commits.some(({ hash }) => seen.has(hash))) {
+          if (current.commits.length > LOG_PAGE) patch(key, { commits: current.commits.slice(0, LOG_PAGE) })
+          await get().refresh(targetId, cwd)
+          return
+        }
+        patch(key, {
+          commits: commits.length ? [...current.commits, ...commits] : current.commits,
+          hasMore: commits.length >= LOG_PAGE,
+          historyError: null,
+        })
       } catch (err) {
-        patch(key, { logLoading: false, historyError: describeGitError(err, t('加载更多提交失败')).message })
+        if (repo(key).commits === current.commits) {
+          patch(key, { historyError: describeGitError(err, t('加载更多提交失败')).message })
+        }
       } finally {
         paging.delete(key)
+        patch(key, { logLoading: false })
       }
     },
 
@@ -337,12 +420,21 @@ export const useGit = create<GitStore>((set, get) => {
     },
 
     stage: (targetId, cwd, paths) =>
-      run(targetId, cwd, 'stage', () => serverCall(targetId, 'git.stage', { cwd, paths })),
+      run(targetId, cwd, 'stage', () => {
+        checkPaths(targetId, cwd, paths)
+        return serverCall(targetId, 'git.stage', { cwd, paths })
+      }),
     unstage: (targetId, cwd, paths) =>
-      run(targetId, cwd, 'unstage', () => serverCall(targetId, 'git.unstage', { cwd, paths })),
+      run(targetId, cwd, 'unstage', () => {
+        checkPaths(targetId, cwd, paths)
+        return serverCall(targetId, 'git.unstage', { cwd, paths })
+      }),
     discard: (targetId, cwd, paths, includeUntracked = false) =>
       run(targetId, cwd, 'discard', () =>
-        serverCall(targetId, 'git.discard', { cwd, paths, includeUntracked }),
+        serverCall(targetId, 'git.discard', {
+          cwd, paths, includeUntracked,
+          ...(checkPaths(targetId, cwd, paths)?.supportsDiscardUnstaged ? { source: 'index' } : {}),
+        }),
       ),
     commit: (targetId, cwd, message, amend = false) =>
       run(targetId, cwd, 'commit', () =>
@@ -374,6 +466,18 @@ export const useGit = create<GitStore>((set, get) => {
         historyError: null,
       })
     },
+  }
+})
+
+onServerEvt<FsChangedEvt>('fs.changed', (targetId, payload) => {
+  const paths = Array.isArray(payload?.paths)
+    ? payload.paths.filter((item): item is string => typeof item === 'string')
+    : []
+  for (const [key, context] of visibleRepos) {
+    if (context.targetId !== targetId || !context.tree || isPlainFolder(key)) continue
+    if (paths.some((path) => isSamePath(context.cwd, path) || isWithinPath(path, context.cwd))) {
+      scheduleChangedRefresh(key, context)
+    }
   }
 })
 

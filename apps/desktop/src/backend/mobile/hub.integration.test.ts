@@ -1,0 +1,219 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { request, type IncomingMessage } from 'node:http'
+import { createServer, isIP } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connect } from 'node:tls'
+import { generate } from 'selfsigned'
+import { expect, it, vi } from 'vitest'
+import { certificateFingerprint } from './cert'
+import { parsePairingLink, type PairingInfo } from './link'
+import { MobileService } from './service'
+
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('No port')
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return address.port
+}
+
+// 模拟 Android 端，测试域名只用于 SNI，握手始终走回环，验证桌面证书后才发送配对码或令牌。
+async function open(info: PairingInfo, path: string, body?: object, token?: string, headers: Record<string, string> = {}): Promise<IncomingMessage> {
+  const socket = connect({ host: '127.0.0.1', port: info.port, ...(isIP(info.host) ? {} : { servername: info.host }), rejectUnauthorized: false })
+  socket.setTimeout(5000, () => socket.destroy(new Error('Relay timeout')))
+  socket.on('error', () => {})
+  await once(socket, 'secureConnect')
+  if (createHash('sha256').update(socket.getPeerCertificate().raw).digest('hex') !== info.fp) {
+    socket.destroy()
+    throw new Error('Wrong desktop certificate')
+  }
+  return new Promise((resolve, reject) => {
+    const req = request({
+      hostname: info.host, port: info.port, path, method: body ? 'POST' : 'GET',
+      createConnection: () => socket,
+      headers: { Connection: 'close', ...headers, ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    }, resolve)
+    req.on('error', reject)
+    req.end(body ? JSON.stringify(body) : undefined)
+  })
+}
+
+async function json(response: IncomingMessage, expected = 200): Promise<unknown> {
+  let text = ''
+  for await (const chunk of response) text += chunk
+  expect(response.statusCode).toBe(expected)
+  return JSON.parse(text)
+}
+
+function desktop(root: string, desktopName: string) {
+  const secrets = new Map<string, string>()
+  const service = new MobileService({
+    desktopName, userData: join(root, desktopName), bindHost: '127.0.0.1',
+    router: {
+      onEmit: () => () => {},
+      invoke: async (method) => method === 'targets.list' ? [{ name: desktopName, id: 'local', kind: 'local' }] : null,
+    },
+    cipher: {
+      encrypt: async (value) => {
+        const id = randomUUID()
+        secrets.set(id, value)
+        return id
+      },
+      decrypt: async (id) => secrets.get(id) ?? '',
+    },
+  })
+  return service
+}
+
+async function share(service: MobileService, code: string) {
+  await service.start()
+  await service.hub.login(code)
+  await service.hub.setEnabled(true)
+  await vi.waitFor(async () => {
+    await service.hub.devices()
+    expect(service.hub.status().connection).toBe('online')
+  }, { timeout: 5000, interval: 250 })
+  const info = parsePairingLink((await service.hub.pairingInfo()).link)
+  if (!info) throw new Error('Invalid pairing link')
+  return info
+}
+
+async function checkBrowser(service: MobileService, info: PairingInfo) {
+  const web = service.hubWeb()!
+  expect(web.ready).toBe(false)
+  const host = 'w-' + info.host
+  const identity = await generate([{ name: 'commonName', value: 'test' }], {
+    keyType: 'ec', curve: 'P-256', algorithm: 'sha256',
+    extensions: [{ name: 'subjectAltName', altNames: [{ type: 2, value: host }] }],
+  })
+  await service.hub.setEnabled(false)
+  await writeFile(web.certFile, identity.cert)
+  await writeFile(web.keyFile, identity.private, { mode: 0o600 })
+  await service.hub.setEnabled(true)
+  await vi.waitFor(() => expect(service.hubWeb()?.ready).toBe(true))
+  const browser = { ...info, host, fp: certificateFingerprint(identity.cert) }
+  const pairing = parsePairingLink((await service.hub.pairingInfo()).link)!
+  const body = { code: pairing.code, deviceName: 'Safari', fingerprint: info.fp }
+  await json(await open(browser, '/probe'), 404)
+  await json(await open(info, '/web/probe', undefined, undefined, { Host: new URL(web.origin).host }), 404)
+  await json(await open(browser, '/web/session', body, undefined, { Origin: 'https://wrong.example' }), 403)
+  const response = await open(browser, '/web/session', body, undefined, { Origin: web.origin })
+  const session = await json(response) as { id: string; fingerprint: string }
+  expect(session.fingerprint).toBe(info.fp)
+  const cookie = response.headers['set-cookie']![0]!
+  expect(cookie.startsWith('__Host-')).toBe(true)
+  expect(cookie.includes('HttpOnly; Secure')).toBe(true)
+  const headers = { Cookie: cookie.split(';')[0]!, Origin: web.origin, 'X-QingCode-Device': session.id }
+  expect(await json(await open(browser, '/web/rpc', { method: 'targets.list' }, undefined, headers))).toMatchObject([{ name: 'Desk1' }])
+  await json(await open(info, '/pair', body), 401)
+}
+
+async function stop(server?: ChildProcess) {
+  if (!server || server.exitCode !== null || server.signalCode) return
+  const done = once(server, 'exit')
+  server.kill()
+  await done
+}
+
+// 默认的 Node 检查无需 Go 工具链。显式指定测试用 Hub 二进制时，运行跨语言集成验收。
+const executable = process.env.QN_HUB_TEST_BINARY
+async function loginCode(args: string[]): Promise<string> {
+  return vi.waitFor(() => execFileSync(executable!, [...args, '-login-code'], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim(), { timeout: 5000 })
+}
+
+it.runIf(executable).each([true, false])('纯 IP 接入支持个人账号和热停用，单端口模式 %s', async (shared) => {
+  const root = await mkdtemp(join(tmpdir(), 'qn-hub-ip-'))
+  const desk = desktop(root, 'DeskIP')
+  let server: ChildProcess | undefined
+  try {
+    const control = await freePort()
+    let relay = control
+    while (!shared && relay === control) relay = await freePort()
+    const args = ['-data', join(root, 'hub'), '-host', '127.0.0.1', '-listen', '127.0.0.1:' + control,
+      ...(shared ? [] : ['-ports', String(relay)])]
+    server = spawn(executable!, args, { stdio: 'ignore' })
+    const code = await loginCode([...args, '-user', 'tester'])
+    await desk.start()
+    await vi.waitFor(() => desk.hub.login(code), { timeout: 8500, interval: 550 })
+    await desk.hub.setEnabled(true)
+    await vi.waitFor(async () => expect((await desk.hub.devices())[0]).toMatchObject({ user: 'tester', online: true }))
+    const info = parsePairingLink((await desk.getHubPairingInfo()).link)!
+    expect(info.host).toBe(shared ? desk.hub.status().deviceId + '.127.0.0.1.qnhub.invalid' : '127.0.0.1')
+    expect(desk.hub.status().address).toBe('127.0.0.1:' + relay)
+    expect(info.port).toBe(relay)
+    expect(desk.hubWeb()).toBeNull()
+    expect((await desk.getSettings()).running).toBe(false)
+    const { token } = await json(await open(info, '/pair', { code: info.code })) as { token: string }
+    expect(await json(await open(info, '/rpc', { method: 'targets.list' }, token))).toMatchObject([{ name: 'DeskIP' }])
+    execFileSync(executable!, [...args, '-disable-user', 'tester'], { stdio: 'ignore' })
+    await vi.waitFor(() => expect(desk.hub.status().connection).toBe('revoked'), { timeout: 8000 })
+    await expect(desk.hub.devices()).rejects.toMatchObject({ status: 401 })
+  } finally {
+    await desk.dispose()
+    await stop(server)
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+it.runIf(executable).each(['ipv4', 'domain'])('两台电脑经同一个 %s 入口配对、重连、隔离授权与撤销事件流', async (mode) => {
+  const root = await mkdtemp(join(tmpdir(), 'qn-hub-live-'))
+  const first = desktop(root, 'Desk1')
+  const second = desktop(root, 'Desk2')
+  let server: ChildProcess | undefined
+  try {
+    const port = await freePort()
+    const args = ['-data', join(root, 'hub'), '-host', '127.0.0.1', '-listen', '127.0.0.1:' + port,
+      ...(mode === 'domain' ? ['-domain', 'relay.example.test'] : []), '-ports', String(port)]
+    const start = () => spawn(executable!, args, { stdio: 'ignore' })
+    server = start()
+    const code = await loginCode(args)
+    const [a, b] = await Promise.all([share(first, code), share(second, code)])
+    expect(a.port).toBe(b.port)
+    expect(a.host).not.toBe(b.host)
+    await expect(open({ ...a, host: b.host }, '/probe')).rejects.toThrow('Wrong desktop certificate')
+    const pair = (info: PairingInfo) => open(info, '/pair', { code: info.code, deviceName: 'phone' })
+    const { token } = await json(await pair(a)) as { token: string }
+    const other = await json(await pair(b)) as { token: string }
+    await json(await pair(a), 401)
+    const list = (info: PairingInfo, auth: string) => open(info, '/rpc', { method: 'targets.list' }, auth)
+    await json(await list(b, token), 401)
+    expect(await json(await list(b, other.token))).toMatchObject([{ name: 'Desk2' }])
+    await json(await open(a, '/rpc', { method: 'mobile.hubDevices' }, token), 403)
+    if (mode === 'domain') await checkBrowser(first, a)
+    else {
+      expect(first.hubWeb()).toBeNull()
+      expect(second.hubWeb()).toBeNull()
+      expect(first.hub.status().address).toBe('127.0.0.1:' + port)
+      expect(second.hub.status().address).toBe(first.hub.status().address)
+    }
+    await stop(server)
+    server = start()
+    await vi.waitFor(async () => {
+      expect(await json(await list(a, token))).toMatchObject([{ name: 'Desk1' }])
+    }, { timeout: 15_000, interval: 500 })
+    const events = await open(a, '/events', undefined, token)
+    const closed = new Promise<void>((resolve) => events.once('close', resolve))
+    events.on('error', () => {})
+    expect(String((await once(events, 'data'))[0])).toContain('ping')
+    const devices = await second.hub.devices()
+    expect(devices).toHaveLength(2)
+    expect(devices.find((item) => item.host === a.host)?.bytes).toBeGreaterThan(0)
+    await second.hub.revoke(first.hub.status().deviceId!)
+    await closed
+    await vi.waitFor(() => expect(first.hub.status().connection).toBe('revoked'), { timeout: 5000 })
+    expect(await json(await list(b, other.token))).toMatchObject([{ name: 'Desk2' }])
+    await second.revokeDevice({ id: (await second.devices())[0]!.id })
+    await json(await list(b, other.token), 401)
+  } finally {
+    await Promise.all([first.dispose(), second.dispose()])
+    await stop(server)
+    await rm(root, { recursive: true, force: true })
+  }
+}, 75_000)

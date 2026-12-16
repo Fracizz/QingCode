@@ -1,6 +1,6 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
-import { AGENT_CAPABILITIES, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
 import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -19,12 +19,13 @@ import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import type { SendMode } from '../store/codex'
 import { ImagePreviewGroup } from './ImagePreview'
+import { LoadingIcon } from './LoadingIcon'
 import { ContextMenuContent, ContextMenuItem, Tip } from './primitives'
 import { ErrorNote, IconButton } from './ui'
 import { AttachmentChip } from './ComposerAttachmentChip'
 import { SlashMenu } from './ComposerSlashMenu'
 import type { ContinueAction } from './UserMessage'
-import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps } from './useComposerEditor'
+import { useComposerEditor, type AttachmentProps, type QueuedEditActions, type SlashProps, type TerminalScope } from './useComposerEditor'
 
 const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-(--qn-composer-padding-inline) pt-3.5 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]'
 
@@ -57,6 +58,7 @@ export function Composer({
   onQueuedEditFileReference,
   compact = false,
   sideScope,
+  terminalScope,
   compacting = false,
   compactionStarting = false,
   steerBlocked = false,
@@ -77,7 +79,7 @@ export function Composer({
   queuedEdit,
 }: {
   onSend: (text: string, mode: SendMode) => void | Promise<boolean>
-  onInterrupt: () => void
+  onInterrupt: () => void | Promise<void>
   /** 上一轮被停止时，输入框为空的发送键改为继续。 */
   continueAction?: ContinueAction
   running: boolean
@@ -101,6 +103,8 @@ export function Composer({
   projectQuoteKey?: string
   onQueuedEditFileReference?: (reference: string) => void
   compact?: boolean
+  /** 终端只复用编辑器，目标、停止操作和附件由当前 PTY 提供。 */
+  terminalScope?: TerminalScope
   sideScope?: { key: string; targetId: string; cwd: string | null; threadId: string | null; draftAccess?: SessionAccessSelection }
   contentWidthClassName?: string
   context?: ReactNode
@@ -121,17 +125,35 @@ export function Composer({
   const fontSize = useSetting((settings) => settings.general.composerFontSize)
   const fontFamily = useSetting((settings) => settings.general.composerFontFamily)
   // `@` 引用相对当前项目根；没有项目上下文时不启用。
-  const targetId = useCodex((s) => sideScope?.targetId ?? s.currentTargetId)
+  const targetId = useCodex((s) => terminalScope?.targetId ?? sideScope?.targetId ?? s.currentTargetId)
   const fileAction = (item: Attachment) => {
     const path = item.kind === 'file' && item.status === 'ready' ? item.targetPath : null
     return targetId && path ? () => openFile({ targetId, path }) : undefined
   }
-  const root = useCodex((s) => sideScope ? sideScope.cwd : s.currentCwd)
-  const threadId = useCodex((s) => sideScope ? sideScope.threadId : s.currentThreadId)
+  const root = useCodex((s) => terminalScope?.cwd ?? (sideScope ? sideScope.cwd : s.currentCwd))
+  const threadId = useCodex((s) => terminalScope ? null : sideScope ? sideScope.threadId : s.currentThreadId)
+  const turnId = useCodex((s) => targetId && threadId
+    ? interruptTurnIdOf(s.sessions[sessionKey(targetId, agent)]?.state.threads[threadId]) : null)
+  const stopKey = JSON.stringify([targetId, agent, threadId, turnId])
+  const [stopRequest, setStopRequest] = useState<{ key: string } | null>(null)
+  const interrupting = running && stopRequest?.key === stopKey
+
+  async function stopTurn() {
+    if (interrupting) return
+    const request = { key: stopKey }
+    setStopRequest(request)
+    try {
+      await onInterrupt()
+    } finally {
+      setStopRequest((current) => current === request ? null : current)
+    }
+  }
+
   const draftRevision = useCodex((s) => s.access.draftRevision)
-  const accessAddress: AccessAddress | null = !queuedEdit && (!compact || sideScope) && targetId ? { targetId, agent, threadId } : null
+  const accessAddress: AccessAddress | null = !terminalScope && !queuedEdit && (!compact || sideScope) && targetId ? { targetId, agent, threadId } : null
   const accessMode = useCodex((s) => !accessAddress ? 'inherit' : sideScope && threadId === null
     ? sideScope.draftAccess ?? 'inherit' : getAccessSelection(s.access, accessAddress))
+  const inPlanMode = terminalScope ? !!terminalScope.inPlanMode : accessMode === 'plan'
   const planReturn = useCodex((s) => accessMode === 'plan' && accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
   const inheritedMode = resolveAccessMode(agent, useSetting((settings) => settings.general.globalAccessModes))
   const setAccessMode = useCodex((s) => s.setAccessMode)
@@ -172,11 +194,11 @@ export function Composer({
     areaRef, mirrorRef, syncCaret, onKeyDown, suggestionAnchorRef, pendingShortcutId, imageSupport, imageBlock, attachmentTokens,
     tokenParts, highlightTokens, imeActive, attachments, hasAttachments, active, setActive, menuOpen, mentionOpen,
     mentionQuery, matches, candidates, mentionSearch, choose, chooseMention, blocked, busy, primary,
-    modeText, sendHint, canSend, canSteer, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
+    modeText, sendHint, canSend, canSteer, canInsert, stopInPrimarySlot, suggestedText, acceptPromptSuggestion, shortcutAction,
     activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, inPlanMode: accessMode === 'plan', annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+    targetId, root, terminalScope, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
@@ -190,7 +212,7 @@ export function Composer({
   }, [acceptsFileDrop])
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
-  const showNoApprovals = noApprovals && (!compact || !!sideScope)
+  const showNoApprovals = !terminalScope && noApprovals && (!compact || !!sideScope)
   const hasSendMenu = running && canSend && !compactionStarting
   const alignSendMenu = (event: MouseEvent<HTMLElement>) => {
     const button = event.currentTarget.getBoundingClientRect()
@@ -398,9 +420,11 @@ export function Composer({
                 queuedEdit ? t('排队消息正文') : suggestedText ? undefined : placeholder ?? (disabled
                   ? t('请先连接目标')
                   : slash
-                    ? targetId && root
-                      ? t('{placeholder}，输入 / 使用命令和技能，@ 引用文件', { placeholder: agentPlaceholder(agent) })
-                      : t('{placeholder}，输入 / 使用命令和技能', { placeholder: agentPlaceholder(agent) })
+                    ? terminalScope
+                      ? t('{placeholder}，输入 / 使用命令，@ 引用文件', { placeholder: agentPlaceholder(agent) })
+                      : targetId && root
+                        ? t('{placeholder}，输入 / 使用命令和技能，@ 引用文件', { placeholder: agentPlaceholder(agent) })
+                        : t('{placeholder}，输入 / 使用命令和技能', { placeholder: agentPlaceholder(agent) })
                     : agentPlaceholder(agent))
               }
               {...textareaHandlers}
@@ -432,12 +456,14 @@ export function Composer({
           ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
             <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
               {leading}
-              {accessAddress && accessMode === 'plan' && !untrusted && !noApprovals && (
-                // 计划模式改变发送效果，常驻标识并提供退出入口。
-                <span role="status" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 pr-1 text-ui-sm text-qn-text">
-                  <ListTodo size={13} className="shrink-0 text-qn-accent" aria-hidden />
+              {inPlanMode && (terminalScope || (accessAddress && !untrusted && !noApprovals)) && (
+                // 窄终端窗保留权限菜单的计划图标，给模型名留出空间。
+                <span role="status" className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 text-ui-sm text-qn-text',
+                  terminalScope ? 'pr-2.5 @max-[28rem]:sr-only' : 'pr-1')}>
+                  {!terminalScope && <ListTodo size={13} className="shrink-0 text-qn-accent" aria-hidden />}
                   {t('计划模式')}
-                  <button
+                  {/* CLI 只上报当前档位，退出时由用户在权限菜单明确选下一档。 */}
+                  {accessAddress && <button
                     type="button"
                     className="inline-flex size-5 items-center justify-center rounded-sm text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40"
                     aria-label={t('退出计划模式')}
@@ -445,7 +471,7 @@ export function Composer({
                     onClick={() => changeAccess(planReturn)}
                   >
                     <X size={12} aria-hidden />
-                  </button>
+                  </button>}
                 </span>
               )}
               {accessAddress && !noApprovals && (
@@ -469,7 +495,7 @@ export function Composer({
               {attach?.onAddFiles && (
                 <>
                   <Tip align="end" label={imageSupport.allowed ? t('添加图片或文件（也可粘贴、拖入）') : t('{reason}，只能添加文件', { reason: translateMessage(imageSupport.reason ?? '') })}>
-                    <IconButton label={t('添加附件')} tooltip={false} disabled={disabled} onClick={() => fileRef.current?.click()}>
+                    <IconButton label={t('添加附件')} tooltip={false} disabled={disabled || (terminalScope && sending)} onClick={() => fileRef.current?.click()}>
                       <Paperclip size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
                     </IconButton>
                   </Tip>
@@ -488,17 +514,19 @@ export function Composer({
               )}
               {running && (
                 <IconButton
-                  label={t('停止运行')}
+                  label={interrupting ? t('正在中断') : t('停止运行')}
                   tooltipAlign="end"
                   className={cn(
                     'rounded-full bg-qn-composer-stop text-qn-text',
                     'hover:bg-qn-composer-stop-hover disabled:hover:bg-qn-composer-stop',
                     'focus-visible:ring-offset-2 focus-visible:ring-offset-qn-composer',
                   )}
-                  disabled={sending || compactionStarting}
-                  onClick={onInterrupt}
+                  aria-busy={interrupting}
+                  disabled={interrupting || (terminalScope && !terminalScope.canStop)}
+                  onClick={() => void stopTurn()}
                 >
-                  <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />
+                  {interrupting ? <LoadingIcon size={14} className="text-current" /> :
+                    <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />}
                 </IconButton>
               )}
               {!stopInPrimarySlot && <Tip align="end" label={continuing ? t('继续上一轮') : blocked ? translateMessage(blocked) : hasSendMenu ? (
@@ -520,7 +548,7 @@ export function Composer({
                           onSelect={() => submit('steer')}>
                           {modeText.steer.label}
                         </ContextMenuItem>
-                        <ContextMenuItem hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
+                        <ContextMenuItem disabled={!canInsert} hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
                           {modeText.immediate.label}
                         </ContextMenuItem>
                       </ContextMenuContent>

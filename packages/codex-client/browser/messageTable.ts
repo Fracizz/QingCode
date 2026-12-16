@@ -1,3 +1,9 @@
+import { getLocale, t } from '../../protocol/src/i18n'
+import {
+  createMessageTableChartData, MESSAGE_TABLE_CHART_MAX_ROWS,
+  type MessageTableChartType, type MessageTableChartView,
+} from '../src/messageTableChart'
+
 function cellText(node: Node): string {
   if (node instanceof HTMLImageElement) return node.alt
   if (node instanceof HTMLBRElement) return '\n'
@@ -20,6 +26,71 @@ export function messageTableText(table: HTMLTableElement, format: 'tsv' | 'csv')
   }).join(delimiter)).join(format === 'csv' ? '\r\n' : '\n')
   // Excel 通过 BOM 识别包含中文的 UTF-8 CSV。
   return format === 'csv' ? '\uFEFF' + rows : rows
+}
+
+export function readMessageTableChart(table: HTMLTableElement | null) {
+  const header = table?.tHead?.rows[0]
+  if (!table || !header) return null
+  const bodyRows = table.rows.length - (table.tHead?.rows.length ?? 0) - (table.tFoot?.rows.length ?? 0)
+  if (bodyRows > MESSAGE_TABLE_CHART_MAX_ROWS) return 'tooManyRows' as const
+  const rowText = (row: HTMLTableRowElement) => Array.from(row.cells, cellText)
+  const rows = Array.from(table.tBodies).flatMap((body) => Array.from(body.rows, rowText))
+  return createMessageTableChartData(rowText(header), rows)
+}
+
+export function formatMessageTableChart(headers: string[], view: MessageTableChartView, type: MessageTableChartType) {
+  if (view.status !== 'ready') {
+    return { status: 'note', text: view.status === 'tooManyRows'
+      ? t('图表最多支持 {limit} 行。', { limit: MESSAGE_TABLE_CHART_MAX_ROWS })
+      : t('表格需要一列类别和一列可绘制的数值。') } as const
+  }
+  const chartLabels = { bar: t('柱状图'), line: t('折线图'), pie: t('饼图') }
+  const columnName = (index: number) => headers[index]?.trim() || t('第 {number} 列', { number: index + 1 })
+  const options = (indices: readonly number[]) => indices.map((index) => ({ value: String(index), label: columnName(index) }))
+  return {
+    status: 'ready', chartLabels, label: view.label, value: view.value, measures: view.measures,
+    labelOptions: options(view.labels), valueOptions: options(view.measures),
+    title: `${chartLabels[type]} · ${columnName(view.label)} / ${columnName(view.value)}`,
+    plot: formatMessageTablePlot(view.plot),
+    missing: view.missing > 0 && t('有 {count} 行的值无法绘制。', { count: view.missing }),
+  } as const
+}
+
+function formatMessageTablePlot(plot: Extract<MessageTableChartView, { status: 'ready' }>['plot']) {
+  const locale = getLocale() === 'zh' ? 'zh-CN' : 'en'
+  const rowName = (point: { label: string; row: number }) => point.label || t('第 {number} 行', { number: point.row })
+  if (plot.kind === 'pie') {
+    const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 })
+    return { ...plot, slices: plot.slices.map((slice) => ({
+      ...slice, label: rowName(slice), percentage: percent.format(slice.fraction),
+    })) }
+  }
+  if (plot.kind !== 'cartesian') {
+    return { kind: 'note', text: plot.kind === 'pieNegative' ? t('饼图无法显示负数，请切换柱状图或折线图。')
+      : plot.kind === 'pieEmpty' ? t('饼图至少需要一个大于零的值。')
+        : t('饼图最多支持 {limit} 个正值，请切换柱状图或折线图。', { limit: plot.limit }) } as const
+  }
+  const format = new Intl.NumberFormat(locale, { notation: 'compact', maximumSignificantDigits: 3 })
+  const tickText = (value: number) => {
+    const number = value && (Math.abs(value) < 0.001 || Math.abs(value) >= 1e15)
+      ? value.toExponential(1) : format.format(value)
+    return plot.unit === '%' ? `${number}%` : plot.unit + number
+  }
+  return {
+    ...plot,
+    ticks: plot.ticks.map((tick) => ({ ...tick, text: tickText(tick.value) })),
+    marks: plot.marks.map((mark) => {
+      const label = rowName(mark)
+      const chars = [...label]
+      const tail = Math.floor((plot.labelLength - 1) / 2)
+      return {
+        ...mark,
+        shortLabel: chars.length > plot.labelLength
+          ? `${chars.slice(0, plot.labelLength - tail - 1).join('')}…${chars.slice(-tail).join('')}` : label,
+        tooltip: mark.value === null ? label : `${label}: ${mark.text}`,
+      }
+    }),
+  }
 }
 
 export function downloadTableCsv(csv: string, from: HTMLElement): void {

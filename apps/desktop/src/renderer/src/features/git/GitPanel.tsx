@@ -44,6 +44,7 @@ import { GitHistory } from './GitHistory'
 import {
   aheadBehindText,
   branchLabel,
+  canDiscard,
   discardPrompt,
   filePaths,
   filterBranches,
@@ -106,7 +107,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   const [branchOpen, setBranchOpen] = useState(false)
   const [branchQuery, setBranchQuery] = useState('')
   const [newBranch, setNewBranch] = useState('')
-  const [discardFiles, setDiscardFiles] = useState<GitFileStatus[] | null>(null)
+  const [discardFile, setDiscardFile] = useState<GitFileStatus | null>(null)
   const [menu, setMenu] = useState<FileMenuTarget | null>(null)
   // 列表共用一个菜单。行先记录文件，事件冒泡到触发器后再打开菜单。
   const menuTarget = useRef<FileMenuTarget | null>(null)
@@ -121,6 +122,9 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   const ahead = status?.ahead ?? 0
   const behind = status?.behind ?? 0
   const groups = useMemo(() => groupStatusFiles(status?.files ?? []), [status?.files])
+  const supportsDiscardUnstaged = status?.supportsDiscardUnstaged === true
+  // 切仓或状态刷新后，旧确认框不能沿用在新的修改上。
+  const discardFiles = discardFile && groups.unstaged.includes(discardFile) ? [discardFile] : null
   const total = groups.conflicts.length + groups.staged.length + groups.unstaged.length
   const blocked = state.errorCode === 'not_repo' || state.errorCode === 'git_missing'
 
@@ -147,20 +151,19 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   // 行组件用 memo，传入的回调必须稳定。
   const openRowDiff = useCallback(
     (file: GitFileStatus, group: GitGroupKey): void => {
-      const mode: 'worktree' | 'staged' = group === 'staged' ? 'staged' : 'worktree'
+      const mode = group === 'conflicts' ? 'worktree' : group
       openDiff({ targetId, cwd, path: joinRepoPath(root, file.path), mode })
     },
     [targetId, cwd, root],
   )
   const stageFile = useCallback(
-    (file: GitFileStatus) => void stage(targetId, cwd, filePaths(file)),
+    (file: GitFileStatus) => void stage(targetId, cwd, filePaths(file, 'unstaged')),
     [stage, targetId, cwd],
   )
   const unstageFile = useCallback(
     (file: GitFileStatus) => void unstage(targetId, cwd, filePaths(file)),
     [unstage, targetId, cwd],
   )
-  const askDiscard = useCallback((file: GitFileStatus) => setDiscardFiles([file]), [])
   const selectMenuTarget = useCallback((file: GitFileStatus, group: GitGroupKey) => {
     menuTarget.current = { file, group }
   }, [])
@@ -183,8 +186,8 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   const confirmDiscard = (): void => {
     const files = discardFiles
     if (!files) return
-    setDiscardFiles(null)
-    void discard(targetId, cwd, pathsFor(files), files.some(isUntracked))
+    setDiscardFile(null)
+    void discard(targetId, cwd, files.map((file) => file.path), files.some(isUntracked))
   }
 
   // 弹层关闭时不做过滤，轮询刷新不会为看不见的分支列表付费。
@@ -372,12 +375,13 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
                         label={group.label}
                         files={files}
                         busy={busy}
-                        onStageAll={() => void stage(targetId, cwd, pathsFor(files))}
+                        onStageAll={() => void stage(targetId, cwd, pathsFor(files, group.key))}
                         onUnstageAll={() => void unstage(targetId, cwd, pathsFor(files))}
                         onOpen={openRowDiff}
                         onStage={stageFile}
                         onUnstage={unstageFile}
-                        onDiscard={askDiscard}
+                        supportsDiscardUnstaged={supportsDiscardUnstaged}
+                        onDiscard={setDiscardFile}
                         onMenu={selectMenuTarget}
                       />
                     )
@@ -414,10 +418,10 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
               ? t('未跟踪文件将被删除，且不可恢复')
               : t('此操作不可撤销')
           }
-          onClose={() => setDiscardFiles(null)}
+          onClose={() => setDiscardFile(null)}
           footer={
             <div className="flex justify-end gap-2">
-              <button type="button" className="qn-button-subtle" onClick={() => setDiscardFiles(null)}>
+              <button type="button" className="qn-button-subtle" onClick={() => setDiscardFile(null)}>
                 {t('取消')}
               </button>
               <button
@@ -513,6 +517,7 @@ function CommitBox({
 }
 
 type RowHandlers = {
+  supportsDiscardUnstaged: boolean
   onOpen: (file: GitFileStatus, group: GitGroupKey) => void
   onStage: (file: GitFileStatus) => void
   onUnstage: (file: GitFileStatus) => void
@@ -576,6 +581,7 @@ function FileGroup({
 const FileRow = memo(function FileRow({
   file,
   group,
+  supportsDiscardUnstaged,
   busy,
   onOpen,
   onStage,
@@ -619,9 +625,11 @@ const FileRow = memo(function FileRow({
             <Minus size={12} />
           </IconButton>
         )}
-        <IconButton label={t('放弃更改')} danger className="h-6 w-6" disabled={busy} onClick={() => onDiscard(file)}>
-          <RotateCcw size={12} />
-        </IconButton>
+        {canDiscard(file, group, supportsDiscardUnstaged) && (
+          <IconButton label={t('放弃更改')} danger className="h-6 w-6" disabled={busy} onClick={() => onDiscard(file)}>
+            <RotateCcw size={12} />
+          </IconButton>
+        )}
       </span>
     </div>
   )

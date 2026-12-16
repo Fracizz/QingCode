@@ -20,8 +20,10 @@ import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerAppMetricsHandler } from './appMetrics'
+import { registerConfigFile } from './configFile'
 import { registerSecretHandlers } from './secrets'
 import { registerTerminalClipboard } from './terminalClipboard'
+import { registerLocalFileOpen } from './localFileOpen'
 import { createCrashLog, createPowerControl, installRendererRecovery, registerChildProcessLogging } from './reliability'
 import { BackendRestartThrottle } from './restartGuard'
 
@@ -235,7 +237,7 @@ function createWindow(): void {
     window.hide()
     if (!trayHintShown && process.platform === 'win32') {
       trayHintShown = true
-      tray.displayBalloon({ title: t('QingCode Next 仍在后台运行'), content: t('可从托盘图标打开或退出。'), iconType: 'info' })
+      tray.displayBalloon({ title: t('QingCode Next 仍在后台运行'), content: t('可从托盘菜单打开、重启或退出。'), iconType: 'info' })
     }
   })
   window.on('closed', () => {
@@ -278,6 +280,14 @@ function updateTrayMenu(): void {
   tray?.setContextMenu(Menu.buildFromTemplate([
     { label: t('显示主窗口'), click: showWindow },
     { type: 'separator' },
+    {
+      label: t('重启'),
+      click: () => {
+        if (shuttingDown) return
+        app.relaunch()
+        app.quit()
+      },
+    },
     { label: t('退出'), click: () => app.quit() },
   ]))
 }
@@ -286,6 +296,8 @@ function registerIpc(): void {
   registerAppUpdates(() => win?.webContents, smoke)
   registerBrowserPreviewIpc(() => win, preloadDirectory)
   registerTerminalClipboard(() => win)
+  registerLocalFileOpen(() => win)
+  registerConfigFile(() => win)
   // 防休眠：renderer 在有对话轮次或 Agent 终端工作期间发 true（每 2 分钟重发），否则发 false；
   // 主进程只负责持有/释放，10 分钟没收到 true 自动释放。
   ipcMain.on('power:setKeepAwake', (event, active: unknown) => {
@@ -299,6 +311,14 @@ function registerIpc(): void {
       throw new Error('Invalid terminal clipboard request')
     }
     return await clipboard.readText()
+  })
+  // 编辑菜单的「粘贴」：在当前焦点处派发真实的 paste 事件，图片和文件也走输入框原有处理。
+  ipcMain.handle('edit:paste', (event) => {
+    const frame = event.senderFrame
+    if (!win?.isFocused() || !frame || event.sender !== win.webContents || frame !== win.webContents.mainFrame) {
+      throw new Error('Invalid paste request')
+    }
+    win.webContents.paste()
   })
   ipcMain.handle('link:openExternal', async (event, href: unknown) => {
     const frame = event.senderFrame

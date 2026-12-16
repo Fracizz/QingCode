@@ -1,6 +1,6 @@
 // 多 Agent 纯逻辑：会话键、事件路由、启用状态、会话列表合并。思路移植自桌面 lib/agents.ts，不跨包 import。
-import { AGENT_CAPABILITIES, readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, t, type AgentPresets, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
-import { byCreatedAt, type ThreadSummary } from './state'
+import { agentChatEnabled, AGENT_CAPABILITIES, readGlobalAccessModes, sanitizeAgentPresets, sanitizeHiddenModels, t, type AgentPresets, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
+import { byUpdatedAt, type ThreadSummary } from './state'
 import type { AgentKind } from './types'
 
 export { agentLabel, agentPlaceholder } from '@qn/codex-client'
@@ -59,6 +59,8 @@ export type MobileAgentSettings = {
   hiddenModels?: HiddenModels
   /** 网关支持终端对话模式：带 Agent 启动终端、接管同项目 Agent 终端、上传附件。 */
   agentTerminals?: true
+  /** 按目标查询尚无对话分组的项目中正在运行的终端聊天，不触发预热。 */
+  terminalChatDiscovery?: true
   /** 各 Agent 未设置时的默认入口；旧网关不下发，一律视为对话。 */
   conversationDefaults?: Partial<Record<AgentKind, ConversationMode>>
   /** 电脑已开启手机终端。 */
@@ -86,7 +88,8 @@ export function parseTerminalKeys(value: unknown): MobileTerminalKey[] {
   return keys
 }
 
-export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: ConversationMode }
+export type TerminalView = 'terminal' | 'chat'
+export type MobileAgentPrefs = { enabled: boolean; runtimeId?: string; conversationMode?: ConversationMode; terminalView?: TerminalView | 'sdk' }
 type ConversationMode = 'chat' | 'terminal'
 
 export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
@@ -102,6 +105,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
         prefs[agent] = {
           enabled: item.enabled, ...(typeof item.runtimeId === 'string' ? { runtimeId: item.runtimeId } : {}),
           ...(item.conversationMode === 'terminal' || item.conversationMode === 'chat' ? { conversationMode: item.conversationMode } : {}),
+          ...(item.terminalView === 'sdk' || item.terminalView === 'terminal' || item.terminalView === 'chat' ? { terminalView: item.terminalView } : {}),
         }
       }
     }
@@ -130,6 +134,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(value.queueStatus === true ? { queueStatus: true } : {}),
     ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
     ...(value.agentTerminals === true ? { agentTerminals: true } : {}),
+    ...(value.terminalChatDiscovery === true ? { terminalChatDiscovery: true } : {}),
     ...(conversationDefaults ? { conversationDefaults } : {}),
     ...(typeof value.terminalEnabled === 'boolean' ? { terminalEnabled: value.terminalEnabled } : {}),
     ...(terminalKeys.length ? { terminalKeys } : {}),
@@ -160,12 +165,12 @@ export function pickDefaultAgent(
   return usable[0] ?? candidates[0] ?? DEFAULT_AGENT
 }
 
-/** 各 Agent 会话按创建时间降序合并；同时间按 Agent 名排序保证稳定。 */
+/** 各 Agent 会话按更新时间降序合并（与电脑侧栏一致）；同时间按 Agent 名排序保证稳定。 */
 export function mergeThreadSummaries(lists: readonly ThreadSummary[][]): ThreadSummary[] {
   return lists
     .flat()
     .slice()
-    .sort((a, b) => byCreatedAt(a, b) || a.agent.localeCompare(b.agent))
+    .sort((a, b) => byUpdatedAt(a, b) || a.agent.localeCompare(b.agent))
 }
 
 /** 服务端列表里有名称或摘要；刚建好、摘要还没写入的会话只有「未命名对话」占位。 */
@@ -187,12 +192,16 @@ export function archivedThreadKey(desktopId: string, targetId: string, thread: P
   return JSON.stringify([desktopId, targetId, thread.agent, thread.id])
 }
 
-/**
- * 新建对话的入口：电脑把该目标该 Agent 设为终端、网关支持且 Agent 能在终端运行时返回 terminal。
- * 旧电脑版本没有这些字段，一律走对话。
- */
+/** 手机只读取已配对电脑为该目标选择的驱动。 */
+export function mobileChatEnabled(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): boolean {
+  return agentChatEnabled(agent, settings?.agents[targetId]?.[agent])
+}
+
 export function agentConversationMode(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' {
   if (!settings?.agentTerminals || !AGENT_CAPABILITIES[agent].terminalMode) return 'chat'
+  // Claude 旧的「对话」设置没有选择 SDK，保持终端入口。
+  if (AGENT_CAPABILITIES[agent].sdkChat) return mobileChatEnabled(settings, targetId, agent) ? 'chat' : 'terminal'
+  if (!AGENT_CAPABILITIES[agent].chat) return 'terminal'
   const mode = settings.agents[targetId]?.[agent]?.conversationMode ?? settings.conversationDefaults?.[agent]
   return mode === 'terminal' ? 'terminal' : 'chat'
 }

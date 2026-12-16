@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { AppUpdatesApi } from '../shared/appUpdates'
 import type { FileDownloadProgress } from '../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../shared/browserPreview'
+import type { PickedConfigFile } from '../shared/configTransfer'
+import type { LocalFileOpenMode, LocalFileOpenResult } from '../shared/localFileOpen'
 import type { TerminalClipboardPayload, TerminalLocalFile } from '../shared/terminalClipboard'
 
 // MessagePort 不能经 contextBridge 传对象，只能由 preload 转发到页面主世界。
@@ -31,6 +33,7 @@ const browserPreview: BrowserPreviewApi = {
   openDocument: (owner, html) => ipcRenderer.invoke('browser-preview:open-document', owner, html),
   setBounds: (owner, bounds) => ipcRenderer.invoke('browser-preview:bounds', owner, bounds),
   goBack: (owner) => ipcRenderer.invoke('browser-preview:back', owner),
+  goForward: (owner) => ipcRenderer.invoke('browser-preview:forward', owner),
   reload: (owner) => ipcRenderer.invoke('browser-preview:reload', owner),
   zoom: (owner, action) => ipcRenderer.invoke('browser-preview:zoom', owner, action),
   setSelecting: (owner, selecting, hint) => {
@@ -51,6 +54,10 @@ const browserPreview: BrowserPreviewApi = {
 
 contextBridge.exposeInMainWorld('qn', {
   browserPreview,
+  paste: async (): Promise<void> => {
+    if (!navigator.userActivation.isActive) throw new Error('Paste requires user activation')
+    return ipcRenderer.invoke('edit:paste')
+  },
   readTerminalClipboard: async (): Promise<string> => {
     // 只在点击或按键产生的用户激活期间读取系统剪贴板。
     if (!navigator.userActivation.isActive) throw new Error('Terminal paste requires user activation')
@@ -63,8 +70,12 @@ contextBridge.exposeInMainWorld('qn', {
   readTerminalLocalFile: (path: string): Promise<TerminalLocalFile> => ipcRenderer.invoke('terminal:readLocalFile', path),
   saveTerminalText: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('terminal:saveText', name, text),
   openExternalLink: (href: string): Promise<boolean> => ipcRenderer.invoke('link:openExternal', href),
+  openLocalPath: (path: string, mode: LocalFileOpenMode): Promise<LocalFileOpenResult> =>
+    ipcRenderer.invoke('file:openLocal', path, mode),
   openFile: (kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', kind ?? 'sshKey'),
+  saveConfigFile: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('config:saveFile', name, text),
+  openConfigFile: (): Promise<PickedConfigFile | null> => ipcRenderer.invoke('config:openFile'),
   downloadFile: async (targetId: string, root: string, path: string, openAfterDownload = false,
     onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean> => {
     if (!onProgress) return ipcRenderer.invoke('file:download', targetId, root, path, openAfterDownload)

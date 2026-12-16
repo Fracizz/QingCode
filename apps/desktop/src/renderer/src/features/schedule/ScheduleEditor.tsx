@@ -1,29 +1,47 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import {
-  defaultScheduleAccess, formatScheduleSkillTokens, scheduleAccessModes, scheduleSkillsInPrompt,
-  type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleSkill, type ScheduleSummary,
+  defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleKind, scheduleAccessModes, scheduleKinds,
+  scheduleSkillsInPrompt, SCHEDULE_INTERVAL_HOURS, SCHEDULE_WARMUP_PROMPT,
+  type AgentKind, type ScheduleAccessMode, type ScheduleCadence, type ScheduleInput, type ScheduleKind,
+  type ScheduleSkill, type ScheduleSummary,
 } from '@qn/protocol'
 import { Select } from '../../components/primitives'
+import { SearchSelect, type SearchSelectOption } from '../../components/SearchSelect'
 import { Checkbox, Modal } from '../../components/ui'
 import { applyThreadPrefs } from '../../lib/threadPrefs'
 import { threadListFor, useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
+import { Segmented } from '../settings/fields'
 import { useSettings } from '../settings/settingsStore'
 import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
 import { AccessModeIcon } from '../access/accessIcons'
-import { accessHint, accessLabels, AGENTS, formatTime, scheduleCall, scheduleError, type ScheduleProject } from './scheduleApi'
+import {
+  accessHint, accessLabels, AGENTS, dayTimesText, formatTime, kindHint, kindLabels, scheduleCall, scheduleError, type ScheduleProject,
+} from './scheduleApi'
 import { useScheduleModels } from './useScheduleModels'
 import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
 import { SchedulePrompt } from './SchedulePrompt'
+import { systemTimeZone, timeZoneOptions } from './timeZones'
 
-export function projectOption(project: ScheduleProject) {
+function projectOption(project: ScheduleProject) {
   return {
     value: project.id,
-    label: <span className="block truncate">{project.name} · {project.targetName}</span>,
+    label: `${project.name} · ${project.targetName}`,
     description: project.path,
   }
+}
+
+const KINDS: readonly ScheduleKind[] = ['prompt', 'warmup', 'resetCredit']
+
+/** 表单分组：标题说明这一组决定什么，组间用分隔线隔开。 */
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId()
+  return <section aria-labelledby={id} className="space-y-3 border-t border-qn-border pt-4">
+    <h3 id={id} className="text-ui-md font-medium text-qn-text">{title}</h3>
+    {children}
+  </section>
 }
 
 export function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
@@ -34,17 +52,25 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   onSave: (project: ScheduleProject, input: ScheduleInput) => Promise<void>
 }) {
   const [name, setName] = useState(task?.name ?? '')
-  const [prompt, setPrompt] = useState(() => formatScheduleSkillTokens(task?.prompt ?? '', task?.skills, '/'))
+  // 预热任务存的是固定提示词，切回提示词任务时不该把它带进输入框。
+  const [prompt, setPrompt] = useState(() => task?.kind && task.kind !== 'prompt'
+    ? '' : formatScheduleSkillTokens(task?.prompt ?? '', task?.skills, '/'))
   const [pickedSkills, setPickedSkills] = useState<ScheduleSkill[]>(task?.skills ?? [])
   const [projectId, setProjectId] = useState(initialProject?.trusted ? initialProject.id : '')
   const project = projects.find(({ id }) => id === projectId)
   const targetId = project?.targetId ?? ''
   const cwd = project?.path ?? ''
   const settings = useSettings((state) => state.settings.agents[targetId])
-  const agents = (Object.keys(AGENTS) as AgentKind[]).map((value) => ({
-    value, label: AGENTS[value], disabled: settings?.[value]?.enabled === false,
-  }))
+  const [kind, setKind] = useState<ScheduleKind>(task ? parseScheduleKind(task.agent, task.kind) : 'prompt')
+  const custom = kind === 'prompt'
+  const resetCredit = kind === 'resetCredit'
+  // 先选任务类型，再列出支持它的 Agent：没有额度窗口的 Agent 不出现在预热里，重置卡只有 Codex 有。
+  const agentsFor = (value: ScheduleKind) => (Object.keys(AGENTS) as AgentKind[])
+    .filter((item) => scheduleKinds(item).includes(value))
+    .map((item) => ({ value: item, label: AGENTS[item], disabled: settings?.[item]?.enabled === false }))
+  const agents = agentsFor(kind)
   const [agent, setAgent] = useState<AgentKind>(task?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
+  const [resetCreditAcknowledged, setResetCreditAcknowledged] = useState(false)
   const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId ? 'continue' : 'new')
   const [threadId, setThreadId] = useState(task?.threadId ?? '')
   const threadList = useCodex((state) => threadListFor(state, targetId, cwd))
@@ -68,24 +94,46 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const accessModes = scheduleAccessModes(agent)
   // 切换 Agent 后沿用仍然支持的档位，否则回到该 Agent 的默认档位。
   const access = accessChoice && accessModes.includes(accessChoice) ? accessChoice : defaultScheduleAccess(agent)
-  const [cadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
-    frequency: 'weekdays', time: '09:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekday: 1,
+  const [baseCadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
+    frequency: 'weekdays', time: '09:00', timeZone: systemTimeZone(), weekday: 1,
   })
+  // 间隔只用于预热。新建时默认与五小时窗口衔接，已有的单次预热任务保持原样。
+  const [intervalHours, setIntervalHours] = useState(task?.kind === 'warmup' ? task.cadence?.intervalHours ?? 0 : 5)
+  const cadence = useMemo<ScheduleCadence>(() => ({
+    ...baseCadence, intervalHours: kind === 'warmup' && intervalHours ? intervalHours : undefined,
+  }), [baseCadence, kind, intervalHours])
+  // 四百多个时区的偏移要逐个计算，打开下拉时才生成。
+  const [timeZones, setTimeZones] = useState<SearchSelectOption[]>([])
   const [preview, setPreview] = useState<number[]>([])
   const [previewError, setPreviewError] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const validTime = scheduleTimeFormat.test(cadence.time)
-  const previewReady = !!targetId && validTime && !!cadence.timeZone
+  const previewReady = !resetCredit && !!targetId && validTime && !!cadence.timeZone
+
+  function changeAgent(value: AgentKind): void {
+    setAgent(value); setThreadId(''); setPickedSkills([]); setModel(''); setEffort('')
+    setPiAcknowledged(false); setFullAccessAcknowledged(false)
+    setResetCreditAcknowledged(false)
+  }
+
+  function changeKind(value: ScheduleKind): void {
+    setKind(value); setFullAccessAcknowledged(false); setResetCreditAcknowledged(false)
+    const supported = agentsFor(value)
+    if (supported.some((item) => item.value === agent)) return
+    const next = supported.find((item) => !item.disabled) ?? supported[0]
+    if (next) changeAgent(next.value)
+  }
 
   function saveBlocker(): string {
     if (!project) return t('新建定时任务需要已连接且受信任的项目。')
     if (!name.trim()) return t('请填写任务名称。')
     if (settings?.[agent]?.enabled === false) return t('请选择已启用的 Agent。')
     if (agent === 'pi' && !piAcknowledged) return t('请确认 Pi 的工具执行权限')
-    if (access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
-    if (continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
-    if (!prompt.trim()) return t('请填写每次运行时要发送的提示词。')
+    if (custom && access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
+    if (resetCredit) return resetCreditAcknowledged ? '' : t('请确认在重置卡过期前自动使用')
+    if (custom && continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
+    if (custom && !prompt.trim()) return t('请填写每次运行时要发送的提示词。')
     if (!cadence.time) return t('请填写运行时间。')
     if (!validTime) return t('请以 HH:MM 格式填写运行时间。')
     if (!cadence.timeZone) return t('请填写时区。')
@@ -131,10 +179,15 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     setError('')
     try {
       await onSave(project, {
-        id: task?.id, cwd, name, prompt, agent, threadId: continuing ? threadId : null,
-        skills: scheduleSkillsInPrompt(prompt, pickedSkills),
-        cadence, enabled, access, model: model || null, effort: model && effort ? effort : null,
+        id: task?.id, cwd, name, agent, kind,
+        // 预热的提示词、对话、技能与模型都由目标机按最小开销固定；重置卡任务不发提示词，也没有定时规则。
+        prompt: custom ? prompt : resetCredit ? '' : SCHEDULE_WARMUP_PROMPT,
+        threadId: custom && continuing ? threadId : null,
+        skills: custom ? scheduleSkillsInPrompt(prompt, pickedSkills) : [],
+        enabled, access,
+        model: custom && model ? model : null, effort: custom && model && effort ? effort : null,
         piAcknowledged, fullAccessAcknowledged,
+        ...(resetCredit ? { resetCreditAcknowledged } : { cadence }),
       })
     } catch (err) {
       setError(scheduleError(err))
@@ -142,13 +195,14 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     }
   }
 
+  const projectOptions = useMemo(() => projects.map(projectOption), [projects])
   const weekdays = Array.from({ length: 7 }, (_, day) => ({
     value: String(day),
     label: new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + day)),
   }))
 
   return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose}
-    description={t('每次运行都会消耗你的 Agent 额度。')}
+    description={resetCredit ? t('不用设置运行时间，目标机按重置卡的过期时间处理。') : t('每次运行都会消耗你的 Agent 额度。')}
     footer={<div className="flex items-center gap-3">
       <p id="qn-schedule-feedback" role="status"
         className={`min-w-0 flex-1 wrap-anywhere text-ui-sm ${feedbackFailed ? 'text-qn-danger' : 'text-qn-muted'}`}>
@@ -160,126 +214,158 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           aria-describedby={feedback ? 'qn-schedule-feedback' : undefined}>{t('保存')}</button>
       </div>
     </div>}>
-    <form id="qn-schedule-form" className="space-y-3" onSubmit={(event) => { void submit(event) }}>
+    <form id="qn-schedule-form" className="space-y-4" onSubmit={(event) => { void submit(event) }}>
       <div className="space-y-1">
-        <span>{t('项目')}</span>
-        <Select aria-label={t('项目')} value={project?.id ?? ''} className="w-full"
-          options={projects.map(projectOption)} placeholder={t('选择已信任的项目')} disabled={!!task || saving}
-          onValueChange={(value) => {
-            setProjectId(value); setThreadId(''); setPickedSkills([]); setPiAcknowledged(false); setPreview([]); setPreviewError('')
-          }} />
-        {!project && <p className="text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}
+        <span>{t('任务类型')}</span>
+        <Segmented ariaLabel={t('任务类型')} value={kind} className="grid w-full"
+          options={KINDS.map((value) => ({ value, label: kindLabels[value] }))} onChange={changeKind} />
+        <p className="text-qn-muted">{kindHint(agent, kind)}</p>
       </div>
       <label className="block space-y-1">
         <span>{t('任务名称')} <span aria-hidden="true">*</span></span>
         <input className="qn-input w-full" value={name} maxLength={120} required onChange={(event) => setName(event.target.value)} />
       </label>
       <div className="space-y-1">
+        <span>{t('项目')}</span>
+        <SearchSelect label={t('项目')} value={project?.id ?? ''} options={projectOptions}
+          searchLabel={t('搜索项目名称或路径')} searchPlaceholder={t('搜索项目名称或路径')} emptyText={t('没有匹配的项目')}
+          placeholder={t('选择已信任的项目')} disabled={!!task || saving}
+          onValueChange={(value) => {
+            setProjectId(value); setThreadId(''); setPickedSkills([]); setPiAcknowledged(false); setResetCreditAcknowledged(false)
+            setPreview([]); setPreviewError('')
+          }} />
+        {!project && <p className="text-qn-muted">{t('新建定时任务需要已连接且受信任的项目。')}</p>}
+        {resetCredit && <p className="text-qn-muted">{t('重置卡属于目标机上的 Codex 账号，项目只用来确定目标机和归类任务。')}</p>}
+      </div>
+      <div className="space-y-1">
         <span>Agent</span>
         <Select value={agent} aria-label="Agent" className="w-full"
-          onValueChange={(value) => {
-            setAgent(value as AgentKind); setThreadId(''); setPickedSkills([]); setModel(''); setEffort('')
-            setPiAcknowledged(false); setFullAccessAcknowledged(false)
-          }}
+          onValueChange={(value) => changeAgent(value as AgentKind)}
           options={agents} />
         {/* 有权限档位的 Agent 由下方「权限」说明；这里只提示没有档位的 pi。 */}
         {accessModes.length === 0 && <p className="text-qn-warn">{t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')}</p>}
         {settings?.[agent]?.enabled === false && <p className="text-qn-warn">{t('目标中的 Agent 已停用')}</p>}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      {custom && <Section title={t('运行内容')}>
+        <SchedulePrompt key={JSON.stringify([targetId, cwd, agent])} agent={agent} targetId={targetId} cwd={cwd}
+          value={prompt} disabled={saving} skillPickerDisabled={settings?.[agent]?.enabled === false} onChange={setPrompt}
+          onPick={(skill) => setPickedSkills((current) => [...current.filter(({ name }) => name !== skill.name), skill])} />
         <div className="space-y-1">
-          <span>{t('模型')}</span>
-          <Select aria-label={t('模型')} value={model} className="w-full"
-            placeholder={modelsLoading ? t('正在加载模型…') : t('跟随 Agent 配置')}
-            disabled={!project || (!modelOptions.length && !model)}
-            options={[
-              { value: '', label: t('跟随 Agent 配置') },
-              ...modelOptions.map((item) => ({
-                value: item.model,
-                label: <span className="block truncate">{t(item.displayName)}</span>,
-                description: localizeModelDescription(item.description),
-              })),
-              ...(model && !selectedModel ? [{ value: model, label: <span className="block truncate">{model}</span> }] : []),
-            ]}
-            onValueChange={(value) => { setModel(value); setEffort('') }} />
-          {model && !selectedModel && !modelsLoading && <p className="text-qn-warn">{t('目标上没有这个模型，运行时会失败。')}</p>}
+          <span>{t('对话方式')}</span>
+          <Select aria-label={t('对话方式')} value={conversationMode} className="w-full"
+            options={[{ value: 'new', label: t('每次新建对话') }, { value: 'continue', label: t('继续已有对话') }]}
+            onValueChange={(value) => setConversationMode(value === 'continue' ? 'continue' : 'new')} />
         </div>
+        {continuing && project && <div className="space-y-1">
+          <span>{t('选择对话')}</span>
+          <Select aria-label={t('选择对话')} value={selectedThread?.id ?? ''} onValueChange={setThreadId}
+            className="w-full" placeholder={t('选择当前项目的对话')} disabled={!threads.length}
+            options={threads.map((thread) => ({
+              value: thread.id, label: <span className="block truncate">{thread.title}</span>,
+              description: thread.updatedAt > 0 ? formatTime(thread.updatedAt) : undefined,
+            }))} />
+          {threadList?.loading && <p className="text-qn-muted">{t('正在加载对话…')}</p>}
+          {threadList?.error && <p role="alert" className="text-qn-danger">{threadList.error}</p>}
+          {threadList && !threadList.loading && !threadList.error && (threadId && !selectedThread
+            ? <p className="text-qn-warn">{t('所选对话已不可用，请重新选择。')}</p>
+            : !threads.length && <p className="text-qn-muted">{t('当前项目没有此 Agent 的已有对话。')}</p>)}
+        </div>}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <span>{t('模型')}</span>
+            <Select aria-label={t('模型')} value={model} className="w-full"
+              placeholder={modelsLoading ? t('正在加载模型…') : t('跟随 Agent 配置')}
+              disabled={!project || (!modelOptions.length && !model)}
+              options={[
+                { value: '', label: t('跟随 Agent 配置') },
+                ...modelOptions.map((item) => ({
+                  value: item.model,
+                  label: <span className="block truncate">{t(item.displayName)}</span>,
+                  description: localizeModelDescription(item.description),
+                })),
+                ...(model && !selectedModel ? [{ value: model, label: <span className="block truncate">{model}</span> }] : []),
+              ]}
+              onValueChange={(value) => { setModel(value); setEffort('') }} />
+            {model && !selectedModel && !modelsLoading && <p className="text-qn-warn">{t('目标上没有这个模型，运行时会失败。')}</p>}
+          </div>
+          <div className="space-y-1">
+            <span>{t('推理强度')}</span>
+            <Select aria-label={t('推理强度')} value={effort} className="w-full"
+              placeholder={t('跟随模型默认')} disabled={!efforts.length}
+              options={[
+                { value: '', label: t('跟随模型默认') },
+                // 档位说明按界面语言本地化，和输入区的模型选择器用同一份文案。
+                ...efforts.map((item) => ({
+                  value: item.value, label: effortLabel(item.value), description: effortHint(item.value, item.description),
+                })),
+              ]}
+              onValueChange={setEffort} />
+          </div>
+        </div>
+        {accessModes.length > 0 && <div className="space-y-1">
+          <span>{t('权限')}</span>
+          <Select aria-label={t('权限')} value={access} className="w-full"
+            options={accessModes.map((mode) => ({
+              value: mode,
+              // 图标与输入区的访问模式按钮一致，下拉收起时也能一眼看出当前档位。
+              label: <span className="flex min-w-0 items-center gap-2"><AccessModeIcon mode={mode} /><span className="truncate">{accessLabels[mode]}</span></span>,
+            }))}
+            onValueChange={(value) => { setAccessChoice(value as ScheduleAccessMode); setFullAccessAcknowledged(false) }} />
+          <p className={access === 'fullAccess' ? 'text-qn-warn' : 'text-qn-muted'}>{accessHint(agent, access)}</p>
+        </div>}
+        {access === 'fullAccess' && <Checkbox checked={fullAccessAcknowledged} onChange={setFullAccessAcknowledged}>
+          {t('我确认该任务每次运行都跳过审批，可访问本项目所在主机的文件、命令和网络')}
+        </Checkbox>}
+        {agent === 'pi' && <Checkbox checked={piAcknowledged} onChange={setPiAcknowledged}>
+          {t('我确认允许 Pi 在此项目中按自身配置执行工具')}
+        </Checkbox>}
+      </Section>}
+      {!resetCredit && <Section title={t('时间安排')}>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <span>{t('频率')}</span>
+            <Select aria-label={t('频率')} value={cadence.frequency} className="w-full"
+              options={[
+                { value: 'daily', label: t('每天') }, { value: 'weekdays', label: t('工作日') }, { value: 'weekly', label: t('每周') },
+              ]}
+              onValueChange={(value) => setCadence({ ...cadence, frequency: value as ScheduleCadence['frequency'], weekday: cadence.weekday ?? 1 })} />
+          </div>
+          <ScheduleTimeField value={cadence.time} onChange={(time) => setCadence({ ...cadence, time })} />
+        </div>
+        {cadence.frequency === 'weekly' && <Select aria-label={t('星期')} value={String(cadence.weekday ?? 1)} className="w-full"
+          options={weekdays} onValueChange={(day) => setCadence({ ...cadence, weekday: Number(day) })} />}
+        {kind === 'warmup' && <div className="space-y-1">
+          <span>{t('当天重复')}</span>
+          <Select aria-label={t('当天重复')} value={String(intervalHours)} className="w-full"
+            options={[
+              { value: '0', label: t('只运行一次') },
+              ...SCHEDULE_INTERVAL_HOURS.map((hours) => ({ value: String(hours), label: t('每 {hours} 小时一次', { hours }) })),
+            ]}
+            onValueChange={(value) => setIntervalHours(Number(value))} />
+          {cadence.intervalHours && validTime && <p className="text-qn-muted">
+            {t('当天运行 {times}。上次预热的五小时窗口还没重置时，会顺延或跳过。', { times: dayTimesText(cadence) })}
+          </p>}
+        </div>}
         <div className="space-y-1">
-          <span>{t('推理强度')}</span>
-          <Select aria-label={t('推理强度')} value={effort} className="w-full"
-            placeholder={t('跟随模型默认')} disabled={!efforts.length}
-            options={[
-              { value: '', label: t('跟随模型默认') },
-              // 档位说明按界面语言本地化，和输入区的模型选择器用同一份文案。
-              ...efforts.map((item) => ({
-                value: item.value, label: effortLabel(item.value), description: effortHint(item.value, item.description),
-              })),
-            ]}
-            onValueChange={setEffort} />
+          <span>{t('时区')} <span aria-hidden="true">*</span></span>
+          <SearchSelect label={t('时区')} value={cadence.timeZone} options={timeZones} disabled={saving}
+            searchLabel={t('搜索时区')} searchPlaceholder={t('英文城市名、时区名称或 UTC 偏移')} emptyText={t('没有匹配的时区')}
+            onOpen={() => setTimeZones(timeZoneOptions(cadence.timeZone))}
+            onValueChange={(timeZone) => { setPreview([]); setCadence({ ...cadence, timeZone }) }} />
         </div>
+        {preview.length > 0 && <p className="text-ui-sm text-qn-muted">
+          {t('接下来三次运行')} {preview.map((at) => formatTime(at, cadence.timeZone)).join(' · ')}
+        </p>}
+      </Section>}
+      <div className="space-y-3 border-t border-qn-border pt-4">
+        {resetCredit && <Checkbox checked={resetCreditAcknowledged} onChange={setResetCreditAcknowledged}>
+          {t('我确认目标机可以在无人值守时动用我账号里的重置卡')}
+        </Checkbox>}
+        <Checkbox checked={enabled} onChange={setEnabled}>
+          {resetCredit ? t('启用后，目标机将在重置卡过期前自动使用')
+            : kind === 'warmup' ? t('启用后，目标机将按时预热额度') : t('启用后，目标机将自动发送这段提示词')}
+        </Checkbox>
       </div>
-      {accessModes.length > 0 && <div className="space-y-1">
-        <span>{t('权限')}</span>
-        <Select aria-label={t('权限')} value={access} className="w-full"
-          options={accessModes.map((mode) => ({
-            value: mode,
-            // 图标与输入区的访问模式按钮一致，下拉收起时也能一眼看出当前档位。
-            label: <span className="flex min-w-0 items-center gap-2"><AccessModeIcon mode={mode} /><span className="truncate">{accessLabels[mode]}</span></span>,
-          }))}
-          onValueChange={(value) => { setAccessChoice(value as ScheduleAccessMode); setFullAccessAcknowledged(false) }} />
-        <p className={access === 'fullAccess' ? 'text-qn-warn' : 'text-qn-muted'}>{accessHint(agent, access)}</p>
-      </div>}
-      {access === 'fullAccess' && <Checkbox checked={fullAccessAcknowledged} onChange={setFullAccessAcknowledged}>
-        {t('我确认该任务每次运行都跳过审批，可访问本项目所在主机的文件、命令和网络')}
-      </Checkbox>}
-      {agent === 'pi' && <Checkbox checked={piAcknowledged} onChange={setPiAcknowledged}>
-        {t('我确认允许 Pi 在此项目中按自身配置执行工具')}
-      </Checkbox>}
-      <div className="space-y-1">
-        <span>{t('对话方式')}</span>
-        <Select aria-label={t('对话方式')} value={conversationMode} className="w-full"
-          options={[{ value: 'new', label: t('每次新建对话') }, { value: 'continue', label: t('继续已有对话') }]}
-          onValueChange={(value) => setConversationMode(value === 'continue' ? 'continue' : 'new')} />
-      </div>
-      {continuing && project && <div className="space-y-1">
-        <span>{t('选择对话')}</span>
-        <Select aria-label={t('选择对话')} value={selectedThread?.id ?? ''} onValueChange={setThreadId}
-          className="w-full" placeholder={t('选择当前项目的对话')} disabled={!threads.length}
-          options={threads.map((thread) => ({
-            value: thread.id, label: <span className="block truncate">{thread.title}</span>,
-            description: thread.updatedAt > 0 ? formatTime(thread.updatedAt) : undefined,
-          }))} />
-        {threadList?.loading && <p className="text-qn-muted">{t('正在加载对话…')}</p>}
-        {threadList?.error && <p role="alert" className="text-qn-danger">{threadList.error}</p>}
-        {threadList && !threadList.loading && !threadList.error && (threadId && !selectedThread
-          ? <p className="text-qn-warn">{t('所选对话已不可用，请重新选择。')}</p>
-          : !threads.length && <p className="text-qn-muted">{t('当前项目没有此 Agent 的已有对话。')}</p>)}
-      </div>}
-      <SchedulePrompt key={JSON.stringify([targetId, cwd, agent])} agent={agent} targetId={targetId} cwd={cwd}
-        value={prompt} disabled={saving} skillPickerDisabled={settings?.[agent]?.enabled === false} onChange={setPrompt}
-        onPick={(skill) => setPickedSkills((current) => [...current.filter(({ name }) => name !== skill.name), skill])} />
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <span>{t('频率')}</span>
-          <Select aria-label={t('频率')} value={cadence.frequency} className="w-full"
-            options={[
-              { value: 'daily', label: t('每天') }, { value: 'weekdays', label: t('工作日') }, { value: 'weekly', label: t('每周') },
-            ]}
-            onValueChange={(value) => setCadence({ ...cadence, frequency: value as ScheduleCadence['frequency'], weekday: cadence.weekday ?? 1 })} />
-        </div>
-        <ScheduleTimeField value={cadence.time} onChange={(time) => setCadence({ ...cadence, time })} />
-      </div>
-      {cadence.frequency === 'weekly' && <Select aria-label={t('星期')} value={String(cadence.weekday ?? 1)} className="w-full"
-        options={weekdays} onValueChange={(day) => setCadence({ ...cadence, weekday: Number(day) })} />}
-      <label className="block space-y-1">
-        <span>{t('时区')} <span aria-hidden="true">*</span></span>
-        <input className="qn-input w-full" required maxLength={100} value={cadence.timeZone} placeholder="Asia/Shanghai"
-          onChange={(event) => { setPreview([]); setCadence({ ...cadence, timeZone: event.target.value }) }} />
-      </label>
-      {preview.length > 0 && <p className="text-ui-sm text-qn-muted">
-        {t('接下来三次运行')} {preview.map((at) => formatTime(at, cadence.timeZone)).join(' · ')}
-      </p>}
-      <Checkbox checked={enabled} onChange={setEnabled}>{t('启用后，目标机将自动发送这段提示词')}</Checkbox>
     </form>
   </Modal>
 }

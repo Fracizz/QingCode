@@ -32,7 +32,7 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
   }
 
   const gpu = resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration)
-  const showTargetRows = visible('terminalMode') || visible('terminalPrewarm') || visible('terminalHibernate')
+  const showTargetRows = visible('terminalMode') || visible('terminalView') || visible('terminalPrewarm') || visible('terminalHibernate')
 
   return (
     <div className="space-y-3">
@@ -60,16 +60,34 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
                 role="group"
                 aria-label={t('{target}在终端中打开的 Agent', { target: targetDisplayName(target) })}
               >
-                {SETTINGS_AGENT_INFO.filter((info) => AGENT_CAPABILITIES[info.id].terminalMode).map((info) => {
+                {SETTINGS_AGENT_INFO.filter((info) => AGENT_CAPABILITIES[info.id].terminalMode && !AGENT_CAPABILITIES[info.id].terminalChat).map((info) => {
                   const prefs = agentPrefs(settings, target.id, info.id)
+                  // 没有结构化对话的 Agent 固定在终端运行。
+                  const terminalOnly = !AGENT_CAPABILITIES[info.id].chat
                   return (
-                    <Checkbox key={info.id} checked={agentConversationMode(info.id, prefs.conversationMode) === 'terminal'} disabled={!settingsLoaded || !prefs.enabled}
+                    <Checkbox key={info.id} checked={terminalOnly || agentConversationMode(info.id, prefs.conversationMode) === 'terminal'}
+                      disabled={!settingsLoaded || !prefs.enabled || terminalOnly}
                       onChange={(value) => patchAgent(target.id, info.id, { conversationMode: value ? 'terminal' : 'chat' })}>
                       {info.label}
+                      {terminalOnly && <span className="ml-1 text-qn-muted">{t('（仅终端）')}</span>}
                     </Checkbox>
                   )
                 })}
               </div>
+            </SettingRow>
+          )}
+          {visible('terminalView') && AGENT_CAPABILITIES.claude.terminalChat && (
+            <SettingRow {...settingText('terminalView')} controlClassName="sm:w-auto">
+              <Segmented
+                ariaLabel={settingText('terminalView').title}
+                value={agentPrefs(settings, target.id, 'claude').terminalView ?? 'terminal'}
+                options={[
+                  { value: 'terminal', label: t('终端'), disabled: !settingsLoaded },
+                  { value: 'chat', label: t('终端聊天'), disabled: !settingsLoaded },
+                  { value: 'sdk', label: 'SDK', disabled: !settingsLoaded || !AGENT_CAPABILITIES.claude.sdkChat },
+                ]}
+                onChange={(value) => patchAgent(target.id, 'claude', { terminalView: value === 'sdk' || value === 'chat' ? value : 'terminal' })}
+              />
             </SettingRow>
           )}
           {visible('terminalPrewarm') && (

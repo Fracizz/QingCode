@@ -25,6 +25,7 @@ export interface AgentOpenResult {
 }
 
 export interface AgentOpenOptions {
+  metadataOnly?: boolean
   codexPath?: unknown
   claudePath?: unknown
   piPath?: unknown

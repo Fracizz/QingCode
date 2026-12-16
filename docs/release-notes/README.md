@@ -36,6 +36,16 @@
 node scripts/validate-release-notes.mjs docs/release-notes/next-v0.0.5-beta.45.md
 ```
 
+## QingCode Hub 部署包
+
+每个 Beta 和正式发行版都附带 `QingCode-Next-<版本>-hub-linux-x64.tar.gz` 和 `QingCode-Next-<版本>-hub-linux-arm64.tar.gz`，并列入 `SHA256SUMS-<版本>.txt`。`scripts/qn-package.py` 默认打包时在本机从同一提交编译，需要 Go。发布流水线也会生成这两份文件。用本地产物发布时，把它们和安装包、APK、校验清单一起上传。Hub 有改动时，在双语说明中写明是否需要先升级服务器。Gitee 镜像只同步 Windows 和 Android 附件。
+
+补发指定版本时单独运行以下命令。
+
+```sh
+python scripts/package_hub.py 0.0.7-beta.67 <输出目录> next-v0.0.7-beta.67
+```
+
 ## Gitee 更新镜像
 
 Windows 和 Android 默认检查 [QingCode 的 Gitee 镜像](https://gitee.com/FrancizTest_admin/qing-code/releases)。构建其他镜像时，用环境变量 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定其 `owner/repo`。GitHub Actions 使用同名仓库变量。本地用 `scripts/qn-package.py` 打包时，它会把该配置传给 Windows 构建机。中文界面在同一个版本可从两处下载时，优先展示 Gitee。

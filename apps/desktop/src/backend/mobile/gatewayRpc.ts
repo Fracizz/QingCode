@@ -128,6 +128,7 @@ export class MobileRpc {
       let accessModes = false
       let backgroundTaskSnapshot: AgentReplayPage['backgroundTaskSnapshot']
       let pendingInteractionIds: AgentReplayPage['pendingInteractionIds']
+      const replayedApprovals = new Set<number>()
       do {
         signal.throwIfAborted()
         const request: AgentReplayCursor = cursor
@@ -153,6 +154,11 @@ export class MobileRpc {
         }
         for (const { seq, msg } of page.events) {
           if (!isRemoteAgentEvent(msg)) continue
+          // 末页补发的未决请求可能已在前页出现。按事件序号去重，保留游标之前的审批。
+          if (isJsonRpcRequest(msg)) {
+            if (replayedApprovals.has(seq)) continue
+            replayedApprovals.add(seq)
+          }
           this.observeApproval(targetId, agent, msg)
           await send({ name: 'codex.recv', payload: { targetId, agent, seq, msg, replay: true } })
         }
@@ -209,7 +215,7 @@ export class MobileRpc {
           ...(this.options.operations ? { operationReceipts: true } : {}),
           queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true,
           // 网关支持终端对话模式（mobile.term.open 带 agent、接管同项目 Agent 终端、上传）。
-          agentTerminals: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
+          agentTerminals: true, terminalChatDiscovery: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
       }
       if (method === 'mobile.operation.get') {
         if (!this.options.operations) throw new RouterError('unknown_method', '电脑暂不支持待发操作回执')
@@ -332,7 +338,7 @@ export class MobileRpc {
       const error = toWireError(err)
       recoveryError = error.code
       const status = error.code === 'invalid_params' ? 400 : error.code === 'not_found' ? 404 : error.code === 'access_mode_changed' ? 409
-        : ['queue_session_changed', 'operation_unknown', 'operation_conflict'].includes(error.code) ? 409
+        : ['queue_session_changed', 'operation_unknown', 'operation_conflict', 'term_input_rejected'].includes(error.code) ? 409
         : error.code === 'operation_revoked' ? 401
         : ['access_settings_unavailable', 'operation_storage_unavailable'].includes(error.code) ? 503
         : error.code === 'forbidden' || error.code === 'permission' || error.code === 'terminal_disabled' ? 403 : 502

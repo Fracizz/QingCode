@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef, ReactNode } from 'react'
+import { useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { CircleAlert, RotateCw, X } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -16,12 +16,28 @@ export function FeedbackAction({ className, ...props }: ComponentPropsWithoutRef
   )
 }
 
+// 仅收起当前提示，保留底层错误状态。内容变化或清空后允许再次显示。
+export function useNoticeDismissal(message: string | null) {
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  if (dismissed !== null && dismissed !== message) setDismissed(null)
+  return { hidden: dismissed !== null && dismissed === message, dismiss: () => setDismissed(message), reveal: () => setDismissed(null) }
+}
+
+export function FeedbackClose({ onClose, label = t('关闭提示') }: { onClose: () => void; label?: string }) {
+  return (
+    <FeedbackAction onClick={onClose} aria-label={label}>
+      <X size={14} aria-hidden="true" />
+    </FeedbackAction>
+  )
+}
+
 export function FeedbackRow({
   message,
   icon,
   actions,
   onClose,
-  closeLabel = t('关闭提示'),
+  closeLabel,
+  dismissible = true,
   role = 'status',
   className,
 }: {
@@ -30,10 +46,12 @@ export function FeedbackRow({
   actions?: ReactNode
   onClose?: () => void
   closeLabel?: string
+  dismissible?: boolean
   role?: 'alert' | 'status'
   className?: string
 }) {
-  if (!message) return null
+  const { hidden, dismiss } = useNoticeDismissal(message)
+  if (!message || hidden) return null
 
   // 图标和按钮占一个正文行高，窄栏换行时仍与首行对齐。
   return (
@@ -45,11 +63,7 @@ export function FeedbackRow({
       )}
       <span role={role} className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">{translateMessage(message)}</span>
       {actions}
-      {onClose && (
-        <FeedbackAction onClick={onClose} aria-label={closeLabel}>
-          <X size={14} aria-hidden="true" />
-        </FeedbackAction>
-      )}
+      {dismissible && <FeedbackClose onClose={onClose ?? dismiss} label={closeLabel} />}
     </div>
   )
 }

@@ -13,6 +13,7 @@ import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { useTargets } from '../../store/targets'
 import { serverCall } from '../workspace/serverCall'
+import { openFile } from '../workspace/openers'
 import { FilePane } from './FilePane'
 import { createTab } from './filesModel'
 import { useFiles } from './filesStore'
@@ -94,7 +95,16 @@ it.each([
   expect(useFiles.getState().tabs).toHaveLength(1)
 })
 
-it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只交给显式运行入口', async () => {
+it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只交给显式运行入口', async ({ onTestFinished }) => {
+  const rects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  const bounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+  onTestFinished(() => {
+    if (!rects) Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    if (!bounds) Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+  })
+  // jsdom 不做排版，CodeMirror 在下一帧测量源码文字时需要 Range 的几何接口。
+  Range.prototype.getClientRects ??= () => document.body.getClientRects()
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect()
   const path = 'D:\\code\\qingcode-next\\tmp\\thinking-preview\\index.html'
   const content = '<style>@keyframes spin { to { rotate: 1turn } } circle { animation: spin 1s infinite }</style>\n' +
     '<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" /></svg><script>void 0</script>'
@@ -169,6 +179,36 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只�
   expect(useFiles.getState()).toMatchObject({ activeId: id, open: true, tabs: [{ id, content: content + edit, view: 'preview', dirty: true }] })
   expect(serverCall).toHaveBeenCalledTimes(1)
   await act(() => useFiles.getState().edit(id, content))
+})
+
+it('本机 HTML 的脚本提示和工具栏直接用默认浏览器打开，未保存时说明，远程目标不提供', async () => {
+  const path = 'D:\\work\\index.html'
+  const openLocalPath = vi.fn(async () => 'opened' as const)
+  vi.stubGlobal('qn', { browserPreview: {}, openLocalPath })
+  const tab = { ...createTab({ kind: 'file', targetId: 'local', path }, 'html'), content: '<script>void 0</script>',
+    status: 'ready' as const, view: 'preview' as const }
+  useFiles.setState({ tabs: [tab], activeId: tab.id, open: true })
+  useTargets.setState({ notice: null })
+  await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
+  const button = host.querySelector<HTMLButtonElement>('[role="note"] button')!
+  expect(button.textContent).toBe('在默认浏览器中打开')
+  await act(async () => button.click())
+  expect(openLocalPath).toHaveBeenCalledExactlyOnceWith(path, 'open')
+  expect(useTargets.getState().notice).toBeNull()
+  expect(useBrowserPreview.getState().request).toBeNull()
+  expect(host.querySelector('button[aria-label="在网页预览中运行"]')).not.toBeNull()
+
+  await act(() => useFiles.setState({ tabs: [{ ...tab, dirty: true }] }))
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="在默认浏览器中打开"]')!.click())
+  expect(useTargets.getState().notice).toBe('浏览器打开的是已保存的版本，未保存的修改不会显示')
+
+  openLocalPath.mockRejectedValueOnce(new Error('failed'))
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="note"] button')!.click())
+  expect(useTargets.getState().notice).toBe(`无法打开 ${path}`)
+
+  await act(() => useFiles.setState({ tabs: [{ ...tab, targetId: 'ssh-windows' }] }))
+  expect(host.querySelector('[role="note"] button')?.textContent).toBe('在网页预览中运行')
+  expect(host.querySelector('button[aria-label="在默认浏览器中打开"]')).toBeNull()
 })
 
 it.each([
@@ -271,4 +311,99 @@ it('只读源码按右键所在行生成引用，没有对话时仍可复制，�
   await openEditorMenu(editor.contentDOM, 20 + rowHeight)
   expect(menuItem('添加到对话').getAttribute('aria-disabled')).toBe('true')
   expect(menuItem('复制引用').getAttribute('aria-disabled')).toBe('true')
+})
+
+it.each(['main-target', 'side-target'])('沙箱报告在 %s 右侧打开并渲染 Markdown', async (targetId) => {
+  const content = '# Test report'
+  vi.mocked(serverCall).mockResolvedValue({
+    path: '/mnt/data/test.md', content, size: content.length, mtimeMs: 1, offset: 0,
+    length: content.length, encoding: 'utf8', truncated: false, binary: false,
+  })
+  useCodex.setState({ currentTargetId: 'main-target', currentCwd: '/workspace' })
+  useDock.getState().setView('chat')
+  const context = targetId === 'main-target' ? undefined : { targetId, cwd: '/side' }
+  await act(() => root.render(<TooltipProvider>
+    <MessageFileContext.Provider value={context}>
+      <ReplyMarkdown text="[查看实测报告](sandbox:/mnt/data/test.md)" streaming={false} />
+    </MessageFileContext.Provider>
+    <FilePane />
+  </TooltipProvider>))
+  await act(() => host.querySelector<HTMLButtonElement>('[data-qn-tip="预览 /mnt/data/test.md"]')!.click())
+  expect(serverCall).toHaveBeenCalledWith(targetId, 'fs.project.preview', { root: '/mnt/data', path: 'test.md' })
+  expect(host.querySelector('.qn-file-preview h1')?.textContent).toBe('Test report')
+  expect(useDock.getState().view).toBe('chat')
+})
+
+it('带行号的 Markdown 文件先显示预览，切换源码时仍定位指定行', async () => {
+  const path = '/repo/README.md'
+  const content = '# 标题\n\n段落内容'
+  vi.mocked(serverCall).mockResolvedValueOnce({
+    path, content, encoding: 'utf8', mtimeMs: 1, size: content.length,
+    offset: 0, length: content.length, truncated: false, binary: false,
+  })
+  await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
+  await act(() => openFile({ targetId: 'local', path, line: 3, column: 2 }))
+  expect(host.querySelector('.qn-file-preview h1')?.textContent).toBe('标题')
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(host.querySelector('.qn-file-preview p'))
+  await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
+  expect(host.querySelector('.cm-editor')).not.toBeNull()
+  const editor = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
+  expect(editor.state.selection.main.head).toBe(editor.state.doc.line(3).from + 1)
+  await act(() => openFile({ targetId: 'local', path }))
+  expect(host.querySelector('.qn-file-preview h1')?.textContent).toBe('标题')
+  expect(serverCall).toHaveBeenCalledOnce()
+})
+
+it('预览和源码视图均可复制全文，截断时说明，图片与差异不提供', async () => {
+  const file = (path: string) => ({
+    ...createTab({ kind: 'file', targetId: 'local', path }, path), content: '# 标题\n\n**正文**', status: 'ready' as const,
+  })
+  const tab = file('/repo/README.md')
+  const show = (next: ReturnType<typeof createTab>) => act(() => useFiles.setState({ tabs: [next], activeId: next.id, open: true }))
+  const button = () => host.querySelector<HTMLButtonElement>('button[aria-label="复制全文"]')
+  await show(tab)
+  await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
+  await act(() => button()!.click())
+  expect(copyText).toHaveBeenLastCalledWith(tab.content)
+  expect(useTargets.getState().notice).toBe('已复制全文')
+
+  await show({ ...tab, view: 'source', content: '未保存的编辑', dirty: true })
+  await act(() => button()!.click())
+  expect(copyText).toHaveBeenLastCalledWith('未保存的编辑')
+
+  await show({ ...tab, truncated: true })
+  await act(() => button()!.click())
+  expect(useTargets.getState().notice).toBe('文件未完整加载，仅复制了已加载的内容')
+
+  await show({ ...tab, content: '' })
+  expect(button()!.disabled).toBe(true)
+  await show({ ...file('/repo/a.bin'), binary: true })
+  expect(button()).toBeNull()
+  await show(file('/repo/a.png'))
+  expect(button()).toBeNull()
+  await show(createTab({ kind: 'diff', targetId: 'local', cwd: '/repo', path: 'a.ts', mode: 'text', diff: '' }, 'diff'))
+  expect(button()).toBeNull()
+  expect(host.querySelector('button[aria-label="复制路径"]')).not.toBeNull()
+})
+
+it.each(['mmd', 'mermaid', 'md'])('文件预览会解析 %s 中的 Mermaid', async (extension) => {
+  const path = '/repo/diagram.' + extension
+  const request = { kind: 'file' as const, targetId: 'local', path }
+  const code = 'graph LR\n A-->B'
+  const content = extension === 'md' ? '```mermaid\n' + code + '\n```' : code
+  const tab = { ...createTab(request, 'diagram'), content, status: 'ready' as const }
+  const preview = await import('@qn/codex-client/browser/mermaidPreview')
+  const draw = vi.spyOn(preview, 'observeMermaid').mockImplementation((_element, _code, update) => {
+    update('data:image/svg+xml,test')
+    return () => {}
+  })
+  try {
+    expect(createTab({ ...request, line: 2 }, 'linked').view).toBe(extension === 'md' ? 'preview' : 'source')
+    useFiles.setState({ tabs: [tab], activeId: tab.id, open: true })
+    await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
+    expect(draw.mock.calls[0]?.[1].trim()).toBe(code)
+    expect(host.querySelector('img[alt="Mermaid"]')).not.toBeNull()
+  } finally {
+    draw.mockRestore()
+  }
 })

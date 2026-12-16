@@ -5,6 +5,7 @@
 // 合规：Hook 只读取事件名与少量字段，响应永远为空，不做审批决定、不改输入（docs/agent-adapters.md §2.2 R7）。
 // 日志约束：Hook 负载含提示词、工具参数与输出，本文件不输出任何日志。
 import path from 'node:path'
+import type { ClaudeMessageDelta } from './claudeLiveReply'
 import type { TermAgentBlockKind, TermAgentState } from './types'
 
 /** 以 HTTP Hook 登记的事件；工具相关事件用 `*` 匹配全部工具。Claude 不对 SessionStart 发 HTTP Hook，它另走 command Hook（见 claudeSessionStartHook.ts）。 */
@@ -20,6 +21,7 @@ export const CLAUDE_HOOK_EVENTS = [
   'ElicitationResult',
   'Stop',
   'StopFailure',
+  'MessageDisplay',
 ] as const
 type ClaudeHttpHookEventName = (typeof CLAUDE_HOOK_EVENTS)[number]
 export type ClaudeHookEventName = ClaudeHttpHookEventName | 'SessionStart'
@@ -41,6 +43,7 @@ const CLAUDE_HOOK_EVENT_FIRST_VERSIONS: Record<ClaudeHookEventName, string> = {
   Elicitation: '2.1.63',
   ElicitationResult: '2.1.63',
   StopFailure: '2.1.78',
+  MessageDisplay: '2.1.152',
 }
 
 /** command Hook 的 exec 形式（command + args，不经 Shell）自此版本起可用；SessionStart 依赖它，避免各平台 Shell 引号差异。 */
@@ -81,7 +84,8 @@ export function claudeHookPlan(version: string | undefined, sessionStartAvailabl
   const known = versionParts(version) !== null
   const events = known
     ? CLAUDE_HOOK_EVENTS.filter((name) => claudeVersionReaches(version, CLAUDE_HOOK_EVENT_FIRST_VERSIONS[name]))
-    : [...CLAUDE_HOOK_EVENTS]
+    // 版本未知时不登记较新的 MessageDisplay，避免旧版 CLI 作废整份设置。
+    : CLAUDE_HOOK_EVENTS.filter((name) => name !== 'MessageDisplay')
   const sessionStart = sessionStartAvailable && claudeVersionReaches(version, CLAUDE_HOOK_EXEC_FORM_FIRST_VERSION) === true
   return { events, sessionStart }
 }
@@ -121,10 +125,31 @@ export type ClaudeHookEvent = {
   reason?: string
   /** SessionStart 的来源：startup、resume、clear、compact */
   source?: string
+  model?: string
+  effort?: string
   /** 事件所属会话；CLI 里 /clear、/resume 后换成新会话，据此让终端跟随 */
   sessionId?: string
   /** CLI 当前工作目录；CLI 里 /cd 后随之变化，客户端据此解析输出里的相对路径 */
   cwd?: string
+  /** 主会话当前的会话文件。只用来定位要读取的文件，读取前仍按官方目录布局核对。 */
+  transcriptPath?: string
+  /** StopFailure 的官方错误类型，如 rate_limit、authentication_failed */
+  error?: string
+  /** Stop 时仍在后台运行的任务 id；旧版 CLI 不带此字段，空数组表示确实没有 */
+  backgroundTasks?: string[]
+  /** PostToolUse 刚转入后台的命令 id */
+  backgroundTask?: string
+  /** MessageDisplay 的一批回复正文，只在内存中用于聊天提前显示 */
+  delta?: ClaudeMessageDelta
+}
+
+/** 任务 id 只用来计数，并与会话记录里的结束通知对应。命令、说明等内容不读取。 */
+function backgroundTaskIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.flatMap((task: unknown) => {
+    const id = typeof task === 'object' && task !== null && 'id' in task ? stringField(task.id) : undefined
+    return id ? [id] : []
+  })
 }
 
 const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', source: 'source', sessionId: 'session_id' } as const
@@ -153,8 +178,35 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
           const value = stringField(record[field])
           if (value) event[key as keyof typeof FIELDS] = value
         }
+        const model = name === 'SessionStart' && stringField(record.model, 256)
+        if (model) event.model = model
+        // 只取完整 Hook 的顶层实际档位。工具输入、输出也可能包含同名字段。
+        const effort = record.effort
+        if (record.agent_id == null && effort && typeof effort === 'object' && 'level' in effort) {
+          const level = stringField(effort.level)
+          if (level && /^(?:low|medium|high|xhigh|max)$/u.test(level)) event.effort = level
+        }
         const cwd = stringField(record.cwd, MAX_CWD_LENGTH)
         if (cwd) event.cwd = cwd
+        const transcript = record.agent_id == null ? stringField(record.transcript_path, MAX_CWD_LENGTH) : undefined
+        if (transcript) event.transcriptPath = transcript
+        // 只取错误类型。工具失败事件的同名字段是工具输出，不读取。
+        const error = name === 'StopFailure' ? stringField(record.error, 64) : undefined
+        if (error && /^[a-z_]+$/.test(error)) event.error = error
+        const tasks = name === 'Stop' ? backgroundTaskIds(record.background_tasks) : undefined
+        if (tasks) event.backgroundTasks = tasks
+        const response = name === 'PostToolUse' ? record.tool_response : undefined
+        if (response && typeof response === 'object' && 'backgroundTaskId' in response) {
+          const task = stringField(response.backgroundTaskId)
+          if (task) event.backgroundTask = task
+        }
+        if (name === 'MessageDisplay') {
+          const messageId = stringField(record.message_id)
+          const { index, delta } = record
+          if (messageId && typeof delta === 'string' && typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < 100_000) {
+            event.delta = { messageId, index, text: delta }
+          }
+        }
       }
       return event
     } catch {
@@ -196,7 +248,8 @@ const ASK_USER_QUESTION = 'AskUserQuestion'
 export type SecondaryActivity = 'working' | 'idle' | null
 
 // eslint-disable-next-line no-control-regex
-const TERMINAL_REPLY_RE = /^(?:\x1b\[[\d;?>]*[A-Za-z~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+$/
+// 含 DECRPM（`\x1b[?2026;2$y`）、SGR 鼠标（`\x1b[<0;10;5M`）和 DCS 应答（XTVERSION、DECRQSS）。
+const TERMINAL_REPLY_RE = /^(?:\x1b\[[\d;?<>=$]*[A-Za-z~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/
 
 /**
  * xterm 自动回给程序的查询应答（光标位置、设备属性、颜色）、焦点进出与方向键都是转义序列，
@@ -212,15 +265,33 @@ export class ClaudeHookTracker {
   private kind: TermAgentBlockKind | undefined
   /** 用户在运行或等待途中按了键：Esc/Ctrl+C 可能中断这一轮，回车或数字键可能回答了对话框 */
   private pending: 'answer' | 'interrupt' | null = null
+  /** 仍在后台运行的任务。Stop 带来完整列表；中断没有 Stop，靠 PostToolUse 补记；结束由会话记录告知（见 endTasks）。 */
+  private tasks: ReadonlySet<string> = new Set()
 
   get active(): boolean {
     return this.state !== null
+  }
+
+  /** 本轮已停下，但还有后台任务没结束：此时没有 Hook，需要读会话记录得知结束。 */
+  get awaitingTasks(): boolean {
+    return this.tasks.size > 0 && this.state !== 'working' && this.state !== 'blocked'
+  }
+
+  /** 会话记录里已结束的任务；有变化时返回 true。 */
+  endTasks(ended: ReadonlySet<string>): boolean {
+    const left = [...this.tasks].filter((id) => !ended.has(id))
+    if (left.length === this.tasks.size) return false
+    this.tasks = new Set(left)
+    return true
   }
 
   /** 读入一个 Hook 事件；状态可能变化时返回 true。 */
   event(event: ClaudeHookEvent): boolean {
     const before = this.key()
     const sub = Boolean(event.agentId)
+    if (event.name === 'SessionEnd') this.tasks = new Set()
+    else if (event.backgroundTasks && !sub) this.tasks = new Set(event.backgroundTasks)
+    else if (event.backgroundTask) this.tasks = new Set([...this.tasks, event.backgroundTask])
     switch (event.name) {
       case 'SessionStart':
         // 压缩在同一会话里继续，状态由后续事件决定；启动、/clear、/resume 后都在等输入。
@@ -284,7 +355,7 @@ export class ClaudeHookTracker {
    * - 审批通过后工具运行期间没有 Hook，另一路转为工作即视为已回答；
    * - Hook 认为空闲或完成、另一路却在工作（如手动 /compact、后台任务唤醒），显示运行中。
    */
-  resolve(secondary: SecondaryActivity): { state: TermAgentState; kind?: TermAgentBlockKind } | null {
+  resolve(secondary: SecondaryActivity): { state: TermAgentState; kind?: TermAgentBlockKind; backgroundTasks?: number } | null {
     if (this.state === null) return null
     if (this.pending === 'interrupt' && (this.state === 'working' || this.state === 'blocked') && secondary === 'idle') {
       this.set('idle')
@@ -294,6 +365,7 @@ export class ClaudeHookTracker {
       this.pending = null
     }
     if ((this.state === 'idle' || this.state === 'done') && secondary === 'working') return { state: 'working' }
+    if (this.awaitingTasks) return { state: this.state, backgroundTasks: this.tasks.size }
     return this.state === 'blocked' && this.kind ? { state: 'blocked', kind: this.kind } : { state: this.state }
   }
 
@@ -302,6 +374,7 @@ export class ClaudeHookTracker {
     this.state = null
     this.kind = undefined
     this.pending = null
+    this.tasks = new Set()
   }
 
   private set(state: TermAgentState, kind?: TermAgentBlockKind): void {
@@ -310,6 +383,6 @@ export class ClaudeHookTracker {
   }
 
   private key(): string {
-    return `${this.state ?? ''}:${this.kind ?? ''}`
+    return `${this.state ?? ''}:${this.kind ?? ''}:${this.tasks.size}`
   }
 }

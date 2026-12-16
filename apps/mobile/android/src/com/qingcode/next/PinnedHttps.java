@@ -1,5 +1,7 @@
 package com.qingcode.next;
 
+import android.os.SystemClock;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
@@ -18,6 +20,7 @@ import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
@@ -28,6 +31,7 @@ final class PinnedHttps {
   private static final int CONNECT_TIMEOUT_MS = 8000;
   private static final int READ_TIMEOUT_MS = 30000;
   private static final String EVENT_CLIENT_HEADER = "X-QingCode-Event-Client";
+  private static final String DEVICE_NAME_HEADER = "X-QingCode-Device-Name";
   private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
   private static final int DEFAULT_PORT = 38500;
 
@@ -37,6 +41,8 @@ final class PinnedHttps {
       return true;
     }
   };
+
+  private static final PinnedFactories FACTORIES = new PinnedFactories();
 
   private PinnedHttps() {}
 
@@ -114,9 +120,16 @@ final class PinnedHttps {
   static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body, String eventClient)
     throws Exception {
     HttpsURLConnection connection = null;
+    // 只有发往电脑网关的 RPC 复用连接，配对与 Hub 管理请求仍各用各的。
+    boolean reusable = "/rpc".equals(target.getPath());
+    boolean keep = false;
+    String shared = fingerprint + ' ' + target.getAuthority();
     try {
-      connection = open(target, new PinnedTrustManager(fingerprint), token,
-        body == null ? "GET" : "POST", false, eventClient);
+      SSLSocketFactory factory = reusable
+        ? FACTORIES.get(shared, SystemClock.elapsedRealtime(),
+          () -> HubIpRoute.routed(target, socketFactory(new PinnedTrustManager(fingerprint))))
+        : socketFactory(new PinnedTrustManager(fingerprint));
+      connection = open(target, factory, token, body == null ? "GET" : "POST", false, eventClient);
       if (body != null) {
         byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
         connection.setDoOutput(true);
@@ -131,9 +144,14 @@ final class PinnedHttps {
       }
       ensureSuccess(connection);
       String text = readLimited(connection.getInputStream());
+      // 响应已读完，连接交还系统留给下一次 RPC；disconnect 会直接关闭它。
+      keep = reusable;
       return unwrap(parseJson(text));
     } finally {
-      if (connection != null) connection.disconnect();
+      if (!keep) {
+        if (connection != null) connection.disconnect();
+        if (reusable) FACTORIES.drop(shared);
+      }
     }
   }
 
@@ -178,10 +196,18 @@ final class PinnedHttps {
 
   private static HttpsURLConnection open(URL target, X509TrustManager trustManager, String token,
     String method, boolean events, String eventClient) throws Exception {
-    HttpsURLConnection connection = (HttpsURLConnection) target.openConnection();
+    return open(target, socketFactory(trustManager), token, method, events, eventClient);
+  }
+
+  private static SSLSocketFactory socketFactory(X509TrustManager trustManager) throws Exception {
     SSLContext context = SSLContext.getInstance("TLS");
     context.init(null, new TrustManager[] { trustManager }, null);
-    connection.setSSLSocketFactory(context.getSocketFactory());
+    return context.getSocketFactory();
+  }
+
+  private static HttpsURLConnection open(URL target, SSLSocketFactory factory, String token,
+    String method, boolean events, String eventClient) throws Exception {
+    HttpsURLConnection connection = HubIpRoute.open(target, factory);
     connection.setHostnameVerifier(ANY_HOST);
     connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
     // 网关每 20 秒发心跳，事件流也应有读超时，避免握手卡住或换网后一直等不到数据。
@@ -195,6 +221,11 @@ final class PinnedHttps {
     if (token != null && !token.isEmpty()) {
       validateHeaderValue(token);
       connection.setRequestProperty("Authorization", "Bearer " + token);
+      // 只告诉已配对的电脑。Hub 管理接口也走这里，不附带机型。
+      String path = target.getPath();
+      if ("/rpc".equals(path) || "/events".equals(path)) {
+        connection.setRequestProperty(DEVICE_NAME_HEADER, DeviceName.HEADER_VALUE);
+      }
     }
     if (eventClient != null && !eventClient.isEmpty()) {
       validateHeaderValue(eventClient);

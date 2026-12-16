@@ -1,8 +1,10 @@
-import type { AgentKind } from '@qn/protocol'
+import type { AgentKind, TermAgentLaunch } from '@qn/protocol'
+import type { ClaudeRateLimitSnapshot } from '@qn/codex-client'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
+import { useDock } from '../../store/dock'
 import type { CodexState } from '../../store/codexState'
 import { normalizeSplits, type SplitGroup } from './terminalSplit'
 
@@ -14,21 +16,30 @@ const PREFS_KEY = 'qn-terminal-layout'
 const OWNERS_KEY = 'qn-terminal-owners'
 
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
-type TerminalProject = { targetId: string; cwd: string; agent?: { kind: AgentKind; from?: string; fork?: boolean } }
+/** draft、draftFiles：从其他终端对话队列移来的消息正文与已上传的附件路径，填入新终端对话的输入框，CLI 就绪后自动发送。 */
+type TerminalProject = { targetId: string; cwd: string; agent?: Omit<TermAgentLaunch, 'runtime'>; draft?: string; draftFiles?: string[]; initialView?: 'chat' }
 /**
  * 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。
  * onMissing：重新读取列表后终端仍不存在（CLI 已退出、被其他客户端结束等，侧栏关联尚未刷新）时，
  * 面板收起并改走这里，免得停在没有标签的空终端页。
  */
-export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string; onMissing?: () => void }
+export type TerminalFocusRequest = { targetId: string; cwd: string; termId: string; expanded?: boolean; onMissing?: () => void }
 /** order 为拖动排序后的标签 termId 顺序；splits 为分屏组。 */
 type TerminalPreferences = { height?: number; expanded?: boolean; activeId?: string; order?: string[]; splits?: SplitGroup[] }
 type TerminalOwners = Record<string, Record<string, string>>
 /**
- * 正在启动的 Agent 终端：从点击新建到终端里出现第一屏内容。term.open 返回前 termId 为空。
- * 侧栏占位行与终端面板据此显示启动动效，CLI 冷启动较慢时用户能看到进展。
+ * 正在启动的 Agent 终端。term.open 返回前 termId 为空。
+ * 直接续接时用 resumeThreadId 在原行显示进度，新建和分支才需要占位行。
  */
-export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; termId?: string; startedAt: number }
+export type TerminalLaunch = { id: string; targetId: string; cwd: string; scope: string; agent: AgentKind; resumeThreadId?: string; termId?: string; startedAt: number; newChat?: true }
+type ActiveTerminalUsage = {
+  scope: string
+  targetId: string
+  termId: string
+  startedAt: number
+  agent: AgentKind
+  quota?: ClaudeRateLimitSnapshot
+}
 /** 兜底时长：启动后迟迟没有输出（或标签未挂载）时也不让动效一直挂着。 */
 export const TERMINAL_LAUNCH_TIMEOUT = 30_000
 
@@ -43,6 +54,15 @@ export function currentTerminalScope(state: CodexState): string {
   return targetId && cwd && threadId
     ? JSON.stringify([targetId, cwd, opening?.agent ?? currentAgent, threadId])
     : terminalScope(targetId, cwd)
+}
+
+/**
+ * 终端对话会盖住主区：从定时任务等主区页打开时先切回对话视图，
+ * 免得侧栏仍把那一页标为当前，收起终端后也回到对话而不是旧页面。
+ */
+function showConversationView(): void {
+  const dock = useDock.getState()
+  if (dock.view !== 'chat' && dock.view !== 'preview') dock.setView('chat')
 }
 
 function readOwners(): TerminalOwners {
@@ -83,6 +103,8 @@ export const useTerminalDock = create<{
   newRequest: (TerminalProject & { scope: string; launchId?: string }) | null
   launches: readonly TerminalLaunch[]
   focusRequest: (TerminalFocusRequest & { scope: string }) | null
+  /** 最大化面板实际显示的 Agent 标签，随面板和焦点变化，供标题栏读取。 */
+  activeUsage: ActiveTerminalUsage | null
   /** 面板外（如侧栏）结束的终端，面板据此移除标签与分屏位置。 */
   dropped: { targetId: string; termId: string } | null
   openNew: (project: TerminalProject) => void
@@ -105,17 +127,22 @@ export const useTerminalDock = create<{
   newRequest: null,
   launches: [],
   focusRequest: null,
+  activeUsage: null,
   dropped: null,
   openNew: (project) => {
     const state = useCodex.getState()
     const scope = project.targetId === state.currentTargetId && project.cwd === state.currentCwd
       ? currentTerminalScope(state) : terminalScope(project.targetId, project.cwd)
-    // 点击即登记启动，侧栏立刻出现占位行；面板动画、读取列表期间也有反馈。
+    const resumeThreadId = project.agent?.fork ? undefined : project.agent?.from
+    // 面板消费请求后到 term.open 返回前还没有终端关联，连点同一会话只续接一次。
+    if (resumeThreadId && get().launches.some((launch) => !launch.termId && launch.targetId === project.targetId
+      && launch.agent === project.agent?.kind && launch.resumeThreadId === resumeThreadId)) return
     // 被新请求顶掉、尚未执行的旧请求不会再启动，一并结束它的动效。
     get().finishLaunch(get().newRequest?.launchId)
     const launchId = project.agent
-      ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind }) : undefined
+      ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind, resumeThreadId, newChat: project.agent.newChat }) : undefined
     const update = () => {
+      if (project.agent) showConversationView()
       if (project.agent) get().remember(scope, { expanded: true })
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), newRequest: { ...project, scope, ...(launchId ? { launchId } : {}) } }))
     }
@@ -132,7 +159,8 @@ export const useTerminalDock = create<{
       // 显式打开别处的终端时，在项目草稿页显示这一个标签，避免带进正在看的聊天。
       const latest = useCodex.getState()
       if (sameProject && scope !== currentScope && currentTerminalScope(latest) === currentScope) latest.startDraft()
-      get().remember(scope, { activeId: request.termId })
+      showConversationView()
+      get().remember(scope, { activeId: request.termId, ...(request.expanded ? { expanded: true } : {}) })
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), focusRequest: { ...request, scope } }))
     }
     if (sameProject && scope === currentScope && get().openScopes.has(scope)) update()
@@ -209,17 +237,22 @@ export function isTerminalDockExpanded(): boolean {
 }
 
 /**
- * 项目草稿页上终端最大化（终端对话）时正在显示的标签；有当前聊天时返回 null。
- * 侧栏据此把对应会话行标为当前，而不是高亮项目行。
+ * 终端最大化时取覆盖主区的标签。底层仍有一个普通对话时，侧栏也跟随可见会话。
  */
-export function useExpandedDraftTerminalId(targetId: string, cwd: string): string | null {
-  const scope = useCodex((state) => state.currentTargetId === targetId && state.currentCwd === cwd
-    && !state.currentThreadId && !state.openingThread ? currentTerminalScope(state) : null)
+export function useExpandedTerminalId(targetId: string, cwd: string): string | null {
+  const scope = useCodex((state) => state.currentTargetId === targetId && state.currentCwd === cwd ? currentTerminalScope(state) : null)
   return useTerminalDock((state) => {
     if (!scope || !state.openScopes.has(scope)) return null
     const preferences = state.preferences[scope]
-    return preferences?.expanded === true ? preferences.activeId ?? null : null
+    if (preferences?.expanded !== true) return null
+    return state.activeUsage?.scope === scope ? state.activeUsage.termId : preferences.activeId ?? null
   })
+}
+
+/** 最大化面板当前显示的 Agent 标签；普通 shell 或未最大化时为 null。 */
+export function useActiveAgentTerminalId(): string | null {
+  const scope = useCodex(currentTerminalScope)
+  return useTerminalDock((state) => state.activeUsage?.scope === scope ? state.activeUsage.termId : null)
 }
 
 export function useTerminalDockExpanded(): boolean {
@@ -232,7 +265,8 @@ export function useTerminalLaunch(termId: string): TerminalLaunch | null {
   return useTerminalDock((state) => state.launches.find((launch) => launch.termId === termId) ?? null)
 }
 
-/** 项目里还没拿到 termId 的启动（侧栏占位行）；拿到后由终端占位行接续。 */
+/** 新终端聊天在主区显示等待，终端建好后再显示侧栏占位行。 */
 export function useProjectLaunches(targetId: string, cwd: string): readonly TerminalLaunch[] {
-  return useTerminalDock(useShallow((state) => state.launches.filter((launch) => launch.targetId === targetId && launch.cwd === cwd && !launch.termId)))
+  return useTerminalDock(useShallow((state) => state.launches.filter((launch) =>
+    launch.targetId === targetId && launch.cwd === cwd && !launch.termId && !launch.resumeThreadId && !launch.newChat)))
 }

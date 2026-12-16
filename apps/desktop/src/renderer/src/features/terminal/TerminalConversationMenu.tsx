@@ -1,0 +1,61 @@
+import { AGENT_CAPABILITIES, type AgentKind } from '@qn/protocol'
+import { readConversationMarkdown, readConversationStoragePath, t } from '@qn/codex-client'
+import { Copy, FileText, GitBranch, MessageSquarePlus, MoreHorizontal, RotateCcw } from 'lucide-react'
+import { useState } from 'react'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
+import { IconButton } from '../../components/ui'
+import { agentLabel, sessionKey } from '../../lib/agents'
+import { copyText } from '../../lib/clipboard'
+import { friendlyError } from '../../lib/errors'
+import { useCodex } from '../../store/codex'
+
+/** 与主聊「对话操作」一致的复制入口。只读会话记录和存储路径，不创建 SDK 对话。 */
+export function TerminalConversationMenu({ targetId, agent, sessionId, title, fork, rewind, side }: {
+  targetId: string
+  agent: AgentKind
+  sessionId: string
+  title: () => string | undefined
+  fork?: () => void
+  rewind?: () => void
+  /** 开启侧边对话；已有侧聊时由顶栏的展开按钮或侧聊顶栏负责。 */
+  side?: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const copy = async (format: 'markdown' | 'storagePath') => {
+    if (busy) return
+    setBusy(true)
+    const notice = (text: string) => useCodex.setState({ notice: text })
+    try {
+      if (!await useCodex.getState().ensureOpen(targetId, agent)) throw new Error(t('请先连接当前 Agent'))
+      const session = useCodex.getState().sessions[sessionKey(targetId, agent)]
+      const rpc = session?.opened ? session.rpc : undefined
+      const content = format === 'storagePath'
+        ? await readConversationStoragePath(rpc, sessionId, agent)
+        : await readConversationMarkdown({ rpc, threadId: sessionId, title: title() ?? '', agent: agentLabel(agent), isCurrent: () => true })
+      if (!content) {
+        notice(format === 'storagePath' ? t('当前对话没有可用的存储路径') : t('当前对话没有可复制的消息'))
+        return
+      }
+      const copied = await copyText(content)
+      notice(!copied ? t('复制失败') : format === 'storagePath' ? t('已复制对话存储路径') : t('已复制完整对话 Markdown'))
+    } catch (error) {
+      notice(friendlyError(error, t('复制失败')))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <Menu>
+    <MenuTrigger asChild>
+      <IconButton size="sm" label={t('对话操作')}><MoreHorizontal size={14} aria-hidden /></IconButton>
+    </MenuTrigger>
+    <MenuContent align="end">
+      {fork && <MenuItem icon={<GitBranch size={14} />} onSelect={fork}>{t('创建分支对话')}</MenuItem>}
+      {rewind && <MenuItem icon={<RotateCcw size={14} />} onSelect={rewind}
+        data-qn-tip={t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}>{t('打开回退菜单')}</MenuItem>}
+      {side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={side}>{t('开启侧边对话')}</MenuItem>}
+      <MenuItem icon={<Copy size={14} />} disabled={busy} onSelect={() => void copy('markdown')}>{t('复制完整对话为 Markdown')}</MenuItem>
+      {AGENT_CAPABILITIES[agent].sessionStoragePath && <MenuItem icon={<FileText size={14} />} disabled={busy}
+        onSelect={() => void copy('storagePath')}>{t('复制对话存储路径')}</MenuItem>}
+    </MenuContent>
+  </Menu>
+}

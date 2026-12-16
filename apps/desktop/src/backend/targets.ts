@@ -49,6 +49,8 @@ export interface TargetManagerOptions {
   emit: BackendEmit
   onRetry?: (id: string, attempt: number, delayMs: number, reason: string) => void
   onAgentProjectRequest?: (target: SshTarget, link: TargetLink, payload: unknown, connected: () => boolean) => Promise<void>
+  /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
+  beforeReady?: (targetId: string, link: TargetLink) => Promise<void>
   autoAcceptHostKey?: boolean
   loadSecret?: (id: string, userData?: string) => Promise<TargetCredentials | null>
   saveSecret?: (id: string, credentials: TargetCredentials, userData?: string) => Promise<void>
@@ -65,6 +67,7 @@ const STARTUP_CONNECT_TIMEOUT_MS = 60_000
 // 手动连接时，首次确认 SSH 指纹最长可等待两分钟。
 const CONNECT_TIMEOUT_MS = 180_000
 const STABLE_CONNECTION_MS = 30_000
+const BEFORE_READY_TIMEOUT_MS = 3_000
 
 export { directViewOf } from './sshFallback'
 
@@ -92,6 +95,11 @@ interface AuthProbeEntry {
   reading?: AgentAuthReadings[AgentKind]
 }
 
+interface IdleUpgrade {
+  controller: AbortController
+  attempt?: Promise<boolean>
+}
+
 interface Session {
   id: string
   target: Target
@@ -103,7 +111,7 @@ interface Session {
   attempt: number
   retryTimer: ReturnType<typeof setTimeout> | null
   connectController: AbortController | null
-  idleUpgrade?: AbortController
+  idleUpgrade?: IdleUpgrade
   credentials: TargetCredentials
   remember: TargetCredentials | null
   /** 渲染进程 open/attach 过的 agent；重连后逐个补 attach。 */
@@ -742,7 +750,8 @@ export class TargetManager {
         if (!isCurrent() || !opened) return
         opened = false
         this.cancelStartupUpgrade(session.id)
-        this.cancelIdleUpgrade(session)
+        // 旧 daemon 会先断开连接，正在替换的 ensure 还需要启动新版。
+        if (!session.idleUpgrade?.attempt) this.cancelIdleUpgrade(session)
         session.link = null
         this.closeBrowserPreviews(session.id)
         const wasReady = session.state === 'ready'
@@ -805,6 +814,15 @@ export class TargetManager {
           this.options.emit('server.evt', { targetId: session.id, name: 'server.restarted', payload: {} })
         }
         session.server = link.server
+      }
+      if (this.options.beforeReady) {
+        // 就绪前同步项目设置，之后打开的对话立即可用；失败或超时不阻断连接。
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          this.options.beforeReady(session.id, link).catch(() => undefined),
+          new Promise<void>((resolve) => { timer = setTimeout(resolve, BEFORE_READY_TIMEOUT_MS) }),
+        ])
+        clearTimeout(timer)
       }
       // server 只向调用过 attach 的客户端广播 codex.recv，重连必须按 agent 各补一次。
       for (const agent of session.codexOpened) {
@@ -894,15 +912,26 @@ export class TargetManager {
 
   private queueIdleUpgrade(session: Session, link: TargetLink, retry: NonNullable<TargetLink['retryUpgrade']>): void {
     if (session.link !== link || session.idleUpgrade) return
-    const controller = new AbortController()
-    session.idleUpgrade = controller
-    void upgradeWhenIdle(link, retry, controller.signal).finally(() => {
-      if (session.idleUpgrade === controller) session.idleUpgrade = undefined
+    const upgrade: IdleUpgrade = { controller: new AbortController() }
+    session.idleUpgrade = upgrade
+    void upgradeWhenIdle(link, (signal) => {
+      const attempt = Promise.resolve().then(() => {
+        signal.throwIfAborted()
+        return retry(signal)
+      }).finally(() => {
+        upgrade.attempt = undefined
+        // 链路已断，结束旧链路上的空闲等待，重连后再按实际版本判断。
+        if (session.link !== link) upgrade.controller.abort()
+      })
+      upgrade.attempt = attempt
+      return attempt
+    }, upgrade.controller.signal).finally(() => {
+      if (session.idleUpgrade === upgrade) session.idleUpgrade = undefined
     })
   }
 
   private cancelIdleUpgrade(session: Session): void {
-    session.idleUpgrade?.abort()
+    session.idleUpgrade?.controller.abort()
     session.idleUpgrade = undefined
   }
 
@@ -945,6 +974,16 @@ export class TargetManager {
 
   private startRetryAttempt(session: Session): void {
     if (!session.desired) return
+    const replacement = session.idleUpgrade?.attempt
+    if (replacement) {
+      const generation = session.generation
+      const reconnect = () => {
+        if (session.generation === generation) this.startRetryAttempt(session)
+      }
+      // 等替换命令结束，避免重连在旧 daemon 退出后抢先启动另一个实例。
+      void replacement.then(reconnect, reconnect)
+      return
+    }
     const task = this.runConnectionAttempt(session, ++session.generation, { autoRetry: true }).finally(() => {
       if (this.connecting.get(session.id)?.task === task) this.connecting.delete(session.id)
     })

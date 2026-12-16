@@ -19,6 +19,8 @@ export type ThreadView = {
   status: 'idle' | 'running' | 'error'
   activity?: ThreadActivity
   activeTurnId: string | null
+  /** 运行中最近一次收到进展的本机时间，用于提示轮次可能卡住。 */
+  lastProgressAtMs?: number
   items: ItemView[]
   pendingApprovals: ApprovalView[]
   error?: string
@@ -94,9 +96,11 @@ export type ItemView =
       /** 已提交引导，等待 Agent 在实际处理的轮次中回显。 */
       pendingSteer?: boolean
     }
-  | { kind: 'agent'; id: string; text: string; streaming: boolean; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
+  | { kind: 'agent'; id: string; text: string; streaming: boolean; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
-  | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string }
+  | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
+    /** 命令执行期间改动的文件，仅 Claude 终端记录提供。 */
+    fileChanges?: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[] }
   | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[]; status: string }
   | SubagentItemView
   | { kind: 'backgroundTask'; id: string; taskId?: string; runId?: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }
@@ -305,6 +309,16 @@ export function dropOptimisticUsers(s: ConversationState, threadIds: string[], i
 /** 切换目标 / 会话 / 回到新会话时清掉遗留的草稿占位。 */
 export function clearDraftThread(s: ConversationState): ConversationState {
   return dropOptimisticUsers(s, [DRAFT_THREAD_ID])
+}
+
+/** 记录的精度。流式增量每秒几十条，不必每条都更新。 */
+const PROGRESS_PRECISION_MS = 5_000
+
+export function withProgress(thread: ThreadView): ThreadView {
+  const now = Date.now()
+  const last = thread.lastProgressAtMs
+  return thread.status !== 'running' || (last !== undefined && now >= last && now - last < PROGRESS_PRECISION_MS)
+    ? thread : { ...thread, lastProgressAtMs: now }
 }
 
 export function withThread(

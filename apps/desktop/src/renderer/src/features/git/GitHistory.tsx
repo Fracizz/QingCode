@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState } from 'react'
+import { memo, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { GitCommit } from '@qn/protocol'
 import {
@@ -7,11 +7,12 @@ import {
   FileText,
   GitCommitHorizontal,
 } from 'lucide-react'
-import { t } from '@qn/codex-client'
+import { buildGitGraph, t, type GitGraphRow } from '@qn/codex-client'
 import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { RefreshIcon } from '../../components/LoadingIcon'
 import { cn } from '../../lib/cn'
 import { openDiff } from '../workspace/openers'
+import { GitHistoryGraph, MAX_GRAPH_LANES } from './GitHistoryGraph'
 import {
   describeGitError,
   formatRelativeTime,
@@ -61,6 +62,7 @@ export function GitHistory({ targetId, cwd }: { targetId: string; cwd: string })
   const expandedRef = useRef<string | null>(null)
 
   const { commits, root } = state
+  const graph = useMemo(() => buildGitGraph(commits, { hasMore: state.hasMore }), [commits, state.hasMore])
 
   const toggle = useCallback(
     async (hash: string): Promise<void> => {
@@ -102,6 +104,11 @@ export function GitHistory({ targetId, cwd }: { targetId: string; cwd: string })
             clearError(targetId, cwd)
           }}
         />
+        {graph && graph.laneCount > MAX_GRAPH_LANES && (
+          <div className="px-1 text-ui-xs text-qn-muted">
+            {t('提交图显示前 {count} 条轨道', { count: MAX_GRAPH_LANES })}
+          </div>
+        )}
       </div>
 
       <div ref={listRef} className="qn-scroll min-h-0 flex-1 overflow-y-auto py-1" onScroll={onScroll}>
@@ -109,12 +116,14 @@ export function GitHistory({ targetId, cwd }: { targetId: string; cwd: string })
         {!state.loading && commits.length === 0 && (
           <EmptyState>{t('暂无提交。初始化仓库并提交后可在此查看历史。')}</EmptyState>
         )}
-        {commits.map((item) => {
+        {commits.map((item, index) => {
           const open = expanded === item.hash
           return (
             <CommitRow
               key={item.hash}
               item={item}
+              graphRow={graph?.rows[index]}
+              laneCount={graph?.laneCount ?? 0}
               open={open}
               files={open ? state.commitFiles?.[item.hash] : undefined}
               failed={open && filesError !== null}
@@ -126,14 +135,15 @@ export function GitHistory({ targetId, cwd }: { targetId: string; cwd: string })
           )
         })}
 
-        {state.logLoading && <Spinner label={t('加载更多提交…')} />}
-        {state.hasMore && !state.logLoading && (
+        {state.hasMore && (
           <button
             type="button"
-            className="mx-2 my-1 flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-ui-sm text-qn-muted hover:bg-qn-hover"
-            onClick={() => void loadMore(targetId, cwd)}
+            className="mx-2 my-1 flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-ui-sm text-qn-muted outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+            aria-disabled={state.logLoading}
+            onClick={() => { if (!state.logLoading) void loadMore(targetId, cwd) }}
           >
-            <GitCommitHorizontal size={13} /> {t('加载更多')}
+            {state.logLoading ? <RefreshIcon size={13} loading /> : <GitCommitHorizontal size={13} />}
+            {state.logLoading ? t('加载更多提交…') : t('加载更多')}
           </button>
         )}
       </div>
@@ -143,6 +153,8 @@ export function GitHistory({ targetId, cwd }: { targetId: string; cwd: string })
 
 const CommitRow = memo(function CommitRow({
   item,
+  graphRow,
+  laneCount,
   open,
   files,
   failed,
@@ -152,6 +164,8 @@ const CommitRow = memo(function CommitRow({
   onToggle,
 }: {
   item: GitCommit
+  graphRow: GitGraphRow | undefined
+  laneCount: number
   open: boolean
   files: GitCommitFile[] | undefined
   failed: boolean
@@ -160,63 +174,78 @@ const CommitRow = memo(function CommitRow({
   root: string
   onToggle: (hash: string) => Promise<void>
 }) {
+  const descriptionId = useId()
+  const parents = graphRow && item.parents.length > 0
+    ? t('父提交 {hashes}', { hashes: item.parents.map((hash) => shortHash(hash)).join(', ') })
+    : null
+  const incomplete = graphRow?.parents.some((parent) => parent.state !== 'connected')
   return (
-    <div className="mb-0.5">
-      <button
-        type="button"
-        className="flex w-full items-start gap-1.5 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-        onClick={() => void onToggle(item.hash)}
-        data-qn-tip={item.hash}
-      >
-        {open ? (
-          <ChevronDown size={13} className="mt-0.5 shrink-0 text-qn-dim" />
-        ) : (
-          <ChevronRight size={13} className="mt-0.5 shrink-0 text-qn-dim" />
-        )}
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-ui-sm leading-5 text-qn-text">{item.subject}</span>
-          <span className="mt-0.5 flex items-center justify-between gap-2 text-ui-xs leading-4 text-qn-dim">
-            <span className="min-w-0 truncate">{item.author} · {formatRelativeTime(item.date)}</span>
-            <span className="shrink-0 font-mono">{shortHash(item.hash)}</span>
-          </span>
-        </span>
-      </button>
-
-      {open && (
-        <div className="ml-5 border-l border-qn-border pl-2">
-          {!files && !failed && <Spinner label={t('加载提交文件…')} />}
-          {files && files.length === 0 && (
-            <div className="px-1 py-1.5 text-ui-xs text-qn-dim">{t('该提交没有文件变更')}</div>
+    <div className="flex px-1">
+      {graphRow && <GitHistoryGraph row={graphRow} laneCount={laneCount} />}
+      <div className="min-w-0 flex-1 pb-0.5">
+        <button
+          type="button"
+          className="flex w-full items-start gap-1.5 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+          onClick={() => void onToggle(item.hash)}
+          aria-expanded={open}
+          aria-describedby={parents ? descriptionId : undefined}
+          data-qn-tip={[item.hash, parents, incomplete && t('虚线表示父提交连线尚未完整显示')].filter(Boolean).join('\n')}
+        >
+          {open ? (
+            <ChevronDown size={13} className="mt-0.5 shrink-0 text-qn-dim" />
+          ) : (
+            <ChevronRight size={13} className="mt-0.5 shrink-0 text-qn-dim" />
           )}
-          {files?.map((file) => {
-            const info = statusInfo(file.status)
-            return (
-              <button
-                key={file.path}
-                type="button"
-                className="flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left text-ui-xs outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-                data-qn-tip={t('查看 {hash} 中的差异', { hash: shortHash(item.hash) })}
-                onClick={() =>
-                  openDiff({
-                    targetId,
-                    cwd,
-                    path: joinRepoPath(root, file.path),
-                    mode: 'commit',
-                    commit: item.hash,
-                    title: `${shortHash(item.hash)} · ${file.path}`,
-                  })
-                }
-              >
-                <FileText size={12} className="shrink-0 text-qn-dim" />
-                <span className="min-w-0 flex-1 truncate">
-                  {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
-                </span>
-                <span className={cn('shrink-0', toneClass[info.tone])}>{info.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      )}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-ui-sm leading-5 text-qn-text">{item.subject}</span>
+            <span className="mt-0.5 flex items-center justify-between gap-2 text-ui-xs leading-4 text-qn-dim">
+              <span className="min-w-0 truncate">{item.author} · {formatRelativeTime(item.date)}</span>
+              <span className="shrink-0 font-mono">{shortHash(item.hash)}</span>
+            </span>
+          </span>
+        </button>
+        {parents && (
+          <span id={descriptionId} className="sr-only">
+            {parents} {incomplete && t('虚线表示父提交连线尚未完整显示')}
+          </span>
+        )}
+
+        {open && (
+          <div className="ml-5 border-l border-qn-border pl-2">
+            {!files && !failed && <Spinner label={t('加载提交文件…')} />}
+            {files && files.length === 0 && (
+              <div className="px-1 py-1.5 text-ui-xs text-qn-dim">{t('该提交没有文件变更')}</div>
+            )}
+            {files?.map((file) => {
+              const info = statusInfo(file.status)
+              return (
+                <button
+                  key={file.path}
+                  type="button"
+                  className="flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-left text-ui-xs outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+                  data-qn-tip={t('查看 {hash} 中的差异', { hash: shortHash(item.hash) })}
+                  onClick={() =>
+                    openDiff({
+                      targetId,
+                      cwd,
+                      path: joinRepoPath(root, file.path),
+                      mode: 'commit',
+                      commit: item.hash,
+                      title: `${shortHash(item.hash)} · ${file.path}`,
+                    })
+                  }
+                >
+                  <FileText size={12} className="shrink-0 text-qn-dim" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
+                  </span>
+                  <span className={cn('shrink-0', toneClass[info.tone])}>{info.label}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
     </div>
   )
 })

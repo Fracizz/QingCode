@@ -56,8 +56,47 @@ export type AgentCapabilities = {
   mcpReload: boolean
   /** 发布版可能在请求失败后静默等待首轮重试。 */
   silentFirstRetry: boolean
+  /** 默认支持结构化对话（主聊、侧聊、对话页）。 */
+  chat: boolean
+  /** 用户可以为目标显式启用 SDK 结构化对话。 */
+  sdkChat?: boolean
   /** 可在终端里运行官方交互式 CLI（终端对话模式），并与对话互相分支接续。 */
   terminalMode: boolean
+  /** 同一个交互式终端可切换为聊天视图。 */
+  terminalChat?: boolean
+  /** 实际可用性由本次 chatRead 回报，旧目标继续使用轮询与提交回执。 */
+  terminalChatEvents?: boolean
+  /** 已绑定会话可按需返回用户发出的内嵌图片。 */
+  terminalChatImages?: boolean
+  /** 聊天视图可读取主会话最近一次调用的上下文用量。 */
+  terminalChatUsage?: boolean
+  terminalChatSkills?: boolean
+  terminalDeliveryCheck?: boolean
+  terminalSubagents?: boolean
+  terminalPermissionCycle?: boolean
+  /** 用户确认后可重启终端会话，附带官方放权参数开放完全访问 */
+  terminalFullAccessRestart?: boolean
+  terminalEffortPicker?: boolean
+  terminalEffortStatusSince?: string
+  /** Claude 交互式 CLI 的 /fast on|off，与 SDK 对话的 serviceTiers 分开判断。 */
+  terminalFastMode?: boolean
+  /** 仅跟进聊天发起的 Claude 模型确认和思考强度选择。 */
+  terminalCommandPicker?: boolean
+  /** 仅打开 Claude 的回退菜单，恢复位置和范围由用户在原终端决定。 */
+  terminalRewindPicker?: boolean
+  /** 在同一 CLI 临时提问，不开启结构化侧聊。 */
+  terminalSideQuestion?: boolean
+  terminalChatDecisions?: boolean
+  /** 仅在已确认的当前轮次提供终端聊天排队。 */
+  terminalChatQueue?: boolean
+  terminalSharedQueue?: boolean
+  terminalChatSteer?: boolean
+  terminalChatInsert?: boolean
+  terminalPromptStash?: boolean
+  /** 交互式 CLI 可在创建终端分支时用 --name 持久化名称的最低版本。 */
+  terminalForkNameSince?: string
+  /** 新建终端会话可用 --effort 指定本次会话思考强度的最低已验证 CLI 版本。 */
+  terminalEffortFlagSince?: string
 }
 
 export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
@@ -70,19 +109,25 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, nativeReview: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: true,
-    sideChatFork: 'temporary', silentFirstRetry: true, terminalMode: true,
+    sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
   },
   claude: {
-    serviceTiers: false, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, terminalMode: true,
+    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
+    terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
+    terminalRewindPicker: true, terminalSideQuestion: true, terminalChatDecisions: true,
+    terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortStatusSince: '2.1.304', terminalFastMode: true,
+    terminalCommandPicker: true, terminalChatQueue: true,
+    terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalPromptStash: true, terminalForkNameSince: '2.1.76',
+    terminalEffortFlagSince: '2.1.346',
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, nativeReview: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, terminalMode: true,
+    sideChatFork: 'persistent', silentFirstRetry: false, chat: true, terminalMode: true, terminalForkNameSince: '0.78.0',
   },
 }
 
@@ -93,4 +138,10 @@ export function agentResumeCommand(agent: AgentKind, threadId: string): string {
     case 'claude': return `claude --resume ${threadId}`
     case 'pi': return `pi --session ${threadId}`
   }
+}
+
+/** 旧的 conversationMode 和 CLI 聊天视图都不授权启动 SDK。 */
+export function agentChatEnabled(agent: AgentKind, prefs?: { terminalView?: string }): boolean {
+  const capabilities = AGENT_CAPABILITIES[agent]
+  return capabilities.chat || (capabilities.sdkChat === true && prefs?.terminalView === 'sdk')
 }

@@ -2,16 +2,20 @@
  * skills/list：扫描 Claude Code 的 skills 与斜杠命令，映射成 codex v2 的 SkillMetadata。
  * 纯逻辑（frontmatter、命令名、去重排序）与目录扫描分开，扫描用注入的 home 便于测试。
  */
-import { readdir, readFile } from 'node:fs/promises'
+import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { extname, join, relative, sep } from 'node:path'
+import { isTerminalSkillName, type TerminalChatSkill } from '@qn/protocol'
 import { asRecord, scalarText, type Json } from '../agentV2'
+import { isLocalSlashCommand } from './localCommand'
 
 export interface SkillEntry {
   name: string
   description: string
   path: string
   scope: 'user' | 'repo'
+  userInvocable?: boolean
+  argumentHint?: string
 }
 
 export interface SkillError {
@@ -88,6 +92,10 @@ export function entryFromFile(
   return {
     name: meta.name?.trim() || fallbackName,
     description: truncateDescription(meta.description || firstBodyLine(body)),
+    ...(meta['user-invocable'] !== undefined ? {
+      userInvocable: /^true(?:\s+#.*)?$/iu.test(meta['user-invocable']),
+    } : {}),
+    ...(meta['argument-hint'] ? { argumentHint: truncateDescription(meta['argument-hint']) } : {}),
     path,
     scope,
   }
@@ -144,6 +152,9 @@ async function scanSkillDirs(
     const path = join(root, dirent.name, 'SKILL.md')
     let source: string
     try {
+      // 都只读普通文件，避免读到设备或管道。用户目录常由 dotfiles 工具逐个链接 SKILL.md，Claude 也照常加载，
+      // 所以跟随链接。项目内容不可信，可链接技能目录，但不沿伪装成 SKILL.md 的链接读取其他文件。
+      if (!(await (scope === 'user' ? stat : lstat)(path)).isFile()) continue
       source = await readFile(path, 'utf8')
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
@@ -188,17 +199,32 @@ export interface ScanResult {
   errors: SkillError[]
 }
 
-/** 项目级优先于用户级；同级 skill 优先于同名命令。 */
-export async function scanSkills(cwd: string, home: string = homedir()): Promise<ScanResult> {
+/**
+ * 项目级优先于用户级；同级 skill 优先于同名命令。
+ * 附加目录的技能由 Claude 经 additionalDirectories 加载，排在主项目之后、用户级之前。
+ */
+export async function scanSkills(cwd: string, home: string = homedir(), extraDirs: readonly string[] = [],
+  configDir = join(home, '.claude')): Promise<ScanResult> {
   const entries: SkillEntry[] = []
   const errors: SkillError[] = []
   await scanSkillDirs(join(cwd, '.claude', 'skills'), 'repo', entries, errors)
   const projectCommands = join(cwd, '.claude', 'commands')
   await scanCommandDir(projectCommands, projectCommands, 'repo', entries, errors)
-  await scanSkillDirs(join(home, '.claude', 'skills'), 'user', entries, errors)
-  const userCommands = join(home, '.claude', 'commands')
+  for (const dir of extraDirs) await scanSkillDirs(join(dir, '.claude', 'skills'), 'repo', entries, errors)
+  await scanSkillDirs(join(configDir, 'skills'), 'user', entries, errors)
+  const userCommands = join(configDir, 'commands')
   await scanCommandDir(userCommands, userCommands, 'user', entries, errors)
   return { skills: dedupeAndSort(entries), errors }
+}
+
+/** 终端只展示用户能点选的命令。先按名称去重，避免用同名低优先级文件绕过禁止手动调用的声明。 */
+export async function terminalSkills(cwd: string, configDir?: string): Promise<TerminalChatSkill[]> {
+  const { skills } = await scanSkills(cwd, undefined, [], configDir)
+  return skills.filter(({ name, userInvocable }) =>
+    userInvocable !== false && isTerminalSkillName(name) && !isLocalSlashCommand('/' + name),
+  ).slice(0, 512).map(({ name, description, scope, argumentHint }) => ({
+    name, description, scope, ...(argumentHint ? { argumentHint } : {}), multilineArgs: true as const,
+  }))
 }
 
 /** 按 cwd 缓存扫描结果；forceReload 时重扫。 */
@@ -207,13 +233,16 @@ export class SkillsCatalog {
 
   constructor(private readonly home: string = homedir()) {}
 
-  async list(cwds: string[], forceReload = false): Promise<Json> {
+  async list(cwds: string[], forceReload = false, extrasFor: (cwd: string) => string[] = () => []): Promise<Json> {
     const data: Json[] = []
     for (const cwd of cwds) {
-      let result = forceReload ? undefined : this.cache.get(cwd)
+      const extras = extrasFor(cwd)
+      // 附加目录变化后缓存键随之变化，下次列表会重新扫描。
+      const key = [cwd, ...extras].join('\0')
+      let result = forceReload ? undefined : this.cache.get(key)
       if (!result) {
-        result = await scanSkills(cwd, this.home)
-        this.cache.set(cwd, result)
+        result = await scanSkills(cwd, this.home, extras)
+        this.cache.set(key, result)
       }
       data.push({
         cwd,

@@ -79,3 +79,65 @@ it('三档切换：替我批准立即生效，完全访问需要再次确认', a
     vi.unstubAllGlobals()
   }
 })
+
+it('终端只列三档，完全访问需确认，会话未开放或旧端不提供切换', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  const descriptors = methods.map((name) => Object.getOwnPropertyDescriptor(dialog, name))
+  for (const name of methods) Object.defineProperty(dialog, name, { configurable: true, value: vi.fn() })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const onChange = vi.fn()
+  const render = (disabled: boolean, supported = true, fullAccessAvailable?: boolean, fullAccessRestart?: boolean) => act(() => root.render(
+    <AccessModePicker terminal supported={supported} disabled={disabled} mode="acceptEdits"
+      fullAccessAvailable={fullAccessAvailable} fullAccessRestart={fullAccessRestart} onChange={onChange} />,
+  ))
+  const press = (name: string) => act(() => [...host.querySelectorAll('button')].find((item) =>
+    item.getAttribute('aria-label') === name || item.textContent === name)!.click())
+  try {
+    await render(false)
+    await press('权限设置')
+    expect(host.querySelector('dialog')?.getAttribute('aria-label')).toBe('访问模式')
+    expect([...host.querySelectorAll('dialog button[aria-pressed]')].map((item) => item.getAttribute('aria-label')))
+      .toEqual(['请求批准', '替我批准', '完全访问'])
+    expect(host.querySelector('[aria-pressed="true"]')).toBeNull()
+    expect(host.querySelector('.qn-access-chip')?.getAttribute('aria-description')).toBe('自动接受编辑')
+    await press('完全访问')
+    expect(host.querySelector('dialog')?.getAttribute('aria-label')).toBe('启用完全访问？')
+    expect(onChange).not.toHaveBeenCalled()
+    await press('取消')
+    await press('完全访问')
+    await press('启用')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('fullAccess')
+    onChange.mockClear()
+
+    await render(false, true, false, true)
+    await press('权限设置')
+    await press('完全访问')
+    expect(host.querySelector('dialog')?.textContent).toContain('启用会重启当前对话')
+    await press('重启并启用')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('fullAccess')
+    onChange.mockClear()
+
+    await render(false, true, false)
+    await press('权限设置')
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="完全访问"]')?.disabled).toBe(true)
+    expect(host.querySelector('dialog')?.textContent).toContain('当前 Claude 会话未开放完全访问。')
+    await render(true)
+    expect(host.querySelector('dialog')).toBeNull()
+    await render(false, false)
+    await press('权限设置')
+    expect(host.querySelectorAll('dialog button[aria-pressed]:disabled')).toHaveLength(3)
+    expect(host.querySelector('dialog')?.textContent).toContain('请在终端中切换权限模式')
+    expect(onChange).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    methods.forEach((name, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, name, descriptor)
+      else Reflect.deleteProperty(dialog, name)
+    })
+    vi.unstubAllGlobals()
+  }
+})

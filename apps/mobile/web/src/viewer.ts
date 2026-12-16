@@ -63,13 +63,6 @@ export function appendRead(prev: FsReadView, next: FsReadView): FsReadView {
 
 export type ViewKind = 'text' | 'image' | 'binary'
 
-const MARKDOWN_EXT = /\.(?:md|markdown|mdown|mkd)$/i
-
-/** Markdown 文件在查看页默认渲染预览，可切回源码。 */
-export function isMarkdownPath(path: string): boolean {
-  return MARKDOWN_EXT.test(path)
-}
-
 /** 文件所在目录：预览里的相对链接、图片按它解析，与电脑版一致。 */
 export function parentDir(path: string): string {
   const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))

@@ -15,7 +15,7 @@ import { t, translateMessage } from '../../protocol/src/i18n'
 import {
   asRecord, asRequestId, commandText, itemIdFrom, safeStringify, scalarText, threadIdFrom, turnIdFrom, type JsonRecord,
 } from './conversationPayload'
-import { clearError, withThread, type ApprovalDecision, type ApprovalView, type ConversationState, type ThreadView } from './conversationState'
+import { clearError, withProgress, withThread, type ApprovalDecision, type ApprovalView, type ConversationState, type ThreadView } from './conversationState'
 import { ELICITATION_METHOD, elicitationAnswer, elicitationDecision, elicitationDetail, elicitationView } from './elicitation'
 import { USER_INPUT_METHOD, parseUserInputQuestions, userInputResponse } from './userInput'
 
@@ -139,7 +139,8 @@ export function resolveServerRequest(s: ConversationState, requestId: RequestId)
     if (pendingApprovals.length !== thread.pendingApprovals.length) {
       const waiting = thread.activity === 'pending' || thread.activity === 'input'
       const activity = waiting && pendingApprovals.length === 0 ? 'running' : thread.activity
-      threads[id] = { ...thread, activity, pendingApprovals }
+      // 等用户处理的时间不算 Agent 没有进展。
+      threads[id] = withProgress({ ...thread, activity, pendingApprovals })
       changed = true
     }
   }

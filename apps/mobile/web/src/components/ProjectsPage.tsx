@@ -33,7 +33,7 @@ export function ProjectsPage() {
       <main className="qn-body qn-scroll">
         {projects.length > 0 && <SearchField label={t('按项目、主机或路径搜索')} query={query} onChange={setQuery} />}
         {loading && <Loading text={t('正在读取项目…')} />}
-        {!loading && list.length === 0 && <Empty>{query ? t('没有匹配的项目。') : t('该目标下还没有项目。')}</Empty>}
+        {!loading && list.length === 0 && <Empty>{query ? t('没有匹配的项目。') : t('这台电脑上还没有项目。点下面的「添加项目」，选一个文件夹就行。')}</Empty>}
         {list.length > 0 && (
           <div className="mt-3">
             <SortableList items={list} itemKey={(project) => project.id} disabled={sorting === false} label={pageName('projects')}

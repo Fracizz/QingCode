@@ -12,7 +12,7 @@ import {
   optionalNumber, parsePiExtensionUi, positive, scalarText, threadIdFrom, turnIdFrom, type JsonRecord,
 } from './conversationPayload'
 import {
-  applyBackgroundTaskSnapshot, clearError, finishedTurn, ownThread, statusFromActivity, upsertTurnMeta, withStatus, withThread,
+  applyBackgroundTaskSnapshot, clearError, finishedTurn, ownThread, statusFromActivity, upsertTurnMeta, withProgress, withStatus, withThread,
   type ConversationState, type ItemView, type ThreadView, type TurnRetry,
 } from './conversationState'
 import { parsePlan } from './plan'
@@ -149,6 +149,14 @@ function turnRetry(value: unknown): TurnRetry {
 }
 
 export function applyNotification(s: ConversationState, n: ServerNotification): ConversationState {
+  const next = reduceNotification(s, n)
+  // 后台任务快照、扩展界面等通知不代表本轮有进展。
+  if (!/^(?:item|turn|thread)\//.test(scalarText(n?.method))) return next
+  const id = threadIdFrom(asRecord(n.params) ?? {})
+  return ownThread(next, id) ? withThread(next, id, withProgress) : next
+}
+
+function reduceNotification(s: ConversationState, n: ServerNotification): ConversationState {
   const envelope = asRecord(n as unknown)
   if (!envelope) return s
   const method = scalarText(envelope.method)
@@ -449,7 +457,7 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
       const tone = params.tone === 'warning' || params.tone === 'error' ? params.tone : 'info'
       if (turnId && params.kind === 'retry') return applyTurnError(s, params, errorText(text), true, turnRetry(params))
       const retry = params.kind === 'retry' ? [turnRetryLabel(turnRetry(params)), text].filter(Boolean).join('\n') : undefined
-      const message = retry ?? (params.kind === 'retryRecovered' ? t('Pi 重试后已恢复') : text)
+      const message = retry ?? (params.kind === 'fastModeUnavailable' ? fastModeUnavailableText(params.reason) : params.kind === 'retryRecovered' ? t('Pi 重试后已恢复') : text)
       if (!threadId || !id || !message) return s
       return withThread(s, threadId, (thread) => thread.items.some((item) => item.id === id) ? thread
         : { ...thread, items: [...thread.items, { kind: 'notice', id, text: message, tone }] })
@@ -460,4 +468,10 @@ export function applyNotification(s: ConversationState, n: ServerNotification): 
     default:
       return s
   }
+}
+
+function fastModeUnavailableText(reason: unknown): string {
+  if (reason === 'extra_usage_disabled') return t('快速模式未生效：账户未开启或已用完 usage credits。本轮按标准速度运行。')
+  if (reason === 'model_not_allowed') return t('快速模式未生效：当前模型不可用快速模式。本轮按标准速度运行。')
+  return t('快速模式未生效，本轮按标准速度运行。')
 }

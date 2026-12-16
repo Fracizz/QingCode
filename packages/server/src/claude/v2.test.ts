@@ -100,7 +100,7 @@ describe('v2 形状构造', () => {
     expect(snapshot.secondary).toBeNull()
   })
 
-  it('只上报周额度的 /usage 保留 SDK 的五小时读数，两个窗口各自过期', () => {
+  it('只上报周额度的 SDK 保留 SDK 的五小时读数，两个窗口各自过期', () => {
     vi.useFakeTimers()
     vi.setSystemTime(500_000)
     const onChange = vi.fn()
@@ -109,9 +109,9 @@ describe('v2 形状构造', () => {
     try {
       quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.2, resetsAt: 1_000 })
       vi.advanceTimersByTime(1000)
-      quota.ingestUsage({ primary: null, secondary: { usedPercent: 3, resetsAt: 2_000, windowDurationMins: 10_080 } })
+      quota.ingest({ status: 'allowed', rateLimitType: 'seven_day', utilization: 0.03, resetsAt: 2_000 })
       expect(quota.snapshot()).toMatchObject({
-        limitId: 'claude-cli-usage', mixedSources: true,
+        limitId: 'claude-sdk-windows',
         primary: { usedPercent: 20, resetsAt: 1_000 }, secondary: { usedPercent: 3, resetsAt: 2_000 },
       })
       vi.advanceTimersByTime(499_000)
@@ -131,12 +131,12 @@ describe('v2 形状构造', () => {
     }
   })
 
-  it('/usage 的无重置时间读数可以展示，下一次补查可用时失效', () => {
+  it('SDK 的无重置时间读数可以展示，下一次补查可用时失效', () => {
     vi.useFakeTimers()
     vi.setSystemTime(500_000)
     const quota = new ClaudeQuota(new ClaudeStatusLine(() => {}), () => {})
     try {
-      quota.ingestUsage({ primary: { usedPercent: 0, resetsAt: null, windowDurationMins: 300 }, secondary: null })
+      quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0 })
       expect(quota.snapshot()).toMatchObject({ primary: { usedPercent: 0, resetsAt: null }, secondary: null })
       vi.advanceTimersByTime(15 * 60_000)
       expect(quota.snapshot()).toMatchObject({ primary: null, secondary: null })
@@ -161,9 +161,9 @@ describe('v2 形状构造', () => {
       vi.advanceTimersByTime(1000)
       quota.ingest({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.02 })
       vi.advanceTimersByTime(1000)
-      quota.ingestUsage({ primary: null, secondary: { usedPercent: 3, resetsAt: 2_000, windowDurationMins: 10_080 } })
+      quota.ingest({ status: 'allowed', rateLimitType: 'seven_day', utilization: 0.03, resetsAt: 2_000 })
       expect(quota.snapshot()).toMatchObject({
-        mixedSources: true, primary: { usedPercent: 2, resetsAt: null }, secondary: { usedPercent: 3 },
+        primary: { usedPercent: 2, resetsAt: null }, secondary: { usedPercent: 3 },
       })
       vi.advanceTimersByTime(899_000)
       expect(quota.snapshot()).toMatchObject({ primary: null, secondary: { usedPercent: 3 } })

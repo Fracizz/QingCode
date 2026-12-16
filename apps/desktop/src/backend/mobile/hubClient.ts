@@ -1,0 +1,222 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { request } from 'node:http'
+import { connect as connectTcp, isIP } from 'node:net'
+import type { Duplex } from 'node:stream'
+import { connect as connectTls } from 'node:tls'
+import type { HubDevice } from '../../shared/backendApi'
+import { formatAddress, isValidHost, parsePort } from './link'
+
+const FINGERPRINT = /^[0-9a-f]{64}$/
+const KEY = /^[A-Za-z0-9_-]{43}$/
+const MAX_RESPONSE = 1024 * 1024
+const REQUEST_TIMEOUT = 8_000
+const WAIT_TIMEOUT = 28_000
+const UPGRADE = 'qingcode-relay'
+
+type HubAddress = { host: string; port: number; fingerprint: string }
+export type HubCredentials = HubAddress & { key: string }
+
+export class HubError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message)
+  }
+}
+
+function invalidResponse(): HubError {
+  return new HubError('Hub 返回了无效响应。')
+}
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidResponse()
+  return value as Record<string, unknown>
+}
+
+export function isHubKey(key: unknown): key is string {
+  return typeof key === 'string' && KEY.test(key)
+}
+
+export function parseHubLoginCode(input: unknown): HubCredentials {
+  const code = typeof input === 'string' && input.length <= 2048 ? input.trim() : ''
+  if (!code.startsWith('qnhub://login?') || /[\s#]/.test(code)) {
+    throw new HubError('请输入有效的 QingCode Hub 登录码。')
+  }
+  const params = new URLSearchParams(code.slice('qnhub://login?'.length))
+  const host = params.get('host') ?? ''
+  const port = parsePort(params.get('port'))
+  const fingerprint = params.get('fp') ?? ''
+  const key = params.get('key')
+  if (params.size !== 4 || !isValidHost(host) || host !== host.trim() || port === null ||
+      !FINGERPRINT.test(fingerprint) || !isHubKey(key)) {
+    throw new HubError('请输入有效的 QingCode Hub 登录码。')
+  }
+  return { host: hubDialHost(host), port, fingerprint, key }
+}
+
+export function parseHubDevice(value: unknown): HubDevice {
+  const { user, id, name, host, port, fingerprint, online, lastSeenAt, bytes } = record(value)
+  if (typeof id !== 'string' || !id || id.length > 128 || typeof name !== 'string' || !name ||
+      name.length > 255 || typeof host !== 'string' || host !== host.trim() || !isValidHost(host) ||
+      typeof port !== 'number' || parsePort(port) === null || typeof fingerprint !== 'string' ||
+      !FINGERPRINT.test(fingerprint) || typeof online !== 'boolean' ||
+      typeof lastSeenAt !== 'number' || !Number.isSafeInteger(lastSeenAt) || lastSeenAt < 0 ||
+      lastSeenAt > 8.64e15 || typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0) {
+    throw invalidResponse()
+  }
+  return {
+    ...(typeof user === 'string' && /^[a-z][a-z0-9_-]{0,39}$/.test(user) ? { user } : {}),
+    id, name, host, port, fingerprint, online, lastSeenAt, bytes,
+  }
+}
+
+function hubDialHost(host: string): string {
+  return host.startsWith('[') ? host.slice(1, -1) : host
+}
+
+function httpError(status: number): HubError {
+  if (status === 401 || status === 403) return new HubError('Hub 拒绝了访问请求。', status)
+  if (status === 404) return new HubError('未找到该 Hub 记录。', status)
+  if (status === 429) return new HubError('Hub 正忙，请稍后重试。', status)
+  return new HubError('Hub 无法完成请求。', status)
+}
+
+type Upgraded = { socket: Duplex; head: Buffer }
+
+export class HubClient {
+  constructor(private readonly address: HubAddress) {}
+
+  async listDevices(key: string): Promise<HubDevice[]> {
+    const response = record(await this.request('/v1/devices', key))
+    if (!Array.isArray(response.devices)) throw invalidResponse()
+    return response.devices.map(parseHubDevice)
+  }
+
+  async registerDevice(key: string, device: { name: string; fingerprint: string }): Promise<{ device: HubDevice; secret: string }> {
+    const response = record(await this.request('/v1/register', key, { body: device }))
+    if (!isHubKey(response.secret)) throw invalidResponse()
+    const registered = parseHubDevice(response.device)
+    if (registered.fingerprint !== device.fingerprint) throw invalidResponse()
+    return { device: registered, secret: response.secret }
+  }
+
+  async revokeDevice(key: string, id: string, signal?: AbortSignal): Promise<void> {
+    const result = record(await this.request('/v1/revoke', key, { body: { id }, signal }))
+    if (result.ok !== true) throw invalidResponse()
+  }
+
+  async waitForStream(secret: string, signal: AbortSignal): Promise<string | null> {
+    const result = record(await this.request('/v1/wait', secret, { body: {}, signal, timeout: WAIT_TIMEOUT }))
+    if (result.stream === null) return null
+    if (typeof result.stream !== 'string' || !result.stream || result.stream.length > 128) throw invalidResponse()
+    return result.stream
+  }
+
+  async forwardStream(secret: string, stream: string, localPort: number, signal: AbortSignal): Promise<void> {
+    const { socket, head } = await this.request('/v1/stream', secret, { body: { stream }, upgrade: true, signal }) as Upgraded
+    await new Promise<void>((resolve) => {
+      // 拨号目的地始终是由本机网关返回的 TLS 专用端口。
+      const local = connectTcp({ host: '127.0.0.1', port: localPort, allowHalfOpen: true })
+      const close = () => {
+        signal.removeEventListener('abort', close)
+        local.destroy()
+        socket.destroy()
+        resolve()
+      }
+      local.on('error', close).once('close', close)
+      socket.on('error', close).once('close', close)
+      signal.addEventListener('abort', close, { once: true })
+      if (signal.aborted || socket.destroyed) return close()
+      // Node 在 Upgrade 事件中单独交付已读到的字节，先塞回源流以保持顺序和背压。
+      if (head.length) socket.unshift(head)
+      socket.pipe(local)
+      local.pipe(socket)
+    })
+  }
+
+  private request(
+    path: string,
+    secret: string,
+    options: { body?: object; upgrade?: boolean; signal?: AbortSignal; timeout?: number } = {},
+  ): Promise<unknown> {
+    const { host, port, fingerprint } = this.address
+    const { signal, upgrade } = options
+    const payload = options.body === undefined ? '' : JSON.stringify(options.body)
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new HubError('Hub 请求已取消。'))
+      const socket = connectTls({
+        host, port, ...(isIP(host) ? {} : { servername: host }),
+        rejectUnauthorized: false, minVersion: 'TLSv1.2', ALPNProtocols: ['http/1.1'],
+      })
+      const timer = setTimeout(() => fail(new HubError('等待 Hub 响应超时。')), options.timeout ?? REQUEST_TIMEOUT)
+      function clear(): void {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', abort)
+      }
+      function fail(error: HubError): void {
+        clear()
+        socket.destroy()
+        reject(error)
+      }
+      function abort(): void {
+        fail(new HubError('Hub 请求已取消。'))
+      }
+      function transportError(): void {
+        fail(new HubError('无法连接到 Hub。'))
+      }
+      signal?.addEventListener('abort', abort, { once: true })
+      socket.on('error', transportError)
+      socket.once('secureConnect', () => {
+        const cert = socket.getPeerCertificate()
+        const expected = Buffer.from(fingerprint, 'hex')
+        if (!cert.raw || expected.length !== 32 || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
+          return fail(new HubError('Hub 证书指纹与登录码不一致。'))
+        }
+        // 在证书指纹验证之前不创建 HTTP 请求，也不会发出 Authorization。
+        const req = request({
+          hostname: host, port, path, method: options.body === undefined ? 'GET' : 'POST',
+          createConnection: () => socket,
+          headers: {
+            Host: formatAddress(host, port),
+            Authorization: `Bearer ${secret}`,
+            Connection: upgrade ? 'Upgrade' : 'close',
+            ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+            ...(upgrade ? { Upgrade: UPGRADE } : {}),
+          },
+        }, (res) => {
+          const status = res.statusCode ?? 0
+          if (status < 200 || status >= 300) return fail(httpError(status))
+          if (upgrade) return fail(invalidResponse())
+          const chunks: Buffer[] = []
+          let length = 0
+          res.on('data', (chunk: Buffer) => {
+            length += chunk.length
+            if (length > MAX_RESPONSE) return fail(invalidResponse())
+            chunks.push(chunk)
+          })
+          res.once('error', transportError)
+          res.once('end', () => {
+            try {
+              const result: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+              clear()
+              resolve(result)
+            } catch {
+              fail(invalidResponse())
+            }
+          })
+        })
+        req.once('error', transportError)
+        req.once('upgrade', (res, upgraded, head) => {
+          if (!upgrade || res.statusCode !== 101 || res.headers.upgrade?.toLowerCase() !== UPGRADE) {
+            return fail(invalidResponse())
+          }
+          // 仅转发流保留半关闭，普通 HTTP 响应沿用连接关闭语义。
+          upgraded.allowHalfOpen = true
+          upgraded.pause()
+          clear()
+          // 保留错误监听，直到调用方接管已升级的字节流。
+          resolve({ socket: upgraded, head } satisfies Upgraded)
+        })
+        req.end(payload || undefined)
+      })
+    })
+  }
+}

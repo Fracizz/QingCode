@@ -15,6 +15,11 @@ export function withoutProjectToolGuide(text: string): string {
   return text.replace(/(?:^|\n)<qingcode-project-tool>\n[\s\S]*?\n<\/qingcode-project-tool>(?=\n|$)/g, '')
 }
 
+/** 已归档的跨目标派发（T55）曾在用户输入末尾追加此说明块；保留过滤，避免旧历史露出。 */
+export function withoutAgentToolGuide(text: string): string {
+  return text.replace(/(?:^|\n)<qingcode-agent-tool>\n[\s\S]*?\n<\/qingcode-agent-tool>(?=\n|$)/g, '')
+}
+
 export type ProjectBridgeAction =
   | { operation: 'list' }
   | { operation: 'add'; path: string; name?: string }

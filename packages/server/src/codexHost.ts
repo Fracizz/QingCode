@@ -18,9 +18,11 @@ import { asRecord, isRecord } from './agentV2'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { projectCodexPluginInventory } from './codexPlugins'
 import { CodexBackgroundTerminals, type BackgroundTerminalMethod } from './codexBackgroundTerminals'
+import { expandSkillCwds, threadCwdsOf, withExtraInstructions, withExtraSkillPrompts, withExtraWritableRoots } from './codexExtraDirs'
 import { CodexPromptSuggestions } from './codexPromptSuggestions'
 import { forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
+import type { ProjectExtraDirs } from './projectDirs'
 
 interface InitDeferred {
   id: string
@@ -35,8 +37,11 @@ type StartingTurn = {
   completed: Set<string>
   suggestion?: ReturnType<CodexPromptSuggestions['begin']>
 }
+type PendingInterrupt = { threadId: string; turnId: string; ids: string[]; timer: NodeJS.Timeout }
+const INTERRUPT_TIMEOUT_MS = 10_000
 type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
-type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read' | 'thread/sample' | 'thread/sample/cancel' | BackgroundTerminalMethod
+type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read'
+  | 'account/rateLimits/read' | 'account/rateLimitResetCredit/consume' | 'thread/sample' | 'thread/sample/cancel' | BackgroundTerminalMethod
 
 export interface CodexCommand {
   command: string
@@ -95,6 +100,7 @@ export class CodexHost extends JsonRpcAgentHost {
   private readonly loadingThreads = new Set<string>()
   private readonly startingTurns = new Map<string, StartingTurn>()
   private readonly acknowledgedTurns = new Map<string, unknown>()
+  private readonly pendingInterrupts = new Map<string, PendingInterrupt>()
   private readonly threadAccess = new Map<string, AccessSettings>()
   private readonly managedAccess = new Set<string>()
   private readonly managedRequests = new Map<string, ManagedRequest>()
@@ -108,6 +114,9 @@ export class CodexHost extends JsonRpcAgentHost {
   private experimentalSuggestions = false
   private experimentalBackgroundTerminals = false
   private readonly ephemeralThreads = new Set<string>()
+  /** 对话 ID → 工作目录，用于给只带 threadId 的请求找到项目附加目录。 */
+  private readonly threadCwds = new Map<string, string>()
+  private readonly extraDirs: ProjectExtraDirs | undefined
   private readonly suggestions = new CodexPromptSuggestions(
     (params, signal) => this.requestManaged('thread/sample', params, 12_000, signal),
     (message) => this.emit(message),
@@ -140,8 +149,9 @@ export class CodexHost extends JsonRpcAgentHost {
     return !!version && (Number(version[1]) > 0 || Number(version[2]) >= 172)
   }
 
-  constructor(hub: AgentHostHub, options: { stateDir?: string } = {}) {
+  constructor(hub: AgentHostHub, options: { stateDir?: string; extraDirs?: ProjectExtraDirs } = {}) {
     super(hub, 'codex app-server', 'codex', options.stateDir)
+    this.extraDirs = options.extraDirs
   }
 
   protected openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen> {
@@ -249,6 +259,10 @@ export class CodexHost extends JsonRpcAgentHost {
   protected sendToAgent(msg: Record<string, unknown>): void {
     const stdin = this.child?.stdin
     if (!stdin || stdin.destroyed || !stdin.writable) {
+      if (msg.method === 'turn/interrupt') {
+        this.emit({ id: msg.id, error: { code: -32000, message: 'Codex 暂时无法接收停止请求，请稍后重试' } })
+        return
+      }
       this.hub.log('codex stdin 不可写，消息已丢弃') // i18n-ignore: 仅进日志
       return
     }
@@ -450,6 +464,11 @@ export class CodexHost extends JsonRpcAgentHost {
       return
     }
     if (typeof msg.id === 'string' && ('result' in msg || 'error' in msg)) {
+      if (this.pendingInterrupts.has(msg.id)) {
+        // app-server 的回执只表示收到了命令，实际停止由本轮结束事件确认。
+        if (msg.error !== undefined) this.finishInterrupt(msg.id, { error: msg.error })
+        return
+      }
       if (msg.id.startsWith('qn-management-')) {
         const pending = this.managedRequests.get(msg.id)
         if (pending) {
@@ -483,6 +502,7 @@ export class CodexHost extends JsonRpcAgentHost {
           this.suggestions.acknowledge(pending.threadId, pending.suggestion, turn)
         }
       }
+      this.rememberThreadCwds(msg.result)
       if (this.loadingThreads.delete(msg.id)) this.readThreadAccess(msg.result)
     }
     if ((msg.method === 'turn/started' || msg.method === 'turn/completed') &&
@@ -502,6 +522,12 @@ export class CodexHost extends JsonRpcAgentHost {
     this.emit(msg)
     const params = asRecord(msg.params)
     const threadId = params?.threadId
+    if (msg.method === 'turn/completed') {
+      const turnId = asRecord(params?.turn)?.id
+      for (const [id, pending] of this.pendingInterrupts) {
+        if (pending.threadId === threadId && pending.turnId === turnId) this.finishInterrupt(id, { result: {} })
+      }
+    }
     if (msg.method === 'thread/started') {
       this.trackEphemeralThread(params?.thread)
     } else if (typeof threadId === 'string') {
@@ -530,6 +556,10 @@ export class CodexHost extends JsonRpcAgentHost {
       return null
     }
     if (typeof msg.id !== 'string') return msg
+    if (msg.method === 'turn/interrupt' && isRecord(msg.params) && typeof msg.params.threadId === 'string' &&
+      typeof msg.params.turnId === 'string') {
+      return this.prepareInterrupt(msg.id, msg, msg.params.threadId, msg.params.turnId)
+    }
     if (msg.method === 'qingcode/backgroundTasks/list' || msg.method === 'qingcode/backgroundTasks/stop') {
       this.handleBackgroundTaskRequest(msg.id, msg.method, asRecord(msg.params))
       return null
@@ -542,8 +572,18 @@ export class CodexHost extends JsonRpcAgentHost {
       this.emit({ id: msg.id, error: { code: -32601, message: 'Method not found' } })
       return null
     }
+    const requestId = msg.id
     if (msg.method === 'thread/start' || msg.method === 'thread/resume' || msg.method === 'thread/fork') {
-      this.loadingThreads.add(msg.id)
+      this.loadingThreads.add(requestId)
+      msg = this.withExtraDirsInstructions(msg)
+    }
+    if (msg.method === 'skills/list' && isRecord(msg.params)) {
+      const cwds = expandSkillCwds(msg.params.cwds, (cwd) => this.extraDirs?.dirsFor(cwd) ?? [])
+      if (cwds) msg = { ...msg, params: { ...msg.params, cwds } }
+    }
+    if (msg.method === 'turn/steer' && isRecord(msg.params) && typeof msg.params.threadId === 'string') {
+      const input = withExtraSkillPrompts(msg.params.input, this.extraDirs?.dirsFor(this.threadCwds.get(msg.params.threadId)) ?? [])
+      if (input) msg = { ...msg, params: { ...msg.params, input } }
     }
     if (msg.method !== 'turn/start' || !isRecord(msg.params)) {
       if ((msg.method === 'thread/revert' || msg.method === 'thread/compact/start' || msg.method === 'review/start') &&
@@ -576,12 +616,44 @@ export class CodexHost extends JsonRpcAgentHost {
         if (baseline.approvalsReviewer) params.approvalsReviewer ??= baseline.approvalsReviewer
       }
     }
+    if (typeof threadId === 'string') this.applyExtraDirs(threadId, params)
     const suggestion = typeof threadId === 'string' ? this.suggestions.begin(threadId,
       this.promptSuggestionsAvailable && !this.ephemeralThreads.has(threadId) &&
       typeof params.clientUserMessageId === 'string' && params.clientUserMessageId.length > 0,
     ) : undefined
-    this.startingTurns.set(msg.id, { threadId, completed: new Set(), suggestion })
+    this.startingTurns.set(requestId, { threadId, completed: new Set(), suggestion })
     return { ...msg, params }
+  }
+
+  private prepareInterrupt(id: string, msg: Record<string, unknown>, threadId: string, turnId: string) {
+    if (!turnId) {
+      // 重连时客户端可能只拿到 active 状态，由 daemon 补齐唯一已知的轮次。
+      const turns = [...this.acknowledgedTurns].filter(([, thread]) => thread === threadId)
+      if (turns.length !== 1) {
+        this.emit({ id, error: { code: -32602, message: '暂未收到当前轮次，请稍后重试' } })
+        return null
+      }
+      turnId = turns[0]![0]
+    }
+    for (const pending of this.pendingInterrupts.values()) {
+      if (pending.threadId === threadId && pending.turnId === turnId) {
+        pending.ids.push(id)
+        return null
+      }
+    }
+    const timer = setTimeout(() => {
+      this.finishInterrupt(id, { error: { code: -32000, message: '未确认当前一轮已停止，请检查对话后重试' } })
+    }, INTERRUPT_TIMEOUT_MS).unref()
+    this.pendingInterrupts.set(id, { threadId, turnId, ids: [id], timer })
+    return { ...msg, params: { threadId, turnId } }
+  }
+
+  private finishInterrupt(id: string, reply: { error: unknown } | { result: Record<string, never> }): void {
+    const pending = this.pendingInterrupts.get(id)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.pendingInterrupts.delete(id)
+    for (const requestId of pending.ids) this.emit({ id: requestId, ...reply })
   }
 
   private handleBackgroundTaskRequest(id: string, method: string, params: Record<string, unknown> | null): void {
@@ -606,6 +678,46 @@ export class CodexHost extends JsonRpcAgentHost {
         message: unsupported ? 'Method not found' : 'Codex 未能完成操作，请刷新后重试',
       } })
     })
+  }
+
+  private rememberThreadCwds(result: unknown): void {
+    for (const [id, cwd] of threadCwdsOf(result)) {
+      this.threadCwds.delete(id)
+      this.threadCwds.set(id, cwd)
+    }
+    // 只保留最近的对话，避免长时间运行时随列表请求无限增长。
+    for (const id of this.threadCwds.keys()) {
+      if (this.threadCwds.size <= 5_000) break
+      this.threadCwds.delete(id)
+    }
+  }
+
+  /** 新开或恢复对话时告诉 Codex 附加目录在哪里；恢复请求不带 cwd 时用之前列表里记下的目录。 */
+  private withExtraDirsInstructions(msg: Record<string, unknown>): Record<string, unknown> {
+    if (!this.extraDirs || !isRecord(msg.params)) return msg
+    const params = msg.params
+    const cwd = typeof params.cwd === 'string' ? params.cwd
+      : typeof params.threadId === 'string' ? this.threadCwds.get(params.threadId) : undefined
+    const dirs = this.extraDirs.dirsFor(cwd)
+    if (dirs.length === 0) return msg
+    return { ...msg, params: { ...params, developerInstructions: withExtraInstructions(params.developerInstructions, dirs) } }
+  }
+
+  /**
+   * 附加目录并入本轮的可写范围。app-server 会把覆盖项沿用到后续轮次，
+   * 因此记为受管权限，之后的普通发送先恢复基线再重新并入，设置变化时也能及时收回。
+   */
+  private applyExtraDirs(threadId: string, params: Record<string, unknown>): void {
+    const cwd = typeof params.cwd === 'string' ? params.cwd : this.threadCwds.get(threadId)
+    const dirs = this.extraDirs?.dirsFor(cwd) ?? []
+    if (dirs.length === 0) return
+    const widened = withExtraWritableRoots(params.sandboxPolicy ?? this.threadAccess.get(threadId)?.sandboxPolicy, dirs)
+    if (widened) {
+      params.sandboxPolicy = widened
+      this.managedAccess.add(threadId)
+    }
+    const input = withExtraSkillPrompts(params.input, dirs)
+    if (input) params.input = input
   }
 
   private readThreadAccess(result: unknown): void {
@@ -639,6 +751,8 @@ export class CodexHost extends JsonRpcAgentHost {
     this.loadingThreads.clear()
     this.startingTurns.clear()
     this.acknowledgedTurns.clear()
+    for (const pending of this.pendingInterrupts.values()) clearTimeout(pending.timer)
+    this.pendingInterrupts.clear()
     this.threadAccess.clear()
     this.managedAccess.clear()
   }

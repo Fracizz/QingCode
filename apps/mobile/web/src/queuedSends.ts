@@ -33,6 +33,14 @@ const LEGACY_RECONNECT_PAUSE = '对话连接未能恢复，队列已暂停'
 // i18n-ignore: 兼容旧版误存为暂停原因的分支提示
 const LEGACY_QUEUE_FORK_UNAVAILABLE = '当前还没有已结束的一轮，可用「新会话开始」'
 
+// i18n-ignore: 随发送队列持久化并参与比较，展示时用 translateMessage 翻译
+export const TURN_INCOMPLETE_PAUSE = '上一轮未完成，队列已暂停'
+
+/** 因上一轮中断或失败暂停的队首，在之后有一轮正常完成时可以自动恢复。 */
+export function resumesAfterTurn(item: Pick<QueuedSend, 'error' | 'sending'>, view: { status: string; activity?: string } | undefined): boolean {
+  return item.error === TURN_INCOMPLETE_PAUSE && !item.sending && view?.status === 'idle' && view.activity === 'completed'
+}
+
 type Queues = Record<string, QueuedSend[]>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

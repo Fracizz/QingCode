@@ -1,17 +1,24 @@
+import { isAbsolute } from 'node:path'
+import { LOCAL_TARGET, type Project } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { detectLegacy, importLegacyData } from './legacy/importLegacy'
 import { defaultLegacyDbPath, isDefaultWindowsLegacyDb, purgeRetiredLegacyDirectory } from './legacy/readLegacyDb'
 import {
+  comparablePath,
   createProjectId,
   listProjects,
   readProjects,
   removeProject,
   upsertProject,
+  upsertProjectGroup,
   writeProjects,
 } from './projectStore'
+import { defaultProjectSourcePaths, isDirectory, scanProjectSources } from './projectSources'
+import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { RouterError, type BackendRouter } from './router'
 import { pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
 import { removeSecret } from './secretStore'
+import { readAppSettings } from './settings/settingsStore'
 import { readSavedTargetIds, readTargets } from './targetStore'
 
 // T8：项目、凭据、旧版导入（projects.*、legacy.*、target.forgetSecret）。
@@ -28,6 +35,16 @@ function requireId(params: unknown): string {
   return id
 }
 
+/**
+ * 保存后把附加目录同步给 daemon，不占用项目写锁。目标未连接时等下次连接再同步，不影响保存。
+ */
+export async function syncTargetExtraDirs(router: BackendRouter, targetId: string, projects: readonly Project[]): Promise<void> {
+  await syncProjectExtraDirs(
+    (method, params) => router.invoke('server.req', { targetId, method, params }),
+    extraDirsEntries(projects, targetId),
+  ).catch(() => undefined)
+}
+
 export function removeRegisteredProject(router: BackendRouter, id: string, targetId?: string, authorized?: () => Promise<unknown>) {
   return withProjectMutation(async () => {
     await authorized?.()
@@ -40,6 +57,9 @@ export function removeRegisteredProject(router: BackendRouter, id: string, targe
     await writeProjects(backendConfig.userData, targetId === undefined
       ? removeProject(current, id)
       : current.filter((item) => item !== project))
+    if (project.extraDirs) {
+      void syncTargetExtraDirs(router, project.targetId, [{ ...project, extraDirs: [] }])
+    }
     return true
   })
 }
@@ -74,10 +94,14 @@ export function registerDataMethods(router: BackendRouter): void {
     const name = typeof p.name === 'string' ? p.name : undefined
     const trusted = typeof p.trusted === 'boolean' ? p.trusted : undefined
     const hidden = typeof p.hidden === 'boolean' ? p.hidden : undefined
+    // 只支持移出项目组；加入项目组走 projects.importGroup，由它校验目录关系。
+    const groupId = p.groupId === null ? null : undefined
+    const extraDirs = p.extraDirs === undefined ? undefined : Array.isArray(p.extraDirs) ? p.extraDirs : null
+    if (extraDirs === null) throw new RouterError('invalid_params', '附加目录必须是路径列表')
     const current = await readProjects(backendConfig.userData)
     const { projects, project } = upsertProject(
       current,
-      { id, targetId, name, path, trusted, hidden },
+      { id, targetId, name, path, trusted, hidden, groupId, ...(extraDirs ? { extraDirs } : {}) },
       createProjectId()
     )
     if (trusted === false) {
@@ -85,7 +109,80 @@ export function registerDataMethods(router: BackendRouter): void {
       if (previous) await pauseProjectSchedules(router, previous)
     }
     await writeProjects(backendConfig.userData, projects)
+    const previous = current.find((item) => item.id === project.id)
+    // 附加目录或信任变化都会改变交给 Agent 的目录。
+    if (JSON.stringify(previous?.extraDirs ?? []) !== JSON.stringify(project.extraDirs ?? []) ||
+      (previous?.trusted ?? false) !== project.trusted) {
+      if (project.extraDirs || previous?.extraDirs) void syncTargetExtraDirs(router, targetId, [project])
+    }
     return project
+  }))
+
+  router.register('projects.importGroup', (params) => withProjectMutation(async () => {
+    const p = asRecord(params)
+    const targetId = typeof p.targetId === 'string' ? p.targetId.trim() : ''
+    const path = typeof p.path === 'string' ? p.path.trim() : ''
+    const memberPaths = Array.isArray(p.memberPaths)
+      ? p.memberPaths.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      : []
+    if (targetId === '') throw new RouterError('invalid_params', '目标不能为空')
+    if (path === '') throw new RouterError('invalid_params', '项目路径不能为空')
+    if (typeof p.trusted !== 'boolean') throw new RouterError('invalid_params', '缺少信任选择')
+    if (!(await readTargets(backendConfig.userData)).some((target) => target.id === targetId)) {
+      throw new RouterError('not_found', '目标不存在')
+    }
+    const current = await readProjects(backendConfig.userData)
+    let result: ReturnType<typeof upsertProjectGroup>
+    try {
+      result = upsertProjectGroup(current, {
+        targetId, path, trusted: p.trusted, memberPaths,
+        ...(typeof p.name === 'string' ? { name: p.name } : {}),
+      }, createProjectId)
+    } catch (error) {
+      throw new RouterError('invalid_params', error instanceof Error ? error.message : String(error))
+    }
+    await writeProjects(backendConfig.userData, result.projects)
+    return { group: result.group, members: result.members }
+  }))
+
+  router.register('projects.scanSources', async () => {
+    const { userData } = backendConfig
+    const [settings, projects] = await Promise.all([readAppSettings(userData), readProjects(userData)])
+    return scanProjectSources(
+      defaultProjectSourcePaths(settings.agents[LOCAL_TARGET.id]?.codex?.configDir),
+      listProjects(projects, LOCAL_TARGET.id),
+    )
+  })
+
+  router.register('projects.addLocal', (params) => withProjectMutation(async () => {
+    const p = asRecord(params)
+    const trusted = p.trusted
+    if (typeof trusted !== 'boolean') throw new RouterError('invalid_params', '缺少信任选择')
+    const items = (Array.isArray(p.projects) ? p.projects : []).map(asRecord)
+    if (items.length === 0) throw new RouterError('invalid_params', '项目路径不能为空')
+    let projects = await readProjects(backendConfig.userData)
+    const result: Project[] = []
+    for (const item of items) {
+      const path = typeof item.path === 'string' ? item.path.trim() : ''
+      if (!isAbsolute(path)) throw new RouterError('invalid_params', '项目路径必须是绝对路径')
+      const existing = projects.find((project) => project.targetId === LOCAL_TARGET.id &&
+        comparablePath(project.path) === comparablePath(path))
+      if (existing) {
+        result.push(existing)
+        continue
+      }
+      // 选择期间目录可能被移走，跳过它，不影响其余项目。
+      if (!await isDirectory(path)) continue
+      const saved = upsertProject(projects, {
+        targetId: LOCAL_TARGET.id, path, trusted,
+        ...(typeof item.name === 'string' ? { name: item.name } : {}),
+        ...(typeof item.lastUsedAt === 'number' ? { lastOpenedAt: item.lastUsedAt } : {}),
+      }, createProjectId())
+      projects = saved.projects
+      result.push(saved.project)
+    }
+    await writeProjects(backendConfig.userData, projects)
+    return result
   }))
 
   router.register('projects.remove', async (params) => {

@@ -29,3 +29,12 @@ export function shiftFor(index: number, from: number, to: number, draggedHeight:
   if (from > to && index >= to && index < from) return draggedHeight
   return 0
 }
+
+/** 越靠近滚动区域的上下边缘，每帧移动的距离越大。 */
+export function edgeScrollDelta(list: DOMRectReadOnly, x: number, y: number): number {
+  if (x < list.left || x > list.right || y < list.top || y > list.bottom) return 0
+  const edge = Math.min(48, list.height / 2)
+  if (y < list.top + edge) return -Math.ceil(12 * (list.top + edge - y) / edge)
+  if (y > list.bottom - edge) return Math.ceil(12 * (y - list.bottom + edge) / edge)
+  return 0
+}

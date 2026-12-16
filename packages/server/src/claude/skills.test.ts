@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -9,6 +9,7 @@ import {
   parseFrontmatter,
   scanSkills,
   SkillsCatalog,
+  terminalSkills,
   truncateDescription,
   type SkillEntry,
 } from './skills'
@@ -93,6 +94,24 @@ describe('目录扫描', () => {
     expect(byName['frontend:review']).toMatchObject({ scope: 'user', description: '审查前端' })
   })
 
+  it('附加目录的技能排在主项目之后、用户级之前，附加目录变化后重新扫描', async () => {
+    const extra = join(root, 'extra')
+    await mkdir(join(extra, '.claude', 'skills', 'deploy'), { recursive: true })
+    await writeFile(join(extra, '.claude', 'skills', 'deploy', 'SKILL.md'), '---\nname: deploy\ndescription: 发布\n---\nx')
+    await mkdir(join(extra, '.claude', 'skills', 'other-shared'), { recursive: true })
+    await writeFile(join(extra, '.claude', 'skills', 'other-shared', 'SKILL.md'), '---\nname: shared\ndescription: 附加\n---\nx')
+    const result = await scanSkills(join(root, 'proj'), join(root, 'home'), [extra])
+    const byName = Object.fromEntries(result.skills.map((s) => [s.name, s]))
+    expect(byName.deploy).toMatchObject({ scope: 'repo', description: '发布' })
+    expect(byName.shared?.description).toBe('项目级')
+    const catalog = new SkillsCatalog(join(root, 'home'))
+    const names = async (extras: string[]) =>
+      ((await catalog.list([join(root, 'proj')], false, () => extras)) as { data: { skills: { name: string }[] }[] })
+        .data[0]?.skills.map((skill) => skill.name)
+    expect(await names([])).not.toContain('deploy')
+    expect(await names([extra])).toContain('deploy')
+  })
+
   it('SkillsCatalog 缓存结果，forceReload 才重扫', async () => {
     const catalog = new SkillsCatalog(join(root, 'home'))
     const cwd = join(root, 'proj')
@@ -105,5 +124,26 @@ describe('目录扫描', () => {
     const fresh = (await catalog.list([cwd], true)) as { data: { skills: Record<string, unknown>[] }[] }
     expect(fresh.data[0]?.skills).toHaveLength(4)
     expect(fresh.data[0]?.skills[0]).toMatchObject({ enabled: true, pluginId: null })
+  })
+
+  it('用户级 SKILL.md 可以是 dotfiles 链接，项目内链接到外部文件的 SKILL.md 不读取', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'qn-skills-link-'))
+    try {
+      const home = join(base, 'home')
+      const cwd = join(base, 'proj')
+      const outside = join(base, 'dotfiles', 'review.md')
+      await mkdir(join(base, 'dotfiles'), { recursive: true })
+      await writeFile(outside, '---\nname: review\ndescription: 链接技能\n---\nx')
+      await mkdir(join(home, '.claude', 'skills', 'review'), { recursive: true })
+      await symlink(outside, join(home, '.claude', 'skills', 'review', 'SKILL.md'), 'file')
+      await mkdir(join(cwd, '.claude', 'skills', 'leak'), { recursive: true })
+      await symlink(outside, join(cwd, '.claude', 'skills', 'leak', 'SKILL.md'), 'file')
+      const result = await scanSkills(cwd, home)
+      expect(result.errors).toEqual([])
+      expect(result.skills.map((skill) => [skill.name, skill.scope])).toEqual([['review', 'user']])
+      expect((await terminalSkills(cwd, join(home, '.claude'))).map((skill) => skill.name)).toEqual(['review'])
+    } finally {
+      await rm(base, { recursive: true, force: true })
+    }
   })
 })

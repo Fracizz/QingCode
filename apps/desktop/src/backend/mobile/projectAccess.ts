@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { imageDataUrl, normalizePath, pathStyle, sandboxImagePath, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
+import { imageDataUrl, normalizePath, pathStyle, sandboxImagePath, sandboxRelativePath, SANDBOX_DOWNLOAD_ID, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
 import type { MobileFileMethod } from '@qn/protocol'
 import { RouterError } from '../router'
 import { legacyProjectPreview } from './legacyProjectPreview'
@@ -56,6 +56,17 @@ export async function mobileProjectFiles(
   raw: unknown,
   deviceId?: string,
 ): Promise<unknown> {
+  // 沙箱复用下载分块与版本校验，但绝不将其注册成可供其他项目操作使用的目录。
+  if (isRecord(raw) && raw.projectId === SANDBOX_DOWNLOAD_ID) {
+    if (method !== 'mobile.files.read' || typeof raw.targetId !== 'string' || !raw.targetId ||
+        typeof raw.path !== 'string' || !sandboxRelativePath(SANDBOX_IMAGE_ROOT + '/' + raw.path)) {
+      throw new RouterError('forbidden', '无法访问此路径')
+    }
+    return invoke('server.req', {
+      targetId: raw.targetId, method: 'fs.project.read',
+      params: { root: SANDBOX_IMAGE_ROOT, path: raw.path, offset: raw.offset, length: raw.length, version: raw.version },
+    })
+  }
   const { id, root, targetId, params } = await mobileProject(invoke, raw)
   const cancel = method === 'mobile.files.searchCancel'
   let searchId: string | undefined
@@ -95,6 +106,15 @@ export async function mobileProjectPreview(
     throw new RouterError('invalid_params', '文件预览缺少目标或路径')
   }
   const requested = params.path
+  if (requested.startsWith(SANDBOX_IMAGE_ROOT + '/')) {
+    const relative = sandboxRelativePath(requested)
+    if (!relative) throw new RouterError('forbidden', '无法访问此路径')
+    const result = await invoke('server.req', {
+      targetId, method: 'fs.project.preview',
+      params: { root: SANDBOX_IMAGE_ROOT, path: relative, offset: params.offset, length: params.length, encoding: params.encoding },
+    })
+    return isRecord(result) ? { ...result, path: requested } : result
+  }
   const projects = await invoke('projects.list', { targetId })
   let scope: { root: string; path: string } | undefined
   if (Array.isArray(projects)) {

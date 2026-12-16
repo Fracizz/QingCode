@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { isTargetDisabled, t } from '@qn/codex-client'
+import type { FsRepoScan } from '@qn/protocol'
 import { LOCAL_TARGET, type AgentKind, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
 import { ChatPanel } from './components/ChatPanel'
 import { CredentialDialog } from './components/CredentialDialog'
@@ -7,11 +8,13 @@ import { DirectoryPicker } from './components/DirectoryPicker'
 import { ForceUpdateDialog } from './components/ForceUpdateDialog'
 import { SshNodeInstallDialog } from './components/SshNodeInstallDialog'
 import { HostKeyDialog } from './components/HostKeyDialog'
+import { ImportProjectSourcesDialog } from './components/ImportProjectSourcesDialog'
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
+import { EditMenu } from './components/EditMenu'
 import { SharedTooltip } from './components/SharedTooltip'
-import { CreateProjectDialog } from './components/shell/CreateProjectDialog'
+import { CreateProjectDialog, type CreateProjectMode } from './components/shell/CreateProjectDialog'
 import { FirstRunAgentsPane } from './components/shell/FirstRunAgentsPane'
 import { FirstRunPane } from './components/shell/FirstRunPane'
 import { Sidebar } from './components/shell/Sidebar'
@@ -19,10 +22,13 @@ import { TitleBar } from './components/shell/TitleBar'
 import { TargetForm } from './components/TargetForm'
 import { targetDisplayName } from './components/targetName'
 import { TrustProjectDialog } from './components/TrustProjectDialog'
+import { ImportProjectGroupDialog, type ProjectImportChoice } from './components/ImportProjectGroupDialog'
+import { scanProjectRepos } from './lib/projectGroups'
 import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
 import { installAgentUiEvents } from './features/agentctl/agentUiEvents'
 import { QuickOpen } from './features/explorer'
+import { isSamePath } from './features/explorer/treeModel'
 import { CommandPalette, defaultCommands, registerCommands, storeCommandDeps, toggleCommandPalette } from './features/palette'
 import { closeSettings, openSettings, useSettings, useSettingsDialog } from './features/settings'
 import { useScheduleSync } from './features/schedule/scheduleStore'
@@ -42,6 +48,7 @@ import { closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
 import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
 import { useLegacy } from './store/legacy'
+import { useProjectSources } from './store/projectSources'
 import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
 import { needsSshPassword, useTargets, type ConnectCredentials } from './store/targets'
@@ -49,7 +56,7 @@ import { useUi } from './store/ui'
 
 // Agent 经 qn 命令发来的提醒与打开文件请求（全局只装一次）。
 installAgentUiEvents()
-import { startConversation } from './features/terminal/agentConversation'
+import { prefersTerminal, startConversation } from './features/terminal/agentConversation'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
@@ -100,13 +107,32 @@ export default function App() {
   const forgetSecret = useTargets((s) => s.forgetSecret)
   const respondHostKey = useTargets((s) => s.respondHostKey)
 
+  useEffect(() => {
+    // Claude 终端聊天的排队消息与主聊一样在后台发出：聊天面板卸载或消息由手机排入时由电脑接手。
+    // 按需加载，避免把 xterm 打进首屏。
+    let stop: (() => void) | undefined
+    let active = true
+    const readyTargets = () => Object.entries(useTargets.getState().states)
+      .filter(([, state]) => state.state === 'ready').map(([id]) => id)
+    void import('./features/terminal/terminalQueueRunner').then(({ startTerminalQueueRunner }) => {
+      if (!active) return
+      stop = startTerminalQueueRunner(readyTargets, (listener) => useTargets.subscribe((next, previous) => {
+        if (next.states !== previous.states) listener()
+      }))
+    })
+    return () => {
+      active = false
+      stop?.()
+    }
+  }, [])
+
   const sidebarCollapsed = useUi((s) => s.sidebarCollapsed)
   const pickerOpen = useUi((s) => s.directoryPickerOpen)
   const pickerTargetId = useUi((s) => s.directoryPickerTarget) ?? selectedId
   const projectTrigger = useRef<HTMLButtonElement | null>(null)
   const projectFolderTrigger = useRef<HTMLButtonElement | null>(null)
   const createdProject = useRef<Project | null>(null)
-  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string } | null>(null)
+  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string; mode?: CreateProjectMode; members?: string[] } | null>(null)
   const [savingProject, setSavingProject] = useState(false)
   const [projectSaveError, setProjectSaveError] = useState<string | null>(null)
   const projectTarget = targets.find(({ id }) => id === projectDraft?.targetId)
@@ -118,7 +144,7 @@ export default function App() {
   const showFirstRun = !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
     && targets.every(({ kind }) => kind === 'local') && localProjects && !localProjects.loading
     && !localProjects.error && localProjects.projects.length === 0
-  // 引导进行中的步骤：选好位置后进入「检查 Agent」。远程路线保存连接后仍停在第一步，直到选好目录。
+  // 引导进行中的步骤：选好位置后进入「准备 AI 助手」。远程路线保存连接后仍停在第一步，直到选好目录。
   const [wizard, setWizard] = useState<{ step: 'project' | 'agents'; targetId: string } | null>(null)
   const wizardRef = useRef(wizard)
   wizardRef.current = wizard
@@ -131,6 +157,19 @@ export default function App() {
     name?: string
     fromCreateDialog: boolean
   } | null>(null)
+  // 所选目录下有多个仓库时，改为询问导入方式。
+  const [pendingGroup, setPendingGroup] = useState<{
+    project: NonNullable<typeof pendingProject>
+    scan: FsRepoScan
+    regroup: boolean
+  } | null>(null)
+  // 组合已有项目时组目录是新目录，先询问信任再保存；已保存的目录沿用原状态。
+  const [pendingWorkspace, setPendingWorkspace] = useState<{
+    project: NonNullable<typeof pendingProject>
+    memberPaths: string[]
+  } | null>(null)
+  const projectGroupRequest = useUi((s) => s.projectGroupRequest)
+  const importingSources = useProjectSources((s) => s.dialogOpen)
 
   const [targetForm, setTargetForm] = useState<{
     open: boolean
@@ -153,6 +192,8 @@ export default function App() {
   const previewRequest = useBrowserPreview((s) => s.request)
   const preview = view === 'preview' ? previewRequest : null
   const chatVisible = (view === 'chat' || view === 'preview') && !terminalExpanded
+  // 终端对话占满主区时，浏览器停在终端右侧。两种布局共用同一棵组件树，切换时网页不会重新加载。
+  const previewBesideTerminal = terminalExpanded && !!preview
   const workspace = useWorkspaceScope()
   const settingsOpen = useSettingsDialog((s) => s.open)
   const selectedTargetDuringStartup = useRef(false)
@@ -170,7 +211,7 @@ export default function App() {
     if (view === 'preview' && !preview && useDock.getState().view === 'preview') closeBrowserPreview()
   }, [view, preview])
 
-  // 命令面板和设置页共用：回到工作区新对话，显示引导的「检查 Agent」一步。
+  // 命令面板和设置页共用：回到工作区新对话，显示引导的「准备 AI 助手」一步。
   const openAgentCheck = () => {
     closeSettings()
     useCodex.getState().startDraft()
@@ -375,7 +416,14 @@ export default function App() {
   }
   const finishAgentCheck = async (targetId: string, agent?: AgentKind) => {
     endWizard()
-    if (agent) await useSettings.getState().update({ defaultAgents: { [targetId]: agent } })
+    if (agent) {
+      await useSettings.getState().update({ defaultAgents: { [targetId]: agent } })
+      const { currentTargetId, currentCwd } = useCodex.getState()
+      // 默认在终端运行的 Agent（如 Claude）没有草稿，留在草稿页会落到未安装的其他 Agent，这里直接打开它的对话。
+      if (currentTargetId === targetId && currentCwd && prefersTerminal(useSettings.getState().settings, targetId, agent)) {
+        startConversation({ agent, targetId, cwd: currentCwd })
+      }
+    }
     // 引导里可能刚安装或登录过，强制重新探测，让新对话直接用上默认 Agent。
     void useCodex.getState().probeAgents(targetId, true)
   }
@@ -401,21 +449,29 @@ export default function App() {
   const revealProject = ({ targetId, id }: Project) => {
     useUi.getState().revealThreadList({ targetId, projectId: id, threadKey: null, focusProject: true })
   }
-  const saveProject = async (project: NonNullable<typeof pendingProject>, trusted?: boolean) => {
-    const { targetId, path, name, fromCreateDialog } = project
+  const onProjectSaved = (saved: Project, fromCreateDialog: boolean) => {
+    const { targetId } = saved
+    if (wizardRef.current || showFirstRunRef.current) setWizard({ step: 'agents', targetId })
+    finishFirstRun()
+    if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
+    if (fromCreateDialog) {
+      createdProject.current = saved
+      setProjectDraft(null)
+    } else {
+      revealProject(saved)
+    }
+  }
+  const saveProject = async (
+    project: NonNullable<typeof pendingProject>,
+    trusted?: boolean,
+    save: () => Promise<Project | null> = () => useProjects.getState().add(project.targetId, project.path, trusted, project.name),
+  ) => {
+    const { targetId, fromCreateDialog } = project
     if (fromCreateDialog) setSavingProject(true)
-    const saved = await useProjects.getState().add(targetId, path, trusted, name)
+    const saved = await save()
     if (fromCreateDialog) setSavingProject(false)
     if (saved) {
-      if (wizardRef.current || showFirstRunRef.current) setWizard({ step: 'agents', targetId })
-      finishFirstRun()
-      if (targetId !== useTargets.getState().selectedId) selectTarget(targetId)
-      if (fromCreateDialog) {
-        createdProject.current = saved
-        setProjectDraft(null)
-      } else {
-        revealProject(saved)
-      }
+      onProjectSaved(saved, fromCreateDialog)
     } else {
       const error = projectListOf(useProjects.getState(), targetId).error ?? t('添加项目失败')
       if (fromCreateDialog) setProjectSaveError(error)
@@ -433,10 +489,21 @@ export default function App() {
         : projectListOf(useProjects.getState(), targetId).projects
       const trimmed = path.trim()
       const savedPath = trimmed.replace(/[\\/]+$/, '') || trimmed
-      const existing = projects.some((item) => item.path === savedPath)
-      // 已保存的项目由后端保留当时的信任状态。
-      if (existing) await saveProject(project)
-      else setPendingProject(project)
+      const existing = projects.find((item) => item.path === savedPath)
+      // 已保存的普通项目直接打开，由后端保留当时的信任状态。
+      if (existing && !existing.group) {
+        await saveProject(project)
+        return
+      }
+      // 新目录或已有项目组先扫描子仓库；旧 daemon 不支持扫描时按普通项目处理。
+      const scan = await scanProjectRepos(targetId, savedPath)
+      if (scan && !scan.isRepo && scan.repos.length >= (existing ? 1 : 2)) {
+        setPendingGroup({ project, scan, regroup: Boolean(existing) })
+      } else if (existing) {
+        await saveProject(project)
+      } else {
+        setPendingProject(project)
+      }
     } catch (err) {
       setProjectSaveError(friendlyError(err, t('加载项目失败')))
     } finally {
@@ -444,11 +511,51 @@ export default function App() {
     }
   }
 
+  const importProjects = async (project: NonNullable<typeof pendingProject>, choice: ProjectImportChoice) => {
+    const { targetId, name } = project
+    const store = useProjects.getState()
+    const trimmed = project.path.trim()
+    const groupPath = trimmed.replace(/[\\/]+$/, '') || trimmed
+    if (choice.mode === 'folder') return saveProject(project, choice.trusted)
+    if (choice.mode === 'group') {
+      return saveProject(project, choice.trusted, () => store.importGroup({
+        targetId, path: groupPath, trusted: choice.trusted, memberPaths: choice.memberPaths, ...(name ? { name } : {}),
+      }))
+    }
+    // 分别添加：已保存的项目不传信任选择，沿用原状态；每次添加都会打开该项目，最后停在最后一个。
+    return saveProject(project, choice.trusted, async () => {
+      const known = new Set(projectListOf(useProjects.getState(), targetId).projects.map(({ path }) => path))
+      let last: Project | null = null
+      for (const path of choice.memberPaths) {
+        last = await useProjects.getState().add(targetId, path, known.has(path) ? undefined : choice.trusted) ?? last
+      }
+      return last
+    })
+  }
+
+  const createProjectGroup = (targetId: string, path: string, memberPaths: string[], name?: string) => {
+    const project = { targetId, path, name, fromCreateDialog: true }
+    const existing = projectListOf(useProjects.getState(), targetId).projects.find((item) => isSamePath(item.path, path))
+    if (existing) void importProjects(project, { mode: 'group', trusted: existing.trusted, memberPaths })
+    else setPendingWorkspace({ project, memberPaths })
+  }
+
+  // 项目菜单「组成项目组」：打开创建项目对话框的组合模式，并预选该项目。
+  useEffect(() => {
+    if (!projectGroupRequest) return
+    useUi.setState({ projectGroupRequest: null })
+    projectTrigger.current = null
+    setProjectSaveError(null)
+    setProjectDraft({ targetId: projectGroupRequest.targetId, path: '', mode: 'group', members: [projectGroupRequest.path] })
+  }, [projectGroupRequest])
+
   return (
     <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>
     <SharedTooltip />
+    <EditMenu />
+    {/* 外壳用 overflow-clip 而非 hidden：hidden 仍是滚动容器，聚焦或 scrollIntoView 会把整个界面横向卷走且无法滚回。 */}
     <div
-      className="qn-shell flex h-screen w-screen flex-col overflow-hidden bg-qn-bg text-qn-text"
+      className="qn-shell flex h-screen w-screen flex-col overflow-clip bg-qn-bg text-qn-text"
       data-entered={entranceDone ? 'done' : entered}
     >
       <TitleBar showWorkspace={!settingsOpen} />
@@ -468,11 +575,14 @@ export default function App() {
             onSettings={() => openSettings()}
           />
         )}
-        <div className="qn-vt-main flex min-h-0 min-w-0 flex-1 flex-col justify-end">
-          <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1' : 'hidden'}>
+        <div className={`qn-vt-main flex min-h-0 min-w-0 flex-1 ${previewBesideTerminal ? '' : 'flex-col justify-end'}`}>
+          <div className={chatVisible ? 'qn-vt-content relative flex min-h-0 min-w-0 flex-1'
+            : previewBesideTerminal ? 'qn-vt-content order-last flex min-h-0 shrink-0' : 'hidden'}>
             <ChatPanel
               visible={chatVisible && !settingsOpen}
               preview={preview}
+              previewBesideTerminal={previewBesideTerminal}
+              previewVisible={!settingsOpen}
               onConnect={requestConnect}
               onAddTarget={openWelcomeTarget}
               firstRun={wizard?.step === 'agents' ? (
@@ -489,6 +599,10 @@ export default function App() {
                     requestConnect(LOCAL_TARGET.id)
                   }}
                   onRemote={() => setTargetForm({ open: true, editing: null, browseAfterSave: true, fromWizard: true })}
+                  onImport={() => {
+                    setWizard({ step: 'project', targetId: LOCAL_TARGET.id })
+                    useProjectSources.getState().open()
+                  }}
                   onDismiss={endWizard}
                 />
               ) : undefined}
@@ -507,7 +621,7 @@ export default function App() {
               <ProjectFilesView onQuickOpen={() => setQuickOpen(true)} />
             </div>
           )}
-          <TerminalDock />
+          <TerminalDock welcome={{ onConnect: requestConnect, onAddTarget: openWelcomeTarget }} />
         </div>
         {view === 'chat' && <WorkspaceDock />}
       </div>
@@ -529,6 +643,8 @@ export default function App() {
         <CreateProjectDialog
           target={projectTarget}
           path={projectDraft.path}
+          initialMode={projectDraft.mode}
+          initialMembers={projectDraft.members}
           saving={savingProject}
           error={projectSaveError}
           onCloseAutoFocus={(event) => {
@@ -560,6 +676,10 @@ export default function App() {
           onCreate={(targetId, path, name) => {
             setProjectSaveError(null)
             void confirmProject(targetId, path, true, name)
+          }}
+          onCreateGroup={(targetId, path, memberPaths, name) => {
+            setProjectSaveError(null)
+            createProjectGroup(targetId, path, memberPaths, name)
           }}
         />
       )}
@@ -638,6 +758,17 @@ export default function App() {
           }}
         />
       )}
+      {pendingGroup && (
+        <ImportProjectGroupDialog
+          scan={pendingGroup.scan}
+          regroup={pendingGroup.regroup}
+          onClose={() => setPendingGroup(null)}
+          onChoose={(choice) => {
+            setPendingGroup(null)
+            void importProjects(pendingGroup.project, choice)
+          }}
+        />
+      )}
       {pendingProject && (
         <TrustProjectDialog
           path={pendingProject.path}
@@ -645,6 +776,24 @@ export default function App() {
           onChoose={(trusted) => {
             setPendingProject(null)
             void saveProject(pendingProject, trusted)
+          }}
+        />
+      )}
+      {pendingWorkspace && (
+        <TrustProjectDialog
+          path={pendingWorkspace.project.path}
+          onClose={() => setPendingWorkspace(null)}
+          onChoose={(trusted) => {
+            setPendingWorkspace(null)
+            void importProjects(pendingWorkspace.project, { mode: 'group', trusted, memberPaths: pendingWorkspace.memberPaths })
+          }}
+        />
+      )}
+      {importingSources && (
+        <ImportProjectSourcesDialog
+          onImported={(project) => {
+            onProjectSaved(project, projectDraft !== null)
+            requestConnect(project.targetId)
           }}
         />
       )}

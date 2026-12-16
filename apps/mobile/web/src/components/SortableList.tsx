@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { dropIndex, LONG_PRESS_MS, LONG_PRESS_SLOP, shiftFor } from '../sortable'
+import { dropIndex, edgeScrollDelta, LONG_PRESS_MS, LONG_PRESS_SLOP, shiftFor } from '../sortable'
 
 type Drag = { from: number; to: number; offset: number; height: number }
 
@@ -32,8 +32,14 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
   useEffect(() => {
     const root = list.current
     if (!root || disabled) return
+    const scroller = root.closest<HTMLElement>('.qn-scroll')
     let timer: number | undefined
+    let frame: number | undefined
     let start: { x: number; y: number; index: number } | null = null
+    let x = 0
+    let y = 0
+    let startScroll = 0
+    let maxScroll = 0
     let slots: [number, number][] = []
     let active: Drag | null = null
     let suppressClick = false
@@ -47,10 +53,38 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
     }
     const reset = () => {
       window.clearTimeout(timer)
+      if (frame !== undefined) window.cancelAnimationFrame(frame)
+      frame = undefined
       expand()
       start = null
       active = null
       setDrag(null)
+    }
+    const updateDrag = () => {
+      if (!start || !active) return
+      // 列表滚动时补上滚动位移，让拖动行留在手指下，同时按新位置计算落点。
+      const offset = y - start.y + ((scroller?.scrollTop ?? 0) - startScroll)
+      const candidate = dropIndex(slots, active.from, offset)
+      const to = latest.current.clamp?.(active.from, candidate) ?? candidate
+      if (active.offset === offset && active.to === to) return
+      active = { ...active, offset, to }
+      setDrag(active)
+    }
+    const scrollAtEdge = () => {
+      frame = undefined
+      if (!scroller || !active) return
+      const bounds = scroller.getBoundingClientRect()
+      // 手指越过列表边缘进入顶栏或底栏时，仍按同一方向滚动。
+      const edgeY = Math.max(bounds.top, Math.min(bounds.bottom, y))
+      const delta = edgeScrollDelta(bounds, x, edgeY)
+      if (!delta) return
+      const before = scroller.scrollTop
+      const next = Math.max(0, Math.min(maxScroll, before + delta))
+      if (next === before) return
+      scroller.scrollTop = next
+      if (scroller.scrollTop === before) return
+      updateDrag()
+      frame = window.requestAnimationFrame(scrollAtEdge)
     }
     const begin = (event: TouchEvent | PointerEvent) => {
       // 长按松手后不一定合成 click，新的一次按下不能再被吞掉。
@@ -74,6 +108,9 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
         }
         slots = [...root.querySelectorAll<HTMLElement>(':scope > [data-sort-index]')]
           .map((el) => { const rect = el.getBoundingClientRect(); return [rect.top, rect.height] })
+        startScroll = scroller?.scrollTop ?? 0
+        // 浮起的行可能撑大滚动区域，只滚动到拖动开始时的列表末尾。
+        maxScroll = scroller ? scroller.scrollHeight - scroller.clientHeight : 0
         const height = slots[start.index]?.[1] ?? 0
         active = { from: start.index, to: start.index, offset: 0, height }
         setDrag(active)
@@ -89,10 +126,10 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
         return
       }
       if (event.cancelable) event.preventDefault()
-      const offset = p.clientY - start.y
-      const to = dropIndex(slots, active.from, offset)
-      active = { ...active, offset, to: latest.current.clamp?.(active.from, to) ?? to }
-      setDrag(active)
+      x = p.clientX
+      y = p.clientY
+      updateDrag()
+      if (scroller && frame === undefined) frame = window.requestAnimationFrame(scrollAtEdge)
     }
     const end = () => {
       if (!active) return reset()
@@ -108,7 +145,6 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
         setDrag(null)
       })
       reset()
-      const scroller = root.closest('.qn-scroll')
       if (row && released !== undefined && scroller) scroller.scrollTop += row.getBoundingClientRect().top - released
       delete root.dataset.dropping
     }
@@ -131,10 +167,11 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
     root.addEventListener('pointerdown', pointerDown)
     window.addEventListener('pointermove', pointerMove)
     window.addEventListener('pointerup', pointerUp)
+    window.addEventListener('blur', reset)
     root.addEventListener('click', click, true)
     root.addEventListener('contextmenu', contextMenu)
     return () => {
-      window.clearTimeout(timer)
+      reset()
       root.removeEventListener('touchstart', begin)
       root.removeEventListener('touchmove', move)
       root.removeEventListener('touchend', end)
@@ -142,6 +179,7 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
       root.removeEventListener('pointerdown', pointerDown)
       window.removeEventListener('pointermove', pointerMove)
       window.removeEventListener('pointerup', pointerUp)
+      window.removeEventListener('blur', reset)
       root.removeEventListener('click', click, true)
       root.removeEventListener('contextmenu', contextMenu)
     }

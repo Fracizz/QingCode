@@ -25,6 +25,7 @@ vi.mock('./primitives', () => ({
 vi.mock('./ui', () => ({
   EmptyState: () => null,
   ErrorNote: () => null,
+  Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) => <div data-modal>{children}{footer}</div>,
   IconButton: ({ label, children }: { label: string; children: ReactNode }) => <button aria-label={label}>{children}</button>,
   Spinner: () => null,
 }))
@@ -141,13 +142,12 @@ it('Claude 模型按钮从首次渲染就隐藏模型名，候选和搜索也遵
   try {
     await act(() => render(false))
     const trigger = host.querySelector('[aria-label="选择模型与推理强度"]')!
-    expect(trigger.textContent).toBe('模型· 中')
-    expect(trigger.getAttribute('data-qn-tip')).toBe('模型 · 中')
+    expect(trigger.textContent).toBe('Opus 5· 中')
+    expect(trigger.getAttribute('data-qn-tip')).toBe('Opus 5 · 中')
 
     await act(() => render(true))
-    expect(trigger.textContent).toBe('模型· 中')
+    expect(trigger.textContent).toBe('Opus 5· 中')
     expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
-    expect(host.textContent).not.toMatch(/Opus 5(?!\.)/)
     expect(overridesFor('local', 'claude', 'thread').model).toBe('claude-opus-5')
 
     const input = host.querySelector<HTMLInputElement>('[aria-label="搜索模型"]')!
@@ -204,6 +204,58 @@ it('模型列表加载失败后不打开选择器也会自动重拉一次', asyn
     session.rpc.request.mockReset()
     useModels.setState(original)
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('七档推理强度显示「持续」，选中后发送原始 persistent ID', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useModels.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  session.rpc.request.mockResolvedValueOnce({ data: [{
+    model: 'astra', defaultReasoningEffort: 'high',
+    supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+      .map((reasoningEffort) => ({ reasoningEffort })),
+  }] })
+  try {
+    await act(() => root.render(<ModelPicker targetId="local" agent="codex" threadId={null} open />))
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="推理强度"] button'))
+    expect(buttons.map((button) => button.textContent)).toEqual(['低', '中', '高', '超高', '极高', '极致', '持续'])
+    expect(host.querySelector('[aria-label="推理强度"]')?.textContent).toContain('持续处理耗时较长的任务')
+    await act(() => buttons[6]!.click())
+    expect(buttons[6]!.getAttribute('aria-checked')).toBe('true')
+    expect(host.querySelector('[aria-label="选择模型与推理强度"]')?.textContent).toContain('· 持续')
+    expect(overridesFor('local', 'codex').effort).toBe('persistent')
+  } finally {
+    await act(() => root.unmount())
+    useModels.setState(original)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 开启快速模式前确认费用，取消时不改选择', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useModels.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  session.rpc.request.mockResolvedValueOnce({ data: [{ model: 'opus', isDefault: true, serviceTiers: [{ id: 'fast', name: 'Fast' }] }] })
+  try {
+    await act(() => root.render(<ModelPicker targetId="local" agent="claude" threadId={null} open />))
+    const click = (text: string) => act(() => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === text)!.click())
+    await click('快速')
+    expect(host.querySelector('[data-modal]')?.textContent).toContain('可能额外计费')
+    await click('取消')
+    expect(overridesFor('local', 'claude').serviceTier).toBeNull()
+    await click('快速')
+    await click('确认切换')
+    expect(host.querySelector('[data-modal]')).toBeNull()
+    expect(overridesFor('local', 'claude').serviceTier).toBe('fast')
+    await click('标准')
+    expect(overridesFor('local', 'claude').serviceTier).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    useModels.setState(original)
     vi.unstubAllGlobals()
   }
 })

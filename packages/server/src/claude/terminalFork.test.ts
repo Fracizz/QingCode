@@ -83,6 +83,23 @@ describe('Claude 终端会话转对话', () => {
     bridge.shutdown()
   })
 
+  it.each([true, false])('分支回报历史里实际使用的模型（excludeTurns=%s）', async (excludeTurns) => {
+    const { bridge, reader, call } = await harness()
+    const messages = [
+      { type: 'user', uuid: 'u1', message: { role: 'user', content: '你好' } },
+      { type: 'assistant', uuid: 'a1', message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: '你好' }] } },
+      { type: 'user', uuid: 'u2', message: { role: 'user', content: '继续' } },
+      { type: 'assistant', uuid: 'a2', message: { role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: '好' }] } },
+    ]
+    reader.getSessionMessages.mockImplementation((async (id: string) => id === BRANCH_ID ? messages.slice(0, 2) : messages) as never)
+    const read = await call('read', 'thread/read', { threadId: TERMINAL_SESSION_ID, includeTurns: true })
+    const turns = (read.result as { thread: { turns: { id: string }[] } }).thread.turns
+    const reply = await call('fork', 'thread/fork', { threadId: TERMINAL_SESSION_ID, lastTurnId: turns[0]!.id, excludeTurns })
+    expect(reply.error).toBeUndefined()
+    expect(reply.result).toMatchObject({ model: 'claude-opus-5-5', thread: { model: 'claude-opus-5-5' } })
+    bridge.shutdown()
+  })
+
   it('官方会话信息缺少 cwd 时用请求的 cwd 作为 forkSession 的 dir', async () => {
     const { bridge, reader, call } = await harness()
     // SDKSessionInfo.cwd 是可选字段；缺失时不能退化成 daemon 的 process.cwd()。

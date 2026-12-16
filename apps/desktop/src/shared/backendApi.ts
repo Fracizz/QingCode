@@ -1,5 +1,6 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
 import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { ConfigExportParams, ConfigExportResult, ConfigImportParams, ConfigImportResult, ConfigOverview } from './configTransfer'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
 import type { TerminalShortcutBar } from './terminalShortcuts'
@@ -73,6 +74,22 @@ export type EnableDirectParams = {
   passphrase?: string
 }
 
+/** 本机 ~/.ssh 中已有的主机，供新建 SSH 连接时选用。 */
+export type LocalSshHost = {
+  /** config 来自 ~/.ssh/config；known 来自 known_hosts，只有地址和端口 */
+  source: 'config' | 'known'
+  name: string
+  host: string
+  port: number
+  username?: string
+  /** 缺省表示使用 ssh-agent */
+  keyPath?: string
+  /** 依赖 ProxyJump 或 ProxyCommand，当前无法直接连接 */
+  proxied?: boolean
+}
+
+export type LocalSshHosts = { hosts: LocalSshHost[]; defaultKeyPath?: string }
+
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
 export type TargetProbe = { os: string; nodeVersion: string }
 
@@ -136,6 +153,44 @@ export type Project = {
   trusted: boolean
   /** 用户在项目管理里隐藏的项目：电脑侧栏与手机端都不显示。缺省为显示。 */
   hidden?: boolean
+  /** 项目组：路径是包含多个项目的父目录，在这里开的对话以父目录为工作目录。 */
+  group?: true
+  /** 所属项目组的 ID；成员与项目组在同一目标上，路径位于组目录之内。 */
+  groupId?: string
+  /** 同一目标上的附加目录（绝对路径）：对话仍以 path 为工作目录，Agent 可读写这些目录并加载其中的技能。 */
+  extraDirs?: string[]
+}
+
+export type ProjectGroupImport = {
+  targetId: string
+  path: string
+  name?: string
+  /** 新加入的项目使用这个信任选择，已保存的项目沿用原状态。 */
+  trusted: boolean
+  memberPaths: string[]
+}
+
+export type ProjectSource = 'codex' | 'cursor'
+
+/** 本机 Codex 或 Cursor 用过、目录仍然存在的项目。 */
+export type ProjectSourceCandidate = {
+  path: string
+  name: string
+  sources: ProjectSource[]
+  /** 最近使用时间；0 表示来源没有记录 */
+  lastUsedAt: number
+  isRepo: boolean
+  /** 已在本机项目列表中（含隐藏项目） */
+  added: boolean
+}
+
+export type ProjectSourceScan = {
+  /** 按最近使用排序 */
+  projects: ProjectSourceCandidate[]
+  /** 目录已不存在而未列出的数量 */
+  missing: number
+  /** SSH、WSL、网络路径等非本机目录的数量 */
+  remote: number
 }
 
 export type FileDownloadProgress = { written: number; total: number }
@@ -170,10 +225,34 @@ export type MobileDevice = {
   pairedAt: number
   lastSeenAt: number
   lastIp: string
+  /** 当前持有事件流。来源仍看 lastIp，经 Hub 时为 hub。 */
+  online: boolean
 }
 export type MobileDeviceInfo = MobileDevice
 export type MobileConnectionInfo = { text: string; link: string }
 export type MobileRegenerateResult = { fingerprint: string }
+export type HubDevice = {
+  user?: string
+  id: string
+  name: string
+  host: string
+  port: number
+  fingerprint: string
+  online: boolean
+  lastSeenAt: number
+  bytes: number
+}
+export type HubWebStatus = { origin: string; certFile: string; keyFile: string; ready: boolean }
+export type HubStatus = {
+  web?: HubWebStatus
+  endpoint?: string
+  deviceId?: string
+  address?: string
+  enabled: boolean
+  connection: 'disabled' | 'connecting' | 'online' | 'offline' | 'revoked'
+  error?: string
+}
+export type HubPairingInfo = MobileConnectionInfo & { rows: string[] }
 
 // 明文只存在于内存与 safeStorage 密文之间，禁止写入日志或普通 JSON。
 export type SavedSecret = {
@@ -253,6 +332,7 @@ export type AgentPrefs = {
   backgroundTasks?: boolean
   /** 该目标上新建对话的默认入口；缺省为 chat，terminal 表示在终端里运行官方交互式 CLI。 */
   conversationMode?: AgentConversationMode
+  terminalView?: 'terminal' | 'chat' | 'sdk'
 }
 export type AppSettings = {
   general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {
@@ -355,6 +435,8 @@ export interface BackendMethods {
     params: SshTargetInput & { password?: string; passphrase?: string }
     result: TargetProbe
   }
+  /** 读取本机 ~/.ssh 的主机列表与默认私钥路径，不读取私钥内容 */
+  'ssh.localHosts': { params: undefined; result: LocalSshHosts }
   'target.forgetSecret': { params: { id: string }; result: void }
   /** 经 SSH 在远端开启直连并为本机签发授权，结果写回目标配置；之后连接优先直连 */
   'target.enableDirect': { params: EnableDirectParams; result: SshTarget }
@@ -365,8 +447,23 @@ export interface BackendMethods {
   }
   'projects.list': { params: { targetId?: string }; result: Project[] }
   'projects.save': {
-    params: { id?: string; targetId: string; name?: string; path: string; trusted?: boolean; hidden?: boolean }
+    params: {
+      id?: string; targetId: string; name?: string; path: string; trusted?: boolean; hidden?: boolean
+      /** null 表示移出项目组 */
+      groupId?: null
+      /** 省略时沿用已保存的附加目录，空数组清除 */
+      extraDirs?: string[]
+    }
     result: Project
+  }
+  /** 把父目录保存为项目组，并加入所选的子目录项目 */
+  'projects.importGroup': { params: ProjectGroupImport; result: { group: Project; members: Project[] } }
+  /** 只读扫描本机 Codex 与 Cursor 用过的项目目录，不读取凭据与配置 */
+  'projects.scanSources': { params: undefined; result: ProjectSourceScan }
+  /** 批量添加本机目录；信任选择只用于新加入的项目，已保存的项目保持不变。按传入顺序返回 */
+  'projects.addLocal': {
+    params: { projects: Array<{ path: string; name?: string; lastUsedAt?: number }>; trusted: boolean }
+    result: Project[]
   }
   'projects.remove': { params: { id: string }; result: void }
   'legacy.detect': { params: { path?: string }; result: LegacyDetectResult }
@@ -395,8 +492,19 @@ export interface BackendMethods {
   'mobile.devices': { params: void; result: MobileDevice[] }
   'mobile.revokeDevice': { params: { id: string }; result: void }
   'mobile.regenerateCert': { params: void; result: MobileRegenerateResult }
+  'mobile.hubStatus': { params: void; result: HubStatus }
+  'mobile.hubLogin': { params: { code: string }; result: HubStatus }
+  'mobile.hubDevices': { params: void; result: HubDevice[] }
+  'mobile.hubSetEnabled': { params: { enabled: boolean }; result: HubStatus }
+  'mobile.hubRevoke': { params: { id: string }; result: HubStatus }
+  'mobile.hubLogout': { params: void; result: HubStatus }
+  'mobile.hubPairingInfo': { params: void; result: HubPairingInfo }
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }
+  /** 配置明细：传 text 时读取配置文件，省略时读取这台电脑的当前配置 */
+  'config.describe': { params: { text?: string; preferences?: Record<string, string> }; result: ConfigOverview }
+  'config.export': { params: ConfigExportParams; result: ConfigExportResult }
+  'config.import': { params: ConfigImportParams; result: ConfigImportResult }
   'app.info': { params: void; result: AppInfo }
   /** 本机应用自身进程的 CPU/内存；只能由 main 的 app.getAppMetrics() 取得，经 parentPort 转发。 */
   'app.metrics': { params: void; result: AppMetrics }

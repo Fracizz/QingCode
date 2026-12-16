@@ -199,8 +199,11 @@ export class DeviceStore {
     })
   }
 
-  /** 全表比较而不提前返回，避免令牌摘要的命中位置泄漏时间信息。 */
-  async authenticate(token: string, ip: string, now = this.now()): Promise<MobileDevice | null> {
+  /**
+   * 全表比较而不提前返回，避免令牌摘要的命中位置泄漏时间信息。
+   * name 是手机本次上报的机型，旧配对记录据此更新名称，无需重新配对。
+   */
+  async authenticate(token: string, ip: string, now = this.now(), name?: string): Promise<MobileDevice | null> {
     const presented = hashToken(token.toLowerCase())
     return this.exclusive(async (devices) => {
       let matchIndex = -1
@@ -211,7 +214,9 @@ export class DeviceStore {
       }
       const matched = matchIndex >= 0 ? devices[matchIndex] : undefined
       if (!matched) return null
-      const updated: MobileDeviceRecord = { ...matched, lastSeenAt: now, lastIp: ip }
+      const updated: MobileDeviceRecord = {
+        ...matched, lastSeenAt: now, lastIp: ip, ...(name ? { name: cleanDeviceName(name) } : {}),
+      }
       const next = [...devices]
       next[matchIndex] = updated
       await this.commit(next)

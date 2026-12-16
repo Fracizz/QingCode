@@ -21,7 +21,12 @@ import { useDock } from './store/dock'
 import { useProjectTrust } from './store/projectTrust'
 import { projectListOf, useProjects } from './store/projects'
 import { useTargets } from './store/targets'
+import { currentTerminalScope, useTerminalDock } from './features/terminal/dockState'
+import { openBrowserPreviewLink } from './lib/browserPreview'
 import { useUi } from './store/ui'
+import { AGENT_CAPABILITIES } from '@qn/codex-client'
+// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
+;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 vi.mock('./lib/backend', async (importOriginal) => ({
   ...await importOriginal<typeof import('./lib/backend')>(),
@@ -184,7 +189,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
   const savedAddresses = addressKeys.map((key) => localStorage.getItem(key))
   let notify!: (event: BrowserPreviewEvent) => void
   const browserPreview: BrowserPreviewApi = {
-    open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), goForward: vi.fn(async () => {}), reload: vi.fn(async () => {}),
     zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onEvent: (listener) => { notify = listener; return () => {} },
   }
@@ -279,8 +284,11 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     })
     await act(() => address.form!.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true })))
     const owner = vi.mocked(browserPreview.open).mock.calls[0]![0]
-    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/settings', canGoBack: true }))
+    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/settings', canGoBack: true, canGoForward: false }))
     const previewPanel = host.querySelector('section[aria-label="浏览器"]')!
+    expect([...previewPanel.querySelectorAll('form button, form input')].map((el) => el.getAttribute('aria-label'))).toEqual([
+      '返回上一页', '前进到下一页', '刷新', '网页地址', '地址历史', '标注元素', '视口与缩放', '关闭浏览器',
+    ])
     const back = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="返回上一页"]')!
     const annotate = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
     await act(() => useCodex.getState().startDraft('claude'))
@@ -294,7 +302,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(annotate.disabled).toBe(true)
     await act(() => back.click())
     expect(browserPreview.goBack).toHaveBeenCalledExactlyOnceWith(owner)
-    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/login?redirect=/#private', canGoBack: false }))
+    await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/login?redirect=/#private', canGoBack: false, canGoForward: true }))
     expect(address.value).toBe('http://localhost:5173/login?redirect=/#private')
     expect(back.disabled).toBe(true)
     await act(() => useCodex.setState({ currentCwd: '/project', currentThreadId: 'another-thread', currentAgent: 'pi' }))
@@ -322,7 +330,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
 
     await act(() => openBrowserPreview('local', '/project', 'http://localhost:7883/', { targetId: 'local', cwd: '/site' }))
     const sourceOwner = vi.mocked(browserPreview.open).mock.lastCall![0]
-    await act(() => notify({ owner: sourceOwner, type: 'loading', loading: false, canGoBack: false }))
+    await act(() => notify({ owner: sourceOwner, type: 'loading', loading: false, canGoBack: false, canGoForward: false }))
     const sourcePicker = host.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
     expect(sourcePicker.disabled).toBe(true)
     vi.useFakeTimers()
@@ -523,7 +531,88 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
   }
 })
 
-it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', async (option) => {
+it('选中包含多个仓库的目录时可作为项目组导入，成员显示在项目组下面', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalProjects = useProjects.getState()
+  const originalTrust = useProjectTrust.getState()
+  const originalCodex = useCodex.getState()
+  const originalUi = useUi.getState()
+  const stored = Object.entries(localStorage)
+  const rpc = vi.mocked(call)
+  const fallback = rpc.getMockImplementation()!
+  let projects: Project[] = []
+  rpc.mockClear().mockImplementation(async (method, params) => {
+    const request = params as { method?: string; params?: { path?: string } } | undefined
+    if (method === 'server.req' && request?.method === 'fs.findRepos') {
+      return { path: '/projects', isRepo: false, truncated: false, repos: [
+        { path: '/projects/api', name: 'api', depth: 1 },
+        { path: '/projects/web', name: 'web', depth: 1 },
+      ] }
+    }
+    if (method === 'projects.importGroup') {
+      const input = params as { targetId: string; path: string; trusted: boolean; memberPaths: string[] }
+      const group: Project = { id: 'group', targetId: input.targetId, name: 'projects', path: input.path, lastOpenedAt: 2, trusted: input.trusted, group: true }
+      const members = input.memberPaths.map((path, index): Project => ({
+        id: `member-${index}`, targetId: input.targetId, name: path.split('/').at(-1)!, path, lastOpenedAt: 1, trusted: input.trusted, groupId: 'group',
+      }))
+      projects = [group, ...members]
+      return { group, members }
+    }
+    if (method === 'projects.list') return projects
+    return fallback(method, params)
+  })
+  useTargets.setState({
+    targets: [LOCAL_TARGET], loaded: true, selectedId: LOCAL_TARGET.id, prompts: [], notice: null, sidebarIds: [],
+    states: { local: { id: LOCAL_TARGET.id, state: 'ready' } }, load: vi.fn(async () => undefined),
+  })
+  useProjects.setState({ byTarget: {}, selectedId: null })
+  useUi.setState({ sidebarCollapsed: false, directoryPickerOpen: false, directoryPickerTarget: null, threadListReveal: null })
+  localStorage.setItem('qn-first-run-complete', '1')
+  const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (parent: ParentNode, label: string) => [...parent.querySelectorAll('button')]
+    .find((item) => item.textContent?.trim() === label)!
+  const dialog = (title: string) => [...document.querySelectorAll('[role="dialog"]')]
+    .find((item) => item.querySelector('h2')?.textContent === title)!
+
+  try {
+    await act(() => root.render(<App />))
+    await act(() => useUi.getState().openDirectoryPicker(LOCAL_TARGET.id))
+    await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
+    expect(dialog('信任此项目？')).toBeUndefined()
+    const groupDialog = dialog('添加项目组？')
+    expect(groupDialog.textContent).toContain('api')
+    await act(() => button(groupDialog, '信任').click())
+    expect(rpc).toHaveBeenCalledWith('projects.importGroup', {
+      targetId: LOCAL_TARGET.id, path: '/projects', trusted: true, memberPaths: ['/projects/api', '/projects/web'],
+    })
+    expect(useProjects.getState().selectedId).toBe('group')
+    expect(useCodex.getState().currentCwd).toBe('/projects')
+    const members = host.querySelector('[role="group"][aria-label="projects 中的项目"]')
+    expect(members?.textContent).toContain('api')
+    expect(members?.textContent).toContain('web')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    useTargets.setState(originalTargets, true)
+    useProjects.setState(originalProjects, true)
+    useProjectTrust.setState(originalTrust, true)
+    useCodex.setState(originalCodex, true)
+    useUi.setState(originalUi, true)
+    localStorage.clear()
+    stored.forEach(([key, value]) => localStorage.setItem(key, value))
+    rpc.mockImplementation(fallback)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导选择%s', async (option) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
@@ -542,6 +631,13 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
   let finishConnection: (() => void) | undefined
   let failDirect: ((error: Error) => void) | undefined
   let project: Project | undefined
+  // 导入路线模拟只装了 Claude：它默认在终端运行，完成引导后要直接打开对话。
+  const installed = option === '导入' ? 'claude' : 'codex'
+  const originalDock = useTerminalDock.getState()
+  const openTerminal = vi.fn()
+  const claude = AGENT_CAPABILITIES.claude as { chat: boolean }
+  claude.chat = installed !== 'claude'
+  useTerminalDock.setState({ openNew: openTerminal })
   localStorage.removeItem('qn-first-run-complete')
   rpc.mockClear().mockImplementation(async (method, params) => {
     if (method === 'target.test') return { os: 'Linux', nodeVersion: '26' }
@@ -558,10 +654,21 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
       return project
     }
     if (method === 'projects.list') return project?.targetId === (params as { targetId: string }).targetId ? [project] : []
+    if (method === 'projects.scanSources') {
+      return option === '导入' ? {
+        projects: [{ path: '/projects', name: 'projects', sources: ['codex', 'cursor'], lastUsedAt: 5, isRepo: true, added: false }],
+        missing: 0, remote: 0,
+      } : { projects: [], missing: 0, remote: 0 }
+    }
+    if (method === 'projects.addLocal') {
+      const { projects: [item], trusted } = params as { projects: Array<{ path: string }>; trusted: boolean }
+      project = { id: 'first-project', targetId: LOCAL_TARGET.id, name: 'projects', path: item!.path, lastOpenedAt: 5, trusted }
+      return [project]
+    }
     const request = params as { method?: string; params?: { agent?: string } } | undefined
     if (method === 'server.req' && request?.method === 'agent.probe') {
-      const found = request.params?.agent === 'codex'
-      return { found, path: found ? '/usr/bin/codex' : '', ...(found ? { version: '1.2.3' } : {}) }
+      const found = request.params?.agent === installed
+      return { found, path: found ? `/usr/bin/${installed}` : '', ...(found ? { version: '1.2.3' } : {}) }
     }
     if (method === 'server.req' && request?.method === 'agent.authStatus') return { status: 'loggedIn' }
     return fallback(method, params)
@@ -586,9 +693,15 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
   try {
     await act(() => root.render(<App />))
     expect(host.textContent).toContain('欢迎使用 QingCode Next')
+    expect(host.querySelector('.qn-welcome-backdrop')).toBeNull()
     if (option === '稍后') {
       await act(() => button(host, '稍后设置').click())
       expect(host.textContent).toContain('开始构建')
+      const backdrop = () => host.querySelector<HTMLElement>('main > .qn-welcome-backdrop')!
+      expect(backdrop().dataset.connection).toBeUndefined()
+      await act(() => useTargets.setState({ states: { local: { id: LOCAL_TARGET.id, state: 'idle' } } }))
+      expect(backdrop().dataset.connection).toBe('true')
+      await act(() => useTargets.setState({ states: { local: { id: LOCAL_TARGET.id, state: 'ready' } } }))
       expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
       await act(() => root.render(<App key="restart" />))
       expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
@@ -596,10 +709,18 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
     }
 
     if (option === '本机') {
-      await act(() => button(host, '打开本机文件夹').click())
+      await act(() => button(host, '在这台电脑上').click())
       expect(rpc).not.toHaveBeenCalledWith('target.connect', expect.anything())
+      expect(button(host, '导入 Codex 和 Cursor 项目')).toBeUndefined()
+    } else if (option === '导入') {
+      await act(() => button(host, '导入 Codex 和 Cursor 项目').click())
+      await act(() => button(dialog('导入 Codex 和 Cursor 项目'), '导入并信任').click())
+      expect(rpc).toHaveBeenCalledWith('projects.addLocal', {
+        projects: [{ path: '/projects', name: 'projects', lastUsedAt: 5 }], trusted: true,
+      })
+      expect(dialog('导入 Codex 和 Cursor 项目')).toBeUndefined()
     } else {
-      await act(() => button(host, '连接远程主机').click())
+      await act(() => button(host, '在另一台电脑或服务器上').click())
       const form = dialog('添加 SSH 连接')
       const address = form.querySelector<HTMLInputElement>('[placeholder="主机"]')!
       expect(document.activeElement).toBe(address)
@@ -622,27 +743,36 @@ it.each(['本机', '远程', '稍后'])('空白工作区可从引导选择%s', a
       expect(useTargets.getState().states[remote.id]?.state).toBe('ready')
     }
 
-    const targetId = option === '本机' ? LOCAL_TARGET.id : remote.id
-    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'fs.home', params: {} })
-    await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
-    await act(() => button(dialog('信任此项目？'), '信任').click())
+    const targetId = option === '远程' ? remote.id : LOCAL_TARGET.id
+    if (option !== '导入') {
+      expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'fs.home', params: {} })
+      await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
+      await act(() => button(dialog('信任此项目？'), '信任').click())
+    }
     expect(useTargets.getState().selectedId).toBe(targetId)
     expect(useCodex.getState().currentCwd).toBe('/projects')
     expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
     expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
-    // 第二步检查 Agent：codex 已安装并登录，其余未安装可一键安装。
-    expect(host.querySelector('h1')?.textContent).toBe('检查 Agent')
+    // 第二步准备 AI 助手：一种已安装并登录，其余未安装可一键安装。
+    expect(host.querySelector('h1')?.textContent).toBe('准备 AI 助手')
     await vi.waitFor(() => expect(host.textContent).toContain('已安装 · 1.2.3 · 已登录'))
-    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'agent.probe', params: { agent: 'claude' } })
+    expect(rpc).toHaveBeenCalledWith('server.req', { targetId, method: 'agent.probe', params: { agent: installed } })
     expect([...host.querySelectorAll('button')].filter((item) => item.textContent === '安装')).toHaveLength(2)
     await act(() => button(host, '开始对话').click())
-    expect(host.querySelector('h1')?.textContent).not.toBe('检查 Agent')
+    expect(host.querySelector('h1')?.textContent).not.toBe('准备 AI 助手')
     expect(host.textContent).toContain('开始构建')
+    if (installed === 'claude') {
+      expect(openTerminal).toHaveBeenCalledWith(expect.objectContaining({
+        targetId, cwd: '/projects', agent: expect.objectContaining({ kind: 'claude' }),
+      }))
+    } else expect(openTerminal).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()
     useTargets.setState(originalTargets, true)
     useProjects.setState(originalProjects, true)
+    useTerminalDock.setState(originalDock, true)
+    claude.chat = true
     useProjectTrust.setState(originalTrust, true)
     useCodex.setState(originalCodex, true)
     useUi.setState(originalUi, true)
@@ -1078,6 +1208,70 @@ it.each([
     useTargets.setState(originalTargets, true)
     rpc.mockImplementation(fallback)
     savedKeys.forEach(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value))
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端对话占满主区时点网页链接，浏览器停在终端右侧，还原终端也不重新加载网页', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalCodex = useCodex.getState()
+  const originalTargets = useTargets.getState()
+  const originalPreview = useBrowserPreview.getState()
+  const originalDock = useDock.getState()
+  const originalTerminal = useTerminalDock.getState()
+  const browserPreview: BrowserPreviewApi = {
+    open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), goForward: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
+    onEvent: () => () => {},
+  }
+  vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn(), version: async () => '0.0.0', setTheme: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const chat = () => host.querySelector<HTMLElement>('main[data-chat-find-scope]')!
+  const browser = () => host.querySelector<HTMLElement>('section[aria-label="浏览器"]')
+  const hidden = (element: Element) => !!element.closest('.hidden')
+  try {
+    useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
+    useCodex.setState({ currentTargetId: 'local', currentAgent: 'pi', currentThreadId: null, currentCwd: null, sideChats: {} })
+    useDock.setState({ view: 'chat', tool: null, picker: false })
+    const scope = currentTerminalScope(useCodex.getState())
+    useTerminalDock.setState({ openScopes: new Set([scope]), preferences: { [scope]: { expanded: true } } })
+    await act(() => root.render(<App />))
+    expect(hidden(chat())).toBe(true)
+
+    await act(async () => {
+      expect(openBrowserPreviewLink('https://example.com/preview')).toBe(true)
+      await import('./features/browserPreview')
+    })
+    const panel = browser()!
+    const terminal = host.querySelector<HTMLElement>('#qn-terminal-panel')!
+    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(true)
+    expect(hidden(panel)).toBe(false)
+    expect(hidden(terminal)).toBe(false)
+    expect(hidden(chat())).toBe(true)
+    expect(terminal.parentElement!.classList.contains('flex-col')).toBe(false)
+    expect(browserPreview.open).toHaveBeenCalledOnce()
+
+    // 手动还原终端后回到上下布局，网页沿用同一个视图。
+    await act(() => useTerminalDock.getState().remember(scope, { expanded: false }))
+    expect(hidden(chat())).toBe(false)
+    expect(browser()).toBe(panel)
+    expect(browserPreview.open).toHaveBeenCalledOnce()
+    await act(() => useTerminalDock.getState().remember(scope, { expanded: true }))
+
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭浏览器"]')!.click())
+    expect(browser()).toBeNull()
+    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(true)
+    expect(hidden(chat())).toBe(true)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(originalCodex, true)
+    useTargets.setState(originalTargets, true)
+    useBrowserPreview.setState(originalPreview, true)
+    useDock.setState(originalDock, true)
+    useTerminalDock.setState(originalTerminal, true)
     vi.unstubAllGlobals()
   }
 })

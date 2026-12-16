@@ -1,4 +1,5 @@
-import { AGENT_CAPABILITIES, forkThread, loadRecentThreadHistory, loadThread, openThreadHistory, readLatestEndedTurnId, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
+import { agentChatEnabled } from '@qn/protocol'
+import { AGENT_CAPABILITIES, forkThread, loadRecentThreadHistory, loadThread, mergeDraftInput, openThreadHistory, readLatestEndedTurnId, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { inheritBranchAccess, rememberAccessMode } from '../features/access/accessModel'
 import { adaptTurnInput } from '../features/composer/agentInput'
@@ -31,9 +32,13 @@ export function usesPersistentSideFork(agent: AgentKind): boolean {
   return fork && sideChatFork === 'persistent'
 }
 
+// 把任务范围交给会话配置，避免提示词进入用户气泡、重发正文和后续引用。
+const codexSideInstructions = '这是独立的侧聊。只处理用户在本侧聊提出的请求。主聊历史和引用仅供参考，不要主动继续主聊任务。后续追问以本侧聊为准。' // i18n-ignore: 发给模型
+
 export async function openSideThread(session: TargetSession, sourceId: string, cwd: string | null) {
   const { agent, rpc } = session
   const source = session.state.threads[sourceId]
+  const instructions = agent === 'codex' ? { developerInstructions: codexSideInstructions } : {}
   if (usesPersistentSideFork(agent)) {
     const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id ?? await readLatestEndedTurnId(rpc, sourceId)
     if (lastTurnId) {
@@ -43,27 +48,26 @@ export async function openSideThread(session: TargetSession, sourceId: string, c
       useThreadPrefs.getState().setForkedFrom(session.targetId, threadKey(agent, thread.id), sourceId)
       return { thread, inheritedContext: true, forked: true as const }
     }
-    // 首轮未结束时没有可继承的保存边界，与 Codex 一样退回附带摘录的独立临时会话。
+    // 首轮未结束时没有可继承的保存边界，退回附带摘录的独立临时会话。
   } else if (supportsTemporarySideFork(agent, session)) {
     const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id ??
       (source?.historyCursor ? await readLatestEndedTurnId(rpc, sourceId) : null)
     // 首轮还在运行时不把未完成内容带进分支。旧的 Codex 会话仍可直接复制已保存历史。
     if (lastTurnId || (agent === 'codex' && source?.status !== 'running')) {
-      const { thread } = await forkThread(rpc, sourceId, lastTurnId ?? undefined, { ephemeral: true })
+      const { thread } = await forkThread(rpc, sourceId, lastTurnId ?? undefined, { ephemeral: true, ...instructions })
       if (!thread?.id || thread.ephemeral !== true || thread.id === sourceId) throw new Error(t('创建侧边对话失败'))
       return { thread, inheritedContext: true }
     }
   }
-  const { thread } = await startThread(rpc, { cwd, ephemeral: true })
+  const { thread } = await startThread(rpc, { cwd, ephemeral: true, ...instructions })
   if (!thread?.id || thread.ephemeral !== true || thread.id === sourceId) throw new Error(t('创建侧边对话失败'))
   return { thread, inheritedContext: false }
 }
 
 export function createCodexSideChats({ get, set }: CodexStore, {
-  sessions, changingParentThreads, submitting, interruptAndWait, updatePending, pausePending, inheritThreadPrefs,
+  sessions, submitting, interruptAndWait, updatePending, pausePending, inheritThreadPrefs,
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'ensureOpen' | 'interruptFor' | 'patchSession'>
-  changingParentThreads: Set<string>
   submitting: Set<string>
   interruptAndWait: (session: TargetSession, threadId: string, turnId: string, mode: 'end') => Promise<void>
   updatePending: (chat: ChatAddress, update: (list: PendingSend[]) => PendingSend[]) => void
@@ -210,9 +214,10 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     'promoteSideChat'> = {
     openSideChat: (quote) => {
       const state = get()
-      if (!state.currentTargetId || !state.currentThreadId) return
+      // 侧聊沿用主聊的 Agent；不提供对话的 Agent（如 Claude）没有侧聊。
+      if (!state.currentTargetId || !state.currentThreadId || !agentChatEnabled(state.currentAgent, useSettings.getState().settings.agents[state.currentTargetId]?.[state.currentAgent])) return
       const chat = { targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId }
-      if (isOpeningChat(state, chat) || changingParentThreads.has(pendingSendKey(chat))) return
+      if (isOpeningChat(state, chat) || state.threadChanges.has(pendingSendKey(chat))) return
       const key = currentChatKey(state)
       const parent = currentThreads(state).find((thread) => thread.id === state.currentThreadId && thread.agent === state.currentAgent)
       const existing = state.sideChats[key]
@@ -222,7 +227,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       if (side.ending) return
       const show = () => set((latest) => {
         const current = latest.sideChats[key] ?? side
-        if (current.ending || isOpeningChat(latest, chat) || changingParentThreads.has(pendingSendKey(chat))) return latest
+        if (current.ending || isOpeningChat(latest, chat) || latest.threadChanges.has(pendingSendKey(chat))) return latest
         const annotations = quote?.trim() ? [...current.annotations, sideAnnotation(quote)] : current.annotations
         return { sideChats: { ...latest.sideChats, [key]: { ...current, open: true, annotations } } }
       })
@@ -239,14 +244,9 @@ export function createCodexSideChats({ get, set }: CodexStore, {
 
     toggleSideChat: () => {
       const state = get()
-      const { currentTargetId, currentAgent, currentThreadId } = state
-      if (!currentTargetId || !currentThreadId) return
-      const side = currentSideChat(state)
-      if (side?.open) state.closeSideChat()
-      else {
-        const thread = state.sessions[sessionKey(currentTargetId, currentAgent)]?.state.threads[currentThreadId]
-        state.openSideChat(side || usesPersistentSideFork(currentAgent) ? undefined : sideChatThreadExcerpt(thread))
-      }
+      if (!state.currentTargetId || !state.currentThreadId) return
+      if (currentSideChat(state)?.open) state.closeSideChat()
+      else state.openSideChat()
     },
 
     addSideAnnotation: (quote, comment) => {
@@ -278,7 +278,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const key = currentChatKey(state)
       const side = state.sideChats[key]
       if (!side || side.busy || side.expired || isOpeningChat(state, parentAddress(side)) ||
-        changingParentThreads.has(pendingSendKey(parentAddress(side)))) return false
+        state.threadChanges.has(pendingSendKey(parentAddress(side)))) return false
       const attachments = side.attachments ?? []
       const body = composeMessageText(text, attachments)
       let annotations = side.annotations
@@ -292,8 +292,9 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       }
       if (!input.length) return false
       const initialSend = side.threadId ? undefined : userItemFromInput(globalThis.crypto.randomUUID(), input)
-      patchSide(key, { busy: true, error: null, initialSend })
+      patchSide(key, { busy: true, error: null, initialSend, draft: '', annotations: [], attachments: [], skills: [] })
       const { targetId, agent } = side
+      let sent = false
       try {
         let threadId = side.threadId
         if (!threadId) {
@@ -323,16 +324,11 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         }
         const sending = get().send(message, { targetId, agent, threadId, sideKey: key, mode, input })
         patchSide(key, { initialSend: undefined })
-        const sent = await sending
+        sent = await sending
         const latest = get().sideChats[key]
         if (sent && latest) {
-          const sentAnnotations = new Set(annotations.map((annotation) => annotation.id))
           patchSide(key, {
             firstMessage: latest.firstMessage || buildAnnotatedMessage(annotations, stripAttachmentPlaceholders(text, attachments)),
-            draft: latest.draft === text ? '' : stripAttachmentPlaceholders(latest.draft, attachments),
-            attachments: latest.attachments?.filter((item) => !attachments.includes(item)),
-            skills: latest.skills?.filter((item) => !side.skills?.includes(item)),
-            annotations: latest.annotations.filter((annotation) => !sentAnnotations.has(annotation.id)),
           })
         }
         return sent
@@ -343,7 +339,12 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         })
         return false
       } finally {
-        patchSide(key, { busy: false })
+        const latest = get().sideChats[key]
+        if (latest?.draftId === side.draftId && !sent) {
+          const restored = mergeDraftInput({ text, attachments }, { text: latest.draft, attachments: latest.attachments ?? [] })
+          patchSide(key, { busy: false, draft: restored.text, attachments: restored.attachments,
+            annotations: [...side.annotations, ...latest.annotations], skills: [...new Set([...(side.skills ?? []), ...(latest.skills ?? [])])] })
+        } else if (latest?.draftId === side.draftId) patchSide(key, { busy: false })
       }
     },
 
@@ -363,7 +364,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const state = get()
       const side = currentSideChat(state)
       if (!side?.expired || !side.threadId || side.busy || isOpeningChat(state, parentAddress(side)) ||
-        changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
+        state.threadChanges.has(pendingSendKey(parentAddress(side)))) return
       const key = currentChatKey(state)
       const oldKey = pendingSendKey({ ...side, threadId: side.threadId })
       if (submitting.has(oldKey)) return
@@ -404,7 +405,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const state = get()
       const key = currentChatKey(state)
       const side = state.sideChats[key]
-      if (!side || changingParentThreads.has(pendingSendKey(parentAddress(side)))) return
+      if (!side || state.threadChanges.has(pendingSendKey(parentAddress(side)))) return
       const { targetId, agent, threadId } = side
       const chat = threadId ? { targetId, agent, threadId } : null
       const chatKey = chat ? pendingSendKey(chat) : null
@@ -468,7 +469,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const state = get()
       const key = currentChatKey(state)
       const side = state.sideChats[key]
-      if (!side?.threadId || sidePromotionBlock(side) || changingParentThreads.has(pendingSendKey(parentAddress(side)))) return false
+      if (!side?.threadId || sidePromotionBlock(side) || state.threadChanges.has(pendingSendKey(parentAddress(side)))) return false
       const { targetId, agent, threadId } = side
       // 主聊和侧聊共用同一会话视图与发送队列，运行中的轮次、审批和排队消息随分支一起到主区。
       await get().openThread(threadId, agent)
@@ -480,8 +481,11 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     },
 
     interruptSide: async () => {
-      const side = currentSideChat(get())
-      if (side?.threadId) await interruptFor(side.targetId, side.agent, side.threadId)
+      const key = currentChatKey(get())
+      const side = get().sideChats[key]
+      if (side?.threadId) await interruptFor(side.targetId, side.agent, side.threadId, (error) => {
+        if (get().sideChats[key]?.threadId === side.threadId) patchSide(key, { error })
+      })
     },
 
   }

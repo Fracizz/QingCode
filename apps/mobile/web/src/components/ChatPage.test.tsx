@@ -3,9 +3,12 @@ import { addOptimisticUser, applyNotification, CodexRpc, emptyState, loadRecentT
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { parseMobileAgents } from '../agents'
 import { startBrowserViewport } from '../browserViewport'
 import { readChatFont, saveChatFont } from '../chatFont'
 import * as clipboard from '../clipboard'
+import * as client from '../client'
+import * as projectApi from '../projectApi'
 import { useMobilePreferences } from '../mobilePreferences'
 import { UNCONFIRMED_QUEUED_SEND } from '../queuedSends'
 import { skillsKey, useSkills } from '../skills'
@@ -350,7 +353,7 @@ it('手机 /model 复用模型列表，模型按钮随速度档位显示对应�
       await act(() => speeds[index]!.click())
       expect(trigger.querySelectorAll('.lucide-zap')).toHaveLength(index === 1 ? 1 : 0)
       expect(trigger.querySelectorAll('svg.qn-ultrafast-icon')).toHaveLength(index === 2 ? 1 : 0)
-      expect(trigger.getAttribute('aria-description')).toBe(speeds[index]!.textContent)
+      expect(trigger.getAttribute('aria-description')?.split(' · ').at(-1)).toBe(speeds[index]!.textContent)
     }
   } finally {
     await act(() => root.unmount())
@@ -402,6 +405,12 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
       sessions: { [session.key]: { ...sessions[session.key]!, openError: '连接失败' } },
     })))
     expect(host.querySelector('.qn-body')?.textContent).toContain('连接失败')
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-body .qn-note-close')!.click())
+    expect(host.querySelector('.qn-body')?.textContent).not.toContain('连接失败')
+    expect(useApp.getState().sessions[session.key]?.openError).toBe('连接失败')
+    const next = agent === 'pi' ? '未找到 pi；请先由用户本人在目标机安装并登录 pi' : '打开对话超时'
+    await act(() => useApp.setState({ sessions: { [session.key]: { ...session, openError: next } } }))
+    expect(host.querySelector('.qn-body')?.textContent?.includes(next)).toBe(agent !== 'pi')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -912,6 +921,67 @@ it('最终回复所在分页保留工作用时和回复时间，展开后显示�
   }
 })
 
+it('Android 点安装包链接先显示文件名和大小，取消不下载，确认后仅下载所选文件', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const transport = new MobileCodexTransport('local', async () => undefined)
+  const rpc = new CodexRpc(transport)
+  const conn = { id: 'desktop', fp: 'test', name: '电脑', desktopName: '电脑', host: 'localhost', port: 38500, createdAt: 0 }
+  const thread: ThreadView = {
+    id: 'files', status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: [{ kind: 'agent', id: 'reply', streaming: false,
+      text: '[Windows 安装包](sandbox:/mnt/data/app.exe) · [Android APK](sandbox:/mnt/data/app.apk)' }],
+  }
+  const session: AgentSession = {
+    key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
+    opened: true, opening: false, openError: null, lastSeq: null,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { files: thread } },
+  }
+  const read = vi.spyOn(projectApi, 'projectRpc').mockResolvedValue({ size: 2 * 1024 * 1024 })
+  const device = vi.spyOn(client, 'callDevice').mockResolvedValue(null)
+  const dialog = () => host.querySelector('dialog[open]')
+  const action = (label: string) => [...dialog()!.querySelectorAll('button')].find((button) => button.textContent === label)!
+  try {
+    await act(() => {
+      useApp.setState({ page: 'chat', connections: [conn], activeId: conn.id, selectedTargetId: 'local',
+        selectedAgent: 'codex', selectedThreadId: thread.id, sessions: { [session.key]: session } })
+      root.render(<ChatPage />)
+    })
+    const [exe, apk] = host.querySelectorAll<HTMLElement>('[role="link"]')
+    await act(() => exe!.click())
+    expect(device).not.toHaveBeenCalledWith('download.start', expect.anything(), expect.anything())
+    expect(dialog()?.textContent).toContain('app.exe')
+    expect(dialog()?.textContent).toContain('2 MiB')
+    await act(() => action('取消').click())
+    expect(dialog()).toBeNull()
+    // 先点的 EXE 回包较晚时，不能替换已经选中的 APK。
+    let finish!: () => void
+    read.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ size: 200 * 1024 * 1024 }) }))
+    await act(() => { exe!.click(); apk!.click() })
+    await act(() => finish())
+    expect(dialog()?.textContent).toContain('app.apk')
+    expect(device).not.toHaveBeenCalledWith('download.start', expect.anything(), expect.anything())
+    await act(() => action('下载').click())
+    expect(dialog()).toBeNull()
+    expect(device.mock.calls.filter(([method]) => method === 'download.start')).toEqual([
+      ['download.start', expect.objectContaining({ targetId: 'local', projectId: 'qn-sandbox-download', path: 'app.apk', name: 'app.apk' }), 300_000],
+    ])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    read.mockRestore()
+    device.mockRestore()
+    restoreDialogs()
+    useApp.setState(initial, true)
+    rpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('长会话先显示最新消息，可以逐批查看完整历史', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -1032,6 +1102,8 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => setTurn({ ...thread, turns: [{ id: 'turn', itemIds: ['message', 'reply'],
       observedStartAtMs: Date.now() - 60_000, startedAtMs: null, durationMs: null }] }))
     expect(progress()).not.toContain('尚未收到 Codex 输出')
+    await act(() => setTurn({ ...thread, lastProgressAtMs: Date.now() - 6 * 60_000 }))
+    expect(progress()).toBe('已 6 分钟没有新进展，可继续等待或停止本轮')
     const retryError = 'Reconnecting... 2/5\n429: {"message":"Rate limit exceeded","request_id":"req-123"}'
     await act(() => setTurn({ ...thread, error: retryError }))
     expect(progress()).toBeUndefined()
@@ -1058,8 +1130,13 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       { id: 'next', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: [] },
     ] }))
     expect(host.querySelector('[data-chat-entry="error-turn"] [aria-label="原始错误"]')).not.toBeNull()
-    await act(() => host.querySelector<HTMLButtonElement>('[data-chat-entry="error-turn"] button:last-child')?.click())
+    const historyError = '[data-chat-entry="error-turn"]'
+    const copyHistory = [...host.querySelectorAll<HTMLButtonElement>(historyError + ' button')].find((button) => button.textContent === '复制错误')
+    await act(() => copyHistory!.click())
+    expect(copyError).toHaveBeenCalledTimes(2)
     expect(copyError).toHaveBeenLastCalledWith(longError)
+    await act(() => host.querySelector<HTMLButtonElement>(historyError + ' .qn-note-close')!.click())
+    expect(host.querySelector('.qn-turn-error')).toBeNull()
     await act(() => setTurn(thread))
     expect(stopButton('停止运行').disabled).toBe(false)
     await act(() => setTurn({ ...thread, activity: 'input' }))
@@ -1320,7 +1397,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(dialog()?.querySelector('[aria-label="子代理详情"] svg')?.getAttribute('class')).toBe(icons[1])
     expect(historyReads()).toEqual([['thread/read', { threadId: 'child', includeTurns: false }]])
     expect(historyPages()).toEqual([['thread/turns/list', {
-      threadId: 'child', cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
+      threadId: 'child', cursor: null, limit: 32, sortDirection: 'desc', itemsView: 'full',
     }]])
     expect(dialog()?.querySelector('strong')?.textContent).toBe('检查模块边界')
     expect(dialog()?.querySelector('ul li code')?.textContent).toBe('src/chat.ts')
@@ -1402,7 +1479,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
   }
 })
 
-it('已结束轮次的回复可以新建对话继续，进行中的回复不提供', async () => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 可以从对话菜单或已结束轮次创建分支，进行中的回复不提供', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useApp.getState()
@@ -1425,7 +1502,7 @@ it('已结束轮次的回复可以新建对话继续，进行中的回复不提�
     ],
   }
   const session: AgentSession = {
-    key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
+    key: `${agent}:local`, agent, targetId: 'local', rpc, transport,
     opened: true, opening: false, openError: null, lastSeq: null,
     resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { forkable: thread } },
   }
@@ -1442,7 +1519,8 @@ it('已结束轮次的回复可以新建对话继续，进行中的回复不提�
   })
   try {
     await act(() => {
-      useApp.setState({ selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: thread.id,
+      useApp.setState({ selectedTargetId: 'local', selectedAgent: agent, selectedThreadId: thread.id, eventsConnected: true,
+        agentSettings: parseMobileAgents({ agents: { local: { claude: { enabled: true, terminalView: 'sdk' } } } }),
         sessions: { [session.key]: session }, forkConversation })
       root.render(<ChatPage />)
     })
@@ -1454,6 +1532,10 @@ it('已结束轮次的回复可以新建对话继续，进行中的回复不提�
     await act(() => triggers()[0]!.click())
     await act(async () => forkButton()!.click())
     expect(forkConversation).toHaveBeenCalledExactlyOnceWith('done')
+    await act(() => buttons().find((button) => button.getAttribute('aria-label') === '对话操作')!.click())
+    await act(() => buttons().find((button) => button.textContent === '创建分支对话')!.click())
+    expect(forkConversation).toHaveBeenCalledTimes(2)
+    expect(forkConversation).toHaveBeenLastCalledWith(agent === 'codex' ? undefined : 'done')
   } finally {
     await act(() => root.unmount())
     host.remove()

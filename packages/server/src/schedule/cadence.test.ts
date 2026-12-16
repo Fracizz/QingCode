@@ -18,9 +18,22 @@ describe('定时规则', () => {
     expect(next({ ...rule, time: '01:30' }, '2026-11-01T08:30:00Z')).toBe('2026-11-02T09:30:00.000Z')
   })
 
-  it('拒绝无效时间、时区和星期', () => {
+  it('按间隔在当天重复，末次与次日首次至少相隔一个间隔', () => {
+    const runs = (rule: object, count: number) => {
+      const cadence = parseCadence({ frequency: 'daily', timeZone: 'UTC', intervalHours: 5, ...rule })!
+      let after = Date.parse('2026-11-27T00:00:00Z') - 1
+      return Array.from({ length: count }, () => new Date(after = nextScheduleAt(cadence, after)).toISOString().slice(8, 16))
+    }
+    expect(runs({ time: '09:00' }, 4)).toEqual(['27T09:00', '27T14:00', '27T19:00', '28T09:00'])
+    // 23:00 距次日 03:00 只有四小时，不排。
+    expect(runs({ time: '03:00' }, 5)).toEqual(['27T03:00', '27T08:00', '27T13:00', '27T18:00', '28T03:00'])
+    // 11 月 27 日是周五，周末整天跳过。
+    expect(runs({ time: '12:30', frequency: 'weekdays', intervalHours: 8 }, 3)).toEqual(['27T12:30', '27T20:30', '30T12:30'])
+  })
+
+  it('拒绝无效时间、时区、星期和间隔', () => {
     const rule = { frequency: 'weekly', time: '09:00', timeZone: 'UTC', weekday: 2 }
-    for (const patch of [{ time: '24:00' }, { timeZone: 'invalid' }, { weekday: 7 }]) {
+    for (const patch of [{ time: '24:00' }, { timeZone: 'invalid' }, { weekday: 7 }, { intervalHours: 4 }, { intervalHours: 5.5 }]) {
       expect(parseCadence({ ...rule, ...patch })).toBeNull()
     }
   })

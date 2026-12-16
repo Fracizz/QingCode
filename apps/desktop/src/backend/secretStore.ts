@@ -13,9 +13,11 @@ export type StoredSecret = SavedSecret
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x)
 
+type SecretCipherOptions = { requireSecureStorage?: boolean }
+
 export type SecretCipher = {
-  encrypt(text: string): Promise<string>
-  decrypt(encoded: string): Promise<string>
+  encrypt(text: string, options?: SecretCipherOptions): Promise<string>
+  decrypt(encoded: string, options?: SecretCipherOptions): Promise<string>
 }
 
 type SecretResult =
@@ -61,7 +63,7 @@ export function createParentPortCipher(port?: ParentPortLike | null): SecretCiph
 
   const request = (
     type: 'secret.encrypt' | 'secret.decrypt',
-    payload: { text?: string; encoded?: string }
+    payload: { text?: string; encoded?: string; requireSecureStorage?: boolean }
   ): Promise<string> => new Promise((resolve, reject) => {
     if (!target) {
       reject(new Error('凭据服务不可用（需运行在 Electron utilityProcess 中）'))
@@ -84,8 +86,8 @@ export function createParentPortCipher(port?: ParentPortLike | null): SecretCiph
   })
 
   return {
-    encrypt: (text) => request('secret.encrypt', { text }),
-    decrypt: (encoded) => request('secret.decrypt', { encoded }),
+    encrypt: (text, options) => request('secret.encrypt', { text, ...options }),
+    decrypt: (encoded, options) => request('secret.decrypt', { encoded, ...options }),
   }
 }
 

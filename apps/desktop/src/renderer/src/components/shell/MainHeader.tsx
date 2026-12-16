@@ -1,5 +1,6 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
-import { Check, CircleAlert, Copy, FileText, FolderGit2, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen, SquareTerminal } from 'lucide-react'
+import { agentChatEnabled } from '@qn/protocol'
+import { Check, CircleAlert, Copy, FileText, GitBranch, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen, SquareTerminal } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { agentLabel, sessionKey } from '../../lib/agents'
@@ -11,11 +12,14 @@ import { isOpeningChat } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi } from '../../store/ui'
+import { ChatFindButton } from '../ChatFindButton'
+import { CHAT_TITLE_CLASS, ChatHeaderTools, ChatMainHeaderFrame } from '../ChatLayout'
 import { LoadingIcon } from '../LoadingIcon'
 import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
+import { useSetting } from '../../features/settings/settingsStore'
 import { openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
 import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
 import { useTerminalDock } from '../../features/terminal/dockState'
@@ -24,7 +28,6 @@ const CHAT_WIDTH_OPTIONS = [
   { value: 'default', label: t('默认') },
   { value: 'wide', label: t('宽屏') },
 ] as const
-const TITLE_WIDTH_CLASS = 'min-w-0 max-w-[min(50%,40rem)]'
 
 /** 主区顶栏：所在项目、当前对话及状态，右侧提供对话操作。 */
 export function MainHeader({ subagents, previewOpen = false }: {
@@ -37,6 +40,8 @@ export function MainHeader({ subagents, previewOpen = false }: {
   const cwd = useCodex((s) => s.currentCwd)
   const agent = useCodex((s) => s.currentAgent)
   const threadId = useCodex((s) => s.currentThreadId)
+  const chatEnabled = useSetting((settings) => !!targetId && agentChatEnabled(agent, settings.agents[targetId]?.[agent]))
+  const opening = useCodex((s) => !!s.openingThread)
   const mcpRpc = useCodex((s) => {
     if (!targetId || !threadId || isOpeningChat(s, { targetId, agent, threadId })) return null
     const session = s.sessions[sessionKey(targetId, agent)]
@@ -129,7 +134,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
   const continueInTerminal = () => {
     if (!targetId || !cwd || !threadId) return
     if (terminalLink) useTerminalDock.getState().focus({ targetId, cwd, termId: terminalLink.termId })
-    else openAgentTerminal(targetId, cwd, terminalExited ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true })
+    else openAgentTerminal(targetId, cwd, terminalExited ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true }, title)
   }
 
   // 标题与定位按钮共用：展开项目并在侧栏滚动到当前对话。
@@ -140,20 +145,14 @@ export function MainHeader({ subagents, previewOpen = false }: {
   }
 
   return (
-    <div className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
-      {project && (
-        <span className="flex max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-muted" data-qn-tip={`${project.name}\n${project.path}`}>
-          <FolderGit2 size={13} className="shrink-0" aria-hidden />
-          <span className="truncate @max-[32rem]:sr-only">{project.name}</span>
-        </span>
-      )}
+    <ChatMainHeaderFrame project={project}>
       {project ? (
         <button
           type="button"
           aria-label={t('{label}：{title}', { label: listLabel, title })}
           data-qn-tip={threadId ? `${title}\n${listLabel}` : listLabel}
           data-qn-tip-align="start"
-          className={`flex ${TITLE_WIDTH_CLASS} items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover`}
+          className={`flex ${CHAT_TITLE_CLASS} items-center gap-2 rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover`}
           onClick={revealInSidebar}
         >
           {/* 草稿还没有会话可定位，标题按钮打开项目对话列表。 */}
@@ -163,7 +162,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
       ) : (
         <>
           <MessageCircleMore size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-          <span className={`${TITLE_WIDTH_CLASS} truncate font-medium text-qn-text`} data-qn-tip={threadId ? title : undefined} data-qn-tip-align="start">
+          <span className={`${CHAT_TITLE_CLASS} truncate font-medium text-qn-text`} data-qn-tip={threadId ? title : undefined} data-qn-tip-align="start">
             {title}
           </span>
         </>
@@ -173,7 +172,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
       <div className="flex-1" />
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
-      <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">
+      <ChatHeaderTools>
         {/* 侧聊可见时，从侧聊自己的顶栏收起。 */}
         {threadId && (side || savedSideBranch) && !sideVisible && (
           <IconButton
@@ -192,6 +191,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
             <SquareTerminal size={15} aria-hidden />
           </IconButton>
         )}
+        <ChatFindButton />
         <Menu>
           <Tip label={t('对话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
             <MenuTrigger asChild>
@@ -209,6 +209,12 @@ export function MainHeader({ subagents, previewOpen = false }: {
             <MenuItem icon={<SquarePen size={14} />} hint="Ctrl N" onSelect={() => startConversation()}>
               {t('新对话')}
             </MenuItem>
+            {threadId && chatEnabled && AGENT_CAPABILITIES[agent].fork && !terminalLink && (
+              <MenuItem icon={<GitBranch size={14} />} disabled={opening}
+                onSelect={() => void useCodex.getState().forkThread(threadId, agent)}>
+                {t('创建分支对话')}
+              </MenuItem>
+            )}
             {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={showSideChat}>
               {t('开启侧边对话')}
             </MenuItem>}
@@ -242,7 +248,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
             </MenuGroup>
           </MenuContent>
         </Menu>
-      </div>
+      </ChatHeaderTools>
       {feedback && (
         <div role={feedback.tone === 'error' ? 'alert' : 'status'}
           className="qn-no-drag qn-surface-float qn-chat-float pointer-events-none absolute right-4 top-full z-20 mt-1.5 flex max-w-72 items-start gap-2 px-3 py-2 text-ui-md @max-[28rem]:right-2">
@@ -254,6 +260,6 @@ export function MainHeader({ subagents, previewOpen = false }: {
       )}
       {mcpRpc && targetId && threadId && actionKey === mcpOpen && <McpStatusDialog key={actionKey} targetId={targetId}
         threadId={threadId} agent={agent} rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
-    </div>
+    </ChatMainHeaderFrame>
   )
 }

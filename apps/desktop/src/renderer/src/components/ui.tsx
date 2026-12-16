@@ -146,15 +146,17 @@ export function Checkbox({
   onChange,
   children,
   disabled,
+  className,
 }: {
   checked: boolean
   onChange: (value: boolean) => void
   children: ReactNode
   disabled?: boolean
+  className?: string
 }) {
   // Radix Checkbox：原生复选框在暗色主题下是系统样式，和其它控件对不齐。
   return (
-    <label className={cn('flex items-center gap-2 text-ui text-qn-text', disabled && 'cursor-not-allowed opacity-55')}>
+    <label className={cn('flex items-center gap-2 text-ui text-qn-text', disabled && 'cursor-not-allowed opacity-55', className)}>
       <RadixCheckbox.Root
         checked={checked}
         disabled={disabled}

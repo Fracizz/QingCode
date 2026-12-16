@@ -1,6 +1,8 @@
 import { t } from '@qn/codex-client'
+import { scheduleDayMinutes } from '@qn/protocol'
 import type {
-  AgentKind, ScheduleAccessMode, ScheduleMethods, ScheduleRunReason, ScheduleRunStatus, ScheduleSummary,
+  AgentKind, ScheduleAccessMode, ScheduleCadence, ScheduleKind, ScheduleMethods, ScheduleQuotaWindow, ScheduleRunReason,
+  ScheduleRunStatus, ScheduleSummary, ScheduleWarmupResult,
 } from '@qn/protocol'
 import type { Project } from '../../../../shared/backendApi'
 import { BackendCallError, call } from '../../lib/backend'
@@ -20,6 +22,50 @@ export const reasons: Record<ScheduleRunReason, string> = {
   timeout: t('运行超时'), agentExited: t('Agent 已退出'), daemonRestarted: t('目标服务已重启'),
   turnFailed: t('对话运行出错'), busy: t('目标上有另一项定时任务在运行'),
   threadBusy: t('所选对话正在运行'), threadUnavailable: t('所选对话不可用'),
+  resetCreditRedeemed: t('已自动使用一张重置卡，额度已重置'),
+  resetCreditUnavailable: t('没有可用的重置卡'),
+  resetCreditNotNeeded: t('重置卡即将过期，但当前没有需要重置的额度'),
+  resetCreditUnconfirmed: t('重置卡过期前未能确认使用结果，请在额度详情核对'),
+  resetCreditMissed: t('重置卡过期前目标服务未运行，未能处理'),
+  quotaUnavailable: t('暂时读不到额度窗口'),
+}
+
+export const kindLabels: Record<ScheduleKind, string> = {
+  prompt: t('发送提示词'), warmup: t('额度预热'), resetCredit: t('使用重置卡'),
+}
+
+export function kindHint(agent: AgentKind, kind: ScheduleKind): string {
+  if (kind === 'prompt') return t('按设定的提示词运行任务。')
+  if (kind === 'resetCredit') {
+    return t('每张 Codex 重置卡过期前 1 分钟，目标机会自动用掉它来重置额度；当时没有需要重置的额度则不使用。仅在任务启用且目标机运行时生效。')
+  }
+  return agent === 'claude'
+    ? t('到点新建临时对话，只发一句最短的提示词，让 Claude 的五小时窗口从这时开始计时，不读写项目文件。')
+    : t('到点新建临时对话，只发一句最短的提示词，让 Codex 的五小时窗口从这时开始计时，不读写项目文件。')
+}
+
+/** 按间隔预热时当天的各次运行时刻，如 09:00 · 14:00 · 19:00。 */
+export function dayTimesText(cadence: ScheduleCadence): string {
+  return scheduleDayMinutes(cadence).map((at) =>
+    `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`).join(' · ')
+}
+
+/** 预热读到的窗口：按窗口时长命名，给出剩余额度与重置时间。 */
+export function warmupWindowText(window: ScheduleQuotaWindow | null, fallback: '5h' | 'week'): string | null {
+  if (!window) return null
+  const name = window.windowDurationMins === 10_080 || (window.windowDurationMins === null && fallback === 'week')
+    ? t('每周') : window.windowDurationMins !== null && window.windowDurationMins !== 300
+      ? t('{minutes} 分钟窗口', { minutes: window.windowDurationMins }) : t('5 小时')
+  const remaining = window.usedPercent === null ? null : Math.round(Math.min(100, Math.max(0, 100 - window.usedPercent)))
+  const reset = window.resetsAt === null ? null : formatTime(window.resetsAt * 1000)
+  if (remaining === null) return reset && t('{name} 窗口将于 {time} 重置', { name, time: reset })
+  if (!reset) return t('{name} 剩余 {percent}%', { name, percent: remaining })
+  return t('{name} 剩余 {percent}%，将于 {time} 重置', { name, percent: remaining, time: reset })
+}
+
+export function warmupText(warmup: ScheduleWarmupResult | undefined): string {
+  const parts = [warmupWindowText(warmup?.primary ?? null, '5h'), warmupWindowText(warmup?.secondary ?? null, 'week')]
+  return parts.filter((part): part is string => !!part).join(' · ')
 }
 
 export type ScheduleProject = Project & { targetName: string }
@@ -70,14 +116,30 @@ export function isProjectTask(task: Pick<ScheduleSummary, 'cwd'>, project: Pick<
  * 以及额度耗尽且缺少重置时间、必须手动重新启用的任务。
  */
 export function needsAttention(task: ScheduleSummary): boolean {
-  if (task.activeRun) return task.activeRun.status === 'waiting'
-  const last = task.lastRun?.status
-  return last === 'failed' || (last === 'rateLimited' && task.requiresManualResume)
+  return task.activeRun?.status === 'waiting' || resultAttentionRun(task) !== undefined
 }
 
-export function attentionCount(byTarget: Readonly<Record<string, { tasks: readonly ScheduleSummary[] | null }>>): number {
+/** 最近一次运行以异常结束时返回其运行 ID；这类提醒查看后即可消除。 */
+export function resultAttentionRun(task: ScheduleSummary): string | undefined {
+  const { activeRun, lastRun } = task
+  if (activeRun || !lastRun) return undefined
+  return lastRun.status === 'failed' || (lastRun.status === 'rateLimited' && task.requiresManualResume) ? lastRun.id : undefined
+}
+
+/** 按目标记录已查看过的异常运行 ID。 */
+export type SeenRuns = Readonly<Record<string, readonly string[]>>
+
+/** 侧栏角标：等待处理的运行始终计入，异常结果在查看后不再计入。 */
+export function attentionCount(
+  byTarget: Readonly<Record<string, { tasks: readonly ScheduleSummary[] | null }>>, seen: SeenRuns = {},
+): number {
   let count = 0
-  for (const { tasks } of Object.values(byTarget)) count += tasks?.filter(needsAttention).length ?? 0
+  for (const [targetId, { tasks }] of Object.entries(byTarget)) {
+    for (const task of tasks ?? []) {
+      const runId = resultAttentionRun(task)
+      if (runId === undefined ? needsAttention(task) : !seen[targetId]?.includes(runId)) count++
+    }
+  }
   return count
 }
 

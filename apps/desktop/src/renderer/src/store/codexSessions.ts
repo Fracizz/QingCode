@@ -2,14 +2,14 @@ import {
   applyNotification, applyServerRequest, CodexRpc, createDeltaBuffer, emptyState, failActiveThreads,
   interruptTurn, interruptTurnIdOf, isStreamDelta, t, type ServerNotification, type ServerRequest,
 } from '@qn/codex-client'
-import type { ServerResult } from '@qn/protocol'
+import { agentChatEnabled, type ServerResult } from '@qn/protocol'
 import type { AgentKind } from '../../../shared/backendApi'
 import { call, on, onBackendRestart } from '../lib/backend'
 import { attachResult, BackendCodexTransport, maxSeq, openSeq } from '../lib/codexTransport'
 import { describeCodexOpenError, friendlyError } from '../lib/errors'
 import {
   agentLabel, AGENTS, classifyAgentOpenError, DEFAULT_AGENT, emptyAgentStatus, exitedAgentOf,
-  preferredAgent, sessionKey, type AgentAvailability,
+  preferredAgent, preferredChatAgent, sessionKey, type AgentAvailability,
 } from '../lib/agents'
 import { agentPrefs } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
@@ -27,6 +27,9 @@ import { failureFor, isOpeningChat, viewingThread, type ChatAddress, type CodexS
 const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60 * 1000
 // 自动探测失败后的冷却时间；用户手动"重新检测"或链路重连时不受限制。
 const OPEN_RETRY_COOLDOWN_MS = 30_000
+// Codex 不可用时的自动复查间隔：5 秒起翻倍，最长 1 分钟。
+const CODEX_RECHECK_BASE_MS = 5_000
+const CODEX_RECHECK_MAX_MS = 60_000
 
 export function createCodexSessions({ get, set }: CodexStore, {
   onNotification, expireSides, flushPending, pausePending, archiveInactiveLocalThreads,
@@ -95,6 +98,17 @@ export function createCodexSessions({ get, set }: CodexStore, {
       get().agents[targetId],
       settings.defaultAgents[targetId],
       AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
+    )
+  }
+
+  /** 草稿（对话）里的 Agent：默认 Agent 只能在终端运行时（如 Claude），草稿退回可对话的 Agent。 */
+  const draftFor = (targetId: string): AgentKind => {
+    const { settings } = useSettings.getState()
+    return preferredChatAgent(
+      get().agents[targetId],
+      settings.defaultAgents[targetId],
+      AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
+      settings.agents[targetId],
     )
   }
 
@@ -167,7 +181,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     const directory = params.codexHome ?? params.claudeConfigDir
     const busy = opening.get(key)
     if (busy) return (await busy) && ensureOpen(targetId, agent, autoConnect)
-    if (current?.opened && current.openedConfig?.directory === directory) return true
+    if (current?.opened && current.openedConfig?.directory === directory && current.openedConfig?.claudeSdk === params.claudeSdk) return true
 
     const session = sessionFor(targetId, agent)
     const restartEpoch = restartEpochs.get(key)
@@ -191,6 +205,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
             ? ((opened as { agentVersion: string }).agentVersion)
             : null
         const capabilities = (opened as ServerResult<'codex.open'> | null)?.capabilities
+        if (params.claudeSdk && capabilities?.chat !== true) throw new Error(t('当前目标不支持 Claude SDK 对话，请升级目标服务'))
         if (directory && capabilities?.agentConfigDir !== true) {
           throw new Error(t('目标服务暂不支持 Agent 配置目录，请升级目标服务后重试'))
         }
@@ -242,7 +257,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
         patchSession(key, (value) => ({
           ...value,
           opened: true,
-          openedConfig: { directory, accessModes: capabilities?.accessModes === true,
+          openedConfig: { directory, claudeSdk: params.claudeSdk, accessModes: capabilities?.accessModes === true,
             ephemeralFork: capabilities?.ephemeralFork,
             mcpStatus: capabilities?.mcpStatus === true,
             mcpReload: capabilities?.mcpReload === true,
@@ -296,6 +311,32 @@ export function createCodexSessions({ get, set }: CodexStore, {
     return task
   }
 
+  // Codex 探测为不可用时按退避自动复查：升级 Codex 的几分钟里可执行文件会缺失，
+  // 若只靠用户操作触发探测，侧栏会一直停在“暂无对话”、草稿停在其他 Agent。
+  const codexRechecks = new Map<string, { timer: ReturnType<typeof setTimeout>; attempt: number }>()
+  const clearCodexRecheck = (targetId: string): void => {
+    const pending = codexRechecks.get(targetId)
+    if (pending) clearTimeout(pending.timer)
+    codexRechecks.delete(targetId)
+  }
+  const scheduleCodexRecheck = (targetId: string): void => {
+    const previous = codexRechecks.get(targetId)
+    if (previous) clearTimeout(previous.timer)
+    const attempt = (previous?.attempt ?? 0) + 1
+    const delay = Math.min(CODEX_RECHECK_MAX_MS, CODEX_RECHECK_BASE_MS * 2 ** (attempt - 1))
+    const timer = setTimeout(() => {
+      if (codexRechecks.get(targetId)?.timer !== timer) return
+      if (useTargets.getState().states[targetId]?.state !== 'ready') return clearCodexRecheck(targetId)
+      void probeAgents(targetId)
+    }, delay)
+    codexRechecks.set(targetId, { timer, attempt })
+  }
+  const refreshTargetThreadLists = (targetId: string): void => {
+    for (const { targetId: listTarget, cwd } of Object.values(get().threadLists)) {
+      if (listTarget === targetId) void get().refreshThreads({ targetId, cwd }, { quiet: true })
+    }
+  }
+
   const probeAgent = async (targetId: string, agent: AgentKind, force = false): Promise<void> => {
     const key = sessionKey(targetId, agent)
     const busy = agentProbes.get(key)
@@ -306,7 +347,8 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
     const task = (async () => {
       const session = get().sessions[key]
-      if (session?.opened && session.openedConfig?.directory === configDirFor(targetId, agent)) {
+      if (session?.opened && session.openedConfig?.directory === configDirFor(targetId, agent) &&
+        session.openedConfig?.claudeSdk === openParams(targetId, agent).claudeSdk) {
         if (force) void useModels.getState().load(targetId, agent, session.rpc, true)
         prefetchSkills(session, force)
         patchAgent(targetId, agent, {
@@ -318,6 +360,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
       // 已有探测结果时静默复查，不先切回“检查中”：列表刷新每轮都会探测，来回切换会让订阅界面整片重绘。
       const recheckQuietly = !force && statusFor(targetId, agent) !== undefined
       if (agent === 'codex') {
+        const wasUnavailable = statusFor(targetId, agent)?.state === 'unavailable'
         if (!recheckQuietly) patchAgent(targetId, agent, { state: 'checking' })
         let status: AgentAvailability
         try {
@@ -331,7 +374,15 @@ export function createCodexSessions({ get, set }: CodexStore, {
           status = (err as { code?: unknown })?.code === 'method' ? { state: 'unknown' } : classifyAgentOpenError(agent, err)
         }
         const current = get().sessions[key]
-        if (current === session && !current?.opening) patchAgent(targetId, agent, status)
+        if (current === session && !current?.opening) {
+          patchAgent(targetId, agent, status)
+          if (status.state === 'unavailable') scheduleCodexRecheck(targetId)
+          else {
+            clearCodexRecheck(targetId)
+            // 升级期间 npm 会暂时移走 codex 可执行文件；装回后补读列表，草稿 Agent 由 probeAgents 收尾时切回。
+            if (wasUnavailable && status.state === 'ready') refreshTargetThreadLists(targetId)
+          }
+        }
         return
       }
       const status = statusFor(targetId, agent)
@@ -370,11 +421,12 @@ export function createCodexSessions({ get, set }: CodexStore, {
       await Promise.all(AGENTS.map((agent) => probeAgent(targetId, agent, force)))
       set((state) => {
         if (state.currentTargetId !== targetId || state.currentThreadId) return state
-        const nextAgent = defaultFor(targetId)
+        const nextAgent = draftFor(targetId)
         if (state.currentAgent === nextAgent) return state
         const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
         if (state.sending && !unavailable) return state
-        if (state.draftAgentExplicit && !unavailable && agentPrefs(useSettings.getState().settings, targetId, state.currentAgent).enabled) return state
+        const prefs = agentPrefs(useSettings.getState().settings, targetId, state.currentAgent)
+        if (state.draftAgentExplicit && !unavailable && prefs.enabled && agentChatEnabled(state.currentAgent, prefs)) return state
         // 探测切换草稿 Agent 时，清除上一个 Agent 留在输入框里的错误。
         return { currentAgent: nextAgent, draftAgentExplicit: false, error: null, access: resetDraftAccess(state.access) }
       })
@@ -391,6 +443,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     targetId: string,
     agent: AgentKind,
     threadId: string | null,
+    onError = (error: string) => set({ error }),
   ): Promise<void> => {
     if (!threadId) {
       set({ notice: t('当前没有运行中的 turn') })
@@ -407,7 +460,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
       await interruptTurn(session.rpc, threadId, turnId)
       set({ notice: t('已发送停止请求') })
     } catch (err) {
-      set({ error: friendlyError(err, t('中断失败')) })
+      onError(friendlyError(err, t('中断失败')))
     }
   }
 
@@ -580,12 +633,13 @@ export function createCodexSessions({ get, set }: CodexStore, {
     return () => {
       stopped = true
       clearInterval(archiveTimer)
+      for (const targetId of [...codexRechecks.keys()]) clearCodexRecheck(targetId)
       for (const off of offEvents) off()
       offEvents = []
       subscribed = false
     }
   }
 
-  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, configDirFor, probeAgent, probeAgents,
+  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, draftFor, configDirFor, probeAgent, probeAgents,
     interruptFor, requireThreadSession, withSession, init }
 }

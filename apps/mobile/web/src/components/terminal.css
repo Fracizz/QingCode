@@ -35,22 +35,57 @@
 }
 
 .qn-terminal-panel > * { flex-shrink: 0; }
+
+/* 新建终端对话的唯一等待：盖住整页，各阶段位置一致；返回键留在左上角，与标题栏同位。 */
+.qn-launch-wait {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--color-qn-bg);
+}
+
+.qn-launch-wait-back {
+  position: absolute;
+  top: var(--qn-top);
+  left: max(8px, env(safe-area-inset-left));
+}
+
+.qn-launch-wait-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  color: var(--color-qn-muted);
+}
 .qn-terminal-panel > .qn-note { margin-bottom: 0; }
+
+.qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel:has(> .qn-terminal-panel[data-chat]) {
+  overflow: clip;
+  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.qn-terminal-panel[data-chat] {
+  min-height: 0;
+  flex: 1 1 0;
+  gap: 0;
+}
 
 .qn-terminal-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  min-height: 40px;
+  gap: 6px;
+  min-height: 44px;
 }
 
-/* 标题栏一行：左侧终端名（下附项目名）兼作切换入口，右侧新建、操作、关闭。 */
+/* 终端名兼作会话切换入口，长标题只在剩余空间内截断。 */
 .qn-terminal-picker.qn-button {
   justify-content: flex-start;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   gap: 6px;
   border-radius: 12px;
   padding-inline: 6px 8px;
@@ -83,11 +118,116 @@
 }
 
 .qn-terminal-actions .qn-header-icon.qn-button {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border-radius: 50%;
 }
+
+.qn-terminal-views {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  flex-shrink: 0;
+  align-items: center;
+  height: 34px;
+  gap: 2px;
+  padding-inline: 2px;
+  border-radius: 12px;
+  background: var(--color-qn-segment-track);
+}
+
+.qn-terminal-views .qn-button {
+  position: relative;
+  min-height: 30px;
+  min-width: 44px;
+  gap: 5px;
+  padding: 0 10px;
+  border-radius: 10px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* 可见胶囊比标题栏矮，点按范围仍与两侧按钮等高。 */
+.qn-terminal-views .qn-button::after {
+  content: '';
+  position: absolute;
+  inset: -7px 0;
+}
+
+.qn-terminal-views .qn-button[aria-pressed="true"] {
+  background: var(--color-qn-segment-thumb);
+  color: var(--color-qn-segment-text);
+  font-weight: 600;
+}
+
+/* 窄屏保留两个文字标签和项目名，去掉重复的终端图标。 */
+@media (max-width: 460px) {
+  .qn-terminal-stage > .qn-chat-header:has(> .qn-terminal-views) {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  .qn-terminal-toolbar:has(.qn-terminal-views) { gap: 2px; }
+  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker > svg:first-child,
+  .qn-terminal-views svg { display: none; }
+  .qn-terminal-views { grid-template-columns: repeat(2, auto); }
+  .qn-terminal-views .qn-button { padding-inline: 5px; }
+}
+
+.qn-terminal-panel > .qn-terminal-stage {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  min-height: 132px;
+  min-width: 0;
+}
+
+.qn-terminal-panel[data-chat] > .qn-terminal-stage {
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  isolation: isolate;
+}
+
+.qn-terminal-stage > .qn-chat-header {
+  margin-top: calc(-1 * var(--qn-top));
+  padding-top: calc(6px + var(--qn-top));
+}
+
+.qn-terminal-raw {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* 隐藏的一侧保留尺寸和滚动位置，不参与当前聊天排版。 */
+.qn-terminal-stage > [data-covered] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 原生面板占用独立区域，键盘弹出时和聊天一起收缩。 */
+.qn-terminal-raw[data-inline] {
+  order: 1;
+  flex: 0 1 min(62%, 680px);
+  min-height: 0;
+  border-top: 1px solid var(--color-qn-divider);
+  background: var(--color-qn-bg);
+  box-shadow: var(--qn-float-shadow);
+  overflow: hidden auto;
+}
+.qn-terminal-stage:has(> .qn-terminal-raw[data-inline]) > .qn-chat-surface > :is(.qn-queue, .qn-chat-notices, .qn-composer-footer) {
+  display: none;
+}
+.qn-terminal-raw > * { flex-shrink: 0; }
 
 .qn-terminal-surface {
   position: relative;
@@ -109,6 +249,9 @@
 }
 
 .qn-terminal-host .xterm { height: 100%; }
+
+/* 纵向手势由终端按字符行处理，避免 WebView 接管并取消后续触摸事件。 */
+.qn-terminal-host .xterm-screen { touch-action: pan-x; }
 
 /* 覆盖 xterm 为链接和滚动条箭头设置的手形光标。 */
 .qn-terminal-host .xterm.xterm-cursor-pointer,
@@ -168,6 +311,76 @@
   box-shadow: 0 4px 16px var(--qn-composer-shadow);
 }
 
+/* 程序内滚动：沿用对话页的状态胶囊底色，贴近 xterm 右侧的留白。 */
+.qn-terminal-program-scroll {
+  position: absolute;
+  z-index: 6;
+  inset-inline-end: 2px;
+  inset-block-start: 50%;
+  display: grid;
+  grid-template-columns: 100%;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 28px;
+  height: min(124px, 100%);
+  border-radius: 999px;
+  background: var(--color-qn-status-dock);
+  box-shadow: 0 2px 8px var(--qn-composer-shadow);
+  user-select: none;
+  container: program-scroll / size;
+  color: var(--color-qn-accent);
+  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized),
+    background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
+}
+
+.qn-terminal-program-scroll[data-mode="page"] {
+  height: min(72px, 100%);
+  grid-template-rows: 1fr 1fr;
+}
+
+.qn-terminal-program-scroll .qn-button {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+}
+
+.qn-terminal-program-scroll .qn-button:active {
+  background: var(--color-qn-accent);
+  color: var(--color-qn-primary-text);
+}
+
+/* 可见宽度 28px，翻页与拖动的实际触摸区向两侧扩到 40px。 */
+.qn-terminal-program-scroll .qn-button::after,
+.qn-terminal-program-track::after {
+  position: absolute;
+  inset: 0 -2px 0 -10px;
+  content: '';
+}
+
+.qn-terminal-program-track {
+  position: relative;
+  min-height: 0;
+  touch-action: none;
+}
+
+/* 中间留空，拖动时整颗胶囊跟手，松开后再回到原位。 */
+.qn-terminal-program-scroll[data-dragging] {
+  background: var(--color-qn-accent);
+  color: var(--color-qn-primary-text);
+  transition-property: background-color, color;
+}
+
+/* 软键盘压缩输出区域后，轨道没有足够行程时让上下按钮平分胶囊。 */
+@container program-scroll (height < 112px) {
+  .qn-terminal-program-track { display: none; }
+  .qn-terminal-program-scroll .qn-button { height: 50cqh; }
+  .qn-terminal-program-scroll .qn-button:last-child { grid-row: -2; }
+}
+
 .qn-terminal-readable {
   flex: 1;
   min-height: 0;
@@ -204,6 +417,19 @@
   gap: 4px;
 }
 
+.qn-terminal-jump-keys {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.qn-terminal-jump-keys .qn-button {
+  padding-inline: 6px;
+  background: var(--color-qn-status-dock);
+  color: var(--color-qn-accent);
+}
+
 .qn-terminal-extra-keys {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
@@ -229,13 +455,28 @@
 }
 
 /*
- * 草稿框直接复用对话页的 .qn-composer（底色、投影、书写区与工具行），这里只对齐对话页的圆角与位置：
+ * 草稿框复用对话页的 .qn-composer 底色与投影：
  * 圆角取对话区的小圆角档；左右与对话页底栏同为距屏幕边 12px（页面已留 8px），底部留白与对话页一致。
  */
 .qn-terminal-composer {
   --qn-float-radius: var(--radius-md);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
   margin-inline: 4px;
   margin-block-end: max(0px, calc(18px - max(6px, env(safe-area-inset-bottom), var(--qn-corner-clearance))));
+}
+
+.qn-composer.qn-terminal-composer .qn-textarea {
+  field-sizing: content;
+  min-height: calc(1lh + 20px);
+  max-height: calc(3lh + 20px);
+  padding: 10px 8px 10px 12px;
+  overscroll-behavior: contain;
+}
+
+.qn-terminal-composer .qn-composer-actions {
+  margin-inline-end: 4px;
 }
 
 .qn-terminal-composer .qn-icon-button {
@@ -274,9 +515,9 @@
   color: var(--color-qn-text);
 }
 
-/* 切换终端列表：行内关闭按钮与批量管理。关闭按钮独立于切换按钮，保证 44px 触控区且不误触切换。 */
-.qn-terminal-option { gap: 0; padding-right: 2px; }
-.qn-terminal-option-close { min-width: 44px; min-height: 44px; flex-shrink: 0; }
+/* 左滑时行面遮住后方的关闭按钮，长标题限在当前行内。 */
+.qn-terminal-option { min-width: 0; }
+.qn-terminal-option > .qn-thread-content:active { background: var(--color-qn-card-highlight); }
 .qn-terminal-manage-head {
   display: flex;
   align-items: center;

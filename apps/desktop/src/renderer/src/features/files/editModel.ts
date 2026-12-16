@@ -1,6 +1,6 @@
 // 编辑态纯逻辑：换行、dirty / 只读判定、标签状态迁移、冲突决策；不触碰 IO。
 
-import { t } from '@qn/codex-client'
+import { isPdfPath, t } from '@qn/codex-client'
 import { fileKind } from './fileLinks'
 import type { Tab } from './filesModel'
 
@@ -35,7 +35,7 @@ export type ReadOnlyReason = 'binary' | 'image' | 'truncated' | 'diff' | null
 /** 只读原因集中判定，UI 与保存入口共用，避免两处规则不一致。 */
 export function readOnlyReason(tab: Pick<Tab, 'kind' | 'path' | 'binary' | 'truncated'>): ReadOnlyReason {
   if (tab.kind === 'diff') return 'diff'
-  if (tab.binary) return 'binary'
+  if (tab.binary || isPdfPath(tab.path)) return 'binary'
   if (fileKind(tab.path) === 'image') return 'image'
   if (tab.truncated) return 'truncated'
   return null

@@ -321,12 +321,13 @@ export class EventStreamController {
 
   /** 返回 true 表示正在或将要重新打开事件流，恢复由 onOpen 接手。 */
   setForeground(foreground: boolean, force = false): boolean {
+    // 锁屏期间的失败不计入提示，回到前台后重新确认。WebView 挂起时可能漏掉进后台的通知，因此先于状态比较。
+    this.firstFailureAt = null
+    this.reportedUnavailable = false
     if (foreground === this.foreground) {
       return foreground && force ? this.wake(true) : Boolean(this.opening) || !this.stream
     }
     this.foreground = foreground
-    // 锁屏期间的失败不计入提示，回到前台后重新确认。
-    this.firstFailureAt = null
     if (foreground) {
       this.attempts = 0
       if (force && this.opening) this.invalidateDial()
@@ -353,8 +354,10 @@ export class EventStreamController {
     const replaced = !this.networkOnline || routeChanged
     this.networkOnline = true
     if (replaced) {
-      // 旧网络的握手或错误即使迟到，也不能覆盖新路由的连接。
+      // 旧网络的握手或错误即使迟到，也不能覆盖新路由的连接。失败时长也按新路由重新计。
       this.invalidateDial()
+      this.firstFailureAt = null
+      this.reportedUnavailable = false
     }
     if (dial) this.wake(replaced)
   }

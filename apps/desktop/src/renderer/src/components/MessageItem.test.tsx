@@ -415,6 +415,26 @@ it('没有 onEdit 时不显示编辑按钮', async () => {
   }
 })
 
+it('发送失败的气泡可点「重新发送」，未确认送达不提供', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const retry = vi.fn()
+  const item = { kind: 'user', id: 'failed', text: '重发这条' } as const
+  try {
+    await act(() => root.render(<MessageItem item={{ ...item, sendError: 'failed' }} retryAction={{ disabled: false, onClick: retry }} />))
+    const button = Array.from(host.querySelectorAll('button')).find((node) => node.textContent === '重新发送')
+    await act(() => button!.click())
+    expect(retry).toHaveBeenCalledOnce()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')
+    await act(() => root.render(<MessageItem item={{ ...item, sendError: 'unconfirmed' }} />))
+    expect(Array.from(host.querySelectorAll('button')).some((node) => node.textContent === '重新发送')).toBe(false)
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('不改内容也能直接重发原文和附件', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
@@ -507,7 +527,7 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     const reference = host.querySelector<HTMLButtonElement>('.qn-user-attachment[aria-label="预览 image-2.webp"]')!
     expect(reference.hasAttribute('data-qn-tip')).toBe(false)
     await act(() => reference.click())
-    const dialog = host.querySelector('dialog[open]')!
+    const dialog = host.querySelector<HTMLDialogElement>('dialog[open]')!
     const press = (key: string) => act(() => dialog.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
     const position = () => dialog.querySelector('[aria-label="图片位置"]')?.textContent
     expect(position()).toBe('2 / 2')
@@ -517,10 +537,13 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     await act(() => second.dispatchEvent(new Event('load')))
     expect(dialog.querySelector('header')?.textContent).toContain('690 × 104')
     const panel = dialog.querySelector<HTMLElement>('.qn-image-preview-panel')!
-    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 690, 240))
+    const panelRect = vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 690, 240))
     await act(() => measurePreview([{ target: dialog, contentRect: new DOMRect(0, 0, 1000, 500) }]))
     const widthHandle = panel.querySelector<HTMLElement>('[aria-label="调整图片预览窗口宽度"]')!
     const heightHandle = panel.querySelector<HTMLElement>('[aria-label="调整图片预览窗口高度"]')!
+    const corners = panel.querySelectorAll<HTMLElement>('[data-preview-corner]')
+    expect(corners).toHaveLength(4)
+    expect(panel.querySelector('.qn-resizer-line, .qn-resizer-grip')).toBeNull()
     const drag = (handle: HTMLElement, dx: number, dy: number) => act(() => {
       Object.assign(handle, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() })
       for (const [type, clientX, clientY] of [['pointerdown', 0, 0], ['pointermove', dx, dy], ['pointerup', dx, dy]] as const) {
@@ -531,10 +554,22 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     await act(() => widthHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
     expect(position()).toBe('2 / 2')
     expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('680px')
-    await drag(widthHandle, 55, 0)
-    await drag(heightHandle, 0, 400)
+    await drag(widthHandle, 55, 80)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('240px')
+    await drag(heightHandle, 80, 400)
     expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
     expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('500px')
+    panelRect.mockReturnValue(new DOMRect(0, 0, 800, 500))
+    await drag(corners[0]!, 80, 50)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('640px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('400px')
+    panelRect.mockReturnValue(new DOMRect(0, 0, 640, 400))
+    await drag(corners[3]!, 200, 200)
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('800px')
+    expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('500px')
+    await act(() => dialog.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(dialog.open).toBe(true)
     const zoom = () => dialog.querySelector('[aria-label="图片缩放"] output')?.textContent
     const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
     const scroll = async (deltaY: number, ctrlKey: boolean) => {
@@ -556,6 +591,7 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     await click('最大化图片预览窗口')
     expect(panel.hasAttribute('data-expanded')).toBe(true)
     expect(widthHandle.isConnected).toBe(false)
+    expect(corners[0]!.isConnected).toBe(false)
     expect(zoom()).toBe('125%')
     await press('ArrowRight')
     expect(position()).toBe('2 / 2')
@@ -570,6 +606,9 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     await act(() => panel.querySelector('[aria-label="调整图片预览窗口高度"]')!
       .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
     expect(panel.style.getPropertyValue('--qn-preview-panel-height')).toBe('')
+    await act(() => panel.querySelector('[data-preview-corner]')!
+      .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    expect(panel.style.getPropertyValue('--qn-preview-panel-width')).toBe('')
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe(images[0])
     expect(dialog.querySelector('header')?.textContent).not.toContain('690 × 104')
     await click('关闭图片预览')
@@ -725,7 +764,7 @@ it('折叠工作过程和工具组不会挂载历史详情，展开工具组按�
     kind: 'command', id: `cmd-${index}`, command: `测试命令 ${index}`, status: 'completed',
     get output() { return readOutput() },
   }))
-  const button = (text: string) => [...host.querySelectorAll('button')].find((entry) => entry.textContent === text)!
+  const button = (text: string) => [...host.querySelectorAll('button')].find((entry) => entry.getAttribute('aria-label') === text)!
   try {
     await act(() => root.render(<WorkGroup durationMs={1000} entries={[
       { kind: 'tools', key: 'tools', items },
@@ -757,6 +796,26 @@ it('折叠工作过程和工具组不会挂载历史详情，展开工具组按�
     await toggle(workSummary)
     expect(host.querySelectorAll('details')).toHaveLength(1)
     expect(host.querySelector('strong')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('只在改动成功后把拟写入的文件显示为已编辑', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    const renderStatus = (status: string) => act(() => root.render(<MessageItem item={{
+      kind: 'fileChange', id: 'change', status, changes: [{ path: 'test.txt', kind: 'add' }],
+    }} />))
+    await renderStatus('inProgress')
+    expect(host.textContent).toContain('文件改动（1），等待结果')
+    await renderStatus('failed')
+    expect(host.textContent).toContain('文件改动未完成')
+    await renderStatus('completed')
+    expect(host.textContent).toContain('编辑了 1 个文件')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

@@ -121,6 +121,7 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
       codexPromptSuggestions?: boolean
       codexBackgroundTasks?: boolean
       claudeConfigDir?: string
+      claudeSdk?: boolean
       agent?: AgentKind
     }
     result: {

@@ -3,8 +3,8 @@ import { safeStorage, utilityProcess } from 'electron'
 type BackendChild = ReturnType<typeof utilityProcess.fork>
 
 type SecretRequest =
-  | { type: 'secret.encrypt'; id: string; text: string }
-  | { type: 'secret.decrypt'; id: string; encoded: string }
+  | { type: 'secret.encrypt'; id: string; text: string; requireSecureStorage?: boolean }
+  | { type: 'secret.decrypt'; id: string; encoded: string; requireSecureStorage?: boolean }
 
 type SecretResult =
   | { type: 'secret.result'; id: string; ok: true; value: string }
@@ -27,6 +27,10 @@ export function registerSecretHandlers(child: BackendChild): void {
     let result: SecretResult
     try {
       if (!safeStorage.isEncryptionAvailable()) throw new Error('unavailable')
+      if (message.requireSecureStorage === true && process.platform === 'linux' &&
+          ['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend())) {
+        throw new Error('unavailable')
+      }
       const value = message.type === 'secret.encrypt'
         ? safeStorage.encryptString(message.text).toString('base64')
         : safeStorage.decryptString(Buffer.from(message.encoded, 'base64'))

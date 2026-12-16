@@ -1,7 +1,7 @@
 import type { AgentAuthStatus } from '@qn/codex-client'
 import type { AgentKind } from '@qn/protocol'
 
-// 首次使用引导「检查 Agent」一步的纯逻辑：只依据 --version 探测结果与官方接口返回的认证状态判断，不读取凭据。
+// 首次使用引导「准备 AI 助手」一步的纯逻辑：只依据 --version 探测结果与官方接口返回的认证状态判断，不读取凭据。
 
 export type FirstRunAgentCheck = {
   /** undefined 表示尚未检测完成 */
@@ -27,6 +27,11 @@ export function firstRunAgentUsable(agent: AgentKind, check: FirstRunAgentCheck 
 /** 已安装但认证明确缺失，界面要展示登录命令。认证状态未知时不催促用户登录。 */
 export function firstRunAgentNeedsLogin(agent: AgentKind, check: FirstRunAgentCheck | undefined): boolean {
   return agent !== 'pi' && check?.found === true && check.auth === 'required'
+}
+
+/** 已安装，但官方程序没有给出明确的登录状态。要告诉用户仍可直接开始，否则这一步只剩跳过。 */
+export function firstRunAgentAuthUnknown(agent: AgentKind, check: FirstRunAgentCheck | undefined): boolean {
+  return agent !== 'pi' && check?.found === true && !firstRunAgentUsable(agent, check) && !firstRunAgentNeedsLogin(agent, check)
 }
 
 /** 默认 Agent：用户点选过且仍可用就保留，否则取第一个可用的。 */

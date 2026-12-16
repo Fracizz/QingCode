@@ -25,21 +25,44 @@ export function agentConversationMode(agent: AgentKind, stored: unknown): AgentC
 /** term.open 的 agent 参数：由 server 解析可执行文件并拼装启动命令，客户端不拼命令行。 */
 export type TermAgentLaunch = {
   kind: AgentKind
+  /** 从「新对话」进入终端聊天，用于首条消息前展示入口。普通终端和续接不设置。 */
+  newChat?: true
   /** 与 codex.open 同形的目标机路径与配置目录 */
   runtime?: ScheduleRuntime
   /** 接续的原会话 id */
   from?: string
   /** 为 true 时从原会话分出新会话，避免终端与对话进程同时写同一个会话 */
   fork?: boolean
+  /** 创建分支时通过官方 CLI 写入的新会话名称 */
+  forkName?: string
+  /** 仅 Claude 新建会话：沿用新对话的模型偏好，经官方 `--model` 只作用于本次会话 */
+  model?: string
+  /** 仅 Claude 新建会话：沿用新对话的思考强度偏好，经官方 `--effort` 只作用于本次会话 */
+  effort?: string
 }
+
+/** Claude 交互式 CLI `--effort` 接受的档位。 */
+export const TERMINAL_EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 /** 终端信息里的 Agent 元数据，供电脑和手机识别、接管与转回对话。 */
 export type TermAgentInfo = {
   kind: AgentKind
+  /** 仅从「新对话」进入且尚未提交首条消息时设置。 */
+  newChat?: true
   /** 终端里会话的 id；Codex 新建或分支时官方 CLI 不能预先指定，为空 */
   sessionId?: string
   from?: string
   fork?: boolean
+  /** 已传给 CLI 的分支名称，会话进入列表之前用于显示 */
+  forkName?: string
+}
+
+export const TERMINAL_FORK_NAME_LIMIT = 240
+
+export function normalizeTerminalForkName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const name = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim()
+  return Array.from(name).slice(0, TERMINAL_FORK_NAME_LIMIT).join('').trimEnd() || undefined
 }
 
 // 会话 id 会拼进 Shell 命令行，只接受字母、数字与少量分隔符，杜绝注入。
@@ -61,11 +84,13 @@ export function agentTerminalPresetsSessionId(kind: AgentKind, launch: { from?: 
  * 交互式 CLI 的官方参数。新建会话时 sessionId 由调用方生成；接续时 from 为原会话。
  * Claude：--session-id / --resume / --fork-session；Codex：resume / fork 子命令；pi：--session-id / --session / --fork。
  */
-export function agentTerminalArgs(kind: AgentKind, launch: { sessionId?: string; from?: string; fork?: boolean }): string[] {
+export function agentTerminalArgs(kind: AgentKind, launch: { sessionId?: string; from?: string; fork?: boolean; model?: string; effort?: string }): string[] {
   const { sessionId, from, fork } = launch
   switch (kind) {
     case 'claude':
-      if (!from) return sessionId ? ['--session-id', sessionId] : []
+      // 模型与强度只用于新建会话；续接和分支沿用原会话自身的配置。
+      if (!from) return [...(sessionId ? ['--session-id', sessionId] : []),
+        ...(launch.model ? ['--model', launch.model] : []), ...(launch.effort ? ['--effort', launch.effort] : [])]
       if (!fork) return ['--resume', from]
       return [...(sessionId ? ['--session-id', sessionId] : []), '--fork-session', '--resume', from]
     case 'codex':

@@ -124,6 +124,12 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
 
     await open('项目')
     expect(option('未信任项目')).toBeUndefined()
+    const projectSearch = document.querySelector<HTMLInputElement>('input[aria-label="搜索项目名称或路径"]')!
+    await enter(projectSearch, '/othr')
+    expect(option('当前项目')).toBeUndefined()
+    await enter(projectSearch, '不存在')
+    expect(document.body.textContent).toContain('没有匹配的项目')
+    await enter(projectSearch, '另项 本机')
     await choose('另一个项目')
     expect(refreshThreads).toHaveBeenLastCalledWith({ targetId: 'local', cwd: '/other' })
     expect(trigger('选择对话').textContent).toContain('选择当前项目的对话')
@@ -156,6 +162,16 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     expect(save.disabled).toBe(true)
     expect(feedback.textContent).toContain('HH:MM')
     await enter(time, '23:00')
+
+    await open('时区')
+    const zoneSearch = document.querySelector<HTMLInputElement>('input[aria-label="搜索时区"]')!
+    expect(document.querySelector('[role="option"]')?.textContent).toContain('系统时区')
+    await enter(zoneSearch, 'UTC+9')
+    expect(option('Asia/Tokyo')).toBeDefined()
+    expect(option('Asia/Shanghai')).toBeUndefined()
+    await enter(zoneSearch, 'tokyo')
+    await choose('Asia/Tokyo')
+    expect(trigger('时区').textContent).toBe('Asia/Tokyo')
 
     const timePicker = trigger('选择运行时间')
     await act(() => timePicker.click())

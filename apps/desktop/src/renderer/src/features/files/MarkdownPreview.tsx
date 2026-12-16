@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { ArrowDownToLine, MessageSquarePlus } from 'lucide-react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { isWebLink, t } from '@qn/codex-client'
+import { addMarkdownSourceLines, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
+import { MermaidBlock } from '../../components/MermaidBlock'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
 import { addHeadingIds } from '../../lib/markdownHeadings'
@@ -12,7 +14,7 @@ import { openFile } from '../workspace/openers'
 import { parseFileHref } from './fileLinks'
 import { createMarkdownLink, qnUrlTransform } from './integrations'
 import { CopyLinkTextItem, LinkMenuItems } from './LinkMenu'
-import { addMarkdownSourceLines, markdownSelectionLines } from './markdownSourceLines'
+import { markdownSelectionLines } from './markdownSourceLines'
 
 function jumpToHeading(preview: HTMLDivElement | null, href: string): void {
   let id = href.slice(1)
@@ -27,10 +29,12 @@ function jumpToHeading(preview: HTMLDivElement | null, href: string): void {
   destination?.focus({ preventScroll: true })
 }
 
-export function MarkdownPreview({ content, targetId, cwd, referencePath, onAddReference, onViewSource }: {
+export function MarkdownPreview({ content, targetId, cwd, line, locationRequestId, referencePath, onAddReference, onViewSource }: {
   content: string
   targetId: string
   cwd: string
+  line?: number
+  locationRequestId?: string
   referencePath?: string
   onAddReference: (reference: string) => boolean
   onViewSource: () => void
@@ -38,9 +42,27 @@ export function MarkdownPreview({ content, targetId, cwd, referencePath, onAddRe
   const preview = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState({ selection: '', href: '', label: '', reference: '' })
   const addedToChat = useRef(false)
+  const located = useRef<string | number>(undefined)
+  useLayoutEffect(() => {
+    const request = locationRequestId ?? line
+    if (line && located.current !== request && scrollToMarkdownLine(preview.current, line)) located.current = request
+  }, [content, line, locationRequestId])
   const components = useMemo<Components>(() => {
     const FileLink = createMarkdownLink(() => ({ targetId, cwd }), { withMenu: false })
     return {
+      pre: ({ node, ...props }) => {
+        const code = node?.children[0]
+        // 行引用插件给文字包了一层 span，保留 pre 的源码位置供选区引用。
+        if (code?.type === 'element' && code.tagName === 'code' &&
+          String(code.properties.className).toLowerCase() === 'language-mermaid') {
+          const span = code.children[0]
+          const text = span?.type === 'element' ? span.children[0] : span
+          if (text?.type === 'text') return <div data-qn-source-start={node?.position?.start.line} data-qn-source-end={node?.position?.end.line}>
+            <MermaidBlock code={text.value} />
+          </div>
+        }
+        return <pre {...props} />
+      },
       a: ({ href, node, className, title, ...props }) => {
         if (!href?.startsWith('#')) return <FileLink {...props} href={href} node={node} className={className} title={title} />
         return <a {...props} href={href} className={cn('text-qn-accent underline-offset-2 hover:underline', className)}
@@ -78,7 +100,8 @@ export function MarkdownPreview({ content, targetId, cwd, referencePath, onAddRe
             })
           }}
           className="qn-scroll qn-markdown qn-file-preview min-h-0 flex-1 overflow-auto px-4 py-3 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[addHeadingIds, addMarkdownSourceLines]} urlTransform={qnUrlTransform} components={components}>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[addHeadingIds, [addMarkdownSourceLines, { wrapText: true }]]}
+            urlTransform={qnUrlTransform} components={components}>
             {content}
           </ReactMarkdown>
         </div>

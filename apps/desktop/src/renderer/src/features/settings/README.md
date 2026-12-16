@@ -79,9 +79,16 @@ type AppSettingsPatch = {
 - renderer 经 `features/workspace/serverCall.ts` 的 `serverCall(targetId, 'agent.probe', { agent, path? })` 调用；目标 `target.state !== 'ready'` 时按钮禁用并显示「连接后检测」。
 - 「检测认证」单独调用 `agent.authStatus`，传入当前可执行路径、配置目录和适用的 pi 提供方。查询只显示认证状态，细节见 [Agent 适配规范 §7](../../../../../../../docs/agent-adapters.md#7-进程安装与探测)。
 
-## 手机连接 / 关于
+## 导入与导出
 
-- 侧栏和命令面板的「手机连接」入口打开设置页的手机连接分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
+- `ConfigTransferSection` 调用 `config.describe`（明细）、`config.export` 和 `config.import`，文件经 main 的系统对话框读写（`main/configFile.ts`）。
+- 格式、校验与加密在 `backend/configTransfer/configFile.ts`，对应关系在 `matchConfig.ts`，合并写入在 `importConfig.ts`。格式不兼容的改动要提升 `CONFIG_VERSION`。
+- 新增 `settings.json` 字段会随 `sanitizeAppSettings` 自动导出。若它能放宽权限或指定可执行文件，要在 `mergeImportedSettings` 里受 `keepTrust` 控制。
+- 新增 `localStorage` 偏好要在 `configPreferences.ts` 登记，值里含连接或项目 id 的放入对应列表以便换算。
+
+## 移动端访问 / 关于
+
+- 侧栏和命令面板的「移动端访问」入口打开设置页的移动端访问分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
 - 关于页写明「QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号」（合规 §5），并给出开源组件占位。
 - 登录说明是静态文案。Codex 使用 `codex login`。Claude 在目标机上的官方 `claude` 中运行 `/login`。pi 在官方程序中完成提供方配置，且标注「pi 不经审批直接执行工具」。设置页不读取凭据或提供登录入口。
 

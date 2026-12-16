@@ -62,6 +62,7 @@ export type Connection = {
   desktopName: string
   createdAt: number
   pairingId?: string
+  lan?: string
 }
 
 export type ConnectionStatus = 'unknown' | 'checking' | 'online' | 'offline' | 'mismatch'
@@ -82,6 +83,7 @@ export type ConnectionDraft = {
   port: number
   fp: string
   code: string
+  lan?: string
 }
 
 export type Credentials = { password?: string; passphrase?: string; remember?: boolean }

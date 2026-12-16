@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef } from 'react'
-import { modelSpeedOptions, estimatedTurnUsage, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
+import { claudeFastModeNotice, modelSpeedOptions, estimatedTurnUsage, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, RotateCw, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -11,7 +11,7 @@ import {
   filterModels,
   localizeModelDescription,
   resolveSelection,
-  type ModelPrefs,
+  type ModelOption, type ModelPrefs,
 } from '../lib/models'
 import { useSetting, useSettings } from '../features/settings/settingsStore'
 import { useCodex } from '../store/codex'
@@ -21,10 +21,10 @@ import { LoadingIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { PopoverContent, PopoverRoot, PopoverTrigger, Tip } from './primitives'
 import { SearchField } from './SearchField'
-import { EmptyState, ErrorNote, IconButton, Spinner } from './ui'
+import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 const MODEL_LIST_RETRY_MS = 3_000
-const triggerClass ='qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
+const modelTriggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
 
 /**
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
@@ -55,13 +55,6 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const open = controlledOpen ?? ownOpen
   const setOpen = onOpenChange ?? setOwnOpen
   const ensureOpen = useCodex((s) => s.ensureOpen)
-  const [query, setQuery] = useState('')
-  // 管理模式：列出全部模型，点行切换隐藏；名单存在电脑设置里，手机经网关只读同一份。
-  const [managing, setManaging] = useState(false)
-  const hiddenList = useSetting((settings) => settings.general.hiddenModels?.[agent])
-  const updateSettings = useSettings((s) => s.update)
-  const searchRef = useRef<HTMLInputElement>(null)
-
   const savedConfig = useCodex((s) => {
     const thread = threadId ? s.sessions[key]?.state?.threads[threadId] : undefined
     return thread?.lastTurnConfig ?? thread?.savedConfig
@@ -119,13 +112,10 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
   const speeds = modelSpeedOptions(agent, selection.model)
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
-  const { name, effort, tooltip } = modelPickerLabels(selection.model, hiddenList, effortLabel(selection.effort))
-  const filtered = useMemo(() => filterModels(models, query), [models, query])
-  const visible = useMemo(
-    () => managing ? filtered : withoutHiddenModels(filtered, hiddenList),
-    [managing, filtered, hiddenList],
-  )
-
+  // Claude 快速模式会额外计费，开启前单独确认。换会话或模型后作废。
+  const [confirmFast, setConfirmFast] = useState(false)
+  useEffect(() => { setConfirmFast(false) }, [targetId, agent, threadId, selection.model?.model, speeds.length])
+  const { name, effort, tooltip } = modelPickerLabels(selection.model, effortLabel(selection.effort))
   const empty = models.length === 0 && !list?.loading && !list?.error
   if (!rpc || (!open && empty && agent !== 'pi')) return null
 
@@ -135,33 +125,172 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
     pickPrefs({ model, ...(option && prefs.effort && !option.efforts.some((e) => e.value === prefs.effort) ? { effort: null } : {}) })
   }
 
+  return <>
+    <ModelPickerPopover agent={agent} open={open} setOpen={setOpen} models={models}
+      selectedModel={selection.model?.model} pick={pick} loading={list?.loading} error={list?.error}
+      reload={(refresh) => void load(targetId, agent, rpc, true, refresh)}
+      trigger={{ label: t('选择模型与推理强度'), name, effort, tooltip: selection.model ? tooltip : undefined, speed: selectedSpeed }}>
+      {selection.model && <ModelSettings efforts={selection.model.efforts} selectedEffort={selection.effort}
+        speeds={speeds} selectedSpeed={selection.serviceTier}
+        onEffort={(effort) => pickPrefs({ effort })} onSpeed={(serviceTier) => {
+          if (agent !== 'claude' || !serviceTier) return pickPrefs({ serviceTier })
+          if (serviceTier === selection.serviceTier) return
+          setOpen(false)
+          setConfirmFast(true)
+        }} />}
+    </ModelPickerPopover>
+    {confirmFast && (
+      <Modal title={t('速度')} onClose={() => setConfirmFast(false)}
+        footer={<div className="flex justify-end gap-2">
+          <button type="button" className="qn-button-subtle" onClick={() => setConfirmFast(false)}>{t('取消')}</button>
+          <button type="button" className="qn-button" onClick={() => {
+            setConfirmFast(false)
+            pickPrefs({ serviceTier: 'fast' })
+          }}>{t('确认切换')}</button>
+        </div>}>
+        <p className="text-ui text-qn-muted">{claudeFastModeNotice()}</p>
+      </Modal>
+    )}
+  </>
+}
+
+export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, onEffort, onSpeed, disabled }: {
+  efforts: ModelOption['efforts']
+  selectedEffort?: string | null
+  speeds: ReturnType<typeof modelSpeedOptions>
+  selectedSpeed?: string | null
+  disabled?: boolean
+  onEffort: (value: string) => void
+  onSpeed: (id: string | null) => void
+}) {
+  if (!efforts.length && !speeds.length) return null
+  // 七档时收紧间距，英文名称较长，让分段控件独占一行并按按钮换行。
+  const compactEfforts = efforts.length > 6
+  return (
+    <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
+      {efforts.length > 0 && (
+        <div className={cn('flex items-center justify-between gap-x-3 gap-y-1', compactEfforts && 'flex-wrap')}>
+          <span className="shrink-0 text-ui-sm text-qn-muted">{t('推理强度')}</span>
+          <div
+            className={cn('qn-segment flex flex-wrap justify-end',
+              compactEfforts ? 'grow basis-72 gap-0.5 [&:lang(en)]:basis-full' : 'gap-1')}
+            role="radiogroup"
+            aria-label={t('推理强度')}
+          >
+            {efforts.map((effort) => {
+              const active = effort.value === selectedEffort
+              const button = (
+                <button
+                  key={effort.value}
+                  type="button"
+                  role="radio"
+                  disabled={disabled}
+                  aria-checked={active}
+                  className={cn('h-8 flex-1 whitespace-nowrap text-ui-sm',
+                    compactEfforts ? 'px-1 [&:lang(en)]:basis-1/5' : 'px-2.5')}
+                  onClick={() => onEffort(effort.value)}
+                >
+                  {effortLabel(effort.value)}
+                </button>
+              )
+              const hint = effortHint(effort.value, effort.description)
+              return hint ? (
+                <Tip key={effort.value} label={hint}>
+                  {button}
+                </Tip>
+              ) : (
+                button
+              )
+            })}
+          </div>
+        </div>
+      )}
+      {speeds.length > 0 && (
+        <div className="flex items-center justify-between gap-3">
+          <span className="shrink-0 text-ui-sm text-qn-muted">{t('速度')}</span>
+          <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('速度')}>
+            {speeds.map((speed) => (
+              <button key={speed.id ?? ''} type="button" role="radio"
+                disabled={disabled}
+                aria-checked={selectedSpeed === speed.id}
+                data-qn-tip={speed.description || undefined}
+                className="h-8 whitespace-nowrap px-2.5 text-ui-sm"
+                onClick={() => onSpeed(speed.id)}>
+                {speed.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 共用列表、搜索和隐藏设置，底部控件由实际会话能力提供。 */
+export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel, pick, loading, error,
+  reload, source, trigger, lockedReason, actions, children }: {
+  agent: AgentKind
+  open: boolean
+  setOpen: (open: boolean) => void
+  models: ModelOption[]
+  selectedModel?: string
+  pick: (model: string) => void
+  loading?: boolean
+  error?: string | null
+  reload: (refresh: boolean) => void
+  source?: string
+  actions?: ReactNode
+  lockedReason?: string
+  trigger: {
+    label: string
+    name: string
+    effort?: string
+    tooltip?: string
+    speed?: { label: string; boltCount: number }
+    disabled?: boolean
+  }
+  children: ReactNode
+}) {
+  const { name, effort, tooltip, speed: selectedSpeed } = trigger
+  const [query, setQuery] = useState('')
+  // 管理模式：列出全部模型，点行切换隐藏；名单存在电脑设置里，手机经网关只读同一份。
+  const [managing, setManaging] = useState(false)
+  const hiddenList = useSetting((settings) => settings.general.hiddenModels?.[agent])
+  const updateSettings = useSettings((s) => s.update)
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  const filtered = useMemo(() => filterModels(models, query), [models, query])
+  const visible = useMemo(
+    () => managing ? filtered : withoutHiddenModels(filtered, hiddenList),
+    [managing, filtered, hiddenList],
+  )
+
   const toggleHidden = (model: string) => {
     const next: HiddenModels = {}
     next[agent] = toggleHiddenModel(hiddenList, model)
     void updateSettings({ general: { hiddenModels: next } })
   }
 
+  useEffect(() => {
+    if (!open) {
+      setQuery('')
+      setManaging(false)
+    }
+  }, [open])
+
   return (
-    <PopoverRoot
-      open={open}
-      onOpenChange={(value) => {
-        setOpen(value)
-        if (!value) {
-          setQuery('')
-          setManaging(false)
-        }
-      }}
-    >
+    <PopoverRoot open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={triggerClass}
-          aria-label={t('选择模型与推理强度')}
+          className={modelTriggerClass}
+          disabled={trigger.disabled}
+          aria-label={trigger.label}
           aria-description={selectedSpeed?.label}
-          data-qn-tip={open || !selection.model ? undefined : tooltip}
+          data-qn-tip={open ? undefined : tooltip}
           data-qn-tip-align="start"
         >
-          {list?.loading && models.length === 0 ? (
+          {loading && models.length === 0 ? (
             <LoadingIcon size={13} />
           ) : selectedSpeed && selectedSpeed.boltCount > 0 && (
             <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
@@ -175,19 +304,26 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           )}
           <span className="truncate">{name}</span>
           {effort && <span className="shrink-0">· {effort}</span>}
-          <ChevronDown size={14} className="shrink-0" />
+          <ChevronDown size={14} className="shrink-0" aria-hidden />
         </button>
       </PopoverTrigger>
       <PopoverContent
         side="top"
         align="start"
         className="qn-chat-float qn-scroll flex max-h-(--radix-popover-content-available-height) w-[min(420px,calc(100vw-32px))] flex-col overflow-y-auto overscroll-contain p-0"
+        onEscapeKeyDown={(event) => {
+          if (query && document.activeElement === searchRef.current) {
+            event.preventDefault()
+            setQuery('')
+          }
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           searchRef.current?.focus({ preventScroll: true })
         }}
       >
         <SearchField
+          onClear={query ? () => setQuery('') : undefined}
           ref={searchRef}
           label={t('搜索模型')}
           boxed
@@ -197,30 +333,32 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && visible[0] && !managing) {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && visible[0] && !managing && !lockedReason) {
               event.preventDefault()
               pick(visible[0].model)
               setQuery('')
             }
           }}
         />
+        {lockedReason && <p role="status" className="shrink-0 px-3.5 pb-2 text-ui-sm text-qn-muted">{lockedReason}</p>}
         {models.length > 0 && (
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-qn-border px-3.5 py-1.5">
             <span className="min-w-0 truncate text-ui-sm text-qn-muted">
               {managing
                 ? t('隐藏的模型不会出现在电脑和手机的模型列表中')
-                : hiddenList?.length ? t('{count} 个模型已隐藏', { count: hiddenList.length }) : ''}
+                : hiddenList?.length ? t('{count} 个模型已隐藏', { count: hiddenList.length }) : source}
             </span>
             <span className="flex shrink-0 items-center gap-0.5">
+            {actions}
             <IconButton
               size="sm"
               className="h-7 w-7"
               // pi 只在进程启动时加载模型配置，刷新会重启空闲的 Pi 进程。
               label={agent === 'pi' ? t('刷新模型列表（重新读取 Pi 模型配置）') : t('刷新模型列表')}
-              disabled={list?.loading}
-              onClick={() => void load(targetId, agent, rpc, true, true)}
+              disabled={loading}
+              onClick={() => reload(true)}
             >
-              <RotateCw size={13} className={cn(list?.loading && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+              <RotateCw size={13} className={cn(loading && 'animate-spin motion-reduce:animate-none')} aria-hidden />
             </IconButton>
             <button
               type="button"
@@ -239,20 +377,20 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
 
         <div className="qn-scroll min-h-12 max-h-80 space-y-1 overflow-y-auto p-1.5" role="listbox" aria-label={t('模型')}>
           <ErrorNote
-            message={list?.error ?? null}
+            message={error ?? null}
             variant="compact"
-            onRetry={() => void load(targetId, agent, rpc, true)}
+            onRetry={() => reload(false)}
           />
-          {list?.loading && models.length === 0 && (
+          {loading && models.length === 0 && (
             <div className="px-2.5 py-3"><Spinner label={t('正在加载模型…')} /></div>
           )}
-          {!list?.loading && visible.length === 0 && models.length > 0 && (
+          {!loading && visible.length === 0 && models.length > 0 && (
             <EmptyState className="px-2.5 py-3 leading-5">{t('没有匹配的模型')}</EmptyState>
           )}
-          {agent === 'pi' && empty && (
+          {agent === 'pi' && !models.length && !loading && !error && (
             <EmptyState className="px-2.5 py-3 leading-5">
               <p>{t('暂无可用模型。请在目标机器的 Pi 中配置模型后重试。')}</p>
-              <button type="button" className={triggerClass} onClick={() => void load(targetId, agent, rpc, true)}>
+              <button type="button" className={modelTriggerClass} onClick={() => reload(false)}>
                 {t('重新加载')}
               </button>
             </EmptyState>
@@ -275,11 +413,13 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
             )
           })}
           {!managing && visible.map((model) => {
-            const selected = model.model === selection.model?.model
+            const selected = model.model === selectedModel
             return (
               <ListOption
                 key={model.id}
                 selected={selected}
+                disabled={!!lockedReason}
+                data-qn-tip={model.resolvedModel ?? model.model}
                 className="px-3 py-2.5"
                 onClick={() => pick(model.model)}
               >
@@ -291,62 +431,13 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
                     </span>
                   )}
                 </span>
-                {selected && <Check size={16} className="shrink-0 text-qn-text" />}
+                {selected && <Check size={16} className="shrink-0 text-qn-accent" aria-hidden />}
               </ListOption>
             )
           })}
         </div>
 
-        {selection.model && (selection.model.efforts.length > 0 || speeds.length > 0) && (
-          <div className="shrink-0 space-y-2 border-t border-qn-border px-3.5 py-3">
-            {selection.model.efforts.length > 0 && (
-              <div className="flex items-center justify-between gap-3">
-                <span className="shrink-0 text-ui-sm text-qn-muted">{t('推理强度')}</span>
-                <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('推理强度')}>
-                  {selection.model.efforts.map((effort) => {
-                    const active = effort.value === selection.effort
-                    const button = (
-                      <button
-                        key={effort.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        className="h-8 flex-1 whitespace-nowrap px-2.5 text-ui-sm"
-                        onClick={() => pickPrefs({ effort: effort.value })}
-                      >
-                        {effortLabel(effort.value)}
-                      </button>
-                    )
-                    const hint = effortHint(effort.value, effort.description)
-                    return hint ? (
-                      <Tip key={effort.value} label={hint}>
-                        {button}
-                      </Tip>
-                    ) : (
-                      button
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-            {speeds.length > 0 && (
-              <div className="flex items-center justify-between gap-3">
-                <span className="shrink-0 text-ui-sm text-qn-muted">{t('速度')}</span>
-                <div className="qn-segment flex flex-wrap justify-end gap-1" role="radiogroup" aria-label={t('速度')}>
-                  {speeds.map((speed) => (
-                    <button key={speed.id ?? ''} type="button" role="radio"
-                      aria-checked={selection.serviceTier === speed.id}
-                      data-qn-tip={speed.description || undefined}
-                      className="h-8 whitespace-nowrap px-2.5 text-ui-sm"
-                      onClick={() => pickPrefs({ serviceTier: speed.id })}>
-                      {speed.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+        {children}
       </PopoverContent>
     </PopoverRoot>
   )

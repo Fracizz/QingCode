@@ -15,6 +15,8 @@ import android.net.Uri;
 import android.os.PersistableBundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 
 import org.json.JSONException;
@@ -74,6 +76,9 @@ public final class NativeBridge {
     }
   };
 
+  // 按请求顺序读写同一份 Hub 登录，即使 WebView 在请求过程中重建也保持顺序。
+  private static final ExecutorService HUB_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
+
   private final Activity activity;
   private final Context appContext;
   private final Callback callback;
@@ -83,6 +88,7 @@ public final class NativeBridge {
   private final AppUpdates updates;
   private final SecureStorage storage;
   private final String storageError;
+  private final NativeHub hub;
   private final ExecutorService executor;
   private final ScheduledExecutorService watchdog;
   private final ConcurrentHashMap<String, EventStream> streams = new ConcurrentHashMap<>();
@@ -145,6 +151,7 @@ public final class NativeBridge {
     }
     this.storage = created;
     this.storageError = error;
+    this.hub = created == null ? null : new NativeHub(created);
     this.executor = Executors.newCachedThreadPool(THREAD_FACTORY);
     this.watchdog = Executors.newSingleThreadScheduledExecutor(THREAD_FACTORY);
     this.watchdog.scheduleAtFixedRate(new Runnable() {
@@ -187,8 +194,9 @@ public final class NativeBridge {
     }
     final JSONObject finalParams = params;
     final EventDial dial = "events.open".equals(method) ? beginEventDial(params.optString("attempt", "")) : null;
+    final boolean hubMethod = method.startsWith("hub.");
     try {
-      executor.execute(new Runnable() {
+      (hubMethod ? HUB_EXECUTOR : executor).execute(new Runnable() {
         @Override public void run() {
           try {
             if (dial != null) openEvents(requestId, finalParams, dial);
@@ -327,6 +335,7 @@ public final class NativeBridge {
     if ("clipboard.write".equals(method)) return writeClipboard(params);
     if ("table.saveCsv".equals(method)) return saveTableCsv(params);
     if ("images.pick".equals(method)) return inputs.pickImages(params);
+    if ("keyboard.show".equals(method)) return showKeyboard();
     if ("download.start".equals(method)) {
       Object result = downloads.start(params);
       if (result != JSONObject.NULL) requestDownloadNotifications();
@@ -345,7 +354,34 @@ public final class NativeBridge {
     if ("updates.install".equals(method)) return updates.install(params);
     if ("storage.get".equals(method)) return storageGet(params);
     if ("storage.set".equals(method)) return storageSet(params);
+    if (method.startsWith("hub.")) return dispatchHub(method, params);
     throw new BridgeException("unsupported", "不支持的原生方法");
+  }
+
+  private JSONObject dispatchHub(String method, JSONObject params) throws Exception {
+    if (hub == null) throw new BridgeException("storage", "无法从系统凭据存储读取已保存的 Hub 登录信息。");
+    switch (method) {
+      case "hub.login": return hub.login(params.opt("code"));
+      case "hub.status": return hub.status();
+      case "hub.logout": return hub.logout();
+      case "hub.devices": return hub.devices();
+      case "hub.revoke": return hub.revoke(params.opt("id"));
+      default: throw new BridgeException("unsupported", "不支持的原生方法");
+    }
+  }
+
+  /**
+   * 页面已把焦点放进输入框后弹出输入法。WebView 里没有用户手势的 focus() 不会弹出键盘，
+   * 例如选完图片、上传结束后回到终端草稿框。
+   */
+  private boolean showKeyboard() {
+    activity.runOnUiThread(() -> {
+      View view = activity.getCurrentFocus();
+      if (view == null) return;
+      InputMethodManager manager = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+      if (manager != null) manager.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
+    });
+    return true;
   }
 
   private void requestDownloadNotifications() {
@@ -367,7 +403,7 @@ public final class NativeBridge {
     String code = params.optString("code", "");
     if (code.isEmpty()) throw new BridgeException("bad_request", "缺少配对密码");
     String deviceName = params.optString("deviceName", "").trim();
-    if (deviceName.isEmpty()) deviceName = safeDeviceName();
+    if (deviceName.isEmpty()) deviceName = DeviceName.get();
     JSONObject body = new JSONObject();
     body.put("code", code);
     body.put("deviceName", deviceName);
@@ -723,18 +759,6 @@ public final class NativeBridge {
       }
     }
     return key;
-  }
-
-  private static String safeDeviceName() {
-    String model = Build.MODEL == null ? "Android" : Build.MODEL.trim();
-    if (model.isEmpty()) model = "Android";
-    if (model.length() > 80) model = model.substring(0, 80);
-    StringBuilder out = new StringBuilder();
-    for (int i = 0; i < model.length(); i++) {
-      char ch = model.charAt(i);
-      out.append(ch < 0x20 || ch == 0x7f ? ' ' : ch);
-    }
-    return out.toString();
   }
 
   private String ack(Object id, boolean queued, String error) {

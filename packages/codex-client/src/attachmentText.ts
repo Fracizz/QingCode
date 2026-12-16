@@ -5,9 +5,12 @@ import type { splitUserText } from './userText'
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 export const IMAGE_NOTE = '附图编号（按本条消息中图片的先后顺序）：'
 
-/** 图片随消息单独发送，编号让模型能按文件名引用原图。 */
+/**
+ * 图片随消息单独发送，编号让模型能按文件名引用原图。
+ * 只有一张图时引用不会有歧义，不再追加，回读历史时由 splitUserText 按正文里唯一的图片引用还原文件名。
+ */
 export function appendImageNote(text: string, imageNames: readonly string[]): string {
-  if (!imageNames.some((name) => text.includes(`[${name}]`))) return text
+  if (imageNames.length < 2 || !imageNames.some((name) => text.includes(`[${name}]`))) return text
   const lines = imageNames.map((name, index) => `${index + 1}. [${name}]`).join('\n')
   return `${text}\n\n${IMAGE_NOTE}\n${lines}`
 }
@@ -118,10 +121,42 @@ export function stripAttachmentPlaceholders(value: string, attachments: readonly
   return value
 }
 
+/** 发送失败时合并原稿和等待期间的新输入，避免同名附件指向错误的文件。 */
+export function mergeDraftInput<T extends { name: string }>(
+  earlier: { text: string; attachments: readonly T[] }, later: { text: string; attachments: readonly T[] },
+) {
+  const labels = new Set(earlier.attachments.map(({ name }) => imagePlaceholder(name)))
+  const names = [...earlier.attachments, ...later.attachments].map(({ name }) => name)
+  const renamed = new Map<string, string>()
+  const attachments = [...earlier.attachments]
+  for (const item of later.attachments) {
+    if (earlier.attachments.includes(item)) continue
+    const label = imagePlaceholder(item.name)
+    if (!labels.has(label)) {
+      attachments.push(item)
+      continue
+    }
+    const name = uniqueImageName(item.name, names)
+    names.push(name)
+    renamed.set(label, imagePlaceholder(name))
+    attachments.push({ ...item, name })
+  }
+  const pattern = attachmentTextPattern(renamed.keys())
+  const text = pattern ? later.text.replace(new RegExp(pattern.source, 'g'), (token) => renamed.get(token) ?? token) : later.text
+  return { text: [earlier.text, text].filter(Boolean).join('\n\n'), attachments }
+}
+
 export function attachmentTextPattern(tokens: Iterable<string>): RegExp | null {
   const escaped = [...tokens].sort((a, b) => b.length - a.length)
     .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   return escaped.length ? new RegExp(`(${escaped.join('|')})`) : null
+}
+
+/** 把正文里的完整文件名换成输入框使用的短标签，是 composeAttachmentText 的逆操作。 */
+export function attachmentDraftText(value: string, attachments: readonly { name: string }[]): string {
+  const labels = new Map(attachments.map(({ name }) => [attachmentReferenceText(name), imagePlaceholder(name)]))
+  const pattern = attachmentTextPattern(labels.keys())
+  return pattern ? value.replace(new RegExp(pattern, 'g'), (token) => labels.get(token) ?? token) : value
 }
 
 /** 有正文时还原标签全名，并让模型能按编号找到引用的图片。 */

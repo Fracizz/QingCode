@@ -72,3 +72,181 @@
 .qn-message-table-scroll thead:last-child > tr:last-child > th {
   border-block-end: 0;
 }
+
+.qn-table-chart-toggle[aria-pressed="true"] {
+  background: var(--color-qn-control-active, var(--color-qn-active));
+  color: var(--color-qn-text);
+}
+
+.qn-table-preview-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 矮窗口先滚动图表设置，回退到原表时仍保留可滚动的表格区域。 */
+.qn-table-preview-body > .qn-table-chart + .qn-message-table-scroll {
+  min-height: min(6rem, 35dvh);
+}
+
+.qn-table-chart {
+  flex: none;
+  padding: 12px clamp(8px, 2vw, 12px);
+}
+
+.qn-table-chart-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
+  max-width: 510px;
+  margin: 0 auto 12px;
+}
+
+.qn-table-chart-types {
+  display: flex;
+  grid-column: 1 / -1;
+}
+
+.qn-table-chart-types > button {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  cursor: default;
+  overflow-wrap: anywhere;
+}
+
+.qn-table-chart-column {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--color-qn-muted);
+  font-size: 0.875em;
+}
+
+.qn-table-chart-column .qn-select-trigger,
+.qn-table-chart-select select {
+  min-width: 0;
+  border: 1px solid var(--color-qn-outline);
+  background: var(--color-qn-field);
+  cursor: default;
+}
+
+.qn-table-chart-column .qn-select-trigger:enabled:is(:hover, [data-state="open"]) {
+  border-color: var(--color-qn-outline-hover);
+}
+
+.qn-table-chart-select {
+  position: relative;
+  min-width: 0;
+}
+
+.qn-table-chart-select select {
+  appearance: none;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 28px 6px 9px;
+  border-radius: var(--radius-lg);
+  color: var(--color-qn-text);
+  text-overflow: ellipsis;
+}
+
+.qn-table-chart-select svg {
+  position: absolute;
+  inset-inline-end: 9px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.qn-table-chart-select select:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: 1px;
+}
+
+.qn-table-chart-note {
+  padding: 6px 12px;
+  color: var(--color-qn-muted);
+  font-size: 0.875em;
+}
+
+.qn-table-chart .qn-table-chart-note {
+  padding-inline: 0;
+}
+
+.qn-table-chart-axes > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-inline: auto;
+  fill: var(--color-qn-accent);
+}
+
+.qn-table-chart-axes line {
+  stroke: var(--color-qn-border);
+}
+
+.qn-table-chart-axes .qn-table-chart-zero {
+  stroke: var(--color-qn-outline);
+}
+
+.qn-table-chart-axes text {
+  fill: var(--color-qn-muted);
+  font-size: 11px;
+}
+
+.qn-table-chart-line {
+  fill: none;
+  stroke: var(--color-qn-accent);
+  stroke-width: 2;
+}
+
+.qn-table-chart-pie {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  align-items: center;
+  gap: 12px;
+  max-width: 510px;
+  margin-inline: auto;
+}
+
+.qn-table-chart-pie > svg {
+  display: block;
+  width: min(100%, 180px);
+  margin-inline: auto;
+}
+
+.qn-table-chart-pie :is(path, circle) {
+  stroke: var(--color-qn-bg);
+  vector-effect: non-scaling-stroke;
+}
+
+.qn-table-chart .qn-table-chart-legend {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qn-table-chart .qn-table-chart-legend > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.875em;
+}
+
+.qn-table-chart-legend > li > :last-child {
+  color: var(--color-qn-muted);
+  text-align: end;
+}
+
+.qn-table-chart-swatch {
+  display: inline-block;
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: var(--radius-xs);
+}

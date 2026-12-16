@@ -19,6 +19,13 @@ describe('会话模型配置', () => {
     expect(matchModelOption(claude, 'gpt-5')).toBeNull()
   })
 
+  it('完整 ID 不会对应到版本号更短的旧模型', () => {
+    const listed = [option('default'), option('opus'), option('sonnet'), option('claude-opus-5', { hidden: true })]
+    expect(matchModelOption(listed, 'claude-opus-5-5')).toBe('opus')
+    expect(matchModelOption(listed, 'claude-opus-5')).toBe('claude-opus-5')
+    expect(matchModelOption(listed, 'claude-opus-5[1m]')).toBe('claude-opus-5')
+  })
+
   it('强度为空按模型默认比较，跟随默认模型等同于默认模型', () => {
     expect(sameModelConfig(codex, { model: 'gpt-big', effort: null }, { model: 'gpt-big', effort: 'low' })).toBe(true)
     expect(sameModelConfig(codex, { model: null, effort: null }, { model: 'gpt-big', effort: null })).toBe(true)
@@ -51,6 +58,23 @@ describe('会话模型配置', () => {
       .toMatchObject({ model: 'opus', effort: 'max' })
   })
 
+  it('记录里没有可用模型时从历史补上，保留本机的强度', () => {
+    const seen = { model: 'claude-opus-5-5', effort: null }
+    const own = { model: null, effort: 'high', serviceTier: null, seen }
+    const fixed = reconcileThreadPrefs('claude', claude, own, seen)
+    expect(fixed).toEqual({ model: 'opus', effort: 'high', serviceTier: null, seen })
+    expect(reconcileThreadPrefs('claude', claude, fixed!, seen)).toBeNull()
+    // 历史只有 default，说明还不知道实际模型。Codex 的空模型本就表示跟随默认。
+    const unset = { model: 'default', effort: null }
+    expect(reconcileThreadPrefs('claude', claude, { ...own, seen: unset }, unset)).toBeNull()
+    const big = { model: 'gpt-small', effort: null }
+    expect(reconcileThreadPrefs('codex', codex, { ...own, seen: big }, big)).toBeNull()
+    // 先按别名表记下的模型不在真实列表里时重新对应，列表还是别名表时不动。
+    const stale = { ...own, model: 'opusplan' }
+    expect(reconcileThreadPrefs('claude', claude, stale, seen)?.model).toBe('opus')
+    expect(reconcileThreadPrefs('claude', claude.map((item) => ({ ...item, aliasFallback: true })), stale, seen)).toBeNull()
+  })
+
   it('开新会话时沿用原会话选择，首轮覆盖项优先且不带 seen', () => {
     const source = { model: 'gpt-big', effort: 'high', serviceTier: 'priority', seen: { model: 'gpt-big', effort: 'high' } }
     expect(inheritedModelPrefs(source)).toEqual({ model: 'gpt-big', effort: 'high', serviceTier: 'priority' })
@@ -79,7 +103,8 @@ describe('会话模型配置', () => {
     expect(models[0]?.imageInput).toBe(false)
     const prefs = { model: null, effort: 'high', serviceTier: 'priority' }
     expect(modelOverridesFor('codex', models, prefs)).toEqual({ model: 'm', effort: 'high', serviceTier: 'priority' })
-    expect(modelOverridesFor('claude', models, prefs)).toEqual({ effort: 'high' })
+    expect(modelOverridesFor('claude', toModelOptions([{ model: 'm', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }]),
+      { ...prefs, serviceTier: null })).toEqual({ effort: 'high' })
     expect(modelOverridesFor('pi', [], prefs)).toEqual({})
 
     const current = { model: 'm', effort: 'low', serviceTier: 'priority' }
@@ -97,7 +122,6 @@ describe('会话模型配置', () => {
     const prefs = { model: 'sol', effort: null, serviceTier: 'ultrafast' }
     expect(modelSpeedOptions('codex', models[0]).map((item) => item.label)).toEqual(['标准', '超快', '快速'])
     expect(modelSpeedOptions('pi', models[0])).toEqual([])
-    expect(modelSpeedOptions('claude', models[0])).toEqual([])
     expect(modelOverridesFor('codex', models, prefs)).toEqual({ model: 'sol', serviceTier: 'ultrafast' })
     expect(modelOverridesFor('codex', models, { ...prefs, model: 'astra' }).serviceTier).toBeNull()
     expect(parseModelPrefs(JSON.stringify({ codex: prefs })).codex).toEqual(prefs)
@@ -106,6 +130,19 @@ describe('会话模型配置', () => {
     expect(sentModelPrefs('codex', models, queued)).toEqual(prefs)
     const own = { ...prefs, serviceTier: 'priority', seen: { ...prefs, serviceTier: 'priority' } }
     expect(reconcileThreadPrefs('codex', models, own, prefs)?.serviceTier).toBe('ultrafast')
+  })
+
+  it('Claude 快速模式只随支持的模型发送，换到不支持的模型时恢复标准', () => {
+    const models = toModelOptions([
+      { model: 'opus', isDefault: true, serviceTiers: [{ id: 'fast', name: 'Fast' }] }, { model: 'haiku' },
+    ], 'claude')
+    const prefs = { model: null, effort: null, serviceTier: 'fast' }
+    expect(modelSpeedOptions('claude', models[0]).map((item) => item.label)).toEqual(['标准', '快速'])
+    expect(modelSpeedOptions('claude', models[1])).toEqual([])
+    expect(modelOverridesFor('claude', models, prefs)).toEqual({ serviceTier: 'fast' })
+    expect(modelOverridesFor('claude', models, { ...prefs, serviceTier: null })).toEqual({ serviceTier: null })
+    expect(modelOverridesFor('claude', models, { ...prefs, model: 'haiku' })).toEqual({ model: 'haiku', serviceTier: null })
+    expect(modelOverridesFor('claude', models, { model: 'haiku', effort: null, serviceTier: null })).toEqual({ model: 'haiku' })
   })
 
   it('快速和超快的说明按界面语言显示，保留目录倍率及未知说明', () => {

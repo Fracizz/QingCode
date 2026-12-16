@@ -12,4 +12,4 @@ export function reorder<T>(items: readonly T[], from: number, to: number): T[] {
   return next
 }
 
-export { dropIndex, shiftFor } from '@qn/codex-client/browser/sortable'
+export { dropIndex, edgeScrollDelta, shiftFor } from '@qn/codex-client/browser/sortable'

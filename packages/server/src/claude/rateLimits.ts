@@ -1,8 +1,7 @@
 import { asRecord, finite, type Json } from '../agentV2'
 import type { ClaudeStatusLine } from './statusLine'
-import { CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS, type ClaudeUsageWindows } from './usageCli'
 
-export const CLAUDE_CLI_USAGE_LIMIT_ID = 'claude-cli-usage'
+const WINDOW_TTL_MS = 15 * 60_000
 
 export function emptyRateLimitsResponse(): Json {
   const snapshot = rateLimitSnapshot()
@@ -88,7 +87,6 @@ function sdkWindow(value: unknown, windowDurationMins: number | null, allowNullR
 const quotaSources = {
   sdk: { limitId: CLAUDE_SDK_WINDOWS_LIMIT_ID, limitName: 'Claude SDK 限额窗口' },
   statusLine: { limitId: 'claude-statusline', limitName: 'Claude CLI 状态栏' },
-  usage: { limitId: CLAUDE_CLI_USAGE_LIMIT_ID, limitName: 'Claude CLI /usage' },
 }
 
 type QuotaWindow = {
@@ -151,15 +149,7 @@ export class ClaudeQuota {
       : rateLimitSnapshot()
   }
 
-  ingestUsage(windows: ClaudeUsageWindows): void {
-    const now = Date.now()
-    this.rememberWindow('primary', windows.primary, 'usage', now)
-    this.rememberWindow('secondary', windows.secondary, 'usage', now)
-    this.scheduleReset()
-    this.onChange()
-  }
-
-  private rememberWindow(key: 'primary' | 'secondary', raw: unknown, source: 'sdk' | 'usage', now: number): void {
+  private rememberWindow(key: 'primary' | 'secondary', raw: unknown, source: 'sdk', now: number): void {
     const value = asRecord(raw)
     if (!value) return
     const reset = finite(value.resetsAt)
@@ -167,7 +157,7 @@ export class ClaudeQuota {
     const previousReset = finite(this.windows[key]?.value.resetsAt)
     const knownReset = reset ?? (previousReset !== null && previousReset * 1000 > now ? previousReset : null)
     const resetAt = knownReset === null ? Infinity : knownReset * 1000
-    const expiresAt = reset === null ? Math.min(now + CLAUDE_USAGE_PROBE_MIN_INTERVAL_MS, resetAt) : resetAt
+    const expiresAt = reset === null ? Math.min(now + WINDOW_TTL_MS, resetAt) : resetAt
     if (expiresAt > now) {
       this.windows[key] = { value: { ...value, resetsAt: knownReset }, source, observedAt: now, expiresAt }
     }

@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import {
   agentMessageItem,
   asRecord,
@@ -15,6 +16,7 @@ import {
 } from '../agentV2'
 import { AgentRpcError } from '../agentRpcError'
 import { historyReadMode, listHistoryItems, listHistoryTurns, type HistoryPageCache } from '../historyPages'
+import { fileRevision, type HistoryMessageCache } from '../historyMessages'
 import { isSteerPlacement, type SteerPlacement } from '../steerHistory'
 import { piErrorText } from './extensionUi'
 import { addUsage, emptyMapState, piCustomMessage, piToolItem, piToolResult, recordItem, type MapState } from './items'
@@ -40,6 +42,7 @@ export interface PiHistorySession {
 interface HistoryContext {
   ensureRpc(): Promise<PiRpcProcess>
   pages: HistoryPageCache
+  messages: HistoryMessageCache
   reportContextUsage(turnId: string): void
   touch(): void
 }
@@ -50,7 +53,7 @@ export async function readPiThread(
   threadId: string,
   meta: PiSessionMeta,
   session: PiHistorySession,
-  { ensureRpc, pages, reportContextUsage, touch }: HistoryContext,
+  { ensureRpc, pages, messages: messageCache, reportContextUsage, touch }: HistoryContext,
 ): Promise<Json> {
   const view = historyReadMode(method, params)
   const config = view === 'page' ? undefined : sessionConfig(session)
@@ -59,8 +62,13 @@ export async function readPiThread(
     return { thread: { ...piThread(meta, [], config), status, historyMode: 'paginated', piExtensionUi: session.extensionUi ?? null } }
   }
   const load = async () => {
+    // 先保证 pi 进程已切到这条会话（发送要用），再按会话文件版本决定是否复用上次读到的消息。
     const rpc = await ensureRpc()
-    const messages = await readPiMessages(rpc)
+    const messages = await messageCache.read(
+      threadId,
+      () => fileRevision(meta.ephemeral ? undefined : meta.sessionFile, stat),
+      () => readPiMessages(rpc),
+    )
     const turns = messagesToThread(meta, messages, session.userItemIds).turns
     // 用量只在轮次结束时推送，打开历史会话时向 pi 读一次当前上下文占用补上读数。
     const lastTurnId = scalarText(asRecord(turns.at(-1))?.id)
@@ -232,7 +240,7 @@ export function messagesToThread(
         const type = scalarText(block.type)
         const id = `${current.id}-item-${++state.nextItem}`
         let item: V2Item | null = null
-        if (type === 'text') item = agentMessageItem(id, scalarText(block.text))
+        if (type === 'text') item = agentMessageItem(id, scalarText(block.text), message.model)
         else if (type === 'thinking') item = reasoningItem(id, scalarText(block.thinking))
         else if (type === 'toolCall') {
           const toolCallId = scalarText(block.id) || `${current.id}-tool-${blockIndex}`

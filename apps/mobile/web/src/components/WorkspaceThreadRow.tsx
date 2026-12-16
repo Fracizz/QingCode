@@ -1,20 +1,20 @@
 import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
-import { Archive, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import { useTerminalThreadLink } from '../agentTerminals'
+import { Archive, CircleCheck, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { archivePendingTerminal, useSeenTerminals, useTerminalThreadLink } from '../agentTerminals'
 import { sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { formatTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
-import { ARCHIVE_ACTION_WIDTH, threadSwipeAxis, threadSwipeOffset } from '../threadSwipe'
-import { focusTerminal } from '../terminalLaunch'
+import { canContinueInTerminal, launchTerminal } from '../terminalLaunch'
 import { toast } from '../toast'
 import type { Project } from '../types'
 import {
   changeThreadPreference, recentThreadStatus, renameCachedThread, threadPreferenceKey,
   threadPreviewLine, useWorkspace, useWorkspacePreferences, type WorkspaceThread,
 } from '../workspace'
+import { useSwipeAction } from './useSwipeAction'
 import { TerminalIcon } from './TerminalIcon'
 import { AgentTag, Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
 
@@ -85,12 +85,13 @@ type WorkspaceThreadRowProps = {
   thread: WorkspaceThread
   onOpen: () => void
   selected?: boolean
-  /** 会话所在项目；有它时，正在 Agent 终端里运行的会话点开转到终端 */
+  /** 会话所在项目，用来显示终端状态和提供终端分支入口。 */
   project?: Project
 }
 
 export function WorkspaceThreadRow({ thread, onOpen, selected, project }: WorkspaceThreadRowProps) {
-  if (!thread.localDraftId) return <RemoteThreadRow thread={thread} onOpen={onOpen} selected={selected} project={project} />
+  // 占位行换成正式记录时，收起原终端的手势和确认框。
+  if (!thread.localDraftId) return <RemoteThreadRow key={thread.terminalOnlyId} thread={thread} onOpen={onOpen} selected={selected} project={project} />
   return (
     <div className="qn-thread-row">
       <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined} onClick={onOpen}>
@@ -106,7 +107,11 @@ export function WorkspaceThreadRow({ thread, onOpen, selected, project }: Worksp
 
 function RemoteThreadRow({ thread, onOpen, selected = false, project }: WorkspaceThreadRowProps) {
   const desktopId = useApp((s) => s.activeId)
+  const canBranchInTerminal = useApp(({ agentSettings }) => canContinueInTerminal(agentSettings, thread.agent)
+    && agentSettings?.agents[thread.targetId]?.[thread.agent]?.enabled !== false)
+  const eventsConnected = useApp((s) => s.eventsConnected)
   const terminal = useTerminalThreadLink(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
+  const terminalSeen = useSeenTerminals(desktopId, project?.targetId, project?.id)
   const opening = useApp(({ openingThread }) => openingThread?.desktopId === desktopId
     && openingThread.targetId === thread.targetId && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
   const archiveConversation = useApp((s) => s.archiveConversation)
@@ -122,140 +127,36 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     const threads = s.sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads
     return recentThreadStatus({ ...thread, unread: unread ?? thread.unread }, threads)
   }))
-  // 在终端里运行时按终端状态显示；手机不跟踪终端是否看过，完成后不另标「有新结果」。
+  // 在终端里运行时按终端状态显示；一轮完成后、在手机上看过之前，与电脑侧栏一样标「有新结果」。
   const status: SessionStatus = terminal
-    ? terminalThreadStatus(terminal.status, true) ?? (isTerminalRunning(terminal.status, terminal.busy) ? 'running' : 'idle')
+    ? terminalThreadStatus(terminal.status, terminalSeen?.[terminal.termId] === true) ?? (isTerminalRunning(terminal.status, terminal.busy) ? 'running' : 'idle')
     : chatStatus
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
-  const row = useRef<HTMLDivElement>(null)
   const actions = useRef<HTMLDivElement>(null)
   const copyRetry = useRef<{ desktopId: string | null; from: HTMLDivElement; path: string } | null>(null)
-  const gesture = useRef<{ id: number; x: number; y: number; axis: ReturnType<typeof threadSwipeAxis> } | null>(null)
-  const suppressClick = useRef(false)
-  const touchTap = useRef<number | undefined>(undefined)
-  const archiveTouch = useRef<{ id: number; x: number; y: number; cancelled: boolean } | null>(null)
   const archivePending = useRef(false)
-  const [revealedDesktop, setRevealedDesktop] = useState<string | null>(null)
-  const [dragOffset, setDragOffset] = useState<number | null>(null)
   const [archiving, setArchiving] = useState(false)
+  const [confirmDesktop, setConfirmDesktop] = useState<string | null>(null)
   const [copying, setCopying] = useState(false)
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [menu, setMenu] = useState<'actions' | 'rename' | null>(null)
   const [name, setName] = useState(thread.title)
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
-  const revealed = desktopId !== null && revealedDesktop === desktopId
-  const offset = dragOffset ?? (revealed ? -ARCHIVE_ACTION_WIDTH : 0)
+  const swipe = useSwipeAction(desktopId, () => { if (!opening && !archiving) onOpen() }, archive)
 
-  useEffect(() => {
-    if (!revealed) return
-    const closeOutside = (event: globalThis.PointerEvent) => {
-      if (event.target instanceof Node && !row.current?.contains(event.target)) setRevealedDesktop(null)
-    }
-    document.addEventListener('pointerdown', closeOutside, true)
-    return () => document.removeEventListener('pointerdown', closeOutside, true)
-  }, [revealed])
-
-  function startSwipe(event: PointerEvent<HTMLButtonElement>) {
-    if (!event.isPrimary || event.button !== 0) return
-    window.clearTimeout(touchTap.current)
-    suppressClick.current = false
-    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, axis: null }
-  }
-
-  /** 长按进入拖动排序后，本次触摸只用于排序，不再左滑归档或打开会话。 */
-  const sorting = () => row.current?.closest('[data-sorting="true"]') != null
-
-  function moveSwipe(event: PointerEvent<HTMLButtonElement>) {
-    const start = gesture.current
-    if (!start || start.id !== event.pointerId) return
-    if (sorting()) {
-      start.axis = 'vertical'
-      suppressClick.current = true
-      setDragOffset(null)
-      return
-    }
-    const dx = event.clientX - start.x
-    if (!start.axis) {
-      start.axis = threadSwipeAxis(dx, event.clientY - start.y)
-      if (start.axis) suppressClick.current = true
-      if (start.axis === 'horizontal' && event.pointerType === 'mouse') {
-        event.currentTarget.setPointerCapture(event.pointerId)
-      }
-    }
-    if (start.axis === 'horizontal') setDragOffset(threadSwipeOffset(revealed, dx))
-  }
-
-  function finishSwipe(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
-    const start = gesture.current
-    if (!start || start.id !== event.pointerId) return
-    gesture.current = null
-    setDragOffset(null)
-    if (cancelled || sorting()) {
-      suppressClick.current = true
-      return
-    }
-    const dx = event.clientX - start.x
-    const axis = start.axis ?? threadSwipeAxis(dx, event.clientY - start.y)
-    if (axis === 'horizontal') {
-      const end = threadSwipeOffset(revealed, dx)
-      setRevealedDesktop(end <= -ARCHIVE_ACTION_WIDTH / 2 ? desktopId : null)
-    }
-    if (axis) {
-      suppressClick.current = true
-    } else if (event.pointerType === 'touch') {
-      const { currentTarget: button, clientX, clientY } = event
-      // 横滑后的首次轻点可能没有合成 click，留出原生点击的派发时间再补一次。
-      touchTap.current = window.setTimeout(() => {
-        if (!button.isConnected || !button.contains(document.elementFromPoint(clientX, clientY))) return
-        suppressClick.current = true
-        activate()
-      }, 48)
-    }
-  }
-
-  function activate() {
-    if (revealed) setRevealedDesktop(null)
-    // 会话仍在终端里运行：转到该终端，不在对话里续用同一会话。
-    else if (terminal && project && desktopId) focusTerminal(desktopId, project, terminal.termId)
-    else if (!opening) onOpen()
-  }
-
-  function startArchiveTouch(event: PointerEvent<HTMLButtonElement>) {
-    if (!event.isPrimary || event.button !== 0) return
-    archiveTouch.current = event.pointerType === 'touch'
-      ? { id: event.pointerId, x: event.clientX, y: event.clientY, cancelled: false }
-      : null
-    // WebView 的触摸轻点可能没有合成 click，直接处理手指抬起。
-    if (archiveTouch.current) event.preventDefault()
-  }
-
-  function trackArchiveTouch(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
-    const touch = archiveTouch.current
-    if (!touch || touch.id !== event.pointerId || touch.cancelled) return
-    if (cancelled || threadSwipeAxis(event.clientX - touch.x, event.clientY - touch.y)) {
-      touch.cancelled = true
-    }
-  }
-
-  function finishArchiveTouch(event: PointerEvent<HTMLButtonElement>) {
-    trackArchiveTouch(event)
-    const touch = archiveTouch.current
-    if (!touch || touch.id !== event.pointerId || touch.cancelled) return
-    touch.cancelled = true
-    if (revealed && event.currentTarget.contains(document.elementFromPoint(event.clientX, event.clientY))) {
-      void archive()
-    }
-  }
-
-  async function archive() {
+  async function archive(confirmed = false) {
     if (archivePending.current) return
     archivePending.current = true
     setArchiving(true)
     setArchiveError(null)
     try {
-      await archiveConversation(thread.targetId, thread)
+      if (thread.terminalOnlyId) {
+        if (desktopId && await archivePendingTerminal(desktopId, thread, confirmed) === 'confirm') setConfirmDesktop(desktopId)
+      } else {
+        await archiveConversation(thread.targetId, thread)
+      }
     } catch (err) {
       setArchiveError(t('归档失败。{message}', { message: translateMessage(friendlyError(err, t('请重试'))) }))
     } finally {
@@ -313,27 +214,11 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   }
 
   return (
-    <div className="qn-thread-row" ref={row} onBlur={(event) => {
-      // 触摸按钮时焦点可能暂时为空，点击行外由 pointerdown 处理。
-      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setRevealedDesktop(null)
-    }}>
+    <div className="qn-thread-row" {...swipe.rowProps}>
       <div className="flex items-center">
         <div className="qn-thread-swipe min-w-0 flex-1">
           <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined}
-            aria-busy={opening}
-            data-dragging={dragOffset !== null} style={{ transform: offset ? `translateX(${offset}px)` : undefined }}
-            onPointerDown={startSwipe} onPointerMove={moveSwipe} onPointerUp={finishSwipe}
-            onPointerCancel={(event) => finishSwipe(event, true)} onLostPointerCapture={(event) => {
-              if (event.target === event.currentTarget) finishSwipe(event, true)
-            }}
-            onClick={(event) => {
-              window.clearTimeout(touchTap.current)
-              if (event.detail !== 0 && suppressClick.current) {
-                suppressClick.current = false
-                return
-              }
-              activate()
-            }}>
+            aria-busy={opening} {...swipe.contentProps}>
             <span className="qn-row-copy">
               <span className="qn-list-primary qn-thread-title">
                 <span ref={titleLine} className="truncate">{thread.title}</span>
@@ -355,28 +240,31 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
             {opening ? (
               <span className="qn-row-status text-qn-accent" role="status"><LoadingIcon />{t('打开中…')}</span>
             ) : status === 'running' ? (
-              // 与未读圆点一致只留图标，文字交给读屏。
+              // 与完成对勾一致只留图标，文字交给读屏。
               <LoadingIcon className="text-qn-accent" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
             ) : status === 'unread' ? (
-              <span className="qn-unread-dot shrink-0" role="img" aria-label={sessionStatusLabels[status]} />
+              <CircleCheck size={16} className="shrink-0 text-qn-ok" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
             ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
           </button>
-          <button type="button" className="qn-thread-archive qn-archive-action" style={{ width: ARCHIVE_ACTION_WIDTH }}
+          <button type="button" className="qn-thread-archive qn-archive-action"
             aria-label={t('归档 {title}', { title: thread.title })}
-            aria-disabled={archiving} aria-busy={archiving} onFocus={() => setRevealedDesktop(desktopId)}
-            onPointerDown={startArchiveTouch} onPointerMove={trackArchiveTouch} onPointerUp={finishArchiveTouch}
-            onPointerCancel={(event) => trackArchiveTouch(event, true)}
-            onLostPointerCapture={(event) => trackArchiveTouch(event, true)}
-            onClick={(event) => {
-              if (!archiveTouch.current || event.detail === 0) void archive()
-            }}>
+            aria-disabled={archiving} aria-busy={archiving} {...swipe.actionProps}>
             {archiving ? t('归档中…') : t('归档')}
           </button>
         </div>
-        {desktopId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
+        {desktopId && !thread.terminalOnlyId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
           aria-haspopup="dialog" onClick={() => { copyRetry.current = null; setRenameError(null); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
       </div>
       {archiveError && <p className="qn-thread-archive-error" role="alert">{archiveError}</p>}
+      {confirmDesktop && confirmDesktop === desktopId && (
+        <Dialog title={t('归档对话')} onClose={() => setConfirmDesktop(null)}>
+          <p className="mb-3 text-sm text-qn-muted">{t('归档会关闭终端并中断当前任务。已发送过消息的对话仍会在历史同步后显示。')}</p>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setConfirmDesktop(null)}>{t('取消')}</Button>
+            <Button variant="danger" onClick={() => { setConfirmDesktop(null); void archive(true) }}>{t('归档')}</Button>
+          </div>
+        </Dialog>
+      )}
       {menu && desktopId && (
         <Dialog title={menu === 'rename' ? t('重命名对话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
           {menu === 'actions' ? <div ref={actions} className="qn-sheet-actions">
@@ -387,6 +275,14 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}
             </SheetAction>
+            {project && canBranchInTerminal && (
+              <SheetAction icon={GitBranch} disabled={!eventsConnected} onClick={() => {
+                setMenu(null)
+                launchTerminal(desktopId, project, { kind: thread.agent, from: thread.id, fork: true }, thread.title)
+              }}>
+                {t('在终端中创建分支')}
+              </SheetAction>
+            )}
             {AGENT_CAPABILITIES[thread.agent].sessionStoragePath && (
               <SheetAction icon={FileText} disabled={copying} onClick={() => void copyStoragePath()}>
                 {copying ? t('正在准备复制…') : t('复制对话存储路径')}

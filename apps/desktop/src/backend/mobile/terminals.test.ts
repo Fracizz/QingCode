@@ -5,6 +5,29 @@ const projects = [{ id: 'project', targetId: 'local', path: '/work/demo' }]
 const request = { targetId: 'local', projectId: 'project' }
 
 describe('手机终端授权', () => {
+  it('批量发现仅返回本目标所选可见项目的活动终端聊天，不预热或订阅', async () => {
+    const mobile = new MobileTerminals()
+    const query = { targetId: 'local', projectIds: ['project', 'second', 'missing', 'hidden', 'remote'] }
+    const chat = { termId: 'chat', agent: { kind: 'claude', sessionId: 'session' }, cwd: '/work/demo', alive: true, terminalChat: true }
+    const invoke = vi.fn(async (method: string) => method === 'projects.list' ? [
+      ...projects, { id: 'second', targetId: 'local', path: '/work/second' },
+      { id: 'hidden', targetId: 'local', path: '/hidden', hidden: true },
+      { id: 'unselected', targetId: 'local', path: '/unselected' },
+      { id: 'remote', targetId: 'other', path: '/remote' },
+    ] : { terminals: [
+      { ...chat, args: ['--session-id', 'session'], urls: ['http://localhost'] }, { ...chat, alive: false }, { ...chat, agent: undefined }, { ...chat, terminalChat: false },
+      ...['hidden', 'remote', 'missing', 'unselected'].map((name) => ({ ...chat, cwd: '/' + name })),
+    ] })
+    await expect(mobile.run(invoke, 'a', 'mobile.term.list', query)).rejects.toMatchObject({ code: 'terminal_disabled' })
+    mobile.setEnabled(true)
+    expect(await mobile.run(invoke, 'a', 'mobile.term.list', query)).toEqual({ chats: [{ projectId: 'project', terminals: [chat] }] })
+    expect(invoke.mock.calls).toEqual([
+      ['projects.list', { targetId: 'local' }],
+      ['server.req', { targetId: 'local', method: 'term.list', params: {} }],
+    ])
+    expect(mobile.toDevice({ targetId: 'local', name: 'term.activity', payload: { termId: 'chat', busy: true } })).toBeNull()
+  })
+
   it('按设备与项目授权并只转发已接回的终端', async () => {
     const mobile = new MobileTerminals()
     const opened: Record<string, unknown>[] = []
@@ -37,6 +60,11 @@ describe('手机终端授权', () => {
       deviceId: 'a',
       event: { name: 'mobile.terminal', payload: { ...output, projectId: 'project' } },
     })
+    const changed = { targetId: 'local', name: 'term.chatChanged', payload: { termId: result.termId, sessionId: 's' } }
+    expect(mobile.toDevice(changed)).toEqual({
+      deviceId: 'a', event: { name: 'mobile.terminal', payload: { ...changed, projectId: 'project' } },
+    })
+    expect(mobile.toDevice({ ...changed, targetId: 'remote' })).toBeNull()
     expect(mobile.toDevice({ ...output, targetId: 'remote' })).toBeNull()
     await mobile.run(invoke, 'a', 'mobile.term.detach', { ...request, termId: result.termId })
     expect(mobile.toDevice(output)).toBeNull()
@@ -100,10 +128,42 @@ describe('手机终端对话模式', () => {
     const mobile = new MobileTerminals()
     mobile.setEnabled(true)
     const { invoke, calls } = fakeTarget({ agents: { local: { claude: { enabled: true, path: '/opt/claude', configDir: '/cfg' } } } })
-    await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'abc', fork: true, runtime: { claudePath: '/evil' } } })
-    expect(calls[0]!.params.agent).toEqual({ kind: 'claude', from: 'abc', fork: true, runtime: { claudePath: '/opt/claude', claudeConfigDir: '/cfg' } })
+    await mobile.run(invoke, 'a', 'mobile.term.open', {
+      ...request, agent: { kind: 'claude', from: 'abc', fork: true, forkName: '排查（分支）', runtime: { claudePath: '/evil' } },
+    })
+    expect(calls[0]!.params.agent).toEqual({
+      kind: 'claude', from: 'abc', fork: true, forkName: '排查（分支）', runtime: { claudePath: '/opt/claude', claudeConfigDir: '/cfg' },
+    })
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'a;b' } })).rejects.toMatchObject({ code: 'invalid_params' })
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'other' } })).rejects.toMatchObject({ code: 'invalid_params' })
+  })
+
+  it('新建 Claude 会话透传手机记住的模型与强度，续接或非法值拒绝', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    const { invoke, calls } = fakeTarget({})
+    await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', newChat: true, model: 'claude-opus-5-5[1m]', effort: 'max' } })
+    expect(calls[0]!.params.agent).toMatchObject({ kind: 'claude', model: 'claude-opus-5-5[1m]', effort: 'max' })
+    for (const agent of [
+      { kind: 'claude', from: 'old', model: 'claude-opus-5-5' },
+      { kind: 'pi', effort: 'high' },
+      { kind: 'claude', model: 'bad model' },
+      { kind: 'claude', effort: 'turbo' },
+    ]) {
+      await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent })).rejects.toMatchObject({ code: 'invalid_params' })
+    }
+  })
+
+  it('仅新建 Claude 聊天透传入口标记', async () => {
+    const mobile = new MobileTerminals()
+    mobile.setEnabled(true)
+    const { invoke, calls } = fakeTarget({})
+    for (const agent of [{ kind: 'claude', newChat: true }, { kind: 'claude' }, { kind: 'claude', from: 'old', newChat: true }]) {
+      await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent })
+    }
+    expect(calls[0]!.params.agent).toMatchObject({ newChat: true })
+    expect(calls[1]!.params.agent).not.toHaveProperty('newChat')
+    expect(calls[2]!.params.agent).not.toHaveProperty('newChat')
   })
 
   it('已禁用的 Agent 不能在终端启动', async () => {
@@ -145,7 +205,7 @@ describe('手机终端对话模式', () => {
     mobile.setEnabled(true)
     const { invoke, calls } = fakeTarget()
     const result = await mobile.run(invoke, 'a', 'mobile.term.upload', { ...request, name: '../截图 (1).png', data: 'aGVsbG8=' })
-    expect(result).toEqual({ path: '/work/demo/.qingcode/terminal-paste/20261207-090503-042/截图_1_.png' })
+    expect(result).toEqual({ path: '/work/demo/.qingcode/terminal-paste/20261207-090503-042/截图_1.png' })
     expect(calls.map((call) => call.method)).toEqual(['fs.mkdir', 'fs.write', 'fs.write'])
     expect(calls[0]!.params).toEqual({ path: '/work/demo/.qingcode/terminal-paste/20261207-090503-042', recursive: false })
     expect(calls[1]!.params).toMatchObject({ path: '/work/demo/.qingcode/terminal-paste/.gitignore', content: '*\n' })
@@ -163,4 +223,131 @@ describe('终端路径工具', () => {
     expect(safeUploadName('..\\..\\a$b.txt')).toBe('a_b.txt')
     expect(safeUploadName('')).toBe('file')
   })
+})
+
+describe('手机项目终端预热', () => {
+  it('按连接开关声明 Shell 与默认走终端的 Agent，runtime 与手机 term.open 一致', async () => {
+    const { mobilePrewarmDeclaration } = await import('./terminals')
+    expect(mobilePrewarmDeclaration({}, 't1', '/work')).toBeNull()
+    expect(mobilePrewarmDeclaration({
+      terminalPrewarm: { t1: true }, agents: { t1: { claude: { terminalView: 'sdk' } } },
+    }, 't1', '/work')).toEqual({ cwd: '/work', shell: true, agents: [] })
+    expect(mobilePrewarmDeclaration({ terminalPrewarm: { t2: true } }, 't1', '/work')).toBeNull()
+    expect(mobilePrewarmDeclaration({ terminalPrewarm: { t1: true } }, 't1', '/work'))
+      .toEqual({ cwd: '/work', shell: true, agents: [{ kind: 'claude' }] })
+    expect(mobilePrewarmDeclaration({
+      terminalPrewarm: { t1: true },
+      agents: { t1: { codex: { enabled: true, conversationMode: 'terminal', configDir: '/cfg' }, claude: { enabled: false } } },
+    }, 't1', '/work')).toEqual({ cwd: '/work', shell: true, agents: [{ kind: 'codex', runtime: { codexHome: '/cfg' } }] })
+  })
+
+  it('读列表时替手机声明预热，4 分钟内不重复', async () => {
+    let now = 0
+    const mobile = new MobileTerminals({ now: () => new Date(now) })
+    mobile.setEnabled(true)
+    const calls: string[] = []
+    const invoke = vi.fn(async (method: string, params: unknown) => {
+      if (method === 'projects.list') return projects
+      if (method === 'settings.get') return { terminalPrewarm: { local: true } }
+      const inner = params as { method: string; params: unknown }
+      calls.push(inner.method)
+      return inner.method === 'term.list' ? { terminals: [] } : {}
+    })
+    await mobile.run(invoke, 'a', 'mobile.term.list', request)
+    await vi.waitFor(() => expect(calls).toContain('term.prewarm'))
+    await mobile.run(invoke, 'a', 'mobile.term.list', request)
+    now += 5 * 60 * 1000
+    await mobile.run(invoke, 'a', 'mobile.term.list', request)
+    await vi.waitFor(() => expect(calls.filter((method) => method === 'term.prewarm')).toHaveLength(2))
+  })
+
+  it('按手机新建 Claude 时的模型与强度声明，换模型立即更新，两台手机不互相触发，无效值忽略', async () => {
+    const mobile = new MobileTerminals({ now: () => new Date(0) })
+    mobile.setEnabled(true)
+    const declared: unknown[] = []
+    const invoke = vi.fn(async (method: string, params: unknown) => {
+      if (method === 'projects.list') return projects
+      if (method === 'settings.get') return { terminalPrewarm: { local: true } }
+      const inner = params as { method: string; params: { agents: unknown[] } }
+      if (inner.method === 'term.prewarm') declared.push(inner.params.agents)
+      return inner.method === 'term.list' ? { terminals: [] } : {}
+    })
+    const list = (device: string, launchModel?: unknown) => mobile.run(invoke, device, 'mobile.term.list', { ...request, launchModel })
+    const opus = { model: 'claude-opus-5-5', effort: 'high' }
+    const sonnet = { model: 'claude-sonnet-5-5' }
+    await list('a', opus)
+    await vi.waitFor(() => expect(declared).toEqual([[{ kind: 'claude', ...opus }]]))
+    await list('a', sonnet)
+    await vi.waitFor(() => expect(declared).toHaveLength(2))
+    expect(declared[1]).toEqual([{ kind: 'claude', ...sonnet }])
+    await list('b', opus)
+    await vi.waitFor(() => expect(declared).toHaveLength(3))
+    for (let i = 0; i < 3; i++) { await list('a', sonnet); await list('b', opus) }
+    await Promise.resolve()
+    expect(declared).toHaveLength(3)
+    await list('c', { model: 'bad model', effort: 'turbo' })
+    await vi.waitFor(() => expect(declared).toHaveLength(4))
+    expect(declared[3]).toEqual([{ kind: 'claude' }])
+  })
+})
+
+it('手机终端聊天沿用终端授权，项目路径和参数由网关限定', async () => {
+  const mobile = new MobileTerminals()
+  const agent = { termId: 'agent', cwd: '/work/demo', agent: { kind: 'claude' }, alive: true }
+  const invoke = vi.fn(async (method: string, _params: unknown) => method === 'projects.list' ? projects : { terminals: [agent] })
+  const raw = { ...request, termId: 'agent', sessionId: 'sid', projectRoot: '/other', configDir: '/other', text: 'text' }
+  await expect(mobile.run(invoke, 'a', 'mobile.term.chatRead', raw)).rejects.toMatchObject({ code: 'terminal_disabled' })
+  mobile.setEnabled(true)
+  await expect(mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, termId: 'unknown' })).rejects.toMatchObject({ code: 'forbidden' })
+  await mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, action: 'respond', decisionSeq: 7, text: '2', revision: 'r', sendId: 'u' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatInput',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'respond', decisionSeq: 7, text: '2', revision: 'r', sendId: 'u' } })
+  await expect(mobile.run(invoke, 'a', 'mobile.term.chatRestart', { ...raw, termId: 'unknown' })).rejects.toMatchObject({ code: 'forbidden' })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRestart', { ...raw, revision: 'r', access: 'fullAccess', args: ['x'] })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRestart',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', access: 'fullAccess', revision: 'r' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, action: 'clearRestoredPrompt', screenSeq: 8, text: undefined, revision: 'r', sendId: 'u' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatInput',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'clearRestoredPrompt', screenSeq: 8, revision: 'r', sendId: 'u' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, action: 'clearSentPrompt', screenSeq: 9, text: undefined, revision: 'r', sendId: 'u' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatInput',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'clearSentPrompt', screenSeq: 9, revision: 'r', sendId: 'u' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, action: 'stashPrompt', screenSeq: 9, text: undefined, revision: 'r', sendId: 'u' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatInput',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'stashPrompt', screenSeq: 9, revision: 'r', sendId: 'u' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', raw)
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, includeImages: true })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', includeImages: true, projectRoot: '/work/demo' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, includeSkills: true, skills: [{ name: 'login' }] })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', includeSkills: true, projectRoot: '/work/demo' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, quick: true })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', quick: true, projectRoot: '/work/demo' } })
+})
+
+it('手机共享终端队列沿用项目授权，不能覆盖主机、项目或传递终端按键', async () => {
+  const mobile = new MobileTerminals()
+  const agent = { termId: 'agent', cwd: '/work/demo', agent: { kind: 'claude' }, alive: true }
+  const invoke = vi.fn(async (method: string, _params: unknown) => method === 'projects.list' ? projects : { terminals: [agent] })
+  const items = [{ text: '手机排队', images: [] }]
+  const raw = { ...request, termId: 'agent', sessionId: 'sid', projectRoot: '/other', data: 'raw', action: 'replace', version: 'v', items }
+  await expect(mobile.run(invoke, 'a', 'mobile.term.chatQueue', raw)).rejects.toMatchObject({ code: 'terminal_disabled' })
+  mobile.setEnabled(true)
+  await expect(mobile.run(invoke, 'a', 'mobile.term.chatQueue', { ...raw, termId: 'other' })).rejects.toMatchObject({ code: 'forbidden' })
+  await mobile.run(invoke, 'a', 'mobile.term.chatRead', { ...raw, queueVersion: 'v' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', queueVersion: 'v' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatQueue', raw)
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'replace', version: 'v', items } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatQueue', { ...raw, turn: 'original-turn' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
+    params: expect.objectContaining({ projectRoot: '/work/demo', action: 'replace', turn: 'original-turn' }) })
+  await mobile.run(invoke, 'a', 'mobile.term.chatQueue', { ...raw, action: 'claimItem', index: 1 })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
+    params: expect.objectContaining({ termId: 'agent', projectRoot: '/work/demo', action: 'claimItem', index: 1 }) })
 })

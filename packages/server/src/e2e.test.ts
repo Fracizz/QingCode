@@ -261,6 +261,26 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 30_000)
 
+  it('仅对协商了协议 2 且请求二进制的下载返回原始字节', async () => {
+    const bytes = Buffer.from([0, 10, 128, 255])
+    const params = { root, path: 'download.bin' }
+    fs.writeFileSync(path.join(root, params.path), bytes)
+    for (const protocol of [1, 2]) {
+      const bridge = new Bridge(bundle, stateDir)
+      try {
+        expect(await bridge.hello(token, protocol)).toMatchObject({ t: 'welcome', protocol })
+        const normal = await bridge.req('fs.project.read', params)
+        expect(normal.content).toBe(bytes.toString('base64'))
+        const chunk = await bridge.req('fs.project.read', { ...params, binary: true })
+        expect(chunk.content).toEqual(protocol === 1 ? normal.content : new Uint8Array(bytes))
+        expect(chunk.version).toBe(normal.version)
+        expect(chunk.length).toBe(bytes.length)
+      } finally {
+        bridge.close()
+      }
+    }
+  })
+
   it('项目 CLI 只把请求送到登记的电脑，目标按真实目录核对信任范围', async () => {
     const desktop = new Bridge(bundle, stateDir)
     const another = new Bridge(bundle, stateDir)
@@ -518,10 +538,11 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     spawnSync('python3', ['-I', '-c', 'import pty, termios'], { timeout: 5000 }).status === 0
   const replaceCases = [
     { work: 'idle', force: false, label: '空闲时重启' },
+    { work: 'done', force: false, label: 'Agent 已完成且终端仍存活时自动替换' },
     { work: 'terminal', force: false, label: '保留活跃终端，关闭终端后重启' },
     { work: 'terminal', force: true, label: '强制更新时中断活跃终端并重启' },
     { work: 'run', force: true, label: '保留运行配置，强制更新时终止整个进程组' },
-  ].filter(({ work }) => work === 'idle' || (work === 'terminal' ? hasPythonPty : process.platform !== 'win32'))
+  ].filter(({ work }) => work === 'idle' || (work === 'run' ? process.platform !== 'win32' : hasPythonPty))
   it.each(replaceCases)('ensure 版本不同时 $label', async ({ work, force }) => {
     const oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qn-server-replace-'))
     const oldBundle = path.join(oldRoot, 'qn-server-old.cjs')
@@ -544,8 +565,18 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
           }))
         },
       }
+      // 只推进测试终端的时钟，避免用例实际等待一分钟。
+      const advanceClock = path.join(oldRoot, 'advance-clock')
+      const entry = work === 'done' ? path.join(oldRoot, 'terminal-entry.cjs') : mainEntry
+      if (work === 'done') fs.writeFileSync(entry, `
+        const { setTerminalManagerForTest, TerminalManager } = require(${JSON.stringify(path.join(srcDir, 'terminal/index.ts'))})
+        setTerminalManagerForTest(new TerminalManager({
+          now: () => Date.now() + (require('node:fs').existsSync(${JSON.stringify(advanceClock)}) ? 61000 : 0)
+        }))
+        require(${JSON.stringify(mainEntry)})
+      `)
       await build({
-        entryPoints: [mainEntry],
+        entryPoints: [entry],
         outfile: oldBundle,
         bundle: true,
         platform: 'node',
@@ -583,7 +614,27 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
           bridge.close()
         }
       }
-      if (work !== 'idle') {
+      if (work === 'done') {
+        const bridge = new Bridge(oldBundle, replaceState)
+        try {
+          await bridge.hello(oldInfo.token)
+          const piPath = path.join(oldRoot, 'fake-pi')
+          fs.writeFileSync(piPath, "#!/bin/sh\nprintf '\\033]7501;state=done\\007'\nexec sleep 30\n", { mode: 0o700 })
+          await bridge.req('term.open', { cwd: oldRoot, agent: { kind: 'pi', runtime: { piPath } }, backend: 'python' })
+          await until(async () => {
+            const { terminals } = await bridge.req('term.list')
+            return Array.isArray(terminals) && terminals[0]?.status?.state === 'done'
+          })
+          await expect(bridge.req('server.shutdown', { whenIdle: true })).rejects.toThrow('有进行中的')
+          const idle = bridge.req('server.awaitIdle')
+          await bridge.req('ping')
+          fs.writeFileSync(advanceClock, '')
+          expect(await idle).toEqual({})
+          expect(await bridge.req('term.list')).toMatchObject({ terminals: [{ alive: true }] })
+        } finally {
+          bridge.close()
+        }
+      } else if (work !== 'idle') {
         const bridge = new Bridge(oldBundle, replaceState)
         try {
           expect((await bridge.hello(oldInfo.token)).t).toBe('welcome')
@@ -713,6 +764,19 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
         cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' }, runtime: { codexPath: executable },
       })
       const params = { cwd: root, id: task.id }
+      if (!continuing) {
+        // 启用的重置卡任务保存后立即核对重置卡，假 Codex 的卡已进入过期前一分钟。
+        const card = await creator.req('schedule.upsert', {
+          cwd: root, name: '重置卡', agent: 'codex', kind: 'resetCredit', prompt: '', enabled: true,
+          resetCreditAcknowledged: true, runtime: { codexPath: executable },
+        })
+        const cardRuns = { cwd: root, id: card.id }
+        await until(async () => ((await creator.req('schedule.runs', cardRuns)) as unknown as unknown[]).length > 0)
+        expect(await creator.req('schedule.runs', cardRuns)).toMatchObject([
+          { status: 'succeeded', reason: 'resetCreditRedeemed', kind: 'resetCredit' },
+        ])
+        await creator.req('schedule.delete', cardRuns)
+      }
       const run = await creator.req('schedule.runNow', params)
       expect(run.runId).toBeTypeOf('string')
       creator.close()

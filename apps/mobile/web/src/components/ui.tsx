@@ -1,6 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
 import { registerToastHost } from '../toast'
@@ -100,34 +100,50 @@ export function Field({
   )
 }
 
+// 仅收起当前提示，保留底层错误状态。内容变化或清空后允许再次显示。
+export function useNoticeDismissal(message: string | null) {
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  if (dismissed !== null && dismissed !== message) setDismissed(null)
+  return { hidden: dismissed !== null && dismissed === message, dismiss: () => setDismissed(message) }
+}
+
+export function NoteClose({ onClose }: { onClose: () => void }) {
+  return (
+    <button type="button" className="qn-note-close" aria-label={t('关闭提示')} onClick={onClose}>
+      <X size={15} aria-hidden />
+    </button>
+  )
+}
+
 export function Note({
   message,
   tone = 'muted',
   onClose,
   actionLabel,
+  extraAction,
   onAction,
 }: {
   message: string
   tone?: Tone | 'error'
   onClose?: () => void
   actionLabel?: string
+  extraAction?: ReactNode
   onAction?: () => void
 }) {
+  const { hidden, dismiss } = useNoticeDismissal(message)
+  if (hidden) return null
   const cls = tone === 'error' ? 'qn-note-error' : tone === 'warn' ? 'qn-note-warn' : ''
   return (
     <div className={`qn-note ${cls} mb-3 flex items-center gap-2`}>
       {/* 提示可能来自电脑端、daemon 或原生层，统一在展示时翻译；已是当前语言的原样返回。 */}
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{translateMessage(message)}</span>
+      {extraAction}
       {actionLabel && onAction && (
         <button type="button" className="qn-note-action" onClick={onAction}>
           {actionLabel}
         </button>
       )}
-      {onClose && (
-        <button type="button" className="qn-note-close" aria-label={t('关闭提示')} onClick={onClose}>
-          <X size={15} />
-        </button>
-      )}
+      <NoteClose onClose={onClose ?? dismiss} />
     </div>
   )
 }
@@ -147,7 +163,9 @@ export function Dialog({
   children,
   onClose,
   placement = 'bottom',
+  openedByLongPress = false,
   className = '',
+  background = false,
 }: {
   title: string
   headerActions?: ReactNode
@@ -156,14 +174,28 @@ export function Dialog({
   children: ReactNode
   onClose: () => void
   placement?: 'bottom' | 'full'
+  openedByLongPress?: boolean
   className?: string
+  /** 后台页：保持挂载和原尺寸，但不可见、不可交互，也不占用返回键和提示宿主。 */
+  background?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const waitingForPress = useRef(openedByLongPress)
   const close = useRef(onClose)
   useEffect(() => { close.current = onClose }, [onClose])
   useLayoutEffect(() => {
     const node = ref.current
     if (!node) return
+    if (background) {
+      // 非模态打开不会让页面其余部分失效；尺寸不变，内部终端不会因此缩放。
+      // 先隐藏再打开，show() 的自动聚焦不会落到不可见的控件上。
+      node.dataset.background = ''
+      node.show()
+      return () => {
+        delete node.dataset.background
+        node.close()
+      }
+    }
     // 先让原生弹窗在面板的最终位置完成聚焦，再在同一帧开启入场动画。
     node.showModal()
     // 自动打开时先聚焦弹窗，按 Tab 再进入面板内的控件。
@@ -177,7 +209,7 @@ export function Dialog({
       node.close()
       unregisterToastHost()
     }
-  }, [])
+  }, [background])
 
   // 底部弹层：内容滚到顶时向下拖动跟手，超过 80px 松手关闭，否则回弹。
   const drag = useRef<{ x: number; y: number; dy: number } | null>(null)
@@ -230,6 +262,14 @@ export function Dialog({
 
   return (
     <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-placement={placement} aria-label={title}
+      // Chromium 长按松手后可能把合成点击投到刚打开的菜单或遮罩上，等下一次实际按下再接受触摸点击。
+      onPointerDownCapture={openedByLongPress ? () => { waitingForPress.current = false } : undefined}
+      onClickCapture={openedByLongPress ? (event) => {
+        if (waitingForPress.current && (event.nativeEvent as PointerEvent).pointerType === 'touch') {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      } : undefined}
       // 嵌套弹层（如设置页里的选项面板）取消时只关自己，不冒泡到外层。
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose() }}
       onClick={(event) => {
@@ -264,6 +304,29 @@ export function ThinkingIndicator({ size = 14, className = '' }: { size?: number
       <circle className="qn-thinking-spark" cx="13.5" cy="2.5" r="1.1" />
       <circle className="qn-thinking-spark" cx="2.5" cy="13.5" r="0.9" />
     </svg>
+  )
+}
+
+export function ReplyProgress({ text }: { text: string }) {
+  return <div className="qn-thinking qn-replying" role="status"><ThinkingIndicator />{text}</div>
+}
+
+/**
+ * 新建终端对话从点击到可以输入只显示这一处等待：加载页面、创建终端、等 CLI 就绪各阶段共用同一位置，
+ * 转圈按点击时刻续上相位，换层接管时不会看起来像又开始了一次等待。
+ */
+export function LaunchWait({ text, since, onBack }: { text: string; since: number; onBack?: () => void }) {
+  const [delay] = useState(() => `${Math.min(0, since - Date.now())}ms`)
+  return (
+    <div className="qn-launch-wait">
+      {onBack && <Button variant="ghost" className="qn-header-icon qn-launch-wait-back" onClick={onBack} aria-label={t('返回')}>
+        <ChevronLeft size={22} strokeWidth={1.9} />
+      </Button>}
+      <div className="qn-launch-wait-status" role="status" aria-live="polite">
+        <LoaderCircle size={20} strokeWidth={2.5} aria-hidden="true" className="qn-spin shrink-0" style={{ animationDelay: delay }} />
+        {text}
+      </div>
+    </div>
   )
 }
 
