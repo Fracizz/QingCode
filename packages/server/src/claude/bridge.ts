@@ -433,6 +433,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     return scope
   }
 
+  /** 只读缓存的额度快照，不切换当前配置目录，也不需要先打开对话通道。 */
+  quotaSnapshot(directory?: string): Json {
+    return this.scopeFor((directory ?? process.env.CLAUDE_CONFIG_DIR) || undefined).quota.snapshot()
+  }
+
   ingestStatusLine(directory: string, windows: unknown): void {
     this.statusLineFor(statusLineProfile(directory)).ingest(windows)
   }

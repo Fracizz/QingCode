@@ -3,6 +3,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SCHEDULE_WARMUP_PROMPT, type AgentKind } from '@qn/protocol'
 import type { AgentHost } from '../agentHost'
+import type { ClaudeWarmup, ClaudeWarmupRun } from './claudeWarmup'
 import { ScheduleRunner, warmupWindows, type ScheduledExecution } from './runner'
 
 const agents = ['codex', 'claude', 'pi'] as const
@@ -222,6 +223,42 @@ describe('定时会话执行器', () => {
         secondary: { usedPercent: 41, resetsAt: 1_800_500_000, windowDurationMins: 10_080 },
       },
     }, undefined)
+  })
+
+  it('Claude 预热走终端执行，不打开对话通道，也不受对话通道事件影响', async () => {
+    const { host, update, open, send } = setup('claude')
+    const warmup = { primary: { usedPercent: 2, resetsAt: 1_800_018_000, windowDurationMins: 300 }, secondary: null }
+    let settle!: (run: ClaudeWarmupRun) => void
+    const run = vi.fn<ClaudeWarmup>(() => new Promise((resolve) => { settle = resolve }))
+    const ended = vi.fn()
+    const runner = new ScheduleRunner({ codex: host, claude: host, pi: host }, ended, run)
+    const start = () => runner.start({
+      taskId: 'task', agent: 'claude', kind: 'warmup', cwd: project, prompt: SCHEDULE_WARMUP_PROMPT,
+      runtime: { claudeConfigDir: project }, update,
+    })
+    start()
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ prompt: SCHEDULE_WARMUP_PROMPT, runtime: { claudeConfigDir: project } }))
+    expect(runner.blocksUpgrade).toBe(true)
+    expect(runner.matchesOpen('claude', {})).toBe(true)
+    runner.exited('claude')
+    runner.receive('claude', { method: 'account/rateLimits/updated', params: { rateLimits: { rateLimitReachedType: 'x' } } })
+    expect(runner.busy).toBe(true)
+    settle({ status: 'succeeded', warmup })
+    await vi.waitFor(() => expect(runner.busy).toBe(false))
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'succeeded', kind: 'warmup', warmup }), undefined)
+    expect(ended).toHaveBeenCalledTimes(1)
+
+    // 停止任务时关闭 CLI，之后的结果不再改写记录。
+    start()
+    update.mockClear()
+    runner.stop()
+    expect(run.mock.lastCall![0].signal.aborted).toBe(true)
+    settle({ status: 'failed', reason: 'agentExited' })
+    await Promise.resolve()
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ status: 'interrupted' }), undefined)
+    expect(open).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
   })
 
   it('预热已经收到额度推送时不再补读', async () => {
