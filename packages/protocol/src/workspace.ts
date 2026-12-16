@@ -112,7 +112,19 @@ export type ProjectFileList = { entries: ProjectFileEntry[]; truncated: boolean 
 export type FsRepoCandidate = { path: string; name: string; depth: number }
 /** isRepo：所选目录自身就是 Git 仓库；truncated：达到数量或时间上限，结果不完整 */
 export type FsRepoScan = { path: string; isRepo: boolean; repos: FsRepoCandidate[]; truncated: boolean }
-export type ProjectFileChunk ={ content: string; length: number; size: number; version: string }
+export const PROJECT_CHUNK_BYTES = 256 * 1024
+export const BINARY_CHUNK_BYTES = 1024 * 1024
+
+/** 仅在协议 2 及以上且下载方显式请求时使用，手机和旧连接保留 Base64。 */
+export class BinaryFileChunk {
+  constructor(readonly content: Uint8Array, readonly size: number, readonly version: string) {}
+
+  get length(): number {
+    return this.content.byteLength
+  }
+}
+
+export type ProjectFileChunk = { content: string; length: number; size: number; version: string }
 
 export function isProjectCredentialFile(name: string): boolean {
   // CODEX_HOME 可指向任意目录，不能只检查默认的 .codex。
@@ -181,7 +193,7 @@ export interface WorkspaceMethods {
   'fs.project.list': { params: { root: string; path?: string; hidden?: boolean }; result: ProjectFileList }
   'fs.project.search': { params: { root: string; path?: string; query: string; hidden?: boolean; limit?: number; searchId?: string }; result: ProjectFileList }
   'fs.project.searchCancel': { params: { searchId: string }; result: Record<string, never> }
-  'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string }; result: ProjectFileChunk }
+  'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string; binary?: boolean }; result: ProjectFileChunk | BinaryFileChunk }
   'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   'fs.temp.imagePreview': { params: { path: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */

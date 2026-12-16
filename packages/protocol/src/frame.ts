@@ -1,4 +1,6 @@
 import { MAX_FRAME_BYTES } from './constants'
+import { isNumber, isRecord } from './guards'
+import { BINARY_CHUNK_BYTES, BinaryFileChunk } from './workspace'
 
 export class FrameError extends Error {
   readonly code: 'oversize' | 'json'
@@ -14,7 +16,35 @@ const utf8Encoder = new TextEncoder()
 // fatal 让非法 UTF-8 与非法 JSON 一样走协议错误分支，避免把乱码当成消息。
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
 
+// 协议 2 下载响应沿用大端长度头。NUL 不可能是 JSON 的首字节，LF 分隔元数据和原始内容。
+function encodeFileResponse(id: number, chunk: BinaryFileChunk): Uint8Array {
+  const { size, version, length, content } = chunk
+  const header = utf8Encoder.encode(`\0${JSON.stringify({ id, size, version, length })}\n`)
+  if (header.length > 1024 || length > BINARY_CHUNK_BYTES) throw new FrameError('oversize', 'file chunk too large')
+  const frame = new Uint8Array(4 + header.length + length)
+  new DataView(frame.buffer).setUint32(0, frame.length - 4, false)
+  frame.set(header, 4)
+  frame.set(content, 4 + header.length)
+  return frame
+}
+
+function decodeFileResponse(payload: Uint8Array): unknown {
+  const end = payload.subarray(0, 1024).indexOf(10)
+  if (end < 0) throw new Error('missing file chunk header')
+  const meta: unknown = JSON.parse(utf8Decoder.decode(payload.subarray(1, end)))
+  const content = payload.subarray(end + 1)
+  if (!isRecord(meta) || !isNumber(meta.id) || !isNumber(meta.size) || !Number.isSafeInteger(meta.size) ||
+      meta.size < content.length || typeof meta.version !== 'string' || !meta.version || meta.version.length > 160 ||
+      meta.length !== content.length || content.length > BINARY_CHUNK_BYTES) {
+    throw new Error('invalid file chunk')
+  }
+  return { t: 'res', id: meta.id, ok: true, result: new BinaryFileChunk(content, meta.size, meta.version) }
+}
+
 export function encodeFrame(msg: unknown): Uint8Array {
+  if (isRecord(msg) && msg.t === 'res' && msg.ok === true && isNumber(msg.id) && msg.result instanceof BinaryFileChunk) {
+    return encodeFileResponse(msg.id, msg.result)
+  }
   let json: string
   try {
     const serialized = JSON.stringify(msg)
@@ -62,7 +92,8 @@ export class FrameDecoder {
       const frame = this.consume(4 + length)
       let msg: unknown
       try {
-        msg = JSON.parse(utf8Decoder.decode(frame.subarray(4)))
+        const payload = frame.subarray(4)
+        msg = payload[0] === 0 ? decodeFileResponse(payload) : JSON.parse(utf8Decoder.decode(payload))
       } catch (cause) {
         this.reset()
         throw new FrameError('json', `invalid frame payload: ${describe(cause)}`)

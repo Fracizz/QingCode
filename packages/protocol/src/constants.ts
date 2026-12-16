@@ -3,7 +3,7 @@
  * 分帧或鉴权变化。新增方法、可选字段和可忽略的事件属于追加，不升。
  * 两端不要求版本相同，兼容范围见下面两个下限，协商规则见 protocolCompat.ts。
  */
-export const PROTOCOL_VERSION = 1
+export const PROTOCOL_VERSION = 2
 
 /** Server 仍能服务的最低客户端协议号；抬高即拒绝更旧的客户端。 */
 export const MIN_CLIENT_PROTOCOL = 1

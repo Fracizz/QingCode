@@ -365,6 +365,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const workspaceContext = (session: ClientSession): WorkspaceContext => {
     session.workspace ??= {
       clientId: session.id,
+      protocol: session.protocol,
       resolveRg: () => rgPlugin.executables(),
       emit(name, payload) {
         if (clients.has(session.id)) session.conn.send({ t: 'evt', name, payload: payload ?? null })

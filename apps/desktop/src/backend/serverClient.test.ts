@@ -59,7 +59,7 @@ describe('ServerClient', () => {
     await tick()
     expect(server.received).toEqual([{
       t: 'hello',
-      protocol: 1,
+      protocol: PROTOCOL_VERSION,
       token: 'a'.repeat(64),
       client: { name: 'test', version: '9.9.9' },
     }])

@@ -1,4 +1,4 @@
-import type { ProjectFileChunk } from '@qn/protocol'
+import type { BinaryFileChunk, ProjectFileChunk } from '@qn/protocol'
 import { downloadFile } from './download'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -127,8 +127,8 @@ if (parent) {
       void downloadFile(data.destination, (offset, length, version) =>
         router.invoke('server.req', {
           targetId: data.targetId, method: 'fs.project.read',
-          params: { root: data.root, path: data.path, offset, length, version },
-        }) as Promise<ProjectFileChunk>,
+          params: { root: data.root, path: data.path, offset, length, version, binary: true },
+        }) as Promise<ProjectFileChunk | BinaryFileChunk>,
         (progress) => {
           const now = Date.now()
           if (progress.written === progress.total || now - lastProgressAt >= 200) {

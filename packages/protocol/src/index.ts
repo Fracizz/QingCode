@@ -80,7 +80,7 @@ export * from './usageReports'
 export { attachFramedStream } from './node'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'
 
-export { isProjectCredentialFile } from './workspace'
+export { BINARY_CHUNK_BYTES, PROJECT_CHUNK_BYTES, BinaryFileChunk, isProjectCredentialFile } from './workspace'
 export type {
   WorkspaceErrorCode,
   FsKind,

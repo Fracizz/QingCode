@@ -261,6 +261,26 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 30_000)
 
+  it('仅对协商了协议 2 且请求二进制的下载返回原始字节', async () => {
+    const bytes = Buffer.from([0, 10, 128, 255])
+    const params = { root, path: 'download.bin' }
+    fs.writeFileSync(path.join(root, params.path), bytes)
+    for (const protocol of [1, 2]) {
+      const bridge = new Bridge(bundle, stateDir)
+      try {
+        expect(await bridge.hello(token, protocol)).toMatchObject({ t: 'welcome', protocol })
+        const normal = await bridge.req('fs.project.read', params)
+        expect(normal.content).toBe(bytes.toString('base64'))
+        const chunk = await bridge.req('fs.project.read', { ...params, binary: true })
+        expect(chunk.content).toEqual(protocol === 1 ? normal.content : new Uint8Array(bytes))
+        expect(chunk.version).toBe(normal.version)
+        expect(chunk.length).toBe(bytes.length)
+      } finally {
+        bridge.close()
+      }
+    }
+  })
+
   it('项目 CLI 只把请求送到登记的电脑，目标按真实目录核对信任范围', async () => {
     const desktop = new Bridge(bundle, stateDir)
     const another = new Bridge(bundle, stateDir)
