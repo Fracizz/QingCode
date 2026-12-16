@@ -261,6 +261,17 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 30_000)
 
+  it('token 文件丢失或被改写后，ensure 仍能连回正在运行的 daemon', () => {
+    const tokenFile = path.join(stateDir, 'run', 'token')
+    for (const damage of [() => fs.rmSync(tokenFile), () => fs.writeFileSync(tokenFile, `${'0'.repeat(64)}\n`)]) {
+      damage()
+      const result = spawnSync(process.execPath, [bundle, 'ensure', '--state-dir', stateDir],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true })
+      expect(result.stderr).toBe('')
+      expect(JSON.parse(result.stdout.trim())).toMatchObject({ pid: daemonPid, token })
+    }
+  }, 60_000)
+
   it('仅对协商了协议 2 且请求二进制的下载返回原始字节', async () => {
     const bytes = Buffer.from([0, 10, 128, 255])
     const params = { root, path: 'download.bin' }

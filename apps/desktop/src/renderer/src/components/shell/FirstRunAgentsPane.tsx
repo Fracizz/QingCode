@@ -124,7 +124,7 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
           const needsLogin = firstRunAgentNeedsLogin(agent, check)
           const note = 'mt-2 border-t border-qn-card-divider pt-2 text-ui-sm leading-5 text-qn-muted'
           return (
-            <li key={agent} className="rounded-xl border border-qn-outline bg-qn-inset px-4 py-3">
+            <li key={agent} className="rounded-xl bg-qn-card px-4 py-3 forced-colors:border shadow-(--qn-card-shadow)">
               <div className="flex items-center gap-3">
                 <AgentIcon agent={agent} size={20} />
                 <div className="min-w-0 flex-1">

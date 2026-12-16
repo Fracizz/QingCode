@@ -54,7 +54,8 @@ function scan(file: string): Found[] {
     // 类型位置的字面量是取值约束，不是展示文案。
     if (text !== undefined && cjk.test(text) && !ts.isLiteralTypeNode(parent)) {
       const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line
-      if (![lines[line], lines[line - 1]].some((value) => value?.includes('i18n-ignore'))) {
+      // t() 的词条一定会展示；同一行的忽略注释只针对旁边的关键词等内容。
+      if (translated || ![lines[line], lines[line - 1]].some((value) => value?.includes('i18n-ignore'))) {
         found.push({ where: `${file}:${line + 1}`, text, translated })
       }
     }
@@ -78,6 +79,14 @@ const entries = dictionaries.flatMap(({ file, messages }) =>
   Object.entries(messages).map(([source, english]) => ({ file, source, english })),
 )
 const keys = new Set(entries.map((entry) => entry.source))
+// 各端只注册公共词典和自己的词典，译文只放在另一端等于没有。公共代码的词条要在两端都查得到。
+const apps = ['apps/desktop/', 'apps/mobile/']
+const appKeys = new Map(apps.map((app) => [app, new Set(entries
+  .filter(({ file }) => file.startsWith('packages/') || file.startsWith(app)).map(({ source }) => source))]))
+const hasEnglish = ({ where, text }: Found) => {
+  const owner = apps.find((app) => where.startsWith(app))
+  return (owner ? [owner] : apps).every((app) => appKeys.get(app)?.has(text))
+}
 const shapes = new Set([...keys].map(shape))
 const targets = allFiles.filter((file) => !skipped.test(file) && (!scope.length || scope.some((part) => file.includes(part))))
 const found = targets.flatMap((file) =>
@@ -90,8 +99,17 @@ describe('中英文覆盖', () => {
     expect(found.filter((item) => item.ui && !item.translated).map(describeItem)).toEqual([])
   })
 
-  it('t() 词条都有英文', () => {
-    expect(found.filter((item) => item.translated && !keys.has(item.text)).map(describeItem)).toEqual([])
+  it('入口只静态导入 i18n，界面动态导入，语言才会先于公共分包确定', () => {
+    for (const entry of ['apps/desktop/src/renderer/src/main.tsx', 'apps/mobile/web/src/main.tsx']) {
+      const content = readFileSync(join(root, entry), 'utf8')
+      const { importedFiles } = ts.preProcessFile(content)
+      expect(importedFiles.map(({ fileName }) => fileName)).toEqual(['./i18n', './bootstrap'])
+      expect(content).toMatch(/import\('\.\/bootstrap'\)/)
+    }
+  })
+
+  it('t() 词条在所属端都有英文', () => {
+    expect(found.filter((item) => item.translated && !hasEnglish(item)).map(describeItem)).toEqual([])
   })
 
   it('Node 侧中文提示都有可匹配的英文', () => {

@@ -725,4 +725,5 @@ export default {
   '需要登录': 'Sign-in required',
   '出错': 'Error',
   '{label}：{message}': '{label}: {message}',
+  '进行中': 'In progress',
 } satisfies Record<string, string>

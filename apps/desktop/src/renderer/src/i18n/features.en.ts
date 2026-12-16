@@ -693,7 +693,7 @@ export default {
   '通用': 'General',
   '语言、消息发送与对话归档': 'Language, messaging and session archiving',
   '外观': 'Appearance',
-  '主题、界面密度、布局、字体与终端渲染': 'Theme, density, layout, fonts and terminal rendering',
+  '主题、界面密度、布局与字体': 'Theme, density, layout and fonts',
   '匹配到 {count} 项设置': 'Matching settings: {count}',
   '默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件': 'Default permissions, install source, and per-target default agent, presets and executables',
   '已保存的本机与远程目标，以及启动时的自动连接': 'Saved local and remote targets, and connecting on startup',
@@ -1001,4 +1001,7 @@ export default {
   'CLI 已退出，点击在终端中续接': 'CLI exited. Click to resume in a terminal',
   '（仅终端）': '(terminal only)',
   '在终端中运行': 'Runs in terminal',
+  '输入框': 'Composer',
+  '正在提交': 'Submitting',
+  '详情': 'Details',
 } satisfies Record<string, string>

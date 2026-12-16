@@ -9,6 +9,8 @@ export interface ServerPaths {
   tokenFile: string
   daemonJson: string
   daemonLog: string
+  /** 最近一次拉起 daemon 的 stderr，启动失败时供 ensure 读取原因。 */
+  daemonStderr: string
   /** POSIX 是 unix socket 路径，Windows 是命名管道名。 */
   endpoint: string
   /** 仅 POSIX：陈旧 socket 文件需要删除后重新监听。 */
@@ -88,6 +90,7 @@ export function resolvePaths(stateDir?: string, opts: PathOptions = {}): ServerP
     tokenFile: join(runDir, 'token'),
     daemonJson: join(runDir, 'daemon.json'),
     daemonLog: join(runDir, 'daemon.log'),
+    daemonStderr: join(runDir, 'daemon-stderr.log'),
     endpoint,
     ...(socketFile !== undefined ? { socketFile } : {}),
     customStateDir,
@@ -124,6 +127,18 @@ export function readOrCreateToken(paths: ServerPaths, platform: NodeJS.Platform 
     const winner = readToken(paths)
     if (winner) return winner
     throw cause
+  }
+}
+
+/** 运行目录被清理后，新进程会写入另一份 token；以正在监听的 daemon 为准写回，后续握手才能通过。 */
+export function restoreToken(paths: ServerPaths, token: string): boolean {
+  if (readToken(paths) === token) return false
+  try {
+    ensureRunDir(paths)
+    fs.writeFileSync(paths.tokenFile, `${token}\n`, { mode: 0o600 })
+    return true
+  } catch {
+    return false
   }
 }
 

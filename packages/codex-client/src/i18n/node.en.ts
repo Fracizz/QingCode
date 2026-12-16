@@ -413,9 +413,11 @@ export default {
   '--listen 格式应为 host:port 或 port: {value}': '--listen must be host:port or port: {value}',
   'daemon 启动超时': 'Timed out starting the daemon',
   '旧版 Server 仍在运行，强制更新未完成': 'The old Server is still running. The forced update did not finish',
-  'qn-server ensure: 无法拉起 daemon: {message}\n': 'qn-server ensure: cannot launch the daemon: {message}\n',
-  // stderr 会被调用方裁掉末尾换行，另登记无换行形式。
-  'qn-server ensure: 无法拉起 daemon: {message}': 'qn-server ensure: cannot launch the daemon: {message}',
+  '无法拉起 daemon: {message}': 'Cannot launch the daemon: {message}',
+  'daemon 启动后退出（{status}）': 'The daemon exited during startup ({status})',
+  'daemon 启动后退出（{status}）：{detail}': 'The daemon exited during startup ({status}): {detail}',
+  '已有 QingCode Server 在运行，但无法连接。请注销或重启该电脑后重试':
+    'A QingCode Server is already running but cannot be reached. Sign out of or restart that computer, then try again',
   '直连未开启，请先执行 direct enable --listen <端口>':
     'Direct connections are not enabled. Run direct enable --listen <port> first',
   '直连监听失败: {reason}': 'Direct listener failed: {reason}',

@@ -57,7 +57,7 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
       <div className="mt-3 grid w-full max-w-lg gap-2 text-left">
         <button
           type="button"
-          className="group flex w-full items-center gap-3 rounded-xl border border-qn-outline bg-qn-inset px-4 py-3 text-left outline-none hover:border-qn-outline-hover hover:bg-qn-hover focus-visible:ring-2 focus-visible:ring-qn-accent"
+          className="group flex w-full items-center gap-3 rounded-xl bg-qn-card px-4 py-3 text-left forced-colors:border shadow-(--qn-card-shadow) outline-none hover:bg-qn-active focus-visible:ring-2 focus-visible:ring-qn-accent"
           onClick={onLocal}
         >
           <FolderOpen size={20} className="shrink-0 text-qn-accent" aria-hidden />
@@ -69,7 +69,7 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
         </button>
         <button
           type="button"
-          className="group flex w-full items-center gap-3 rounded-xl border border-qn-outline bg-qn-inset px-4 py-3 text-left outline-none hover:border-qn-outline-hover hover:bg-qn-hover focus-visible:ring-2 focus-visible:ring-qn-accent"
+          className="group flex w-full items-center gap-3 rounded-xl bg-qn-card px-4 py-3 text-left forced-colors:border shadow-(--qn-card-shadow) outline-none hover:bg-qn-active focus-visible:ring-2 focus-visible:ring-qn-accent"
           onClick={onRemote}
         >
           <Server size={20} className="shrink-0 text-qn-accent" aria-hidden />
@@ -82,7 +82,7 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
         {importable > 0 && (
           <button
             type="button"
-            className="group flex w-full items-center gap-3 rounded-xl border border-qn-outline bg-qn-inset px-4 py-3 text-left outline-none hover:border-qn-outline-hover hover:bg-qn-hover focus-visible:ring-2 focus-visible:ring-qn-accent"
+            className="group flex w-full items-center gap-3 rounded-xl bg-qn-card px-4 py-3 text-left forced-colors:border shadow-(--qn-card-shadow) outline-none hover:bg-qn-active focus-visible:ring-2 focus-visible:ring-qn-accent"
             onClick={onImport}
           >
             <FolderInput size={20} className="shrink-0 text-qn-accent" aria-hidden />
