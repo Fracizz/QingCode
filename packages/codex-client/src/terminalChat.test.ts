@@ -1236,6 +1236,15 @@ describe('Claude 终端输入框提示', () => {
       .toEqual(['Context left until auto-compact: 9%'])
     expect(terminalInputHints([...lines(), '5 files changed · 2 tasks need your input'])).toEqual(['5 files changed', '2 tasks need your input'])
   })
+  it('已发布页面的链接和单个词的徽标不显示，其余提示保留', () => {
+    for (const hint of ['⧉ index', 'index', '◆ preview', '⧉ welcome page draft', '⏵⏵ auto mode on · ⧉ index · 1 shell · ← for agents',
+      '⏵⏵ auto mode on · 2 shells · ⧉ ind…']) {
+      expect(terminalInputHints([...lines(), hint]), hint).toEqual([])
+    }
+    expect(terminalInputHints(['❯ old', rule, '❯ ', rule, 'git:main | ~/repo', '⧉ index · ← for agents'])).toEqual([])
+    expect(terminalInputHints([...lines(), '⏵⏵ auto mode on · ⧉ index · Context left until auto-compact: 9%', tip]))
+      .toEqual(['Context left until auto-compact: 9%', tip])
+  })
   it('不显示用户配置的 statusLine', () => {
     const status = 'git:test | Opus 5.5 medium | 5h:59% 09:30 · 7d:88% 12-14 21:00 · ←…'
     const input = ['❯ old', rule, '❯ ', rule]
@@ -1253,7 +1262,7 @@ describe('Claude 终端输入框提示', () => {
     expect(terminalInputHints(null)).toEqual([])
   })
   it('去重、限长、最多三条', () => {
-    expect(terminalInputHints([...lines(), [tip, tip, 'a', 'b', 'c'].join(' · ')])).toEqual([tip, 'a', 'b'])
+    expect(terminalInputHints([...lines(), [tip, tip, 'hint a', 'hint b', 'hint c'].join(' · ')])).toEqual([tip, 'hint a', 'hint b'])
     expect(terminalInputHints([...lines(), 'x'.repeat(201)])).toEqual([])
   })
   it('随屏幕进入聊天状态，内容不变时不重建数组', async () => {

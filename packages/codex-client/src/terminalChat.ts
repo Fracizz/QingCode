@@ -478,6 +478,12 @@ const TASKS_HINT = new RegExp(String.raw`^${TASK_COUNT}(?:,\s*${TASK_COUNT})*\s*
 /** 窄屏把底栏截断后的残段：单独的 `…`，或只剩开头的计数与按键，如 `1 she…`、`↓ to…`。 */
 const TRUNCATED_HINT = new RegExp(String.raw`^(?:\d+\s+[a-z ]*|${KEY}(?:\s+(?:to?|for?)?)?)?\s*…$`, 'iu')
 
+/** 已发布页面或 IDE 选区的链接，如 `⧉ index`（取自 index.html）：只是终端里的点击入口，聊天里看只剩一个孤立的文件名。 */
+const LINK_HINT = /^⧉/u
+
+/** 单个词（前面可带一个图标）是 CLI 的徽标或链接名，不成一句提示。新版 CLI 增加徽标时也不会漏进聊天。 */
+const BARE_LABEL = /^(?:[^\p{L}\p{N}\s]+\s+)?\S+$/u
+
 /** 聊天里已有对应控件、或只能在终端里按的提示，不重复显示。 */
 const SKIPPED_HINTS = [
   // 权限档位：聊天输入框左侧已有访问模式按钮。
@@ -487,14 +493,17 @@ const SKIPPED_HINTS = [
   AGENTS_HINT,
   TASKS_HINT,
   TRUNCATED_HINT,
+  LINK_HINT,
+  BARE_LABEL,
   // Vim 模式标记。
   /^--\s*\w+\s*--$/u,
 ]
 
-/** 权限档位、按键提示或后台任务计数开头的一行，是 CLI 底栏的固定行，statusLine 在它上方。 */
+/** 权限档位、按键提示、后台任务计数或页面链接开头的一行，是 CLI 底栏的固定行，statusLine 在它上方。 */
 const isModeRow = (line: string) => {
   const first = line.split('·')[0]!.trim()
-  return /^(?:⏸|⏵⏵)️?\s/u.test(first) || KEY_HINT.test(first) || AGENTS_HINT.test(first) || TASKS_HINT.test(first)
+  return /^(?:⏸|⏵⏵)️?\s/u.test(first) || KEY_HINT.test(first) || AGENTS_HINT.test(first) || TASKS_HINT.test(first) ||
+    LINK_HINT.test(first)
 }
 /** 读不到固定行时，带 5h / 7d 额度百分比的行按 statusLine 处理（与 terminalClaudeQuota 识别的格式一致）。 */
 const STATUS_LINE_QUOTA = /(?:^|[\s|·])(?:5h|7d):\s*\d{1,3}(?:\.\d+)?\s*%/u
