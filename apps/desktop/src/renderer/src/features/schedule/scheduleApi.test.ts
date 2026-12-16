@@ -1,6 +1,6 @@
 import type { ScheduleRun, ScheduleSummary } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { attentionCount, isProjectTask, matchesStatus, needsAttention } from './scheduleApi'
+import { attentionCount, cadenceText, describeTime, formatTime, isProjectTask, matchesStatus, needsAttention } from './scheduleApi'
 
 vi.mock('../../lib/backend', () => ({ call: vi.fn(), BackendCallError: Error }))
 
@@ -10,6 +10,28 @@ const task = (patch: Partial<ScheduleSummary> = {}): ScheduleSummary => ({
   id: 'a', cwd: '/work', name: '任务', prompt: 'p', agent: 'codex',
   cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
   enabled: true, nextRunAt: 1, rateLimitedUntil: null, requiresManualResume: false, ...patch,
+})
+
+describe('定时任务的时间文案', () => {
+  it('临近日期按任务时区说成今天、明天或星期，更远的显示完整日期', () => {
+    const now = Date.parse('2026-12-16T15:30:00Z')
+    const at = (value: string, zone = 'UTC') => describeTime(Date.parse(value), zone, now)
+    expect(at('2026-12-16T23:55:00Z')).toBe('今天 23:55')
+    expect(at('2026-12-15T09:00:00Z')).toBe('昨天 09:00')
+    expect(at('2026-12-17T00:00:00Z')).toBe('明天 00:00')
+    // 同一时刻在上海已经跨天。
+    expect(at('2026-12-16T16:30:00Z', 'Asia/Shanghai')).toBe('明天 00:30')
+    expect(at('2026-12-21T09:00:00Z')).toBe('周一 09:00')
+    const far = Date.parse('2026-12-24T09:00:00Z')
+    expect(describeTime(far, 'UTC', now)).toBe(formatTime(far, 'UTC'))
+  })
+
+  it('周期写明星期与当天各次时刻，时区与本机不同时标出', () => {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    expect(cadenceText({ frequency: 'weekly', weekday: 1, time: '10:30', timeZone })).toBe('每周一 10:30')
+    expect(cadenceText({ frequency: 'daily', time: '06:30', intervalHours: 6, timeZone })).toBe('每天 06:30 / 12:30 / 18:30')
+    expect(cadenceText({ frequency: 'weekdays', time: '09:00', timeZone: 'Pacific/Chatham' })).toBe('工作日 09:00 Pacific/Chatham')
+  })
 })
 
 describe('定时任务需处理判定', () => {

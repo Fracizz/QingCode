@@ -43,6 +43,7 @@ it('运行中显示转圈图标，卡片标出权限档位，旧目标按默认�
           task({ activeRun: running }),
           task({ id: 'b', name: '巡检', access: 'fullAccess' }),
           task({ id: 'c', name: '计划', agent: 'claude' }),
+          task({ id: 'd', name: '同步', agent: 'pi' }),
         ]} /></TooltipProvider>)
     })
     const cards = [...host.querySelectorAll('article')]
@@ -54,6 +55,8 @@ it('运行中显示转圈图标，卡片标出权限档位，旧目标按默认�
     expect(cards[1]!.textContent).toContain('完全访问')
     // Claude 的旧任务没有档位字段，按其默认的计划模式显示。
     expect(cards[2]!.textContent).toContain('计划模式')
+    // pi 没有权限档位，不能显示成「请求批准」。
+    expect(cards[3]!.textContent).not.toContain('请求批准')
   } finally {
     await act(() => root.unmount())
     host.remove()

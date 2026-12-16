@@ -1,6 +1,6 @@
 import { Clock } from 'lucide-react'
 import { RadioGroup } from 'radix-ui'
-import { useId, useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import { PopoverAnchor, PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/primitives'
 
@@ -10,6 +10,11 @@ export const scheduleTimeFormat = new RegExp(`^${timePattern}$`)
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'))
 const minutes = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, '0'))
 
+/** 定时任务表单项的名称，必填项带星号。 */
+export function FieldName({ required, children }: { required?: boolean; children: ReactNode }) {
+  return <span className="block text-ui-sm text-qn-muted">{children}{required && <span aria-hidden="true"> *</span>}</span>
+}
+
 export function ScheduleTimeField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const id = useId()
   const [hour = '', minute = ''] = value.split(':')
@@ -17,7 +22,7 @@ export function ScheduleTimeField({ value, onChange }: { value: string; onChange
 
   return (
     <div className="min-w-0 space-y-1">
-      <label htmlFor={id} className="block">{t('运行时间')} <span aria-hidden="true">*</span></label>
+      <label htmlFor={id} className="block"><FieldName required>{t('运行时间')}</FieldName></label>
       <PopoverRoot>
         <PopoverAnchor asChild>
           <div className="qn-input flex items-center gap-2">

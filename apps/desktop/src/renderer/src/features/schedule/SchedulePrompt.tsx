@@ -7,6 +7,7 @@ import { sessionKey } from '../../lib/agents'
 import { slashToken } from '../../lib/attachments'
 import { useCodex } from '../../store/codex'
 import { skillsKey, useSkills } from '../../store/skills'
+import { FieldName } from './ScheduleTimeField'
 
 const MAX_PROMPT_LENGTH = 16_000
 
@@ -59,10 +60,10 @@ export function SchedulePrompt({ agent, targetId, cwd, value, disabled, skillPic
 
   return <div className="space-y-1">
     <div className="flex items-center justify-between gap-2">
-      <label htmlFor={id}>{t('提示词')} <span aria-hidden="true">*</span></label>
+      <label htmlFor={id}><FieldName required>{t('提示词')}</FieldName></label>
       {AGENT_CAPABILITIES[agent].skills && <Menu onOpenChange={(open) => { if (open) void load() }}>
         <MenuTrigger asChild>
-          <button type="button" className="qn-button-subtle inline-flex items-center gap-1"
+          <button type="button" className="qn-button-subtle inline-flex items-center gap-1 px-2 py-0.5 text-ui-sm"
             disabled={disabled || skillPickerDisabled || !targetId}>
             {t('选择技能')} <ChevronDown size={14} aria-hidden />
           </button>

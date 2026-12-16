@@ -46,7 +46,7 @@ it('额度重置后可以立即运行对应任务，仍要求手动恢复的任�
   const host = document.createElement('div')
   const root = createRoot(host)
   const runButtons = () => [...host.querySelectorAll('article')].map((article) =>
-    [...article.querySelectorAll('button')].find((button) => button.textContent === '立即运行')?.disabled)
+    article.querySelector<HTMLButtonElement>('button[aria-label="立即运行"]')?.disabled)
   try {
     await act(async () => { root.render(<TooltipProvider><SchedulePanel targetId="local" cwd="/work" /></TooltipProvider>) })
     expect(runButtons()).toEqual([true, true, true])
