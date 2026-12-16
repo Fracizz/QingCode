@@ -249,6 +249,12 @@ export function useExpandedTerminalId(targetId: string, cwd: string): string | n
   })
 }
 
+/** 最大化面板当前显示的 Agent 标签；普通 shell 或未最大化时为 null。 */
+export function useActiveAgentTerminalId(): string | null {
+  const scope = useCodex(currentTerminalScope)
+  return useTerminalDock((state) => state.activeUsage?.scope === scope ? state.activeUsage.termId : null)
+}
+
 export function useTerminalDockExpanded(): boolean {
   const scope = useCodex(currentTerminalScope)
   return useTerminalDock((state) => state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)

@@ -21,7 +21,8 @@ import { useDock } from './store/dock'
 import { useProjectTrust } from './store/projectTrust'
 import { projectListOf, useProjects } from './store/projects'
 import { useTargets } from './store/targets'
-import { useTerminalDock } from './features/terminal/dockState'
+import { currentTerminalScope, useTerminalDock } from './features/terminal/dockState'
+import { openBrowserPreviewLink } from './lib/browserPreview'
 import { useUi } from './store/ui'
 import { AGENT_CAPABILITIES } from '@qn/codex-client'
 // Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
@@ -1201,6 +1202,70 @@ it.each([
     useTargets.setState(originalTargets, true)
     rpc.mockImplementation(fallback)
     savedKeys.forEach(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value))
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端对话占满主区时点网页链接，浏览器停在终端右侧，还原终端也不重新加载网页', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalCodex = useCodex.getState()
+  const originalTargets = useTargets.getState()
+  const originalPreview = useBrowserPreview.getState()
+  const originalDock = useDock.getState()
+  const originalTerminal = useTerminalDock.getState()
+  const browserPreview: BrowserPreviewApi = {
+    open: vi.fn(async () => true), openDocument: vi.fn(async () => true), setBounds: vi.fn(async () => {}), goBack: vi.fn(async () => {}), goForward: vi.fn(async () => {}), reload: vi.fn(async () => {}),
+    zoom: vi.fn(async () => {}), setSelecting: vi.fn(async () => true), setMarkers: vi.fn(async () => {}), close: vi.fn(async () => {}),
+    onEvent: () => () => {},
+  }
+  vi.stubGlobal('qn', { browserPreview, requestPort: vi.fn(), version: async () => '0.0.0', setTheme: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const chat = () => host.querySelector<HTMLElement>('main[data-chat-find-scope]')!
+  const browser = () => host.querySelector<HTMLElement>('section[aria-label="浏览器"]')
+  const hidden = (element: Element) => !!element.closest('.hidden')
+  try {
+    useTargets.setState({ targets: [LOCAL_TARGET], loaded: true, selectedId: 'local', load: async () => {}, connectOnStartup: vi.fn() })
+    useCodex.setState({ currentTargetId: 'local', currentAgent: 'pi', currentThreadId: null, currentCwd: null, sideChats: {} })
+    useDock.setState({ view: 'chat', tool: null, picker: false })
+    const scope = currentTerminalScope(useCodex.getState())
+    useTerminalDock.setState({ openScopes: new Set([scope]), preferences: { [scope]: { expanded: true } } })
+    await act(() => root.render(<App />))
+    expect(hidden(chat())).toBe(true)
+
+    await act(async () => {
+      expect(openBrowserPreviewLink('https://example.com/preview')).toBe(true)
+      await import('./features/browserPreview')
+    })
+    const panel = browser()!
+    const terminal = host.querySelector<HTMLElement>('#qn-terminal-panel')!
+    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(true)
+    expect(hidden(panel)).toBe(false)
+    expect(hidden(terminal)).toBe(false)
+    expect(hidden(chat())).toBe(true)
+    expect(terminal.parentElement!.classList.contains('flex-col')).toBe(false)
+    expect(browserPreview.open).toHaveBeenCalledOnce()
+
+    // 手动还原终端后回到上下布局，网页沿用同一个视图。
+    await act(() => useTerminalDock.getState().remember(scope, { expanded: false }))
+    expect(hidden(chat())).toBe(false)
+    expect(browser()).toBe(panel)
+    expect(browserPreview.open).toHaveBeenCalledOnce()
+    await act(() => useTerminalDock.getState().remember(scope, { expanded: true }))
+
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭浏览器"]')!.click())
+    expect(browser()).toBeNull()
+    expect(useTerminalDock.getState().preferences[scope]?.expanded).toBe(true)
+    expect(hidden(chat())).toBe(true)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(originalCodex, true)
+    useTargets.setState(originalTargets, true)
+    useBrowserPreview.setState(originalPreview, true)
+    useDock.setState(originalDock, true)
+    useTerminalDock.setState(originalTerminal, true)
     vi.unstubAllGlobals()
   }
 })

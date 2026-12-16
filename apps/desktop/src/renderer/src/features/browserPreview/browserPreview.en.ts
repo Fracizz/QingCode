@@ -73,6 +73,7 @@ export default {
   '请先打开网页。': 'Open a web page first.',
   '请先打开项目，再标注网页元素。': 'Open a project before annotating web elements.',
   '请切回网页所属的工作区，或在当前工作区重新打开浏览器。': 'Switch to the page’s workspace or reopen the browser in the current workspace.',
+  '请先切换到 Agent 终端，再标注网页元素。': 'Switch to an agent terminal before annotating web elements.',
   '元素批注': 'Element annotation',
   '取消选取元素': 'Cancel element selection',
   '点击网页中的元素开始批注，按 Esc 退出选取。': 'Click an element to annotate it. Press Esc to stop selecting.',

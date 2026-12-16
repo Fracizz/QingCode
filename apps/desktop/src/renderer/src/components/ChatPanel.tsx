@@ -9,7 +9,7 @@ import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { useTurnStall } from '../lib/useTurnStall'
 import { getAccessMode } from '../features/access/accessModel'
-import { appendProjectFileReference } from '../features/composer/projectMention'
+import { addTerminalAnnotation, appendProjectFileReference } from '../features/composer/projectMention'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -17,6 +17,7 @@ import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { approvalAttention } from '../features/turnDelivery/turnDeliveryModel'
 import { useDeliveryFits } from '../features/turnDelivery/useDeliveryFits'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
+import { cn } from '../lib/cn'
 import { resolveSshPreviewUrl } from '../lib/browserPreview'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
 import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
@@ -56,6 +57,7 @@ import { EmptyState, ErrorNote, Spinner } from './ui'
 import { useChatDraft } from './useChatDraft'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
+import { useActiveAgentTerminalId } from '../features/terminal/dockState'
 import { TerminalChatNote } from '../features/terminal/TerminalChatNote'
 import { useTerminalChatLock } from '../features/terminal/terminalChatLock'
 
@@ -118,9 +120,12 @@ const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, 
   return renderInDelivery ? renderInDelivery(launcher) : launcher
 })
 
-export function ChatPanel({ visible = true, preview: browserPreview, onConnect, onAddTarget, firstRun }: {
+export function ChatPanel({ visible = true, preview: browserPreview, previewVisible = visible, previewBesideTerminal = false, onConnect, onAddTarget, firstRun }: {
   visible?: boolean
   preview?: BrowserPreviewRequest | null
+  previewVisible?: boolean
+  /** 终端最大化时只显示浏览器，主聊隐藏，批注交给当前 Agent 终端。 */
+  previewBesideTerminal?: boolean
   onConnect: (id: string) => void
   onAddTarget: () => void
   firstRun?: ReactNode
@@ -157,6 +162,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
   const deliveryFits = useDeliveryFits(messageArea, visible && showTurnDelivery, chatWidth)
 
   const draftKey = useCodex(composerDraftKey)
+  const previewTerminalId = useActiveAgentTerminalId()
   const previewTargetId = browserPreview?.targetId
   const previewUsesSsh = targets.some((target) => target.id === previewTargetId && target.kind === 'ssh')
   const resolvePreviewUrl = useCallback((url: string) => resolveSshPreviewUrl(previewTargetId ?? '', url), [previewTargetId])
@@ -251,11 +257,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
     // 网页可能从其他工作区的链接打开，回到网页来源后即可批注。
     else if ((browserPreview.sourceScope ?? browserPreview.scope) !== browserPreviewScope(currentTargetId, currentCwd)) {
       previewAnnotationBlock = t('请切回网页所属的工作区，或在当前工作区重新打开浏览器。')
+    } else if (previewBesideTerminal) {
+      if (!previewTerminalId) previewAnnotationBlock = t('请先切换到 Agent 终端，再标注网页元素。')
     } else if (editing) previewAnnotationBlock = t('请先结束当前草稿操作，再添加批注。')
     else if (confirmingCurrentThread) previewAnnotationBlock = t('正在打开对话')
     else if (sending) previewAnnotationBlock = t('正在发送…')
   }
-  const previewDraftKey = browserPreview && !browserPreview.document && !previewAnnotationBlock ? draftKey : null
+  const previewDraftKey = browserPreview && !browserPreview.document && !previewAnnotationBlock
+    ? previewBesideTerminal ? JSON.stringify(['terminal', currentTargetId, previewTerminalId]) : draftKey : null
 
   const forkThread = useCodex((s) => s.forkThread)
   const turnByItem = useMemo(() => {
@@ -325,7 +334,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
 
   return <>
     <main data-chat-find-scope=""
-      className={`qn-enter qn-vt-chat ${CHAT_SURFACE_CLASS}`}
+      className={cn('qn-enter qn-vt-chat', CHAT_SURFACE_CLASS, previewBesideTerminal && 'hidden')}
       style={{ ['--qn-enter-order' as string]: 2 }}
     >
       <ChatFind chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
@@ -485,13 +494,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>
           <BrowserPreviewPanel key={browserPreview.id}
             scopeKey={browserPreview.scope} targetId={browserPreview.targetId} initialUrl={browserPreview.initialUrl} document={browserPreview.document}
-            suspended={!visible}
+            suspended={!previewVisible}
             draftKey={previewDraftKey} annotationBlock={previewAnnotationBlock}
-            canAttachScreenshot={attach.imageSupport.allowed}
+            canAttachScreenshot={!previewBesideTerminal && attach.imageSupport.allowed}
             resolveUrl={previewUsesSsh ? resolvePreviewUrl : undefined}
             onNavigate={(url) => rememberBrowserPreviewUrl(browserPreview.id, url)}
-            onAddAnnotation={(annotation) => annotation.draftKey === previewDraftKey &&
-              addBrowserAnnotation(annotation.context, annotation.comment, annotation.screenshot)}
+            onAddAnnotation={(annotation) => annotation.draftKey === previewDraftKey && (previewBesideTerminal
+              ? !!currentTargetId && !!currentCwd && addTerminalAnnotation(currentTargetId, currentCwd, annotation.context, annotation.comment)
+              : addBrowserAnnotation(annotation.context, annotation.comment, annotation.screenshot))}
             onClose={() => {
               closeBrowserPreview()
               requestAnimationFrame(() => document.getElementById('qn-right-panel-toggle')?.focus())

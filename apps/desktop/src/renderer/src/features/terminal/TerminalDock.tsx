@@ -822,7 +822,7 @@ export function TerminalDock({ welcome }: { welcome?: WelcomeActions }) {
     <section
       id="qn-terminal-panel"
       aria-label={t('终端面板')}
-      className={cn('qn-vt-terminal group/terminal-dock relative flex min-h-0 flex-col border-t border-qn-border bg-qn-bg',
+      className={cn('qn-vt-terminal group/terminal-dock relative flex min-h-0 min-w-0 flex-col border-t border-qn-border bg-qn-bg',
         expanded ? 'flex-1' : 'max-h-[65%] shrink-0', !open && 'hidden')}
       style={expanded ? undefined : { height }}
     >

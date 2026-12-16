@@ -5,7 +5,6 @@ import { openBrowserPreview } from '../../store/browserPreview'
 import { useTargets } from '../../store/targets'
 import { downloadProjectFile } from '../workspace/download'
 import { serverCall } from '../workspace/serverCall'
-import { collapseTerminal } from './dockState'
 import type { TerminalFileLinkAction } from './terminalFileLinkActions'
 
 export type TerminalFileLinkRunContext = {
@@ -32,8 +31,6 @@ async function runInWebPreview(context: TerminalFileLinkRunContext, path: string
       notice(t('文件超过 1 MiB 或不是文本，无法在网页预览中运行'))
       return
     }
-    // 网页预览不与最大化的终端并排，先还原终端，与标题栏打开浏览器一致。
-    collapseTerminal()
     openBrowserPreview(context.targetId, context.cwd, undefined, null, { name: basename(path), html: file.content })
   } catch (error) {
     notice(translateMessage(friendlyError(error, t('无法打开 {path}', { path }))))

@@ -2,7 +2,6 @@ import { t } from '@qn/codex-client'
 import { Check, ChevronDown, PanelRightClose, PanelRightOpen, Pin } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { useFiles } from '../../features/files'
-import { collapseTerminal } from '../../features/terminal/dockState'
 import { browserPreviewScope, closeBrowserPreview, restoreBrowserPreview, type BrowserPreviewRequest } from '../../store/browserPreview'
 import { currentSideChat, useCodex } from '../../store/codex'
 import { useDock, type DockTool } from '../../store/dock'
@@ -25,6 +24,8 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
   } = useRightPanels()
   const pinned = useDock((s) => s.pinned)
   const scope = browserPreviewScope(targetId, cwd)
+  // 终端最大化时侧聊随主聊隐藏，收起右侧面板不应改动它。
+  const sideBehindPreview = previewVisible && !terminalExpanded
   const layouts = useRef(new Map<string, PanelLayout>())
   const toggleRef = useRef<HTMLButtonElement>(null)
 
@@ -34,10 +35,10 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
     layouts.current.set(scope, {
       tool: previewVisible ? tool : toolVisible,
       files: previewVisible ? filesOpen : filesVisible,
-      sideDraftId: (previewVisible || sideVisible) && sideOpen ? sideDraftId : undefined,
+      sideDraftId: (sideBehindPreview || sideVisible) && sideOpen ? sideDraftId : undefined,
       preview: previewVisible ? preview ?? undefined : undefined,
     })
-  }, [showWorkspace, expanded, scope, previewVisible, preview, tool, toolVisible, filesOpen, filesVisible, sideVisible, sideDraftId, sideOpen])
+  }, [showWorkspace, expanded, scope, previewVisible, sideBehindPreview, preview, tool, toolVisible, filesOpen, filesVisible, sideVisible, sideDraftId, sideOpen])
 
   if (!showWorkspace) return null
 
@@ -54,15 +55,13 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
       updateLayout(() => {
         if (previewVisible || toolVisible || pickerVisible) useDock.getState().hideTool()
         if (previewVisible || filesVisible) useFiles.getState().setOpen(false)
-        if (previewVisible || sideVisible) useCodex.getState().closeSideChat()
+        if (sideBehindPreview || sideVisible) useCodex.getState().closeSideChat()
         if (previewVisible) closeBrowserPreview()
       })
-    } else if (preview && terminalExpanded) {
-      updateLayout(collapseTerminal)
     } else if (canRestore) {
       updateLayout(() => {
-        // 只有侧聊和预览需要主聊区；仅恢复工具或文件时保持终端最大化。
-        if (recentSideChat || recentPreview) showChat()
+        // 只有直接显示侧聊时需要主聊区；恢复浏览器、工具或文件时保持终端最大化。
+        if (recentSideChat && !recentPreview) showChat()
         else showWorkspaceDock()
         if (recentTool) useDock.getState().showTool(recentTool)
         if (recentFiles) useFiles.getState().setOpen(true)
