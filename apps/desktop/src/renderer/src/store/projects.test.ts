@@ -276,6 +276,40 @@ it('隐藏保留项目信任，删除后即使列表刷新失败也清理项目�
   expect(useProjects.getState().pinned).toEqual([])
 })
 
+it('批量删除与隐藏跨目标逐项提交，失败项保留并返回原因', async () => {
+  save.mockResolvedValueOnce([project('a', 3), project('b', 2)]).mockResolvedValueOnce([project('c', 1, 'remote')])
+  const { load, togglePin, removeMany, setHiddenMany } = useProjects.getState()
+  await load('local')
+  await load('remote')
+  togglePin('a')
+  const all = ['local', 'remote'].flatMap((id) => projectListOf(useProjects.getState(), id).projects)
+
+  save.mockReset()
+  save.mockImplementation(async (method: string, params: { id: string }) => {
+    if (params.id === 'b') throw new Error('磁盘已满')
+    return { ...all.find(({ id }) => id === params.id)!, hidden: true }
+  })
+  const hideErrors = await setHiddenMany(all, true)
+  expect([...hideErrors.keys()]).toEqual(['b'])
+  expect(hideErrors.get('b')).toContain('磁盘已满')
+  expect(['local', 'remote'].flatMap((id) => projectListOf(useProjects.getState(), id).projects.map((item) => [item.id, item.hidden === true])))
+    .toEqual([['a', true], ['b', false], ['c', true]])
+
+  save.mockReset()
+  save.mockImplementation(async (method: string, params: { id?: string; targetId?: string }) => {
+    if (method === 'projects.list') return params.targetId === 'local' ? [project('b', 2)] : []
+    if (params.id === 'b') throw new Error('主机未连接')
+  })
+  const removeErrors = await removeMany(['a', 'b', 'c'])
+  expect([...removeErrors.keys()]).toEqual(['b'])
+  expect(projectIds()).toEqual(['b'])
+  expect(projectIds('remote')).toEqual([])
+  expect(useProjects.getState().pinned).toEqual([])
+  // 每个受影响的目标只刷新一次列表。
+  expect(save.mock.calls.filter(([method]) => method === 'projects.list').map(([, params]) => params))
+    .toEqual([{ targetId: 'local' }, { targetId: 'remote' }])
+})
+
 it('按最近打开重排普通项目，置顶项目仍排在前面', async () => {
   save.mockResolvedValueOnce([project('a', 3), project('b', 2), project('c', 1)])
   const { load, move, togglePin, sortByRecent } = useProjects.getState()
