@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
 import type { ScheduleSummary } from '@qn/protocol'
 import { LoadingIcon } from '../../components/LoadingIcon'
@@ -11,6 +11,8 @@ import {
 } from './scheduleApi'
 import { ScheduleEditor } from './ScheduleEditor'
 import { HistoryDialog } from './ScheduleHistory'
+import { useMarkSchedulesSeen } from './scheduleSeen'
+import { useSchedules } from './scheduleStore'
 
 type Confirmation = { task: ScheduleSummary; action: 'runNow' | 'delete' }
 
@@ -38,6 +40,8 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
   layout?: 'list' | 'grid'
   onChanged: () => void
 }) {
+  const list = useRef<HTMLDivElement>(null)
+  useMarkSchedulesSeen(list, targetId, tasks, useSchedules((state) => state.byTarget[targetId]?.tasks))
   const [edit, setEdit] = useState<ScheduleSummary>()
   const [history, setHistory] = useState<ScheduleSummary>()
   const [confirmation, setConfirmation] = useState<Confirmation>()
@@ -76,7 +80,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
   const editProject = edit && projectOf(edit)
   return <>
     {actionError && !confirmation && <p role="alert" className="py-2 text-qn-danger">{actionError}</p>}
-    <div className={layout === 'grid' ? 'grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] items-start gap-3' : 'space-y-3'}>
+    <div ref={list} className={layout === 'grid' ? 'grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] items-start gap-3' : 'space-y-3'}>
       {tasks.map((task) => {
         const project = projectOf(task)
         const untrusted = !project?.trusted

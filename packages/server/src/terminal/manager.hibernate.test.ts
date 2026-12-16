@@ -4,7 +4,7 @@ import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
 import type { OpenRequest } from './logic'
 import { TerminalManager } from './manager'
-import { HIBERNATE_TICK_MS, normalizeHibernateMs, shouldHibernate } from './hibernate'
+import { HIBERNATE_TICK_MS, isPassiveTerminalInput, normalizeHibernateMs, shouldHibernate } from './hibernate'
 import type { TermActivityEvt, TermExitEvt, TermUrlEvt } from './types'
 
 class FakePty implements PtyProcess {
@@ -148,7 +148,51 @@ describe('shouldHibernate', () => {
   })
 })
 
+describe('isPassiveTerminalInput', () => {
+  it.each(['\x1b[I', '\x1b[O', '\x1b[O\x1b[I', '\x1b[<35;10;5M', '\x1b[<39;10;5M', '\x1b[5;1R', '\x1b[?1;2c', '\x1b[>0;276;0c',
+    '\x1b[?2026;2$y', '\x1b]11;rgb:00/00/00\x1b\\', '\x1bP>|xterm.js\x1b\\'])('界面自动发出 %j', (data) => {
+    expect(isPassiveTerminalInput(data)).toBe(true)
+  })
+  it.each(['', 'x', '\r', '\x1b', '\x1b[A', '\x1b[3~', '\x1bOA', '\x1b[<0;10;5M', '\x1b[<32;10;5M', '\x1b[<64;10;5M',
+    '\x1b[Ix', '\x1b[200~文字\x1b[201~'])('用户操作 %j', (data) => {
+    expect(isPassiveTerminalInput(data)).toBe(false)
+  })
+})
+
 describe('Agent 终端空闲休眠', () => {
+  it('切换窗口、移动鼠标和改尺寸及其重绘不重新计时，休眠后报告工作结束', async () => {
+    const m = makeManager(10 * MIN)
+    const c = makeCtx(1)
+    const ended = vi.fn()
+    const opened = await m.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    m.setWorkEndedListener(ended)
+    for (let i = 0; i < 3; i++) {
+      await elapse(3 * MIN)
+      m.write(opened.termId, Buffer.from(i === 1 ? '\x1b[<35;10;5M' : '\x1b[O\x1b[I'))
+      m.resize(opened.termId, 79 + (i % 2), 24, c.ctx)
+      ptys[0]!.emitData('redraw')
+    }
+    expect(m.activeCount).toBe(1)
+    await elapse(2 * MIN)
+    expect(ptys[0]!.killed).toBe(1)
+    expect(m.activeCount).toBe(0)
+    expect(ended).toHaveBeenCalled()
+  })
+
+  it('一轮在鼠标持续移动时结束，从结束时刻重新计时', async () => {
+    const m = makeManager(5 * MIN)
+    const c = makeCtx(1)
+    const opened = await m.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    ptys[0]!.emitData(osc('state=working'))
+    await elapse(20 * MIN)
+    m.write(opened.termId, Buffer.from('\x1b[<35;10;5M'))
+    ptys[0]!.emitData(osc('state=done'))
+    await elapse(4 * MIN)
+    expect(ptys[0]!.killed).toBe(0)
+    await elapse(2 * MIN)
+    expect(ptys[0]!.killed).toBe(1)
+  })
+
   it('默认空闲 30 分钟后结束 CLI，退出原因为 hibernated，列表里不再存活', async () => {
     const m = makeManager()
     const c = makeCtx(1)

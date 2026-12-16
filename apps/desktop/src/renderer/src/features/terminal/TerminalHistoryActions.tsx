@@ -55,7 +55,7 @@ export function useTerminalHistory(options: HistoryOptions) {
       const previews = item?.images?.length ? item.images : undefined
       const current = controller.current
       if (!(action === 'edit' ? canEdit : writable) || !current || pending.current || document.hidden) return false
-      // 与输入框同一套准入：普通正文，或当前 PTY 已发现的技能加单行参数。其余命令仍只能从输入框发起。
+      // 与输入框同一套准入：普通正文，或当前 PTY 已发现的技能加参数。其余命令仍只能从输入框发起。
       if (action === 'edit' && !isTerminalLiveText(text, latest.current.state?.pathMessages) &&
         (previews || !isTerminalChatSkill(text, latest.current.state?.skills))) {
         onError(t('请在聊天输入框中单独发送命令或技能。'))

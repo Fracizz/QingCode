@@ -59,6 +59,7 @@ import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
 import { ExpiringCreditChecker } from './schedule/expiringCredits'
+import { createClaudeWarmup } from './schedule/claudeWarmup'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
 import { RgPlugin } from './rgPlugin'
@@ -274,7 +275,11 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const hosts: Record<AgentKind, AgentHost> = {
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
   }
-  const runner = new ScheduleRunner(hosts, () => notifyIdleWaiters())
+  const runner = new ScheduleRunner(hosts, () => notifyIdleWaiters(), createClaudeWarmup({
+    run: (warmup) => terminalManager().warmupClaude(warmup),
+    quota: (directory) => hosts.claude instanceof ClaudeBridge ? hosts.claude.quotaSnapshot(directory) : undefined,
+    log: (message) => logger.warn(message),
+  }))
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
     (message) => logger.warn(message),

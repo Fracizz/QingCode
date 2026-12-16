@@ -115,6 +115,8 @@ type Props = {
 
 /** 已填入输入框的预填内容。侧聊收起再展开、切走再回来都会重新挂载，不能据组件内状态判断，否则已发送的内容会再次出现。 */
 const appliedSeeds = new WeakSet<TerminalSideSeed>()
+/** 等待侧聊就绪后自动发送的预填内容，值为填入后的正文。重新挂载后接着等，用户改动过就不再代发。 */
+const unsentSeeds = new WeakMap<TerminalSideSeed, string>()
 
 export function TerminalChatPane({
   agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, subscribeScreen, onShowTerminal,
@@ -168,7 +170,10 @@ export function TerminalChatPane({
     appliedSeeds.add(seed)
     // 引用后的空行要保留，否则接着输入的问题会并进引用行。
     const gap = seed.text.endsWith('\n\n') ? '\n\n' : ''
+    const { text, attachments, annotations } = draftRef.current
     setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, seed.text) + gap }))
+    // 侧聊里已有未发送的内容时只追加，不替用户一并发出。
+    if (seed.send && !text.trim() && !attachments.length && !annotations?.length) unsentSeeds.set(seed, draftRef.current.text)
     textarea.current?.focus()
     // setDraft 每次渲染重建，只按新的 id 触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -382,7 +387,8 @@ export function TerminalChatPane({
   const canSide = sideChat && agent === 'claude' && !!fork
   const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
   const sideExists = useTerminalSideChats((s) => !!s.chats[sideOwner])
-  const sideRequest = (draft?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(), ...(draft ? { draft } : {}) })
+  const sideRequest = (draft?: string, send?: true) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
+    ...(draft ? { draft } : {}), ...(send ? { send } : {}) })
   // 与主聊一致的 QingCode 本地命令：在客户端执行，不写入 CLI。
   const localCommands = terminalLocalCommands.filter(({ name }) => name !== 'fork' || !!fork)
   const localCommand = (value: string) => !attachments.length && !annotations.length
@@ -653,6 +659,23 @@ export function TerminalChatPane({
     }
   }
 
+  // 「侧边栏继续」与主聊一致直接发送。分支的 CLI 启动要几秒，正文先显示在输入框，可写后再发出；侧聊正在运行时加入它的队列。
+  const seedReady = connected && !pending && !unsupported && (state?.working ? canQueue : writable || !!canStash)
+  const sendSeed = useEffectEvent(() => {
+    const expected = seed && unsentSeeds.get(seed)
+    if (!seed || expected === undefined) return
+    const current = draftRef.current
+    if (current.text !== expected || current.attachments.length || current.annotations?.length) {
+      unsentSeeds.delete(seed)
+      return
+    }
+    // 刚填入时本次渲染仍是旧草稿，等下一次渲染。
+    if (!seedReady || text !== expected || submitting.current || document.hidden) return
+    unsentSeeds.delete(seed)
+    void send(expected, 'queue')
+  })
+  useEffect(() => { sendSeed() }, [seed, seedReady, text])
+
   const subagents = useMemo(() => terminalSubagentEntries(state?.subagents ?? []), [state?.subagents])
   const delivery = useMemo(() => deliveryFits ? terminalDelivery(state) : null, [deliveryFits, state])
   const showDeliveryCard = !!delivery && !!state && !showWelcome
@@ -728,12 +751,7 @@ export function TerminalChatPane({
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
             textarea.current?.focus()
           }}>
-          {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)}
-            hasDraft={!!text || !!attachments.length || !!annotations.length}
-            onExample={(example) => {
-              setDraft((current) => ({ ...current, text: example }))
-              textarea.current?.focus()
-            }} /> : (
+          {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)} /> : (
             <ChatHistoryWindow history={filling ? { ...reading, hasEarlier: false } : reading} disabled={!ready || state?.loading} latest={<>
               {visible && ready && !launch?.newChat && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
               {submittingId && !state?.working && !state?.blocked && <TurnProgress />}
@@ -860,7 +878,7 @@ export function TerminalChatPane({
             <div className="py-1.5 empty:hidden">
               <TerminalQueue state={state} controller={controller} editor={queueEdit} draft={text}
                 hasAttachments={!!attachments.length || !!annotations.length} disabled={!connected}
-                sideContinue={canSide ? (value) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(value)) : undefined}
+                sideContinue={canSide ? (value) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(value, true)) : undefined}
                 newChat={queueNewChat}
                 setDraft={(value) => {
                   setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))

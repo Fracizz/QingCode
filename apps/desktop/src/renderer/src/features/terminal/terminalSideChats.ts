@@ -11,7 +11,8 @@ import { terminalAgentLaunch } from './agentConversation'
 import { agentTerminalEntries, useAgentTerminals } from './agentTerminals'
 import { useTerminalDock } from './dockState'
 
-export type TerminalSideSeed = { id: number; text: string }
+/** send：用户已选择直接发送（排队消息「侧边栏继续」），侧聊就绪后自动发出；否则只预填。 */
+export type TerminalSideSeed = { id: number; text: string; send?: true }
 
 export type TerminalSideChat = {
   targetId: string
@@ -26,11 +27,11 @@ export type TerminalSideChat = {
   seed?: TerminalSideSeed
 }
 
-export type TerminalSideRequest = { targetId: string; cwd: string; parent: string; title?: string; draft?: string }
+export type TerminalSideRequest = { targetId: string; cwd: string; parent: string; title?: string; draft?: string; send?: true }
 
 type State = {
   chats: Record<string, TerminalSideChat>
-  /** 打开或展开 owner（主终端聊天）对应的侧聊；draft 预填到侧聊输入框，由用户确认发送。 */
+  /** 打开或展开 owner（主终端聊天）对应的侧聊；draft 预填到侧聊输入框，带 send 时就绪后自动发送。 */
   open: (owner: string, request: TerminalSideRequest) => Promise<void>
   collapse: (owner: string) => void
   toggle: (owner: string, request: TerminalSideRequest) => void
@@ -50,8 +51,8 @@ export const useTerminalSideChats = create<State>((set, get) => {
   })
   return {
     chats: {},
-    open: async (owner, { targetId, cwd, parent, title, draft }) => {
-      const seed = draft ? { id: ++seedId, text: draft } : undefined
+    open: async (owner, { targetId, cwd, parent, title, draft, send }) => {
+      const seed = draft ? { id: ++seedId, text: draft, ...(send ? { send } : {}) } : undefined
       const current = get().chats[owner]
       if (current && (current.info || current.opening)) {
         patch(owner, { open: true, ...(seed ? { seed } : {}) })

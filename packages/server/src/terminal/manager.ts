@@ -25,7 +25,7 @@ import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendResolver, PtyExit, PtyProcess } from './backend'
 import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
-import { HIBERNATE_TICK_MS, shouldHibernate } from './hibernate'
+import { HIBERNATE_TICK_MS, PASSIVE_REPAINT_MS, isPassiveTerminalInput, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, claudeVersionReaches, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
@@ -33,7 +33,7 @@ import { ClaudeLiveReply } from './claudeLiveReply'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
 import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalChatRestartParams } from '@qn/protocol'
-import { captureTerminalForkTranscript, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
+import { captureTerminalForkTranscript, readTerminalModel, readTerminalTranscript, type TerminalForkTranscript } from '../claude/terminalTranscript'
 import { AUTO_COMPACT_DEFAULT_SINCE } from '../claude/contextWindows'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
 import type { StatusLineContext } from '../claude/statusLine'
@@ -90,7 +90,12 @@ import {
   roamingResumeSpec,
   roamingTrustKey,
   ROAMING_TRUST_MAX_MOVES,
+  WARMUP_READY_TIMEOUT_MS,
+  WARMUP_SUBMIT_TIMEOUT_MS,
+  WARMUP_TURN_TIMEOUT_MS,
   terminalPlainText,
+  type ClaudeWarmupOptions,
+  type ClaudeWarmupOutcome,
   type PrewarmDeclarationState,
 } from './prewarm'
 import { createDefaultResolver } from './posix'
@@ -165,6 +170,8 @@ interface PrewarmEntry {
   blocked?: boolean
   /** 最近输出的纯文本尾部，用于识别提示 */
   tail?: string
+  /** 仅定时额度预热：追加的官方 CLI 参数 */
+  cliArgs?: string[]
 }
 
 export interface TerminalManagerOptions {
@@ -225,6 +232,8 @@ interface Terminal {
   watcher?: (text: string) => void
   /** 跨项目续接期间等待 CLI 换到原会话：会话跟随后调用 */
   sessionWatcher?: () => void
+  /** 定时额度预热期间观察本轮的 Hook 事件 */
+  hookWatcher?: (event: ClaudeHookEvent) => void
   /** Agent 终端的运行状态（按输出节奏推断） */
   activity: TerminalActivity
   /** 没有自报时的推断：标题标记、对话框文字与一轮完成 */
@@ -247,8 +256,10 @@ interface Terminal {
   chatNotify?: ReturnType<typeof setTimeout>
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
-  /** 最近一次输入、输出或对外可见启动的时刻：空闲休眠按它计时 */
+  /** 最近一次用户输入、CLI 自身输出、状态变化或对外可见启动的时刻：空闲休眠按它计时 */
   lastActiveAt: number
+  /** 最近一次界面自动输入或改尺寸的时刻，紧随其后的输出只是重绘，不重新计时 */
+  passiveAt?: number
   /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
   hibernating?: true
   /** CLI 里 /clear、/resume 结束了 agent 记录的会话、新 id 还没到：期间不休眠，免得接回旧会话 */
@@ -296,6 +307,8 @@ export class TerminalManager {
   private readonly prewarmDeclarations = new Map<string, PrewarmDeclaration>()
   private readonly prewarmEntries = new Map<string, Map<string, PrewarmEntry>>()
   private readonly roamingWaiters = new Set<string>()
+  /** 定时额度预热正在使用的隐藏终端 */
+  private readonly warmups = new Set<Terminal>()
   private readonly watchedContexts = new WeakSet<WorkspaceContext>()
   /** 关心终端列表的连接：运行状态变化要让侧栏等未接回终端的界面也能看到。 */
   private readonly listeners = new Set<WorkspaceContext>()
@@ -471,7 +484,14 @@ export class TerminalManager {
         inherited = true
       }
     }
-    const { reportedModel, reportedEffort, reportedFastMode, ...page } = transcript
+    const { reportedModel: pageModel, reportedEffort, reportedFastMode, ...page } = transcript
+    let reportedModel = pageModel
+    // 续接历史会话时，首屏可能没有带模型的回复，SessionStart 也可能不带模型并作废先前的读数；增量不会再补。
+    if (!reportedModel && !inherited && !page.unavailable && chat.claimModelLookup()) {
+      const found = await readTerminalModel(params.sessionId, chat.configDir, chat.transcriptPath(params.sessionId))
+      if (found) reportedModel = found
+      else if (found === undefined) chat.retryModelLookup()
+    }
     // 新建会话尚未写入第一条记录时也提供用量入口。增量缺省表示沿用上次读数。
     if (AGENT_CAPABILITIES.claude.terminalChatUsage && (page.reset || (!params.before && !params.after))) {
       page.tokenUsage ??= null
@@ -661,9 +681,13 @@ export class TerminalManager {
     if (term.proc.pendingWriteBytes() + data.byteLength > MAX_WRITE_QUEUE_BYTES) {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
-    term.activity.input(this.now())
-    term.lastActiveAt = this.now()
     const text = data.toString('utf8')
+    term.activity.input(this.now())
+    if (user && isPassiveTerminalInput(text)) term.passiveAt = this.now()
+    else {
+      term.lastActiveAt = this.now()
+      term.passiveAt = undefined
+    }
     if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-HZ~]/u.test(text))) {
       term.chat.takeOver(text)
       // 在终端里输入后聊天要尽快看到输入归属已换、排队已暂停。
@@ -683,6 +707,7 @@ export class TerminalManager {
     }
     term.cols = cols
     term.rows = rows
+    term.passiveAt = this.now()
     const evt: TermResizedEvt = { termId, cols, rows, by: ctx.clientId }
     this.broadcast(term, 'term.resized', evt)
     return { applied: true, cols, rows }
@@ -745,6 +770,7 @@ export class TerminalManager {
     for (const entries of this.prewarmEntries.values()) {
       for (const entry of entries.values()) if (typeof entry.term?.pid === 'number') spare.push(entry.term.pid)
     }
+    for (const term of this.warmups) if (term.proc && term.pid !== null) spare.push(term.pid)
     return { terminals, spare }
   }
 
@@ -762,6 +788,7 @@ export class TerminalManager {
       term.proc?.kill()
     }
     this.terminals.clear()
+    for (const term of this.warmups) this.endHidden(term)
     this.clearPrewarm()
     this.claudeHooks?.close()
   }
@@ -794,8 +821,9 @@ export class TerminalManager {
         : null
     let plan
     try {
-      const extras = hookLease || restart ? {
-        args: [...(hookLease?.args ?? []), ...(restart ? ['--dangerously-skip-permissions'] : [])],
+      const cliArgs = prewarmEntry?.cliArgs ?? []
+      const extras = hookLease || restart || cliArgs.length ? {
+        args: [...(hookLease?.args ?? []), ...cliArgs, ...(restart ? ['--dangerously-skip-permissions'] : [])],
         env: hookLease?.env ?? {}, markClaudeExit: agent?.kind === 'claude',
       } : undefined
       const presetId = restart?.sessionId
@@ -930,7 +958,7 @@ export class TerminalManager {
     if (seen.query) this.answerProgramQuery(term)
     let changed = seen.changed
     if (!term.hidden) {
-      term.lastActiveAt = this.now()
+      if (term.passiveAt === undefined || this.now() - term.passiveAt >= PASSIVE_REPAINT_MS) term.lastActiveAt = this.now()
       if (term.agent) {
         if (term.activity.output(this.now()) !== null) changed = true
         if (term.activity.busy) this.ensureActivityTimer()
@@ -991,6 +1019,7 @@ export class TerminalManager {
    */
   private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
     if (term.restarting) return
+    term.hookWatcher?.(event)
     if (event.name === 'MessageDisplay') {
       // 只更新聊天里的临时正文，不参与状态、输入归属和会话跟随判断。
       if (event.sessionId === term.agent?.sessionId && term.liveReply.hook(event)) this.notifyChat(term)
@@ -1074,6 +1103,8 @@ export class TerminalManager {
     const status = this.status(term)
     const key = statusKey(status)
     if (!withAgent && key === term.statusKey) return
+    // 一轮开始或结束时重新计时，期间的输出可能被当成界面重绘。
+    if (key !== term.statusKey) term.lastActiveAt = this.now()
     term.statusKey = key
     if (!term.hidden) this.emitActivity(term, status, withAgent)
   }
@@ -1772,11 +1803,8 @@ export class TerminalManager {
     return this.spawn(id, req)
   }
 
-  /** 取出一个已就绪的跨项目条目。 */
-  private reserveRoaming({ entries, entry, spec, command, resume }: RoamingCandidate): ReservedRoaming | null {
-    if (!entries || !entry) return null
-    const term = entry.term
-    if (entry.spawning || !term?.proc || term.closing) return null
+  /** 专用目录里的 CLI 已画出界面且输出静止，可以输入。 */
+  private roamingReady(entry: PrewarmEntry, term: Terminal): boolean {
     const now = this.now()
     // 启动初期只有控制序列、界面未渲染时也会短暂静止，此时输入的 /cd 会丢失，必须等到有可见文字。
     const tail = entry.tail ?? ''
@@ -1785,8 +1813,90 @@ export class TerminalManager {
     const confirmed = term.backend === 'conpty' && term.chat?.confirmed && term.chat.confirmed === term.agent?.sessionId
     const since = prompt && confirmed ? entry.promptAt : entry.lastOutputAt
     const quietMs = prompt ? ROAMING_PROMPT_QUIET_MS : ROAMING_QUIET_MS
-    if (since === undefined || now - since < quietMs || now - term.startedAt < ROAMING_MIN_AGE_MS) return null
-    if (!hasVisibleText(tail)) return null
+    if (since === undefined || now - since < quietMs || now - term.startedAt < ROAMING_MIN_AGE_MS) return false
+    return hasVisibleText(tail)
+  }
+
+  /**
+   * 定时额度预热：在专用空目录启动一个隐藏的官方交互式 CLI，提交一句固定提示词，等这一轮结束后退出。
+   * Claude 默认不启用 SDK，定时任务也不得自动启用（docs/agent-adapters.md §2.1），因此走终端。
+   * 不领取也不影响终端预热的条目；登录、审批等提示都不代答。
+   */
+  async warmupClaude({ runtime, prompt, signal, onCompleted }: ClaudeWarmupOptions): Promise<ClaudeWarmupOutcome> {
+    const dir = this.roamingDir
+    if (!dir || this.stopped) return 'unavailable'
+    const entry: PrewarmEntry = {
+      key: ROAMING_KEY, spec: 'warmup', cwd: dir, term: null, spawning: false, failures: 0, retryTimer: null,
+      cliArgs: ['--permission-mode', 'plan'],
+    }
+    let term: Terminal
+    try {
+      await this.ensureRoamingDir(dir)
+      term = await this.spawn(`wu-${this.randomId()}`, {
+        cwd: dir, args: [], cols: DEFAULT_COLS, rows: DEFAULT_ROWS, env: {}, backend: 'auto', agent: { kind: 'claude', runtime },
+      }, entry)
+    } catch {
+      return 'unavailable'
+    }
+    this.warmups.add(term)
+    let submitted = false
+    let result: ClaudeWarmupOutcome | undefined
+    term.hookWatcher = (event) => {
+      if (event.agentId) return
+      if (event.name === 'UserPromptSubmit') submitted = true
+      else if (!submitted) return
+      else if (event.name === 'StopFailure') result ??= event.error === 'rate_limit' ? 'rateLimited' : 'turnFailed'
+      // 弹出审批说明模型已经回应，额度窗口已开始计时；不代答，直接结束。
+      else if (event.name === 'Stop' || event.name === 'PermissionRequest') result ??= 'completed'
+    }
+    const alive = () => !!term.proc && !term.closing && !term.chat?.ended && !signal.aborted && !this.stopped
+    const until = async (done: () => boolean, timeoutMs: number): Promise<boolean> => {
+      for (let waited = 0; waited < timeoutMs; waited += ROAMING_WAIT_POLL_MS) {
+        if (done() || !alive()) break
+        await this.delay(ROAMING_WAIT_POLL_MS)
+      }
+      return done()
+    }
+    try {
+      // 没有 Hook 就无法确认提交和结束，不发送会消耗额度的提示词。
+      if (!term.hookLease) return 'unavailable'
+      // 必须看到输入框：升级提示等其他界面静止时不能按回车。
+      const ready = await until(() => !!entry.blocked ||
+        (hasRoamingInputPrompt(entry.tail ?? '') && this.roamingReady(entry, term)), WARMUP_READY_TIMEOUT_MS)
+      if (!alive()) return 'exited'
+      if (entry.blocked) return 'needsUser'
+      if (!ready) return 'unavailable'
+      // 提示词与回车分两次写：同一块写入会被当成粘贴，回车只换行不提交。
+      term.proc!.write(Buffer.from(prompt))
+      await this.delay(ROAMING_SUBMIT_DELAY_MS)
+      if (!alive()) return 'exited'
+      term.proc!.write(Buffer.from('\r'))
+      if (!await until(() => submitted, WARMUP_SUBMIT_TIMEOUT_MS)) return alive() ? 'unconfirmed' : 'exited'
+      if (!await until(() => result !== undefined, WARMUP_TURN_TIMEOUT_MS)) return alive() ? 'timeout' : 'exited'
+      if (result === 'completed') await onCompleted?.()
+      return result!
+    } finally {
+      this.warmups.delete(term)
+      this.endHidden(term)
+    }
+  }
+
+  /** 结束隐藏终端，不再触发预热重试。 */
+  private endHidden(term: Terminal): void {
+    term.prewarmEntry = null
+    term.hookWatcher = undefined
+    if (term.proc) {
+      term.closing = true
+      term.proc.kill()
+    }
+    this.dispose(term)
+  }
+
+  /** 取出一个已就绪的跨项目条目。 */
+  private reserveRoaming({ entries, entry, spec, command, resume }: RoamingCandidate): ReservedRoaming | null {
+    if (!entries || !entry) return null
+    const term = entry.term
+    if (entry.spawning || !term?.proc || term.closing || !this.roamingReady(entry, term)) return null
     entries.delete(spec)
     if (entries.size === 0) this.prewarmEntries.delete(ROAMING_KEY)
     if (entry.retryTimer) clearTimeout(entry.retryTimer)

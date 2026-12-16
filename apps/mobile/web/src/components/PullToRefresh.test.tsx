@@ -376,12 +376,14 @@ it('最近更新仅在顺序有变化时提示，点时钟或下拉后才重排'
   expect(clock().previousElementSibling).toBe(host.querySelector('.qn-thread-list-toggle'))
   expect(clock().getAttribute('aria-pressed')).toBe('false')
   expect(clock().getAttribute('aria-label')).toBe('按最近更新排序')
+  expect(clock().textContent).toBe('手动排序')
   expect(order()).toEqual(['置顶项目', '平时项目', '新结果项目', '运行项目'])
   await act(() => clock().click())
   expect(clock().getAttribute('aria-pressed')).toBe('true')
   expect(order()).toEqual(['置顶项目', '运行项目', '平时项目', '新结果项目'])
   expect(pending()).toBeNull()
   expect(clock().getAttribute('aria-label')).toBe('切回手动排序')
+  expect(clock().textContent).toBe('最近更新')
 
   // 更新时间变动但项目相对位置不变，时钟不显示提示点。
   await act(() => useWorkspace.setState(({ threads }) => ({

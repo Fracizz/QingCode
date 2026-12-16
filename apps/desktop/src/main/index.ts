@@ -20,6 +20,7 @@ import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerAppMetricsHandler } from './appMetrics'
+import { registerConfigFile } from './configFile'
 import { registerSecretHandlers } from './secrets'
 import { registerTerminalClipboard } from './terminalClipboard'
 import { registerLocalFileOpen } from './localFileOpen'
@@ -296,6 +297,7 @@ function registerIpc(): void {
   registerBrowserPreviewIpc(() => win, preloadDirectory)
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)
+  registerConfigFile(() => win)
   // 防休眠：renderer 在有对话轮次或 Agent 终端工作期间发 true（每 2 分钟重发），否则发 false；
   // 主进程只负责持有/释放，10 分钟没收到 true 自动释放。
   ipcMain.on('power:setKeepAwake', (event, active: unknown) => {

@@ -218,6 +218,14 @@ describe('Hook 状态', () => {
     expect(hooks.resolve(null)).toEqual({ state: 'idle' })
   })
 
+  it('只从 StopFailure 读取错误类型，不带出工具错误内容', () => {
+    const parse = (name: 'StopFailure' | 'PostToolUseFailure', error: string) =>
+      parseClaudeHookBody(name, JSON.stringify({ session_id: 's', error }), true).error
+    expect(parse('StopFailure', 'rate_limit')).toBe('rate_limit')
+    expect(parse('StopFailure', 'API Error: 429')).toBeUndefined()
+    expect(parse('PostToolUseFailure', 'secret')).toBeUndefined()
+  })
+
   it('StopFailure 记为出错，reset 后不再给结论', () => {
     const hooks = new ClaudeHookTracker()
     hooks.event(ev('UserPromptSubmit'))

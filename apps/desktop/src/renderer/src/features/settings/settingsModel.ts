@@ -395,7 +395,7 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'about'
 
 // i18n-ignore: 名词“连接”与连接按钮的动词同形，英文不同，不能共用词条
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
@@ -415,6 +415,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
   { id: 'mobile', label: t('移动端访问'), description: t('直连、QingCode Hub 与设备配对'), keywords: ['手机连接', 'hub', '直连', '网页', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、移动端访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'about', label: t('关于'), description: t('版本与第三方声明'), keywords: ['关于', 'about'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
@@ -651,6 +652,20 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'mobile',
     title: t('移动端访问'),
     keywords: ['手机', '配对', '网关', '证书', '地址', 'frp', '设备', '密码', 'mobile', '手机连接', 'hub', '直连', '网页', '移动端访问', 'pairing', 'gateway', 'certificate', 'address', 'device', 'password', 'phone'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'exportConfig',
+    section: 'transfer',
+    title: t('导出配置'),
+    description: t('把所选内容保存为一个 JSON 文件，可在这台或另一台电脑上导入。'),
+    keywords: ['导出配置', '备份', '迁移', '换电脑', 'export', 'backup', 'migrate', 'settings file'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'importConfig',
+    section: 'transfer',
+    title: t('导入配置'),
+    description: t('选择文件后先显示明细，确认后才写入。'),
+    keywords: ['导入配置', '恢复', '还原', '迁移', 'import', 'restore', 'migrate', 'settings file'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'about',

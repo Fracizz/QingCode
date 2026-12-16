@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { AppUpdatesApi } from '../shared/appUpdates'
 import type { FileDownloadProgress } from '../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../shared/browserPreview'
+import type { PickedConfigFile } from '../shared/configTransfer'
 import type { LocalFileOpenMode, LocalFileOpenResult } from '../shared/localFileOpen'
 import type { TerminalClipboardPayload, TerminalLocalFile } from '../shared/terminalClipboard'
 
@@ -69,6 +70,8 @@ contextBridge.exposeInMainWorld('qn', {
     ipcRenderer.invoke('file:openLocal', path, mode),
   openFile: (kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', kind ?? 'sshKey'),
+  saveConfigFile: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('config:saveFile', name, text),
+  openConfigFile: (): Promise<PickedConfigFile | null> => ipcRenderer.invoke('config:openFile'),
   downloadFile: async (targetId: string, root: string, path: string, openAfterDownload = false,
     onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean> => {
     if (!onProgress) return ipcRenderer.invoke('file:download', targetId, root, path, openAfterDownload)

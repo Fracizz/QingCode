@@ -29,7 +29,7 @@ declare global {
 export const STORAGE_CONNECTIONS = 'connections'
 export const STORAGE_ACTIVE = 'active'
 const CONNECTION_WAKE_INTERVAL_MS = 60_000
-const BROWSER_NETWORK_CHECK_INTERVAL_MS = 1_500
+const NETWORK_CHECK_INTERVAL_MS = 1_500
 const RESUME_RECONNECT_AFTER_MS = 30_000
 const CONNECTION_PROBE_MAX_AGE_MS = 30_000
 
@@ -407,7 +407,7 @@ export function createDesktopConnection({
       let hiddenAt: number | null = null
       let networkChanged = false
       let routeRevision: number | undefined
-      let browserRouteTimer: ReturnType<typeof setTimeout> | undefined
+      let routeTimer: ReturnType<typeof setTimeout> | undefined
       const keepBackgroundConnection = () => !gateway.browser && get().backgroundConnectionEnabled
       const resumeBackgroundQueues = (attempt = 0) => {
         const desktopId = get().activeId
@@ -442,6 +442,7 @@ export function createDesktopConnection({
           controller?.setForeground(false)
           if (hiddenAt === null) {
             hiddenAt = Date.now()
+            set({ foregroundSince: null })
             clearTimeout(queueRetry)
             flushDrafts()
             if (!reconnectTask && get().backgroundConnectionEnabled) handOffQueues()
@@ -464,6 +465,13 @@ export function createDesktopConnection({
         const force = networkChanged || (gateway.browser ? longPause : !keptAlive || (longPause && !get().eventsConnected))
         hiddenAt = null
         networkChanged = false
+        const { activeId: desktopId, needsRepair } = get()
+        set({
+          foregroundSince: Date.now(),
+          // 系统锁屏时会限制后台联网，期间记下的断线不代表现在的网络，只按当前路由重新判断。
+          ...(desktopId && needsRepair[desktopId] ? {} : { eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : null }),
+        })
+        if (routeAvailable === false) checkRoute()
         const reconnecting = controller?.setForeground(true, force) ?? true
         if (suspendedForBackground) {
           suspendedForBackground = false
@@ -508,7 +516,7 @@ export function createDesktopConnection({
       }
       const onNetworkLost = (revision?: number) => {
         if (!acceptNetworkRevision(revision)) return
-        checkBrowserRoute()
+        checkRoute()
         if (routeAvailable === false) return
         routeAvailable = false
         networkChanged = true
@@ -519,26 +527,32 @@ export function createDesktopConnection({
       const onNetworkAvailable = (revision?: number, mayDial = true) => {
         const priorRevision = routeRevision
         if (!acceptNetworkRevision(revision)) return
-        clearTimeout(browserRouteTimer)
-        browserRouteTimer = undefined
+        clearTimeout(routeTimer)
+        routeTimer = undefined
         const changed = routeAvailable === false || (priorRevision !== undefined && revision !== priorRevision)
           || (!gateway.browser && revision === undefined)
         routeAvailable = true
+        // 有网后不再显示「网络已断开」，电脑是否可达由随后的拨号判断。
+        if (get().eventsError === NETWORK_OFFLINE_MESSAGE) set({ eventsError: null })
         const background = inBackground()
         const dial = mayDial && (!background || keepBackgroundConnection())
         networkChanged = !dial && (networkChanged || changed)
         controller?.networkAvailable(changed, dial)
         if (!background && dial) hydrateConnection(true)
       }
-      function checkBrowserRoute() {
-        if (!gateway.browser || typeof navigator === 'undefined' || browserRouteTimer !== undefined || inBackground()) return
-        // 快速切网或唤醒时浏览器可能漏掉 online 事件，仅在前台离线期间复查系统状态。
-        browserRouteTimer = setTimeout(() => {
-          browserRouteTimer = undefined
+      function checkRoute() {
+        const native = typeof window !== 'undefined' && !!window.QnNative?.networkState
+        if (!native && (!gateway.browser || typeof navigator === 'undefined')) return
+        if (routeTimer !== undefined || inBackground()) return
+        // 快速切网或唤醒时浏览器可能漏掉 online 事件。Android 刚解锁时也可能短暂读不到默认网络，
+        // 解除限制后系统不一定再发通知。仅在前台离线期间复查系统状态。
+        routeTimer = setTimeout(() => {
+          routeTimer = undefined
           if (routeAvailable !== false || inBackground()) return
-          if (navigator.onLine === true) onNetworkAvailable()
-          else checkBrowserRoute()
-        }, BROWSER_NETWORK_CHECK_INTERVAL_MS)
+          if (native) readNativeNetwork(true)
+          else if (navigator.onLine === true) onNetworkAvailable()
+          if (routeAvailable === false) checkRoute()
+        }, NETWORK_CHECK_INTERVAL_MS)
       }
       const readNativeNetwork = (mayDial: boolean) => {
         try {

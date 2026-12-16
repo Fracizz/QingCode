@@ -95,6 +95,20 @@ describe('Claude 会话级思考强度', () => {
     expect(chat.launchModelHint).toBeUndefined()
   })
 
+  it('预热的 CLI 换到历史会话后不再沿用启动参数，模型未知时只查一次会话记录', () => {
+    const chat = new ClaudeTerminalChat(undefined, false, false, false, false, false, false, 'default')
+    chat.hook({ name: 'SessionStart', sessionId: 'blank', source: 'startup' })
+    expect(chat.launchModelHint).toBe('default')
+    expect(chat.claimModelLookup()).toBe(false)
+    chat.hook({ name: 'SessionEnd', sessionId: 'blank', reason: 'resume' })
+    chat.hook({ name: 'SessionStart', sessionId: 'history', source: 'resume' })
+    expect(chat.launchModelHint).toBeUndefined()
+    expect(chat.claimModelLookup()).toBe(true)
+    expect(chat.claimModelLookup()).toBe(false)
+    chat.currentModel({ id: 'opus', at: 1 })
+    expect(chat.currentModel()).toBe('opus')
+  })
+
   it('只接受本次启动的新回执，主会话正常问答、子任务和滞后分页不能回退强度', () => {
     vi.useFakeTimers()
     const { chat, sessionId } = setup('/effort')

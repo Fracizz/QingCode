@@ -28,6 +28,14 @@ describe('定时任务需处理判定', () => {
     })).toBe(2)
   })
 
+  it('查看过的失败不再计入角标，再次失败和等待处理仍计入', () => {
+    const failed = task({ lastRun: run('failed') })
+    expect(attentionCount({ a: { tasks: [failed] } }, { a: ['failed'] })).toBe(0)
+    expect(attentionCount({ b: { tasks: [failed] } }, { a: ['failed'] })).toBe(1)
+    expect(attentionCount({ a: { tasks: [task({ lastRun: { ...run('failed'), id: 'next' } })] } }, { a: ['failed'] })).toBe(1)
+    expect(attentionCount({ a: { tasks: [task({ activeRun: run('waiting') })] } }, { a: ['waiting'] })).toBe(1)
+  })
+
   it('状态筛选与项目路径匹配', () => {
     expect(matchesStatus(task({ enabled: false }), 'paused')).toBe(true)
     expect(matchesStatus(task(), 'paused')).toBe(false)

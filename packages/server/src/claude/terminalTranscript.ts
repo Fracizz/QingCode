@@ -27,6 +27,8 @@ const LIVE_PAGE = { entries: 100, bytes: 512 * 1024, scanBytes: 4 * 1024 * 1024 
 const PAGE_IMAGE_BYTES = 4 * 1024 * 1024
 // 快速打开：首次打开或游标失效时只回最近一小页，先让对话出现，更早的记录由客户端随后在后台按常规页补齐。
 const QUICK_PAGE = { entries: 80, bytes: 256 * 1024, scanBytes: 2 * 1024 * 1024, imageBytes: 1024 * 1024 }
+/** 单独查找会话模型时最多向前读多少。 */
+const MODEL_SCAN_BYTES = 16 * 1024 * 1024
 const ANCHOR_BYTES = 4096
 const DIFF_CHARS = 32_768
 const MAX_COMMAND_FILES = 200
@@ -766,6 +768,25 @@ export function captureTerminalForkTranscript(sessionId: string, configDir?: str
   return withTranscript(sessionId, configDir, async (handle, stats, identity) => stats.size > 0
     ? { sessionId, end: await writeCursor(handle, identity, 'after', { offset: stats.size }, stats, true) }
     : undefined)
+}
+
+/**
+ * 查找主会话最近一次上报的模型。首屏只有用户消息或工具结果，或增量起点已越过最后一条回复时，分页读数里没有模型。
+ * 没有上报过返回 null，文件暂时读不到返回 undefined，可稍后再查。
+ */
+export function readTerminalModel(sessionId: string, configDir?: string, observed?: string): Promise<{ id: string; at: number } | null | undefined> {
+  return withTranscript(sessionId, configDir, async (handle, stats) => {
+    for await (const line of transcriptLines(handle, stats.size, stats.size, true)) {
+      // 先按文本筛掉无关行，避免逐行解析大段工具输出。
+      if (line.text.includes('"model"') || line.text.includes('Set model to')) {
+        const page: TranscriptPage = { entries: [] }
+        lineEntries(line, sessionId, page, true, false)
+        if (page.reportedModel) return page.reportedModel
+      }
+      if (stats.size - line.start >= MODEL_SCAN_BYTES) break
+    }
+    return null
+  }, observed)
 }
 
 export async function readTerminalTranscript(

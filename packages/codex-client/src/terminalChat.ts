@@ -19,6 +19,7 @@ import {
   rememberTerminalChatHistory, terminalChatHistorySnapshot, type TerminalChatHistoryPage, type TerminalChatHistorySnapshot,
 } from './terminalChatHistoryCache'
 import { terminalTranscriptItems } from './terminalTranscript'
+import { terminalPromptTop } from './terminalChatScreen'
 import { mergeTaskEnds, terminalBackgroundTasks, type TerminalBackgroundTask } from './terminalBackgroundTasks'
 import { TerminalDeliveryCheck, type TerminalDelivery } from './terminalDelivery'
 import { isEffortRedrawing, terminalCommandPicker, terminalEffortLevels, terminalEffortResult, terminalEffortStatus, terminalModelResult, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
@@ -298,8 +299,8 @@ type FailedSend = {
 }
 
 /** 技能回车写出后只等转录回显替换气泡。CLI 不发提交 Hook，按降级提交处理。 */
-function skillEcho(sendId: string, start: TerminalChatReadResult, text: string, seen: ReadonlySet<string>): PendingSubmission {
-  return { check: new TerminalDeliveryCheck(sendId, { ...start, deliveryCheck: false }, text, 0), echoOnly: true, seen }
+function skillEcho(sendId: string, start: TerminalChatReadResult, text: string, seen: ReadonlySet<string>, digest?: string): PendingSubmission {
+  return { check: new TerminalDeliveryCheck(sendId, { ...start, deliveryCheck: false }, text, 0, digest), echoOnly: true, seen }
 }
 
 function deliveryError(result: TerminalDelivery) {
@@ -425,28 +426,22 @@ export type TerminalChatController = {
 // 只查最后两条分隔线之间的输入区。上方的历史消息可能包含提示符和审批文案。
 function readClaudePrompt(lines: string[] | null, command?: string): string | null | undefined {
   if (!lines) return undefined
-  let bottom = -1
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!/^\s*─{8}/u.test(lines[i]!)) continue
-    if (bottom < 0) {
-      bottom = i
-      continue
-    }
-    // Windows ConPTY 重绘折行时常用空格填满上一行而不换行，读屏会带上这些行尾空格。
-    // 输入框按屏幕行展示，行尾空格不属于正文，统一去掉后各处比较才能对上同一份回显。
-    const input = lines.slice(i + 1, bottom).join('\n').replace(/ +$/gmu, '').trim()
-    if (!/^❯(?:\s|$)/u.test(input)) return undefined
-    // 只移除提示符和它自带的一格，保留首行缩进。
-    const value = input.slice(2)
-    const footer = lines.slice(bottom + 1)
-    if (footer.some((line) => /enter to (?:select|confirm)|esc to cancel/iu.test(line))) return null
-    // Claude 也会把命令补全画在输入框下方。只放行本次命令、回显和唯一选中项三者完全相同的情况。
-    const selected = footer.filter((line) => line.includes('❯'))
-    if (selected.length && (selected.length !== 1 || value !== command ||
-      /^\s*❯\s+(\/\S+)(?:\s+[^❯]*)?$/u.exec(selected[0]!)?.[1] !== command)) return null
-    return value
-  }
-  return undefined
+  const bottom = lines.findLastIndex((line) => /^\s*─{8}/u.test(line))
+  const top = terminalPromptTop(lines, bottom)
+  if (top < 0) return undefined
+  // Windows ConPTY 重绘折行时常用空格填满上一行而不换行，读屏会带上这些行尾空格。
+  // 输入框按屏幕行展示，行尾空格不属于正文，统一去掉后各处比较才能对上同一份回显。
+  const input = lines.slice(top + 1, bottom).join('\n').replace(/ +$/gmu, '').trim()
+  if (!/^❯(?:\s|$)/u.test(input)) return undefined
+  // 只移除提示符和它自带的一格，保留首行缩进。
+  const value = input.slice(2)
+  const footer = lines.slice(bottom + 1)
+  if (footer.some((line) => /enter to (?:select|confirm)|esc to cancel/iu.test(line))) return null
+  // Claude 也会把命令补全画在输入框下方。只放行本次命令、回显和唯一选中项三者完全相同的情况。
+  const selected = footer.filter((line) => line.includes('❯'))
+  if (selected.length && (selected.length !== 1 || value !== command ||
+    /^\s*❯\s+(\/\S+)(?:\s+[^❯]*)?$/u.exec(selected[0]!)?.[1] !== command)) return null
+  return value
 }
 
 export function claudePrompt(lines: string[] | null, command?: string): string | null {
@@ -457,7 +452,7 @@ export function claudePrompt(lines: string[] | null, command?: string): string |
 function promptStashed(lines: string[] | null): boolean | undefined {
   if (!lines) return
   const bottom = lines.findLastIndex(line => /^\s*─{8}/u.test(line))
-  const top = lines.findLastIndex((line, index) => index < bottom && /^\s*─{8}/u.test(line))
+  const top = terminalPromptTop(lines, bottom)
   if (top < 1) return
   return /\bdraft stashed\b/iu.test(lines[top - 1]!)
 }
@@ -511,32 +506,25 @@ const STATUS_LINE_QUOTA = /(?:^|[\s|·])(?:5h|7d):\s*\d{1,3}(?:\.\d+)?\s*%/u
  */
 export function terminalInputHints(lines: string[] | null): string[] {
   if (!lines) return []
-  let bottom = -1
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!/^\s*─{8}/u.test(lines[i]!)) continue
-    if (bottom < 0) {
-      bottom = i
-      continue
+  const bottom = lines.findLastIndex((line) => /^\s*─{8}/u.test(line))
+  const top = terminalPromptTop(lines, bottom)
+  if (top < 0 || !/^❯(?:\s|$)/u.test(lines.slice(top + 1, bottom).join('\n').trim())) return []
+  const footer = lines.slice(bottom + 1)
+  if (footer.some((line) => line.includes('❯') || /enter to (?:select|confirm)|esc to cancel/iu.test(line))) return []
+  // 用户配置的 statusLine 画在权限档位与按键提示那一行之上，内容由脚本决定，不属于 CLI 提示。
+  const modeRow = footer.findIndex(isModeRow)
+  const rows = (modeRow > 0 ? footer.slice(modeRow) : footer).filter((line) => !STATUS_LINE_QUOTA.test(line))
+  const hints: string[] = []
+  for (const line of rows) {
+    for (const part of line.split('·')) {
+      const text = part.trim()
+      if (!text || text.length > HINT_LENGTH_LIMIT || hints.includes(text)) continue
+      if (SKIPPED_HINTS.some((pattern) => pattern.test(text))) continue
+      hints.push(text)
+      if (hints.length === HINT_LIMIT) return hints
     }
-    if (!/^❯(?:\s|$)/u.test(lines.slice(i + 1, bottom).join('\n').trim())) return []
-    const footer = lines.slice(bottom + 1)
-    if (footer.some((line) => line.includes('❯') || /enter to (?:select|confirm)|esc to cancel/iu.test(line))) return []
-    // 用户配置的 statusLine 画在权限档位与按键提示那一行之上，内容由脚本决定，不属于 CLI 提示。
-    const modeRow = footer.findIndex(isModeRow)
-    const rows = (modeRow > 0 ? footer.slice(modeRow) : footer).filter((line) => !STATUS_LINE_QUOTA.test(line))
-    const hints: string[] = []
-    for (const line of rows) {
-      for (const part of line.split('·')) {
-        const text = part.trim()
-        if (!text || text.length > HINT_LENGTH_LIMIT || hints.includes(text)) continue
-        if (SKIPPED_HINTS.some((pattern) => pattern.test(text))) continue
-        hints.push(text)
-        if (hints.length === HINT_LIMIT) return hints
-      }
-    }
-    return hints
   }
-  return []
+  return hints
 }
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -567,6 +555,13 @@ function matchesTextEcho(before: string, next: string, text: string) {
   const matches = (body: string) => matchesPromptBody(body, text) ||
     (visible !== text && matchesPromptBody(withoutInvisibleCharacters(body), visible))
   return matches(added) || (!!before && added.startsWith(' ') && matches(added.slice(1)))
+}
+
+/** 技能名须原样回显，参数可以被 CLI 折叠成粘贴占位符。整条都被折叠时 CLI 不会执行技能，不算匹配。 */
+function matchesSkillEcho(prompt: string, text: string) {
+  if (matchesPromptBody(prompt, text)) return true
+  const name = text.split(' ', 1)[0]!
+  return prompt.startsWith(name) && /^\s+\[Pasted text #\d+(?: \+\d+ lines?)?\]$/iu.test(prompt.slice(name.length).trimEnd())
 }
 
 function echoed(before: string, next: string, text: string, image: boolean) {
@@ -686,6 +681,8 @@ export function createTerminalChat(
   let lastEffortStatus: { level: string; revision: string } | undefined
   /** 输入框开始读不到的时间。CLI 重绘会短暂读不到，持续一段时间才提示到终端检查。 */
   let notReadySince: number | undefined
+  /** 回合结束后输入框开始留有文字的时间。灰显建议画到一半时会短暂读成正文，持续一段时间才算草稿。 */
+  let draftSince: number | undefined
   /** 会话记录开始读不到的时间，短暂读不到会自行恢复。 */
   let unavailableSince: number | undefined
   /** 连续读取失败次数。偶发失败自动重试即可，不打扰用户。 */
@@ -1292,11 +1289,13 @@ export function createTerminalChat(
         (working || (ended && (!lines || prompt === '')))
       // 换轮、中断、推断状态、重置或终端里留有草稿都需要用户核对。审批与提问期间目标暂时收回排队标识，
       // 处理完同一轮继续时原样恢复；回合收尾时标识也可能短暂缺席，这些情况只挂起，之后自动恢复，与主聊一致不显示暂停。
+      // 重绘途中读不出输入框（null）同样只挂起：终端里的按键会让目标换掉标识，标识未变且输入框重新为空才会发送。
       const pendingTurn = !!page.queuePendingTurn && page.queuePendingTurn === queue.scheduledTurn
       // 刚写出 /compact 时原轮仍为已结束，命令可能还没从输入框重绘掉，不能当成用户留下的草稿。
       const compacting = pendingTurn && idle
+      draftSince = !working && !blocked && !compacting && prompt ? draftSince ?? Date.now() : undefined
       const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && !ended))) ||
-        (!working && !blocked && !compacting && !!lines && prompt !== '')
+        (draftSince !== undefined && Date.now() - draftSince >= LIVE_PROMPT_GRACE_MS)
       const waiting = !hookTurn && (pendingTurn || hooked && (working || blocked))
       if (queue.turn && (broken || (!!hookTurn && queue.turn !== hookTurn))) pauseQueue()
       else if (queue.turn && (!keepQueue || waiting)) suspendQueue()
@@ -1682,6 +1681,8 @@ export function createTerminalChat(
     const command = skill || side || !stop && !images.length &&
       isTerminalChatCommand(text.trim(), !!state.modelIds, !!state.effortPicker, speed, !!state.rewindPicker, effortStatus && !!latest?.effortStatus)
     if (command) text = text.trim()
+    // 会话记录总以一个空格连接技能名和参数。先统一分隔，换行开头的参数也能与转录对上。
+    if (skill) text = text.replace(/^(\S+)\s+/u, '$1 ')
     if (!stop && !command && isTerminalDirective(text, state.pathMessages)) {
       actionError = t('请在终端中输入命令。')
       update({ error: actionError })
@@ -1774,7 +1775,7 @@ export function createTerminalChat(
         const params = { ...binding, revision, sendId, action, text: body, ...(screenSeq === undefined ? {} : { screenSeq }) }
         // 暂存草稿只认当时那一帧画面，不重发。
         const result = await (patient && action !== 'stashPrompt' ? sendInput(params, cancelled) : rpc.input(params))
-        if (action === 'paste' || action === 'steer') bodyDigest = result.bodyDigest
+        if (action === 'paste' || action === 'steer' || action === 'skill') bodyDigest = result.bodyDigest
         revision = result.revision
       }
       const writeKey = async (action: 'cyclePermission' | 'stop') => {
@@ -1891,7 +1892,7 @@ export function createTerminalChat(
         const prompt = patient ? await settledPrompt(cancelled) : claudePrompt(await settledScreen(cancelled))
         if (cancelled() || state.blocked || prompt !== before) throw new Error()
         await writeInput(live === 'steer' ? image ? 'steerImage' : 'steer' : skill ? 'skill' : command ? 'command' : image ? 'image' : 'paste', body)
-        const matches = (prompt: string | null) => prompt !== null && echoed(before, prompt, body, image)
+        const matches = (prompt: string | null) => prompt !== null && (skill ? matchesSkillEcho(prompt, body) : echoed(before, prompt, body, image))
         // 前面的每一段均已核对。最后一段即使回显迟到，也要与完整输入匹配才能补按回车。
         if (last && message && !live && !queued) resume = { revision, start, bodyDigest, matches, command: command ? text : undefined }
         // PTY 写入成功只代表排队。确认 xterm 已画出本次粘贴，再单独发回车。
@@ -1902,7 +1903,7 @@ export function createTerminalChat(
         do {
           if (cancelled()) throw new Error()
           const next = claudePrompt(screen(), command ? text : undefined)
-          if (next !== null && (command ? matchesPromptBody(next, body) : matches(next))) {
+          if (next !== null && (command && !skill ? matchesPromptBody(next, body) : matches(next))) {
             expected = next
             if (last && !image && !command) textPrefix = before
             return
@@ -1921,7 +1922,7 @@ export function createTerminalChat(
       // 重绘时分隔线可能先于正文出现。空白或不完整的提示符也要等完整回显，原生菜单则立即停止。
       // 命令粘贴前输入框为空，重绘后只按完整正文核对，不要求与上一帧逐字相同。
       const matchesSubmission = (prompt: string | null | undefined) => prompt != null && (prompt === expected ||
-        (textPrefix !== undefined && matchesTextEcho(textPrefix, prompt, text)) || (!!command && matchesPromptBody(prompt, text)))
+        (textPrefix !== undefined && matchesTextEcho(textPrefix, prompt, text)) || (!!command && (skill ? matchesSkillEcho(prompt, text) : matchesPromptBody(prompt, text))))
       // 斜杠命令的高亮和参数提示会在回显后再重绘一次，多等一会儿，仍只在完整回显时按回车。原生菜单立即停止。
       let promptDeadline = Date.now() + (command ? 3000 : 1500)
       const reconnectBy = Date.now() + CONNECTION_WAIT_MS
@@ -1946,7 +1947,7 @@ export function createTerminalChat(
       // 写回车的请求即使失败也可能已到达终端，调用方须按可能已送达处理。
       onAttempt?.()
       // 技能没有提交 Hook：回车请求一旦发出就可能已执行，先记下写回车前的记录，之后据转录回显撤下气泡。
-      if (skill && message) submissionCheck = skillEcho(sendId, start, text, userIds(entries))
+      if (skill && message) submissionCheck = skillEcho(sendId, start, text, userIds(entries), bodyDigest)
       entered = true
       try {
         await writeInput('submit')
@@ -1988,8 +1989,15 @@ export function createTerminalChat(
         }
         if (message && state.submission?.item.id === message.id) {
           // 回车已写出即算发出。气泡保留到转录回显，再换成真实记录。
-          submissionCheck = skillEcho(sendId, start, text, submissionCheck?.seen ?? userIds(entries))
+          submissionCheck = skillEcho(sendId, start, text, submissionCheck?.seen ?? userIds(entries), bodyDigest)
           update({ submission: { item: { ...message, pending: false } } })
+        }
+        // 技能没有提交 Hook，目标在写出回车时新建排队标识。后面的消息跟随技能这一轮；旧目标不提供时仍转为暂停。
+        if (skill && (queued || continueQueueVersion)) {
+          await refresh()
+          const nextTurn = latest?.queueTurn ?? latest?.queuePendingTurn
+          // 仍是发送前的标识说明目标没有为技能换轮，不能据此在技能运行途中放行。
+          confirm(nextTurn === start.queueTurn ? undefined : nextTurn)
         }
         return true
       }
@@ -2084,7 +2092,7 @@ export function createTerminalChat(
         // 技能没有提交 Hook：回车写出即算发出，之后只等转录回显替换气泡。
         attempted = true
         await sendInput({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' }, cancelled)
-        submissionCheck = skillEcho(failed.sendId, resume.start, failed.text, userIds(entries))
+        submissionCheck = skillEcho(failed.sendId, resume.start, failed.text, userIds(entries), resume.bodyDigest)
         update({ submission: { item: { ...item, pending: false } } })
         failed.confirm?.()
         return true

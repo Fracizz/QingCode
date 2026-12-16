@@ -43,7 +43,14 @@ export type TerminalChatReadParams = Binding & {
   /** 首次打开或游标失效时只返回最近的一小页，客户端随后在后台翻页补齐；带有效游标的读取不受影响，旧服务忽略。 */
   quick?: true
 }
-export type TerminalChatSkill = { name: string; description: string; scope: 'user' | 'repo'; argumentHint?: string }
+export type TerminalChatSkill = {
+  name: string
+  description: string
+  scope: 'user' | 'repo'
+  argumentHint?: string
+  /** 目标会把技能名与参数分开粘贴，参数可以换行。旧服务只接受单行参数。 */
+  multilineArgs?: true
+}
 /** term.chatChanged 只唤醒绑定的终端视图，正文仍走已授权的 chatRead。 */
 export type TerminalChatChangedEvt = { termId: string; sessionId: string }
 
@@ -181,22 +188,23 @@ export function isTerminalSkillName(name: string): boolean {
 }
 
 /**
- * 形如 `/技能名 单行参数` 的正文，返回技能名；保留名和嵌套指令一律不算。
- * 只判断正文形状，是否真有这个技能由发送时按当前 PTY 的技能列表核对。
+ * 形如 `/技能名 参数` 的正文，返回技能名；参数可以换行，保留名和嵌套指令一律不算。
+ * 只判断正文形状，是否真有这个技能、目标是否接受多行参数，由发送时按当前 PTY 的技能列表核对。
  */
 export function terminalSkillInvocation(text: string): string | undefined {
-  if (/[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(text)) return undefined
-  const match = /^\/([^ ]+)(?: +(.+))?$/u.exec(text.trim())
-  if (!match || /^[!/]/u.test(match[2]?.trimStart() ?? '')) return undefined
+  if (/[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(text)) return undefined
+  const match = /^\/(\S+)(?:\s+(\S[\s\S]*))?$/u.exec(text.trim())
+  if (!match || /^[!/]/u.test(match[2] ?? '')) return undefined
   const name = match[1]!
   return isTerminalSkillName(name) ? name : undefined
 }
 
-/** 单次只提交当前 PTY 已发现的一个技能及单行参数，不能将任意 /命令包装成技能。 */
+/** 单次只提交当前 PTY 已发现的一个技能及其参数，不能将任意 /命令包装成技能。 */
 export function isTerminalChatSkill(text: string, skills: readonly TerminalChatSkill[] | undefined): boolean {
   if (!skills?.length) return false
   const name = terminalSkillInvocation(text)
-  return !!name && skills.some((skill) => skill.name === name)
+  const multiline = /[\t\n\u2028\u2029]/u.test(text.trim())
+  return !!name && skills.some((skill) => skill.name === name && (!multiline || skill.multilineArgs))
 }
 
 /**

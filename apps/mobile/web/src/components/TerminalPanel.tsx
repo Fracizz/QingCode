@@ -4,6 +4,7 @@ import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenRe
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals, terminalListParams } from '../agentTerminals'
 import { agentLabel, enabledAgents, isAgentKind, type TerminalView } from '../agents'
+import { useConnectionWarning } from '../calmWarning'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
@@ -84,7 +85,7 @@ export function TerminalPanel({ project, launch, focus, startedAt, onClosePage }
 }) {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
-  const connectionWarning = useApp((s) => s.eventsError)
+  const connectionWarning = useConnectionWarning()
   const targetState = useApp((s) => s.targetStates[project.targetId]?.state)
   const preferenceKey = `qn.mobile.terminals:${JSON.stringify([desktopId, project.targetId, project.id, project.path])}`
   const [preferences] = useState(() => readTerminalPreferences(preferenceKey))
@@ -246,8 +247,8 @@ export function TerminalPanel({ project, launch, focus, startedAt, onClosePage }
         const { status: _status, ...rest } = item
         return { ...rest, busy: running, ...(agentCwd ? { agentCwd } : {}), ...(status ? { status } : {}), ...(agent ? { agent } : {}) }
       }) ?? null)
-      // 在终端里直接提交也会触发 Hook。首条消息可能还没写入，结束时再核对一次。
-      if (!running || status?.source === 'hook') refreshUntitled.current(id, agent)
+      // 在终端里直接提交也会触发 Hook。首条消息可能还没写入，CLI 也会在首轮中生成正式标题，结束时再读一次。
+      if (!running || status?.source === 'hook') refreshTitle.current(id, running, agent)
     })
   }, [desktopId, project.targetId, project.id])
 
@@ -303,16 +304,16 @@ export function TerminalPanel({ project, launch, focus, startedAt, onClosePage }
   const titles = useMemo(() => terminalTitles(list ?? [], threadTitles), [list, threadTitles])
   const projectSelected = useApp((s) => s.selectedTargetId === project.targetId && s.selectedProjectId === project.id)
   // 事件回调里读最新的列表与会话标题，订阅本身不随它们重建。
-  const refreshUntitled = useRef<(termId: string, agent?: TermAgentInfo) => void>(() => {})
-  refreshUntitled.current = (id, changed) => {
+  const refreshTitle = useRef<(termId: string, running: boolean, agent?: TermAgentInfo) => void>(() => {})
+  refreshTitle.current = (id, running, changed) => {
     const item = list?.find((entry) => entry.termId === id)
     const agent = changed ?? item?.agent
     const sessionId = agent ? terminalSessionId({ agent }) : undefined
     if (!agent || !desktopId) return
-    if (sessionId && threadTitles.some((thread) => thread.agent === agent.kind && thread.id === sessionId
+    if (running && sessionId && threadTitles.some((thread) => thread.agent === agent.kind && thread.id === sessionId
       && thread.title.trim() && thread.title !== t('未命名对话'))) return
     if (projectSelected) void useApp.getState().refreshThreads({ skipFailed: true })
-    else if (item?.terminalChat && sessionId) refreshTerminalWorkspace(desktopId, project, agent.kind)
+    else if (item?.terminalChat && sessionId) void refreshTerminalWorkspace(desktopId, project, agent.kind)
   }
   const label = (item: TermInfo, index: number) => names[item.termId] || (titles[item.termId] ?? t('终端 {index}', { index: index + 1 }))
   const needle = search.trim().toLocaleLowerCase()

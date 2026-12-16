@@ -163,7 +163,7 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
           })
           // 侧聊输入框是独立的，不受主草稿影响；图片无法随草稿带过去，与「取回排队消息」一样只对纯文本提供。
           if (sideContinue && !images.length && !compact) actions.push({
-            label: t('侧边栏继续'), Icon: PanelRightOpen, hint: t('移到侧边对话的输入框，由你确认发送'),
+            label: t('侧边栏继续'), Icon: PanelRightOpen, hint: t('移到侧边对话并直接发送'),
             onSelect: async () => {
               if (await change(items.filter((_, i) => i !== index))) sideContinue(text)
             },

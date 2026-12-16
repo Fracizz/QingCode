@@ -32,6 +32,15 @@ async function readReports(file: string): Promise<ImportedUsageReports> {
   }
 }
 
+export function readImportedUsageReports(userData: string, targetId: string): Promise<ImportedUsageReports> {
+  return readReports(reportFile(userData, targetId))
+}
+
+/** 调用方须持有 withTargetMutation，与界面里的导入和移除串行。 */
+export function writeImportedUsageReports(userData: string, targetId: string, reports: ImportedUsageReports): Promise<void> {
+  return writeFileAtomically(reportFile(userData, targetId), JSON.stringify(reports))
+}
+
 export function clearImportedUsageReports(userData: string, targetId: string): Promise<void> {
   return rm(reportFile(userData, targetId), { force: true })
 }

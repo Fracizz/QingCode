@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
 import { getCorrectedBrowserWidth, subscribeToBrowserWidth } from '../browserViewport'
+import { useResumeGrace } from '../calmWarning'
 import { readChatFont } from '../chatFont'
 import { useTurnStall } from '../useTurnStall'
 import { dismissToast, toast } from '../toast'
@@ -156,6 +157,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const sending = useApp((s) => s.sending)
   const setDraftText = useApp((s) => s.setDraftText)
   const eventsConnected = useApp((s) => s.eventsConnected)
+  const resuming = useResumeGrace()
   const targetReady = useApp((s) => !!selectedTargetId && s.targetStates[selectedTargetId]?.state === 'ready')
   const needsRepair = useApp((s) => (activeId ? s.needsRepair[activeId] : undefined))
   const beginRepair = useApp((s) => s.beginRepair)
@@ -351,7 +353,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     || (firstUser?.kind === 'user' ? firstUser.text.replace(/\s+/g, ' ').trim().slice(0, 60) : '')
   const subtitleProject = threadTitle ? project?.name : undefined
   const statusLabel = !selectedThreadId ? null : versionIncompatible ? t('版本不兼容')
-    : !eventsConnected ? t('等待重连') : syncError ? t('对话同步未完成') : syncing ? t('正在同步对话…')
+    : !eventsConnected ? resuming ? t('正在同步对话…') : t('等待重连') : syncError ? t('对话同步未完成') : syncing ? t('正在同步对话…')
     : sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)]
   const cwd = currentCwd({ projects, selectedProjectId })
   // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。

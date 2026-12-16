@@ -5,6 +5,7 @@ import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
 import { HelpMenu } from '../../features/help/HelpMenu'
 import { attentionCount } from '../../features/schedule/scheduleApi'
+import { useScheduleSeen } from '../../features/schedule/scheduleSeen'
 import { openScheduleCenter, useSchedules } from '../../features/schedule/scheduleStore'
 import { Segmented } from '../../features/settings/fields'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
@@ -188,7 +189,8 @@ export function Sidebar({
   const dockView = useDock((s) => s.view)
   const schedulesView = dockView === 'schedules' && !terminalExpanded
   const isDraft = useCodex((s) => s.currentThreadId === null) && dockView !== 'schedules' && !terminalExpanded
-  const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget))
+  const seenRuns = useScheduleSeen((s) => s.runs)
+  const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget, seenRuns))
   const [version, setVersion] = useState('')
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)

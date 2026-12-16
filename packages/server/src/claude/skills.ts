@@ -223,7 +223,7 @@ export async function terminalSkills(cwd: string, configDir?: string): Promise<T
   return skills.filter(({ name, userInvocable }) =>
     userInvocable !== false && isTerminalSkillName(name) && !isLocalSlashCommand('/' + name),
   ).slice(0, 512).map(({ name, description, scope, argumentHint }) => ({
-    name, description, scope, ...(argumentHint ? { argumentHint } : {}),
+    name, description, scope, ...(argumentHint ? { argumentHint } : {}), multilineArgs: true as const,
   }))
 }
 

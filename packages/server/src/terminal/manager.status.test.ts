@@ -543,6 +543,32 @@ describe('Claude 状态 Hook', () => {
     }
   })
 
+  it('续接历史会话时首屏没有模型、SessionStart 也不带模型，仍从会话记录补上', async () => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager({ sessionId })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-resume-model-'))
+    try {
+      const project = path.join(dir, 'projects', '-work')
+      await mkdir(project, { recursive: true })
+      const file = path.join(project, sessionId + '.jsonl')
+      const row = (uuid: string, type: string, message: object) => JSON.stringify({ uuid, type, sessionId, message }) + '\n'
+      const reply = row('a', 'assistant', { model: 'claude-opus-5-5', content: 'ok' })
+      await writeFile(file, reply + Array.from({ length: 100 }, (_, i) => row('u' + i, 'user', { content: '正文' })).join(''))
+      const { termId } = await manager.open(req({ agent: { kind: 'claude', from: sessionId }, env: { CLAUDE_CONFIG_DIR: dir } }), makeCtx(1).ctx)
+      const page = await manager.chatRead({ termId, sessionId, quick: true })
+      expect(page.entries.some((entry) => entry.kind === 'assistant')).toBe(false)
+      expect(page.model).toBe('claude-opus-5-5')
+      // 打开页面早于 CLI 启动完成：SessionStart 作废先前读数后，增量里没有新回复。
+      handlers[0]!({ name: 'SessionStart', sessionId, source: 'resume' })
+      expect((await manager.chatRead({ termId, sessionId, after: page.after })).model).toBe('claude-opus-5-5')
+      handlers[0]!({ name: 'SessionStart', sessionId, source: 'resume', model: 'claude-sonnet-5-5' })
+      expect((await manager.chatRead({ termId, sessionId, after: page.after })).model).toBe('claude-sonnet-5-5')
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('MessageDisplay 更新临时正文并通知聊天，不改变输入版本和运行状态，结束后撤下', async () => {
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
     const { manager, handlers } = hookManager({ sessionId })
@@ -710,12 +736,12 @@ describe('Claude 状态 Hook', () => {
       const binding = { termId, sessionId }
       const { revision, skills } = await manager.chatRead(binding)
       expect(skills).toBeUndefined()
-      const input = { ...binding, revision, sendId: 'a', action: 'skill', text: '/qn-package all' } as const
+      const input = { ...binding, revision, sendId: 'a', action: 'skill', text: '/qn-package all\n第二行' } as const
       expect(() => manager.chatInput(input)).toThrow()
       const list = await manager.chatRead({ ...binding, includeSkills: true })
       expect(list.skills).toEqual([
-        { name: 'personal', scope: 'user', description: 'test' },
-        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]' },
+        { name: 'personal', scope: 'user', description: 'test', multilineArgs: true },
+        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]', multilineArgs: true },
       ])
       for (const text of ['/login', '/hidden', '/unknown', '/qn-package /logout', '/qn-package\n/login', '/qn-package\x1b', '/model']) {
         expect(() => manager.chatInput({ ...input, text })).toThrow()
@@ -724,12 +750,64 @@ describe('Claude 状态 Hook', () => {
       const ack = manager.chatInput(input)
       expect(() => manager.chatInput({ ...input, ...ack, action: 'paste', text: 'extra' })).toThrow()
       const sent = manager.chatInput({ ...binding, ...ack, sendId: input.sendId, action: 'submit' })
-      expect(ptys[0]!.written).toEqual(['\x1b[200~/qn-package all\x1b[201~', '\r'])
+      expect(ptys[0]!.written).toEqual(['\x1b[200~/qn-package \x1b[201~\x1b[200~all\n第二行\x1b[201~', '\r'])
       expect(() => manager.chatInput({ ...input, ...sent })).toThrow()
       await manager.chatRead({ ...binding, includeSkills: true })
       manager.write(termId, Buffer.from('input'))
       const taken = await manager.chatRead(binding)
       expect(() => manager.chatInput({ ...input, revision: taken.revision })).toThrow()
+    } finally {
+      manager.shutdown()
+      await rm(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['完成', '补发提交 Hook', '被停止', '没有运行'])('聊天发出的技能自成一轮：%s，排队标识只在正常结束后放行', async (result) => {
+    const cwd = await mkdtemp(path.join(tmpdir(), 'qn-terminal-skill-turn-'))
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    try {
+      const dir = path.join(cwd, '.claude', 'skills', 'review-all')
+      await mkdir(dir, { recursive: true })
+      await writeFile(path.join(dir, 'SKILL.md'), '---\ndescription: test\n---\nbody')
+      const { termId } = await manager.open(req({ cwd, agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: path.join(cwd, 'custom') } }), makeCtx(1).ctx)
+      const binding = { termId, sessionId }
+      const read = () => manager.chatRead({ ...binding, queueVersion: '0' })
+      const emit = (name: ClaudeHookEvent['name']) => handlers[0]!({ name, sessionId })
+      emit('SessionStart')
+      emit('UserPromptSubmit')
+      emit('Stop')
+      const previous = (await read()).queueTurn
+      const { revision } = await manager.chatRead({ ...binding, includeSkills: true })
+      const ack = manager.chatInput({ ...binding, revision, sendId: 'skill', action: 'skill', text: '/review-all' })
+      expect((await read()).queueTurn).toBeUndefined()
+      manager.chatInput({ ...binding, ...ack, sendId: 'skill', action: 'submit' })
+      // 上一轮的完成状态还在，技能尚未运行，不能放行。
+      const sent = await read()
+      const turn = sent.queuePendingTurn
+      expect(sent.queueTurn).toBeUndefined()
+      expect(turn).toBeTruthy()
+      expect(turn).not.toBe(previous)
+      if (result === '没有运行') {
+        vi.advanceTimersByTime(20_000)
+        const expired = await read()
+        expect(expired.queueTurn ?? expired.queuePendingTurn).toBeUndefined()
+        return
+      }
+      ptys[0]!.emitData('\x1b]0;⠋ Review\x07')
+      if (result === '补发提交 Hook') emit('UserPromptSubmit')
+      expect(await read()).toMatchObject({ status: { state: 'working' }, queueTurn: turn })
+      vi.advanceTimersByTime(30_000)
+      emit('PreToolUse')
+      emit('PostToolUse')
+      expect((await read()).queueTurn).toBe(turn)
+      if (result === '被停止') {
+        manager.chatInput({ ...binding, sendId: 'stop', revision: (await read()).revision, action: 'stop' })
+      } else emit('Stop')
+      ptys[0]!.emitData('\x1b]0;✳ Claude\x07')
+      const after = await read()
+      expect(after.queueTurn).toBe(result === '被停止' ? undefined : turn)
+      expect(after.queuePendingTurn).toBeUndefined()
     } finally {
       manager.shutdown()
       await rm(cwd, { recursive: true, force: true })
@@ -759,7 +837,7 @@ describe('Claude 状态 Hook', () => {
       expect(await manager.chatRead({ ...binding, includeSkills: true })).toMatchObject({ revision, status: { state: 'idle', source: 'hook' } })
       const ack = manager.chatInput({ ...skill, revision })
       manager.chatInput({ ...binding, ...ack, sendId: 'insert', action: 'submit' })
-      expect(ptys[0]!.written).toEqual(['\x1b', '\x1b[200~/review-all 参数\x1b[201~', '\r'])
+      expect(ptys[0]!.written).toEqual(['\x1b', '\x1b[200~/review-all \x1b[201~\x1b[200~参数\x1b[201~', '\r'])
     } finally {
       manager.shutdown()
       await rm(cwd, { recursive: true, force: true })

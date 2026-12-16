@@ -10,10 +10,14 @@ import { projectConnection, projectRpc } from './projectApi'
 import { useApp } from './store'
 import { subscribeTerminalEvents } from './terminalEvents'
 import type { AgentKind, Project } from './types'
+import { hasWorkspaceTitle, refreshTerminalThreads } from './workspace'
 import { visibleWorkspaceThreads, workspaceProjectKey, workspaceThreadKey, type WorkspaceThread } from './workspaceModel'
 
 /** 有项目对话列表或对话页在显示时，按此间隔同步该项目的终端列表。 */
 export const AGENT_TERMINAL_POLL_MS = 15_000
+/** 首条消息已发出但列表里还没有标题时，按此间隔补读，连续几次仍没有则回到常规间隔。 */
+export const TERMINAL_TITLE_RETRY_MS = 3_000
+const TERMINAL_TITLE_RETRIES = 5
 
 type TerminalRow = { thread: WorkspaceThread; kind: 'terminal' | 'newChat' | 'fork' }
 type ProjectLinks = ReturnType<typeof terminalThreadLinks> & { chats: TerminalRow[] }
@@ -109,6 +113,9 @@ function useTerminalChatDiscovery(projects: Project[], threads: WorkspaceThread[
           if (watches.has(key) || previous[key] !== useAgentTerminals.getState().projects[key]) continue
           const terminals = byId.get(id) ?? []
           if (terminals.length || previous[key]?.chats.length) publishProjectTerminals(desktopId, { targetId, id }, terminals)
+          // 首条消息发出后占位行撤下，分组随之卸载，正式行由这里读出。
+          const started = new Set(terminals.flatMap((info) => info.alive && info.agent && hasTerminalTurn(info) ? [info.agent.kind] : []))
+          for (const agent of started) void refreshTerminalThreads(desktopId, { targetId, id }, agent).catch(() => undefined)
         }
       }))
       pending = false
@@ -194,8 +201,64 @@ export function useTerminalThreadHibernated(desktopId: string | null, targetId: 
     && state.projects[projectKey(desktopId, targetId, projectId)]?.hibernated[terminalThreadKey(agent, threadId)]))
 }
 
-type Watch = { count: number; timer?: ReturnType<typeof setInterval>; unsubscribe?: () => void; inflight: boolean }
+type Watch = {
+  count: number
+  timer?: ReturnType<typeof setInterval>
+  unsubscribe?: () => void
+  inflight: boolean
+  /** 本轮开始后标题可能变化、结束时还要再读一次的会话 */
+  unsettled: Set<string>
+  /** 会话 → 尚无标题时已补读的次数 */
+  retries: Map<string, number>
+  retry?: ReturnType<typeof setTimeout>
+  /** 正在重读对话列表，again 表示期间又有变化 */
+  reading?: { again: boolean }
+}
 const watches = new Map<string, Watch>()
+
+/**
+ * 离开终端页后网关不再推送该终端的事件，CLI 写入的首条消息和随后生成的标题只能重读对话列表得到。
+ * 没有标题、正在工作或刚结束一轮的会话才重读，空闲终端不产生请求。
+ */
+async function syncTitles(desktopId: string, project: Pick<Project, 'id' | 'targetId'>, watch: Watch): Promise<void> {
+  if (watch.reading) {
+    watch.reading.again = true
+    return
+  }
+  const key = projectKey(desktopId, project.targetId, project.id)
+  const isCurrent = () => watches.get(key) === watch && document.visibilityState !== 'hidden'
+  const reading = watch.reading = { again: false }
+  let untitled = false
+  try {
+    do {
+      reading.again = false
+      untitled = false
+      if (!isCurrent()) return
+      const agents = new Set<AgentKind>()
+      for (const [session, link] of Object.entries(useAgentTerminals.getState().projects[key]?.running ?? {})) {
+        const split = session.indexOf(':')
+        const agent = session.slice(0, split)
+        if (!isAgentKind(agent) || !AGENT_CAPABILITIES[agent].terminalChat || !hasTerminalTurn(link)) continue
+        const working = isTerminalRunning(link.status, link.busy)
+        const settling = watch.unsettled.has(session)
+        if (working) watch.unsettled.add(session)
+        else watch.unsettled.delete(session)
+        const retries = watch.retries.get(session) ?? 0
+        const retry = retries < TERMINAL_TITLE_RETRIES && !hasWorkspaceTitle(desktopId, project, agent, session.slice(split + 1))
+        if (retry) {
+          watch.retries.set(session, retries + 1)
+          untitled = true
+        }
+        if (working || settling || retry) agents.add(agent)
+      }
+      for (const agent of agents) await refreshTerminalThreads(desktopId, project, agent).catch(() => undefined)
+    } while (reading.again)
+  } finally {
+    watch.reading = undefined
+  }
+  clearTimeout(watch.retry)
+  if (untitled && isCurrent()) watch.retry = setTimeout(() => void syncTitles(desktopId, project, watch), TERMINAL_TITLE_RETRY_MS)
+}
 
 async function syncProject(desktopId: string, project: Pick<Project, 'id' | 'targetId'>, watch: Watch): Promise<void> {
   if (watch.inflight || document.visibilityState === 'hidden') return
@@ -208,6 +271,7 @@ async function syncProject(desktopId: string, project: Pick<Project, 'id' | 'tar
     if (Array.isArray(result?.terminals) && watches.get(key) === watch && useAgentTerminals.getState().projects[key]?.chats === previous) {
       publishProjectTerminals(desktopId, project, result.terminals)
     }
+    void syncTitles(desktopId, project, watch)
   } catch {
     // 未开启手机终端、目标未连接或旧电脑不支持时保持原样：列表照常按对话打开。
   } finally {
@@ -232,7 +296,7 @@ export function useProjectTerminalSync(project: Pick<Project, 'id' | 'targetId'>
     const target = { id: projectId, targetId }
     let watch = watches.get(key)
     if (!watch) {
-      const created: Watch = { count: 0, inflight: false }
+      const created: Watch = { count: 0, inflight: false, unsettled: new Set(), retries: new Map() }
       created.timer = setInterval(() => void syncProject(desktopId, target, created), AGENT_TERMINAL_POLL_MS)
       // 已接回的终端由网关推送状态翻转，先行更新，不必等下一次轮询。
       created.unsubscribe = subscribeTerminalEvents(desktopId, (event) => {
@@ -259,6 +323,7 @@ export function useProjectTerminalSync(project: Pick<Project, 'id' | 'targetId'>
         })
         // 会话换了 id（Claude 的 /clear、/resume）时重新读列表，改关联到新会话。
         if (payload.agent) void syncProject(desktopId, target, created)
+        void syncTitles(desktopId, target, created)
       })
       watches.set(key, created)
       watch = created
@@ -270,6 +335,7 @@ export function useProjectTerminalSync(project: Pick<Project, 'id' | 'targetId'>
       current.count -= 1
       if (current.count > 0) return
       clearInterval(current.timer)
+      clearTimeout(current.retry)
       current.unsubscribe?.()
       if (watches.get(key) === current) watches.delete(key)
     }

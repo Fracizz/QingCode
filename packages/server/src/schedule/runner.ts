@@ -10,6 +10,7 @@ import type { ThreadStartParams } from '../../../../vendor/codex-protocol/ts/v2/
 import { AgentHostError, parseAgentConfigDir, type AgentHost } from '../agentHost'
 import { SCHEDULE_THREAD_BUSY } from '../agentRpcError'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
+import type { ClaudeWarmup } from './claudeWarmup'
 import { codexSandboxType, codexThreadSandbox, scheduleTurnAccess } from './access'
 
 const CLIENT_ID = -1
@@ -52,6 +53,8 @@ type Active = ScheduledExecution & {
   quota?: ScheduleWarmupResult
   deadline?: ReturnType<typeof setTimeout>
   earlyEvents: Json[]
+  /** 在终端里执行的 Claude 预热，不经过对话通道；结束或停止时据此关闭 CLI。 */
+  terminal?: AbortController
   waiting: Set<JsonRpcId>
 }
 
@@ -88,7 +91,8 @@ export class ScheduleRunner {
   private nextId = 0
   private readonly requests = new Map<number, (error?: RequestError, result?: unknown) => void>()
 
-  constructor(private readonly hosts: Record<AgentKind, AgentHost>, private readonly onWorkEnded?: () => void) {}
+  constructor(private readonly hosts: Record<AgentKind, AgentHost>, private readonly onWorkEnded?: () => void,
+    private readonly claudeWarmup?: ClaudeWarmup) {}
 
   get busy(): boolean { return this.active !== undefined }
   get blocksUpgrade(): boolean { return !!this.active && !this.active.uncertain }
@@ -104,7 +108,7 @@ export class ScheduleRunner {
 
   matchesOpen(agent: AgentKind, options: ScheduleRuntime): boolean {
     const current = this.active
-    if (!current || current.agent !== agent) return true
+    if (!current || current.agent !== agent || current.terminal) return true
     return runtimeConfig(agent, current.runtime) === runtimeConfig(agent, options) &&
       runtimePath(agent, current.runtime) === runtimePath(agent, options)
   }
@@ -112,7 +116,8 @@ export class ScheduleRunner {
   start(options: ScheduledExecution): void {
     const active: Active = { ...options, earlyEvents: [], waiting: new Set() }
     this.active = active
-    void this.launch(active)
+    if (active.agent === 'claude' && active.kind === 'warmup' && this.claudeWarmup) void this.launchClaudeWarmup(active, this.claudeWarmup)
+    else void this.launch(active)
   }
 
   stop(taskIds?: ReadonlySet<string>): void {
@@ -128,7 +133,7 @@ export class ScheduleRunner {
 
   receive(agent: AgentKind, msg: Json): void {
     const active = this.active
-    if (!active || active.agent !== agent) return
+    if (!active || active.agent !== agent || active.terminal) return
     const params = asRecord(msg.params)
     if (msg.method === 'account/rateLimits/updated') {
       const snapshot = asRecord(params.rateLimits)
@@ -174,9 +179,18 @@ export class ScheduleRunner {
   }
 
   exited(agent: unknown): void {
-    if (this.active?.agent === agent && this.active) {
+    if (this.active && this.active.agent === agent && !this.active.terminal) {
       this.finish(this.active, this.active.stop === 'rateLimited' ? 'rateLimited' : 'failed', 'agentExited')
     }
+  }
+
+  private async launchClaudeWarmup(active: Active, run: ClaudeWarmup): Promise<void> {
+    active.terminal = new AbortController()
+    const { status, reason, warmup, resetAt } = await run({
+      runtime: active.runtime, prompt: active.prompt, signal: active.terminal.signal,
+    }).catch(() => ({ status: 'failed' as const, reason: 'startFailed' as const, warmup: undefined, resetAt: undefined }))
+    active.resetAt = resetAt
+    this.finish(active, status, reason, warmup)
   }
 
   private async launch(active: Active): Promise<void> {
@@ -394,6 +408,7 @@ export class ScheduleRunner {
     if (this.active !== active) return
     clearTimeout(active.deadline)
     this.active = undefined
+    active.terminal?.abort()
     this.hosts[active.agent].detach(CLIENT_ID)
     for (const receive of this.requests.values()) receive(new RequestError())
     if (!active.uncertain) active.update(this.runUpdate(active, status, reason, warmup), active.resetAt)
@@ -448,7 +463,7 @@ export function warmupWindows(value: unknown): ScheduleWarmupResult | undefined 
   return primary || secondary ? { primary, secondary } : undefined
 }
 
-function limitReset(snapshot: Json): number | null {
+export function limitReset(snapshot: Json): number | null {
   const now = Date.now()
   const rejection = typeof snapshot.rejectionResetsAt === 'number' ? snapshot.rejectionResetsAt * 1000 : 0
   if (Number.isFinite(rejection) && rejection > now) return rejection

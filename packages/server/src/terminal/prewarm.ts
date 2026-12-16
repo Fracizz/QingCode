@@ -1,5 +1,5 @@
 // 终端预热的纯逻辑：规格签名、路径比较、声明差集、过期与 LRU、异常退出退避。不碰任何 IO。
-import type { TermAgentLaunch } from '@qn/protocol'
+import type { ScheduleRuntime, TermAgentLaunch } from '@qn/protocol'
 
 /** 声明有效期；客户端每 5 分钟续一次。 */
 export const PREWARM_TTL_MS = 10 * 60 * 1000
@@ -163,6 +163,26 @@ export const ROAMING_BRANCH_QUIET_TIMEOUT_MS = 5 * 1000
 export const ROAMING_BRANCH_COMMAND = '/branch'
 /** `/branch` 的最低 CLI 版本：官方 CHANGELOG 自 2.1.292 起记载该命令，更早的版本未确认。 */
 export const ROAMING_BRANCH_FIRST_VERSION = '2.1.292'
+
+/** 定时额度预热：等 CLI 就绪、确认提交和等一轮结束的上限。 */
+export const WARMUP_READY_TIMEOUT_MS = 60 * 1000
+export const WARMUP_SUBMIT_TIMEOUT_MS = 15 * 1000
+export const WARMUP_TURN_TIMEOUT_MS = 5 * 60 * 1000
+
+/**
+ * 定时额度预热的结果：unavailable 无法启动 CLI；needsUser 停在登录等需要用户处理的提示；
+ * unconfirmed 没有确认提示词已提交；exited 为 CLI 中途退出或被停止。
+ */
+export type ClaudeWarmupOutcome =
+  | 'completed' | 'rateLimited' | 'turnFailed' | 'unavailable' | 'needsUser' | 'unconfirmed' | 'timeout' | 'exited'
+
+export interface ClaudeWarmupOptions {
+  runtime: ScheduleRuntime
+  prompt: string
+  signal: AbortSignal
+  /** 一轮完成后、结束 CLI 之前调用：状态栏要等回复后才上报额度。 */
+  onCompleted?: () => Promise<void>
+}
 
 export function isRoamingAgent(agent: TermAgentLaunch | undefined): boolean {
   return !!agent && ROAMING_AGENT_KINDS.has(agent.kind)

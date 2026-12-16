@@ -59,7 +59,6 @@ export function Composer({
   compact = false,
   sideScope,
   terminalScope,
-  inputRef,
   compacting = false,
   compactionStarting = false,
   steerBlocked = false,
@@ -106,8 +105,6 @@ export function Composer({
   compact?: boolean
   /** 终端只复用编辑器，目标、停止操作和附件由当前 PTY 提供。 */
   terminalScope?: TerminalScope
-  /** 供外部把焦点放回输入框；终端聊天沿用 terminalScope.inputRef。 */
-  inputRef?: RefObject<HTMLTextAreaElement | null>
   sideScope?: { key: string; targetId: string; cwd: string | null; threadId: string | null; draftAccess?: SessionAccessSelection }
   contentWidthClassName?: string
   context?: ReactNode
@@ -201,7 +198,7 @@ export function Composer({
     activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, terminalScope, inputRef, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+    targetId, root, terminalScope, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)

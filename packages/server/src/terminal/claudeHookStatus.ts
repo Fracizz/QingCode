@@ -133,6 +133,8 @@ export type ClaudeHookEvent = {
   cwd?: string
   /** 主会话当前的会话文件。只用来定位要读取的文件，读取前仍按官方目录布局核对。 */
   transcriptPath?: string
+  /** StopFailure 的官方错误类型，如 rate_limit、authentication_failed */
+  error?: string
   /** MessageDisplay 的一批回复正文，只在内存中用于聊天提前显示 */
   delta?: ClaudeMessageDelta
 }
@@ -175,6 +177,9 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
         if (cwd) event.cwd = cwd
         const transcript = record.agent_id == null ? stringField(record.transcript_path, MAX_CWD_LENGTH) : undefined
         if (transcript) event.transcriptPath = transcript
+        // 只取错误类型。工具失败事件的同名字段是工具输出，不读取。
+        const error = name === 'StopFailure' ? stringField(record.error, 64) : undefined
+        if (error && /^[a-z_]+$/.test(error)) event.error = error
         if (name === 'MessageDisplay') {
           const messageId = stringField(record.message_id)
           const { index, delta } = record

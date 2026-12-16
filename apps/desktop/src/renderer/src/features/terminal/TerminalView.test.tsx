@@ -1103,14 +1103,6 @@ it('单窗终端新聊天复用项目欢迎页，跳过本会话，历史和工�
     expect([...recent].map((button) => button.textContent?.slice(0, 3))).toEqual(['会话1', '会话2', '会话3'])
     await act(() => recent[0]!.click())
     expect(openThread).toHaveBeenCalledWith('new', 'codex')
-    expect(host.textContent).not.toContain('介绍一下这个项目是做什么的')
-    // 没有历史对话时给出示例，点一句只填进输入框，不直接发送。
-    await act(() => useCodex.setState({
-      threadLists: { [threadListKey({ targetId, cwd })]: { targetId, cwd, threads: [], loading: false, error: null } },
-    }))
-    await press('介绍一下这个项目是做什么的')
-    expect([...host.querySelectorAll('textarea')].map((area) => area.value)).toContain('介绍一下这个项目是做什么的')
-    expect(host.querySelector('section[aria-label="可以这样说"]')?.classList.contains('invisible')).toBe(true)
     await press('项目在另一台电脑或服务器上？连接它')
     expect(welcome.onAddTarget).toHaveBeenCalledOnce()
     await press('双窗')
@@ -1808,6 +1800,83 @@ it('侧聊预填的引用只填一次，收起再展开不重复，发送后不�
     // 再次引用同一段是新的请求，照常填入。
     await reopen({ id: 2, text: seed.text })
     expect(input().value).toBe('> 引用\n\n')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    chat.create.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改动过或已有草稿时不代发', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  let root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'side-send', cwd: '/work', shell: '/bin/sh', args: [], pid: 7,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const booting: TerminalChatState = {
+    items: [], loading: false, hasEarlier: false, sending: false, working: false, blocked: false, writable: false,
+    starting: true, error: null, notice: null,
+  }
+  const ready = { ...booting, starting: false, writable: true }
+  const send = vi.fn().mockResolvedValue(true)
+  const enqueue = vi.fn().mockResolvedValue(true)
+  let push!: (next: TerminalChatState) => void
+  chat.create.mockImplementation((_rpc, _screen, receive) => {
+    push = receive
+    return { start: () => receive(booting), send, enqueue, dispose: vi.fn() }
+  })
+  const screenSeq = () => 0
+  const screen = () => []
+  const render = (seed: { id: number; text: string; send?: true }) => act(async () => root.render(<TooltipProvider>
+    <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact seed={seed}
+      visible focused ready ptyWritable screenSeq={screenSeq} screen={screen} onShowTerminal={vi.fn()} />
+  </TooltipProvider>))
+  const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+  const type = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), value)
+    input().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  try {
+    const first = { id: 11, text: '接着在侧边聊', send: true as const }
+    await render(first)
+    expect(input().value).toBe('接着在侧边聊')
+    expect(send).not.toHaveBeenCalled()
+    // 启动期间收起再展开，仍接着等。
+    await act(() => root.unmount())
+    root = createRoot(host)
+    await render(first)
+    await act(async () => push(ready))
+    expect(send).toHaveBeenCalledOnce()
+    expect(send.mock.calls[0]![0]).toBe('接着在侧边聊')
+    expect(input().value).toBe('')
+    await act(async () => push({ ...ready, items: [] }))
+    expect(send).toHaveBeenCalledOnce()
+
+    // 侧聊正在运行时加入它的队列。
+    await act(async () => push({ ...ready, working: true, canQueue: true }))
+    await render({ id: 12, text: '运行中追加', send: true })
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith('运行中追加', [])
+    expect(input().value).toBe('')
+
+    // 等待期间改动过正文，改由用户确认。
+    await act(async () => push(booting))
+    await render({ id: 13, text: '第三条', send: true })
+    await type('第三条，补充')
+    await act(async () => push(ready))
+    expect(input().value).toBe('第三条，补充')
+    // 已有草稿时只追加。
+    await render({ id: 14, text: '第四条', send: true })
+    expect(input().value).toContain('第四条')
+    await type('')
+    // 划词引用只预填。
+    await render({ id: 15, text: '> 引用' })
+    expect(input().value).toContain('> 引用')
+    expect(send).toHaveBeenCalledOnce()
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -163,6 +163,16 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     expect(feedback.textContent).toContain('HH:MM')
     await enter(time, '23:00')
 
+    await open('时区')
+    const zoneSearch = document.querySelector<HTMLInputElement>('input[aria-label="搜索时区"]')!
+    expect(document.querySelector('[role="option"]')?.textContent).toContain('系统时区')
+    await enter(zoneSearch, 'UTC+9')
+    expect(option('Asia/Tokyo')).toBeDefined()
+    expect(option('Asia/Shanghai')).toBeUndefined()
+    await enter(zoneSearch, 'tokyo')
+    await choose('Asia/Tokyo')
+    expect(trigger('时区').textContent).toBe('Asia/Tokyo')
+
     const timePicker = trigger('选择运行时间')
     await act(() => timePicker.click())
     const minuteOptions = [...document.querySelectorAll('[role="radiogroup"]')][1]!

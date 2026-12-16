@@ -16,7 +16,7 @@ it('只允许完整的普通用户正文重发，图片须完整内嵌，恢复�
   expect(history.interruptedUserId).toBeUndefined()
 })
 
-it('技能调用与主聊一致可改了重发，保留命令、嵌套指令和多行正文仍不可编辑', () => {
+it('技能调用与主聊一致可改了重发，保留命令和嵌套指令仍不可编辑', () => {
   const history = terminalHistory([
     { id: 'skill', kind: 'user', text: '/commit-push all' },
     { id: 'bare', kind: 'user', text: '/commit-push' },
@@ -27,7 +27,7 @@ it('技能调用与主聊一致可改了重发，保留命令、嵌套指令和�
     { id: 'multiline', kind: 'user', text: '/commit-push all\n再打包' },
     { id: 'withImage', kind: 'user', text: '/commit-push all', imageCount: 1 },
   ])
-  expect([...history.editable]).toEqual(['skill', 'bare', 'scoped'])
+  expect([...history.editable]).toEqual(['skill', 'bare', 'scoped', 'multiline'])
   expect(history.interruptedUserId).toBeUndefined()
 })
 

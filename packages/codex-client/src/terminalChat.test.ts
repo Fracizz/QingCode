@@ -393,7 +393,7 @@ it('空增量和翻旧页保留上下文读数，压缩和重置清除读数', a
   chat.dispose()
 })
 
-it('终端按需刷新技能，提交前再检查一次，禁止未知命令、贴图、认证及跨行技能参数', async () => {
+it('终端按需刷新技能，提交前再检查一次，禁止未知命令、贴图、认证及旧目标不支持的多行参数', async () => {
   vi.useFakeTimers()
   const { chat, page, input, state, read } = fixture()
   await vi.advanceTimersByTimeAsync(0)
@@ -403,7 +403,7 @@ it('终端按需刷新技能，提交前再检查一次，禁止未知命令、�
   await chat.loadSkills?.()
   expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ includeSkills: true }))
   expect(state().skills).toEqual(page.skills)
-  for (const value of ['/unknown', '/login', '/qn-package\n/unknown', '/qn-package /login']) {
+  for (const value of ['/unknown', '/login', '/qn-package\n/unknown', '/qn-package /login', '/qn-package a\nb']) {
     expect(await chat.send(value)).toBe(false)
   }
   expect(await chat.send('/qn-package', ['/tmp/a.png'])).toBe(false)
@@ -473,6 +473,31 @@ describe('Claude 终端技能发送', () => {
     expect(state().submission).toBeUndefined()
     expect(terminalChatItems(state().items, state().submission).filter((item) => item.kind === 'user'))
       .toEqual([expect.objectContaining({ id: 'skill-row' })])
+    chat.dispose()
+  })
+
+  it.each([
+    ['逐行回显', '/commit-push 报错 5/5\nstream disconnected  分析', '/commit-push 报错 5/5\n  stream disconnected  分析', true],
+    ['参数折叠', '/commit-push\n甲\n乙\n丙\n丁', '/commit-push [Pasted text #1 +3 lines]', true],
+    ['整条折叠', '/commit-push 甲\n乙\n丙\n丁', '[Pasted text #1 +3 lines]', false],
+  ])('技能带多行参数：%s', async (_name, body, echo, sent) => {
+    const { chat, page, input, state, show } = await setup()
+    page.skills = [{ name: 'commit-push', description: '', scope: 'user', multilineArgs: true }]
+    await chat.loadSkills?.()
+    const result = chat.send(body)
+    await vi.advanceTimersByTimeAsync(20)
+    show(lines(echo))
+    await vi.advanceTimersByTimeAsync(sent ? 600 : 12_000)
+    expect(await result).toBe(sent)
+    const normalized = body.replace(/^(\S+)\s+/u, '$1 ')
+    expect(input.mock.calls.map(([params]) => [params.action, params.text]))
+      .toEqual([['skill', normalized], ...(sent ? [['submit', undefined]] : [])])
+    if (sent) {
+      page.entries = [{ kind: 'user', id: 'skill-row', text: normalized }]
+      page.after = 'next'
+      await vi.advanceTimersByTimeAsync(1300)
+      expect(state().submission).toBeUndefined()
+    }
     chat.dispose()
   })
 
@@ -2420,6 +2445,45 @@ describe('Claude 终端聊天下一轮排队', () => {
     reopened.chat.dispose()
   })
 
+  it('排队的技能发出后，后面的消息跟随技能这一轮，结束后继续自动发送', async () => {
+    vi.useFakeTimers()
+    const skills = [{ name: 'review', scope: 'user', description: '' }] as const
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'end', writable: true,
+      status: { state: 'working', source: 'hook' }, queueTurn: 'current' }
+    let snapshot: TerminalQueueSnapshot = { version: 'v0', items: [], sharedTurn: true, itemDelivery: true, skillDelivery: true }
+    const client = fixture(undefined, page, undefined, async (p) => {
+      expect(p.version).toBe(snapshot.version)
+      snapshot = { ...snapshot, version: snapshot.version + '1', busy: p.action === 'claimItem',
+        items: p.action === 'replace' ? p.items : p.action === 'complete' ? snapshot.items.slice(1) : snapshot.items,
+        turn: p.action === 'claimItem' ? snapshot.turn : 'turn' in p ? p.turn : undefined }
+      return snapshot
+    })
+    client.read.mockImplementation(async (params) => ({ ...page, queue: snapshot, skills: params?.includeSkills ? [...skills] : undefined }))
+    const write = client.input.getMockImplementation()!
+    client.input.mockImplementation(async (params) => {
+      const result = await write(params)
+      // 技能没有提交 Hook，目标在写出回车时新建标识，开始运行前只用于排队。
+      if (params.action === 'submit' && page.queueTurn === 'current') Object.assign(page, { queueTurn: undefined, queuePendingTurn: 'skill' })
+      return result
+    })
+    await vi.advanceTimersByTimeAsync(900)
+    await client.chat.loadSkills?.()
+    expect(await client.chat.enqueue?.('/review')).toBe(true)
+    expect(await client.chat.enqueue?.('技能之后')).toBe(true)
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(client.input.mock.calls.map(([p]) => p.action)).toEqual(['skill', 'submit'])
+    expect(client.state()).toMatchObject({ queued: ['技能之后'], queuePaused: false })
+    Object.assign(page, { status: { state: 'working', source: 'hook' }, queueTurn: 'skill', queuePendingTurn: undefined })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(client.input).toHaveBeenCalledTimes(2)
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(client.input.mock.calls.slice(2).map(([p]) => [p.action, p.text])).toEqual([['paste', '技能之后'], ['submit', undefined]])
+    expect(client.state().queued).toEqual([])
+    client.chat.dispose()
+  })
+
   it.each([true, false])('运行中排队压缩，压缩期间挂起后面的消息，成功=%s', async (succeeded) => {
     vi.useFakeTimers()
     const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'end', writable: true,
@@ -2686,6 +2750,22 @@ describe('Claude 终端聊天下一轮排队', () => {
     chat.dispose()
   })
 
+  it.each(['输入框未画完', '残留文字'])('回合收尾时%s只挂起，画面恢复后按顺序自动发送', async (reason) => {
+    const { chat, page, state, input, show } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    page.status = { state: 'done', source: 'hook' }
+    // 画面可读，但底部边框尚未画出，或灰显建议还没画完。
+    show(reason === '输入框未画完' ? lines().slice(0, 3) : lines('继续'))
+    await vi.advanceTimersByTimeAsync(800)
+    expect(state().queuePaused).toBeFalsy()
+    expect(input).not.toHaveBeenCalled()
+    show(lines())
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    expect(state()).toMatchObject({ queued: [], queuePaused: false })
+    chat.dispose()
+  })
+
   it.each(['换轮', '推断完成', '提示符非空'])('%s后暂停，恢复正常也不补发', async (reason) => {
     const { chat, page, state, input, show } = await working()
     expect(chat.enqueue?.('待发送')).toBe(true)
@@ -2695,7 +2775,9 @@ describe('Claude 终端聊天下一轮排队', () => {
       page.status = { state: 'done', source: 'hook' }
       show(lines('draft'))
     }
-    await vi.advanceTimersByTimeAsync(800)
+    // 草稿持续留在输入框里才暂停，短暂的重绘残留不算。
+    await vi.advanceTimersByTimeAsync(reason === '提示符非空' ? 4000 : 800)
+    expect(state().queuePaused).toBe(true)
     page.status = { state: 'done', source: 'hook' }
     page.queueTurn = 'current'
     show(lines())

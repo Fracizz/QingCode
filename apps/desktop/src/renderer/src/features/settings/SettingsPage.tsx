@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  ArrowDownUp,
   ArrowLeft,
   Bot,
   ChartColumn,
@@ -21,6 +22,7 @@ import { EmptyState, ErrorNote, Spinner } from '../../components/ui'
 import { AppearanceSection } from './AppearanceSection'
 import { AboutSection } from './AboutSection'
 import { AgentSection } from './AgentSection'
+import { ConfigTransferSection } from './ConfigTransferSection'
 import { ConnectionSection } from './ConnectionSection'
 import { GeneralSection } from './GeneralSection'
 import { PluginsSection } from './PluginsSection'
@@ -67,6 +69,8 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
       return <ChartColumn size={15} />
     case 'mobile':
       return <Smartphone size={15} />
+    case 'transfer':
+      return <ArrowDownUp size={15} />
     case 'about':
       return <Info size={15} />
   }
@@ -135,6 +139,8 @@ export function SettingsPage({
         return <UsageReportsSection visible={visible} />
       case 'mobile':
         return <MobileSettings />
+      case 'transfer':
+        return <ConfigTransferSection visible={visible} />
       case 'about':
         return <AboutSection />
     }

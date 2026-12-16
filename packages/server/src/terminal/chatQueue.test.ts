@@ -99,7 +99,7 @@ it('领取过期后原领取方迟到的完成回执只清除未被改动的内�
 
 it.each([
   { text: ' /login', images: [] }, { text: '!echo', images: [] }, { text: '/clear', images: [] },
-  { text: '/commit-push !echo', images: [] }, { text: '/commit-push\nall', images: [] },
+  { text: '/commit-push !echo', images: [] }, { text: '/commit-push\n/login', images: [] },
   { text: '/commit-push all', images: [resolve('queued.png')] },
   { text: '', images: [] }, { text: 'x', images: ['relative.png'] },
   { text: 'x', images: [resolve('file.txt')] }, { text: 'x', images: Array(51).fill(resolve('x.png')) },

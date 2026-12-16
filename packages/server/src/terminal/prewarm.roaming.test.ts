@@ -20,6 +20,8 @@ import {
   ROAMING_SUBMIT_DELAY_MS,
   ROAMING_WAIT_MS,
   ROAMING_WAIT_POLL_MS,
+  WARMUP_READY_TIMEOUT_MS,
+  WARMUP_SUBMIT_TIMEOUT_MS,
   hasRoamingInputPrompt,
   hasVisibleText,
   isMoveTrustPrompt,
@@ -217,6 +219,93 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+describe('TerminalManager 定时额度预热', () => {
+  const PROMPT = 'Reply with exactly: ok'
+  const start = (hooks: ClaudeHookChannel | undefined, onCompleted?: () => Promise<void>) => {
+    const manager = makeManager(hooks)
+    const abort = new AbortController()
+    const done = manager.warmupClaude({ runtime: {}, prompt: PROMPT, signal: abort.signal, onCompleted })
+    return { manager, abort, done }
+  }
+  const submit = async (pty: FakePty) => {
+    await warmUp(pty)
+    await advance(ROAMING_SUBMIT_DELAY_MS)
+  }
+
+  it('在专用目录以计划模式提交一句提示词，一轮结束后读额度再关闭 CLI', async () => {
+    const { channel, handlers } = fakeHooks(true)
+    let killedBefore = -1
+    const { manager, done } = start(channel, async () => { killedBefore = ptys[0]!.killed })
+    await advance(0)
+    const pty = ptys[0]!
+    expect(pty.options.cwd).toBe(DIR)
+    expect(pty.options.args.join(' ')).toContain('--permission-mode plan')
+    expect(manager.list().terminals).toEqual([])
+    expect(manager.processRoots().spare).toEqual([4242])
+    await submit(pty)
+    expect(pty.written).toEqual([PROMPT, '\r'])
+    // 提交确认之前的结束事件不属于这一轮。
+    handlers[0]!({ name: 'Stop' })
+    handlers[0]!({ name: 'UserPromptSubmit' })
+    await advance(1000)
+    expect(pty.killed).toBe(0)
+    handlers[0]!({ name: 'Stop' })
+    await advance(1000)
+    expect(await done).toBe('completed')
+    expect(killedBefore).toBe(0)
+    expect(pty.killed).toBe(1)
+    // 结束后不重试、不残留。
+    await advance(10 * 60_000)
+    expect(ptys).toHaveLength(1)
+    expect(manager.processRoots().spare).toEqual([])
+  })
+
+  it.each([['rate_limit', 'rateLimited'], ['authentication_failed', 'turnFailed']])('StopFailure %s 记为 %s', async (error, outcome) => {
+    const { channel, handlers } = fakeHooks(true)
+    const { done } = start(channel)
+    await advance(0)
+    await submit(ptys[0]!)
+    handlers[0]!({ name: 'UserPromptSubmit' })
+    handlers[0]!({ name: 'StopFailure', error })
+    await advance(1000)
+    expect(await done).toBe(outcome)
+    expect(ptys[0]!.killed).toBe(1)
+  })
+
+  it('需要登录、没有 Hook、提交未确认或被停止时如实返回并关闭 CLI', async () => {
+    const login = start(fakeHooks(true).channel)
+    await advance(0)
+    ptys[0]!.emitData('Claude Code\r\nNot logged in · Run /login\r\n❯ ')
+    await advance(3000)
+    expect(await login.done).toBe('needsUser')
+
+    const bare = start(undefined)
+    await advance(0)
+    expect(await bare.done).toBe('unavailable')
+
+    const silent = start(fakeHooks(true).channel)
+    await advance(0)
+    await submit(ptys[2]!)
+    await advance(WARMUP_SUBMIT_TIMEOUT_MS + 1000)
+    expect(await silent.done).toBe('unconfirmed')
+
+    const stopped = start(fakeHooks(true).channel)
+    await advance(0)
+    stopped.abort.abort()
+    await advance(1000)
+    expect(await stopped.done).toBe('exited')
+
+    // 停在没有输入框的界面时不发送提示词。
+    const stuck = start(fakeHooks(true).channel)
+    await advance(0)
+    ptys[4]!.emitData('Update required')
+    for (let waited = 0; waited <= WARMUP_READY_TIMEOUT_MS; waited += 1000) await advance(1000)
+    expect(await stuck.done).toBe('unavailable')
+    expect(ptys.map((pty) => pty.killed)).toEqual([1, 1, 1, 1, 1])
+    expect(ptys.map((pty) => pty.written.length)).toEqual([0, 0, 2, 0, 0])
+  })
 })
 
 describe('TerminalManager 跨项目预热', () => {

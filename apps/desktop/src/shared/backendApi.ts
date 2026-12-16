@@ -1,5 +1,6 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
 import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { ConfigExportParams, ConfigExportResult, ConfigImportParams, ConfigImportResult, ConfigOverview } from './configTransfer'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
 import type { TerminalShortcutBar } from './terminalShortcuts'
@@ -500,6 +501,10 @@ export interface BackendMethods {
   'mobile.hubPairingInfo': { params: void; result: HubPairingInfo }
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }
+  /** 配置明细：传 text 时读取配置文件，省略时读取这台电脑的当前配置 */
+  'config.describe': { params: { text?: string; preferences?: Record<string, string> }; result: ConfigOverview }
+  'config.export': { params: ConfigExportParams; result: ConfigExportResult }
+  'config.import': { params: ConfigImportParams; result: ConfigImportResult }
   'app.info': { params: void; result: AppInfo }
   /** 本机应用自身进程的 CPU/内存；只能由 main 的 app.getAppMetrics() 取得，经 parentPort 转发。 */
   'app.metrics': { params: void; result: AppMetrics }

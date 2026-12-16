@@ -452,3 +452,41 @@ it.each([
     await teardown()
   }
 })
+
+it('锁屏期间的断线提示不带回前台，系统漏发恢复通知时自动复查网络', async () => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const openEvents = vi.spyOn(gateway, 'openEvents')
+  let network = { available: true, revision: 1 }
+  Object.assign(window, { QnNative: { networkState: () => JSON.stringify(network) } })
+  try {
+    // 锁屏后系统限制后台联网，页面收到断网通知。解锁时网络已恢复。
+    window.__qnPause?.()
+    expect(state().foregroundSince).toBeNull()
+    network = { available: false, revision: 2 }
+    window.__qnNetworkLost?.(2)
+    expect(state().eventsError).toContain('手机网络已断开')
+    await vi.advanceTimersByTimeAsync(60_000)
+    network = { available: true, revision: 3 }
+    window.__qnResume?.(60_000)
+    expect(state()).toMatchObject({ eventsError: null, foregroundSince: Date.now() })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(state().eventsConnected).toBe(true)
+
+    // 解锁瞬间仍读到无网络，之后没有通知，也能自行恢复。
+    window.__qnPause?.()
+    network = { available: false, revision: 4 }
+    window.__qnNetworkLost?.(4)
+    await vi.advanceTimersByTimeAsync(60_000)
+    window.__qnResume?.(60_000)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(state()).toMatchObject({ eventsConnected: false, eventsError: '手机网络已断开，联网后将自动重连。' })
+    network = { available: true, revision: 5 }
+    openEvents.mockClear()
+    await vi.advanceTimersByTimeAsync(2_500)
+    expect(openEvents).toHaveBeenCalledTimes(1)
+    expect(state()).toMatchObject({ eventsConnected: true, eventsError: null })
+  } finally {
+    await teardown()
+  }
+})

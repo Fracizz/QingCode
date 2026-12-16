@@ -1,5 +1,5 @@
 import { projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
-import { ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
+import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
@@ -360,10 +360,10 @@ export function WorkspaceHome() {
               else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
               else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
             }}>
-              {/* 触控区保持 44px，可见部分收成与标题同高的胶囊；进入最近更新时带文字说明当前排序。 */}
+              {/* 触控区保持 44px，可见部分收成胶囊；始终用文字写明当前排序，单独一个图标看不出用途。 */}
               <span className="qn-workspace-sort-chip">
-                <Clock size={15} aria-hidden />
-                {sortByRecentUpdate && <span aria-hidden>{t('最近更新')}</span>}
+                {sortByRecentUpdate ? <Clock size={14} aria-hidden /> : <ArrowUpDown size={14} aria-hidden />}
+                <span aria-hidden>{sortByRecentUpdate ? t('最近更新') : t('手动排序')}</span>
                 {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
               </span>
             </button>}

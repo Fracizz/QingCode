@@ -91,7 +91,9 @@ function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: 
   } else if (action === 'image' || action === 'steerImage') {
     if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
   } else if (action !== 'skill' && isTerminalDirective(body, true)) invalid()
-  const bytes = Buffer.from('\x1b[200~' + body + '\x1b[201~')
+  // CLI 会把多行或较长的粘贴折叠成占位符，整条折叠后不再识别开头的技能。技能名单独粘贴，只让参数折叠。
+  const name = action === 'skill' ? /^\S+\s+/u.exec(body)?.[0] ?? '' : ''
+  const bytes = Buffer.from((name && '\x1b[200~' + name + '\x1b[201~') + '\x1b[200~' + body.slice(name.length) + '\x1b[201~')
   if (bytes.length > MAX_WRITE_BYTES) invalid()
   return bytes
 }
@@ -110,6 +112,8 @@ export class ClaudeTerminalChat {
   private queueFinished = false
   /** 手动压缩期间的等待期限。压缩不产生提交和结束 Hook，期间保留排队标识但不允许发送。 */
   private compactExpires?: number
+  /** 技能写出回车后等它开始运行的期限。技能没有提交 Hook，一直没有运行时收回排队标识，不让排队消息无限等待。 */
+  private skillExpires?: number
   private pending?: string
   private pendingExpires = 0
   confirmed?: string
@@ -117,6 +121,8 @@ export class ClaudeTerminalChat {
   private effort: { level?: string; at: number } = { at: Date.now() }
   effortRevision = 0
   private model?: { id: string; at: number }
+  /** 模型未知时是否已查过整份会话记录，避免每次轮询都重读。 */
+  private modelLookedUp = false
   ended = false
   /** 会话结束事件之后 CLI 可能仍在运行（未知原因）；退出标记或 PTY 退出则不会再恢复。 */
   private exited = false
@@ -154,6 +160,17 @@ export class ClaudeTerminalChat {
   /** 尚无上报模型时给客户端的启动参数占位。 */
   get launchModelHint(): string | undefined {
     return this.model ? undefined : this.launchModel
+  }
+
+  /** 模型未知且没有启动参数可显示时，领取一次会话记录查找。模型作废后可再查。 */
+  claimModelLookup(): boolean {
+    if (this.model || this.launchModel || this.modelLookedUp) return false
+    return this.modelLookedUp = true
+  }
+
+  /** 记录暂时读不到，下次读取再查。 */
+  retryModelLookup(): void {
+    this.modelLookedUp = false
   }
 
   /** 记下状态栏报告的窗口，返回是否有变化。读数不足以反推时保留上次结果。 */
@@ -241,6 +258,10 @@ export class ClaudeTerminalChat {
       else if (Date.now() >= this.compactExpires) this.compactExpires = this.queueTurn = undefined
       return
     }
+    if (this.skillExpires !== undefined) {
+      if (status?.state === 'working' || status?.state === 'blocked') this.skillExpires = undefined
+      else if (Date.now() >= this.skillExpires) this.skillExpires = this.queueTurn = undefined
+    }
     if (status?.source !== 'hook') return
     // 恢复会话或中断后手动压缩，结束时 Hook 状态仍是空闲而非完成。标识仍在说明没有新的输入，同样可以发送。
     const matches = this.queueFinished ? status.state === 'done' || status.state === 'idle' : status.state === 'working'
@@ -253,7 +274,7 @@ export class ClaudeTerminalChat {
   }
 
   invalidate(): void {
-    this.queueTurn = this.compactExpires = undefined
+    this.queueTurn = this.compactExpires = this.skillExpires = undefined
     this.steering = false
     this.steerId = this.insertId = undefined
     this.pending = undefined
@@ -382,7 +403,10 @@ export class ClaudeTerminalChat {
     if (sameTurn && !decision && turn === this.queueTurn && event.name !== 'Stop' && !answering &&
       !this.owner && !this.pending && !this.picker && !this.command && !this.steering && !this.insertId) return
     const steerId = turn && !injected ? this.steerId : undefined
-    if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) this.model = undefined
+    if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
+      this.model = undefined
+      this.modelLookedUp = false
+    }
     const firstStart = event.name === 'SessionStart' && !this.sessionStarted
     if (event.name === 'SessionStart') this.sessionStarted = true
     if (event.name === 'SessionStart' || event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
@@ -393,6 +417,8 @@ export class ClaudeTerminalChat {
     if (!firstStart && (event.name === 'SessionStart' || event.name === 'SessionEnd' || event.name === 'UserPromptSubmit')) {
       this.startup = undefined
     }
+    // 预热的 CLI 换到历史会话后沿用那条会话的模型，空白会话的启动参数不再适用。
+    if (event.name === 'SessionStart' && event.source === 'resume') this.launchModel = undefined
     if (event.name === 'SessionStart' && event.model && isTerminalModelId(event.model)) {
       this.model = { id: event.model, at: Date.now() }
       this.launchModel = undefined
@@ -494,9 +520,14 @@ export class ClaudeTerminalChat {
     // 刚恢复的会话或中断后没有可沿用的原轮，写出压缩时新建标识，否则压缩期间排队的消息只能暂停。
     const compact = p.action === 'command' ? isTerminalCompactCommand(p.text ?? '') : p.action === 'submit' && this.command === 'compact'
     const compacting = compact && p.action === 'submit'
-    const keepTurn = (compact && this.queueFinished ? this.queueTurn : undefined) ?? (compacting ? randomUUID() : undefined)
+    // 技能会开始新的一轮却没有提交 Hook，写出回车时就新建标识，否则技能运行期间及之后排队的消息只能暂停。
+    const startingSkill = p.action === 'submit' && this.command === 'skill'
+    const keepTurn = (compact && this.queueFinished ? this.queueTurn : undefined) ??
+      (compacting || startingSkill ? randomUUID() : undefined)
     if (!steer) {
       if (compacting) this.queueFinished = true
+      if (startingSkill) this.queueFinished = false
+      this.skillExpires = startingSkill ? Date.now() + PENDING_HOLD_MS : undefined
       this.queueTurn = keepTurn
       this.reopenTurn = undefined
       this.compactExpires = compacting ? Date.now() + COMPACT_HOLD_MS : undefined
@@ -526,7 +557,7 @@ export class ClaudeTerminalChat {
       throw error
     }
     if (action === 'submit') this.written = p.sendId
-    const result = (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
+    const result = (action === 'paste' || action === 'steer' || action === 'skill') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
     this.last = action === 'paste' || action === 'image' || action === 'skill' ? { request: p, result } : undefined
     return result
   }
