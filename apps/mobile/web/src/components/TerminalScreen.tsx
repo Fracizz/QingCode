@@ -1,5 +1,6 @@
-import { AGENT_CAPABILITIES, inputHistory, t } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, inputHistory, t, terminalRewindStep } from '@qn/codex-client'
 import type { TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
+import { useTerminalRewindClose } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalRewindClose'
 import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, FileText, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, SquareTerminal, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TermInfo } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
@@ -352,6 +353,11 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const pageProgram = (direction: -1 | 1) => controls.current?.pageProgram(direction)
   const screenSeq = useCallback(() => controls.current?.screenSeq?.() ?? 0, [])
   const readScreen = useCallback(() => controls.current?.readScreen() ?? null, [])
+  const pressEscape = useCallback(() => { void controls.current?.write('\x1b') }, [])
+  useTerminalRewindClose({
+    terminal: JSON.stringify([desktopId, project.targetId, info.termId, info.startedAt]), inPlace: inline,
+    chatOnly: chatActive && ready && status.writable, screen: readScreen, pressEscape,
+  })
   const connectionFeedback = <>
     {connected && !ready && (
       <Note message={t('目标连接已中断。')} tone="warn"
@@ -442,7 +448,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         event.target.value = ''
         uploadImages(files, uploadDestination.current)
       }} />}
-      <div className="qn-terminal-stage" data-chat={chatVisible ? '' : undefined}>
+      <div className="qn-terminal-stage" data-chat={chatVisible ? '' : undefined} onClick={(event) => {
+        // 临时终端上方的聊天区不可交互，点击落在容器上。回退菜单还开着时视为放弃回退并收起终端。
+        if (inline && event.target === event.currentTarget && terminalRewindStep(readScreen())) setInlineSession(undefined)
+      }}>
         <div ref={rawView} className="qn-terminal-raw" inert={chatActive} data-covered={chatActive ? '' : undefined}
           data-inline={inline ? '' : undefined}>
           {inline && <div className="flex items-center justify-between gap-2">

@@ -25,7 +25,11 @@ import { useAgentTerminals } from './agentTerminals'
 import { TerminalChatPane } from './TerminalChatPane'
 import TerminalView from './TerminalView'
 
-const mounted = vi.hoisted(() => ({ previewFile: null as null | ((location: { path: string }) => void) }))
+const mounted = vi.hoisted(() => ({
+  previewFile: null as null | ((location: { path: string }) => void),
+  screen: ['当前 PTY 的屏幕'],
+  pressEscape: vi.fn(),
+}))
 const session = vi.hoisted(() => ({
   selection: vi.fn(() => ''),
   copy: vi.fn(async () => {}),
@@ -89,7 +93,8 @@ vi.mock('./terminalSession', async (importOriginal) => {
       return {
         ...session,
         focus: () => textarea.focus(),
-        chatScreen: () => ready ? ['当前 PTY 的屏幕'] : null,
+        chatScreen: () => ready ? mounted.screen : null,
+        pressEscape: mounted.pressEscape,
         setReady: (writable: boolean) => {
           ready = writable
           onStatus({ ...original.initialTerminalStatus(info), writable })
@@ -2132,6 +2137,55 @@ it('终端聊天带图的引用消息显示引用卡片，编辑后重新上传�
     await act(() => root.unmount())
     host.remove()
     chat.upload.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['聊天空白处', '收起终端'])('临时终端里没做完的回退，点%s后收起并用 Esc 退出菜单', async (way) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const actions = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: `rewind-${way}`, cwd: '/work', shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'rewind-session' }, terminalChat: true,
+  }
+  const button = (label: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === label)
+  const original = mounted.screen
+  const idle = ['─'.repeat(40), '❯ ', '─'.repeat(40)]
+  mounted.screen = idle
+  mounted.pressEscape.mockReset().mockImplementation(() => { mounted.screen = idle })
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => {
+    chat.state = receive
+    return { start: chat.start, setVisible: chat.setVisible, dispose: chat.dispose }
+  })
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalView targetId="host" cwd={info.cwd} info={info} ready visible actionsHost={actions} />
+    </TooltipProvider>))
+    await act(() => button('聊天')!.click())
+    await act(() => chat.state?.({
+      items: [], loading: false, hasEarlier: false, sending: false, working: false, blocked: true,
+      writable: false, error: null, notice: null,
+    }))
+    await act(() => button('在此处理')!.click())
+    const pane = host.querySelector('.qn-composer-editor')!
+    // 没有回退菜单时点聊天区不收起，也不按键。
+    await act(() => pane.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(button('收起终端')).toBeDefined()
+    mounted.screen = ['▔'.repeat(40), '  Rewind', '  ❯ (current)', '  enter to continue · esc to cancel']
+    await act(() => way === '收起终端' ? button('收起终端')!.click()
+      : pane.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+    expect(button('收起终端')).toBeUndefined()
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+    expect(mounted.pressEscape).toHaveBeenCalledOnce()
+  } finally {
+    await act(() => root.unmount())
+    mounted.screen = original
+    host.remove()
+    actions.remove()
     vi.unstubAllGlobals()
   }
 })
