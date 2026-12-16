@@ -538,10 +538,11 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     spawnSync('python3', ['-I', '-c', 'import pty, termios'], { timeout: 5000 }).status === 0
   const replaceCases = [
     { work: 'idle', force: false, label: '空闲时重启' },
+    { work: 'done', force: false, label: 'Agent 已完成且终端仍存活时自动替换' },
     { work: 'terminal', force: false, label: '保留活跃终端，关闭终端后重启' },
     { work: 'terminal', force: true, label: '强制更新时中断活跃终端并重启' },
     { work: 'run', force: true, label: '保留运行配置，强制更新时终止整个进程组' },
-  ].filter(({ work }) => work === 'idle' || (work === 'terminal' ? hasPythonPty : process.platform !== 'win32'))
+  ].filter(({ work }) => work === 'idle' || (work === 'run' ? process.platform !== 'win32' : hasPythonPty))
   it.each(replaceCases)('ensure 版本不同时 $label', async ({ work, force }) => {
     const oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qn-server-replace-'))
     const oldBundle = path.join(oldRoot, 'qn-server-old.cjs')
@@ -564,8 +565,18 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
           }))
         },
       }
+      // 只推进测试终端的时钟，避免用例实际等待一分钟。
+      const advanceClock = path.join(oldRoot, 'advance-clock')
+      const entry = work === 'done' ? path.join(oldRoot, 'terminal-entry.cjs') : mainEntry
+      if (work === 'done') fs.writeFileSync(entry, `
+        const { setTerminalManagerForTest, TerminalManager } = require(${JSON.stringify(path.join(srcDir, 'terminal/index.ts'))})
+        setTerminalManagerForTest(new TerminalManager({
+          now: () => Date.now() + (require('node:fs').existsSync(${JSON.stringify(advanceClock)}) ? 61000 : 0)
+        }))
+        require(${JSON.stringify(mainEntry)})
+      `)
       await build({
-        entryPoints: [mainEntry],
+        entryPoints: [entry],
         outfile: oldBundle,
         bundle: true,
         platform: 'node',
@@ -603,7 +614,27 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
           bridge.close()
         }
       }
-      if (work !== 'idle') {
+      if (work === 'done') {
+        const bridge = new Bridge(oldBundle, replaceState)
+        try {
+          await bridge.hello(oldInfo.token)
+          const piPath = path.join(oldRoot, 'fake-pi')
+          fs.writeFileSync(piPath, "#!/bin/sh\nprintf '\\033]7501;state=done\\007'\nexec sleep 30\n", { mode: 0o700 })
+          await bridge.req('term.open', { cwd: oldRoot, agent: { kind: 'pi', runtime: { piPath } }, backend: 'python' })
+          await until(async () => {
+            const { terminals } = await bridge.req('term.list')
+            return Array.isArray(terminals) && terminals[0]?.status?.state === 'done'
+          })
+          await expect(bridge.req('server.shutdown', { whenIdle: true })).rejects.toThrow('有进行中的')
+          const idle = bridge.req('server.awaitIdle')
+          await bridge.req('ping')
+          fs.writeFileSync(advanceClock, '')
+          expect(await idle).toEqual({})
+          expect(await bridge.req('term.list')).toMatchObject({ terminals: [{ alive: true }] })
+        } finally {
+          bridge.close()
+        }
+      } else if (work !== 'idle') {
         const bridge = new Bridge(oldBundle, replaceState)
         try {
           expect((await bridge.hello(oldInfo.token)).t).toBe('welcome')

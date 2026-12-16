@@ -116,6 +116,7 @@ export class ClaudeTerminalChat {
   private skillExpires?: number
   private pending?: string
   private pendingExpires = 0
+  private unconfirmedInput = false
   confirmed?: string
   private fastMode: { enabled?: boolean; at: number } = { at: Date.now() }
   private effort: { level?: string; at: number } = { at: Date.now() }
@@ -206,6 +207,12 @@ export class ClaudeTerminalChat {
   // 读取方只能发起新操作。已开始的粘贴仍可用原 sendId 继续写入并提交。
   get acceptsNewInput(): boolean {
     return !this.owner && !this.pending
+  }
+
+  /** 终端的临时交互和暂存草稿无法通过续接会话恢复。 */
+  get canUpgrade(): boolean {
+    return this.acceptsNewInput && !this.unconfirmedInput && !this.ended && !this.picker && !this.command &&
+      !this.steering && !this.steerId && !this.insertId && this.lastStashSeq === undefined
   }
 
   // 恢复旧会话时，历史回复不能盖过 SessionStart。翻页和另一端滞后的增量也不能回退模型。
@@ -300,7 +307,11 @@ export class ClaudeTerminalChat {
       this.pending = undefined
       changed = true
     }
-    if (changed) this.revision = randomUUID()
+    if (changed) {
+      // 超时只释放输入权，CLI 里仍可能留有未提交的正文。
+      this.unconfirmedInput = true
+      this.revision = randomUUID()
+    }
   }
 
   blockPicker(): void {
@@ -428,7 +439,10 @@ export class ClaudeTerminalChat {
       if (event.reason !== 'clear' && event.reason !== 'resume') this.ended = true
     }
     if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') this.confirmed = event.sessionId
-    if (event.name === 'UserPromptSubmit') this.submitted = this.pending ?? this.steerId
+    if (event.name === 'UserPromptSubmit') {
+      this.submitted = this.pending ?? this.steerId
+      if (!event.agentId && !injected) this.unconfirmedInput = false
+    }
     if (event.name === 'SessionStart' || event.name === 'SessionEnd') this.submitted = undefined
     this.invalidate()
     this.pending = pending

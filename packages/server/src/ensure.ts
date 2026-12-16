@@ -185,8 +185,10 @@ async function requestIdleShutdown(client: IpcClient): Promise<boolean> {
       if (err instanceof IpcRequestError && err.code === 'method') return { terminals: [] }
       throw err
     }) as { terminals?: Array<{ alive?: unknown }> } | null
-    if (!Array.isArray(terminalState?.terminals) || terminalState.terminals.some((term) => term.alive !== false)) {
-      return false
+    if (!Array.isArray(terminalState?.terminals) || terminalState.terminals.some((term) => typeof term?.alive !== 'boolean')) return false
+    if (terminalState.terminals.some((term) => term.alive)) {
+      // 只有 daemon 知道终端是否可续接、有无草稿或待审批。旧版不支持或仍忙时保留原连接。
+      await client.request('server.awaitIdle', undefined, PROBE_TIMEOUT_MS)
     }
     // 旧版 daemon 的 whenIdle 可能未把运行配置计入保护。
     const runState = await client.request('run.list', undefined, PROBE_TIMEOUT_MS).catch((err: unknown) => {

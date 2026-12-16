@@ -121,6 +121,26 @@ afterEach(() => {
 })
 
 describe('Agent 状态', () => {
+  it.each(['codex', 'pi'] as const)('%s 仅在有续接 ID 且 CLI 明确报告空闲时放行升级', async (kind) => {
+    const manager = makeManager()
+    const { termId } = await manager.open(req({ agent: { kind } }), makeCtx(1).ctx)
+    clock += 120_000
+    expect(manager.blocksUpgrade).toBe(true)
+    ptys[0]!.emitData(osc('state=done'))
+    clock += 60_000
+    if (kind === 'codex') {
+      expect(manager.blocksUpgrade).toBe(true)
+      manager.setCodexSession(termId, 'session-1')
+    }
+    expect(manager.blocksUpgrade).toBe(false)
+    ptys[0]!.emitData(osc('state=working'))
+    expect(manager.blocksUpgrade).toBe(true)
+    ptys[0]!.emitData(osc('state=blocked:kind=permission'))
+    clock += 60_000
+    expect(manager.blocksUpgrade).toBe(true)
+    manager.shutdown()
+  })
+
   it('从未收到 OSC 7501 时退回输出节奏：只有 working/idle，source 为 output', async () => {
     const m = makeManager()
     const c = makeCtx(1)
@@ -358,6 +378,62 @@ describe('Claude 状态 Hook', () => {
     })
     return { manager, handlers, released, versions, piHandlers }
   }
+
+  it('已完成且能续接的 Agent 不再阻塞升级，常规存活计数和用户终端不变', async () => {
+    const { manager, handlers } = hookManager()
+    const { ctx } = makeCtx(1)
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), ctx)
+    const hook = handlers[0]!
+    const sessionId = 'session-1'
+    hook({ name: 'SessionStart', sessionId })
+    manager.write(termId, Buffer.from('hello\r'))
+    hook({ name: 'UserPromptSubmit', sessionId })
+    clock += 120_000
+    expect(manager.blocksUpgrade).toBe(true)
+    hook({ name: 'Stop', sessionId })
+    expect(manager.blocksUpgrade).toBe(true)
+    clock += 60_000
+    ptys[0]!.emitData('redraw')
+    expect(manager.blocksUpgrade).toBe(false)
+    expect(manager.activeCount).toBe(1)
+    expect(manager.list().terminals[0]?.alive).toBe(true)
+    expect(ptys[0]!.killed).toBe(false)
+    manager.setHibernate(0)
+    expect(manager.blocksUpgrade).toBe(true)
+    manager.setHibernate(30 * 60_000)
+    expect(manager.blocksUpgrade).toBe(false)
+    await manager.open(req(), ctx)
+    expect(manager.blocksUpgrade).toBe(true)
+    ptys[1]!.emitExit()
+    expect(manager.blocksUpgrade).toBe(false)
+    manager.write(termId, Buffer.from('draft'))
+    clock += 120_000
+    expect(manager.blocksUpgrade).toBe(true)
+    manager.shutdown()
+  })
+
+  it('排队、审批或重新开始工作会阻止升级', async () => {
+    const { manager, handlers } = hookManager()
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    const hook = handlers[0]!
+    const sessionId = 'session-1'
+    hook({ name: 'SessionStart', sessionId })
+    hook({ name: 'UserPromptSubmit', sessionId })
+    hook({ name: 'Stop', sessionId })
+    clock += 60_000
+    expect(manager.blocksUpgrade).toBe(false)
+    const binding = { termId, sessionId }
+    const { queue } = await manager.chatRead({ ...binding, queueVersion: '0' })
+    const queued = manager.chatQueue({ ...binding, version: queue!.version, action: 'replace', items: [{ text: '待发送', images: [] }] })
+    expect(manager.blocksUpgrade).toBe(true)
+    manager.chatQueue({ ...binding, version: queued.version, action: 'replace', items: [] })
+    hook({ name: 'UserPromptSubmit', sessionId })
+    expect(manager.blocksUpgrade).toBe(true)
+    hook({ name: 'PermissionRequest', sessionId })
+    clock += 120_000
+    expect(manager.blocksUpgrade).toBe(true)
+    manager.shutdown()
+  })
 
   it('终端聊天首次提交后去掉新对话标记，保留原终端和会话关联', async () => {
     const { manager, handlers } = hookManager()

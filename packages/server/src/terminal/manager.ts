@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
+import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmParams, TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -258,6 +258,10 @@ interface Terminal {
   statusKey: string
   /** 最近一次用户输入、CLI 自身输出、状态变化或对外可见启动的时刻：空闲休眠按它计时 */
   lastActiveAt: number
+  /** 升级只依据明确的 Agent 状态与输入，状态栏重绘不能让已完成的 CLI 永久占用旧版。 */
+  upgradeIdleSince?: number
+  /** 原终端可能有未提交的输入，只有用户回车并确认开工才能解除保护。 */
+  manualInput?: 'draft' | 'submitted'
   /** 最近一次界面自动输入或改尺寸的时刻，紧随其后的输出只是重绘，不重新计时 */
   passiveAt?: number
   /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
@@ -298,6 +302,10 @@ async function defaultCheckCwd(cwd: string): Promise<void> {
 /** 状态的比较键；无状态为空串。 */
 function statusKey(status: TermAgentStatus | undefined): string {
   return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source]) : ''
+}
+
+function confirmedIdle(status: TermAgentStatus | undefined): boolean {
+  return !!status && status.source !== 'output' && (status.state === 'done' || status.state === 'idle')
 }
 
 export class TerminalManager {
@@ -379,6 +387,25 @@ export class TerminalManager {
     let count = this.opening.size
     for (const term of this.terminals.values()) if (term.proc || term.restarting) count++
     return count
+  }
+
+  /** 仅用于升级。断线保活、终端数量上限等仍按实际存活进程计算。 */
+  get blocksUpgrade(): boolean {
+    if (this.opening.size) return true
+    const now = this.now()
+    for (const term of this.terminals.values()) {
+      if (term.restarting) return true
+      if (!term.proc) continue
+      const session = term.agent?.sessionId
+      if (!this.hibernateMs || !session || term.agent?.newChat || term.sessionStale || term.closing) return true
+      if (term.manualInput || term.proc.pendingWriteBytes() || term.queue?.summary(session, now)) return true
+      if (term.chat && !term.chat.canUpgrade) return true
+      if (term.upgradeIdleSince === undefined || now - term.upgradeIdleSince < TERM_HIBERNATE_MIN_MS) return true
+      if (term.activity.busy || !confirmedIdle(this.status(term))) return true
+      // Hook 可能先于 CLI 的审批面板上报完成。
+      if (term.program.root?.state === 'blocked' || term.program.root?.state === 'working') return true
+    }
+    return false
   }
 
   async open(req: OpenRequest, ctx: WorkspaceContext): Promise<TermOpenResult> {
@@ -687,6 +714,8 @@ export class TerminalManager {
     else {
       term.lastActiveAt = this.now()
       term.passiveAt = undefined
+      term.upgradeIdleSince = undefined
+      if (user && !isTerminalReply(text)) term.manualInput = text.endsWith('\r') ? 'submitted' : 'draft'
     }
     if (user && term.chat && (!isTerminalReply(text) || /\x1b\[[\d;]*[A-HZ~]/u.test(text))) {
       term.chat.takeOver(text)
@@ -1101,6 +1130,14 @@ export class TerminalManager {
   /** 状态或会话信息变化时才发 term.activity，隐藏终端只同步键。 */
   private refreshStatus(term: Terminal, withAgent = false): void {
     const status = this.status(term)
+    if (confirmedIdle(status)) {
+      term.upgradeIdleSince ??= this.now()
+    } else {
+      term.upgradeIdleSince = undefined
+      if (status?.state === 'working' && status.source !== 'output' && term.manualInput === 'submitted') {
+        term.manualInput = undefined
+      }
+    }
     const key = statusKey(status)
     if (!withAgent && key === term.statusKey) return
     // 一轮开始或结束时重新计时，期间的输出可能被当成界面重绘。
@@ -1252,6 +1289,8 @@ export class TerminalManager {
     // 预热时还不知道用户从哪里打开，领取后与冷启动统一标记。切换会话时随 agent 一起清掉。
     if (launch?.newChat && !launch.from && term.agent) term.agent.newChat = true
     term.lastActiveAt = this.now()
+    // 预热进程在领取前可能已经空闲了很久。
+    term.upgradeIdleSince = confirmedIdle(this.status(term)) ? term.lastActiveAt : undefined
     this.terminals.set(term.id, term)
     if (term.agent) this.ensureHibernateTimer()
   }

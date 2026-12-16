@@ -425,7 +425,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           // 只改变之后启动的 Agent 进程；直连客户端本就能选完全访问，不额外收紧。
           return sendOk(session, id, { entries: projectExtraDirs.set(p?.entries) })
         case 'server.awaitIdle':
-          if (!hasActiveWork()) {
+          if (!blocksUpgrade()) {
             idleWaiters.delete(session.id)
             return sendOk(session, id, {})
           }
@@ -717,7 +717,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             return sendErr(session, id, 'server_newer', `目标机 Server v${options.version} 比请求方 v${requester} 新，已拒绝降级`)
           }
           const whenIdle = p?.whenIdle === true
-          if (whenIdle && hasActiveWork()) {
+          if (whenIdle && blocksUpgrade()) {
             return sendErr(session, id, 'server_busy', '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级')
           }
           sendOk(session, id, {})
@@ -784,14 +784,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     timer.unref()
   }
 
-  const hasActiveWork = (): boolean =>
+  const hasOtherWork = (): boolean =>
     runner.blocksUpgrade || restarting.size > 0 || installing.size > 0 ||
     Object.values(hosts).some((host) => host.activeTurns > 0 || host.hasPendingTurns || !!host.backgroundTasks) ||
-    terminalManager().activeCount > 0 ||
     runs.activeCount() > 0
+  // 只有升级才允许回收已完成、可续接的 Agent，断线和工作树清理仍保护所有存活终端。
+  const hasActiveWork = (): boolean => hasOtherWork() || terminalManager().activeCount > 0
+  const blocksUpgrade = (): boolean => hasOtherWork() || terminalManager().blocksUpgrade
 
   const notifyIdleWaiters = (): void => {
-    if (shuttingDown || idleWaiters.size === 0 || hasActiveWork()) return
+    if (shuttingDown || idleWaiters.size === 0 || blocksUpgrade()) return
     for (const [clientId, requestId] of idleWaiters) {
       const session = clients.get(clientId)
       if (session) sendOk(session, requestId, {})
@@ -804,7 +806,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const scheduleShutdown = (reason: string, whenIdle = false, farewell?: ShutdownFarewell): void => {
     // 先让 shutdown 的 res 帧送达调用方（ensure --replace 会等这个响应）。
     setTimeout(() => {
-      if (!whenIdle || !hasActiveWork()) void shutdown(reason, farewell)
+      if (!whenIdle || !blocksUpgrade()) void shutdown(reason, farewell)
     }, 100).unref()
   }
 

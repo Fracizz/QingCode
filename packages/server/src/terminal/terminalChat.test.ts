@@ -566,6 +566,7 @@ describe('聊天提交回执与输入归属', () => {
     const before = chat.revision
     chat.releaseStale()
     expect(chat.acceptsNewInput).toBe(true)
+    expect(chat.canUpgrade).toBe(false)
     expect(chat.revision).not.toBe(before)
 
     send('paste', { text: '另一端粘贴后断线' })
@@ -573,7 +574,11 @@ describe('聊天提交回执与输入归属', () => {
     vi.advanceTimersByTime(30_000)
     chat.releaseStale()
     expect(chat.acceptsNewInput).toBe(true)
+    expect(chat.canUpgrade).toBe(false)
     expect(() => send('submit')).toThrow()
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    chat.hook({ name: 'Stop', sessionId })
+    expect(chat.canUpgrade).toBe(true)
   })
 
   it('同一轮的工具调用不换输入版本，停止不受刚换过的版本影响', () => {
