@@ -4,7 +4,7 @@ import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Columns
 import { ContextMenu } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENT_CAPABILITIES, t, terminalClaudeQuota, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, t, terminalClaudeQuota, terminalRewindStep, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { SearchField } from '../../components/SearchField'
@@ -36,6 +36,7 @@ import { TerminalFileLinkCard, useFileLinkHover } from './TerminalFileLinkCard'
 import { isHtmlPreviewLink, systemFileLinkAction, terminalFileLinkActions, type TerminalFileLinkAction } from './terminalFileLinkActions'
 import { runTerminalFileLinkAction } from './terminalFileLinkRun'
 import type { TerminalSideSeed } from './terminalSideChats'
+import { useTerminalRewindClose } from './useTerminalRewindClose'
 
 type TerminalViewMode = 'terminal' | 'chat' | 'split'
 
@@ -194,6 +195,12 @@ export default function TerminalView({
     const timer = setInterval(sample, 1_000)
     return () => clearInterval(timer)
   }, [onQuota, readChatScreen, ready, status.writable, status.exit, sessionId])
+  const pressEscape = useCallback(() => session.current?.pressEscape(), [])
+  useTerminalRewindClose({
+    terminal: JSON.stringify([targetId, termId, info.startedAt]), inPlace: !!selection.temporary,
+    chatOnly: chatVisible && !terminalVisible && ready && status.writable && !status.attaching,
+    screen: readChatScreen, pressEscape,
+  })
   const statusRef = useRef(status)
   statusRef.current = status
   const [searchOpen, setSearchOpen] = useState(false)
@@ -620,7 +627,14 @@ export default function TerminalView({
         </div>
         {chatKey && agent && sessionId && (chatVisible || (selection.key === chatKey && selection.visited)) && (
           <div className={cn('absolute inset-0', !chatVisible && 'invisible pointer-events-none')} style={layout.chatStyle}
-            onFocusCapture={() => { if (split) setTerminalActive(false) }}>
+            onFocusCapture={() => { if (split) setTerminalActive(false) }}
+            onClick={(event) => {
+              // 回退菜单还开着时点聊天区，视为放弃回退并收起终端。按钮、弹层和选取文字照常操作。
+              if (!selection.temporary || !(event.target instanceof Element) || !event.currentTarget.contains(event.target) ||
+                event.target.closest('button, a, summary, [role="button"]') || window.getSelection()?.toString() ||
+                !terminalRewindStep(readChatScreen())) return
+              showView('chat')
+            }}>
             <TerminalChatPane key={chatKey} agent={agent.kind} targetId={targetId} info={info} sessionId={sessionId} projectCwd={cwd}
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               header={fullChat && { ...fullChat, viewActions: <div ref={setChatActionsHost} className="flex shrink-0 items-center empty:hidden" /> }}

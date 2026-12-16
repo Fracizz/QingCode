@@ -3,11 +3,12 @@ import type { TermInfo } from '@qn/protocol'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { publishProjectTerminals, useAgentTerminals } from '../agentTerminals'
+import { publishProjectTerminals, useAgentTerminals, useMarkTerminalSeen } from '../agentTerminals'
 import { archivedThreadKey, parseMobileAgents } from '../agents'
 import { setGateway, type Gateway } from '../client'
 import { useApp } from '../store'
 import { deliverTerminalEvent } from '../terminalEvents'
+import { readTerminalSeen } from '../terminalPreferences'
 import { closeTerminalLaunch, useTerminalLaunch } from '../terminalLaunch'
 import { ARCHIVE_ACTION_WIDTH } from '../threadSwipe'
 import { clearToasts, useToasts } from '../toast'
@@ -24,7 +25,7 @@ const thread: WorkspaceThread = {
 }
 
 afterEach(() => {
-  useAgentTerminals.setState({ projects: {} })
+  useAgentTerminals.setState({ projects: {}, seen: {} })
   closeTerminalLaunch()
   clearToasts()
 })
@@ -461,6 +462,55 @@ it.each([true, false])('离开终端页后，列表自动把「新对话」换�
     setGateway(null)
     useApp.setState(previous, true)
     useWorkspace.setState(workspace, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端对话完成后显示有新结果，看过后消除，下一轮完成重新提示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useApp.getState()
+  useApp.setState({ activeId: 'desktop' })
+  const terminal = (state: 'working' | 'done') => ({
+    termId: 'term-1', cwd: '/project', startedAt: 0, alive: true,
+    agent: { kind: 'claude', sessionId: 'session' }, status: { state, source: 'hook' },
+  } as const)
+  const publish = (state: 'working' | 'done') => act(() => publishProjectTerminals('desktop', project, [terminal(state)]))
+  function Viewer() {
+    useMarkTerminalSeen('desktop', project.targetId, project.id, 'term-1', true)
+    return null
+  }
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const render = (viewing: boolean) => act(() => root.render(<>
+    <WorkspaceThreadRow thread={thread} project={project} onOpen={() => {}} />{viewing && <Viewer />}</>))
+  const mark = () => host.querySelector('svg.lucide-circle-check[aria-label="有新结果"]')
+  try {
+    await publish('working')
+    await render(false)
+    expect(mark()).toBeNull()
+    await publish('done')
+    expect(mark()).not.toBeNull()
+
+    // 应用在后台时不算看过，回到前台再消除。
+    visibility.mockReturnValue('hidden')
+    await render(true)
+    expect(mark()).not.toBeNull()
+    visibility.mockReturnValue('visible')
+    await act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(mark()).toBeNull()
+    await render(false)
+    await publish('done')
+    expect(mark()).toBeNull()
+    expect(Object.values(readTerminalSeen())).toEqual([{ 'term-1': true }])
+
+    await publish('working')
+    await publish('done')
+    expect(mark()).not.toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    visibility.mockRestore()
+    useApp.setState(previous, true)
     vi.unstubAllGlobals()
   }
 })

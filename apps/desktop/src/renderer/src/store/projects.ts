@@ -55,6 +55,8 @@ type ProjectsState = {
   leaveGroup: (project: Project) => Promise<void>
   setTrusted: (project: Project, trusted: boolean) => Promise<void>
   remove: (id: string) => Promise<void>
+  /** 批量移除项目，单个失败不影响其余项目；返回各失败项目的原因。 */
+  removeMany: (ids: readonly string[]) => Promise<Map<string, string>>
   rename: (project: Project, name: string) => Promise<void>
   /** 保存附加目录，成功返回 true；失败时在项目列表显示错误。 */
   setExtraDirs: (project: Project, extraDirs: string[]) => Promise<boolean>
@@ -62,6 +64,8 @@ type ProjectsState = {
   togglePin: (id: string) => void
   /** 隐藏项目：写入后端 projects.json，电脑侧栏与手机端都不显示，记录与会话保留。 */
   setHidden: (project: Project, hidden: boolean) => Promise<void>
+  /** 批量隐藏或恢复显示，单个失败不影响其余项目；返回各失败项目的原因。 */
+  setHiddenMany: (projects: readonly Project[], hidden: boolean) => Promise<Map<string, string>>
   move: (id: string, anchorId: string, placement: ProjectPlacement) => void
   /** 把某个目标的普通项目按最近打开时间重排（置顶组保持手动顺序）。 */
   sortByRecent: (targetId: string) => void
@@ -232,6 +236,31 @@ export const useProjects = create<ProjectsState>((set, get) => {
       }
     })
     useCodex.getState().setContext(project.targetId, project.path, true)
+  }
+
+  /** 后端已移除项目，刷新失败时侧栏也不能保留旧记录与信任状态。 */
+  const forgetProject = (id: string, targetId: string | null) => {
+    const wasSelected = get().selectedId === id
+    patch((state) => {
+      const change: Patch = state.mixedOrder.includes(id)
+        ? rememberMixedOrder(state.mixedOrder.filter((item) => item !== id))
+        : {}
+      if (state.pinned.includes(id)) {
+        change.pinned = state.pinned.filter((item) => item !== id)
+        writeIds(PIN_KEY, change.pinned)
+      }
+      if (targetId) {
+        const list = projectListOf(state, targetId)
+        const projects = list.projects.filter((item) => item.id !== id)
+        Object.assign(change, updateList(state, targetId, () => ({ ...list, projects })), {
+          treeByTarget: pruneTree(state.treeByTarget, targetId, projects),
+        })
+      }
+      if (wasSelected) change.selectedId = null
+      return change
+    })
+    if (wasSelected) useCodex.getState().setContext(targetId, null)
+    if (targetId) useProjectTrust.getState().setTargetProjects(targetId, projectListOf(get(), targetId).projects)
   }
 
   /** 活动目标还没打开项目时，恢复它上次打开的项目（不刷新 lastOpenedAt）。 */
@@ -449,36 +478,27 @@ export const useProjects = create<ProjectsState>((set, get) => {
 
     remove: async (id) => {
       const targetId = targetOfProject(get(), id) ?? get().targetId
-      try {
-        await call('projects.remove', { id })
-        const wasSelected = get().selectedId === id
-        // 后端已移除项目，刷新失败时侧栏也不能保留旧记录与信任状态。
-        patch((state) => {
-          const change: Patch = state.mixedOrder.includes(id)
-            ? rememberMixedOrder(state.mixedOrder.filter((item) => item !== id))
-            : {}
-          if (state.pinned.includes(id)) {
-            change.pinned = state.pinned.filter((item) => item !== id)
-            writeIds(PIN_KEY, change.pinned)
-          }
-          if (targetId) {
-            const list = projectListOf(state, targetId)
-            const projects = list.projects.filter((item) => item.id !== id)
-            Object.assign(change, updateList(state, targetId, () => ({ ...list, projects })), {
-              treeByTarget: pruneTree(state.treeByTarget, targetId, projects),
-            })
-          }
-          if (wasSelected) change.selectedId = null
-          return change
-        })
-        if (wasSelected) useCodex.getState().setContext(targetId, null)
-        if (targetId) {
-          useProjectTrust.getState().setTargetProjects(targetId, projectListOf(get(), targetId).projects)
-          await get().load(targetId)
+      const message = (await get().removeMany([id])).get(id)
+      if (message && targetId) setError(targetId, message)
+    },
+
+    removeMany: async (ids) => {
+      const failures = new Map<string, string>()
+      const changedTargets = new Set<string>()
+      // 后端按写锁逐个处理，这里依次提交，已完成的项目立即从列表消失。
+      for (const id of ids) {
+        const targetId = targetOfProject(get(), id) ?? get().targetId
+        try {
+          await call('projects.remove', { id })
+        } catch (err) {
+          failures.set(id, friendlyError(err, t('删除项目失败')))
+          continue
         }
-      } catch (err) {
-        if (targetId) setError(targetId, friendlyError(err, t('删除项目失败')))
+        forgetProject(id, targetId)
+        if (targetId) changedTargets.add(targetId)
       }
+      await Promise.all([...changedTargets].map((targetId) => get().load(targetId)))
+      return failures
     },
 
     setTrusted: async (project, trusted) => {
@@ -610,19 +630,28 @@ export const useProjects = create<ProjectsState>((set, get) => {
     },
 
     setHidden: async (project, hidden) => {
-      if ((project.hidden === true) === hidden) return
-      try {
-        const saved = await call('projects.save', {
-          id: project.id,
-          targetId: project.targetId,
-          name: project.name,
-          path: project.path,
-          hidden,
-        })
-        replaceProject(saved, (value, item) => ({ ...item, hidden: value.hidden === true }))
-      } catch (err) {
-        setError(project.targetId, friendlyError(err, t('更新项目显示状态失败')))
+      const message = (await get().setHiddenMany([project], hidden)).get(project.id)
+      if (message) setError(project.targetId, message)
+    },
+
+    setHiddenMany: async (projects, hidden) => {
+      const failures = new Map<string, string>()
+      for (const project of projects) {
+        if ((project.hidden === true) === hidden) continue
+        try {
+          const saved = await call('projects.save', {
+            id: project.id,
+            targetId: project.targetId,
+            name: project.name,
+            path: project.path,
+            hidden,
+          })
+          replaceProject(saved, (value, item) => ({ ...item, hidden: value.hidden === true }))
+        } catch (err) {
+          failures.set(project.id, friendlyError(err, t('更新项目显示状态失败')))
+        }
       }
+      return failures
     },
 
     move: (id, anchorId, placement) => {

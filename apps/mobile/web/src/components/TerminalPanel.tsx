@@ -1,8 +1,8 @@
 import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, newTerminalConversation, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
-import { Check, ChevronDown, Ellipsis, MessageCirclePlus, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon } from 'lucide-react'
+import { Check, ChevronDown, CircleCheck, Ellipsis, MessageCirclePlus, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { publishProjectTerminals, terminalListParams } from '../agentTerminals'
+import { publishProjectTerminals, terminalListParams, useMarkTerminalSeen, useSeenTerminals } from '../agentTerminals'
 import { agentLabel, enabledAgents, isAgentKind, type TerminalView } from '../agents'
 import { useConnectionWarning } from '../calmWarning'
 import { basename } from '../fileLinks'
@@ -35,19 +35,20 @@ function isTermAgent(value: unknown): value is TermAgentInfo {
   return typeof value === 'object' && value !== null && typeof (value as { kind?: unknown }).kind === 'string'
 }
 
-/** 切换列表里的状态说明：等待审批、等待回答与出错带上 CLI 自报的说明，其余只标运行中。 */
-function termStatusText(item: TermInfo): string | null {
-  if (item.status?.state === 'blocked' || item.status?.state === 'error') return terminalStatusLabel(item.status)
+/** 切换列表里的状态说明：等待审批、等待回答、出错与未看过的完成带上 CLI 自报的说明，其余只标运行中。 */
+function termStatusText(item: TermInfo, finished = false): string | null {
+  if (finished || item.status?.state === 'blocked' || item.status?.state === 'error') return terminalStatusLabel(item.status)
   return isTerminalRunning(item.status, item.busy) ? t('运行中') : null
 }
 
-function TerminalOption({ item, title, shell, managing, checked, selected, busy, canClose, onSelect, onClose }: {
+function TerminalOption({ item, title, shell, managing, checked, selected, seen, busy, canClose, onSelect, onClose }: {
   item: TermInfo
   title: string
   shell: string
   managing: boolean
   checked: boolean
   selected: boolean
+  seen: boolean
   busy: boolean
   canClose: boolean
   onSelect: () => void
@@ -55,7 +56,8 @@ function TerminalOption({ item, title, shell, managing, checked, selected, busy,
 }) {
   const swipe = useSwipeAction(item.termId, onSelect, onClose)
   const running = item.alive && isTerminalRunning(item.status, item.busy)
-  const status = item.alive ? termStatusText(item) : null
+  const finished = item.alive && !seen && item.status?.state === 'done'
+  const status = item.alive ? termStatusText(item, finished) : null
   return (
     <div className="qn-thread-swipe qn-surface qn-terminal-option" {...swipe.rowProps}>
       <button type="button" className="qn-row qn-thread-content gap-3 px-3 py-2" disabled={busy}
@@ -64,6 +66,7 @@ function TerminalOption({ item, title, shell, managing, checked, selected, busy,
         {managing
           ? checked ? <SquareCheck size={18} className="shrink-0 text-qn-accent" aria-hidden />
             : <Square size={18} className="shrink-0 text-qn-muted" aria-hidden />
+          : finished ? <CircleCheck size={18} className="shrink-0 text-qn-ok" aria-hidden />
           : running ? <LoadingIcon size={18} className="text-qn-accent" />
             : <TerminalIcon size={18} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 text-left">
@@ -80,8 +83,8 @@ function TerminalOption({ item, title, shell, managing, checked, selected, busy,
 }
 
 /** 全屏项目终端在聊天和原始终端的顶栏复用同一组视图切换按钮。 */
-export function TerminalPanel({ project, launch, focus, startedAt, onClosePage }: {
-  project: Project; launch?: MobileTerminalLaunch; focus?: string; startedAt?: number; onClosePage?: () => void
+export function TerminalPanel({ project, launch, focus, startedAt, background = false, onClosePage }: {
+  project: Project; launch?: MobileTerminalLaunch; focus?: string; startedAt?: number; background?: boolean; onClosePage?: () => void
 }) {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
@@ -269,6 +272,8 @@ export function TerminalPanel({ project, launch, focus, startedAt, onClosePage }
   const selectedIndex = list?.findIndex((item) => item.termId === termId) ?? -1
   const selected = list?.[selectedIndex]
   const selectedAgent = selected?.agent
+  const seenTerminals = useSeenTerminals(desktopId, project.targetId, project.id)
+  useMarkTerminalSeen(desktopId, project.targetId, project.id, selected?.termId, !background && selected?.status?.state === 'done')
   const chatSessionId = selected?.terminalChat && selectedAgent?.sessionId
     && isAgentKind(selectedAgent.kind) && AGENT_CAPABILITIES[selectedAgent.kind].terminalChat ? selectedAgent.sessionId : undefined
   const chatKey = chatSessionId && selected ? JSON.stringify([selected.termId, chatSessionId]) : undefined
@@ -482,6 +487,7 @@ export function TerminalPanel({ project, launch, focus, startedAt, onClosePage }
           {error?.action === 'close' && <Note message={error.message} tone="error" />}
           {visibleTerms.map(({ item, title, shell }) => (
             <TerminalOption key={item.termId} item={item} title={title} shell={shell} selected={item.termId === termId}
+              seen={item.termId === termId || seenTerminals?.[item.termId] === true}
               managing={managing} checked={picked.includes(item.termId)} busy={busy} canClose={connected && !busy && !loadingList}
               onSelect={() => {
                 if (managing) setPicked((current) => current.includes(item.termId)

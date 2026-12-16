@@ -16,9 +16,10 @@ import { saveTerminalPreferences } from '../terminalPreferences'
 import { useToasts } from '../toast'
 import { TerminalPanel } from './TerminalPanel'
 
-const { createChat, parsedWrites, openXterm } = vi.hoisted(() => ({
+const { createChat, parsedWrites, openXterm, terminalScreen } = vi.hoisted(() => ({
   createChat: vi.fn(),
   parsedWrites: [] as (() => void)[],
+  terminalScreen: { lines: undefined as string[] | undefined },
   openXterm: vi.fn(),
 }))
 vi.mock('@qn/codex-client', async (importOriginal) => {
@@ -41,7 +42,8 @@ vi.mock('@xterm/xterm', () => ({
     modes = { mouseTrackingMode: 'none' }
     buffer = { active: {
       type: 'normal', baseY: 2, viewportY: 0,
-      getLine: (row: number) => ({ translateToString: (trim: boolean) => trim ? String(row) : 'untrimmed' }),
+      getLine: (row: number) => ({ translateToString: (trim: boolean) =>
+        terminalScreen.lines ? terminalScreen.lines[row - 2] ?? '' : trim ? String(row) : 'untrimmed' }),
     } }
     parser = { registerOscHandler: () => ({ dispose() {} }) }
     loadAddon() {}
@@ -1810,4 +1812,49 @@ it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时保留
     await act(() => button('提交回答').click())
   }
   expect(respond).toHaveBeenCalledExactlyOnceWith(decision, '2')
+})
+
+it('回退没做完就点空白处或离开后返回，都用 Esc 退出原生菜单', async () => {
+  const menu = ['▔'.repeat(40), '  Rewind', '  enter to continue · esc to cancel']
+  const idle = ['─'.repeat(40), '❯', '─'.repeat(40)]
+  const writes: string[] = []
+  const requestOriginal = request.getMockImplementation()!
+  request.mockImplementation(async (...args) => {
+    if (args[1] !== 'mobile.term.write') return requestOriginal(...args)
+    const data = atob(String(args[2]?.data))
+    writes.push(data)
+    terminalScreen.lines = idle
+    return { acceptedBytes: data.length }
+  })
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, blocked: true, writable: false }), dispose() {},
+  }))
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  try {
+    terminalScreen.lines = idle
+    await mount('chat')
+    flushXterm()
+    await act(() => button('在此处理').click())
+    const stage = host.querySelector<HTMLElement>('.qn-terminal-stage')!
+    await act(() => stage.click())
+    expect(button('收起终端')).toBeDefined()
+    terminalScreen.lines = menu
+    await act(() => host.querySelector<HTMLElement>('.qn-terminal-surface')!.click())
+    expect(button('收起终端')).toBeDefined()
+    await act(() => stage.click())
+    expect(button('收起终端')).toBeUndefined()
+    await settle()
+    expect(writes).toEqual(['\x1b'])
+
+    await act(() => button('在此处理').click())
+    terminalScreen.lines = menu
+    await act(() => root.unmount())
+    root = createRoot(host)
+    await mount('chat')
+    flushXterm()
+    await settle()
+    expect(writes).toEqual(['\x1b', '\x1b'])
+  } finally {
+    terminalScreen.lines = undefined
+  }
 })

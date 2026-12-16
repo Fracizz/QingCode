@@ -45,7 +45,7 @@ function LaunchPage({ request, background, waiting }: { request: TerminalLaunchR
             ? <LaunchWait text={t('新建等待中')} since={request.startedAt ?? Date.now()} onBack={closeTerminalLaunch} />
             : <Loading text={t('正在加载终端…')} />}>
             <TerminalPanel key={`${request.desktopId}:${project.id}:${id}`} project={project} launch={request.launch} focus={request.focus}
-              startedAt={request.startedAt} onClosePage={closeTerminalLaunch} />
+              background={background} startedAt={request.startedAt} onClosePage={closeTerminalLaunch} />
           </Suspense>
         )}
       </TerminalLaunchSending.Provider>

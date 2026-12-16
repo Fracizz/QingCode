@@ -849,6 +849,10 @@ export function mountTerminalSession(
     clearOutput,
     insertNewline,
     sendKey,
+    /** 收回用户在聊天中放弃的原生菜单。此时终端已隐藏，不受 interactive 限制。 */
+    pressEscape() {
+      if (!disposed && status.writable) write(encoder.encode('\x1b'))
+    },
     find(query: string, backward: boolean, incremental: boolean) {
       if (!query) {
         search.clearDecorations()
