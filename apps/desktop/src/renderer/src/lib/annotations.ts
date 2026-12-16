@@ -1,4 +1,5 @@
 import { t, type ItemView, type ThreadView } from '@qn/codex-client'
+import type { AgentKind } from '../../../shared/backendApi'
 
 export type Annotation = {
   id: string
@@ -47,7 +48,9 @@ export function annotationExcerpt(annotation: Annotation, limit = 120): string {
 }
 
 /** 预填的上下文限于同一轮，用户发送前可以删改。 */
-export function sideChatExcerpt(items: readonly ItemView[], selection?: { text: string; itemId?: string }): string {
+export function sideChatExcerpt(items: readonly ItemView[], selection?: { agent: AgentKind; text: string; itemId?: string }): string {
+  // Codex 通过分支继承背景，划词时只引用用户主动选中的文字。
+  if (selection?.agent === 'codex') return selection.text
   const sourceIndex = selection ? items.findIndex((item) => item.id === selection.itemId) : items.length
   if (selection && (sourceIndex < 0 || items[sourceIndex]?.kind === 'user')) return selection.text
   const questionIndex = items.slice(0, sourceIndex).findLastIndex((item) => item.kind === 'user')

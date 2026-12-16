@@ -49,12 +49,13 @@ describe('引用与注释拼接', () => {
   })
 })
 
-it('侧聊只摘录所选消息所属轮次；直接打开时摘录最近一轮', () => {
+it('Codex 只引用划词本身，其他 Agent 仍可摘录同一轮问答', () => {
   const first = { kind: 'user', id: 'u1', text: '第一问' } as const
   const answer = { kind: 'agent', id: 'a1', text: '第一轮回答', streaming: false } as const
   const next = { kind: 'user', id: 'u2', text: '第二问' } as const
-  expect(sideChatExcerpt([first, answer], { text: '回答', itemId: 'a1' })).toBe('本轮问题：第一问\n\n所选片段：\n回答')
-  expect(sideChatExcerpt([first, answer], { text: '未知来源' })).toBe('未知来源')
+  expect(sideChatExcerpt([first, answer], { agent: 'codex', text: '回答', itemId: 'a1' })).toBe('回答')
+  expect(sideChatExcerpt([first, answer], { agent: 'claude', text: '回答', itemId: 'a1' })).toBe('本轮问题：第一问\n\n所选片段：\n回答')
+  expect(sideChatExcerpt([first, answer], { agent: 'pi', text: '未知来源' })).toBe('未知来源')
   expect(sideChatExcerpt([first, answer])).toBe('本轮问题：第一问\n\n回复摘录：\n第一轮回答')
   expect(sideChatExcerpt([first, answer, next])).toBe('本轮问题：第二问')
 })

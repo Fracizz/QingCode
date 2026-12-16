@@ -1487,7 +1487,7 @@ describe.each(['codex', 'claude', 'pi'] as const)('%s 侧边对话', (agent) => 
     expect(store().currentThreadId).toBe('parent')
     expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', draft: '', annotations: [] })
     const creation = agent === 'codex'
-      ? { method: 'thread/fork', params: { threadId: 'parent', ephemeral: true, excludeTurns: true } }
+      ? { method: 'thread/fork', params: { threadId: 'parent', ephemeral: true, excludeTurns: true, developerInstructions: expect.stringContaining('侧聊') } }
       : { method: 'thread/fork', params: { threadId: 'parent', lastTurnId: 'saved', excludeTurns: true } }
     expect(callMock.mock.calls.map(([, params]) => params)).toContainEqual(expect.objectContaining({
       agent, msg: expect.objectContaining(creation),
@@ -1623,6 +1623,37 @@ it('结束侧聊失败时保留面板、草稿和排队消息，允许重试', a
   await store().endSideChat(true)
   expect(store().sideChats).toEqual({})
   expect(store().pendingSends[queueKey]).toBeUndefined()
+})
+
+it.each([true, false])('Codex 普通侧聊只发送自己的任务，追问复用侧聊（已有结束轮次 %s）', async (saved) => {
+  const store = useCodex.getState
+  useCodex.setState({ currentThreadId: 'parent', currentAgent: 'codex' })
+  await store().ensureOpen('local', 'codex')
+  const items = [{ id: 'q', type: 'userMessage', content: [{ type: 'text', text: '构建页为什么为空？', text_elements: [] }] }]
+  emitRecv({ method: 'turn/started', params: { threadId: 'parent', turn: { id: 'first', status: 'inProgress', items } } })
+  if (saved) {
+    emitRecv({ method: 'turn/completed', params: { threadId: 'parent', turn: { id: 'first', status: 'completed', items } } })
+  }
+  store().toggleSideChat()
+  expect(store().sideChats[currentChatKey(store())]?.annotations).toEqual([])
+  await expect(store().sendSide('发布记录支持重试', 'queue')).resolves.toBe(true)
+  emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } })
+  store().toggleSideChat()
+  store().toggleSideChat()
+  await expect(store().sendSide('只做这个', 'queue')).resolves.toBe(true)
+  const requests = callMock.mock.calls.map(([, params]) => params?.msg).filter(Boolean)
+  const created = requests.filter(msg => msg.method === 'thread/fork' || msg.method === 'thread/start')
+  expect(created).toMatchObject([{
+    method: saved ? 'thread/fork' : 'thread/start',
+    params: {
+      ...(saved ? { threadId: 'parent', lastTurnId: 'first' } : {}),
+      ephemeral: true, developerInstructions: expect.stringContaining('只处理'),
+    },
+  }])
+  expect(requests.filter(msg => msg.method === 'turn/start').map(msg => msg.params)).toMatchObject([
+    { threadId: 't1', input: [{ type: 'text', text: '发布记录支持重试' }] },
+    { threadId: 't1', input: [{ type: 'text', text: '只做这个' }] },
+  ])
 })
 
 it.each(['claude', 'pi'] as const)('%s 首轮未结束时侧聊退回临时会话，没有引用时补上主聊摘录', async (agent) => {
@@ -1998,7 +2029,7 @@ it('重开临时侧聊后按原顺序保留队列，用户确认后才发送', a
 
   callMock.mockImplementation(async (method: string, params?: CallParams) => {
     if (params?.msg?.method === 'thread/fork') {
-      expect(params.msg.params).toEqual({ threadId: 'parent', ephemeral: true, excludeTurns: true })
+      expect(params.msg.params).toEqual({ threadId: 'parent', ephemeral: true, excludeTurns: true, developerInstructions: expect.stringContaining('侧聊') })
       emitRecv({ id: params.msg.id, result: { thread: { id: 't2', ephemeral: true, status: { type: 'idle' }, turns: [] } } })
       return {}
     }

@@ -32,9 +32,13 @@ export function usesPersistentSideFork(agent: AgentKind): boolean {
   return fork && sideChatFork === 'persistent'
 }
 
+// 把任务范围交给会话配置，避免提示词进入用户气泡、重发正文和后续引用。
+const codexSideInstructions = '这是独立的侧聊。只处理用户在本侧聊提出的请求。主聊历史和引用仅供参考，不要主动继续主聊任务。后续追问以本侧聊为准。' // i18n-ignore: 发给模型
+
 export async function openSideThread(session: TargetSession, sourceId: string, cwd: string | null) {
   const { agent, rpc } = session
   const source = session.state.threads[sourceId]
+  const instructions = agent === 'codex' ? { developerInstructions: codexSideInstructions } : {}
   if (usesPersistentSideFork(agent)) {
     const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id ?? await readLatestEndedTurnId(rpc, sourceId)
     if (lastTurnId) {
@@ -44,18 +48,18 @@ export async function openSideThread(session: TargetSession, sourceId: string, c
       useThreadPrefs.getState().setForkedFrom(session.targetId, threadKey(agent, thread.id), sourceId)
       return { thread, inheritedContext: true, forked: true as const }
     }
-    // 首轮未结束时没有可继承的保存边界，与 Codex 一样退回附带摘录的独立临时会话。
+    // 首轮未结束时没有可继承的保存边界，退回附带摘录的独立临时会话。
   } else if (supportsTemporarySideFork(agent, session)) {
     const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id ??
       (source?.historyCursor ? await readLatestEndedTurnId(rpc, sourceId) : null)
     // 首轮还在运行时不把未完成内容带进分支。旧的 Codex 会话仍可直接复制已保存历史。
     if (lastTurnId || (agent === 'codex' && source?.status !== 'running')) {
-      const { thread } = await forkThread(rpc, sourceId, lastTurnId ?? undefined, { ephemeral: true })
+      const { thread } = await forkThread(rpc, sourceId, lastTurnId ?? undefined, { ephemeral: true, ...instructions })
       if (!thread?.id || thread.ephemeral !== true || thread.id === sourceId) throw new Error(t('创建侧边对话失败'))
       return { thread, inheritedContext: true }
     }
   }
-  const { thread } = await startThread(rpc, { cwd, ephemeral: true })
+  const { thread } = await startThread(rpc, { cwd, ephemeral: true, ...instructions })
   if (!thread?.id || thread.ephemeral !== true || thread.id === sourceId) throw new Error(t('创建侧边对话失败'))
   return { thread, inheritedContext: false }
 }
@@ -240,14 +244,9 @@ export function createCodexSideChats({ get, set }: CodexStore, {
 
     toggleSideChat: () => {
       const state = get()
-      const { currentTargetId, currentAgent, currentThreadId } = state
-      if (!currentTargetId || !currentThreadId) return
-      const side = currentSideChat(state)
-      if (side?.open) state.closeSideChat()
-      else {
-        const thread = state.sessions[sessionKey(currentTargetId, currentAgent)]?.state.threads[currentThreadId]
-        state.openSideChat(side || usesPersistentSideFork(currentAgent) ? undefined : sideChatThreadExcerpt(thread))
-      }
+      if (!state.currentTargetId || !state.currentThreadId) return
+      if (currentSideChat(state)?.open) state.closeSideChat()
+      else state.openSideChat()
     },
 
     addSideAnnotation: (quote, comment) => {

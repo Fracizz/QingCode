@@ -28,7 +28,7 @@ import {
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
 import type { createCodexThreads } from './codexThreads'
-import { openSideThread, type createCodexSideChats } from './codexSideChats'
+import { openSideThread, usesPersistentSideFork, type createCodexSideChats } from './codexSideChats'
 import { createCodexTurns } from './codexTurns'
 import { createCodexRevision } from './codexRevisions'
 
@@ -667,7 +667,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         if (sideKey) {
           const source = get().sessions[session.key]?.state.threads[chat.threadId]
           ;({ thread, inheritedContext, forked } = await openSideThread(session, chat.threadId, cwd))
-          const excerpt = inheritedContext ? '' : sideChatThreadExcerpt(source)
+          const excerpt = !inheritedContext && usesPersistentSideFork(chat.agent) ? sideChatThreadExcerpt(source) : ''
           if (excerpt) {
             const withExcerpt: UserInput[] = [{ type: 'text', text: `${quoteBlock(excerpt)}\n`, text_elements: [] }, ...input]
             if (!turnInputSizeProblem(adaptTurnInput(chat.agent, withExcerpt))) input = withExcerpt

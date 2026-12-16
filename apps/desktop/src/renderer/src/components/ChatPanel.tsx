@@ -343,7 +343,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, onConnect, 
         queued={queued} highlights={highlightRanges} onAdd={addAnnotation}
         onSide={currentThreadId && !confirmingCurrentThread ? (text, itemId) => {
           if (browserPreview) closeBrowserPreview()
-          openSideChat(sideChatExcerpt(items, { text, itemId }))
+          openSideChat(sideChatExcerpt(items, { agent: currentAgent, text, itemId }))
         } : undefined}
         overlay={showDeliveryCard && (subagents
           ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
