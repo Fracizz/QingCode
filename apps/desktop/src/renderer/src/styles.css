@@ -524,14 +524,39 @@ button:disabled {
     }
   }
 
-  .qn-draft-glow {
-    background: radial-gradient(closest-side, color-mix(in srgb, var(--color-qn-brand) 14%, transparent), transparent);
+  /* 新对话页背景：标志按面板高度放大，环心略偏右上。颜色只比底色高一点，文字压在上面仍清楚。 */
+  .qn-welcome-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
   }
 
-  .qn-draft-glow[data-connection] {
-    background:
-      radial-gradient(closest-side at 60% 42%, color-mix(in srgb, var(--color-qn-connection-glow) 21%, transparent), transparent),
-      radial-gradient(closest-side at 40% 54%, color-mix(in srgb, var(--color-qn-brand) 12%, transparent), transparent);
+  .qn-welcome-backdrop > svg {
+    position: absolute;
+    top: -66.8cqh;
+    left: calc(50% - 85.5cqh);
+    width: 199cqh;
+    height: 199cqh;
+    max-width: none;
+  }
+
+  .qn-welcome-backdrop path {
+    fill: color-mix(in oklab, var(--color-qn-brand) 6%, var(--color-qn-bg));
+  }
+
+  .qn-welcome-backdrop rect {
+    fill: color-mix(in oklab, var(--color-qn-brand) 11%, var(--color-qn-bg));
+    transition: fill var(--qn-motion-long) var(--qn-ease-out);
+  }
+
+  .qn-welcome-backdrop[data-connection] rect {
+    fill: color-mix(in oklab, var(--color-qn-connection-glow) 15%, var(--color-qn-bg));
+  }
+
+  @media (forced-colors: active) {
+    .qn-welcome-backdrop { display: none; }
   }
 
   .qn-input {
