@@ -9,6 +9,7 @@ import { call } from './lib/backend'
 import { watchLongTasks } from './lib/longTasks'
 import { dismissSplash, localizeSplash } from './lib/splash'
 import { confineTextSelection } from './lib/selectionScope'
+import { trackTouch, trackTwoFingerTap } from './lib/touch'
 import { applyTheme, readCachedTheme } from './lib/theme'
 import './styles.css'
 
@@ -16,6 +17,8 @@ import './styles.css'
 applyTheme(readCachedTheme())
 trackPointerFocus(document)
 confineTextSelection(document)
+trackTouch(document)
+trackTwoFingerTap(document)
 localizeSplash()
 window.qn?.setLocale?.(getLocale())
 watchLongTasks()

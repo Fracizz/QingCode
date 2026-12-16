@@ -7,6 +7,10 @@
 /* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */
 @custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));
 
+/* 触屏没有稳定的悬停状态，触摸期间由 lib/touch.ts 给点按过的行或消息加属性，显出行内操作。
+   鼠标输入沿用 :hover；触摸时忽略 :hover，避免按钮在点按途中出现或点完后残留悬停底色。 */
+@custom-variant hover (&:is(:hover:where(:root:not([data-qn-touch-input]) *), [data-qn-touched]));
+
 /* 标题栏、侧栏和对话区用中性底色分层；卡片、输入框和浮层沿用手机版的填充与柔和投影。
    brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */
 @theme {

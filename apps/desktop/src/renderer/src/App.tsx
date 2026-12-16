@@ -12,6 +12,7 @@ import { ImportProjectSourcesDialog } from './components/ImportProjectSourcesDia
 import { LegacyDialog } from './components/LegacyImport'
 import { Notice } from './components/Notice'
 import { TooltipProvider, tooltipDelay } from './components/primitives'
+import { EditMenu } from './components/EditMenu'
 import { SharedTooltip } from './components/SharedTooltip'
 import { CreateProjectDialog, type CreateProjectMode } from './components/shell/CreateProjectDialog'
 import { FirstRunAgentsPane } from './components/shell/FirstRunAgentsPane'
@@ -551,6 +552,7 @@ export default function App() {
   return (
     <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>
     <SharedTooltip />
+    <EditMenu />
     {/* 外壳用 overflow-clip 而非 hidden：hidden 仍是滚动容器，聚焦或 scrollIntoView 会把整个界面横向卷走且无法滚回。 */}
     <div
       className="qn-shell flex h-screen w-screen flex-col overflow-clip bg-qn-bg text-qn-text"

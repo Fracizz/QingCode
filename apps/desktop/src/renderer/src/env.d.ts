@@ -11,6 +11,8 @@ declare global {
   interface Window {
     qn: {
       browserPreview?: BrowserPreviewApi
+      /** 在当前焦点处粘贴系统剪贴板，等同按下 Ctrl+V。 */
+      paste?(): Promise<void>
       readTerminalClipboard(): Promise<string>
       readTerminalClipboardPayload?(): Promise<TerminalClipboardPayload>
       readTerminalLocalFile?(path: string): Promise<TerminalLocalFile>

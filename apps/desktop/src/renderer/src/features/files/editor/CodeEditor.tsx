@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { ContextMenu } from 'radix-ui'
-import { Copy, LockKeyhole, MessageSquarePlus } from 'lucide-react'
+import { ClipboardPaste, Copy, LockKeyhole, MessageSquarePlus, ScanText, Scissors } from 'lucide-react'
 import { EditorView } from '@codemirror/view'
 import { Transaction } from '@codemirror/state'
 import { t } from '@qn/codex-client'
@@ -8,6 +8,7 @@ import { useSetting } from '../../settings/settingsStore'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../../components/primitives'
 import { copyText } from '../../../lib/clipboard'
 import { cn } from '../../../lib/cn'
+import { useTargets } from '../../../store/targets'
 import { readOnlyLabel, readOnlyReason } from '../editModel'
 import { loadedLabel } from '../filesModel'
 import type { Tab } from '../filesModel'
@@ -42,6 +43,7 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referen
   const hostRef = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ tabId: string; selection: string; reference: string | null } | null>(null)
   const addedToChat = useRef(false)
+  const editOnClose = useRef<((view: EditorView) => void) | null>(null)
   const fontSize = useSetting((settings) => settings.general.editorFontSize)
   const fontFamily = useSetting((settings) => settings.general.editorFontFamily)
   const jumped = useRef<string | null>(null)
@@ -106,12 +108,13 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referen
   const captureMenu = (event: MouseEvent<HTMLDivElement>) => {
     const view = viewRef.current
     if (!view?.scrollDOM.contains(event.target as Node)) {
-      // 查找和替换输入框继续使用自身的右键行为。
+      // 查找和替换输入框使用通用编辑菜单，见 EditMenu。
       event.stopPropagation()
       return
     }
 
     addedToChat.current = false
+    editOnClose.current = null
     const { state } = view
     const { doc, selection } = state
     const ranges = selection.ranges.filter((range) => !range.empty)
@@ -152,6 +155,14 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referen
         <ContextMenuContent aria-label={t('文件内容操作')} onCloseAutoFocus={(event) => {
           // 添加成功后焦点已移到对话，关闭菜单时不恢复编辑器焦点。
           if (addedToChat.current) event.preventDefault()
+          const edit = editOnClose.current
+          const view = viewRef.current
+          editOnClose.current = null
+          if (!edit || !view) return
+          // 剪切和粘贴作用于当前焦点，等菜单释放焦点后再执行。
+          event.preventDefault()
+          view.focus()
+          edit(view)
         }}>
           <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!reference} onSelect={() => {
             if (reference) addedToChat.current = onAddReference(reference)
@@ -163,6 +174,17 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referen
           <ContextMenuItem icon={<Copy size={14} />} disabled={!selection} onSelect={() => {
             if (selection) void copyText(selection)
           }}>{t('复制选中文字')}</ContextMenuItem>
+          {!readOnly && <>
+            <ContextMenuItem icon={<Scissors size={14} />} disabled={!selection} onSelect={() => {
+              editOnClose.current = () => { document.execCommand('cut') }
+            }}>{t('剪切')}</ContextMenuItem>
+            <ContextMenuItem icon={<ClipboardPaste size={14} />} disabled={!window.qn?.paste} onSelect={() => {
+              editOnClose.current = () => { void window.qn.paste?.().catch(() => useTargets.setState({ notice: t('粘贴失败') })) }
+            }}>{t('粘贴')}</ContextMenuItem>
+          </>}
+          <ContextMenuItem icon={<ScanText size={14} />} onSelect={() => {
+            editOnClose.current = (view) => view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } })
+          }}>{t('全选')}</ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu.Root>
       {readOnly && (

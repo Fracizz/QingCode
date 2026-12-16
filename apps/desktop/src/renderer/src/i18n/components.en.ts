@@ -202,6 +202,8 @@ export default {
   '密码：{count}': 'Passwords: {count}',
   '跳过 {count} 项：': 'Skipped ({count}):',
   '复制失败': 'Copy failed',
+  '剪切': 'Cut',
+  '粘贴失败': 'Paste failed',
   '复制 Markdown 原文': 'Copy as Markdown',
   '更多操作': 'More actions',
   '已复制纯文本': 'Copied as plain text',

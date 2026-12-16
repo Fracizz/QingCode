@@ -54,6 +54,10 @@ const browserPreview: BrowserPreviewApi = {
 
 contextBridge.exposeInMainWorld('qn', {
   browserPreview,
+  paste: async (): Promise<void> => {
+    if (!navigator.userActivation.isActive) throw new Error('Paste requires user activation')
+    return ipcRenderer.invoke('edit:paste')
+  },
   readTerminalClipboard: async (): Promise<string> => {
     // 只在点击或按键产生的用户激活期间读取系统剪贴板。
     if (!navigator.userActivation.isActive) throw new Error('Terminal paste requires user activation')
