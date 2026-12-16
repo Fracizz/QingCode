@@ -181,6 +181,36 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只�
   await act(() => useFiles.getState().edit(id, content))
 })
 
+it('本机 HTML 的脚本提示和工具栏直接用默认浏览器打开，未保存时说明，远程目标不提供', async () => {
+  const path = 'D:\\work\\index.html'
+  const openLocalPath = vi.fn(async () => 'opened' as const)
+  vi.stubGlobal('qn', { browserPreview: {}, openLocalPath })
+  const tab = { ...createTab({ kind: 'file', targetId: 'local', path }, 'html'), content: '<script>void 0</script>',
+    status: 'ready' as const, view: 'preview' as const }
+  useFiles.setState({ tabs: [tab], activeId: tab.id, open: true })
+  useTargets.setState({ notice: null })
+  await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
+  const button = host.querySelector<HTMLButtonElement>('[role="note"] button')!
+  expect(button.textContent).toBe('在默认浏览器中打开')
+  await act(async () => button.click())
+  expect(openLocalPath).toHaveBeenCalledExactlyOnceWith(path, 'open')
+  expect(useTargets.getState().notice).toBeNull()
+  expect(useBrowserPreview.getState().request).toBeNull()
+  expect(host.querySelector('button[aria-label="在网页预览中运行"]')).not.toBeNull()
+
+  await act(() => useFiles.setState({ tabs: [{ ...tab, dirty: true }] }))
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="在默认浏览器中打开"]')!.click())
+  expect(useTargets.getState().notice).toBe('浏览器打开的是已保存的版本，未保存的修改不会显示')
+
+  openLocalPath.mockRejectedValueOnce(new Error('failed'))
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="note"] button')!.click())
+  expect(useTargets.getState().notice).toBe(`无法打开 ${path}`)
+
+  await act(() => useFiles.setState({ tabs: [{ ...tab, targetId: 'ssh-windows' }] }))
+  expect(host.querySelector('[role="note"] button')?.textContent).toBe('在网页预览中运行')
+  expect(host.querySelector('button[aria-label="在默认浏览器中打开"]')).toBeNull()
+})
+
 it.each([
   ['codex', 'local', '/work', '/work/src/my notes.md'],
   ['claude', 'ssh-linux', '/work', '/work/src/my notes.md'],

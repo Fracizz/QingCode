@@ -877,6 +877,7 @@ export default {
   '在文件管理器中显示': 'Reveal in file manager',
   '可执行文件不会直接运行，已在文件管理器中显示': 'Executable files aren’t run directly; revealed in the file manager instead',
   '无法打开 {path}': 'Unable to open {path}',
+  '浏览器打开的是已保存的版本，未保存的修改不会显示': 'The browser opened the saved version; unsaved changes aren’t shown',
   '文件超过 1 MiB 或不是文本，无法在网页预览中运行': 'The file is larger than 1 MiB or isn’t text, so it can’t run in the web preview',
   '终端附件（{count}）': 'Terminal attachments ({count})',
   '图片 {count}': 'Images {count}',

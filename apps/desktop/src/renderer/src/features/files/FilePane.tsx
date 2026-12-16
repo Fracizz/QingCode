@@ -6,6 +6,7 @@ import {
   Copy,
   Eye,
   Download,
+  ExternalLink,
   FileText,
   Globe,
   Link2,
@@ -34,6 +35,7 @@ import { addProjectFileReference, addProjectMention, prepareProjectDiffAnnotatio
 import { isWithinPath, relativePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { downloadProjectFile } from '../workspace/download'
 import { openFile } from '../workspace/openers'
+import { openLocalPath } from '../workspace/openLocal'
 import { CodeEditor } from './editor/CodeEditor'
 import { DiffView } from './DiffView'
 import { BinaryNotice, ImageView } from './ImageView'
@@ -56,14 +58,35 @@ function canPreviewHtml(tab: Tab): boolean {
     tab.size <= MAX_HTML_PREVIEW_BYTES && tab.content.length <= MAX_HTML_PREVIEW_BYTES
 }
 
-function HtmlPreview({ content, title, onRun }: { content: string; title: string; onRun?: () => void }) {
+/** 本机目标的 HTML 可直接交给默认浏览器；浏览器读磁盘文件，未保存的编辑不会带过去。 */
+function canOpenInBrowser(tab: Tab): boolean {
+  return tab.targetId === 'local' && sandboxRelativePath(tab.path) === null && Boolean(window.qn?.openLocalPath)
+}
+
+async function openInBrowser(tab: Tab): Promise<void> {
+  if (await openLocalPath(tab.path, 'open') && tab.dirty) {
+    useTargets.setState({ notice: t('浏览器打开的是已保存的版本，未保存的修改不会显示') })
+  }
+}
+
+function HtmlPreview({ content, title, onOpenInBrowser, onRun }: {
+  content: string
+  title: string
+  onOpenInBrowser?: () => void
+  onRun?: () => void
+}) {
   const { document: srcDoc, scriptsRemoved } = useMemo(() => prepareHtmlPreview(content), [content])
   return <>
-    {/* 原型页常靠脚本渲染，停用后页面可能是空的，说明原因并给出运行入口。 */}
+    {/* 原型页常靠脚本渲染，停用后页面可能是空的，说明原因并给出运行入口：本机文件用默认浏览器，其他目标用网页预览。 */}
     {scriptsRemoved && (
       <div role="note" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-qn-border px-3 py-1.5 text-ui-sm text-qn-muted">
         <span className="min-w-0 flex-1">{t('页面脚本已停用，交互和脚本生成的内容不会显示')}</span>
-        {onRun && (
+        {onOpenInBrowser ? (
+          <button type="button" className="qn-button-subtle inline-flex min-h-6 items-center gap-1.5 px-2 text-ui-sm" onClick={onOpenInBrowser}>
+            <ExternalLink size={13} aria-hidden />
+            {t('在默认浏览器中打开')}
+          </button>
+        ) : onRun && (
           <button type="button" className="qn-button-subtle inline-flex min-h-6 items-center gap-1.5 px-2 text-ui-sm" onClick={onRun}>
             <Globe size={13} aria-hidden />
             {t('在网页预览中运行')}
@@ -167,7 +190,8 @@ function TabBody({
     const run = window.qn?.browserPreview
       ? () => openBrowserPreview(tab.targetId, project?.cwd ?? null, undefined, null, { name: basename(tab.path), html: tab.content })
       : undefined
-    body = <HtmlPreview key={tab.id} title={tab.title} content={tab.content} onRun={run} />
+    body = <HtmlPreview key={tab.id} title={tab.title} content={tab.content} onRun={run}
+      onOpenInBrowser={canOpenInBrowser(tab) ? () => void openInBrowser(tab) : undefined} />
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
       <MarkdownPreview key={tab.id} content={tab.content} targetId={tab.targetId} cwd={tab.cwd ?? dirname(tab.path)}
@@ -348,14 +372,21 @@ export function FilePane({ className, scope, primary = false }: {
               {t('查看源码')}
             </button>
           </div>
-          {/* 内嵌预览停用脚本；需要交互时交给隔离的网页预览运行，内容取编辑器当前文本。 */}
-          {window.qn?.browserPreview && active.kind === 'file' && (
-            <IconButton label={t('在网页预览中运行')} size="sm" className="ml-auto"
-              onClick={() => openBrowserPreview(active.targetId, inProject(active) ? scope?.cwd ?? null : null, undefined, null,
-                { name: basename(active.path), html: active.content })}>
-              <Globe size={13} />
-            </IconButton>
-          )}
+          <div className="ml-auto flex items-center gap-0.5">
+            {canOpenInBrowser(active) && (
+              <IconButton label={t('在默认浏览器中打开')} size="sm" onClick={() => void openInBrowser(active)}>
+                <ExternalLink size={13} />
+              </IconButton>
+            )}
+            {/* 内嵌预览停用脚本；网页预览在隔离页面里运行，内容取编辑器当前文本。 */}
+            {window.qn?.browserPreview && active.kind === 'file' && (
+              <IconButton label={t('在网页预览中运行')} size="sm"
+                onClick={() => openBrowserPreview(active.targetId, inProject(active) ? scope?.cwd ?? null : null, undefined, null,
+                  { name: basename(active.path), html: active.content })}>
+                <Globe size={13} />
+              </IconButton>
+            )}
+          </div>
         </div>
       )}
 
