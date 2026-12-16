@@ -31,6 +31,7 @@ export interface DaemonInfo {
   startedAt: number
 }
 
+const RECOVERY_DIR = '.qn-recovery'
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/
 
 export function defaultStateDir(
@@ -65,10 +66,13 @@ export function resolvePaths(stateDir?: string, opts: PathOptions = {}): ServerP
   const isWindows = platform === 'win32'
 
   const fallback = defaultStateDir(env, platform, homedir)
-  const resolved = stateDir ? resolveStateDir(stateDir, isWindows) : fallback
+  const requested = stateDir ? resolveStateDir(stateDir, isWindows) : fallback
+  // 目录本身是持久标记，确保本机、SSH 的 ensure 和后续独立启动的 connect --stdio 选中同一条管道。
+  const recovery = isWindows ? path.win32.join(requested, RECOVERY_DIR) : undefined
+  const resolved = recovery && fs.lstatSync(recovery, { throwIfNoEntry: false })?.isDirectory() ? recovery : requested
   // 明确传入默认目录时仍按默认处理，避免出现两个不同的管道名。
   const normalize = (s: string): string => (isWindows ? s.toLowerCase() : s)
-  const customStateDir = stateDir !== undefined && normalize(resolved) !== normalize(fallback)
+  const customStateDir = normalize(resolved) !== normalize(fallback)
   const join = isWindows ? path.win32.join : path.posix.join
   const runDir = join(resolved, 'run')
   const user = sanitizeUser(opts.username ?? env.USERNAME ?? env.USER ?? 'user')
@@ -95,6 +99,20 @@ export function resolvePaths(stateDir?: string, opts: PathOptions = {}): ServerP
     ...(socketFile !== undefined ? { socketFile } : {}),
     customStateDir,
   }
+}
+
+/**
+ * 旧版 Windows daemon 可能在整个状态目录被清空后仍占用原管道，且不会写回凭据。
+ * 仅在没有注册记录和持久数据时隔离重建，避免隐藏已有配置或让两个 daemon 同时执行定时任务。
+ */
+export function prepareRecoveryDir(paths: ServerPaths): boolean {
+  if (paths.socketFile || path.basename(paths.stateDir) === RECOVERY_DIR) return false
+  const recovery = path.join(paths.stateDir, RECOVERY_DIR)
+  const entries = fs.readdirSync(paths.stateDir)
+  if (entries.includes(RECOVERY_DIR)) return fs.lstatSync(recovery).isDirectory()
+  if (fs.existsSync(paths.daemonJson) || entries.some((name) => name !== 'run')) return false
+  fs.mkdirSync(recovery, { recursive: true, mode: 0o700 })
+  return true
 }
 
 export function ensureRunDir(paths: ServerPaths, platform: NodeJS.Platform = process.platform): void {

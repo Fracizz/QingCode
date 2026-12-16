@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   ensureRunDir,
   localPipeName,
+  prepareRecoveryDir,
   readDaemonJson,
   readOrCreateToken,
   readToken,
@@ -107,6 +108,24 @@ describe('run 目录文件', () => {
     expect(readDaemonJson(paths)).toEqual({ pid: 42, version: '1.2.3', startedAt: 123 })
     removeDaemonJson(paths)
     expect(readDaemonJson(paths)).toBeNull()
+  })
+
+  it('隔离恢复只处理已清空的 Windows 目录，不隐藏登记记录、定时任务或直连配置', () => {
+    const paths = resolvePaths(tempDir())
+    ensureRunDir(paths)
+    const pipe = { ...paths, socketFile: undefined }
+    expect(prepareRecoveryDir({ ...paths, socketFile: 'daemon.sock' })).toBe(false)
+    for (const file of [paths.daemonJson, path.join(paths.stateDir, 'schedules.json'), path.join(paths.stateDir, 'direct')]) {
+      fs.writeFileSync(file, '')
+      expect(prepareRecoveryDir(pipe)).toBe(false)
+      fs.unlinkSync(file)
+    }
+    readOrCreateToken(paths)
+    expect(prepareRecoveryDir(pipe)).toBe(true)
+    expect(prepareRecoveryDir(pipe)).toBe(true)
+    const recovery = path.join(paths.stateDir, '.qn-recovery')
+    expect(fs.statSync(recovery).isDirectory()).toBe(true)
+    expect(prepareRecoveryDir({ ...pipe, stateDir: recovery })).toBe(false)
   })
 
   it('token 文件损坏时重建', () => {

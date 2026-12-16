@@ -16,6 +16,8 @@ interface Waiter {
   timer: ReturnType<typeof setTimeout>
 }
 
+export class IpcAuthError extends Error {}
+
 export class IpcRequestError extends Error {
   constructor(readonly code: string, message: string) {
     super(message)
@@ -138,7 +140,8 @@ export class IpcClient {
     }
     if (raw.t === 'error') {
       const message = typeof raw.message === 'string' ? raw.message : 'daemon 拒绝连接'
-      this.failAll(new Error(`daemon 错误 (${String(raw.code)}): ${message}`))
+      const detail = `daemon 错误 (${String(raw.code)}): ${message}`
+      this.failAll(this.welcomeWaiter && raw.code === 'auth' ? new IpcAuthError(detail) : new Error(detail))
       return
     }
     if (raw.t === 'res' && typeof raw.id === 'number') {

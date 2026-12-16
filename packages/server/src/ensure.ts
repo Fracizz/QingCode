@@ -2,10 +2,11 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { redact } from '@qn/protocol'
-import { IpcClient, IpcRequestError } from './client'
+import { IpcAuthError, IpcClient, IpcRequestError } from './client'
 import {
   ensureRunDir,
-  readDaemonJson,
+  prepareRecoveryDir,
+  readOrCreateToken,
   readToken,
   resolvePaths,
   type ServerPaths,
@@ -54,13 +55,31 @@ const START_TIMEOUT_MS = 25_000
 // 子进程发现已有实例会正常退出；那个实例可能刚启动，再等一会儿仍连不上才算失败。
 const EXISTING_WAIT_MS = 8_000
 
-export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult> {
-  const paths = resolvePaths(options.stateDir)
-  ensureRunDir(paths)
-  // daemon.json 可能是崩溃后残留的陈旧文件，是否活着以真实握手为准。
-  void readDaemonJson(paths)
+async function initialProbe(paths: ServerPaths): Promise<Probe | null> {
+  if (paths.socketFile) return probeDaemon(paths)
+  // 状态目录被清空也要先握手。新版 daemon 会在返回 auth 前写回凭据，重读后即可复用。
+  readOrCreateToken(paths)
+  try {
+    return await probeDaemon(paths, true)
+  } catch (err) {
+    if (!(err instanceof IpcAuthError)) throw err
+    await sleep(RETRY_INTERVAL_MS)
+    return probeDaemon(paths, true)
+  }
+}
 
-  let probe = await probeDaemon(paths)
+export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult> {
+  let paths = resolvePaths(options.stateDir)
+  ensureRunDir(paths)
+  let probe: Probe | null
+  try {
+    probe = await initialProbe(paths)
+  } catch (err) {
+    if (!(err instanceof IpcAuthError) || !prepareRecoveryDir(paths)) throw err
+    paths = resolvePaths(options.stateDir)
+    ensureRunDir(paths)
+    probe = await initialProbe(paths)
+  }
   let lock: ReplaceLock | null = null
   let replacedFrom: string | undefined
   try {
@@ -171,7 +190,7 @@ function finish(
   return result
 }
 
-async function probeDaemon(paths: ServerPaths): Promise<Probe | null> {
+async function probeDaemon(paths: ServerPaths, checkAuth = false): Promise<Probe | null> {
   const token = readToken(paths)
   if (!token) return null
   let client: IpcClient | null = null
@@ -184,8 +203,9 @@ async function probeDaemon(paths: ServerPaths): Promise<Probe | null> {
     const serverVersion = typeof ping?.serverVersion === 'string' ? ping.serverVersion : VERSION
     const builtAt = typeof ping?.builtAt === 'number' ? ping.builtAt : undefined
     return builtAt === undefined ? { client, serverVersion } : { client, serverVersion, builtAt }
-  } catch {
+  } catch (err) {
     client?.close()
+    if (checkAuth && err instanceof IpcAuthError) throw err
     return null
   }
 }

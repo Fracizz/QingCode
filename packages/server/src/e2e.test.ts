@@ -1,5 +1,6 @@
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +10,7 @@ import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { logId } from './log'
+import { resolvePaths } from './paths'
 import { VERSION } from './version'
 
 type Frame = Record<string, unknown>
@@ -271,6 +273,47 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       expect(JSON.parse(result.stdout.trim())).toMatchObject({ pid: daemonPid, token })
     }
   }, 60_000)
+
+  it.runIf(process.platform === 'win32')('旧版仍占用管道且不能恢复凭据时，本机和 SSH 复用隔离实例', async () => {
+    const state = path.join(root, 'cleared')
+    const original = resolvePaths(state)
+    let rejected = 0
+    const legacy = net.createServer((socket) => {
+      socket.once('data', () => {
+        rejected++
+        socket.end(encodeFrame({ t: 'error', code: 'auth', message: 'token 校验失败' }))
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      legacy.once('error', reject)
+      legacy.listen(original.endpoint, resolve)
+    })
+    const start = async () => {
+      const { stdout } = await promisify(execFile)(process.execPath, [bundle, 'ensure', '--state-dir', state],
+        { timeout: 35_000, windowsHide: true })
+      return JSON.parse(stdout) as { pid: number; endpoint: string; token: string }
+    }
+    let pid: number | undefined
+    let bridge: Bridge | undefined
+    try {
+      const local = await start()
+      pid = local.pid
+      expect(local.endpoint).not.toBe(original.endpoint)
+      expect(local.endpoint).toBe(resolvePaths(state).endpoint)
+      const ssh = await start()
+      expect(ssh.pid).toBe(local.pid)
+      bridge = new Bridge(bundle, state)
+      expect(await bridge.hello(ssh.token)).toMatchObject({ t: 'welcome', pid })
+      expect(await bridge.req('ping')).toMatchObject({ protocol: PROTOCOL_VERSION })
+      expect(rejected).toBe(2)
+      await bridge.req('server.shutdown')
+      await until(() => !alive(local.pid), 5_000)
+    } finally {
+      legacy.close()
+      bridge?.close()
+      if (pid && alive(pid)) process.kill(pid)
+    }
+  }, 90_000)
 
   it('仅对协商了协议 2 且请求二进制的下载返回原始字节', async () => {
     const bytes = Buffer.from([0, 10, 128, 255])
