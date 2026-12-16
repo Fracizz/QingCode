@@ -1,7 +1,7 @@
 import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
-import { Archive, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
+import { Archive, CircleCheck, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { archivePendingTerminal, useTerminalThreadLink } from '../agentTerminals'
+import { archivePendingTerminal, useSeenTerminals, useTerminalThreadLink } from '../agentTerminals'
 import { sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { formatTime, friendlyError } from '../state'
@@ -111,6 +111,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     && agentSettings?.agents[thread.targetId]?.[thread.agent]?.enabled !== false)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const terminal = useTerminalThreadLink(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
+  const terminalSeen = useSeenTerminals(desktopId, project?.targetId, project?.id)
   const opening = useApp(({ openingThread }) => openingThread?.desktopId === desktopId
     && openingThread.targetId === thread.targetId && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
   const archiveConversation = useApp((s) => s.archiveConversation)
@@ -126,9 +127,9 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     const threads = s.sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads
     return recentThreadStatus({ ...thread, unread: unread ?? thread.unread }, threads)
   }))
-  // 在终端里运行时按终端状态显示；手机不跟踪终端是否看过，完成后不另标「有新结果」。
+  // 在终端里运行时按终端状态显示；一轮完成后、在手机上看过之前，与电脑侧栏一样标「有新结果」。
   const status: SessionStatus = terminal
-    ? terminalThreadStatus(terminal.status, true) ?? (isTerminalRunning(terminal.status, terminal.busy) ? 'running' : 'idle')
+    ? terminalThreadStatus(terminal.status, terminalSeen?.[terminal.termId] === true) ?? (isTerminalRunning(terminal.status, terminal.busy) ? 'running' : 'idle')
     : chatStatus
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
@@ -239,10 +240,10 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
             {opening ? (
               <span className="qn-row-status text-qn-accent" role="status"><LoadingIcon />{t('打开中…')}</span>
             ) : status === 'running' ? (
-              // 与未读圆点一致只留图标，文字交给读屏。
+              // 与完成对勾一致只留图标，文字交给读屏。
               <LoadingIcon className="text-qn-accent" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
             ) : status === 'unread' ? (
-              <span className="qn-unread-dot shrink-0" role="img" aria-label={sessionStatusLabels[status]} />
+              <CircleCheck size={16} className="shrink-0 text-qn-ok" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
             ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
           </button>
           <button type="button" className="qn-thread-archive qn-archive-action"

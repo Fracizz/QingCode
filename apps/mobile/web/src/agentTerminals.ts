@@ -9,6 +9,7 @@ import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
 import { useApp } from './store'
 import { subscribeTerminalEvents } from './terminalEvents'
+import { readTerminalSeen, saveTerminalSeen } from './terminalPreferences'
 import type { AgentKind, Project } from './types'
 import { hasWorkspaceTitle, refreshTerminalThreads } from './workspace'
 import { visibleWorkspaceThreads, workspaceProjectKey, workspaceThreadKey, type WorkspaceThread } from './workspaceModel'
@@ -27,9 +28,27 @@ function hasTerminalTurn({ busy, status }: Pick<TerminalThreadInfo, 'busy' | 'st
   return busy === true || status?.state === 'working' || status?.state === 'done'
 }
 
-type AgentTerminalsState = { projects: Record<string, ProjectLinks> }
+type SeenTerminals = Record<string, Record<string, true>>
+type AgentTerminalsState = {
+  projects: Record<string, ProjectLinks>
+  /** 项目 → 本轮完成后已在手机上看过的终端。状态离开 done 时移除，下一轮完成重新提示 */
+  seen: SeenTerminals
+}
 
-export const useAgentTerminals = create<AgentTerminalsState>(() => ({ projects: {} }))
+// 已看记录落盘：重开应用后，目标机上仍在的完成终端不再次提示。
+export const useAgentTerminals = create<AgentTerminalsState>(() => ({ projects: {}, seen: readTerminalSeen() }))
+useAgentTerminals.subscribe((next, previous) => {
+  if (next.seen !== previous.seen) saveTerminalSeen(next.seen)
+})
+
+/** 移除不再处于完成状态的已看记录，没有变化时返回原对象。 */
+function forgetSeen(seen: SeenTerminals, key: string, isDone: (termId: string) => boolean): SeenTerminals {
+  const ids = Object.keys(seen[key] ?? {})
+  const kept = ids.filter(isDone)
+  if (kept.length === ids.length) return seen
+  const { [key]: _previous, ...rest } = seen
+  return kept.length ? { ...rest, [key]: Object.fromEntries(kept.map((id) => [id, true as const])) } : rest
+}
 
 const projectKey = (desktopId: string, targetId: string, projectId: string) => JSON.stringify([desktopId, targetId, projectId])
 
@@ -60,7 +79,33 @@ export function publishProjectTerminals<T extends TerminalThreadInfo>(desktopId:
     const kind = agent.fork ? 'fork' : agent.newChat && !hasTerminalTurn(info) ? 'newChat' : 'terminal'
     chats.push({ thread, kind })
   }
-  useAgentTerminals.setState((state) => ({ projects: { ...state.projects, [key]: { ...links, chats } } }))
+  const done = new Set(terminals.filter(({ status }) => status?.state === 'done').map(({ termId }) => termId))
+  useAgentTerminals.setState((state) => ({
+    projects: { ...state.projects, [key]: { ...links, chats } },
+    seen: forgetSeen(state.seen, key, (termId) => done.has(termId)),
+  }))
+}
+
+/** 该项目里本轮结果已在手机上看过的终端。 */
+export function useSeenTerminals(desktopId: string | null, targetId: string | undefined, projectId: string | undefined): Record<string, true> | undefined {
+  return useAgentTerminals((state) => desktopId && targetId && projectId ? state.seen[projectKey(desktopId, targetId, projectId)] : undefined)
+}
+
+/** 终端或其只读对话页正在显示：本轮完成的结果记为看过。应用在后台时等回到前台再记。 */
+export function useMarkTerminalSeen(desktopId: string | null, targetId: string | undefined, projectId: string | undefined,
+  termId: string | undefined, done: boolean): void {
+  useEffect(() => {
+    if (!desktopId || !targetId || !projectId || !termId || !done) return
+    const key = projectKey(desktopId, targetId, projectId)
+    const mark = () => {
+      if (document.visibilityState === 'hidden') return
+      useAgentTerminals.setState((state) => state.seen[key]?.[termId] ? state
+        : { seen: { ...state.seen, [key]: { ...state.seen[key], [termId]: true } } })
+    }
+    mark()
+    document.addEventListener('visibilitychange', mark)
+    return () => document.removeEventListener('visibilitychange', mark)
+  }, [desktopId, targetId, projectId, termId, done])
 }
 
 // 未设置时默认普通终端。终端聊天只为尚未首发的新聊天和分支显示临时入口。
@@ -319,7 +364,10 @@ export function useProjectTerminalSync(project: Pick<Project, 'id' | 'targetId'>
             chats = chats.map((row) => row.thread.terminalOnlyId === termId && row.kind === 'newChat'
               ? { ...row, kind: 'terminal' } : row)
           }
-          return { projects: { ...state.projects, [key]: { ...links, chats, running: { ...links.running, [entry[0]]: next } } } }
+          return {
+            projects: { ...state.projects, [key]: { ...links, chats, running: { ...links.running, [entry[0]]: next } } },
+            seen: forgetSeen(state.seen, key, (id) => id !== termId || status?.state === 'done'),
+          }
         })
         // 会话换了 id（Claude 的 /clear、/resume）时重新读列表，改关联到新会话。
         if (payload.agent) void syncProject(desktopId, target, created)

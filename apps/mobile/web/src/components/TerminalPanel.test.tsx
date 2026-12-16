@@ -3,6 +3,7 @@ import type { TermInfo } from '@qn/protocol'
 import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { useAgentTerminals } from '../agentTerminals'
 import { projectRpc } from '../projectApi'
 import { useApp } from '../store'
 import { deliverTerminalEvent } from '../terminalEvents'
@@ -504,6 +505,52 @@ it('从工作台打开 Claude 聊天后在终端里发首条消息，原地更�
     await act(() => root.unmount())
     useApp.setState(initial, true)
     useWorkspace.setState(workspace, true)
+    request.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('切换终端列表标出未看过的完成，当前终端在前台显示时记为看过', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialog = mockDialog()
+  const initial = useApp.getState()
+  const terminals = useAgentTerminals.getState()
+  localStorage.clear()
+  useAgentTerminals.setState({ projects: {}, seen: {} })
+  const project = { id: 'project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const base: TermInfo = {
+    termId: 'a', cwd: project.path, shell: '/bin/sh', args: [], pid: 1, backend: 'python', supportsResize: false,
+    alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1, status: { state: 'done', source: 'program' },
+  }
+  const tabs = [base, { ...base, termId: 'b', startedAt: 2 }]
+  const request = vi.mocked(projectRpc).mockImplementation(async (_project, method, params) => {
+    if (method === 'mobile.term.list') return { terminals: tabs }
+    if (method === 'mobile.term.attach') return { ...tabs.find((item) => item.termId === params?.termId)!, mode: 'replay', chunks: [] }
+    return {}
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const seen = () => Object.values(useAgentTerminals.getState().seen)
+  try {
+    await act(() => {
+      useApp.setState({ activeId: 'desktop', eventsConnected: true })
+      root.render(<TerminalPanel project={project} focus="a" background />)
+    })
+    expect(seen()).toEqual([])
+    await act(() => root.render(<TerminalPanel project={project} focus="a" />))
+    expect(seen()).toEqual([{ a: true }])
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="切换终端"]')!.click())
+    const options = [...document.querySelectorAll('.qn-terminal-option')]
+    expect(options.map((item) => !!item.querySelector('svg.lucide-circle-check'))).toEqual([false, true])
+    expect(options[1]!.textContent).toContain('已完成')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    restoreDialog()
+    useApp.setState(initial, true)
+    useAgentTerminals.setState(terminals, true)
     request.mockReset()
     localStorage.clear()
     vi.unstubAllGlobals()

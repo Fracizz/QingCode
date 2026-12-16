@@ -104,13 +104,6 @@
   white-space: nowrap;
 }
 
-.qn-unread-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-qn-accent);
-}
-
 /* ===== 对话页状态胶囊：子代理记录、任务清单与后台任务 ===== */
 .qn-status-dock {
   --qn-status-dock-top: 8px;

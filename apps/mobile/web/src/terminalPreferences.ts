@@ -54,3 +54,22 @@ export function readTerminalPreferences(key: string): TerminalPreferences {
 export function saveTerminalPreferences(key: string, prefs: TerminalPreferences): void {
   try { localStorage.setItem(key, JSON.stringify(prefs)) } catch { /* 当前页面仍保留修改。 */ }
 }
+
+const seenKey = 'qn.mobile.terminalSeen'
+
+/** 已看过完成结果的终端，按项目分组。格式不对的项丢弃。 */
+export function readTerminalSeen(): Record<string, Record<string, true>> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(seenKey) ?? 'null')
+    if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) return {}
+    return Object.fromEntries(Object.entries(saved).flatMap(([project, ids]) => Array.isArray(ids)
+      ? [[project, Object.fromEntries(ids.filter((id) => typeof id === 'string').map((id) => [id, true as const]))]] : []))
+  } catch { /* 存储不可用时本次运行内仍记得。 */ }
+  return {}
+}
+
+export function saveTerminalSeen(seen: Record<string, Record<string, true>>): void {
+  try {
+    localStorage.setItem(seenKey, JSON.stringify(Object.fromEntries(Object.entries(seen).map(([project, ids]) => [project, Object.keys(ids)]))))
+  } catch { /* 重开应用后会再提示一次。 */ }
+}
