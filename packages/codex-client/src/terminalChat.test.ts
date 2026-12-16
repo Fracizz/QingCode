@@ -393,7 +393,7 @@ it('空增量和翻旧页保留上下文读数，压缩和重置清除读数', a
   chat.dispose()
 })
 
-it('终端按需刷新技能，提交前再检查一次，禁止未知命令、贴图、认证及跨行技能参数', async () => {
+it('终端按需刷新技能，提交前再检查一次，禁止未知命令、贴图、认证及旧目标不支持的多行参数', async () => {
   vi.useFakeTimers()
   const { chat, page, input, state, read } = fixture()
   await vi.advanceTimersByTimeAsync(0)
@@ -403,7 +403,7 @@ it('终端按需刷新技能，提交前再检查一次，禁止未知命令、�
   await chat.loadSkills?.()
   expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ includeSkills: true }))
   expect(state().skills).toEqual(page.skills)
-  for (const value of ['/unknown', '/login', '/qn-package\n/unknown', '/qn-package /login']) {
+  for (const value of ['/unknown', '/login', '/qn-package\n/unknown', '/qn-package /login', '/qn-package a\nb']) {
     expect(await chat.send(value)).toBe(false)
   }
   expect(await chat.send('/qn-package', ['/tmp/a.png'])).toBe(false)
@@ -473,6 +473,31 @@ describe('Claude 终端技能发送', () => {
     expect(state().submission).toBeUndefined()
     expect(terminalChatItems(state().items, state().submission).filter((item) => item.kind === 'user'))
       .toEqual([expect.objectContaining({ id: 'skill-row' })])
+    chat.dispose()
+  })
+
+  it.each([
+    ['逐行回显', '/commit-push 报错 5/5\nstream disconnected  分析', '/commit-push 报错 5/5\n  stream disconnected  分析', true],
+    ['参数折叠', '/commit-push\n甲\n乙\n丙\n丁', '/commit-push [Pasted text #1 +3 lines]', true],
+    ['整条折叠', '/commit-push 甲\n乙\n丙\n丁', '[Pasted text #1 +3 lines]', false],
+  ])('技能带多行参数：%s', async (_name, body, echo, sent) => {
+    const { chat, page, input, state, show } = await setup()
+    page.skills = [{ name: 'commit-push', description: '', scope: 'user', multilineArgs: true }]
+    await chat.loadSkills?.()
+    const result = chat.send(body)
+    await vi.advanceTimersByTimeAsync(20)
+    show(lines(echo))
+    await vi.advanceTimersByTimeAsync(sent ? 600 : 12_000)
+    expect(await result).toBe(sent)
+    const normalized = body.replace(/^(\S+)\s+/u, '$1 ')
+    expect(input.mock.calls.map(([params]) => [params.action, params.text]))
+      .toEqual([['skill', normalized], ...(sent ? [['submit', undefined]] : [])])
+    if (sent) {
+      page.entries = [{ kind: 'user', id: 'skill-row', text: normalized }]
+      page.after = 'next'
+      await vi.advanceTimersByTimeAsync(1300)
+      expect(state().submission).toBeUndefined()
+    }
     chat.dispose()
   })
 

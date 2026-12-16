@@ -17,12 +17,21 @@ type ChatBuffer = {
 /** suggestion：从提示符中移除的 CLI 灰显建议，聊天输入框可像主聊一样展示。 */
 export type TerminalScreenLines = string[] & { suggestion?: string }
 
+/**
+ * 输入框上边框所在行，找不到返回 -1。命名会话（如分支）的名称画在上边框右侧，窄屏时横线可能只剩末尾一格，
+ * 此时须紧接提示符才算边框，不把正文里的横线当成输入框。
+ */
+export function terminalPromptTop(lines: readonly string[], bottom: number): number {
+  return lines.findLastIndex((line, index) => index < bottom && (/^\s*─{8}/u.test(line) ||
+    (/^\s*─{0,7}\s*\S.*\s─+\s*$/u.test(line) && /^\s*❯(?:\s|$)/u.test(lines[index + 1] ?? ''))))
+}
+
 /** 只在当前提示符内排除灰显建议，窄屏折成多行时同样识别。保留历史、菜单、正常文字和任何混合输入。 */
 export function terminalChatScreen(buffer: ChatBuffer, rows: number): TerminalScreenLines {
   const lines = Array.from({ length: rows }, (_, row) =>
     buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '')
   const bottom = lines.findLastIndex((line) => /^\s*─{8}/u.test(line))
-  const row = lines.findLastIndex((line, index) => index < bottom && /^\s*─{8}/u.test(line)) + 1
+  const row = terminalPromptTop(lines, bottom) + 1
   const text = lines[row]
   const prefix = text?.match(/^ *❯[ \u00a0](?=\S)/u)?.[0]
   if (!row || row >= bottom || !text || !prefix) return lines

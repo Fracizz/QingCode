@@ -21,12 +21,12 @@ beforeEach(() => {
 })
 
 it('从主会话分出 Claude 终端，归属侧聊作用域，再次打开只追加草稿', async () => {
-  const request = { targetId: 'local', cwd: '/p', parent: 'main', draft: '追问' }
+  const request = { targetId: 'local', cwd: '/p', parent: 'main', draft: '追问', send: true as const }
   await useTerminalSideChats.getState().open('owner', request)
   const open = calls.find((call) => call.method === 'term.open')!
   expect(open.params.agent).toMatchObject({ kind: 'claude', from: 'main', fork: true })
   const chat = useTerminalSideChats.getState().chats.owner!
-  expect(chat).toMatchObject({ open: true, opening: false, seed: { text: '追问' } })
+  expect(chat).toMatchObject({ open: true, opening: false, seed: { text: '追问', send: true } })
   expect(useTerminalDock.getState().owners.local?.[chat.info!.termId]).toBe(terminalSideScope('owner'))
 
   useTerminalSideChats.getState().collapse('owner')

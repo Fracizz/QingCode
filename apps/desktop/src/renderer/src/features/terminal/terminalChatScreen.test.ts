@@ -45,4 +45,12 @@ describe('终端聊天输入区', () => {
     expect(await prompt('继续\r\n  \x1b[2m工作')).toBe('继续\n  工作')
     expect(await prompt('\x1b[2m继续工作', '\r\n❯ 1. Yes\r\nEnter to confirm\x1b[3;3H')).toBeNull()
   })
+
+  it('分支名占满窄屏上边框时仍能识别输入框，正文里的同形横线不算', () => {
+    for (const top of [' 很长的会话标题占满了上边框… ─', '─── 会话标题（分支） ─', rule + ' 标题 ─']) {
+      expect(claudePrompt(['❯ 旧消息', rule, '● 回复', top, '❯', rule])).toBe('')
+      expect(claudePrompt(['❯ 旧消息', top, '❯ 草稿', rule])).toBe('草稿')
+    }
+    expect(claudePrompt(['❯ 旧消息', ' 正文 ─', '● 回复', rule])).toBeNull()
+  })
 })

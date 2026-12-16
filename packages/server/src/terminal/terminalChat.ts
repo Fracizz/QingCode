@@ -91,7 +91,9 @@ function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: 
   } else if (action === 'image' || action === 'steerImage') {
     if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
   } else if (action !== 'skill' && isTerminalDirective(body, true)) invalid()
-  const bytes = Buffer.from('\x1b[200~' + body + '\x1b[201~')
+  // CLI 会把多行或较长的粘贴折叠成占位符，整条折叠后不再识别开头的技能。技能名单独粘贴，只让参数折叠。
+  const name = action === 'skill' ? /^\S+\s+/u.exec(body)?.[0] ?? '' : ''
+  const bytes = Buffer.from((name && '\x1b[200~' + name + '\x1b[201~') + '\x1b[200~' + body.slice(name.length) + '\x1b[201~')
   if (bytes.length > MAX_WRITE_BYTES) invalid()
   return bytes
 }
@@ -555,7 +557,7 @@ export class ClaudeTerminalChat {
       throw error
     }
     if (action === 'submit') this.written = p.sendId
-    const result = (action === 'paste' || action === 'steer') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
+    const result = (action === 'paste' || action === 'steer' || action === 'skill') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
     this.last = action === 'paste' || action === 'image' || action === 'skill' ? { request: p, result } : undefined
     return result
   }

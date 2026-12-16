@@ -768,7 +768,7 @@ export default {
   '此 Agent 不支持审批': 'This agent does not support approvals',
   'Agent 默认权限': 'Agent default access',
   '侧边栏继续': 'Continue in side chat',
-  '移到侧边对话的输入框，由你确认发送': 'Moves it to the side chat composer; you confirm the send',
+  '移到侧边对话并直接发送': 'Moves it to the side chat and sends it',
   '移到新对话的输入框，由你确认发送': 'Moves it to the composer of a new chat; you confirm the send',
   '当前无法新建对话': 'Cannot start a new chat right now',
   '终端分支': 'Terminal branch',

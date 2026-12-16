@@ -736,12 +736,12 @@ describe('Claude 状态 Hook', () => {
       const binding = { termId, sessionId }
       const { revision, skills } = await manager.chatRead(binding)
       expect(skills).toBeUndefined()
-      const input = { ...binding, revision, sendId: 'a', action: 'skill', text: '/qn-package all' } as const
+      const input = { ...binding, revision, sendId: 'a', action: 'skill', text: '/qn-package all\n第二行' } as const
       expect(() => manager.chatInput(input)).toThrow()
       const list = await manager.chatRead({ ...binding, includeSkills: true })
       expect(list.skills).toEqual([
-        { name: 'personal', scope: 'user', description: 'test' },
-        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]' },
+        { name: 'personal', scope: 'user', description: 'test', multilineArgs: true },
+        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]', multilineArgs: true },
       ])
       for (const text of ['/login', '/hidden', '/unknown', '/qn-package /logout', '/qn-package\n/login', '/qn-package\x1b', '/model']) {
         expect(() => manager.chatInput({ ...input, text })).toThrow()
@@ -750,7 +750,7 @@ describe('Claude 状态 Hook', () => {
       const ack = manager.chatInput(input)
       expect(() => manager.chatInput({ ...input, ...ack, action: 'paste', text: 'extra' })).toThrow()
       const sent = manager.chatInput({ ...binding, ...ack, sendId: input.sendId, action: 'submit' })
-      expect(ptys[0]!.written).toEqual(['\x1b[200~/qn-package all\x1b[201~', '\r'])
+      expect(ptys[0]!.written).toEqual(['\x1b[200~/qn-package \x1b[201~\x1b[200~all\n第二行\x1b[201~', '\r'])
       expect(() => manager.chatInput({ ...input, ...sent })).toThrow()
       await manager.chatRead({ ...binding, includeSkills: true })
       manager.write(termId, Buffer.from('input'))
@@ -837,7 +837,7 @@ describe('Claude 状态 Hook', () => {
       expect(await manager.chatRead({ ...binding, includeSkills: true })).toMatchObject({ revision, status: { state: 'idle', source: 'hook' } })
       const ack = manager.chatInput({ ...skill, revision })
       manager.chatInput({ ...binding, ...ack, sendId: 'insert', action: 'submit' })
-      expect(ptys[0]!.written).toEqual(['\x1b', '\x1b[200~/review-all 参数\x1b[201~', '\r'])
+      expect(ptys[0]!.written).toEqual(['\x1b', '\x1b[200~/review-all \x1b[201~\x1b[200~参数\x1b[201~', '\r'])
     } finally {
       manager.shutdown()
       await rm(cwd, { recursive: true, force: true })
