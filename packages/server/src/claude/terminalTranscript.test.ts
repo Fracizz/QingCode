@@ -205,6 +205,22 @@ describe('Claude 终端历史', () => {
     expect((await read(path.join(moved, `${OTHER}.jsonl`))).unavailable).toBe(true)
   })
 
+  it.runIf(process.platform === 'win32')('Hook 上报的项目目录与磁盘大小写不同时仍能读取，并与查找到的路径共用游标', async () => {
+    const disk = path.join(config, 'projects', 'd--code-cop')
+    await mkdir(disk)
+    const current = path.join(disk, `${SESSION}.jsonl`)
+    await writeFile(current, jsonl(user('first', '首条消息')))
+    const observed = path.join(config, 'projects', 'D--code-cop', `${SESSION}.jsonl`)
+    const resolved: string[] = []
+    const first = await readTerminalTranscript(SESSION, config, undefined, (main) => resolved.push(main), undefined, observed)
+    expect(first.entries).toMatchObject([{ id: 'first' }])
+    expect(resolved).toEqual([current])
+    await appendFile(current, jsonl(user('second', '第二条')))
+    const next = await readTerminalTranscript(SESSION, config, { after: first.after })
+    expect(next.reset).toBeUndefined()
+    expect(next.entries).toMatchObject([{ id: 'second' }])
+  })
+
   it('从文件尾读取，向前分页按原顺序返回，并可用原增量游标补读', async () => {
     const rows = Array.from({ length: 815 }, (_, i) => user(`u${i}`, `正文 👋 ${i}`))
     await writeFile(file, jsonl(...rows))

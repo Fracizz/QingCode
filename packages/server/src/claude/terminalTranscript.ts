@@ -70,6 +70,16 @@ async function transcriptStat(config: string, file: string, sessionId: string): 
   return fileInfo
 }
 
+/**
+ * 大小写不敏感的文件系统上，CLI 按当前目录拼出的项目目录名可能与磁盘已有目录大小写不同（如 `D--code` 与 `d--code`）。
+ * 统一成磁盘上的写法，后续的真实路径核对、游标和子任务目录才能对上。其余差异原样保留，由核对拒绝。
+ */
+async function diskCase(config: string, file: string): Promise<string> {
+  const [configReal, fileReal] = await Promise.all([realpath(config), realpath(file)])
+  const actual = path.relative(configReal, fileReal)
+  return actual.toLowerCase() === path.relative(config, file).toLowerCase() ? path.join(config, actual) : file
+}
+
 function fileIdentity(file: string, stats: Stats): string {
   return JSON.stringify([file, stats.dev, stats.ino, stats.birthtimeMs])
 }
@@ -742,9 +752,10 @@ async function withTranscript<T>(
   // `/cd` 后同一会话可能在两个项目目录里都有文件，此时只有上报路径能确定当前写的是哪一个。
   const hinted = observed && path.basename(observed).toLowerCase() === `${sessionId.toLowerCase()}.jsonl`
     ? path.join(config, 'projects', path.basename(path.dirname(observed)), `${sessionId}.jsonl`) : undefined
-  const file = await transcripts.resolve(sessionId, config, hinted)
-  if (!file) return
+  const resolved = await transcripts.resolve(sessionId, config, hinted)
+  if (!resolved) return
   try {
+    const file = await diskCase(config, resolved)
     const expected = await transcriptStat(config, file, sessionId)
     if (!expected) return
     const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
