@@ -95,7 +95,7 @@ it.each([
   expect(useFiles.getState().tabs).toHaveLength(1)
 })
 
-it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只交给显式运行入口', async ({ onTestFinished }) => {
+it('对话 HTML 链接复用原标签，源码编辑保留到预览，含脚本时点击直接在网页预览中运行', async ({ onTestFinished }) => {
   const rects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
   const bounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
   onTestFinished(() => {
@@ -126,13 +126,20 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只�
   await act(() => link.click())
   expect(serverCall).toHaveBeenCalledExactlyOnceWith('ssh-windows', 'fs.read', { path })
   const { id } = useFiles.getState().tabs[0]!
+  // 点击即运行，文件面板留在源码，不再先显示脚本停用提示。
+  expect(useDock.getState().view).toBe('preview')
+  expect(useBrowserPreview.getState().request).toMatchObject({ targetId: 'ssh-windows', document: { name: 'index.html', html: content } })
+  expect(useFiles.getState().tabs).toMatchObject([{ id, view: 'source' }])
+  expect(host.querySelector('[role="note"]')).toBeNull()
+  await act(() => closeBrowserPreview())
 
   const group = host.querySelector('[role="group"][aria-label="HTML 视图"]')!
   const [preview, source] = group.querySelectorAll('button')
   expect(preview!.textContent).toBe('HTML 预览')
   expect(source!.textContent).toBe('查看源码')
+  expect(source!.getAttribute('aria-pressed')).toBe('true')
+  await act(() => preview!.click())
   expect(preview!.getAttribute('aria-pressed')).toBe('true')
-  expect(source!.getAttribute('aria-pressed')).toBe('false')
   expect(host.querySelector('iframe')?.srcdoc).toContain('@keyframes spin')
   expect(host.querySelector('iframe')?.srcdoc).not.toContain('<script>')
   expect(useBrowserPreview.getState().request).toBeNull()
@@ -143,8 +150,9 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只�
   await act(() => editor.dispatch({ changes: { from: editor.state.doc.length, insert: edit } }))
 
   await act(() => previewLink!.click())
-  expect(preview!.getAttribute('aria-pressed')).toBe('true')
-  expect(source!.getAttribute('aria-pressed')).toBe('false')
+  expect(useBrowserPreview.getState().request).toMatchObject({ document: { html: content + edit } })
+  await act(() => closeBrowserPreview())
+  await act(() => preview!.click())
   const frame = host.querySelector('iframe')!
   expect(frame.srcdoc).toContain('@keyframes spin')
   expect(frame.srcdoc).toContain('<circle')
@@ -155,7 +163,7 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只�
   expect(EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!.state.doc.toString()).toBe(content + edit)
   expect(useFiles.getState().tabs).toMatchObject([{ id, line: 2, dirty: true }])
 
-  await act(() => link.click())
+  await act(() => preview!.click())
   expect(host.querySelector('iframe')?.srcdoc).not.toContain('<script>')
   expect(useBrowserPreview.getState().request).toBeNull()
   // 停用脚本的提示条同样提供运行入口。
@@ -165,17 +173,15 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，脚本只�
   expect(useBrowserPreview.getState().request).toMatchObject({
     targetId: 'ssh-windows', document: { name: 'index.html', html: content + edit },
   })
-  await act(() => previewLink!.click())
-  expect(useBrowserPreview.getState().request).toBeNull()
+  await act(() => closeBrowserPreview())
   await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="在网页预览中运行"]')!.click())
   expect(useDock.getState().view).toBe('preview')
   expect(useBrowserPreview.getState().request).toMatchObject({
     targetId: 'ssh-windows', document: { name: 'index.html', html: content + edit },
   })
 
-  await act(() => previewLink!.click())
+  await act(() => closeBrowserPreview())
   expect(useDock.getState().view).toBe('chat')
-  expect(useBrowserPreview.getState().request).toBeNull()
   expect(useFiles.getState()).toMatchObject({ activeId: id, open: true, tabs: [{ id, content: content + edit, view: 'preview', dirty: true }] })
   expect(serverCall).toHaveBeenCalledTimes(1)
   await act(() => useFiles.getState().edit(id, content))
@@ -209,6 +215,33 @@ it('本机 HTML 的脚本提示和工具栏直接用默认浏览器打开，未�
   await act(() => useFiles.setState({ tabs: [{ ...tab, targetId: 'ssh-windows' }] }))
   expect(host.querySelector('[role="note"] button')?.textContent).toBe('在网页预览中运行')
   expect(host.querySelector('button[aria-label="在默认浏览器中打开"]')).toBeNull()
+})
+
+it('点击本机 HTML 预览链接：含脚本时直接用默认浏览器打开，纯静态页和非预览入口不触发', async () => {
+  const openLocalPath = vi.fn(async () => 'opened' as const)
+  vi.stubGlobal('qn', { browserPreview: {}, openLocalPath })
+  const read = (content: string) => vi.mocked(serverCall).mockResolvedValueOnce({
+    path: '', content, size: content.length, mtimeMs: 1, offset: 0, length: content.length, encoding: 'utf8', truncated: false, binary: false,
+  })
+  const active = () => useFiles.getState().tabs.find((tab) => tab.id === useFiles.getState().activeId)
+
+  read('<p>静态</p>')
+  await act(async () => openFile({ targetId: 'local', path: 'D:\\work\\static.html', preview: true }))
+  expect(active()).toMatchObject({ status: 'ready', view: 'preview' })
+  // Agent 的 qn open 与文件树不带 preview。
+  read('<script>void 0</script>')
+  await act(async () => openFile({ targetId: 'local', path: 'D:\\work\\tree.html' }))
+  expect(active()).toMatchObject({ status: 'ready', view: 'preview' })
+  expect(openLocalPath).not.toHaveBeenCalled()
+
+  const path = 'D:\\work\\app.html'
+  read('<script>void 0</script>')
+  await act(async () => openFile({ targetId: 'local', path, preview: true }))
+  expect(openLocalPath).toHaveBeenCalledExactlyOnceWith(path, 'open')
+  expect(active()).toMatchObject({ path, view: 'source' })
+  expect(useBrowserPreview.getState().request).toBeNull()
+  await act(async () => openFile({ targetId: 'local', path, preview: true }))
+  expect(openLocalPath).toHaveBeenCalledTimes(2)
 })
 
 it.each([

@@ -37,6 +37,7 @@ import {
   type FilePrompt,
 } from './editModel'
 import { clearEditorStates, forgetEditorState } from './editor/stateCache'
+import { runScriptedHtml } from './htmlRun'
 
 export type SaveOptions = {
   /** 不带 expectedMtimeMs 直接重写（冲突时的「覆盖」）。 */
@@ -138,8 +139,12 @@ export const useFiles = create<FilesState>((set, get) => ({
       // 浏览器和文件面板共用右侧空间，打开文件预览时切回文件面板。
       if (view === 'preview' && previewFile) closeBrowserPreview()
       const tab = result.tabs.find((item) => item.id === result.id)
-      if (!tab || !(result.created || result.retry)) return
-      if (tab.kind === 'file') startRead(tab.id, false)
+      if (!tab) return
+      if (!(result.created || result.retry)) {
+        if (previewFile) runPreviewedHtml(tab.id)
+        return
+      }
+      if (tab.kind === 'file') startRead(tab.id, false, previewFile ? () => runPreviewedHtml(tab.id) : undefined)
       else if (tab.status === 'loading') startDiff(tab.id)
     }
     const { view } = useDock.getState()
@@ -188,8 +193,20 @@ function forceClose(id: string): void {
   })
 }
 
+/**
+ * 用户点预览链接打开含脚本的 HTML 时直接运行，文件面板留在源码，不再停在缺内容的静态预览。
+ * 只由预览链接触发：文件树和 Agent 的 `qn open` 不带 preview，不会自动运行脚本。
+ */
+function runPreviewedHtml(id: string): void {
+  const { tabs, activeId, setView } = useFiles.getState()
+  const tab = tabs.find((item) => item.id === id)
+  // 读取期间用户可能已切到其他标签或改看源码。
+  if (!tab || activeId !== id || tab.view !== 'preview') return
+  if (runScriptedHtml(tab)) setView(id, 'source')
+}
+
 /** 保留已显示内容时只置 busy，避免刷新把编辑器卸载、丢掉滚动位置。 */
-function startRead(id: string, append: boolean): void {
+function startRead(id: string, append: boolean, onReady?: () => void): void {
   const tab = useFiles.getState().tabs.find((item) => item.id === id)
   if (!tab || tab.kind !== 'file' || tab.busy) return
   const revision = tab.revision + 1
@@ -211,6 +228,7 @@ function startRead(id: string, append: boolean): void {
       useFiles.setState({
         tabs: useFiles.getState().tabs.map((item) => (item.id === id ? mergeRead(item, result, append) : item)),
       })
+      onReady?.()
     } catch (err) {
       const current = useFiles.getState().tabs.find((item) => item.id === id)
       if (!current || current.revision !== revision) return
