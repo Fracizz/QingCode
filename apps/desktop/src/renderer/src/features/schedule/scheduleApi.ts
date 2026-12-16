@@ -116,14 +116,30 @@ export function isProjectTask(task: Pick<ScheduleSummary, 'cwd'>, project: Pick<
  * 以及额度耗尽且缺少重置时间、必须手动重新启用的任务。
  */
 export function needsAttention(task: ScheduleSummary): boolean {
-  if (task.activeRun) return task.activeRun.status === 'waiting'
-  const last = task.lastRun?.status
-  return last === 'failed' || (last === 'rateLimited' && task.requiresManualResume)
+  return task.activeRun?.status === 'waiting' || resultAttentionRun(task) !== undefined
 }
 
-export function attentionCount(byTarget: Readonly<Record<string, { tasks: readonly ScheduleSummary[] | null }>>): number {
+/** 最近一次运行以异常结束时返回其运行 ID；这类提醒查看后即可消除。 */
+export function resultAttentionRun(task: ScheduleSummary): string | undefined {
+  const { activeRun, lastRun } = task
+  if (activeRun || !lastRun) return undefined
+  return lastRun.status === 'failed' || (lastRun.status === 'rateLimited' && task.requiresManualResume) ? lastRun.id : undefined
+}
+
+/** 按目标记录已查看过的异常运行 ID。 */
+export type SeenRuns = Readonly<Record<string, readonly string[]>>
+
+/** 侧栏角标：等待处理的运行始终计入，异常结果在查看后不再计入。 */
+export function attentionCount(
+  byTarget: Readonly<Record<string, { tasks: readonly ScheduleSummary[] | null }>>, seen: SeenRuns = {},
+): number {
   let count = 0
-  for (const { tasks } of Object.values(byTarget)) count += tasks?.filter(needsAttention).length ?? 0
+  for (const [targetId, { tasks }] of Object.entries(byTarget)) {
+    for (const task of tasks ?? []) {
+      const runId = resultAttentionRun(task)
+      if (runId === undefined ? needsAttention(task) : !seen[targetId]?.includes(runId)) count++
+    }
+  }
   return count
 }
 

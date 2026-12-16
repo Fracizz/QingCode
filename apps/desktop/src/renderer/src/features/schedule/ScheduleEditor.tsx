@@ -7,7 +7,7 @@ import {
   type ScheduleSkill, type ScheduleSummary,
 } from '@qn/protocol'
 import { Select } from '../../components/primitives'
-import { SearchSelect } from '../../components/SearchSelect'
+import { SearchSelect, type SearchSelectOption } from '../../components/SearchSelect'
 import { Checkbox, Modal } from '../../components/ui'
 import { applyThreadPrefs } from '../../lib/threadPrefs'
 import { threadListFor, useCodex } from '../../store/codex'
@@ -23,6 +23,7 @@ import {
 import { useScheduleModels } from './useScheduleModels'
 import { ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
 import { SchedulePrompt } from './SchedulePrompt'
+import { systemTimeZone, timeZoneOptions } from './timeZones'
 
 function projectOption(project: ScheduleProject) {
   return {
@@ -94,13 +95,15 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   // 切换 Agent 后沿用仍然支持的档位，否则回到该 Agent 的默认档位。
   const access = accessChoice && accessModes.includes(accessChoice) ? accessChoice : defaultScheduleAccess(agent)
   const [baseCadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
-    frequency: 'weekdays', time: '09:00', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, weekday: 1,
+    frequency: 'weekdays', time: '09:00', timeZone: systemTimeZone(), weekday: 1,
   })
   // 间隔只用于预热。新建时默认与五小时窗口衔接，已有的单次预热任务保持原样。
   const [intervalHours, setIntervalHours] = useState(task?.kind === 'warmup' ? task.cadence?.intervalHours ?? 0 : 5)
   const cadence = useMemo<ScheduleCadence>(() => ({
     ...baseCadence, intervalHours: kind === 'warmup' && intervalHours ? intervalHours : undefined,
   }), [baseCadence, kind, intervalHours])
+  // 四百多个时区的偏移要逐个计算，打开下拉时才生成。
+  const [timeZones, setTimeZones] = useState<SearchSelectOption[]>([])
   const [preview, setPreview] = useState<number[]>([])
   const [previewError, setPreviewError] = useState('')
   const [error, setError] = useState('')
@@ -343,11 +346,13 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
             {t('当天运行 {times}。上次预热的五小时窗口还没重置时，会顺延或跳过。', { times: dayTimesText(cadence) })}
           </p>}
         </div>}
-        <label className="block space-y-1">
+        <div className="space-y-1">
           <span>{t('时区')} <span aria-hidden="true">*</span></span>
-          <input className="qn-input w-full" required maxLength={100} value={cadence.timeZone} placeholder="Asia/Shanghai"
-            onChange={(event) => { setPreview([]); setCadence({ ...cadence, timeZone: event.target.value }) }} />
-        </label>
+          <SearchSelect label={t('时区')} value={cadence.timeZone} options={timeZones} disabled={saving}
+            searchLabel={t('搜索时区')} searchPlaceholder={t('英文城市名、时区名称或 UTC 偏移')} emptyText={t('没有匹配的时区')}
+            onOpen={() => setTimeZones(timeZoneOptions(cadence.timeZone))}
+            onValueChange={(timeZone) => { setPreview([]); setCadence({ ...cadence, timeZone }) }} />
+        </div>
         {preview.length > 0 && <p className="text-ui-sm text-qn-muted">
           {t('接下来三次运行')} {preview.map((at) => formatTime(at, cadence.timeZone)).join(' · ')}
         </p>}
