@@ -69,8 +69,9 @@ let symbolsFont: Promise<boolean> | undefined
 function loadTerminalSymbols(): Promise<boolean> {
   symbolsFont ??= (async () => {
     if (typeof FontFace === 'undefined' || !document.fonts) return false
-    const face = new FontFace(TERMINAL_SYMBOLS_FAMILY, `url(data:font/woff;base64,${TERMINAL_SYMBOLS_WOFF}) format('woff')`,
-      { unicodeRange: TERMINAL_SYMBOLS_RANGE })
+    // 安卓应用和网关页面的 CSP 只放行同源字体，data: 地址会被拦截，须直接传入字节。
+    const bytes = Uint8Array.from(atob(TERMINAL_SYMBOLS_WOFF), (char) => char.charCodeAt(0))
+    const face = new FontFace(TERMINAL_SYMBOLS_FAMILY, bytes, { unicodeRange: TERMINAL_SYMBOLS_RANGE })
     document.fonts.add(await face.load())
     return true
   })().catch(() => false)

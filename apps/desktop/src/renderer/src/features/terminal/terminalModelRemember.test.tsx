@@ -14,8 +14,8 @@ const option = (model: string, efforts: string[]) => ({
 
 const models = [option('claude-sonnet-5-5', ['low', 'medium', 'high']), option('claude-opus-5-5', ['low', 'high', 'max'])]
 
-function Probe(props: { sessionId: string; model?: string; effort?: string }) {
-  useRememberTerminalModel(true, 't1', props.sessionId, props.model, props.effort)
+function Probe({ sessionId, ...state }: { sessionId: string; model?: string; effort?: string; launchModel?: string; modelSwitched?: boolean }) {
+  useRememberTerminalModel(true, 't1', sessionId, state)
   return null
 }
 

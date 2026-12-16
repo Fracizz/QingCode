@@ -48,9 +48,12 @@ export function terminalTranscriptPlan(entries: readonly TerminalTranscriptEntry
   }
 }
 
-/** 将按文件顺序拼接的分页映射到现有的聊天条目。 */
+/**
+ * 将按文件顺序拼接的分页映射到现有的聊天条目。
+ * stopped 表示 Hook 已确认 CLI 停下：CLI 在工具运行途中退出时不会补写结果，续接后这些工具不会再更新，不能一直显示运行中。
+ */
 export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntry[], subagents: readonly TerminalSubagent[] = [],
-  taskEnds: readonly TerminalTaskEnd[] = []): ItemView[] {
+  taskEnds: readonly TerminalTaskEnd[] = [], stopped = false): ItemView[] {
   const ends = new Map(taskEnds.map((end) => [end.id, end]))
   const cards = terminalTaskCards(subagents)
   const results = new Map<string, ToolResult>()
@@ -71,7 +74,11 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
     seenRows.add(entry.id)
     switch (entry.kind) {
       case 'user': {
-        if (!entry.steering) pending.length = 0
+        // 新一轮已经开始，上一轮没有结果的工具不会再有回执。
+        if (!entry.steering) {
+          for (const item of pending) item.status = 'interrupted'
+          pending.length = 0
+        }
         const count = entry.imageCount ?? 0
         // CLI 会在粘贴的正文前后补空行。去掉首尾空行后，开头的引用才能与主聊一样显示为引用卡片。
         const body = withoutTerminalImageMarkers(entry.text, count).replace(/^(?:[^\S\r\n]*\r?\n)+/u, '').trimEnd()
@@ -138,7 +145,6 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
         })
         break
       case 'compaction':
-        pending.length = 0
         items.push({ kind: 'other', id: entry.id, type: 'contextCompaction', summary: t('已压缩对话上下文'), status: 'completed' })
         break
       case 'interruption':
@@ -155,5 +161,6 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
         break
     }
   }
+  if (stopped) for (const item of pending) item.status = 'interrupted'
   return items
 }

@@ -137,6 +137,18 @@ describe('Claude 终端聊天条目', () => {
     ])
   })
 
+  it('CLI 停下或开始新一轮后，没有结果的工具按中断显示', () => {
+    const call: TerminalTranscriptEntry = { id: 'shell', kind: 'tool', toolId: 'sh', name: 'Bash', command: 'pytest' }
+    const next: TerminalTranscriptEntry = { id: 'next', kind: 'user', text: '继续' }
+    const status = (entries: TerminalTranscriptEntry[], stopped = false) =>
+      terminalTranscriptItems(entries, [], [], stopped).find((item) => item.kind === 'command')?.status
+    expect(status([call])).toBe('inProgress')
+    expect(status([call], true)).toBe('interrupted')
+    expect(status([call, next])).toBe('interrupted')
+    expect(status([call, { ...next, steering: 'currentTurn' }])).toBe('inProgress')
+    expect(status([call, next, { id: 'r', kind: 'toolResult', toolId: 'sh', text: 'ok' }], true)).toBe('completed')
+  })
+
   it('优先展示原始补丁，并保留工具失败结果、压缩和中断的时序', () => {
     const entries: TerminalTranscriptEntry[] = [
       { id: 'file', kind: 'tool', toolId: 'edit', name: 'Edit', change: { path: 'before', kind: 'update', diff: 'preview' } },

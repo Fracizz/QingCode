@@ -62,15 +62,18 @@ export type TerminalChatState = {
   submission?: TerminalSubmission
   /** CLI 已确认入队、尚未写成正式用户消息的引导。 */
   confirmedSteers?: readonly TerminalSteerPreview[]
-  /** 发送失败的气泡可原样重发：终端输入框为空，或本次粘贴仍原样留在输入框、只差回车。 */
+  /** 发送失败的气泡可原样重发：终端输入框为空，或本次粘贴仍原样留在输入框、只差回车；正在回答别的提问时改为排队。 */
   canRetry?: boolean
-  /** 只有这份纯文本草稿可由发送按钮补按回车。其他操作仍受 writable 限制。 */
+  /** 只有正文和图片（resumeImages）都原样的草稿可由发送按钮补按回车。其他操作仍受 writable 限制。 */
   resumeText?: string
+  resumeImages?: readonly string[]
   /** 普通消息、技能和压缩可在发送前暂存 CLI 草稿，自动排队在草稿稳定后同样使用。不开放其他命令和切档。 */
   canStashPrompt?: boolean
   model?: string
   /** 会话还没上报模型时，本次新会话的启动参数；只用于显示，不参与档位与速度判断。 */
   launchModel?: string
+  /** 当前模型来自本会话最近一次 `/model` 回执，之后还没有新回复。 */
+  modelSwitched?: boolean
   /** CLI 画在输入框下方的原生提示，原文照搬。 */
   inputHints?: readonly string[]
   modelIds?: boolean
@@ -173,7 +176,8 @@ export function terminalModelChoices(models: ModelOption[], model: string | unde
     : model ?? launched
   // /model 成功时可能只回报 “Opus 5.5”。仅接受唯一的完整名称，不按系列、前缀或列表顺序猜测。
   const name = current?.replace(/^Claude /u, '')
-  const named = models.filter((item) => item.model !== 'default' && item.displayName.replace(/^Claude /u, '') === name)
+  const named = models.filter((item) => item.model !== 'default' && (item.displayName.replace(/^Claude /u, '') === name ||
+    (!!item.resolvedModel && claudeModelName(item.resolvedModel) === name)))
   const selected = models.find((item) => item.model === current) ??
     models.find((item) => item.model !== 'default' && current && item.resolvedModel === current) ??
     (named.length === 1 ? named[0] : undefined)
@@ -294,8 +298,12 @@ type FailedSend = {
   imagePreviews?: string[]
   confirm?: () => void
   sendId: string
-  /** command：技能原文。读输入框时按本次命令放行唯一匹配的补全项。 */
-  resume?: { revision: string; start: TerminalChatReadResult; bodyDigest?: string; matches: (prompt: string | null) => boolean; command?: string }
+  /** 用户在终端里自行按回车发出同一内容时，据此认出转录里的新记录。 */
+  echo?: { check: TerminalDeliveryCheck; seen: ReadonlySet<string> }
+  /** 失败后已有别的提问开始新一轮，当前运行的不是这条消息，可以改为排队。 */
+  otherTurn?: boolean
+  /** command：技能原文。读输入框时按本次命令放行唯一匹配的补全项。before：最后一段之前已核对的输入框内容。 */
+  resume?: { revision: string; start: TerminalChatReadResult; bodyDigest?: string; before: string; matches: (prompt: string | null) => boolean; command?: string }
 }
 
 /** 技能回车写出后只等转录回显替换气泡。CLI 不发提交 Hook，按降级提交处理。 */
@@ -557,8 +565,8 @@ const PREFETCH_DELAY_MS = 300
 /** CLI 冷启动（含 SSH 目标）到首个 Hook 的常见上限。 */
 const STARTUP_GRACE_MS = 8_000
 function matchesTextEcho(before: string, next: string, text: string) {
-  if (!next.startsWith(before) || next === before) return false
-  const added = next.slice(before.length)
+  const added = echoAfter(before, next)
+  if (!added) return false
   // Claude 绘制从网页复制的引文时可能跳过零宽空格等不可见字符。按实际回显核对，写入终端的正文保持原样。
   const visible = withoutInvisibleCharacters(text)
   const matches = (body: string) => matchesPromptBody(body, text) ||
@@ -570,20 +578,51 @@ function matchesTextEcho(before: string, next: string, text: string) {
 function matchesSkillEcho(prompt: string, text: string) {
   if (matchesPromptBody(prompt, text)) return true
   const name = text.split(' ', 1)[0]!
-  return prompt.startsWith(name) && /^\s+\[Pasted text #\d+(?: \+\d+ lines?)?\]$/iu.test(prompt.slice(name.length).trimEnd())
+  const rest = prompt.slice(name.length)
+  return prompt.startsWith(name) && /^\s/u.test(rest) && PASTED_PLACEHOLDER.test(rest.trim())
+}
+
+// 窄屏会在占位符内部的空格处折行，如 `[Pasted text #3` 换行后接 `+4 lines]`。
+const PASTED_PLACEHOLDER = /^\[Pasted\s+text\s+#\d+(?:\s+\+\d+\s+lines?)?\]$/iu
+const IMAGE_PLACEHOLDER = /^\[Image\s+#\d+\]$/u
+
+/** 输入框里接在 before 之后的部分。后面接上内容时，末尾的占位符可能整体折到下一行，空白处不要求逐字一致。 */
+function echoAfter(before: string, next: string): string | undefined {
+  if (next.startsWith(before)) return next.slice(before.length)
+  let at = 0
+  for (const char of before.replace(/\s+/gu, '')) {
+    while (/\s/u.test(next[at] ?? '')) at++
+    if (!next.startsWith(char, at)) return
+    at += char.length
+  }
+  return next.slice(at)
 }
 
 function echoed(before: string, next: string, text: string, image: boolean) {
-  if (!next.startsWith(before) || next === before) return false
-  const added = next.slice(before.length)
-  if (image) return /^\[Image #\d+\]$/u.test(added.trim())
-  if (/^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/iu.test(added.trim())) return true
+  const added = echoAfter(before, next)
+  if (!added) return false
+  if (image) return IMAGE_PLACEHOLDER.test(added.trim())
+  if (PASTED_PLACEHOLDER.test(added.trim())) return true
   return matchesTextEcho(before, next, text)
 }
 
-// 切换聊天会销毁控制器。仅在本客户端短期保留已粘贴、未发回车的纯文本，不缓存回调、画面或历史页。
-type InterruptedPaste = { revision: string; sendId: string; text: string; bodyDigest?: string }
+/** 草稿与终端输入框里未发出的粘贴完全一致，发送时只需补按回车。 */
+export function canResumeTerminalDraft(state: TerminalChatState | null, text: string, images: readonly string[]): boolean {
+  const pasted = state?.resumeImages ?? []
+  return state?.resumeText !== undefined && state.resumeText === text &&
+    pasted.length === images.length && pasted.every((path, index) => path === images[index])
+}
+
+// 切换聊天会销毁控制器。仅在本客户端短期保留已粘贴、未发回车的正文和图片路径，不缓存画面或历史页。
+// confirm 只用于重发成功后清除放回输入框的同一份草稿。
+type InterruptedPaste = {
+  revision: string; sendId: string; text: string; images: string[]; before: string; bodyDigest?: string; confirm?: () => void
+}
 const interruptedPastes = new Map<string, InterruptedPaste>()
+
+function pasteMatches({ before, text }: InterruptedPaste, prompt: string | null) {
+  return !!prompt && echoed(before, prompt, text, !text.trim())
+}
 
 function rememberPaste(key: string, paste: InterruptedPaste) {
   interruptedPastes.delete(key)
@@ -666,6 +705,8 @@ export function createTerminalChat(
   let entries: TerminalTranscriptEntry[] = cached?.entries ?? []
   let history = cached?.view.history
   let taskEnds = cached?.taskEnds ?? []
+  // Hook 已确认 CLI 停下，没有回执的工具按中断显示。
+  let stopped = false
   let latest: TerminalChatReadResult | undefined
   let actionError: string | null = null
   let unconfirmed: PendingSubmission | undefined
@@ -1148,7 +1189,11 @@ export function createTerminalChat(
         const ends = mergeTaskEnds(replace ? [] : taskEnds, page.taskEnds)
         const entriesChanged = replace || !!page.entries.length || ends !== taskEnds
         taskEnds = ends
-        if (entriesChanged || subagents !== state.subagents) items = terminalTranscriptItems(entries, subagents, taskEnds)
+        const wasStopped = stopped
+        stopped = page.status?.source === 'hook' && (page.status.state === 'idle' || page.status.state === 'done')
+        if (entriesChanged || subagents !== state.subagents || stopped !== wasStopped) {
+          items = terminalTranscriptItems(entries, subagents, taskEnds, stopped)
+        }
         if (entriesChanged) backgroundTasks = terminalBackgroundTasks(entries, taskEnds)
         if (replace) {
           baseBefore = page.before
@@ -1181,6 +1226,19 @@ export function createTerminalChat(
         const echoes = entries.filter((entry): entry is UserTranscriptEntry =>
           entry.kind === 'user' && !entry.steering && !seen.has(entry.id) && check.matchesUser(entry))
         if (echoes.length === 1) submission = submissionCheck = undefined
+      }
+      if (failedSend?.echo && submission?.item.id === failedSend.item.id && !earlier && !page.reset && !page.unavailable) {
+        // 用户可能直接在终端里按回车发出了残留内容。转录里新出现的同文记录就是它，撤下失败气泡并清除原稿，不再提示重发。
+        const { check, seen } = failedSend.echo
+        const fresh = page.entries.filter((entry): entry is UserTranscriptEntry =>
+          entry.kind === 'user' && !entry.steering && !seen.has(entry.id))
+        if (fresh.some((entry) => check.matchesUser(entry))) {
+          const { confirm, sendId } = failedSend
+          if (historyKey && interruptedPastes.get(historyKey)?.sendId === sendId) interruptedPastes.delete(historyKey)
+          submission = failedSend = undefined
+          actionError = null
+          confirm?.()
+        } else if (fresh.length) failedSend.otherTurn = true
       }
       readFailures = 0
       const lines = screen()
@@ -1317,24 +1375,29 @@ export function createTerminalChat(
       if (paste && historyKey && (paste.revision !== page.revision || page.submitted === paste.sendId)) {
         interruptedPastes.delete(historyKey)
       } else if (paste && idle && !page.writable && !submission && !state.sending && !earlier &&
-        !page.incompleteTail && prompt && matchesTextEcho('', prompt, paste.text)) {
-        const item = { kind: 'user', id: 'terminal-send-' + paste.sendId, text: paste.text.trim(), sendError: 'failed' } as const
+        !page.incompleteTail && prompt && pasteMatches(paste, prompt)) {
+        const item = { kind: 'user' as const, id: 'terminal-send-' + paste.sendId, text: paste.text.trim(),
+          images: paste.images.length ? paste.images : undefined, sendError: 'failed' as const }
         submission = { item }
-        failedSend = { item, sendId: paste.sendId, text: paste.text, images: [],
-          resume: { revision: paste.revision, bodyDigest: paste.bodyDigest, start: page,
-            matches: value => !!value && matchesTextEcho('', value, paste.text) } }
+        failedSend = { item, sendId: paste.sendId, text: paste.text, images: paste.images, confirm: paste.confirm,
+          echo: { check: new TerminalDeliveryCheck(paste.sendId, page, paste.text, paste.images.length, paste.bodyDigest), seen: userIds(entries) },
+          resume: { revision: paste.revision, bodyDigest: paste.bodyDigest, start: page, before: paste.before,
+            matches: value => pasteMatches(paste, value) } }
       }
       const failed = failedSend && submission?.item.id === failedSend.item.id && submission.item.sendError === 'failed'
         ? failedSend : undefined
       if (!failed) failedSend = undefined
       const resume = failed?.resume
       const resumable = resume && page.revision === resume.revision
-      const canRetry = !!failed && page.submitted !== failed.sendId && !working && !blocked && !state.sending &&
-        (resumable ? idle && resume.matches(resume.command ? claudePrompt(lines, resume.command) : prompt)
+      const canRetry = !!failed && page.submitted !== failed.sendId && !blocked && !state.sending &&
+        // 正在回答别的提问时改为排队。还分不清运行的是不是这条消息时不开放，避免重复发送。
+        (working ? !!failed.otherTurn && !failed.resume?.command && canQueue && !!page.queueTurn
+          : resumable ? idle && resume.matches(resume.command ? claudePrompt(lines, resume.command) : prompt)
           // 粘贴的响应丢失或归属到期后，正文可能仍留在终端输入框。与发送按钮一样先由 CLI 暂存，不让重新发送一直不可用。
           : (ready && prompt === '') || canStashPrompt)
-      const resumeText = canRetry && resumable && !resume.command && !failed.images.length &&
-        prompt && matchesTextEcho('', prompt, failed.text) ? failed.text : undefined
+      // canRetry 已按同一输入版本核对过完整回显。
+      const resumeText = canRetry && !working && resumable && !resume.command ? failed.text : undefined
+      const resumeImages = resumeText === undefined || !failed?.images.length ? undefined : failed.images
       const canAutoQueue = canQueue && !!hookTurn && keepQueue
       if (historyKey && !earlier && page.effortRevision !== undefined) {
         rememberEffort(historyKey, effort ? { effort, revision: page.effortRevision, model: page.model } : undefined)
@@ -1345,8 +1408,9 @@ export function createTerminalChat(
       update({ liveReply, picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
         sideQuestion: !!page.sideQuestion && idle, pathMessages: !!page.pathMessages,
-        effort, canQueue, canAutoQueue, canRetry, resumeText, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, backgroundTasks, model: page.model,
+        effort, canQueue, canAutoQueue, canRetry, resumeText, resumeImages, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, backgroundTasks, model: page.model,
         launchModel: page.launchModel,
+        modelSwitched: entries.findLast((entry) => entry.kind === 'modelSwitch' || (entry.kind === 'assistant' && !!entry.model))?.kind === 'modelSwitch',
         ...liveInput(page, prompt),
         fastModeCommand: !!page.fastModeCommand && idle, fastMode: page.fastMode,
         ...(includeSkills ? { skills: page.skills } : {}),
@@ -1375,7 +1439,7 @@ export function createTerminalChat(
       // 断线期间无法核对，只挂起。重连后排队标识未变（无人接管或换轮）即自动继续，与主聊一致不显示暂停。
       suspendQueue()
       const failed = ++readFailures >= READ_FAILURE_LIMIT
-      update({ picker: undefined, effort: undefined, fastMode: undefined, canQueue: false, canAutoQueue: false, canRetry: false, resumeText: undefined, canStashPrompt: false,
+      update({ picker: undefined, effort: undefined, fastMode: undefined, canQueue: false, canAutoQueue: false, canRetry: false, resumeText: undefined, resumeImages: undefined, canStashPrompt: false,
         writable: false, canCyclePermission: false, permissionMode: undefined, starting: false,
         ...(failed ? { loading: false, error: actionError ?? t('读取终端聊天失败，正在重试。') } : {}) })
     }
@@ -1734,6 +1798,7 @@ export function createTerminalChat(
     let wrote = false
     let entered = false
     let resume: FailedSend['resume']
+    let known = userIds(entries)
     const sendId = crypto.getRandomValues(new Uint32Array(4)).join('-')
     // 技能与普通消息一样立即显示待发送气泡。其他命令不进入对话记录，仍由输入框显示进度。
     const message = !stop && !permission && (!command || skill)
@@ -1762,6 +1827,7 @@ export function createTerminalChat(
       }
       if (!latest) throw new Error()
       let start = latest
+      known = userIds(entries)
       if (turn && (turn !== start.queueTurn || !queueTurnEnded(start))) {
         // 原轮已变化，正文仍在队列里，撤下本次预览气泡。
         if (message && state.submission?.item.id === message.id) update({ submission: undefined })
@@ -1911,7 +1977,7 @@ export function createTerminalChat(
         await writeInput(live === 'steer' ? image ? 'steerImage' : 'steer' : skill ? 'skill' : command ? 'command' : image ? 'image' : 'paste', body)
         const matches = (prompt: string | null) => prompt !== null && (skill ? matchesSkillEcho(prompt, body) : echoed(before, prompt, body, image))
         // 前面的每一段均已核对。最后一段即使回显迟到，也要与完整输入匹配才能补按回车。
-        if (last && message && !live && !queued) resume = { revision, start, bodyDigest, matches, command: command ? text : undefined }
+        if (last && message && !live && !queued) resume = { revision, start, bodyDigest, before, matches, command: command ? text : undefined }
         // PTY 写入成功只代表排队。确认 xterm 已画出本次粘贴，再单独发回车。
         let deadline = Date.now() + 5000 + Math.min(20000, body.length / 32)
         const reconnectBy = Date.now() + CONNECTION_WAIT_MS
@@ -2040,9 +2106,12 @@ export function createTerminalChat(
           { item: { ...message, pending: false, sendError: maybeSent ? 'unconfirmed' : 'failed' } } })
         // 回车尚未写出，内容必定没有送达，可从气泡原样重发。
         if (!maybeSent && !queued && !live && !echoed) {
-          failedSend = { item: message, text, images, imagePreviews, confirm: onLateConfirmation, sendId, resume: wrote ? resume : undefined }
-          if (historyKey && resume && !command && !images.length) {
-            rememberPaste(historyKey, { revision: resume.revision, sendId, text, bodyDigest: resume.bodyDigest })
+          failedSend = { item: message, text, images, imagePreviews, confirm: onLateConfirmation, sendId, resume: wrote ? resume : undefined,
+            echo: command || !previous ? undefined
+              : { check: new TerminalDeliveryCheck(sendId, previous, text, images.length, resume?.bodyDigest), seen: known } }
+          if (historyKey && resume && !command) {
+            rememberPaste(historyKey, { revision: resume.revision, sendId, text, images, before: resume.before,
+              bodyDigest: resume.bodyDigest, confirm: onLateConfirmation })
           }
         }
       }
@@ -2067,11 +2136,24 @@ export function createTerminalChat(
     }
   }
 
-  async function retry(id: string, draft?: { text: string; confirm?: () => void }): Promise<boolean> {
+  async function retry(id: string, draft?: { text: string; images: readonly string[]; confirm?: () => void }): Promise<boolean> {
     const failed = failedSend
     if (!failed || failed.item.id !== id || disposed || !visible || state.sending || !state.canRetry) return false
     const resume = failed.resume && latest?.revision === failed.resume.revision ? failed.resume : undefined
-    if (draft && (!resume || draft.text !== state.resumeText || draft.text !== failed.text)) return false
+    if (draft && (!resume || !canResumeTerminalDraft(state, draft.text, draft.images))) return false
+    if (state.working) {
+      // 正在回答别的提问：与输入框一致，排到本轮之后发送。
+      const queued = await enqueue(failed.text, failed.images)
+      if (!queued) return false
+      if (failedSend === failed) {
+        failedSend = undefined
+        actionError = null
+        if (historyKey && interruptedPastes.get(historyKey)?.sendId === failed.sendId) interruptedPastes.delete(historyKey)
+        update({ submission: undefined, canRetry: false, error: null })
+      }
+      failed.confirm?.()
+      return true
+    }
     if (!resume) {
       // 终端输入框为空或可先暂存：按普通发送再走一遍完整核对，新气泡替换失败气泡。
       const sent = await submit(failed.text, { allowStash: true, images: failed.images, imagePreviews: failed.imagePreviews, onLateConfirmation: failed.confirm })
@@ -2091,7 +2173,7 @@ export function createTerminalChat(
     actionError = null
     clearLive()
     clearTimeout(deliveryTimer)
-    update({ sending: true, delivery: 'sending', submission: { item }, resumeText: undefined, error: null })
+    update({ sending: true, delivery: 'sending', submission: { item }, resumeText: undefined, resumeImages: undefined, error: null })
     try {
       const deadline = Date.now() + CONNECTION_WAIT_MS
       await refresh()
@@ -2104,7 +2186,7 @@ export function createTerminalChat(
       const prompt = claudePrompt(frame, resume.command)
       if (cancelled() || latest?.revision !== resume.revision || latest.submitted === failed.sendId || status?.source !== 'hook' ||
           (status.state !== 'idle' && status.state !== 'done') ||
-          !(draft ? matchesTextEcho('', prompt ?? '', draft.text) : resume.matches(prompt))) throw new Error()
+          !resume.matches(prompt)) throw new Error()
       if (resume.command) {
         // 技能没有提交 Hook：回车写出即算发出，之后只等转录回显替换气泡。
         attempted = true
@@ -2150,6 +2232,16 @@ export function createTerminalChat(
       update({ sending: false, delivery: state.delivery === 'sending' ? undefined : state.delivery, error: actionError ?? state.error })
       if (!disposed && visible) void refresh()
     }
+  }
+
+  function enqueue(text: string, images: string[] = []): boolean | Promise<boolean> {
+    if (!state.canQueue || state.sending || queue.unverified ||
+      !isQueueMessage(text, images, { allowSkill: state.queueSkills && isTerminalChatSkill(text, state.skills), allowCompact: state.queueCompact,
+        pathMessages: !!state.pathMessages })) return false
+    // 新队列可绑定暂时不可写的原轮。已失去归属的旧消息等空闲后由用户确认发送。
+    const turn = state.queueItems?.length ? queue.scheduledTurn
+      : latest?.queuePendingTurn ?? (latest?.status?.source === 'hook' ? latest.queueTurn : undefined)
+    return queue.add(text, images, turn)
   }
 
   return {
@@ -2247,7 +2339,7 @@ export function createTerminalChat(
     },
     send: (text, images = [], onLateConfirmation, imagePreviews) => {
       if (state.resumeText !== undefined) {
-        return failedSend && !images.length ? retry(failedSend.item.id, { text, confirm: onLateConfirmation }) : Promise.resolve(false)
+        return failedSend ? retry(failedSend.item.id, { text, images, confirm: onLateConfirmation }) : Promise.resolve(false)
       }
       return submit(text, { allowStash: true, images, onLateConfirmation, imagePreviews })
     },
@@ -2270,15 +2362,7 @@ export function createTerminalChat(
       update({ skillsLoading: true })
       try { await refresh(false, true) } finally { update({ skillsLoading: false }) }
     },
-    enqueue(text, images = []) {
-      if (!state.canQueue || state.sending || queue.unverified ||
-        !isQueueMessage(text, images, { allowSkill: state.queueSkills && isTerminalChatSkill(text, state.skills), allowCompact: state.queueCompact,
-          pathMessages: !!state.pathMessages })) return false
-      // 新队列可绑定暂时不可写的原轮。已失去归属的旧消息等空闲后由用户确认发送。
-      const turn = state.queueItems?.length ? queue.scheduledTurn
-        : latest?.queuePendingTurn ?? (latest?.status?.source === 'hook' ? latest.queueTurn : undefined)
-      return queue.add(text, images, turn)
-    },
+    enqueue,
     replaceQueue(items, version) {
       return !state.sending && queue.replace(items, version, queue.scheduledTurn)
     },

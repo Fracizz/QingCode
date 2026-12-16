@@ -7,7 +7,7 @@ import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
   basename, imageDataUrl, newTerminalConversation, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
-  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, createTerminalChat, isImagePath, retainDraftAttachments,
+  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
@@ -125,7 +125,7 @@ export function TerminalChatPane({
   const [state, setState] = useState<TerminalChatState | null>(
     () => cachedTerminalChatState(terminalDraftKey(targetId, termId, sessionId, info.startedAt)))
   // 与主聊天发送后一样，会话里确认的模型或强度切换成为下次新建 Claude 终端对话的默认。
-  useRememberTerminalModel(agent === 'claude', targetId, sessionId, state?.model, state?.effort)
+  useRememberTerminalModel(agent === 'claude', targetId, sessionId, state)
   const waitingForNewChat = launch?.newChat && (!state || state.loading || state.starting)
   useEffect(() => {
     if (launch?.newChat && !waitingForNewChat) onLaunchSettled?.()
@@ -348,8 +348,9 @@ export function TerminalChatPane({
   }, [editingIndex, focused, visible])
   const writable = !!(connected && state?.writable && !state.blocked && !state.sending)
   // 只有原样恢复的草稿可以补发回车，快捷操作、切档和新消息仍要求空提示符。
-  const canResume = connected && !state?.blocked && !state?.sending && !state?.working && !attachments.length &&
-    state?.resumeText !== undefined && state.resumeText === (annotations.length ? buildAnnotatedMessage(annotations, text) : text)
+  const resumeDraft = state?.resumeText === undefined ? null : terminalChatMessage(text, attachments)
+  const canResume = connected && !state?.blocked && !state?.sending && !state?.working && !!resumeDraft &&
+    canResumeTerminalDraft(state, annotations.length ? buildAnnotatedMessage(annotations, resumeDraft.text) : resumeDraft.text, resumeDraft.images)
   const revisionScope = JSON.stringify(['terminal', targetId, termId, sessionId])
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
