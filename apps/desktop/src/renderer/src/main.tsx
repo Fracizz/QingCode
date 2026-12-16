@@ -8,12 +8,14 @@ import { RenderBoundary } from './components/RenderBoundary'
 import { call } from './lib/backend'
 import { watchLongTasks } from './lib/longTasks'
 import { dismissSplash, localizeSplash } from './lib/splash'
+import { confineTextSelection } from './lib/selectionScope'
 import { applyTheme, readCachedTheme } from './lib/theme'
 import './styles.css'
 
 // 首帧前先套上次的主题，设置读回后再以落盘值为准。
 applyTheme(readCachedTheme())
 trackPointerFocus(document)
+confineTextSelection(document)
 localizeSplash()
 window.qn?.setLocale?.(getLocale())
 watchLongTasks()

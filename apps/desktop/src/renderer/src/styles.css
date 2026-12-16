@@ -947,6 +947,15 @@ button:disabled {
   color: var(--color-qn-text);
 }
 
+/* 拖选文字期间只有起选的面板可选，见 lib/selectionScope.ts。 */
+body.qn-selecting {
+  user-select: none;
+}
+
+body.qn-selecting [data-qn-select-scope] {
+  user-select: text;
+}
+
 /* ---------- 外壳 ---------- */
 
 /* 自绘标题栏：整条可拖动窗口，交互控件挖空。 */
