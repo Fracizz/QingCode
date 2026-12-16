@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { LOCAL_TARGET, type SshTarget, type TargetStateEvent } from '../../../shared/backendApi'
-import { hasUnseenSshFailure, restoreTargetConnection, useTargets } from './targets'
+import { hasUnseenSshFailure, restoreTargetConnection, sidebarTargets, useTargets } from './targets'
 
 const backend = vi.hoisted(() => ({ call: vi.fn(), on: vi.fn(), onBackendRestart: vi.fn() }))
 vi.mock('../lib/backend', async (importOriginal) => ({
@@ -139,4 +139,13 @@ it('只在强制更新回包后展示版本，并区分已是当前版本和失�
   backend.call.mockRejectedValueOnce(new Error('无法确认更新后的 Server 版本'))
   await useTargets.getState().forceUpdate('local')
   expect(useTargets.getState().notice).toBe('无法确认更新后的 Server 版本')
+})
+
+it('侧栏隐藏已禁用的目标，当前选中的也不例外，重新启用后恢复', () => {
+  const remote = (id: string, enabled?: boolean): SshTarget => ({ id, kind: 'ssh', name: id, host: id, port: 22,
+    username: 'user', auth: { kind: 'agent' }, enabled })
+  const ids = (enabled: boolean) => sidebarTargets(
+    [LOCAL_TARGET, remote('side', enabled), remote('current', enabled), remote('kept')], ['side', 'kept'], 'current').map(({ id }) => id)
+  expect(ids(false)).toEqual(['local', 'kept'])
+  expect(ids(true)).toEqual(['local', 'side', 'current', 'kept'])
 })

@@ -9,7 +9,7 @@ import { useMobilePreferences } from '../mobilePreferences'
 import { LONG_PRESS_MS } from '../sortable'
 import { useApp, type AgentSession } from '../store'
 import { MobileCodexTransport } from '../transport'
-import type { Connection } from '../types'
+import type { Connection, Target } from '../types'
 import { useWorkspace, type WorkspaceThread } from '../workspace'
 import { SessionSwitcher } from './SessionSwitcher'
 import { ThreadsPage } from './ThreadsPage'
@@ -99,6 +99,53 @@ it('工作台和切换对话在旧项目缓存清理前也会隐藏已移除目�
     await act(() => useWorkspace.setState({ tab: 'projects' }))
     expect(host.querySelector('.qn-workspace-home')?.textContent).toContain('可用项目')
     expect(host.textContent).not.toContain('旧主机项目')
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(app)
+    useWorkspace.setState(workspace)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('工作台和切换对话隐藏已禁用主机的项目，重新启用后恢复', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const app = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const desktopId = 'disabled-target-desktop'
+  const items = [
+    { id: 'present', targetId: 'local', name: '可用项目', path: '/present', lastOpenedAt: 0 },
+    { id: 'hidden', targetId: 'ssh-off', name: '禁用主机项目', path: '/hidden', lastOpenedAt: 0 },
+  ]
+  const threads: WorkspaceThread[] = items.map((project) => ({
+    id: project.id, title: `${project.name}对话`, preview: '', cwd: project.path, agent: 'codex',
+    updatedAt: 1, targetId: project.targetId, projectId: project.id,
+  }))
+  const targets = (enabled: boolean): Target[] => [{ id: 'local', kind: 'local', name: '本机' },
+    { id: 'ssh-off', kind: 'direct', name: '远端', host: 'example', port: 47390, enabled }]
+  const home = () => host.querySelector('.qn-workspace-home')?.textContent
+  const switcher = () => host.querySelector('.qn-session-sidebar')?.textContent
+  try {
+    await act(() => {
+      useApp.setState({ activeId: desktopId, eventsConnected: false, targets: targets(false), projects: items })
+      useWorkspace.setState({ tab: 'sessions', projects: { [desktopId]: { items, loading: false, error: false, loaded: true } },
+        threads: { [desktopId]: threads } })
+      root.render(<><WorkspaceHome /><SessionSwitcher sidebar onClose={() => {}} /></>)
+    })
+    expect(home()).toContain('可用项目对话')
+    expect(switcher()).toContain('可用项目对话')
+    expect(host.textContent).not.toContain('禁用主机项目')
+    await act(() => useWorkspace.setState({ tab: 'projects' }))
+    expect(home()).toContain('可用项目')
+    expect(host.textContent).not.toContain('禁用主机项目')
+    // 离线冷开时只有缓存的主机列表，也要隐藏。
+    await act(() => useApp.setState({ targets: [], cachedQuotaTargets: targets(false) }))
+    expect(home()).toContain('可用项目')
+    expect(home()).not.toContain('禁用主机项目')
+    await act(() => useApp.setState({ targets: targets(true), cachedQuotaTargets: [] }))
+    expect(home()).toContain('禁用主机项目')
+    expect(switcher()).toContain('禁用主机项目对话')
   } finally {
     await act(() => root.unmount())
     useApp.setState(app)
