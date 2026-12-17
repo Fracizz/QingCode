@@ -1,4 +1,5 @@
 export const githubReleaseRepository = 'Fracizz/QingCode'
+export const githubRepositoryUrl = `https://github.com/${githubReleaseRepository}`
 declare const __QN_GITEE_RELEASE_REPOSITORY__: string | undefined
 const repositoryPattern = /^\w[\w.-]*\/\w[\w.-]*$/
 const configuredRepository = typeof __QN_GITEE_RELEASE_REPOSITORY__ === 'string'
@@ -23,7 +24,7 @@ export type AppUpdate = { version: string; notes: UpdateNotes; assets: UpdateAss
 export type UpdateProgress = { received: number; total?: number }
 
 export const appReleasePages: ReadonlyArray<{ source: UpdateSource; url: string }> = [
-  { source: 'GitHub', url: `https://github.com/${githubReleaseRepository}/releases` },
+  { source: 'GitHub', url: `${githubRepositoryUrl}/releases` },
   ...(giteeReleaseRepository ? [{ source: 'Gitee' as const, url: `https://gitee.com/${giteeReleaseRepository}/releases` }] : []),
 ]
 

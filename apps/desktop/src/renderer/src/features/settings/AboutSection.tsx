@@ -1,5 +1,5 @@
 import { getLocale, t } from '@qn/codex-client'
-import { appReleasePages, orderUpdateSources } from '../../../../../../../packages/protocol/src/appUpdates'
+import { appReleasePages, githubRepositoryUrl, orderUpdateSources } from '../../../../../../../packages/protocol/src/appUpdates'
 import { WebLink } from '../files/LinkMenu'
 import { checkForAppUpdates } from '../updates/AppUpdateDialog'
 import { useSettings } from './settingsStore'
@@ -29,6 +29,9 @@ export function AboutSection() {
             <WebLink key={source} className="qn-button-subtle" href={url}>{source}</WebLink>
           ))}
         </div>
+      </SettingRow>
+      <SettingRow title={t('项目仓库')}>
+        <WebLink className="qn-button-subtle" href={githubRepositoryUrl}>{t('访问 GitHub')}</WebLink>
       </SettingRow>
 
       <div className="mt-3 space-y-2.5">

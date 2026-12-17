@@ -1,5 +1,6 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '访问 GitHub': 'Visit GitHub',
   '正在安装…': 'Installing…',
   '取消安装': 'Cancel installation',
   '安装失败': 'Installation failed',
