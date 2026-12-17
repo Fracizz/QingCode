@@ -1,7 +1,7 @@
 /**
  * Claude 模型/推理强度 → Codex v2 model/list 与 turn/start 覆盖项的纯映射。
  * 模型 id 一律原样交给 Claude 自身解析（别名或 SDK 的 ModelInfo.value）；这里不读取账号/
- * 环境配置、不为了列模型启动会话。Claude 快速模式复用 serviceTier 字段传递，档位 ID 固定为 fast。
+ * 环境配置。Claude 快速模式复用 serviceTier 字段传递，档位 ID 固定为 fast。
  */
 import { asRecord, scalarText, type Json } from '../agentV2'
 import { claudeModelVersion } from './recentModels'
@@ -54,6 +54,29 @@ const STATIC_ALIASES: { id: string; displayName: string; description: string }[]
   { id: 'fable', displayName: 'Fable', description: '适合最难、耗时最长的任务' },
   { id: 'sonnet[1m]', displayName: 'Sonnet (1M)', description: '100 万 token 上下文' },
   { id: 'opusplan', displayName: 'Opus Plan', description: '规划用 Opus、执行用 Sonnet' },
+]
+
+/** 不支持 xhigh 的旧版本。 */
+const LEGACY_EFFORTS: readonly ClaudeEffort[] = ['low', 'medium', 'high', 'max']
+
+/**
+ * CLI `/model` 菜单里的具体版本，顺序、ID 与强度档位取自 Claude Code 2.1.351。
+ * 只在读不到 CLI 模型表且没有缓存时兜底，平时由 modelProbe.ts 读取实际列表。
+ */
+const KNOWN_VERSIONS: { id: string; efforts?: readonly ClaudeEffort[] }[] = [
+  { id: 'claude-opus-5-5' },
+  { id: 'claude-fable-5-2' },
+  { id: 'claude-sonnet-5-5' },
+  { id: 'claude-haiku-5-5' },
+  { id: 'claude-fable-5-1' },
+  { id: 'claude-haiku-4-5-20251001', efforts: [] },
+  { id: 'claude-sonnet-5' },
+  { id: 'claude-opus-5' },
+  { id: 'claude-fable-5' },
+  { id: 'claude-opus-4-8' },
+  { id: 'claude-opus-4-7' },
+  { id: 'claude-opus-4-6', efforts: LEGACY_EFFORTS },
+  { id: 'claude-sonnet-4-6', efforts: LEGACY_EFFORTS },
 ]
 
 export function isEffort(value: unknown): value is ClaudeEffort {
@@ -110,19 +133,27 @@ function v2Model(fields: {
 }
 
 /**
- * 没有真实模型表时的列表：账号默认、目标机最近实际用过的具体版本，再到官方别名。
- * 别名解析到哪个版本取决于 CLI 版本、提供方和用户配置，这里不猜，只列会话记录里确实出现过的 ID。
+ * 没有真实模型表时的列表：账号默认、目标机用过但内置表还没收录的版本、内置的具体版本，再到官方别名。
+ * 别名解析到哪个版本取决于 CLI 版本、提供方和用户配置，这里不猜；旧目标只接受别名，所以仍保留在末尾。
  */
 export function staticModelList(recentModels: readonly string[] = []): Json {
-  const efforts = effortOptions([...CLAUDE_EFFORTS])
-  const row = (id: string, displayName: string, description: string): Json => ({
+  const row = (id: string, displayName: string, description: string, efforts: readonly ClaudeEffort[] = CLAUDE_EFFORTS): Json => ({
     aliasFallback: true,
-    ...v2Model({ id, displayName, description, isDefault: id === DEFAULT_MODEL, efforts }),
+    ...v2Model({ id, displayName, description, isDefault: id === DEFAULT_MODEL, efforts: effortOptions(efforts) }),
   })
   const [first, ...aliases] = STATIC_ALIASES.map((alias) =>
     row(alias.id, alias.displayName, `${ALIAS_NOTE}；${alias.description}`))
-  const recent = recentModels.map((id) => row(id, claudeModelVersion(id)?.displayName ?? id, RECENT_NOTE))
-  return { data: [first, ...recent, ...aliases], nextCursor: null }
+  const versions = KNOWN_VERSIONS.map(({ id, efforts }) => {
+    const version = claudeModelVersion(id)
+    const description = STATIC_ALIASES.find((alias) => alias.id === version?.family)?.description ?? ''
+    return row(id, version?.displayName ?? id, description, efforts)
+  })
+  // 按显示名去重：同一版本的 ID 可能带或不带发布日期。
+  const known = new Set(versions.map((item) => item.displayName))
+  const recent = recentModels
+    .map((id) => row(id, claudeModelVersion(id)?.displayName ?? id, RECENT_NOTE))
+    .filter((item) => !known.has(item.displayName))
+  return { data: [first, ...recent, ...versions, ...aliases], nextCursor: null }
 }
 
 /** Query.supportedModels() 的结果 → v2 model/list；没有有效条目时返回 null 让调用方回退别名。 */

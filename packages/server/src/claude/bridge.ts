@@ -41,6 +41,7 @@ import {
   type ClaudeSettings,
 } from './models'
 import { ClaudeModelCatalog } from './modelCatalog'
+import { probeClaudeModels } from './modelProbe'
 import { recentClaudeModels } from './recentModels'
 import { commandMetadata, SkillsCatalog } from './skills'
 import type { ProjectExtraDirs } from '../projectDirs'
@@ -122,6 +123,8 @@ export interface ClaudeBridgeOptions {
   stateDir?: string
   /** 读取目标机最近用过的模型；注入 deps 的测试默认不读本机会话文件。 */
   recentModels?: (directory?: string) => Promise<string[]>
+  /** 没有活动会话时读取模型表；注入 deps 的测试默认不探测。 */
+  probeModels?: (directory?: string) => Promise<unknown[]>
   /** 目标机保存的项目附加目录，按会话 cwd 交给 additionalDirectories。 */
   extraDirs?: ProjectExtraDirs
 }
@@ -303,6 +306,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (options.requireSameConfiguration) throw new AgentHostError('chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
     this.configDir = directory
     if (options.metadataOnly) {
+      this.configuredPath = explicit
       this.deps ??= this.options.deps ?? await loadSdk()
       this.opened = true
       return { initialize: null }
@@ -428,7 +432,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         quota: new ClaudeQuota(this.statusLineFor(statusLineProfile(directory)), () => this.notifyRateLimits(created)),
         models: new ClaudeModelCatalog(this.modelCache, directory, () => this.opened, () => {
           if (this.opened && created === this.currentScope()) this.notify({ method: 'qingcode/models/updated', params: {} })
-        }, (message) => this.hub.log(message), this.options.recentModels ?? (this.options.deps ? async () => [] : recentClaudeModels)),
+        }, (message) => this.hub.log(message), this.options.recentModels ?? (this.options.deps ? async () => [] : recentClaudeModels),
+        this.options.probeModels ? () => this.options.probeModels!(directory) : this.options.deps ? undefined : () => this.probeModels(directory)),
       }
       this.scopes.set(directory, created)
       scope = created
@@ -496,7 +501,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   }
 
   private async handleRequest(method: string, params: Json, scope: ClaudeScope): Promise<unknown> {
-    // 模型列表不依赖 SDK 会话：无活动会话时也要能给出别名列表（R9 禁止为探测开会话）。
+    // 模型列表不依赖 SDK 会话：无活动会话时只读查询 CLI，失败则给出内置列表。
     if (method === 'model/list') return scope.models.list(() => this.activeModelQuery(scope))
     const cwd = typeof params.cwd === 'string' ? nativeAgentCwd(params.cwd) : undefined
     switch (method) {
@@ -703,6 +708,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       session.mcpChanging = false
       this.touch(session)
     }
+  }
+
+  private async probeModels(directory: string | undefined): Promise<unknown[]> {
+    const { path } = resolveClaudeExecutable(this.configuredPath, { versionOf: () => 'unknown' })
+    return probeClaudeModels(this.requireDeps().query, path, claudeProcessEnv(directory))
   }
 
   private activeModelQuery(scope: ClaudeScope): QueryLike | null {

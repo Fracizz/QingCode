@@ -8,9 +8,14 @@ interface ModelQuery {
   supportedModels?(): Promise<unknown[]>
 }
 
+/** CLI 升级后模型表会变，读到的结果超过此时间就在后台重读；失败后隔一分钟再试。 */
+const PROBE_TTL_MS = 10 * 60_000
+const PROBE_RETRY_MS = 60_000
+
 export class ClaudeModelCatalog {
   private realModels: Json | null = null
   private modelListRequest: Promise<Json> | null = null
+  private nextProbeAt = 0
   private recentRequest: Promise<string[]> | null = null
 
   constructor(
@@ -21,15 +26,36 @@ export class ClaudeModelCatalog {
     private readonly log: (message: string) => void,
     /** 目标机会话记录里最近用过的模型 ID，用来补充别名表。 */
     private readonly recentModels: (directory?: string) => Promise<string[]>,
+    /** 没有活动会话时只读查询 CLI 的模型表，不发送 prompt。 */
+    private readonly probe?: () => Promise<unknown[]>,
   ) {}
 
   /**
-   * 只从用户自己已开启的 query 读真实模型表；没有活动会话时返回最近用过的模型和官方别名，
-   * 绝不为列模型创建 query 或发送 prompt（R9）。真实表按配置目录缓存。
+   * 优先借用用户已开启的 query 读真实模型表，没有时只读查询一次 CLI，绝不发送 prompt（R9）。
+   * 已有结果或缓存时立即返回，后台刷新；都没有才等待查询，失败再给内置表。真实表按配置目录缓存。
    */
   async list(query: () => ModelQuery | null): Promise<Json> {
-    if (this.realModels) return this.realModels
-    return this.read(query()) ?? this.fallbackModels()
+    const active = query()
+    if (active && !this.realModels) return this.read(active) ?? this.fallbackModels()
+    const refresh = active ? null : this.refresh()
+    const known = this.realModels ?? this.cache.get(this.directory)
+    return known ?? refresh ?? this.fallbackModels()
+  }
+
+  private refresh(): Promise<Json> | null {
+    if (this.modelListRequest || !this.probe || Date.now() < this.nextProbeAt) return this.modelListRequest
+    this.nextProbeAt = Date.now() + PROBE_RETRY_MS
+    const probe = this.probe
+    return this.request(async () => {
+      const models = await probe()
+      if (models.length) this.nextProbeAt = Date.now() + PROBE_TTL_MS
+      return models
+    })
+  }
+
+  private request(read: () => Promise<unknown[]>): Promise<Json> {
+    this.modelListRequest ??= this.fetchModels(read).finally(() => { this.modelListRequest = null })
+    return this.modelListRequest
   }
 
   private async fetchModels(read: () => Promise<unknown[]>): Promise<Json> {
@@ -69,10 +95,7 @@ export class ClaudeModelCatalog {
   read(query: ModelQuery | null): Promise<Json> | null {
     const read = query?.supportedModels
     if (!query || !read) return this.modelListRequest
-    this.modelListRequest ??= this.fetchModels(read.bind(query)).finally(() => {
-      this.modelListRequest = null
-    })
-    return this.modelListRequest
+    return this.request(read.bind(query))
   }
 }
 

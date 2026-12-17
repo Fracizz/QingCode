@@ -21,7 +21,7 @@
 | R6 | 多账号轮换、自动切号、共享账号池、把一个账号的额度提供给他人（含经手机网关给第三方用） | 双方条款均禁止共享凭据、规避限额；Anthropic AUP 明确禁止"route requests through consumer subscriptions" |
 | R7 | 自动应答审批、伪造 Agent 不支持的权限模式、默认 `bypassPermissions`/`--dangerously-*` | t3code："Never emulate missing permission modes… do not fake a mode by auto-answering approvals" |
 | R8 | 为绕过沙箱/审批把文件复制进项目目录、改写 Agent 配置文件（`~/.codex/config.toml`、`~/.claude/settings.json`）来放权 | 规避安全措施 |
-| R9 | 后台探测（版本、可用性、额度）时开启会话、启动 MCP、触发 hooks 或登录流程 | t3code 同条；后台无意中消耗额度/触发风控 |
+| R9 | 后台探测时发送 prompt、保存会话、启动 MCP、触发 hooks 或登录流程。只读查询（版本、可用性、模型、命令、额度等）不受限，可为此短暂启动官方 CLI 或 SDK | 后台无意中消耗额度/触发风控；只读查询没有这些副作用 |
 | R10 | 产品、功能、图标使用 "Claude Code"、"Codex" 作为自有名称或仿制其视觉 | 商标/品牌规则（§5） |
 | R11 | 日志、错误报告、遥测中出现 token、API key、完整 prompt 以外的凭据字段 | 已有 `redact()`，新增日志点必须走它 |
 | R12 | 代办任何 Claude 用户的认证变更，或读取其鉴权配置、接触凭据。官方 SDK 和 CLI 同样受此限制。只读状态查询按 §3.2 执行 | 用户在目标机自行管理认证，Claude Code 在运行时使用既有认证 |
@@ -45,9 +45,9 @@ Agent 交互使用下表所列的官方公开能力，须适用于当前集成�
 
 ### 2.1 Claude 对话模式
 
-终端和终端聊天在目标机的同一 PTY 里运行用户已安装的 [官方交互式 CLI](https://code.claude.com/docs/en/cli-reference)，沿用其既有登录和配置。只有用户在该目标明确选择「SDK」后，才可使用[官方 Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 的流式 `query()` 驱动结构化对话。不得另起 `claude -p` 探测。登录、登出与提供方配置仍由用户在官方程序中完成，认证检查按 §3.2 执行。
+终端和终端聊天在目标机的同一 PTY 里运行用户已安装的 [官方交互式 CLI](https://code.claude.com/docs/en/cli-reference)，沿用其既有登录和配置。只有用户在该目标明确选择「SDK」后，才可使用[官方 Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 的流式 `query()` 驱动结构化对话。只读查询按 R9 可短暂启动 CLI 或 SDK，不发送 prompt，也不算启用 SDK 对话。登录、登出与提供方配置仍由用户在官方程序中完成，认证检查按 §3.2 执行。
 
-终端和终端聊天的 `codex.open` 保留元数据握手，返回 `capabilities.chat: false` 和空 `initialize`。结构化对话的请求返回「Claude 只能在终端中使用」和 `chat_unavailable`（JSON-RPC 错误的 `data`）。`model/list` 读原有模型缓存；没有缓存时列出目标机会话文件里各系列最近实际用过的模型版本，以及[官方模型别名](https://code.claude.com/docs/en/model-config)，不推测别名对应的版本。现有终端续接列表和复制会话位置使用 SDK 的 [`listSessions()` 与 `getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/sessions)。聊天视图可按 §2 直接读取 Claude 的 JSONL 会话文件，或使用 [`getSessionMessages()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessionmessages) 等只读 SDK 接口和公开 Hook。额度按 §4 从状态栏接收。
+终端和终端聊天的 `codex.open` 保留元数据握手，返回 `capabilities.chat: false` 和空 `initialize`。结构化对话的请求返回「Claude 只能在终端中使用」和 `chat_unavailable`（JSON-RPC 错误的 `data`）。`model/list` 通过 SDK 初始化结果的 [`supportedModels()`](https://code.claude.com/docs/en/agent-sdk/typescript) 只读获取 CLI 的模型表：不发送 prompt，关闭 hooks、MCP、工具和会话落盘。有缓存时先返回缓存，超过 10 分钟在后台重读。读取失败且没有缓存时，列出内置的 CLI `/model` 菜单版本（取自 2.1.351）、目标机会话文件里最近用过但尚未内置的版本，以及[官方模型别名](https://code.claude.com/docs/en/model-config)，不推测别名对应的版本。现有终端续接列表和复制会话位置使用 SDK 的 [`listSessions()` 与 `getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/sessions)。聊天视图可按 §2 直接读取 Claude 的 JSONL 会话文件，或使用 [`getSessionMessages()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessionmessages) 等只读 SDK 接口和公开 Hook。额度按 §4 从状态栏接收。
 
 SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true`。手机网关只从电脑设置派生此字段。目标确认 `capabilities.chat: true` 后启用主聊和侧聊，模型与权限模式通过 SDK 设置，审批、提问和 MCP 请求交给用户。普通消息使用流式输入。查询列表、模型或额度不创建对话，不为定时任务自动启用 SDK，Claude 的定时额度预热按 §2.2 走交互式 CLI。终端运行期间如需转入 SDK，从原会话分支。
 
@@ -120,7 +120,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - 停止要撤掉尚未处理的排队消息。pi 按官方 `docs/rpc-commands.md` 先 `clear_queue` 再 `abort`；旧版清不掉队列且有未送达引导时结束该持久会话进程。撤回而未回显的引导，客户端按未送达处理，不自动重发。
 - 不由用户输入发起的运行要建立轮次：pi 的 `agent_start` / `turn_start`（以 `agent_settled` 结束，见 pi 包内 `docs/json.md`）。
 - 计划清单：Codex 原生 `turn/plan/updated`。Claude 计划由 CLI 界面展示或经 SDK 工具事件映射。
-- 命令列表只读运行中的会话（pi `get_commands`），不为读取它启动进程（R9）。
+- 命令列表目前只读运行中的会话（pi `get_commands`）。需要时可按 R9 只读查询。
 
 - 手动压缩只在用户确认后执行。Codex 用公开的 [`thread/compact/start`](https://developers.openai.com/codex/app-server)，pi 用官方 RPC `compact`（随安装包提供的 `docs/rpc-commands.md`）。Claude 由用户主动发送 `/compact` 或触发 SDK 压缩。压缩减少上下文占用，已用账号额度不会恢复。
 - Codex 目标与评审分别走稳定的 [`thread/goal/*` 和 `review/start`](https://learn.chatgpt.com/docs/app-server)。目标和评审均由用户显式操作，相关事件沿用对话回放。
