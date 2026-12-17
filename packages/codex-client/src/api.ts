@@ -331,6 +331,7 @@ export async function readThreadHistoryPage(
   threadId: string,
   earlier: ThreadHistoryCursor | null,
   isCurrent?: () => boolean,
+  pageMode: 'normal' | 'recent' = 'normal',
 ): Promise<ThreadHistoryPage> {
   if (earlier && 'items' in earlier) {
     return readTurnItemsPage(rpc, threadId, earlier.turn, earlier.items, earlier.nextTurn, isCurrent)
@@ -338,7 +339,7 @@ export async function readThreadHistoryPage(
   const cursor = earlier?.turns ?? null
   let page: ThreadTurnsListResponse
   try {
-    page = await fitHistoryPage(32, (limit) => rpc.request('thread/turns/list', {
+    page = await fitHistoryPage(pageMode === 'recent' ? 4 : 32, (limit) => rpc.request('thread/turns/list', {
       threadId, cursor, limit, sortDirection: 'desc', itemsView: 'full',
     }), isCurrent)
   } catch (error) {
@@ -366,6 +367,7 @@ export async function openThreadHistory(
   threadId: string,
   mode: 'resume' | 'read',
   isCurrent?: () => boolean,
+  pageMode: 'normal' | 'recent' = 'normal',
 ): Promise<{ thread: Thread; earlier: ThreadHistoryCursor | null }> {
   assertHistoryCurrent(isCurrent)
   let result: ThreadResumeResponse | ThreadReadResponse
@@ -402,7 +404,7 @@ export async function openThreadHistory(
   const cursor = 'turnsBackwardsCursor' in result && typeof result.turnsBackwardsCursor === 'string'
     ? { turns: result.turnsBackwardsCursor } : null
   try {
-    const page = await readThreadHistoryPage(rpc, threadId, cursor, isCurrent)
+    const page = await readThreadHistoryPage(rpc, threadId, cursor, isCurrent, pageMode)
     if (missingRollout) throw missingRollout
     let status = thread.status
     if (status?.type === 'active' && !page.turns.some((turn) => turn.status === 'inProgress')) {

@@ -252,7 +252,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
     const cached = threadListFor(useCodex.getState(), targetId, cwd)
     // 首次显示已收起的项目也需要读取列表来判断蓝点。
     if (targetState === 'ready' && (expanded || !cached) && !cached?.loading) {
-      void refreshThreads({ targetId, cwd })
+      void refreshThreads({ targetId, cwd }, { navigation: true, quiet: true })
     }
   }, [targetState, expanded, refreshThreads, targetId, cwd])
 

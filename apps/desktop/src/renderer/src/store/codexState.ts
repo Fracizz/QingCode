@@ -11,7 +11,7 @@ import type { Annotation } from '../lib/annotations'
 import type { Attachment, SkillRef } from '../lib/attachments'
 import type { BackendCodexTransport } from '../lib/codexTransport'
 import type { ModelPrefs } from '../lib/models'
-import { nextCopyTitle, type ThreadSummary } from '../lib/threads'
+import { nextCopyTitle, threadKey, type ThreadSummary } from '../lib/threads'
 import type { PendingThreadMode } from './pendingQueue'
 
 export type TargetSession = {
@@ -212,13 +212,23 @@ export function pendingDraftFor(state: CodexState, targetId: string, cwd: string
   return draft && draft.targetId === targetId && draft.cwd === cwd ? draft : null
 }
 
-/** 会话所在目录：优先取已加载列表里的线程 cwd，找不到时用当前项目目录。 */
+// 主聊每次状态变化都会查询目录。按不可变列表建立索引，避免每次复制目标上的全部对话。
+const threadDirectories = new WeakMap<ThreadSummary[], Map<string, string>>()
+
 export function threadCwd(state: CodexState, targetId: string, agent: AgentKind, threadId: string): string | null {
-  const thread = Object.values(state.threadLists)
-    .filter((list) => list.targetId === targetId)
-    .flatMap((list) => list.threads)
-    .find((item) => item.agent === agent && item.id === threadId)
-  return thread?.cwd || (state.currentTargetId === targetId ? state.currentCwd : null)
+  const key = threadKey(agent, threadId)
+  const fallback = state.currentTargetId === targetId ? state.currentCwd : null
+  for (const list of Object.values(state.threadLists)) {
+    if (list.targetId !== targetId) continue
+    let index = threadDirectories.get(list.threads)
+    if (!index) {
+      index = new Map(list.threads.map((thread) => [threadKey(thread.agent, thread.id), thread.cwd]))
+      threadDirectories.set(list.threads, index)
+    }
+    const cwd = index.get(key)
+    if (cwd !== undefined) return cwd || fallback
+  }
+  return fallback
 }
 
 /** 分支会话的新标题：在该目标已加载的同 agent 会话里找同名系列，原会话不在列表里时不改名。 */
@@ -262,8 +272,8 @@ export type CodexState = {
   ensureOpen: (targetId: string, agent?: AgentKind) => Promise<boolean>
   /** force 为 true（用户点"重新检测"）时忽略失败冷却，重新打开所有 Agent。 */
   probeAgents: (targetId: string, force?: boolean) => Promise<void>
-  /** quiet：后台定期刷新已加载的列表时不切换 loading，内容不变就不发新状态。 */
-  refreshThreads: (scope?: ThreadListScope, options?: { quiet?: boolean }) => Promise<void>
+  /** quiet 保持已加载的列表稳定。navigation 允许切换项目时复用近期成功结果。 */
+  refreshThreads: (scope?: ThreadListScope, options?: { quiet?: boolean; navigation?: boolean }) => Promise<void>
   listArchivedThreads: (targetId: string, options?: {
     cwd?: string
     signal?: AbortSignal

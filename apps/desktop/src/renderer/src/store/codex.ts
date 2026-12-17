@@ -38,6 +38,7 @@ export {
 export const useCodex = create<CodexState>((set, get) => {
   const sessions = createCodexSessions({ get, set }, {
     onNotification: onSessionNotification,
+    resetThreadLists: (targetId) => threads.resetThreadLists(targetId),
     expireSides: (targetId, agent) => expireSides(targetId, agent),
     flushPending: (chat) => flushPending(chat),
     pausePending: (chat, message) => sending.pausePending(chat, message),
@@ -325,7 +326,7 @@ export const useCodex = create<CodexState>((set, get) => {
         currentAgent: targetId ? draftFor(targetId) : DEFAULT_AGENT,
         error: null,
       })
-      if (refresh && targetId) void get().refreshThreads()
+      if (refresh && targetId) void get().refreshThreads(undefined, { navigation: true, quiet: true })
     },
 
     ensureOpen,

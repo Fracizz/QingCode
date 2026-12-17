@@ -13,7 +13,7 @@ import { Logo } from './Logo'
 import { RightPanelControls } from './RightPanelControls'
 
 /**
- * 工作区标题栏左侧是侧栏开关、品牌、视图分段和终端，右侧是 Agent 额度和右侧面板开关。
+ * 工作区标题栏左侧是品牌、侧栏开关、视图分段和终端，右侧是 Agent 额度和右侧面板开关。
  * 会话标题不放这里，放主区顶栏，这样侧栏收起/展开时标题位置不跳。
  * 目标名不进胶囊：额度属于 Agent 账号，目标已在侧栏和输入框环境行显示。
  */
@@ -37,6 +37,10 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
       style={{ ['--qn-enter-order' as string]: 0 }}
     >
       {side === 'left' && <div className="qn-traffic-spacer" />}
+      <div className="ml-1.5 flex shrink-0 items-center gap-2">
+        <Logo size={16} />
+        <span className="font-semibold tracking-wide text-qn-text">QingCode</span>
+      </div>
       {showWorkspace && (
         <IconButton
           label={collapsed ? t('展开侧栏 (Ctrl+B)') : t('收起侧栏 (Ctrl+B)')}
@@ -47,10 +51,6 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
           <PanelLeft size={16} strokeWidth={1.6} />
         </IconButton>
       )}
-      <div className="ml-1.5 flex shrink-0 items-center gap-2">
-        <Logo size={16} />
-        <span className="font-semibold tracking-wide text-qn-text">QingCode</span>
-      </div>
 
       {showWorkspace && (
         <nav aria-label={t('工作视图')} className="qn-toolbar ml-2 flex shrink-0 gap-0.5 rounded-lg bg-qn-sidebar p-0.5" data-no-drag>

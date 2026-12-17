@@ -1,6 +1,6 @@
 import {
   addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
-  isMessageDeliveryUnconfirmed, isSteerRejected, loadThread, markOptimisticUserFailed, moveOptimisticUsers,
+  isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
   setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
@@ -36,7 +36,7 @@ export function createCodexSending({ get, set }: CodexStore, {
   sessions, threads, sides, submitting,
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'ensureOpen' | 'flushDeltas' | 'patchSession' | 'sessionFor'>
-  threads: Pick<ReturnType<typeof createCodexThreads>, 'checkingCachedHistory' | 'refreshThreadListsFor' | 'rememberLocalThread' | 'threadNavigationToken'>
+  threads: Pick<ReturnType<typeof createCodexThreads>, 'checkingCachedHistory' | 'rememberHistory' | 'refreshThreadListsFor' | 'rememberLocalThread' | 'threadNavigationToken'>
   sides: Pick<ReturnType<typeof createCodexSideChats>, 'dropSide' | 'patchSide' | 'sideHasWork'>
   submitting: Set<string>
 }) {
@@ -361,6 +361,8 @@ export function createCodexSending({ get, set }: CodexStore, {
           }
           const created = await startThread(session.rpc, context.currentCwd ? { cwd: context.currentCwd } : {})
           const createdThreadId = created.thread.id
+          // 本机新建的对话也有完整的实时记录，首次切回即可预览。
+          if (session.openedConfig) threads.rememberHistory(session.openedConfig, createdThreadId)
           const isCurrentDraft = (state: CodexState) => state.currentTargetId === targetId && state.currentCwd === context.currentCwd
             && !state.currentThreadId && state.access.draftRevision === context.access.draftRevision
           flushDeltas(key)
@@ -372,7 +374,9 @@ export function createCodexSending({ get, set }: CodexStore, {
               sendingMessage: { key: pendingSendKey(address) },
               ...(value ? { sessions: { ...state.sessions, [key]: {
                 ...value,
-                state: moveOptimisticUsers(loadThread(value.state, created.thread), DRAFT_THREAD_ID, createdThreadId),
+                state: moveOptimisticUsers(
+                  loadRecentThreadHistory(value.state, created.thread, null, undefined), DRAFT_THREAD_ID, createdThreadId,
+                ),
               } } } : {}),
             }
           })

@@ -215,7 +215,8 @@ export function loadRecentThreadHistory(
       const older = before.items.slice(0, first).filter(({ id }) => !included.has(id))
       if (older.length) {
         next.items = [...older, ...next.items]
-        if (before.historyCursor) next.historyCursor = before.historyCursor
+        // null 表示已读到开头，不能换成短页的游标，导致反复读取已显示的轮次。
+        if (before.historyCursor !== undefined) next.historyCursor = before.historyCursor
       }
     }
   }

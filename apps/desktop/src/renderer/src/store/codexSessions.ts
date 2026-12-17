@@ -32,8 +32,9 @@ const CODEX_RECHECK_BASE_MS = 5_000
 const CODEX_RECHECK_MAX_MS = 60_000
 
 export function createCodexSessions({ get, set }: CodexStore, {
-  onNotification, expireSides, flushPending, pausePending, archiveInactiveLocalThreads,
+  onNotification, resetThreadLists, expireSides, flushPending, pausePending, archiveInactiveLocalThreads,
 }: {
+  resetThreadLists: (targetId: string) => void
   onNotification: (session: TargetSession, notification: ServerNotification) => void
   expireSides: (targetId: string, agent: AgentKind, threadId?: string) => void
   flushPending: (chat: ChatAddress) => Promise<void>
@@ -554,6 +555,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
           return
         }
         if (payload.name === 'server.restarted') {
+          resetThreadLists(payload.targetId)
           for (const session of Object.values(get().sessions)) {
             if (session.targetId !== payload.targetId) continue
             useModels.getState().invalidate(payload.targetId, session.agent)
@@ -606,6 +608,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
       }),
       on('target.state', (payload) => {
         if (payload.state !== 'ready') {
+          resetThreadLists(payload.id)
           // 链路断过之后 agent 进程可能已经换了，下次操作必须重新 codex.open。
           // 失败冷却也一并清掉：重连后目标环境可能已变化（如刚装好 Agent），应立即重新探测。
           for (const session of Object.values(get().sessions)) {
@@ -622,7 +625,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
         }
         void pullThreadUnread(payload.id, (agent, threadId) => viewingThread(get(), { targetId: payload.id, agent, threadId }))
         // 启动时项目可能先于连接恢复，就绪后才能查到这个目录的历史会话。
-        if (get().currentTargetId === payload.id && get().currentCwd) void get().refreshThreads()
+        if (get().currentTargetId === payload.id && get().currentCwd) void get().refreshThreads(undefined, { quiet: true, navigation: true })
         else void get().probeAgents(payload.id)
       }),
     ]
