@@ -544,7 +544,17 @@ describe('模拟网关全链路', () => {
 
     // 下拉刷新是明确请求：未运行的 Agent 也打开读取；这里 pi 未安装，打开失败后只是没有结果。
     const manualDiscovery = vi.spyOn(gateway, 'rpc')
-    const manualThreads = await state().discoverWorkspaceSessions([discoveryProject], true)
+    // 已通过 attach 发现的通道和下拉刷新共用在途请求，无需补开 Codex。
+    const [manualThreads, autoThreads] = await Promise.all([
+      state().discoverWorkspaceSessions([discoveryProject], true),
+      state().discoverWorkspaceSessions([discoveryProject]),
+    ])
+    expect(autoThreads).toEqual(manualThreads)
+    expect(manualDiscovery.mock.calls.filter(([, method, params]) => method === 'codex.send' &&
+      (params as { msg?: { method?: string } }).msg?.method === 'thread/list')).toHaveLength(2)
+    expect(manualDiscovery.mock.calls).not.toContainEqual([
+      edited, 'server.req', { targetId: 'local', method: 'codex.open', params: { agent: 'codex' } },
+    ])
     expect(manualThreads.map((thread) => thread.agent).sort()).toEqual(['claude', 'codex'])
     expect(manualDiscovery.mock.calls).toContainEqual([
       edited, 'server.req', { targetId: 'local', method: 'codex.open', params: { agent: 'pi' } },

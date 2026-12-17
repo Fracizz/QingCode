@@ -154,6 +154,13 @@ export function enabledAgents(settings: MobileAgentSettings | null, targetId: st
   return AGENTS.filter((agent) => prefs[agent]?.enabled !== false)
 }
 
+/** 只有运行环境和 Claude SDK 选择影响会话查询，普通终端与终端聊天共用列表。 */
+export function sessionListConfig(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): string | undefined {
+  if (!enabledAgents(settings, targetId).includes(agent)) return undefined
+  const prefs = settings?.agents[targetId]?.[agent]
+  return JSON.stringify([prefs?.runtimeId, agent === 'claude' && prefs?.terminalView === 'sdk'])
+}
+
 /** 优先使用该目标的默认 Agent，不可用时退回第一个可用的。 */
 export function pickDefaultAgent(
   preferred: AgentKind | null | undefined,

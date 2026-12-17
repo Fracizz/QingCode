@@ -1,7 +1,7 @@
 import { isActiveThread, isTargetDisabled, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { terminalLinkOf, useAgentTerminals } from './agentTerminals'
-import { AGENTS, mobileChatEnabled, hasListedTitle, sessionKey } from './agents'
+import { AGENTS, sessionListConfig, mobileChatEnabled, hasListedTitle, sessionKey, type MobileAgentSettings } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { errorCode, parseProjects, parseStoredRecord } from './state'
@@ -183,13 +183,19 @@ function persistWorkspace(onError?: () => void) {
   }).catch(() => onError?.())
 }
 
-/** 下拉刷新最多等这么久就收起提示，较慢的目标返回后照常更新列表。 */
-const MANUAL_REFRESH_WAIT_MS = 6_000
+function groupByTarget(items: Project[]) {
+  const targets = new Map<string, Project[]>()
+  for (const project of items) {
+    const group = targets.get(project.targetId)
+    if (group) group.push(project)
+    else targets.set(project.targetId, [project])
+  }
+  return targets
+}
 
 async function refreshWorkspaceSessions(connection: Connection, items: Project[], manual: boolean, agent?: AgentKind): Promise<void> {
   // 各目标、各 Agent 分开查询，先返回的先显示，不等最慢的那个。
-  const targets = new Map<string, Project[]>()
-  for (const project of items) targets.set(project.targetId, [...targets.get(project.targetId) ?? [], project])
+  const targets = groupByTarget(items)
   const { sessions } = useApp.getState()
   const tasks = [...targets].flatMap(([targetId, projects]) => (agent ? [agent] : AGENTS).map((kind) => ({
     opened: sessions[sessionKey(targetId, kind)]?.opened === true,
@@ -201,11 +207,23 @@ async function refreshWorkspaceSessions(connection: Connection, items: Project[]
   }
   // 下拉刷新会启动尚未运行的 Agent，可能要好几秒。已打开的读完即结束，其余在后台补上。
   const opened = tasks.filter((task) => task.opened)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  await Promise.race([
-    Promise.all((opened.length ? opened : tasks).map(({ done }) => done)),
-    new Promise<void>((resolve) => { timer = setTimeout(resolve, MANUAL_REFRESH_WAIT_MS) }),
-  ]).finally(() => clearTimeout(timer))
+  await Promise.all((opened.length ? opened : tasks).map(({ done }) => done))
+}
+
+// 偏好切换只补查受影响的通道。显示方式等与列表无关的设置不触发全量重读。
+async function refreshChangedAgents(connection: Connection, items: Project[], before: MobileAgentSettings | null) {
+  const after = useApp.getState().agentSettings
+  if (before === after) return
+  const tasks: Promise<void>[] = []
+  for (const [targetId, projects] of groupByTarget(items)) {
+    for (const kind of AGENTS) {
+      const next = sessionListConfig(after, targetId, kind)
+      if (next && next !== sessionListConfig(before, targetId, kind)) {
+        tasks.push(discoverSessions(connection, projects, true, kind))
+      }
+    }
+  }
+  await Promise.all(tasks)
 }
 
 async function discoverSessions(connection: Connection, items: Project[], manual: boolean, agent: AgentKind): Promise<void> {
@@ -283,8 +301,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     // 下拉刷新先按已有项目查找会话，不等项目列表和设置返回；两者有变化时再补查。
     const known = refreshSettings && showsSessions() && cached?.loaded ? cached.items : []
     const early = known.length ? refreshWorkspaceSessions(connection, known, true) : undefined
-    const agentConfig = () => JSON.stringify(useApp.getState().agentSettings?.agents)
-    const priorAgents = agentConfig()
+    const priorAgents = useApp.getState().agentSettings
     const settings = refreshSettings ? useApp.getState().loadAgentSettings('refresh') : undefined
     try {
       let items: Project[]
@@ -300,22 +317,34 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         }
         const app = useApp.getState()
         items = filterWorkspaceTargets(parseProjects(data), app.activeId === desktopId ? app.targets : [])
+        // 网关返回同一份项目时保留数组引用，避免重算分组和重写整份会话缓存。
+        if (cached?.loaded && cached.items.length === items.length && items.every((project, index) => {
+          const old = cached.items[index]!
+          return old.id === project.id && old.targetId === project.targetId && old.name === project.name &&
+            old.path === project.path && old.lastOpenedAt === project.lastOpenedAt && old.trusted === project.trusted
+        })) items = cached.items
         projectListReadAt.set(connection, Date.now())
         patch({ items, loading: false, loaded: true })
-        persistWorkspace()
+        if (items !== cached?.items) persistWorkspace()
       }
       if (!showsSessions()) return
-      if (!early) {
-        await refreshWorkspaceSessions(connection, items, refreshSettings)
-        return
-      }
+      if (!refreshSettings) return refreshWorkspaceSessions(connection, items, false)
       const searched = new Set(known.map(projectScope))
       const added = items.filter((project) => !searched.has(projectScope(project)))
+      // 新项目可能已经用上刚返回的设置，按各批次实际使用的配置决定是否补查。
+      const addedAgents = useApp.getState().agentSettings
       await Promise.all([
         early,
         added.length ? refreshWorkspaceSessions(connection, added, true) : undefined,
-        settings?.then(() => agentConfig() !== priorAgents && showsSessions()
-          ? refreshWorkspaceSessions(connection, items, true) : undefined),
+        settings?.then(async () => {
+          if (!showsSessions() || !useApp.getState().connections.includes(connection)) return
+          if (addedAgents === priorAgents) return refreshChangedAgents(connection, items, priorAgents)
+          const retained = items.filter((project) => searched.has(projectScope(project)))
+          await Promise.all([
+            refreshChangedAgents(connection, retained, priorAgents),
+            refreshChangedAgents(connection, added, addedAgents),
+          ])
+        }),
       ])
     } catch {
       // 本次连接已读到过项目时保留列表、不弹错误条；不更新读取时间，下次进入或刷新会重读。

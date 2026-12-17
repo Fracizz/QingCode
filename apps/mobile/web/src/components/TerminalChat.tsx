@@ -92,11 +92,11 @@ export function TerminalChat({
   // 引导和插入不占用 action，单独记一笔；草稿放回输入框之后才算本次发送结束。
   const [liveSending, setLiveSending] = useState(false)
   const reportSending = useContext(TerminalLaunchSending)
-  const sendToken = useRef({})
+  const sendToken = useMemo(() => ({ termId, sessionId, kind: info.agent?.kind }), [termId, sessionId, info.agent?.kind])
   const sendingNow = !!state?.sending || action === 'send' || liveSending
   // 离开终端页时仍在发送，页面转入后台继续核对与投递，结束后再卸载。
-  useEffect(() => { reportSending?.(sendToken.current, sendingNow) }, [reportSending, sendingNow])
-  useEffect(() => () => reportSending?.(sendToken.current, false), [reportSending])
+  useLayoutEffect(() => { reportSending?.(sendToken, sendingNow) }, [reportSending, sendToken, sendingNow])
+  useLayoutEffect(() => () => reportSending?.(sendToken, false), [reportSending, sendToken])
   const [actionError, setActionError] = useState<string | null>(null)
   const [rejectedCommand, setRejectedCommand] = useState<string>()
   const [quoteDraft, quote] = useState<string | null>(null)

@@ -179,6 +179,43 @@ it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览�
   expect(progress()).toBeNull()
 })
 
+it('终端发送截图时只有路径也只显示一个文件名，点按行内标签打开原图', async () => {
+  const name = 'Screenshot_2026-12-17-23-49-58-61.jpg'
+  const path = `/work/.qingcode/terminal-paste/upload-${name}`
+  const item = { kind: 'user' as const, id: 'pending-image', text: `偶现这个 [${name}] 问题`, images: [path], pending: true }
+  const openFile = vi.fn()
+  useApp.setState({ openFile })
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, submission: { item }, sending: true, delivery: 'sending' }), dispose() {},
+  }))
+  await mount('chat')
+  await act(() => flushXterm())
+  const bubble = host.querySelector('[data-chat-entry="pending-image"] .qn-user-bubble')!
+  expect(bubble.querySelectorAll('button')).toHaveLength(1)
+  const link = bubble.querySelector<HTMLButtonElement>('button.qn-user-attachment')!
+  expect(link.getAttribute('aria-label')).toBe(`查看图片：${name}`)
+  await act(() => link.click())
+  expect(openFile).toHaveBeenCalledWith({ path }, { targetId: 'local', cwd: '/work' })
+})
+
+it('终端图文混发时保留未引用的路径附件，行内预览仍指向对应的内嵌图片', async () => {
+  const src = 'data:image/png;base64,iVBORw0KGgo='
+  const item = {
+    kind: 'user' as const, id: 'mixed-images', images: ['/work/a.jpg', src, '/work/c.jpg'],
+    text: '对比 [a.jpg] 和 [b.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [a.jpg]\n2. [b.png]\n3. [c.jpg]',
+  }
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, items: [item] }), dispose() {},
+  }))
+  await mount('chat')
+  await act(() => flushXterm())
+  const bubble = host.querySelector('[data-chat-entry="mixed-images"] .qn-user-bubble')!
+  expect(bubble.querySelectorAll('[aria-label="查看图片：a.jpg"]')).toHaveLength(1)
+  expect(bubble.querySelector('button[aria-label="查看图片：c.jpg"]')).toBeTruthy()
+  await act(() => bubble.querySelector<HTMLButtonElement>('button.qn-user-attachment[aria-label="查看图片：b.png"]')!.click())
+  expect(host.querySelector('dialog[open] img')?.getAttribute('src')).toBe(src)
+})
+
 it('终端历史复用聊天缩略图和行内预览，工作过程仅在结束后折叠', async () => {
   const src = 'data:image/png;base64,iVBORw0KGgo='
   const items: TerminalChatState['items'] = [

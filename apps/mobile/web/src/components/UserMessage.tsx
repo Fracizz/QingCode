@@ -43,7 +43,8 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
   const timestamp = formatSentTime(item.sentAt)
   const body = userMessageDraft(parsed)
   const files = userFileReferences(item, parsed)
-  const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean }>()
+  const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean; imageIndex?: number }>()
+  const inlineOnlyImages = new Set<number>()
   for (const { name, path } of files) {
     const token = attachmentReferenceText(name)
     if (attachmentLinks.has(token)) continue
@@ -57,7 +58,7 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
     const location = !preview && fileActions ? parseFileHref(src, fileActions.cwd) : null
     const open = preview ? () => imagePreviewTriggers.current.get(index)?.click()
       : fileActions && location && isImagePath(location.path) ? () => fileActions.openFile(location) : undefined
-    if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview })
+    if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview, imageIndex: index })
     return { src, alt: parsed.images[index] ?? t('附件图片 {index}', { index: index + 1 }) }
   })
   const parts = sentMessageParts(parsed.text, parsed.skills, item.answeredQuestions)
@@ -84,6 +85,8 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
     }
     const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
     if (link) {
+      // 只有路径时，行内标签已展示文件名。内嵌图片仍需缩略图来打开和切换预览。
+      if (link.imageIndex !== undefined && !link.preview) inlineOnlyImages.add(link.imageIndex)
       const displayName = imagePlaceholder(link.name).slice(1, -1)
       const tooltip = displayName === text.slice(1, -1) ? undefined : link.name
       const label = <><link.Icon className="qn-reference-icon" aria-hidden />{displayName}</>
@@ -153,9 +156,9 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
             {expanded ? t('收起') : t('展开全文')}
           </button>
         )}
-        {images.length > 0 && <div className="mt-1 flex flex-wrap gap-2">
+        {images.length > inlineOnlyImages.size && <div className="mt-1 flex flex-wrap gap-2">
           <ImagePreviewGroup>
-            {images.map(({ src, alt }, index) => <MessageImage key={index} src={src} alt={alt} buttonRef={(button) => {
+            {images.map(({ src, alt }, index) => !inlineOnlyImages.has(index) && <MessageImage key={index} src={src} alt={alt} buttonRef={(button) => {
               if (button) imagePreviewTriggers.current.set(index, button)
               else imagePreviewTriggers.current.delete(index)
             }} />)}

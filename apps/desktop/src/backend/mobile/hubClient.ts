@@ -1,8 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { request } from 'node:http'
+import { Agent, request } from 'node:http'
 import { connect as connectTcp, isIP } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { connect as connectTls } from 'node:tls'
+import { connect as connectTls, TLSSocket } from 'node:tls'
 import type { HubDevice } from '../../shared/backendApi'
 import { formatAddress, isValidHost, parsePort } from './link'
 
@@ -85,7 +85,16 @@ export class HubClient {
   /** 旧版 Hub 不认识 batch 字段会回 400，之后这个客户端只按单条领取。 */
   private batchWait = true
 
-  constructor(private readonly address: HubAddress) {}
+  // 每个中继独享连接池。长轮询结束后，下一次轮询或 Upgrade 可以直接取用已握手的连接。
+  private readonly agent = new Agent({ keepAlive: true, maxFreeSockets: 1 })
+
+  constructor(private readonly address: HubAddress) {
+    const { host, port } = address
+    this.agent.createConnection = () => connectTls({
+      host, port, ...(isIP(host) ? {} : { servername: host }),
+      rejectUnauthorized: false, minVersion: 'TLSv1.2', ALPNProtocols: ['http/1.1'],
+    })
+  }
 
   async listDevices(key: string): Promise<HubDevice[]> {
     const response = record(await this.request('/v1/devices', key))
@@ -154,18 +163,13 @@ export class HubClient {
     const payload = options.body === undefined ? '' : JSON.stringify(options.body)
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(new HubError('Hub 请求已取消。'))
-      const socket = connectTls({
-        host, port, ...(isIP(host) ? {} : { servername: host }),
-        rejectUnauthorized: false, minVersion: 'TLSv1.2', ALPNProtocols: ['http/1.1'],
-      })
-      const timer = setTimeout(() => fail(new HubError('等待 Hub 响应超时。')), options.timeout ?? REQUEST_TIMEOUT)
       function clear(): void {
         clearTimeout(timer)
         signal?.removeEventListener('abort', abort)
       }
       function fail(error: HubError): void {
         clear()
-        socket.destroy()
+        req.destroy()
         reject(error)
       }
       function abort(): void {
@@ -174,60 +178,67 @@ export class HubClient {
       function transportError(): void {
         fail(new HubError('无法连接到 Hub。'))
       }
-      signal?.addEventListener('abort', abort, { once: true })
-      socket.on('error', transportError)
-      socket.once('secureConnect', () => {
-        const cert = socket.getPeerCertificate()
-        const expected = Buffer.from(fingerprint, 'hex')
-        if (!cert.raw || expected.length !== 32 || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
-          return fail(new HubError('Hub 证书指纹与登录码不一致。'))
-        }
-        // 在证书指纹验证之前不创建 HTTP 请求，也不会发出 Authorization。
-        const req = request({
-          hostname: host, port, path, method: options.body === undefined ? 'GET' : 'POST',
-          createConnection: () => socket,
-          headers: {
-            Host: formatAddress(host, port),
-            Authorization: `Bearer ${secret}`,
-            Connection: upgrade ? 'Upgrade' : 'close',
-            ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
-            ...(upgrade ? { Upgrade: UPGRADE } : {}),
-          },
-        }, (res) => {
-          const status = res.statusCode ?? 0
-          if (status < 200 || status >= 300) return fail(httpError(status))
-          if (upgrade) return fail(invalidResponse())
-          const chunks: Buffer[] = []
-          let length = 0
-          res.on('data', (chunk: Buffer) => {
-            length += chunk.length
-            if (length > MAX_RESPONSE) return fail(invalidResponse())
-            chunks.push(chunk)
-          })
-          res.once('error', transportError)
-          res.once('end', () => {
-            try {
-              const result: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-              clear()
-              resolve(result)
-            } catch {
-              fail(invalidResponse())
-            }
-          })
+      const req = request({
+        hostname: host, port, path, method: options.body === undefined ? 'GET' : 'POST',
+        agent: this.agent,
+        headers: {
+          Host: formatAddress(host, port),
+          ...(upgrade
+            ? { Connection: 'Upgrade', Upgrade: UPGRADE }
+            : { Connection: path === '/v1/wait' ? 'keep-alive' : 'close' }),
+          ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+        },
+      }, (res) => {
+        const status = res.statusCode ?? 0
+        if (status < 200 || status >= 300) return fail(httpError(status))
+        if (upgrade) return fail(invalidResponse())
+        const chunks: Buffer[] = []
+        let length = 0
+        res.on('data', (chunk: Buffer) => {
+          length += chunk.length
+          if (length > MAX_RESPONSE) return fail(invalidResponse())
+          chunks.push(chunk)
         })
-        req.once('error', transportError)
-        req.once('upgrade', (res, upgraded, head) => {
-          if (!upgrade || res.statusCode !== 101 || res.headers.upgrade?.toLowerCase() !== UPGRADE) {
-            return fail(invalidResponse())
+        res.once('error', transportError)
+        res.once('end', () => {
+          try {
+            const result: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+            clear()
+            resolve(result)
+          } catch {
+            fail(invalidResponse())
           }
-          // 仅转发流保留半关闭，普通 HTTP 响应沿用连接关闭语义。
-          upgraded.allowHalfOpen = true
-          upgraded.pause()
-          clear()
-          // 保留错误监听，直到调用方接管已升级的字节流。
-          resolve({ socket: upgraded, head } satisfies Upgraded)
         })
-        req.end(payload || undefined)
+      })
+      const timer = setTimeout(() => fail(new HubError('等待 Hub 响应超时。')), options.timeout ?? REQUEST_TIMEOUT)
+      signal?.addEventListener('abort', abort, { once: true })
+      req.once('error', transportError)
+      req.once('upgrade', (res, upgraded, head) => {
+        if (!upgrade || res.statusCode !== 101 || res.headers.upgrade?.toLowerCase() !== UPGRADE) {
+          return fail(invalidResponse())
+        }
+        // Upgrade 会将该连接移出池，之后只承载这一条中继流。
+        upgraded.allowHalfOpen = true
+        upgraded.pause()
+        clear()
+        upgraded.once('error', () => upgraded.destroy())
+        resolve({ socket: upgraded, head } satisfies Upgraded)
+      })
+      req.once('socket', (socket) => {
+        if (!(socket instanceof TLSSocket)) return fail(invalidResponse())
+        // 新连接和复用连接都先核对指纹，再写入凭据并发送 HTTP 请求。
+        const send = () => {
+          if (req.destroyed) return
+          const cert = socket.getPeerCertificate()
+          const expected = Buffer.from(fingerprint, 'hex')
+          if (!cert?.raw || expected.length !== 32 || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
+            return fail(new HubError('Hub 证书指纹与登录码不一致。'))
+          }
+          req.setHeader('Authorization', `Bearer ${secret}`)
+          req.end(payload || undefined)
+        }
+        if (req.reusedSocket) send()
+        else socket.once('secureConnect', send)
       })
     })
   }
