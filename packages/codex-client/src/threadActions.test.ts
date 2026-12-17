@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { CodexRpc } from './rpc'
-import { goalDraftChanges, reviewTarget, watchThreadGoal } from './threadActions'
+import { goalDraftChanges, watchThreadGoal } from './threadActions'
 import type { ThreadGoal } from './codex-types'
 
 const current: ThreadGoal = {
@@ -43,13 +43,8 @@ it('推送的新目标优先于尚未返回的快照，用户暂停与清除携�
   rpc.dispose()
 })
 
-it('调整预算时保留现有目标用量，支持清空预算与选择四种评审范围', () => {
+it('调整预算时保留现有目标用量，支持清空预算', () => {
   expect(goalDraftChanges('补齐验收', '', current)).toEqual({ tokenBudget: null })
   expect(goalDraftChanges('补齐验收', '2e4', current)).toBeUndefined()
   expect(goalDraftChanges(' 带回归测试 ', '8000', current)).toEqual({ objective: '带回归测试', tokenBudget: 8000, status: 'active' })
-  expect(reviewTarget('uncommittedChanges', '')).toEqual({ type: 'uncommittedChanges' })
-  expect(reviewTarget('baseBranch', ' origin/main ')).toEqual({ type: 'baseBranch', branch: 'origin/main' })
-  expect(reviewTarget('commit', 'abcd123')).toEqual({ type: 'commit', sha: 'abcd123', title: null })
-  expect(reviewTarget('commit', 'no commit')).toBeUndefined()
-  expect(reviewTarget('custom', '检查回归用例')).toEqual({ type: 'custom', instructions: '检查回归用例' })
 })

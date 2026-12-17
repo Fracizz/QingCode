@@ -422,8 +422,8 @@ export class MobileRpc {
   private async turnParams(method: 'codex.send' | 'mobile.turn.start', params: unknown): Promise<unknown> {
     if (isRecord(params) && isRecord(params.msg) && isRecord(params.msg.params)) {
       const { method: request, params: args } = params.msg
-      const mayStartWork = request === 'review/start' || (request === 'thread/goal/set' &&
-        (args.status !== 'paused' || args.objective !== undefined || args.tokenBudget !== undefined))
+      const mayStartWork = request === 'thread/goal/set' &&
+        (args.status !== 'paused' || args.objective !== undefined || args.tokenBudget !== undefined)
       if (mayStartWork && typeof params.targetId === 'string' && typeof args.threadId === 'string' &&
           await this.requiresDefaultAccess(params.targetId, 'codex', args.threadId)) {
         throw new RouterError('forbidden', '项目未信任')

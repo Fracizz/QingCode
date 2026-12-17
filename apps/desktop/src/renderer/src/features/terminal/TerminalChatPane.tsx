@@ -50,7 +50,7 @@ import { terminalDelivery } from './terminalDelivery'
 import { useTerminalBackgroundTasks } from './useTerminalBackgroundTasks'
 import { buildAnnotatedMessage } from '../../lib/annotations'
 import { readImage } from '../../lib/attachmentIo'
-import { attachmentsBlocking, filterSlashItems, uniqueImageName, type FileAttachment, type ImageAttachment, type SlashItem } from '../../lib/attachments'
+import { attachmentsBlocking, uniqueImageName, type FileAttachment, type ImageAttachment, type SlashItem } from '../../lib/attachments'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../../lib/layout'
 import { useUi } from '../../store/ui'
 import { useComposerShortcuts } from '../composer/shortcuts'
@@ -206,6 +206,7 @@ export function TerminalChatPane({
     return { ...preview, kind: 'image', id: item.id, name: item.name, targetPath: item.targetPath }
   }), [attachments, restoredPreviews])
   const [actionError, setActionError] = useState<string | null>(null)
+  const [rejectedCommand, setRejectedCommand] = useState<string>()
   const [interrupting, setInterrupting] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
   const submitting = useRef(false)
@@ -453,12 +454,11 @@ export function TerminalChatPane({
     ...localCommands.map((item) => ({ name: item.name, description: item.description, id: 'local:' + item.name, kind: 'native' as const })),
     ...terminalCommandOptions(state).map((item) => ({ ...item, id: item.name, kind: 'native' as const })),
   ]
-  const choosingSkill = slashDraft && !/\s/u.test(text.trimStart())
   if (completeSkill) {
     for (const item of state?.skills ?? []) slashItems.push({ ...item, id: 'skill:' + item.name, kind: 'skill' })
   }
-  const showUnsupported = unsupported && !(choosingSkill &&
-    (state?.skillsLoading || filterSlashItems(slashItems, text.trimStart().slice(1)).length))
+  // 打字途中不提示：点过发送且正文没改时才说明去向。
+  const showUnsupported = unsupported && rejectedCommand === text
 
   const upload = async (files: File[], batch: FileAttachment[]) => {
     const chat = controller.current
@@ -612,6 +612,10 @@ export function TerminalChatPane({
       runLocalCommand(local.name)
       setDraft((current) => current.text === input ? { ...current, text: '' } : current)
       return true
+    }
+    if (unsupported) {
+      setRejectedCommand(input)
+      return false
     }
     if (state?.working) return sendDuringTurn(value, mode === 'immediate' ? 'insert' : mode)
     if ((!writable && ((!canResume && !canStash) || value !== text)) || pending || submitting.current) return false
@@ -797,7 +801,7 @@ export function TerminalChatPane({
             }),
           } : {
             attachments: displayAttachments, imageSupport: { allowed: true, reason: null },
-            blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable && !canQueue && !canResume && !canStash
+            blockedReason: pending ?? (!unsupported && !writable && !canQueue && !canResume && !canStash
               ? t('请到终端检查提示或未发送的输入。') : null),
             onAddFiles: ready ? addFiles : undefined,
             // 草稿附件只有目标路径，这里只接收从消息或主聊草稿复制来的原文件。

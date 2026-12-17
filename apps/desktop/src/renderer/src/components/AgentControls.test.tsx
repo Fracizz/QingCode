@@ -4,7 +4,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApprovalView, FileRewindResult } from '@qn/codex-client'
 import { ApprovalCard } from './ApprovalCard'
-import { CodexThreadActions } from './CodexThreadActions'
 import type { ThreadActionRpc } from '@qn/codex-client'
 import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
@@ -40,21 +39,6 @@ afterEach(async () => {
 })
 
 const button = (label: string) => Array.from(host.querySelectorAll('button')).find((item) => item.textContent === label)
-
-it('Codex 评审在确认后才提交，失败仍可重试', async () => {
-  const request = vi.fn().mockRejectedValueOnce(new Error('暂时无法评审')).mockResolvedValue({})
-  const rpc = { request, onNotification: () => () => undefined } as ThreadActionRpc
-  const close = vi.fn()
-  await act(() => root.render(<CodexThreadActions action="review" rpc={rpc} threadId="t" offline={false}
-    untrusted={false} reviewBlocked={null} onClose={close} />))
-  expect(request).not.toHaveBeenCalled()
-  await act(() => button('开始评审')!.click())
-  expect(request).toHaveBeenCalledWith('review/start', { threadId: 't', target: { type: 'uncommittedChanges' } })
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe('暂时无法评审')
-  expect(close).not.toHaveBeenCalled()
-  await act(() => button('开始评审')!.click())
-  expect(close).toHaveBeenCalledOnce()
-})
 
 it.each([
   ['行内编号', '范围： ① 接入； ② 上报。'],

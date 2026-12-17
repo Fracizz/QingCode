@@ -303,9 +303,9 @@ describe('聊天发送方式', () => {
   })
 
   it('斜杠命令不引导，转入排队，本轮结束后发送', async () => {
-    expect(await steer('/review 保留结论')).toBe(true)
+    expect(await steer('/goal 保留结论')).toBe(true)
     expect(methods()).toEqual([])
-    expect(pending().map((item) => item.text)).toEqual(['/review 保留结论'])
+    expect(pending().map((item) => item.text)).toEqual(['/goal 保留结论'])
     notifyTurn('turn/completed', 'active', 'completed')
     await vi.waitFor(() => expect(pending()).toEqual([]))
     expect(methods()).toEqual(['turn/start'])

@@ -1,10 +1,10 @@
 import { ChatFind } from './ChatFind'
 import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { ChevronDown, GitBranch, ListChecks, Maximize2, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
+import { ChevronDown, GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
-import type { CodexThreadAction, ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, codexQuotaBlocked, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import type { ItemView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -19,7 +19,6 @@ import { sidePromotionBlock } from '../store/codexState'
 import { supportsTemporarySideFork, usesPersistentSideFork } from '../store/codexSideChats'
 import { prefsFor, useModels } from '../store/models'
 import { useCwdUntrusted } from '../store/projectTrust'
-import { useRateLimits } from '../store/rateLimits'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
 import { useThreadPrefs } from '../store/threadPrefs'
@@ -84,7 +83,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const [preferredWidth, setPreferredWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH)
   const [availableWidth, setAvailableWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH + 48)
   const [confirmEnd, setConfirmEnd] = useState(false)
-  const [threadAction, setThreadAction] = useState<CodexThreadAction | null>(null)
+  const [goalOpen, setGoalOpen] = useState(false)
   const { docked, min, max, width } = sideChatLayout(preferredWidth, availableWidth)
   const contentWidthClassName = useUi((state) => CHAT_CONTENT_WIDTH_CLASS[state.chatWidth])
 
@@ -150,7 +149,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const capabilities = AGENT_CAPABILITIES[agent]
   const untrusted = useCwdUntrusted(sideTargetId ?? null, sideCwd)
-  const quotaBlocked = useRateLimits((s) => capabilities.nativeReview && !!sideTargetId && codexQuotaBlocked(s.byTarget[sideTargetId]?.snapshot))
   const compactionStarting = useCodex((s) => !!chatKey && !!s.compacting[chatKey])
   const compactionQueued = useCodex((s) => !!chatKey && !!s.pendingSends[chatKey]?.some((item) => item.compact))
   const activeItems = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
@@ -219,7 +217,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
 
   useLayoutEffect(() => {
     setConfirmEnd(false)
-    setThreadAction(null)
+    setGoalOpen(false)
   }, [ownerKey, sideOpen, sideThreadId])
 
   if (!sideOpen || !sideTargetId || !sideAgent) return null
@@ -249,10 +247,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     : t('分支历史将保留，可在会话列表中继续。')
   const access = sessionAccessOptions(agent).find((option) => option.mode ===
     (untrusted ? 'default' : resolveAccessMode(agent, accessDefaults, accessMode)))
-  const reviewBlocked = offline ? t('请先连接当前 Agent') : untrusted ? t('项目未信任')
-    : quotaBlocked ? t('当前额度已用完')
-    : running || sending || !!queueLength || !!approvals.length || compacting || side.busy || side.ending
-      ? t('请先等待当前操作结束') : null
 
   const header = (
     <ChatSideHeader title={chatTitle || (side.forked ? t('分支对话') : t('侧边对话'))} subtitle={<>
@@ -265,16 +259,14 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           </span>
       </>} tools={<>
         <ChatFindButton />
-        {rpc && sideThreadId && !side.expired && (canFork || capabilities.nativeReview || (capabilities.threadGoals && side.forked)) && (
+        {rpc && sideThreadId && !side.expired && (canFork || (capabilities.threadGoals && side.forked)) && (
           <Menu>
             <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
             <MenuContent align="end">
               {canFork && <MenuItem icon={<GitBranch size={15} />} disabled={offline || side.busy || side.ending || side.restoring}
                 onSelect={() => void useCodex.getState().forkThread(sideThreadId, sideAgent)}>{t('创建分支对话')}</MenuItem>}
               {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={15} />} disabled={offline}
-                onSelect={() => setThreadAction('goal')}>{t('对话目标')}</MenuItem>}
-              {capabilities.nativeReview && <MenuItem icon={<ListChecks size={15} />} disabled={!!reviewBlocked}
-                onSelect={() => setThreadAction('review')}>{t('Codex 代码评审')}</MenuItem>}
+                onSelect={() => setGoalOpen(true)}>{t('对话目标')}</MenuItem>}
             </MenuContent>
           </Menu>
         )}
@@ -316,9 +308,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       )}
       <ChatFind chatKey={chatKey ?? ownerKey} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
         header={header} cursor={historyCursor} loadEarlier={() => loadSideHistory(() => {})} onJump={jumpToEntry}>
-      {threadAction && rpc && sideThreadId && !side.expired && (
-        <CodexThreadActions key={chatKey ?? undefined} action={threadAction} rpc={rpc} threadId={sideThreadId}
-          offline={offline} untrusted={untrusted} reviewBlocked={reviewBlocked} onClose={() => setThreadAction(null)} />
+      {goalOpen && rpc && sideThreadId && !side.expired && (
+        <CodexThreadActions key={chatKey ?? undefined} rpc={rpc} threadId={sideThreadId}
+          offline={offline} untrusted={untrusted} onClose={() => setGoalOpen(false)} />
       )}
       <ChatReadingArea history={history} contentWidthClassName={contentWidthClassName}
         layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])} onAdd={addSideAnnotation}>

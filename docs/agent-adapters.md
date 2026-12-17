@@ -123,7 +123,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - 命令列表目前只读运行中的会话（pi `get_commands`）。需要时可按 R9 只读查询。
 
 - 手动压缩只在用户确认后执行。Codex 用公开的 [`thread/compact/start`](https://developers.openai.com/codex/app-server)，pi 用官方 RPC `compact`（随安装包提供的 `docs/rpc-commands.md`）。Claude 由用户主动发送 `/compact` 或触发 SDK 压缩。压缩减少上下文占用，已用账号额度不会恢复。
-- Codex 目标与评审分别走稳定的 [`thread/goal/*` 和 `review/start`](https://learn.chatgpt.com/docs/app-server)。目标和评审均由用户显式操作，相关事件沿用对话回放。
+- Codex 目标走稳定的 [`thread/goal/*`](https://learn.chatgpt.com/docs/app-server)，由用户显式操作，相关事件沿用对话回放。
 - pi 透过官方 RPC 显示扩展通知、重试和已运行会话的 `get_session_stats` 累计读数。压缩说明通过 `compact.customInstructions` 发送。MCP 登录仍由目标机的 pi 处理。参见 [pi RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)。
 
 - Codex 额度使用官方 `account/rateLimits/read` 与 `account/rateLimits/updated`。Claude 接收已有 SDK 会话的限额事件和[官方 CLI 状态栏](https://code.claude.com/docs/en/statusline)上报的五小时和每周窗口，按配置目录缓存并推送；缺少读数时显示暂无数据。读取额度不启动进程。pi 只提供会话用量。每个会话的 `get_session_stats` 至少间隔 2 分钟，间隔内合并补读，本轮用量仍随事件上报。

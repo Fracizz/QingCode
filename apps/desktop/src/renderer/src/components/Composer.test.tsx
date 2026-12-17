@@ -500,7 +500,7 @@ it('运行中默认排队，支持右键选择与备用快捷键，保留手动�
     await act(() => useRunningSend.setState({ preference: 'steer' }))
     await render('/project-check 补充')
     expect(button('引导')).not.toBeNull()
-    await render('/review')
+    await render('/goal')
     expect(button('排队')).not.toBeNull()
 
     onSend.mockClear()

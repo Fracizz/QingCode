@@ -98,6 +98,7 @@ export function TerminalChat({
   useEffect(() => { reportSending?.(sendToken.current, sendingNow) }, [reportSending, sendingNow])
   useEffect(() => () => reportSending?.(sendToken.current, false), [reportSending])
   const [actionError, setActionError] = useState<string | null>(null)
+  const [rejectedCommand, setRejectedCommand] = useState<string>()
   const [quoteDraft, quote] = useState<string | null>(null)
   const [composing, setComposing] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
@@ -439,7 +440,7 @@ export function TerminalChat({
           }} />}
       notices={<>
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
-        {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&
+        {working && !blocked && !canQueue && !unsupportedCommand && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
         {!decision && (blocked
           ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal}
@@ -477,8 +478,11 @@ export function TerminalChat({
           } : undefined}
           terminal={{
             input, desktopId, state, onComposition: setComposing, available: canInput,
-            busy: !!action || !!state?.sending, canSend: working ? canQueue : !!canSend, canInsert,
-            submit: (mode) => working ? sendDuringTurn(mode === 'immediate' ? 'insert' : mode) : submit(),
+            busy: !!action || !!state?.sending, canSend: unsupportedCommand ? canInput && !composing && !action && !state?.sending : working ? canQueue : !!canSend, canInsert,
+            submit: async (mode) => {
+              if (unsupportedCommand) return setRejectedCommand(message)
+              await (working ? sendDuringTurn(mode === 'immediate' ? 'insert' : mode) : submit())
+            },
             images: draft.images.map((image) => ({
               name: image.name, preview: image.preview,
               remove: () => setDraft((current) => ({
@@ -486,7 +490,7 @@ export function TerminalChat({
               })),
             })),
             pickImages, uploading,
-            commandNotice: unsupportedCommand && !state?.skillsLoading && !blocked && !state?.notice &&
+            commandNotice: unsupportedCommand && rejectedCommand === message && !state?.skillsLoading && !blocked && !state?.notice &&
               <Note message={t('请在终端中输入命令。')} actionLabel={t('转到终端')} onAction={onTerminal} />,
           }}
           toolbar={<>

@@ -55,9 +55,9 @@ it('引导不可用时消息转入排队，打断失败时留在队首，结果�
     expect(view()?.status).toBe('running')
     methods.length = 0
 
-    await expect(advance(state().send('/review 看一下', [], false, 'steer'), 60)).resolves.toBe(true)
+    await expect(advance(state().send('/goal 看一下', [], false, 'steer'), 60)).resolves.toBe(true)
     expect(methods).toEqual([])
-    expect(queue().map((item) => item.text)).toEqual(['/review 看一下'])
+    expect(queue().map((item) => item.text)).toEqual(['/goal 看一下'])
     await expect(state().steerQueuedSend(queue()[0]!.id)).resolves.toBe(false)
     expect(methods).toEqual([])
     state().removeQueuedSend(queue()[0]!.id)

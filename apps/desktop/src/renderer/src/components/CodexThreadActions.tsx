@@ -1,24 +1,21 @@
-import { Check } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
-  goalDraftChanges, goalStatusLabel, REVIEW_TARGETS, reviewTarget, reviewTargetInputLabel, t, threadActionError, translateMessage,
-  watchThreadGoal, type CodexThreadAction, type GoalChanges, type ReviewTarget, type ThreadActionRpc, type ThreadGoal,
+  goalDraftChanges, goalStatusLabel, t, threadActionError, translateMessage,
+  watchThreadGoal, type GoalChanges, type ThreadActionRpc, type ThreadGoal,
 } from '@qn/codex-client'
 import { ErrorNote, Modal } from './ui'
 
 export type CodexThreadActionProps = {
-  action: CodexThreadAction
   rpc: ThreadActionRpc
   threadId: string
   offline: boolean
   untrusted: boolean
-  reviewBlocked: string | null
   onClose: () => void
 }
 
 export function CodexThreadActions(props: CodexThreadActionProps) {
-  return <Modal title={props.action === 'goal' ? t('对话目标') : t('Codex 代码评审')} onClose={props.onClose} width="max-w-lg">
-    {props.action === 'goal' ? <GoalForm {...props} /> : <ReviewForm {...props} />}
+  return <Modal title={t('对话目标')} onClose={props.onClose} width="max-w-lg">
+    <GoalForm {...props} />
   </Modal>
 }
 
@@ -91,51 +88,6 @@ function GoalForm({ rpc, threadId, offline, untrusted }: CodexThreadActionProps)
           onClick={() => void update({ status: 'active' })}>{t('恢复目标')}</button>}
         <button type="submit" className="qn-button" disabled={disabled || untrusted || !changes}>{t('保存目标')}</button>
       </>}
-    </div>
-  </form>
-}
-
-function ReviewForm({ rpc, threadId, reviewBlocked, onClose }: CodexThreadActionProps) {
-  const [type, setType] = useState<ReviewTarget['type']>('uncommittedChanges')
-  const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const target = reviewTarget(type, value)
-
-  async function submit() {
-    if (busy || !target || reviewBlocked) return
-    setBusy(true)
-    setError(null)
-    try {
-      await rpc.request('review/start', { threadId, target })
-      onClose()
-    } catch (err) {
-      setError(translateMessage(threadActionError(err)))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void submit() }}>
-    <fieldset className="grid grid-cols-2 gap-2" disabled={busy}>
-      <legend className="mb-2 text-ui-md">{t('评审范围')}</legend>
-      {REVIEW_TARGETS.map(({ type: option, label }) => (
-        <button key={option} type="button" aria-pressed={option === type}
-          className="qn-button-subtle flex items-center gap-2 text-left aria-pressed:bg-qn-nav-selected"
-          onClick={() => { setType(option); setValue('') }}>
-          {label}{option === type && <Check size={14} className="shrink-0" aria-hidden />}
-        </button>
-      ))}
-    </fieldset>
-    {type !== 'uncommittedChanges' && <label className="block text-ui-md">{reviewTargetInputLabel(type)}
-      <textarea rows={type === 'custom' ? 3 : 1} className="qn-input mt-1 w-full py-2" value={value} disabled={busy}
-        onChange={(event) => setValue(event.target.value)} />
-    </label>}
-    {error && <ErrorNote message={error} />}
-    {reviewBlocked && <p className="text-qn-muted">{reviewBlocked}</p>}
-    <div className="flex justify-end gap-2">
-      <button type="button" className="qn-button-subtle" onClick={onClose}>{t('取消')}</button>
-      <button type="submit" className="qn-button" disabled={busy || !target || !!reviewBlocked}>{t('开始评审')}</button>
     </div>
   </form>
 }

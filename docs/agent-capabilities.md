@@ -63,7 +63,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | pi 扩展展示 | — | — | ◐ | 官方 RPC 状态、文本组件及标为可见的自定义消息。输入框前后随扩展状态更新 |
 | Agent 提问 | ◐ | ✓ | ✓ | Claude 支持原终端、终端聊天和 SDK 提问卡片，pi 使用扩展对话框。 |
 | 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
-| 会话目标与原生评审 | — | ✓ | — | Codex 的稳定 `thread/goal/*` 和 `review/start`。临时侧聊支持评审，目标需要持久会话 |
+| 会话目标 | — | ✓ | — | Codex 的稳定 `thread/goal/*`。目标需要持久会话 |
 | QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 `qingcode-cli` Skill 安装到 Agent 官方用户级技能目录，Agent 通过当前会话的 CLI 前缀读取帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
 | MCP elicitation | ◐ | ✓ | — | Claude 在终端或 SDK 提问卡片回答。 |
 | MCP 状态 | ◐ | ✓ | ◐ | Codex 用 `mcpServerStatus/list`。pi 借用已就绪的空闲会话读取原生 `/mcp`。 |

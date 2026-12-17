@@ -129,7 +129,7 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
       return { ok: false, code: 'invalid_params', message: '压缩说明无效' }
     }
     if (isCodexThreadActionMethod(inner) && !validCodexThreadActionParams(inner, args)) {
-      return { ok: false, code: 'invalid_params', message: '无效的对话目标或评审参数' }
+      return { ok: false, code: 'invalid_params', message: '无效的对话目标参数' }
     }
     if (inner === 'qingcode/claude/quota/read') {
       if (!isRecord(args) || (args.mode !== 'cache' && args.mode !== 'detail')) {

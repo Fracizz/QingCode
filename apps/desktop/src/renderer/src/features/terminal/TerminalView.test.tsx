@@ -550,8 +550,10 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     const pathText = '/server-mgmt/ccusage 新增重启'
     await act(() => chat.state?.({ ...state, pathMessages: false }))
     await typeSlash(pathText)
+    expect(host.textContent).not.toContain('请在终端中输入命令。')
+    await press('发送')
     expect(host.textContent).toContain('请在终端中输入命令。')
-    expect(button('发送').disabled).toBe(true)
+    expect(input().value).toBe(pathText)
     await act(() => chat.state?.({ ...state, pathMessages: true }))
     expect(host.textContent).not.toContain('请在终端中输入命令。')
     await press('发送')
