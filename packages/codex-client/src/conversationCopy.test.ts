@@ -1,7 +1,8 @@
 import { expect, it, vi } from 'vitest'
+import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import type { CodexRpcLike } from './api'
 import type { ThreadView } from './conversation'
-import { readConversationMarkdown, readConversationStoragePath } from './conversationCopy'
+import { readConversationMarkdown, readConversationStoragePath, readTerminalConversationMarkdown } from './conversationCopy'
 
 it('把未加载的旧消息按时间顺序和当前消息一起复制，不改变界面历史', async () => {
   const view: ThreadView = {
@@ -63,4 +64,43 @@ it.each([
 it('返回另一个会话时拒绝复制其路径', async () => {
   const request = vi.fn().mockResolvedValue({ thread: { id: 'other', path: '/sessions/other.jsonl' } })
   await expect(readConversationStoragePath({ request }, 'thread')).rejects.toThrow('返回的对话与所选对话不一致')
+})
+
+const terminal = { termId: 'pty', sessionId: 'session', title: '报告', agent: 'Claude' }
+const page = (value: Partial<TerminalChatReadResult>): TerminalChatReadResult => ({ entries: [], writable: false, revision: '0', ...value })
+
+it('终端聊天按游标读完会话记录，按时间顺序只复制对话正文', async () => {
+  const read = vi.fn(async ({ before }: { before?: string }) => before
+    ? page({ entries: [{ kind: 'user', id: 'first', text: '第一条', imageCount: 1 }, { kind: 'tool', id: 'tool', toolId: 'tool', name: 'Bash', command: 'pwd' }] })
+    : page({ before: 'older', entries: [{ kind: 'thinking', id: 'think', text: '思考' }, { kind: 'assistant', id: 'reply', text: '**回复**' }] }))
+  await expect(readTerminalConversationMarkdown({ read, ...terminal })).resolves
+    .toBe('# 报告\n\n## 用户\n\n第一条\n\n图片附件（1）\n\n## Claude\n\n**回复**\n')
+  expect(read.mock.calls).toEqual([[{ termId: 'pty', sessionId: 'session' }], [{ termId: 'pty', sessionId: 'session', before: 'older' }]])
+})
+
+it('终端会话记录短暂读不到时重读，仍失败、游标失效或不前进时不返回部分内容', async () => {
+  vi.useFakeTimers()
+  try {
+    const latest = page({ before: 'older', entries: [{ kind: 'assistant', id: 'reply', text: '回复' }] })
+    const retried = vi.fn().mockResolvedValueOnce(page({ unavailable: true })).mockResolvedValue({ ...latest, before: undefined })
+    const copied = readTerminalConversationMarkdown({ read: retried, ...terminal })
+    await vi.runAllTimersAsync()
+    await expect(copied).resolves.toContain('回复')
+    for (const [older, message] of [
+      [page({ unavailable: true }), '暂时读不到会话记录'], [{ ...latest, reset: true }, '会话记录已变化'], [latest, '分页未前进'],
+    ] as const) {
+      const failed = expect(readTerminalConversationMarkdown({ read: vi.fn().mockResolvedValue(older).mockResolvedValueOnce(latest), ...terminal }))
+        .rejects.toThrow(message)
+      await vi.runAllTimersAsync()
+      await failed
+    }
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('终端新会话还没有记录时按空对话处理', async () => {
+  const read = vi.fn().mockResolvedValue(page({ unavailable: true, newChat: true }))
+  await expect(readTerminalConversationMarkdown({ read, ...terminal })).resolves.toBeNull()
+  expect(read).toHaveBeenCalledOnce()
 })

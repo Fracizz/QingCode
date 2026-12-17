@@ -29,6 +29,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const globalAccessModes = useApp((state) => state.agentSettings?.globalAccessModes)
   const connected = useApp((state) => state.eventsConnected)
   const remove = useApp((state) => state.removeQueuedSend)
+  const move = useApp((state) => state.moveQueuedSend)
   const retry = useApp((state) => state.retryQueuedSend)
   const beginEdit = useApp((state) => state.beginQueuedEdit)
   const saveEdit = useApp((state) => state.editQueuedSend)
@@ -184,6 +185,11 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   return (
     <>
       <ChatQueueCard mobile count={queue.length} paused={!!first?.error}
+        sort={{
+          rows: queue.map((item) => ({ id: item.id, fixed: item.sending || item.saving || steeringId === item.id || resumingId === item.id })),
+          disabled: queueOffline || !!edit || !!destination || queue.some(waitingForLegacyRelay),
+          onMove: move,
+        }}
         status={first?.relayAccepted ? <Badge>{t('电脑代发')}</Badge> : !connected ? <Badge tone="warn">{t('等待重连')}</Badge> : undefined}
         beforeList={
         first?.error && (
@@ -207,7 +213,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
             const legacyRelay = waitingForLegacyRelay(message)
             const busy = steering || resuming || legacyRelay || message.sending || message.saving
             return (
-              <ChatQueueRow mobile key={message.id} leading={access && AccessIcon && (
+              <ChatQueueRow mobile key={message.id} sortId={message.id} leading={access && AccessIcon && (
                 <AccessIcon size={14} strokeWidth={1.9} role="img" aria-label={access.label}
                   className={`shrink-0 ${access.warning ? 'text-qn-danger' : 'text-qn-warn'}`} />
               )} actions={<>

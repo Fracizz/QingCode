@@ -107,3 +107,20 @@ it('「新对话开始 / 新对话继续」出队后把正文和图片交给新�
   expect(replaceQueue).toHaveBeenCalledExactlyOnceWith([], 'v1')
   expect(start).toHaveBeenCalledExactlyOnceWith(item)
 })
+
+it('拖动后按当前版本提交新顺序；待核对时不可拖动', async () => {
+  const replaceQueue = vi.fn(async () => true)
+  const controller = { replaceQueue } as unknown as TerminalChatController
+  const [a, b] = ['甲', '乙'].map((text) => ({ text, images: [] }))
+  await act(() => root.render(<Harness state={working({ queueItems: [a!, b!] })} controller={controller} />))
+  const grips = () => [...host.querySelectorAll<HTMLElement>('[data-queue-grip]')]
+  const altDown = () => act(async () => {
+    grips()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }))
+  })
+  await altDown()
+  expect(replaceQueue).toHaveBeenCalledExactlyOnceWith([b, a], 'v1')
+  await act(() => root.render(<Harness state={working({ queueItems: [a!, b!], queueUnverified: true })} controller={controller} />))
+  expect(grips()[0]!.getAttribute('aria-disabled')).toBe('true')
+  await altDown()
+  expect(replaceQueue).toHaveBeenCalledTimes(1)
+})

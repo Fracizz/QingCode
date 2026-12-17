@@ -37,7 +37,6 @@ import {
   prependThreadHistory,
   projectPathKey,
   QUOTA_ACTIVITY_EVENT,
-  readConversationMarkdown,
   readConversationStoragePath,
   readEarlierPlan,
   readQuotaActivity,
@@ -360,8 +359,6 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   restoreLocalConversation: (chat?: SavedChat) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
   readStoragePath: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<string | null>
-  /** 不打开对话页，直接读完整会话导出 Markdown；终端聊天的「对话操作」使用。 */
-  readConversationText: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'> & { title: string }) => Promise<string | null>
   archiveConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   /** 归档无法打开的对话；目标机也找不到它时改为只在手机上归档。 */
   archiveMissingThread: (missing: MissingThread) => Promise<void>
@@ -2837,17 +2834,6 @@ export const useApp = create<AppState>((set, get, api) => {
       })
       if (epoch !== desktopConnection.desktopEpoch) throw new Error(t('电脑连接已切换'))
       return path
-    },
-
-    readConversationText: async (targetId, thread) => {
-      const epoch = desktopConnection.desktopEpoch
-      const isCurrent = () => epoch === desktopConnection.desktopEpoch
-      const text = await desktopConnection.whileConnected(async () => {
-        const session = await conversationSession(targetId, thread.agent, epoch)
-        return readConversationMarkdown({ rpc: session.rpc, threadId: thread.id, title: thread.title, agent: agentLabel(thread.agent), isCurrent })
-      })
-      if (!isCurrent()) throw new Error(t('电脑连接已切换'))
-      return text
     },
 
     archiveConversation: async (targetId, thread) => {

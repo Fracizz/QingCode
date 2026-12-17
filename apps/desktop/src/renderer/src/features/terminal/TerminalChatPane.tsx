@@ -700,7 +700,7 @@ export function TerminalChatPane({
     </IconButton>}
     {!showDeliveryCard && subagentLauncher}
   </>
-  const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} sessionId={sessionId} title={forkTitle}
+  const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} termId={termId} sessionId={sessionId} title={forkTitle}
     fork={state?.history?.hasUser ? fork : undefined} rewind={compact || state?.history?.hasUser ? history.rewind : undefined}
     side={canSide && !sideExists ? () => void useTerminalSideChats.getState().open(sideOwner, sideRequest()) : undefined} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)

@@ -1088,6 +1088,20 @@ it('手机终端聊天不保留顶部工具栏，定位引用时展开查找栏'
   expect(toolbar()).toBeNull()
 })
 
+it('未启用 SDK 时，从终端操作复制完整对话只读终端会话记录', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), dispose() {} }))
+  await mount('chat')
+  const base = request.getMockImplementation()!
+  request.mockImplementation(async (...args) => args[1] === 'mobile.term.chatRead'
+    ? { entries: [{ kind: 'user', id: 'u', text: '检查项目' }, { kind: 'assistant', id: 'a', text: '已完成' }], writable: true, revision: '0' }
+    : base(...args))
+  await terminalAction('复制完整对话为 Markdown')
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('# 未命名对话\n\n## 用户\n\n检查项目\n\n## Claude\n\n已完成\n'))
+  expect(request).toHaveBeenCalledWith(project, 'mobile.term.chatRead', { termId: 'claude-pty', sessionId: 'session-a' }, 'desktop')
+})
+
 it('从终端操作触屏查找正文，切回终端只提供输出搜索，草稿不变', async () => {
   const methods = ['showModal', 'close'] as const
   for (const name of methods) Object.defineProperty(HTMLDialogElement.prototype, name, {

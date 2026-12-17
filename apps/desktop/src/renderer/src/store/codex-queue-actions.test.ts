@@ -75,6 +75,25 @@ describe('排队消息操作', () => {
     expect(pending().map((item) => item.text)).toEqual(['第一条'])
   })
 
+  it('排序后按新顺序发送，暂停的队列换了队首仍保持暂停', async () => {
+    const { send, movePendingSend, retryPendingSend } = useCodex.getState()
+    for (const text of ['第一条', '第二条', '第三条']) await send(text, chat)
+    movePendingSend(chat, pending()[2]!.id, pending()[0]!.id, 'before')
+    expect(pending().map((item) => item.text)).toEqual(['第三条', '第一条', '第二条'])
+    notifyTurn('turn/completed', 'active', 'interrupted')
+    const reason = pending()[0]!.error
+    expect(reason).toBeTruthy()
+    movePendingSend(chat, pending()[0]!.id, pending()[1]!.id, 'after')
+    await Promise.resolve()
+    expect(methods()).toEqual([])
+    expect(pending().map((item) => [item.text, item.error])).toEqual([
+      ['第一条', reason], ['第三条', undefined], ['第二条', undefined],
+    ])
+    retryPendingSend(chat)
+    await vi.waitFor(() => expect(methods()).toEqual(['turn/start']))
+    expect(calls()[0]?.params.input).toMatchObject([{ type: 'text', text: '第一条' }])
+  })
+
   it('插入排队消息：打断当前一轮后立即发送，其余消息继续排队且不暂停', async () => {
     const reply = backend.send.getMockImplementation()
     backend.send.mockImplementation((agent, request) => {

@@ -4,6 +4,8 @@ import { dropIndex, edgeScrollDelta, shiftFor } from '@qn/codex-client/browser/s
 import type { ListPlacement } from '../../lib/listOrder'
 
 type Row = { id: string; group: number }
+/** contained：被拖行不越出列表首尾，在列表外松手也按预览落位，适合只有几行高的列表。 */
+type Options = { contained?: boolean }
 type Move = (id: string, anchorId: string, placement: ListPlacement) => void
 export type SidebarSortProps = Pick<DOMAttributes<HTMLElement>, 'onPointerDown' | 'onClickCapture' | 'onKeyDown'>
 
@@ -34,7 +36,8 @@ function compactRows(list: HTMLElement, source: HTMLElement, scroller: HTMLEleme
 
 function trackSort(
   event: React.PointerEvent<HTMLElement>, source: HTMLElement, list: HTMLElement, scroller: HTMLElement,
-  rows: readonly Row[], index: number, { onStart, onEnd, move }: { onStart: () => void; onEnd: () => void; move: Move },
+  rows: readonly Row[], index: number,
+  { onStart, onEnd, move, contained }: { onStart: () => void; onEnd: () => void; move: Move } & Options,
 ) {
   const button = event.currentTarget
   const { pointerId, clientY: startY } = event
@@ -53,7 +56,13 @@ function trackSort(
 
   function update() {
     const scrollOffset = scroller.scrollTop - startScroll
-    const offset = y - startY + scrollOffset + (compacted?.offset ?? 0)
+    let offset = y - startY + scrollOffset + (compacted?.offset ?? 0)
+    if (contained) {
+      // 被拖行越出末尾会撑大滚动区域，短列表会因此不停滚动。
+      const [top, height] = slots[index]!
+      const [lastTop, lastHeight] = slots.at(-1)!
+      offset = Math.max(slots[0]![0] - top, Math.min(lastTop + lastHeight - top - height, offset))
+    }
     // 收起导致的位移不触发换位，等鼠标或自动滚动继续移动后再计算落点。
     if (awaitingMovement && Math.abs(y - activationY + scrollOffset) >= dragThreshold) awaitingMovement = false
     const candidate = awaitingMovement ? index : dropIndex(slots, index, offset)
@@ -68,7 +77,10 @@ function trackSort(
 
   function scroll() {
     frame = 0
-    const delta = edgeScrollDelta(scroller.getBoundingClientRect(), x, y)
+    const bounds = scroller.getBoundingClientRect()
+    const delta = contained
+      ? edgeScrollDelta(bounds, bounds.left, Math.max(bounds.top, Math.min(bounds.bottom, y)))
+      : edgeScrollDelta(bounds, x, y)
     const before = scroller.scrollTop
     scroller.scrollTop += delta
     if (before === scroller.scrollTop) return
@@ -111,7 +123,7 @@ function trackSort(
     window.removeEventListener('pointercancel', cancel)
     window.removeEventListener('blur', stop)
     window.removeEventListener('keydown', escape)
-    button.removeEventListener('lostpointercapture', cancel)
+    button.removeEventListener('lostpointercapture', lostCapture)
     if (button.hasPointerCapture?.(pointerId)) button.releasePointerCapture(pointerId)
     delete list.dataset.sorting
     delete source.dataset.dragging
@@ -120,12 +132,14 @@ function trackSort(
     onEnd()
   }
   function cancel(e: PointerEvent) { if (e.pointerId === pointerId) stop() }
+  // 触屏按下时图标会先隐式捕获指针，改由按钮捕获时图标的失去事件冒泡上来，不能当作取消。
+  function lostCapture(e: PointerEvent) { if (e.target === button) cancel(e) }
   function escape(e: KeyboardEvent) { if (e.key === 'Escape') stop() }
   function finish(e: PointerEvent) {
     if (e.pointerId !== pointerId) return
     if (!items.length) return stop()
     const bounds = scroller.getBoundingClientRect()
-    const inside = e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom
+    const inside = contained || e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom
     y = e.clientY
     update()
     const released = source.getBoundingClientRect().top
@@ -141,11 +155,11 @@ function trackSort(
   window.addEventListener('pointercancel', cancel)
   window.addEventListener('blur', stop)
   window.addEventListener('keydown', escape)
-  button.addEventListener('lostpointercapture', cancel)
+  button.addEventListener('lostpointercapture', lostCapture)
   return stop
 }
 
-export function useSidebarSort(rows: readonly Row[], move: Move) {
+export function useSidebarSort(rows: readonly Row[], move: Move, { contained }: Options = {}) {
   const cleanup = useRef<(() => void) | null>(null)
   const suppressClick = useRef(false)
   const latestMove = useRef(move)
@@ -183,6 +197,7 @@ export function useSidebarSort(rows: readonly Row[], move: Move) {
           onStart: () => { suppressClick.current = true },
           onEnd: () => { cleanup.current = null },
           move: (...args) => latestMove.current(...args),
+          contained,
         })
       },
       onClickCapture(event) {

@@ -1,18 +1,20 @@
 import { AGENT_CAPABILITIES, type AgentKind } from '@qn/protocol'
-import { readConversationMarkdown, readConversationStoragePath, t } from '@qn/codex-client'
+import { readConversationStoragePath, readTerminalConversationMarkdown, t, type TerminalChatRpc } from '@qn/codex-client'
 import { Copy, FileText, GitBranch, MessageSquarePlus, MoreHorizontal, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 import { agentLabel, sessionKey } from '../../lib/agents'
+import { call } from '../../lib/backend'
 import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
 import { useCodex } from '../../store/codex'
 
-/** 与主聊「对话操作」一致的复制入口。只读会话记录和存储路径，不创建 SDK 对话。 */
-export function TerminalConversationMenu({ targetId, agent, sessionId, title, fork, rewind, side }: {
+/** 与主聊「对话操作」一致的复制入口。只读会话记录和存储路径，未启用 SDK 时同样可用。 */
+export function TerminalConversationMenu({ targetId, agent, termId, sessionId, title, fork, rewind, side }: {
   targetId: string
   agent: AgentKind
+  termId: string
   sessionId: string
   title: () => string | undefined
   fork?: () => void
@@ -25,13 +27,17 @@ export function TerminalConversationMenu({ targetId, agent, sessionId, title, fo
     if (busy) return
     setBusy(true)
     const notice = (text: string) => useCodex.setState({ notice: text })
-    try {
+    const readStoragePath = async () => {
       if (!await useCodex.getState().ensureOpen(targetId, agent)) throw new Error(t('请先连接当前 Agent'))
       const session = useCodex.getState().sessions[sessionKey(targetId, agent)]
       const rpc = session?.opened ? session.rpc : undefined
-      const content = format === 'storagePath'
-        ? await readConversationStoragePath(rpc, sessionId, agent)
-        : await readConversationMarkdown({ rpc, threadId: sessionId, title: title() ?? '', agent: agentLabel(agent), isCurrent: () => true })
+      return readConversationStoragePath(rpc, sessionId, agent)
+    }
+    try {
+      const content = format === 'storagePath' ? await readStoragePath() : await readTerminalConversationMarkdown({
+        read: (params) => call('server.req', { targetId, method: 'term.chatRead', params }) as ReturnType<TerminalChatRpc['read']>,
+        termId, sessionId, title: title() || t('未命名对话'), agent: agentLabel(agent),
+      })
       if (!content) {
         notice(format === 'storagePath' ? t('当前对话没有可用的存储路径') : t('当前对话没有可复制的消息'))
         return

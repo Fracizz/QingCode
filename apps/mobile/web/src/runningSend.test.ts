@@ -84,6 +84,12 @@ it('引导不可用时消息转入排队，打断失败时留在队首，结果�
     expect(methods).toEqual(['turn/interrupt'])
     expect(queue().map((item) => item.text)).toEqual(['打断修正', '被拒绝的补充'])
     expect(queue()[0]?.error).toBe('打断未成功，消息已保留在队列')
+
+    const [failed, rest] = queue()
+    await expect(state().moveQueuedSend(failed!.id, rest!.id, 'after')).resolves.toBe(true)
+    expect(queue().map((item) => [item.text, item.error])).toEqual([
+      ['被拒绝的补充', '队列已暂停'], ['打断修正', '打断未成功，消息已保留在队列'],
+    ])
     expect(view()?.status).toBe('running')
   } finally {
     controller.stop()
