@@ -1,6 +1,6 @@
 export default {
   '定时任务': 'Scheduled tasks',
-  '选择技能': 'Select skill',
+  '没有匹配的技能': 'No matching skills',
   '当前项目没有可选技能': 'No skills available in this project',
   '切换定时任务面板': 'Toggle scheduled tasks',
   '新建任务': 'New task',
@@ -71,7 +71,7 @@ export default {
   '请填写任务名称。': 'Enter a task name.',
   '请选择已启用的 Agent。': 'Select an enabled agent.',
   '请填写每次运行时要发送的提示词。': 'Enter the prompt to send on each run.',
-  '输入每次运行时要发送给 Agent 的消息': 'Enter the message to send to the agent on each run',
+  '输入每次运行时要发送给 Agent 的消息，输入 / 选择技能': 'Enter the message to send to the agent on each run. Type / to choose a skill',
   '请填写运行时间。': 'Enter a run time.',
   '请填写时区。': 'Enter a time zone.',
   '频率': 'Frequency',

@@ -215,8 +215,8 @@ export class ScheduleRunner {
         return
       }
       const skills = scheduleSkillsInPrompt(active.prompt, active.skills)
-      // Codex 显式调用使用美元前缀，Claude 和 pi 的桥根据技能输入补上原生斜杠前缀。
-      const text = formatScheduleSkillTokens(active.prompt, skills, active.agent === 'codex' ? '$' : '')
+      // Codex 由技能输入完成调用，正文与普通对话一样保留斜杠标记。Claude 和 pi 的桥根据技能输入补上原生斜杠前缀。
+      const text = formatScheduleSkillTokens(active.prompt, skills, active.agent === 'codex' ? '/' : '')
       const input: TurnStartParams['input'] = skills.map((skill) => ({ type: 'skill', ...skill }))
       if (text) input.push({ type: 'text', text, text_elements: [] })
       active.sending = true

@@ -24,7 +24,7 @@ import {
 } from './scheduleApi'
 import { useScheduleModels } from './useScheduleModels'
 import { FieldName, ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
-import { SchedulePrompt } from './SchedulePrompt'
+import { SchedulePrompt, useScheduleSkills } from './SchedulePrompt'
 import { systemTimeZone, timeZoneOptions } from './timeZones'
 
 function projectOption(project: ScheduleProject) {
@@ -86,6 +86,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const agents = agentsFor(kind)
   const [agent, setAgent] = useState<AgentKind>(task?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
   const [resetCreditAcknowledged, setResetCreditAcknowledged] = useState(false)
+  const knownSkills = useScheduleSkills(targetId, agent, cwd)?.items
   const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId ? 'continue' : 'new')
   const [threadId, setThreadId] = useState(task?.threadId ?? '')
   const threadList = useCodex((state) => threadListFor(state, targetId, cwd))
@@ -198,7 +199,8 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         // 预热的提示词、对话、技能与模型都由目标机按最小开销固定；重置卡任务不发提示词，也没有定时规则。
         prompt: custom ? prompt : resetCredit ? '' : SCHEDULE_WARMUP_PROMPT,
         threadId: custom && continuing ? threadId : null,
-        skills: custom ? scheduleSkillsInPrompt(prompt, pickedSkills) : [],
+        // 手输的已知技能也随任务保存，同名时以已选技能的路径为准。
+        skills: custom ? scheduleSkillsInPrompt(prompt, [...(knownSkills ?? []), ...pickedSkills]) : [],
         enabled, access,
         model: custom && model ? model : null, effort: custom && model && effort ? effort : null,
         piAcknowledged, fullAccessAcknowledged,
