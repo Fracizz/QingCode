@@ -77,6 +77,21 @@ it('先恢复上次目标和侧栏主机，后台有空位时再连接其他主�
   }
 })
 
+it('上次对话在会自动连接的 SSH 主机上时直接切过去，关闭自动连接的主机仍打开本机', () => {
+  const remote: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' } }
+  const connect = vi.fn(async () => {})
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem() {} })
+  useTargets.setState({ targets: [LOCAL_TARGET, { ...remote, autoConnectOnStartup: false }], selectedId: 'local', sidebarIds: [], states: {}, connect })
+  useTargets.getState().connectOnStartup(false, remote.id)
+  expect(useTargets.getState().selectedId).toBe('local')
+  expect(connect).toHaveBeenCalledExactlyOnceWith('local')
+
+  useTargets.setState({ targets: [LOCAL_TARGET, remote] })
+  useTargets.getState().connectOnStartup(false, remote.id)
+  expect(useTargets.getState().selectedId).toBe(remote.id)
+  expect(connect).toHaveBeenCalledWith(remote.id, undefined, true)
+})
+
 it('已禁用的主机跳过上次目标恢复、后台连接和手动连接', async () => {
   const target: SshTarget = { id: 'disabled', name: '远程', kind: 'ssh', host: 'host', port: 22,
     username: 'user', auth: { kind: 'agent' }, enabled: false, autoConnectOnStartup: true }

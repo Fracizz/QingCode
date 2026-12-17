@@ -47,6 +47,7 @@ import { useDock } from './store/dock'
 import { closeBrowserPreview, useBrowserPreview } from './store/browserPreview'
 import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
+import { readLastConversation, restoreLastConversation, trackLastConversation } from './store/lastConversation'
 import { useLegacy } from './store/legacy'
 import { useProjectSources } from './store/projectSources'
 import { projectListOf, useProjects } from './store/projects'
@@ -241,16 +242,23 @@ export default function App() {
   useEffect(() => {
     // 自动连接后会立即读取模型和额度，先取目标配置里的 Agent 路径与配置目录。
     let active = true
+    let stopTracking = () => {}
     void Promise.all([load(), useSettings.getState().load()]).then(() => {
       if (!active || window.qn?.isSmoke) return
       const { loaded, settings } = useSettings.getState()
-      const restoreLast = loaded && settings.general.restoreLastTargetOnStartup && !selectedTargetDuringStartup.current
-      useTargets.getState().connectOnStartup(restoreLast)
+      const navigated = selectedTargetDuringStartup.current
+      const restoreLast = loaded && settings.general.restoreLastTargetOnStartup && !navigated
+      const conversation = navigated ? null : readLastConversation()
+      useTargets.getState().connectOnStartup(restoreLast, conversation?.targetId)
+      // 目标已删除、已禁用或不自动连接时不会被选中，保持原来的启动页面。
+      if (conversation && useTargets.getState().selectedId === conversation.targetId) void restoreLastConversation(conversation)
+      stopTracking = trackLastConversation()
     })
     void useLegacy.getState().detectNow()
     const stop = useCodex.getState().init()
     return () => {
       active = false
+      stopTracking()
       stop()
     }
   }, [load])
