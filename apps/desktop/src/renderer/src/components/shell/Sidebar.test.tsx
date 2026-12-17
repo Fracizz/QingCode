@@ -803,6 +803,28 @@ it('工作区时钟按提示点切换排序操作，后台更新期间项目保�
     await act(() => rows()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })))
     expect(titles()).toEqual(['运行二', '空闲一', '运行一', '空闲二'])
 
+    // 指针越过首行、落在项目标题上时，仍按预览排到第一；拖出侧栏则取消。
+    const drag = async (index: number, from: number, to: number) => {
+      const zone = rows()[index]!.closest<HTMLElement>('[data-sort-row]')!
+      rows().forEach((row, i) => vi.spyOn(row.closest<HTMLElement>('[data-sort-row]')!, 'getBoundingClientRect')
+        .mockReturnValue(new DOMRect(0, 100 + 34 * i, 250, 32)))
+      await pointer(rows()[index]!, 'pointerdown', from)
+      await pointer(window, 'pointermove', to)
+      expect(zone.style.transform).toBe(`translateY(${to - from}px)`)
+      await pointer(window, 'pointerup', to)
+    }
+    await drag(1, 150, 80)
+    expect(titles()).toEqual(['空闲一', '运行二', '运行一', '空闲二'])
+    await drag(1, 150, -20)
+    expect(titles()).toEqual(['空闲一', '运行二', '运行一', '空闲二'])
+    await drag(0, 116, 260)
+    expect(titles()).toEqual(['运行二', '运行一', '空闲二', '空闲一'])
+    // 普通对话拖到置顶对话上方时，停在普通分组的第一位。
+    await act(() => useThreadPrefs.getState().setPinned('local', 'codex:2', true))
+    await drag(3, 218, 110)
+    expect(titles()).toEqual(['运行二', '空闲一', '运行一', '空闲二'])
+    await act(() => useThreadPrefs.getState().setPinned('local', 'codex:2', false))
+
     // 最近更新排序下移动项目：沿用当前显示顺序写成手动顺序，并切回手动排序。
     await act(() => recent.click())
     expect(projectOrder()).toEqual([second.id, first.id, third.id])
