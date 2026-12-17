@@ -646,6 +646,8 @@ export default {
   // 额度重置卡
   '重置卡': 'Reset credits',
   '额度重置卡': 'Rate limit reset',
+  '重置卡需刷新后查看': 'Refresh to view reset credits',
+  '这是上次读取的重置卡，刷新后可使用': 'These reset credits are from the last read. Refresh to use them',
   '可用 {count} 张': '{count} available',
   '另有 {count} 张未列出明细': '{count} more without details',
   '使用': 'Use',

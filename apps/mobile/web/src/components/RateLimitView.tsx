@@ -8,7 +8,9 @@ import {
   claudeQuotaSummary,
   compactText,
   distinctLongestStreakDays,
+  displayedResetCredits,
   formatCachedQuotaTime,
+  hasQuotaReading,
   formatTokens,
   formatReset,
   claudeHasWindows,
@@ -376,13 +378,16 @@ export function ResetCreditsSummary({ targetId, available, now }: { targetId: st
   const [showCards, setShowCards] = useState(false)
   // credit 为 null 表示后端没给明细，由 Codex 选卡。
   const [confirm, setConfirm] = useState<{ targetId: string; credit: ResetCredit | null } | null>(null)
-  const summary = entry?.resetCredits
+  const cached = useApp((s) => s.quotaReadings[sessionKey(targetId, 'codex')])
+  const { summary, stale } = displayedResetCredits(entry?.resetCredits, cached?.resetCredits, now)
   const notice = entry?.resetNotice
   const busy = entry?.resetting === true
-  if (!summary && !notice) return null
+  // 有额度但从未读过重置卡时给出提示，避免看起来像没有卡。
+  const unread = summary === undefined && (hasQuotaReading(entry?.snapshot) || cached !== undefined) && !entry?.loading
+  if (!summary && !notice && !unread) return null
   const unlisted = summary ? unlistedResetCredits(summary) : 0
   const pending = confirm?.targetId === targetId ? confirm : null
-  const disabled = !available || !ready || busy
+  const disabled = !available || !ready || busy || stale
   const collapsible = (summary?.availableCount ?? 0) > 1
   const expanded = !collapsible || showCards
   const count = summary && t('可用 {count} 张', { count: summary.availableCount })
@@ -431,6 +436,11 @@ export function ResetCreditsSummary({ targetId, available, now }: { targetId: st
             ? <li className="qn-quota-item justify-end">{redeemButton(null, t('使用一张'))}</li>
             : <li className="qn-quota-item qn-quota-sub">{t('另有 {count} 张未列出明细', { count: unlisted })}</li>)}
         </ul>
+      )}
+      {(unread || (stale && summary && summary.availableCount > 0)) && (
+        <p className="text-xs text-qn-muted">
+          {unread ? t('重置卡需刷新后查看') : t('这是上次读取的重置卡，刷新后可使用')}
+        </p>
       )}
       {notice && <p role="status" className={`text-xs ${notice.tone === 'ok' ? 'text-qn-ok' : toneText(notice.tone)}`}>{notice.text}</p>}
       {pending && (

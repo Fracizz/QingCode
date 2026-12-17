@@ -14,6 +14,8 @@ import {
   emptySnapshot,
   formatReset,
   mergeSnapshot,
+  nextQuotaReading,
+  parseQuotaReadings,
   pickAccount,
   pickClaudeSnapshot,
   pickSnapshot,
@@ -349,4 +351,19 @@ describe('Claude 额度窗口', () => {
     expect(claudeHasWindows(snap({ limitId: 'claude', primary: makeWindow(90) }))).toBe(false)
     expect(claudeHasWindows(snap({ limitId: 'claude-sdk-windows' }))).toBe(false)
   })
+})
+
+it('重置卡随额度缓存，额度推送不覆盖已读到的卡，旧缓存视为没有读过', () => {
+  const snapshot = pickSnapshot({ primary: { usedPercent: 30 } })!
+  const resetCredits = { availableCount: 1, credits: [
+    { id: 'card', title: null, description: null, expiresAt: 20, redeeming: false },
+  ] }
+  const read = nextQuotaReading(undefined, { snapshot, updatedAt: 1, resetCredits })!
+  const pushed = nextQuotaReading(read, { snapshot, updatedAt: 2 })!
+  expect(pushed).toMatchObject({ updatedAt: 2, resetCredits })
+  expect(parseQuotaReadings(JSON.parse(JSON.stringify({ a: pushed }))).a?.resetCredits).toEqual(resetCredits)
+  // 读取期间先收到推送时，只有重置卡更新。
+  expect(nextQuotaReading(pushed, { resetCredits: null })).toMatchObject({ updatedAt: 2, resetCredits: null })
+  expect(nextQuotaReading(pushed, {})).toBeNull()
+  expect(parseQuotaReadings({ a: { snapshot, updatedAt: 1 } }).a).not.toHaveProperty('resetCredits')
 })
