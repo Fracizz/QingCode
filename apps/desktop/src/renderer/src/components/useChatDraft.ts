@@ -91,8 +91,6 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   }
   const setAnnotations = (change: (items: Annotation[]) => Annotation[]) =>
     updateDraft((item) => ({ ...item, annotations: change(item.annotations) }))
-  const [highlights, setHighlights] = useState<Record<string, Range>>({})
-  const highlightRanges = useMemo(() => Object.values(highlights), [highlights])
   const setAttachments = (change: (items: Attachment[]) => Attachment[]) =>
     updateDraft((item) => ({ ...item, attachments: change(item.attachments) }))
   const setSkills = (skills: SkillRef[]) =>
@@ -100,27 +98,16 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   const imageSupport = useImageSupport(currentTargetId, currentAgent, !!currentTargetId, currentThreadId, sideDraft?.model)
 
   const knownSkills = useMemo(() => [...skills, ...(skillList?.items ?? [])], [skills, skillList?.items])
-  // 换会话后原消息节点会卸载，引用文本仍由对应的草稿保存。
-  useLayoutEffect(() => {
-    setHighlights({})
-  }, [draftKey])
-
-  const addAnnotation = (quote: string, comment: string, range?: Range, screenshotId?: string) => {
+  const addAnnotation = (quote: string, comment: string, screenshotId?: string) => {
     annotationCounter.current += 1
     const id = `annotation-${annotationCounter.current}`
     setAnnotations((prev) => [...prev, { id, quote, comment, screenshotId }])
-    if (range) setHighlights((prev) => ({ ...prev, [id]: range }))
   }
 
   const removeAnnotation = (id: string) => {
     const screenshotId = annotations.find((item) => item.id === id)?.screenshotId
     if (screenshotId) removeAttachment(screenshotId)
     setAnnotations((prev) => prev.filter((item) => item.id !== id))
-    setHighlights((prev) => {
-      const next = { ...prev }
-      delete next[id]
-      return next
-    })
   }
 
   const submit = async (text: string, mode: SendMode): Promise<boolean> => {
@@ -178,10 +165,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       }
       return next
     })
-    if (!accepted) return false
-    setHighlights((previous) => Object.fromEntries(Object.entries(previous)
-      .filter(([id]) => !annotations.some((item) => item.id === id))))
-    return true
+    return accepted
   }
 
   const notify = (message: string) => useCodex.setState({ notice: message })
@@ -301,7 +285,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       }))
     }
     // 用附件 id 绑定截图，避免用户移除截图后添加的同名文件被误删。
-    addAnnotation(quote, comment, undefined, attachment?.id)
+    addAnnotation(quote, comment, attachment?.id)
     return true
   }
 
@@ -337,7 +321,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   }, [draftKey, attachmentKey, side?.open])
 
   return {
-    draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation, submit,
+    draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation, submit,
     attach: {
       attachments, imageSupport,
       onAddFiles: (files: File[]) => addAttachments(files.map((file) => ({ file, name: file.name }))).map(({ name }) => name),

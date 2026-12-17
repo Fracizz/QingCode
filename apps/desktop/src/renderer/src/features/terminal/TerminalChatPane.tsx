@@ -203,7 +203,6 @@ export function TerminalChatPane({
     if (!preview.dataUrl) return { ...item, size: preview.size }
     return { ...preview, kind: 'image', id: item.id, name: item.name, targetPath: item.targetPath }
   }), [attachments, restoredPreviews])
-  const highlights = useMemo(() => draft.annotations?.flatMap((item) => item.range ? [item.range] : []), [draft.annotations])
   const [actionError, setActionError] = useState<string | null>(null)
   const [interrupting, setInterrupting] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
@@ -743,10 +742,10 @@ export function TerminalChatPane({
         header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
         <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
-          label={t('聊天记录')} layoutKey={visible ? width : undefined} highlights={highlights} pending={pendingCard}
+          label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
           onSide={canSide && ready ? (quote) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(terminalQuoteText(quote) + '\n\n')) : undefined}
-          onAdd={(quote, comment, range) => {
-            const item = { id: String(nextId.current++), quote, comment, range }
+          onAdd={(quote, comment) => {
+            const item = { id: String(nextId.current++), quote, comment }
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
             textarea.current?.focus()
           }}>
@@ -798,6 +797,8 @@ export function TerminalChatPane({
             blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable && !canQueue && !canResume && !canStash
               ? t('请到终端检查提示或未发送的输入。') : null),
             onAddFiles: ready ? addFiles : undefined,
+            // 草稿附件只有目标路径，这里只接收从消息或主聊草稿复制来的原文件。
+            clipboard: { getAttachments: () => [], paste: (sources) => addFiles(sources.map(({ file }) => file)) },
             onRemoveAttachment: (id) => {
               const item = attachments.find((entry) => entry.id === id)
               if (!item) return

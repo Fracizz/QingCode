@@ -103,3 +103,17 @@ it('点击对话区外的空白会关闭评论工具条', async () => {
   await act(() => document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
   expect(toolbar()).toBeNull()
 })
+
+it('输入评论时标出原文，引用完成后取消标记和选区', async () => {
+  const registry = new Map<string, Set<Range>>()
+  vi.stubGlobal('Highlight', Set)
+  vi.stubGlobal('CSS', { highlights: registry })
+  await selectMessage()
+  await act(() => toolbar()!.querySelector('button')!.click())
+  expect(registry.get('qn-chat-annotation')?.size).toBe(1)
+  await act(() => toolbar()!.querySelector<HTMLButtonElement>('[aria-label="确认注释（Enter）"]')!.click())
+  expect(onAdd).toHaveBeenCalledExactlyOnceWith('要引用的一行文字', '')
+  expect(toolbar()).toBeNull()
+  expect(registry.size).toBe(0)
+  expect(document.getSelection()?.isCollapsed).toBe(true)
+})
