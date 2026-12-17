@@ -17,7 +17,7 @@ function data(list: Json | null): Json[] {
 }
 
 describe('静态别名列表', () => {
-  it('六个官方别名，形状为 v2 ModelListResponse/Model，且不声明 serviceTier', () => {
+  it('官方别名，形状为 v2 ModelListResponse/Model，且不声明 serviceTier', () => {
     const list = staticModelList()
     expect(list.nextCursor).toBeNull()
     const rows = data(list)
@@ -26,6 +26,7 @@ describe('静态别名列表', () => {
       'sonnet',
       'opus',
       'haiku',
+      'fable',
       'sonnet[1m]',
       'opusplan',
     ])
@@ -54,6 +55,17 @@ describe('静态别名列表', () => {
       }
     }
     expect(rows.filter((row) => row.isDefault === true)).toHaveLength(1)
+  })
+
+  it('目标机最近用过的版本排在账号默认之后、别名之前', () => {
+    const rows = data(staticModelList(['claude-opus-5-5', 'claude-sonnet-5-5']))
+    expect(rows.slice(0, 4).map((row) => [row.model, row.displayName])).toEqual([
+      ['default', '账号默认'],
+      ['claude-opus-5-5', 'Opus 5.5'],
+      ['claude-sonnet-5-5', 'Sonnet 5.5'],
+      ['sonnet', 'Sonnet'],
+    ])
+    expect(rows[1]).toMatchObject({ aliasFallback: true, isDefault: false, description: '目标机最近使用的版本' })
   })
 })
 

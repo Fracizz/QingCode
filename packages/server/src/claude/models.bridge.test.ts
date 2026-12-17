@@ -150,6 +150,7 @@ describe('Claude 模型/强度选择（桥层）', () => {
       'sonnet',
       'opus',
       'haiku',
+      'fable',
       'sonnet[1m]',
       'opusplan',
     ])

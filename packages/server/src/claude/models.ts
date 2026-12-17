@@ -4,6 +4,7 @@
  * 环境配置、不为了列模型启动会话。Claude 快速模式复用 serviceTier 字段传递，档位 ID 固定为 fast。
  */
 import { asRecord, scalarText, type Json } from '../agentV2'
+import { claudeModelVersion } from './recentModels'
 
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number]
@@ -42,13 +43,15 @@ export interface ThreadModelConfig {
 }
 
 const ALIAS_NOTE = '别名，由 Claude 自身配置解析'
+const RECENT_NOTE = '目标机最近使用的版本'
 
-/** Claude Code 官方文档列出的模型别名；没拿到 SDK 真实列表时只展示这六个。 */
+/** Claude Code 官方文档列出的模型别名（https://code.claude.com/docs/en/model-config）；没拿到 SDK 真实列表时展示。 */
 const STATIC_ALIASES: { id: string; displayName: string; description: string }[] = [
   { id: DEFAULT_MODEL, displayName: '账号默认', description: '使用账号当前默认模型' },
   { id: 'sonnet', displayName: 'Sonnet', description: '速度与能力均衡，适合日常编码' },
   { id: 'opus', displayName: 'Opus', description: '能力最强，适合复杂编码与长任务' },
   { id: 'haiku', displayName: 'Haiku', description: '最轻量，适合快速、简单任务' },
+  { id: 'fable', displayName: 'Fable', description: '适合最难、耗时最长的任务' },
   { id: 'sonnet[1m]', displayName: 'Sonnet (1M)', description: '100 万 token 上下文' },
   { id: 'opusplan', displayName: 'Opus Plan', description: '规划用 Opus、执行用 Sonnet' },
 ]
@@ -106,21 +109,20 @@ function v2Model(fields: {
   }
 }
 
-export function staticModelList(): Json {
+/**
+ * 没有真实模型表时的列表：账号默认、目标机最近实际用过的具体版本，再到官方别名。
+ * 别名解析到哪个版本取决于 CLI 版本、提供方和用户配置，这里不猜，只列会话记录里确实出现过的 ID。
+ */
+export function staticModelList(recentModels: readonly string[] = []): Json {
   const efforts = effortOptions([...CLAUDE_EFFORTS])
-  return {
-    data: STATIC_ALIASES.map((alias, index) => ({
-      aliasFallback: true,
-      ...v2Model({
-        id: alias.id,
-        displayName: alias.displayName,
-        description: `${ALIAS_NOTE}；${alias.description}`,
-        isDefault: index === 0,
-        efforts,
-      }),
-    })),
-    nextCursor: null,
-  }
+  const row = (id: string, displayName: string, description: string): Json => ({
+    aliasFallback: true,
+    ...v2Model({ id, displayName, description, isDefault: id === DEFAULT_MODEL, efforts }),
+  })
+  const [first, ...aliases] = STATIC_ALIASES.map((alias) =>
+    row(alias.id, alias.displayName, `${ALIAS_NOTE}；${alias.description}`))
+  const recent = recentModels.map((id) => row(id, claudeModelVersion(id)?.displayName ?? id, RECENT_NOTE))
+  return { data: [first, ...recent, ...aliases], nextCursor: null }
 }
 
 /** Query.supportedModels() 的结果 → v2 model/list；没有有效条目时返回 null 让调用方回退别名。 */

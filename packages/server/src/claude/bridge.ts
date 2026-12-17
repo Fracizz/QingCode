@@ -41,6 +41,7 @@ import {
   type ClaudeSettings,
 } from './models'
 import { ClaudeModelCatalog } from './modelCatalog'
+import { recentClaudeModels } from './recentModels'
 import { commandMetadata, SkillsCatalog } from './skills'
 import type { ProjectExtraDirs } from '../projectDirs'
 import { isolatedClaudeSessionReader, type ClaudeSessionReader, type IsolatedClaudeSessionReader } from './sessionReader'
@@ -119,6 +120,8 @@ export interface ClaudeBridgeOptions {
   resolve?: (claudePath?: string) => ClaudeExecutable
   idleTimeoutMs?: number
   stateDir?: string
+  /** 读取目标机最近用过的模型；注入 deps 的测试默认不读本机会话文件。 */
+  recentModels?: (directory?: string) => Promise<string[]>
   /** 目标机保存的项目附加目录，按会话 cwd 交给 additionalDirectories。 */
   extraDirs?: ProjectExtraDirs
 }
@@ -425,7 +428,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         quota: new ClaudeQuota(this.statusLineFor(statusLineProfile(directory)), () => this.notifyRateLimits(created)),
         models: new ClaudeModelCatalog(this.modelCache, directory, () => this.opened, () => {
           if (this.opened && created === this.currentScope()) this.notify({ method: 'qingcode/models/updated', params: {} })
-        }, (message) => this.hub.log(message)),
+        }, (message) => this.hub.log(message), this.options.recentModels ?? (this.options.deps ? async () => [] : recentClaudeModels)),
       }
       this.scopes.set(directory, created)
       scope = created

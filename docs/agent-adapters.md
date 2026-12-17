@@ -47,7 +47,7 @@ Agent 交互使用下表所列的官方公开能力，须适用于当前集成�
 
 终端和终端聊天在目标机的同一 PTY 里运行用户已安装的 [官方交互式 CLI](https://code.claude.com/docs/en/cli-reference)，沿用其既有登录和配置。只有用户在该目标明确选择「SDK」后，才可使用[官方 Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 的流式 `query()` 驱动结构化对话。不得另起 `claude -p` 探测。登录、登出与提供方配置仍由用户在官方程序中完成，认证检查按 §3.2 执行。
 
-终端和终端聊天的 `codex.open` 保留元数据握手，返回 `capabilities.chat: false` 和空 `initialize`。结构化对话的请求返回「Claude 只能在终端中使用」和 `chat_unavailable`（JSON-RPC 错误的 `data`）。`model/list` 读原有模型缓存或官方模型别名。现有终端续接列表和复制会话位置使用 SDK 的 [`listSessions()` 与 `getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/sessions)。聊天视图可按 §2 直接读取 Claude 的 JSONL 会话文件，或使用 [`getSessionMessages()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessionmessages) 等只读 SDK 接口和公开 Hook。额度按 §4 从状态栏接收。
+终端和终端聊天的 `codex.open` 保留元数据握手，返回 `capabilities.chat: false` 和空 `initialize`。结构化对话的请求返回「Claude 只能在终端中使用」和 `chat_unavailable`（JSON-RPC 错误的 `data`）。`model/list` 读原有模型缓存；没有缓存时列出目标机会话文件里各系列最近实际用过的模型版本，以及[官方模型别名](https://code.claude.com/docs/en/model-config)，不推测别名对应的版本。现有终端续接列表和复制会话位置使用 SDK 的 [`listSessions()` 与 `getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/sessions)。聊天视图可按 §2 直接读取 Claude 的 JSONL 会话文件，或使用 [`getSessionMessages()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessionmessages) 等只读 SDK 接口和公开 Hook。额度按 §4 从状态栏接收。
 
 SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true`。手机网关只从电脑设置派生此字段。目标确认 `capabilities.chat: true` 后启用主聊和侧聊，模型与权限模式通过 SDK 设置，审批、提问和 MCP 请求交给用户。普通消息使用流式输入。查询列表、模型或额度不创建对话，不为定时任务自动启用 SDK，Claude 的定时额度预热按 §2.2 走交互式 CLI。终端运行期间如需转入 SDK，从原会话分支。
 

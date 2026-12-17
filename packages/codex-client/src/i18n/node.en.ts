@@ -503,6 +503,8 @@ export default {
   '速度与能力均衡，适合日常编码': 'Balances speed and capability for everyday coding',
   '能力最强，适合复杂编码与长任务': 'Most capable, for complex coding and long tasks',
   '最轻量，适合快速、简单任务': 'Lightest, for quick and simple tasks',
+  '适合最难、耗时最长的任务': 'For the hardest and longest-running tasks',
+  '目标机最近使用的版本': 'Recently used on this host',
   '100 万 token 上下文': '1M token context',
   '规划用 Opus、执行用 Sonnet': 'Opus for planning, Sonnet for execution',
   '未找到 claude{path}；请在目标机安装官方 Claude CLI，或用 claudePath 指定可执行文件':

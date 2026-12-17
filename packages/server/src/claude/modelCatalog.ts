@@ -11,6 +11,7 @@ interface ModelQuery {
 export class ClaudeModelCatalog {
   private realModels: Json | null = null
   private modelListRequest: Promise<Json> | null = null
+  private recentRequest: Promise<string[]> | null = null
 
   constructor(
     private readonly cache: ModelCache,
@@ -18,10 +19,12 @@ export class ClaudeModelCatalog {
     private readonly isOpen: () => boolean,
     private readonly onChange: () => void,
     private readonly log: (message: string) => void,
+    /** 目标机会话记录里最近用过的模型 ID，用来补充别名表。 */
+    private readonly recentModels: (directory?: string) => Promise<string[]>,
   ) {}
 
   /**
-   * 只从用户自己已开启的 query 读真实模型表；没有活动会话时返回官方别名静态列表，
+   * 只从用户自己已开启的 query 读真实模型表；没有活动会话时返回最近用过的模型和官方别名，
    * 绝不为列模型创建 query 或发送 prompt（R9）。真实表按配置目录缓存。
    */
   async list(query: () => ModelQuery | null): Promise<Json> {
@@ -41,9 +44,14 @@ export class ClaudeModelCatalog {
     }
   }
 
-  /** 拿不到真实表时先用上次缓存的，从没取到过才给别名表。 */
-  private fallbackModels(): Json {
-    return this.cache.get(this.directory) ?? staticModelList()
+  /** 拿不到真实表时先用上次缓存的，从没取到过才给最近用过的模型和别名表。 */
+  private async fallbackModels(): Promise<Json> {
+    const cached = this.cache.get(this.directory)
+    if (cached) return cached
+    this.recentRequest ??= this.recentModels(this.directory).catch(() => []).finally(() => { this.recentRequest = null })
+    const recent = await this.recentRequest
+    // 读取会话文件期间可能已从 SDK 取到真实表。
+    return this.realModels ?? staticModelList(recent)
   }
 
   /**
