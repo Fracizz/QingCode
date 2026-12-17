@@ -95,7 +95,7 @@ export default {
   '5 分钟内用手机扫二维码，手机无需登录 Hub': 'Scan the QR code with your phone within 5 minutes. No Hub sign-in needed on the phone',
   '通过自托管的 QingCode Hub 中转，登录码由 Hub 管理员提供。电脑上的 QingCode 需要一直开着。': 'Connects through your self-hosted QingCode Hub. Get the login code from your Hub administrator, and keep QingCode running on the computer.',
   '管理 Hub 设备': 'Manage Hub devices',
-  '可选，连接电脑无需登录': 'Optional. Not needed to connect to a computer',
+  '可选，查看在线电脑或改走 Hub 线路': 'Optional. View status or switch to Hub',
   '不在同一 Wi-Fi 时，在电脑的「QingCode Hub」页点「生成配对信息」。手机无需登录 Hub。': 'On a different network? Select “Generate pairing info” on the computer’s QingCode Hub tab. No Hub sign-in needed on the phone.',
   '通过 Hub 连接。配对信息 5 分钟内有效，仅可使用一次，配对后可长期连接。': 'Connects through Hub. Pairing info works once within 5 minutes. After pairing, you stay connected.',
   '这是 Hub 登录码，请在电脑上用它登录 Hub，再点「生成配对信息」，把配对信息导入手机。': 'This is a Hub login code. Use it to sign in to Hub on your computer, select “Generate pairing info”, then import that on your phone.',

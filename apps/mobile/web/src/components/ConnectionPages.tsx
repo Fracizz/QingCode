@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { Check, KeyRound, LogOut, Network, Pencil, Plus, ScanLine, Settings, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, KeyRound, LogOut, Network, Pencil, Plus, ScanLine, Settings, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { browserBuild } from '../browserGateway'
 import { callDevice, getGateway } from '../client'
@@ -191,7 +191,7 @@ export function ConnectionsPage() {
                       </span>
                       <span className="qn-row-copy qn-connection-details">
                         <span className="qn-list-primary qn-clamp-2">{connectionName(conn.name)}</span>
-                        <span className="qn-subtitle qn-connection-address">{current ? t('当前电脑 · ') : ''}{formatConnectionAddress(conn.host, conn.port)}</span>
+                        <span className="qn-subtitle qn-connection-address">{current && connections.length > 1 ? t('当前电脑 · ') : ''}{isHubHost(conn.host) ? 'Hub · ' : ''}{formatConnectionAddress(conn.host, conn.port)}</span>
                         <span className="qn-connection-status">
                           <Badge tone={tone}>{label}</Badge>
                           {latency != null && <span className="text-[11px] text-qn-muted tabular-nums" title={t('手机到电脑的 HTTPS 探测耗时')}>{latency} ms</span>}
@@ -213,11 +213,16 @@ export function ConnectionsPage() {
           {connections.length > 0 && <Button variant="ghost" className="qn-connection-add" onClick={openAddForm}>
             <Plus size={17} aria-hidden />{t('添加连接')}
           </Button>}
-          {nativeHub && <div className="qn-hub-entry">
-            <Button variant="ghost" className="text-qn-muted" aria-haspopup="dialog" aria-describedby="qn-hub-entry-hint" onClick={() => setShowHub(true)}>
-              <Network size={16} aria-hidden />{t('管理 Hub 设备')}
-            </Button>
-            <p id="qn-hub-entry-hint">{t('可选，连接电脑无需登录')}</p>
+          {nativeHub && <div className="qn-connection-card qn-hub-entry">
+            <button type="button" className="qn-row-trigger" aria-haspopup="dialog" aria-label={t('管理 Hub 设备')}
+              aria-describedby="qn-hub-entry-hint" onClick={() => setShowHub(true)}>
+              <span className="qn-connection-icon" aria-hidden><Network size={20} strokeWidth={1.75} /></span>
+              <span className="qn-row-copy qn-connection-details">
+                <span className="qn-list-primary">{t('管理 Hub 设备')}</span>
+                <span id="qn-hub-entry-hint" className="qn-subtitle qn-connection-address">{t('可选，查看在线电脑或改走 Hub 线路')}</span>
+              </span>
+              <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
+            </button>
           </div>}
         </div>}
         {browserBuild && !booting && <BrowserDesktops />}
