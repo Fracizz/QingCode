@@ -1,3 +1,4 @@
+import { endsWithClaudeResumeOptions } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadResult } from '@qn/protocol'
 import { visibleText } from './agentInference'
 import type { ClaudeHookEvent } from './claudeHookStatus'
@@ -14,6 +15,20 @@ export class ClaudeDecision {
   private used = 0
   private custom?: string
   private moving = false
+  private output = ''
+  /** CLI 自行弹出的恢复方式菜单没有 Hook。输出以完整选项结尾时打开，有人作答或会话继续后关闭。 */
+  menuOpen = false
+
+  closeMenu() {
+    this.menuOpen = false
+    this.output = ''
+  }
+
+  /** 用户在终端里按键。方向键只移动光标，菜单仍开着；其他按键可能已作答。 */
+  takeOver(data?: string) {
+    this.reset()
+    if (!data || !/^(?:\x1b[[O][AB])+$/u.test(data)) this.closeMenu()
+  }
 
   reset() {
     this.question = this.permission = this.tool = this.moving = false
@@ -35,12 +50,18 @@ export class ClaudeDecision {
   }
 
   observe(text: string) {
+    // 保留原始输出，控制序列被分块截断时也能还原。只在末尾出现底栏时才解析。
+    this.output = (this.output + text).slice(-8192)
+    if (!this.menuOpen && this.output.slice(-512).includes('cancel')) this.menuOpen = endsWithClaudeResumeOptions(visibleText(this.output))
     if (!this.tool) return
     this.tail = (this.tail + visibleText(text).replace(/\s/gu, '')).slice(-8192)
   }
 
   current(status: TermAgentStatus | undefined, seq: number): Gate | undefined {
-    if (status?.source !== 'hook' || seq <= this.used) return
+    if (seq <= this.used) return
+    // 菜单可能早于 SessionStart，状态只能由输出推断。运行中或有审批时不是这张菜单。
+    if (this.menuOpen && status?.state !== 'working' && !(status?.state === 'blocked' && status.source === 'hook')) return { kind: 'menu', seq }
+    if (status?.source !== 'hook') return
     if (status.state === 'blocked' && status.kind === 'question' && this.question) return { kind: 'question', seq }
     const permission = status.state === 'blocked' && status.kind === 'permission'
     if (!this.tool || (!permission && status.state !== 'working')) return
@@ -58,7 +79,8 @@ export class ClaudeDecision {
     const value = p.text
     if (!value || gate.seq !== p.decisionSeq || gate.seq <= this.used) return
     let key: string | undefined
-    if (value === 'cancel') key = '\x1b'
+    if (gate.kind === 'menu') key = /^[1-3]$/u.test(value) ? value : undefined
+    else if (value === 'cancel') key = '\x1b'
     else if (gate.kind === 'mode') key = value === 'stay' ? '\r' : value === 'leave' ? '\x1b[Z' : undefined
     else if (gate.kind === 'binary') {
       // 移动原生光标和确认分两次用户操作，绝不在移动之后自动确认。
@@ -80,6 +102,7 @@ export class ClaudeDecision {
     }
     if (!key) return
     this.used = gate.seq
+    this.closeMenu()
     this.custom = value.startsWith('text:') ? p.sendId : undefined
     if (gate.kind === 'binary' && (value === 'up' || value === 'down')) {
       // 增量重画有时只有选中标记。没有新标记或完整面板时，不能再接受确认。

@@ -40,7 +40,8 @@ type TargetsState = {
   error: string | null
   notice: string | null
   load: () => Promise<void>
-  connectOnStartup: (restoreLast: boolean) => void
+  /** conversationTargetId：上次对话所在目标。启动时本就会自动连接的 SSH 主机直接切过去，不受 restoreLast 限制。 */
+  connectOnStartup: (restoreLast: boolean, conversationTargetId?: string) => void
   select: (id: string) => void
   showInSidebar: (id: string) => void
   hideFromSidebar: (id: string) => void
@@ -205,10 +206,11 @@ export const useTargets = create<TargetsState>((set, get) => ({
     }
   },
 
-  connectOnStartup: (restoreLast) => {
+  connectOnStartup: (restoreLast, conversationTargetId) => {
     const { states, targets, sidebarIds, connect } = get()
     const lastId = restoreLast ? readLastTargetId() : null
-    const last = targets.find((target) => target.id === lastId && target.kind !== 'local' && allowsStartup(target))
+    const last = targets.find((target) => target.id === conversationTargetId && target.kind === 'ssh' && allowsStartup(target) && !needsSshPassword(target))
+      ?? targets.find((target) => target.id === lastId && target.kind !== 'local' && allowsStartup(target))
     if (last) {
       get().showInSidebar(last.id)
       set({ selectedId: last.id })

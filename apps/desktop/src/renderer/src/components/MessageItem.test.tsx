@@ -846,3 +846,24 @@ it('只在展开桌面文件改动时读取差异和行数', async () => {
     vi.unstubAllGlobals()
   }
 })
+
+it('复制用户消息时补回从正文拆出的技能命令，只有图片的消息也能复制', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const copy = () => host.querySelector<HTMLButtonElement>('[aria-label="复制消息"]')
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'skill', text: '/commit-push all' }} />))
+    await act(async () => copy()!.click())
+    expect(writeText).toHaveBeenLastCalledWith('/commit-push all')
+    await act(() => root.render(<MessageItem key="image" item={{ kind: 'user', id: 'image', text: '', images: ['data:image/png;base64,cA=='] }} />))
+    await act(async () => copy()!.click())
+    expect(writeText).toHaveBeenLastCalledWith('[image.png]')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

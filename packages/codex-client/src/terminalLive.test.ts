@@ -241,7 +241,9 @@ it('审批 Hook 缺失或被其他事件盖过时，以屏幕上的完整审批�
     expect(readTerminalPanel(dangerous.filter((row) => !row.includes('Do you want')), status)).toBeUndefined()
     expect(readTerminalPanel([...dangerous, '⏺ 后续输出'], status)).toBeUndefined()
     expect(readTerminalPanel([...dangerous, ...prompt], status)).toBeUndefined()
-    expect(readTerminalPanel([rule, ' Switch model?', ' ❯ 1. Yes', '   2. No', ' enter to confirm · esc to cancel'], status)).toBeUndefined()
+    // 其他菜单不当成审批。空闲时只读显示，运行中不识别。
+    expect(readTerminalPanel([rule, ' Switch model?', ' ❯ 1. Yes', '   2. No', ' enter to confirm · esc to cancel'], status)?.kind)
+      .toBe(state === 'working' ? undefined : 'menu')
   }
   expect(readTerminalPanel(dangerous, { state: 'working', source: 'output' })).toBeUndefined()
 })

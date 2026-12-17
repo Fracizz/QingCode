@@ -6,7 +6,7 @@ import { threadListFor } from '../../store/codexState'
 import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
-  basename, imageDataUrl, newTerminalConversation, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
+  basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
@@ -203,7 +203,6 @@ export function TerminalChatPane({
     if (!preview.dataUrl) return { ...item, size: preview.size }
     return { ...preview, kind: 'image', id: item.id, name: item.name, targetPath: item.targetPath }
   }), [attachments, restoredPreviews])
-  const highlights = useMemo(() => draft.annotations?.flatMap((item) => item.range ? [item.range] : []), [draft.annotations])
   const [actionError, setActionError] = useState<string | null>(null)
   const [interrupting, setInterrupting] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
@@ -685,7 +684,7 @@ export function TerminalChatPane({
   const subagentLauncher = !!subagents.length && <SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
     renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />
-  const pendingCard = decision && { key: decision.revision, label: decision.kind === 'question' ? t('待回答') : t('待审批') }
+  const pendingCard = decision && { key: decision.revision, label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
   const live = ready && <TerminalLive state={state}
     onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
@@ -702,12 +701,12 @@ export function TerminalChatPane({
     fork={state?.history?.hasUser ? fork : undefined} rewind={compact || state?.history?.hasUser ? history.rewind : undefined}
     side={canSide && !sideExists ? () => void useTerminalSideChats.getState().open(sideOwner, sideRequest()) : undefined} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
-  const activity = state?.blocked ? (decision?.kind === 'question' || state.panel?.kind === 'question' ? 'input' : 'pending')
+  const activity = state?.blocked ? (isTerminalQuestion(decision) || state.panel?.kind === 'question' || state.panel?.kind === 'menu' ? 'input' : 'pending')
     : state?.working || submittingId || terminalThreadStatus(terminalStatus, true) === 'running' ? 'running'
       : terminalStatus?.state === 'done' ? 'completed' : terminalStatus?.state === 'error' ? 'failed' : null
   // 能在聊天里作答时定位到对应卡片，其余情况与输入框上方的提示一样交给终端处理。
-  const attention = decision ? [{ key: decision.revision, title: decision.title, question: decision.kind === 'question' }]
-    : waitingForUser ? [{ key: 'terminal', title: t('终端正在等待审批或回答。'), question: state?.panel?.kind === 'question' }] : []
+  const attention = decision ? [{ key: decision.revision, title: decision.title, question: isTerminalQuestion(decision) }]
+    : waitingForUser ? [{ key: 'terminal', title: t('终端正在等待审批或回答。'), question: state?.panel?.kind === 'question' || state?.panel?.kind === 'menu' }] : []
   const deliveryCard = showDeliveryCard && <TurnDeliveryCard key={sessionId} chat={{ targetId, agent, threadId: sessionId }}
     view={delivery.view} cwd={cwd} turnError={delivery.error?.text} attention={attention}
     onAttention={(key) => {
@@ -743,10 +742,10 @@ export function TerminalChatPane({
         header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
         <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
-          label={t('聊天记录')} layoutKey={visible ? width : undefined} highlights={highlights} pending={pendingCard}
+          label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
           onSide={canSide && ready ? (quote) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(terminalQuoteText(quote) + '\n\n')) : undefined}
-          onAdd={(quote, comment, range) => {
-            const item = { id: String(nextId.current++), quote, comment, range }
+          onAdd={(quote, comment) => {
+            const item = { id: String(nextId.current++), quote, comment }
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
             textarea.current?.focus()
           }}>
@@ -798,6 +797,8 @@ export function TerminalChatPane({
             blockedReason: pending ?? (unsupported ? t('请在终端中输入命令。') : !writable && !canQueue && !canResume && !canStash
               ? t('请到终端检查提示或未发送的输入。') : null),
             onAddFiles: ready ? addFiles : undefined,
+            // 草稿附件只有目标路径，这里只接收从消息或主聊草稿复制来的原文件。
+            clipboard: { getAttachments: () => [], paste: (sources) => addFiles(sources.map(({ file }) => file)) },
             onRemoveAttachment: (id) => {
               const item = attachments.find((entry) => entry.id === id)
               if (!item) return

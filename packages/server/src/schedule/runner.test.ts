@@ -107,7 +107,7 @@ describe('定时会话执行器', () => {
     await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[1]).toMatchObject({
       method: 'turn/start', params: { input: [
         { type: 'skill', ...skill },
-        { type: 'text', text: agent === 'codex' ? `$${skill.name} 检查进展 $UNKNOWN /tmp/status` : '检查进展 $UNKNOWN /tmp/status' },
+        { type: 'text', text: agent === 'codex' ? `/${skill.name} 检查进展 $UNKNOWN /tmp/status` : '检查进展 $UNKNOWN /tmp/status' },
       ] },
     }))
     runner.receive(agent, { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })

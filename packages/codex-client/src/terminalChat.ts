@@ -25,6 +25,7 @@ import { TerminalDeliveryCheck, type TerminalDelivery } from './terminalDelivery
 import { isEffortRedrawing, terminalCommandPicker, terminalEffortLevels, terminalEffortResult, terminalEffortStatus, terminalModelResult, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
 import { terminalPermissionFooter, terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
 import { claudeBypassPrompt, claudeTrustPrompt } from './terminalTrust'
+import { terminalRewindStep } from './terminalRewind'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
 
@@ -852,6 +853,23 @@ export function createTerminalChat(
     return (inputHints = next)
   }
 
+  /** 聊天自己打开的选择器、回退菜单，以及有专门提示的信任和风险确认，不当成 CLI 自行弹出的菜单。 */
+  function currentPanel(lines: string[], status: TerminalChatReadResult['status'], command?: string): TerminalPanel | undefined {
+    const panel = readTerminalPanel(lines, status, command)
+    if (panel?.kind !== 'menu') return panel
+    return pickerSession || state.picker || state.sending || terminalRewindStep(lines) || claudeTrustPrompt(lines) || claudeBypassPrompt(lines)
+      ? undefined : panel
+  }
+
+  /** 正在等待批准的计划全文。 */
+  function pendingPlan(): string | undefined {
+    const [previous, tool] = entries.filter((entry) => entry.kind === 'tool').slice(-2)
+    const exit = tool ?? previous
+    if (exit?.name !== 'ExitPlanMode') return
+    // 参数为空时只采用紧邻的计划文件写入，中间有其他工具就可能已改过计划。
+    return exit.plan ?? (tool && previous?.name === 'Write' ? previous.plan : undefined)
+  }
+
   // 终端重绘只在本地采样，不能为每一帧向 SSH 目标发 RPC。
   function sample(lines: string[] | null) {
     if (disposed || !visible) return
@@ -868,17 +886,19 @@ export function createTerminalChat(
     previousFrame = frame
     // SSH 上屏幕可比提交后的首次回读先到。仅等新版本确认，不能按上一版取消命令。
     const command = liveCommand?.revision === latest?.revision ? liveCommand?.name : undefined
-    const current = lines ? readTerminalPanel(lines, status, command) : undefined
+    const current = lines ? currentPanel(lines, status, command) : undefined
     const panel = current?.text !== liveCommand?.prior ? current : undefined
     // CLI 的模式选择早于 PermissionRequest。看到完整面板就暂停排队，下一次回读再恢复可写性。
-    const deciding = panel?.kind === 'mode' || panel?.kind === 'permission' || panel?.kind === 'question'
+    const deciding = panel?.kind === 'mode' || panel?.kind === 'permission' || panel?.kind === 'question' || panel?.kind === 'menu'
     if (deciding) suspendQueue()
     const samePanel = panel && panel.kind === state.panel?.kind && panelIdentity(panel.text) === panelIdentity(state.panel.text)
     const decision = deciding && latest?.decision && rpc.screenSeq?.() === latest.decision.seq
-      ? terminalDecision(panel, latest) : undefined
+      ? terminalDecision(panel, latest, pendingPlan()) : undefined
     // 同一张面板只显示同一张卡片：CLI 重绘（含逐秒倒计时）会推高帧号，残帧也可能一时解析不出选项，
     // 不能因此在结构化卡片和原始面板之间来回切换。点选时由 respond 另行核对最新帧。
-    const keepDecision = !!samePanel && !!state.decision && state.decision.revision === latest?.revision
+    // 计划全文随会话记录到达，可能晚于面板，到达后换成带全文的卡片。
+    const keepDecision = !!samePanel && !!state.decision && state.decision.revision === latest?.revision &&
+      !(decision?.kind === 'plan' && decision.detail !== state.decision.detail)
     // CLI 已上报原文时不再用屏幕上的排版文字。
     update({ preview: deciding || state.liveReply ? undefined : preview, inputHints: deciding ? NO_HINTS : readInputHints(lines),
       decision: keepDecision ? state.decision : decision,
@@ -1331,7 +1351,9 @@ export function createTerminalChat(
       // 未信任的项目先停在信任菜单，会话不会确认。立即结束启动等待并提示到终端选择，不等满启动宽限。
       const trustPrompt = !ready && !inputReadyOnce && claudeTrustPrompt(lines)
       const bypassPrompt = !ready && !trustPrompt && claudeBypassPrompt(lines)
-      const starting = booting && !ready && !blocked && !trustPrompt && !bypassPrompt && page.status?.state !== 'error' && !actionError
+      // 菜单本身会显示在聊天里，不再提示到终端检查，也不等满启动宽限。
+      const menuPrompt = !ready && !!lines && currentPanel(lines, page.status)?.kind === 'menu'
+      const starting = booting && !ready && !blocked && !trustPrompt && !bypassPrompt && !menuPrompt && page.status?.state !== 'error' && !actionError
       notReadySince = !ready && !blocked && !state.sending ? notReadySince ?? Date.now() : undefined
       const missing = page.unavailable && !waitingForFirstMessage
       unavailableSince = missing ? unavailableSince ?? Date.now() : undefined
@@ -1342,7 +1364,7 @@ export function createTerminalChat(
       else if (restored && !canStashPrompt) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
       else if (!prompt && !picker && !readSidePanel(lines, page)) {
         if (!blocked && !state.sending && !ready && !actionError) {
-          if (!starting && notReadySince !== undefined && Date.now() - notReadySince >= LIVE_PROMPT_GRACE_MS) notice = t('请到终端检查提示或未发送的输入。')
+          if (!starting && !menuPrompt && notReadySince !== undefined && Date.now() - notReadySince >= LIVE_PROMPT_GRACE_MS) notice = t('请到终端检查提示或未发送的输入。')
         }
         else if (unavailableSince !== undefined && Date.now() - unavailableSince >= UNAVAILABLE_GRACE_MS) notice = t('尚未读到会话记录，可在终端查看实时输出。')
       }

@@ -11,6 +11,7 @@ import {
   pickAccount,
   pickAccountUsage,
   pickClaudeSnapshot,
+  nextQuotaReading,
   pickResetCredits,
   pickSnapshot,
   QUOTA_ACTIVITY_EVENT,
@@ -109,9 +110,8 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     changes: Partial<TargetRateLimits>,
   ): void => {
     const key = sessionKey(targetId, agent)
-    const { snapshot, updatedAt } = changes
-    const reading = hasQuotaReading(snapshot) ? { snapshot, updatedAt: updatedAt ?? Date.now() } : null
     const cacheKey = currentQuotaReadingKey(targetId, agent)
+    const reading = nextQuotaReading(get().quotaReadings[cacheKey], changes)
     set((state) => {
       const prev =
         state.byAgent[key] ??

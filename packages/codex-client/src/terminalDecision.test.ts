@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { createTerminalChat, type TerminalChatState } from './terminalChat'
-import { customAnswerEcho, terminalDecision } from './terminalDecision'
+import { customAnswerEcho, decisionValueAllowed, terminalDecision } from './terminalDecision'
 import { panelIdentity, readTerminalPanel, withLiveCountdown } from './terminalLive'
 
 const divider = '─'.repeat(46)
@@ -276,4 +276,123 @@ it('多选自定义答案先聚焦，输入后须完整回显并勾选，避免�
   const before = readTerminalPanel(editing, page().status)!.text
   expect(customAnswerEcho(before, before.replace('[ ] Type something else', '[✔] 柠檬'), '柠檬')).toBe(true)
   expect(customAnswerEcho(before, before.replace('Type something else', '柠檬'), '柠檬')).toBe(false)
+})
+
+const resume = [divider, '  This session is 1h 14m old and 327.8k tokens.', '',
+  '  Resuming the full session uses a lot of your usage limits. Resuming from a summary uses less.', '',
+  '❯ 1. Resume from summary (instant, recommended)', '  2. Resume full session as-is', "  3. Don't ask again", '',
+  '  enter to confirm · esc to cancel']
+const idle = (decision?: TerminalChatReadResult['decision']): TerminalChatReadResult => ({
+  status: { state: 'idle', source: 'hook' }, revision: 'r1', decision, writable: true, entries: [],
+})
+
+it('恢复方式菜单逐字核对后提供三个选项，窄屏折行同样识别', () => {
+  const data = idle({ kind: 'menu', seq: 7 })
+  const card = view(resume, data)
+  expect(card).toMatchObject({ kind: 'menu', screenSeq: 7, detail: expect.stringContaining('1h 14m'),
+    options: [{ value: '1', label: '从摘要恢复' }, { value: '2', label: '恢复完整对话' }, { value: '3', label: '不再询问' }] })
+  expect(card?.detail).toContain('327.8k')
+  // Esc 的结果没有文档说明，不从聊天发送。
+  expect(decisionValueAllowed(card!, 'cancel')).toBe(false)
+  const narrow = [divider, '  This session is 2d 3h old and 1.2m', '  tokens.', '  Resuming the full session uses a lot of',
+    '  your usage limits. Resuming from a summary', '  uses less.', '  1. Resume from summary (instant,', '     recommended)',
+    '❯ 2. Resume full session as-is', "  3. Don't ask again", '  enter to confirm · esc to', '  cancel']
+  expect(view(narrow, data)).toMatchObject({ kind: 'menu', detail: expect.stringContaining('2d 3h') })
+})
+
+it('恢复方式菜单的目标能力、选项或页尾不符时不可点选，回到输入框后撤下', () => {
+  const data = idle({ kind: 'menu', seq: 7 })
+  expect(view(resume, idle())).toBeUndefined()
+  expect(view(resume.slice(0, -1), data)).toBeUndefined()
+  expect(view(resume.map((row) => row.replace('Resume full session as-is', 'Delete this session')), data)).toBeUndefined()
+  expect(view([...resume, divider, '❯ ', divider, '  ? for shortcuts'], data)).toBeUndefined()
+  expect(view(resume, { ...data, status: { state: 'working', source: 'hook' } })).toBeUndefined()
+})
+
+it.each([
+  ['MCP 服务', [divider, '  New MCP server found in this project:', '  probe-srv', '    Use this MCP server',
+    '    Use this and all future MCP servers in', '    this project', '  ❯ Continue without using this MCP server', '  enter to confirm · esc to reject']],
+  ['外部导入', [divider, '  Allow external CLAUDE.md file imports?', '  External imports:', '    D:\\outside.md',
+    '  ❯ No, disable external imports', '    Yes, allow external imports', '  enter to confirm · esc to disable']],
+])('未适配的 CLI 菜单只读显示原文，不提供点选（%s）', (_, lines) => {
+  const data = { ...idle({ kind: 'menu', seq: 7 }), status: { state: 'idle' as const, source: 'output' as const } }
+  const panel = readTerminalPanel(lines, data.status)
+  expect(panel).toMatchObject({ kind: 'menu', text: expect.stringContaining('❯') })
+  expect(terminalDecision(panel!, data)).toBeUndefined()
+})
+
+const planPanel = (selected: number, options = ['Yes, and use auto mode', 'Yes, manually approve edits', 'Tell Claude what to change']) => [
+  '▔'.repeat(44), '   Ready to code?', '   计划', ' ' + '─'.repeat(40), '   Would you like to proceed?', '     ',
+  ...options.map((label, i) => `   ${i + 1 === selected ? '❯' : ' '} ${i + 1}. ${label}`),
+  '        shift+tab to approve with this', '        feedback', '   ctrl+g to edit in Notepad · ', '   …6136cf3e.md · esc to cancel']
+
+it('计划审批显示会话记录里的全文和原生选项，光标在意见输入框时只能去终端', () => {
+  const data = page('permission')
+  const read = (lines: string[], plan?: string) => terminalDecision(readTerminalPanel(lines, data.status)!, data, plan)
+  expect(read(planPanel(1), '# 计划全文')).toMatchObject({ kind: 'plan', title: '批准计划', detail: '# 计划全文', cancel: '继续规划',
+    options: [{ value: '1', label: '批准，使用自动模式' }, { value: '2', label: '批准，逐次确认编辑' }] })
+  expect(read(planPanel(1))?.detail).toBe('请先在终端查看完整计划。')
+  // 放开全部权限的选项保留 CLI 原文，不简化成普通批准。
+  const bypass = 'Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session'
+  expect(read(planPanel(1, [bypass, 'Yes, manually approve edits', 'No, keep planning']))?.options[0]?.label).toBe(bypass)
+  expect(read(planPanel(3))).toBeUndefined()
+  expect(read(planPanel(1, ['Yes, and use auto mode', 'Yes, manually approve edits', '2']))).toBeUndefined()
+})
+
+it('CLI 弹出恢复方式菜单时聊天显示卡片并发送所选编号，不再提示到终端检查', async () => {
+  vi.useFakeTimers()
+  let lines = resume
+  let seq = 7
+  const input = vi.fn(async () => {
+    lines = [divider, '❯ ', divider]
+    seq = 8
+    return { revision: 'r2' }
+  })
+  let current!: TerminalChatState
+  const chat = createTerminalChat({ input, screenSeq: () => seq,
+    // 会话确认前 writable 为 false，菜单仍可作答。
+    read: async () => seq === 7 ? { ...idle({ kind: 'menu', seq }), writable: false } : { ...idle(), revision: 'r2' } },
+  () => lines, (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(current).toMatchObject({ blocked: true, writable: false, notice: null, starting: false, decision: { kind: 'menu' } })
+  const answered = chat.respond!(current.decision!, '1')
+  await vi.advanceTimersByTimeAsync(1000)
+  await answered
+  expect(input).toHaveBeenCalledOnce()
+  expect(input).toHaveBeenCalledWith(expect.objectContaining({ action: 'respond', text: '1', decisionSeq: 7, revision: 'r1' }))
+  expect(current).toMatchObject({ blocked: false, writable: true, decision: undefined, panel: undefined })
+  chat.dispose()
+})
+
+it.each([
+  { name: '参数里的计划', tools: [{ name: 'ExitPlanMode', plan: '# 参数' }], detail: '# 参数' },
+  { name: '同批写入的计划文件', tools: [{ name: 'Write', plan: '# 文件' }, { name: 'ExitPlanMode' }], detail: '# 文件' },
+  { name: '写入后又有修改', tools: [{ name: 'Write', plan: '# 旧' }, { name: 'Edit' }, { name: 'ExitPlanMode' }], detail: '请先在终端查看完整计划。' },
+])('计划记录晚于面板到达时换成全文，不展示可能过期的计划（$name）', async ({ tools, detail }) => {
+  vi.useFakeTimers()
+  let loaded = false
+  let current!: TerminalChatState
+  const chat = createTerminalChat({ input: vi.fn(), screenSeq: () => 7,
+    read: async () => ({ ...page('permission'),
+      entries: loaded ? tools.map((tool, i) => ({ kind: 'tool' as const, id: 't' + i, toolId: 't' + i, ...tool })) : [] }) },
+  () => planPanel(1), (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(500)
+  loaded = true
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(current.decision).toMatchObject({ kind: 'plan', detail })
+  chat.dispose()
+})
+
+it('批准计划后会话被自动命名，底栏下残留的带名边框不影响审批卡片', () => {
+  // 取自 CLI 2.1.351 实机画面。
+  const lines = [divider, ' Create file', ' hello.txt', '╌'.repeat(40), '  1 hi', '╌'.repeat(40), ' Do you want to create hello.txt?',
+    ' ❯ 1. Yes', '   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this',
+    '      session (shift+tab)', '   3. No', '', ' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel']
+  const named = '─'.repeat(60) + ' create-hello-txt ─'
+  const data = page('permission')
+  expect(view([...lines, named], data)).toMatchObject({ kind: 'permission', options: [{ value: '1' }, { value: '2' }, { value: '3' }] })
+  expect(view([...lines, named, '❯ '], data)).toBeUndefined()
+  expect(readTerminalPanel([...lines, named], { state: 'done', source: 'hook' })).toBeUndefined()
 })

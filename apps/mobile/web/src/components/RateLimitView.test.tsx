@@ -66,6 +66,21 @@ describe('手机目标额度展示', () => {
     expect(render()).toContain('最低剩余 50%')
   })
 
+  it('缓存的重置卡只能查看，没有读过时提示刷新', () => {
+    const snapshot = pickSnapshot({ primary: { usedPercent: 30 } })!
+    const render = () => renderToStaticMarkup(<RateLimitDetails targetId="local" available />)
+    state.sessions['codex:local'] = { opened: true }
+    state.quotaReadings = { 'codex:local': { snapshot, updatedAt: 1 } }
+    expect(render()).toContain('重置卡需刷新后查看')
+    const resetCredits = pickResetCredits({ rateLimitResetCredits: {
+      availableCount: 1, credits: [{ id: 'card', status: 'available', expiresAt: null }],
+    } })
+    state.quotaReadings = { 'codex:local': { snapshot, updatedAt: 1, resetCredits } }
+    expect(render()).toContain('可用 1 张')
+    expect(render()).toContain('刷新后可使用')
+    expect(render()).toMatch(/<button[^>]*disabled=""[^>]*>使用</)
+  })
+
   it('状态栏推送分别显示 Claude 的 5 小时与每周额度', () => {
     const snapshot = pickClaudeSnapshot({ rateLimits: {
       limitId: 'claude-statusline',

@@ -138,7 +138,7 @@ export function scheduleSkillsInPrompt(prompt: string, value: unknown): Schedule
 }
 
 /** 只转换已选技能的标记，兼容已保存的美元前缀。 */
-export function formatScheduleSkillTokens(prompt: string, skills: readonly ScheduleSkill[] | undefined, prefix: '/' | '$' | ''): string {
+export function formatScheduleSkillTokens(prompt: string, skills: readonly ScheduleSkill[] | undefined, prefix: '/' | ''): string {
   if (!skills?.length) return prompt
   const names = new Set(skills.map(({ name }) => name))
   const text = prompt.replace(/(^|\s)[/$](\S+)/g, (token, space: string, name: string) =>

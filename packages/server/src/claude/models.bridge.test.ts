@@ -147,9 +147,23 @@ describe('Claude 模型/强度选择（桥层）', () => {
     const first = ((await response(h, 'm-static')).result ?? {}) as Json
     expect((first.data as Json[]).map((row) => row.model)).toEqual([
       'default',
+      'claude-opus-5-5',
+      'claude-fable-5-2',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+      'claude-fable-5-1',
+      'claude-haiku-4-5-20251001',
+      'claude-sonnet-5',
+      'claude-opus-5',
+      'claude-fable-5',
+      'claude-opus-4-8',
+      'claude-opus-4-7',
+      'claude-opus-4-6',
+      'claude-sonnet-4-6',
       'sonnet',
       'opus',
       'haiku',
+      'fable',
       'sonnet[1m]',
       'opusplan',
     ])

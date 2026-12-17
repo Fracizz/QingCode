@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
+import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, TERMINAL_EFFORT_LEVELS, isAgentSessionId, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmParams, TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -442,6 +442,7 @@ export class TerminalManager {
         return { ...this.info(existing), created: false }
       }
     }
+    req = this.inheritForkEffort(req)
     // 先领取同 cwd 同规格的隐藏终端；任何失败都回退为正常 spawn，不让打开终端因预热失败而失败。
     const claimed = this.claimPrewarmed(req, ctx)
     if (claimed) return { ...claimed, created: true }
@@ -466,6 +467,16 @@ export class TerminalManager {
     return { ...this.info(term), created: true }
   }
 
+  /** CLI 的分支会沿用来源会话的模型，但思考强度回到默认值。来源仍在终端里运行时，把它当前的档位带给分支。 */
+  private inheritForkEffort(req: OpenRequest): OpenRequest {
+    const { agent } = req
+    if (agent?.kind !== 'claude' || !agent.fork || !agent.from) return req
+    const source = [...this.terminals.values()].find((term) =>
+      term.proc && !term.closing && !term.sessionStale && term.agent?.kind === 'claude' && term.agent.sessionId === agent.from)
+    const effort = source?.chat?.currentEffort()
+    return effort && TERMINAL_EFFORT_LEVELS.includes(effort) ? { ...req, agent: { ...agent, effort } } : req
+  }
+
   write(termId: string, data: Buffer): { acceptedBytes: number } {
     return this.writeInput(this.require(termId), data, true)
   }
@@ -476,9 +487,11 @@ export class TerminalManager {
       (params.projectRoot !== undefined && prewarmPathKey(params.projectRoot) !== prewarmPathKey(term.cwd))) {
       throw termError('term_not_found', '终端会话已变化，请重新连接')
     }
-    const writable = !!term.proc && !term.closing && !term.restarting && !term.sessionStale &&
-      term.chat.confirmed === params.sessionId
-    return { term, chat: term.chat, writable }
+    const live = !!term.proc && !term.closing && !term.restarting && !term.sessionStale
+    const writable = live && term.chat.confirmed === params.sessionId
+    // 恢复方式菜单可能早于会话确认。除它之外，确认前不接受任何聊天输入。
+    const answerable = writable || (live && !term.chat.confirmed && !!term.chat.decision?.menuOpen)
+    return { term, chat: term.chat, writable, answerable }
   }
 
   chatQueue(params: TerminalQueueParams) {
@@ -520,8 +533,10 @@ export class TerminalManager {
     const { reportedModel: pageModel, reportedEffort, reportedFastMode, ...page } = transcript
     let reportedModel = pageModel
     // 续接历史会话时，首屏可能没有带模型的回复，SessionStart 也可能不带模型并作废先前的读数；增量不会再补。
-    if (!reportedModel && !inherited && !page.unavailable && chat.claimModelLookup()) {
-      const found = await readTerminalModel(params.sessionId, chat.configDir, chat.transcriptPath(params.sessionId))
+    // 分支写出自己的记录前，CLI 沿用来源会话的模型，从来源记录读取。
+    if (!reportedModel && !page.unavailable && chat.claimModelLookup()) {
+      const found = inherited && fork ? await readTerminalModel(fork.sessionId, chat.configDir)
+        : await readTerminalModel(params.sessionId, chat.configDir, chat.transcriptPath(params.sessionId))
       if (found) reportedModel = found
       else if (found === undefined) chat.retryModelLookup()
     }
@@ -572,7 +587,7 @@ export class TerminalManager {
       ...(chat.effortStatus ? { effortStatus: true as const } : {}),
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
-      decision: current.writable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
+      decision: current.answerable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
       ...(liveReply ? { liveReply } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
@@ -617,7 +632,8 @@ export class TerminalManager {
     // 已完成过回合却读不到记录时仍按续接处理，不能换成空会话。
     const started = recorded ? page.entries.length > 0 || !!page.before : status.state === 'done'
     const agent: TermAgentLaunch = started ? { kind: 'claude', ...runtime, from: sessionId }
-      : info?.fork && info.from ? { kind: 'claude', ...runtime, from: info.from, fork: true, ...(info.forkName ? { forkName: info.forkName } : {}) }
+      : info?.fork && info.from ? { kind: 'claude', ...runtime, from: info.from, fork: true, ...(info.forkName ? { forkName: info.forkName } : {}),
+        ...(launched?.effort ? { effort: launched.effort } : {}) }
         : { kind: 'claude', ...runtime, ...(launched?.model ? { model: launched.model } : {}),
           ...(launched?.effort ? { effort: launched.effort } : {}), ...(info?.newChat ? { newChat: true as const } : {}) }
     // CLI 里 /cd 过的会话按记录所在的项目目录续接，否则 --resume 找不到它。
@@ -667,8 +683,8 @@ export class TerminalManager {
   }
 
   private writeChatInput(params: TerminalChatInputParams) {
-    const { term, chat, writable } = this.chatTarget(params)
-    if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
+    const { term, chat, writable, answerable } = this.chatTarget(params)
+    if (!(params.action === 'respond' ? answerable : writable)) throw termError('params', '终端暂时无法输入，请切到终端检查')
     if (params.action === 'respond') {
       // 同步刷出未下发的输出。任一端已操作、菜单改画或 CLI 正在登录时都不能消费旧卡片。
       this.flush(term)
@@ -989,7 +1005,10 @@ export class TerminalManager {
 
   /** 读取输出：应答 OSC 7501 查询、更新状态、发现本地地址。隐藏的预热终端也要应答并记录，否则领取后 CLI 不再自报。 */
   private observeOutput(term: Terminal, chunk: Buffer): void {
+    const menuOpen = term.chat?.decision?.menuOpen
     const text = term.chat?.output(chunk) ?? chunk.toString('utf8')
+    // 菜单没有 Hook，也不写会话文件，出现时主动通知聊天补读。
+    if (term.chat?.decision?.menuOpen !== menuOpen) this.notifyChat(term)
     const seen = term.program.feed(text)
     if (seen.blocked) term.chat?.blockPicker()
     if (seen.query) this.answerProgramQuery(term)

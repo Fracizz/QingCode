@@ -3,12 +3,12 @@ import {
   readUpdateChecks, saveUpdateCheck, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
-  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, ExternalLink, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { appReleasePages, orderUpdateSources } from '../../../../../packages/protocol/src/appUpdates'
+import { appReleasePages, githubRepositoryUrl, orderUpdateSources } from '../../../../../packages/protocol/src/appUpdates'
 import {
   browserPushUnavailable, browserWakeLockAvailable, browserWakeLockEnabled, readBrowserPushSettings,
   setBrowserPushEnabled, setBrowserWakeLock, type BrowserPushSettings,
@@ -499,6 +499,11 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
               <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
             </a>
           ))}
+          <a className="qn-setting-row qn-setting-link" href={githubRepositoryUrl} target={native ? undefined : '_blank'} rel="noreferrer">
+            <RowIcon icon={ExternalLink} />
+            <RowText title={t('访问 GitHub')} />
+            <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+          </a>
         </SettingGroup>
       </div>
     </Dialog>

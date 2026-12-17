@@ -261,7 +261,7 @@ export class ClaudeTerminalChat {
   takeOver(data?: string): void {
     if (data && TYPED_TEXT.test(data.replace(KEY_SEQUENCES, ''))) this.typed = true
     this.startup = undefined
-    this.decision?.reset()
+    this.decision?.takeOver(data)
     this.reopenTurn = undefined
     if (data === undefined || SETTING_KEYS.test(data)) {
       this.fastMode = { at: Date.now() }
@@ -374,6 +374,8 @@ export class ClaudeTerminalChat {
     if ((event.sessionId && event.sessionId !== this.confirmed) ||
         (event.agentId && (event.name === 'PermissionRequest' || event.toolName === 'AskUserQuestion'))) this.decision?.reset()
     else this.decision?.hook(event)
+    // 恢复方式菜单可能与 SessionStart 同时出现，其他主会话事件说明 CLI 已继续。
+    if (!event.agentId && event.name !== 'SessionStart' && event.name !== 'Notification') this.decision?.closeMenu()
     // 子任务也可能向用户提问。即使两次客户端轮询之间已处理完，也不能接着代发。
     const decision = event.name === 'PermissionRequest' || event.name === 'Elicitation' ||
         event.toolName === 'AskUserQuestion' || event.notificationType === 'permission_prompt' ||
@@ -467,7 +469,7 @@ export class ClaudeTerminalChat {
   input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void, seq?: number) {
     if (p.action === 'respond') {
       const gate = seq && this.decision?.current(status, seq)
-      if (!gate || this.ended || this.confirmed !== p.sessionId || !this.acceptsNewInput || p.revision !== this.revision) invalid()
+      if (!gate || this.ended || (this.confirmed !== p.sessionId && !(gate.kind === 'menu' && !this.confirmed)) || !this.acceptsNewInput || p.revision !== this.revision) invalid()
       const bytes = this.decision?.consume(p, gate)
       if (!bytes) invalid()
       this.invalidate()

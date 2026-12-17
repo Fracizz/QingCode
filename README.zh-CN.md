@@ -47,15 +47,15 @@
 
 ### Windows 桌面端
 
-[![Windows 全屏工作台，显示会话列表、对话和项目文件树](./docs/screenshots/windows-workspace.png)](./docs/screenshots/windows-workspace.png)
+[![Windows 首次启动的欢迎页，可选择本机文件夹、连接服务器或导入项目](./docs/screenshots/windows-welcome.zh-CN.png)](./docs/screenshots/windows-welcome.zh-CN.png)
 
 ### 手机端
 
 <p align="center">
-  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="手机端打开同一条对话" width="320" /></a>
+  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="手机端打开的一条对话" width="320" /></a>
 </p>
 
-截图使用开发环境中的演示会话。手机图为手机版界面的开发预览。
+桌面图为首次启动时的欢迎页。手机图为开发预览中的演示会话。
 
 ## 核心能力
 

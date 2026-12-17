@@ -59,8 +59,14 @@ function useQuotaEntry(targetId: string | null, agent: AgentKind): DisplayQuotaE
     : null)
   const entry = useRateLimits((s) => entryFor(s.byTarget, s.byAgent, targetId, agent))
   const cached = useRateLimits((s) => cacheKey ? s.quotaReadings[cacheKey] : undefined)
-  if (hasQuotaReading(entry?.snapshot) || !cached) return entry
-  return { account: null, loading: false, error: null, costByThread: {}, ...entry, ...cached, cached: true }
+  if (!cached) return entry
+  const { snapshot, updatedAt, resetCredits: cachedResetCredits } = cached
+  // 额度推送不含重置卡，有实时额度时也可能要用缓存的卡。
+  if (entry && hasQuotaReading(entry.snapshot)) return { ...entry, cachedResetCredits }
+  return {
+    account: null, loading: false, error: null, costByThread: {}, ...entry,
+    snapshot, updatedAt, cachedResetCredits, cached: true,
+  }
 }
 
 function WindowRow({

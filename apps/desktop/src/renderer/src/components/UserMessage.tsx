@@ -5,7 +5,8 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
 import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, sentMessageParts,
   splitComposerTokens, splitSentInlineCode, t,
-  userFileReferences, type ItemView, type UserInput } from '@qn/codex-client'
+  userFileReferences, userMessageDraft, type ItemView, type UserInput } from '@qn/codex-client'
+import { copySentMessage } from '../features/composer/draftClipboard'
 import { RevisionEditor } from '../features/composer/RevisionEditor'
 import { useMessageRevision } from '../features/composer/useMessageRevision'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
@@ -15,7 +16,6 @@ import { SEND_KEY_BINDINGS } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { openFile } from '../features/workspace/openers'
 import { basename, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
-import { copyText } from '../lib/clipboard'
 import { cn } from '../lib/cn'
 import { ImagePreviewGroup } from './ImagePreview'
 import { LoadingIcon } from './LoadingIcon'
@@ -79,6 +79,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const parsed = splitUserText(item.text, item.skills, item.images?.length)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
+  // 开头的技能命令会从正文拆出，复制时要补回。
+  const copyable = userMessageDraft(parsed)
   const skillInputs = item.inputExtras?.filter((entry) => entry.type === 'skill')
   const images = item.images ?? []
   const visible = images.flatMap((src, index) => src.startsWith('data:image/')
@@ -325,7 +327,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           )}
         </span>
       )}
-      {edit === null && (pendingSteerLabel || timestamp || parsed.text.trim() || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
+      {edit === null && (pendingSteerLabel || timestamp || copyable.trim() || visible.length > 0 || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
         <div className="flex h-6 items-center gap-1 text-ui-sm text-qn-muted">
           {pendingSteerLabel && (
             <Tip label={pendingSteerLabel}>
@@ -338,8 +340,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           {timestamp && (
             <time className="mr-1 tabular-nums" dateTime={timestamp.dateTime}>{timestamp.label}</time>
           )}
-          {parsed.text.trim() && (
-            <IconButton label={copied ? t('已复制') : t('复制消息')} size="sm" onClick={() => void copyText(parsed.text).then((ok) => {
+          {(copyable.trim() || visible.length > 0) && (
+            <IconButton label={copied ? t('已复制') : t('复制消息')} size="sm" onClick={() => void copySentMessage(context?.targetId ?? '', copyable, visible).then((ok) => {
               setCopied(ok)
               if (ok) window.setTimeout(() => setCopied(false), 1600)
             })}>

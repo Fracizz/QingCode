@@ -128,13 +128,10 @@ function trackSort(
     const inside = e.clientX >= bounds.left && e.clientX <= bounds.right && e.clientY >= bounds.top && e.clientY <= bounds.bottom
     y = e.clientY
     update()
-    const position = y + scroller.scrollTop - startScroll
-    const [lastTop, lastHeight] = slots[slots.length - 1]!
-    const valid = inside && position >= slots[0]![0] && position <= lastTop + lastHeight
-      && !slots.some(([top, height], i) => rows[i]!.group !== group && position >= top && position < top + height)
     const released = source.getBoundingClientRect().top
     stop()
-    if (valid && index !== target) {
+    // 落点以预览为准：拖过列表首尾或其他分组时，预览停在可放的边界，松手也落在那里。
+    if (inside && index !== target) {
       flushSync(() => move(rows[index]!.id, rows[target]!.id, index < target ? 'after' : 'before'))
       if (compact) scroller.scrollTop += source.getBoundingClientRect().top - released
     }

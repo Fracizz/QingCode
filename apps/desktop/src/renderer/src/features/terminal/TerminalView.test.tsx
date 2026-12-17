@@ -22,6 +22,7 @@ import { useSettings } from '../settings/settingsStore'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
 import { currentTerminalScope, useTerminalDock } from './dockState'
 import { useAgentTerminals } from './agentTerminals'
+import { copySentMessage } from '../composer/draftClipboard'
 import { TerminalChatPane } from './TerminalChatPane'
 import TerminalView from './TerminalView'
 
@@ -422,6 +423,29 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await press('发送')
     expect(input().value).toBe('')
     expect(button('移除 image.png')).toBeUndefined()
+
+    // 复制带图的已发消息，粘贴后重新上传图片并保留正文里的标签。
+    const clipboard = new Map<string, string>()
+    const clipboardData = { files: [], getData: (type: string) => clipboard.get(type) ?? '', setData: (type: string, value: string) => void clipboard.set(type, value) }
+    const clipboardEvent = (type: string) => Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData })
+    const originalExec = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => document.activeElement!.dispatchEvent(clipboardEvent('copy')) })
+    try {
+      await copySentMessage('host', '看图 [image.png]', [{ name: 'image.png', src: 'data:image/png;base64,cA==' }])
+    } finally {
+      if (originalExec) Object.defineProperty(document, 'execCommand', originalExec)
+      else Reflect.deleteProperty(document, 'execCommand')
+    }
+    expect(clipboard.get('text/plain')).toBe('看图 [image.png]')
+    chat.upload.mockResolvedValueOnce({ paths: ['/work/image.png'], skipped: [], pasted: [true], sourceIndices: [0] })
+    await act(() => { input().dispatchEvent(clipboardEvent('paste')) })
+    expect(input().value).toBe('看图 [image.png]')
+    expect(button('查看图片 image.png')).toBeTruthy()
+    await press('移除 image.png')
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input(), '')
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+    })
 
     Object.defineProperty(files, 'files', { value: [new File(['n'], 'my notes.txt')] })
     chat.upload.mockResolvedValueOnce({ paths: ['/work/my notes.txt'], skipped: [], pasted: [false], sourceIndices: [0] })

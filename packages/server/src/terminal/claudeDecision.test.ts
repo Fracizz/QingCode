@@ -58,3 +58,31 @@ it.each(['1', '3', 'cancel'])('编号审批 %s 只发送对应的一次输入', 
   expect(menu.consume(respond(value, 1), gate)?.toString()).toBe(value === 'cancel' ? '\x1b' : value)
   expect(menu.current(status, 2)).toBeUndefined()
 })
+
+const resumeMenu = "\x1b[1mThis session is 1h 14m old and 327.8k tokens.\x1b[0m\r\n\x1b[2mResuming the full session uses a lot of your usage limits.\x1b[0m\r\n" +
+  "\x1b[34m❯\x1b[0m\x1b[1C1. Resume from summary (instant, recommended)\r\n  2. Resume full session as-is\r\n  3. Don't ask again\r\n\x1b[2menter to confirm · esc to cancel\x1b[0m\x1b[?25h"
+const idle: TermAgentStatus = { state: 'idle', source: 'output' }
+
+it('恢复方式菜单只接受三个编号，分块输出同样识别，作答后关闭', () => {
+  const menu = new ClaudeDecision()
+  // 控制序列可能被分块截断。
+  for (const part of resumeMenu.match(/[^]{1,7}/gu)!) menu.observe(part)
+  expect(menu.current({ state: 'working', source: 'hook' }, 1)).toBeUndefined()
+  const gate = menu.current(idle, 1)!
+  expect(gate).toEqual({ kind: 'menu', seq: 1 })
+  for (const value of ['cancel', '4', 'confirm', 'text:1']) expect(menu.consume(respond(value, 1), gate)).toBeUndefined()
+  expect(menu.consume(respond('2', 1), gate)?.toString()).toBe('2')
+  expect(menu.current(idle, 2)).toBeUndefined()
+})
+
+it('终端里移动光标不关闭恢复方式菜单，其他按键后不再代发', () => {
+  const menu = new ClaudeDecision()
+  menu.observe(resumeMenu)
+  menu.takeOver('\x1b[B')
+  menu.observe('\x1b[5;1H ')
+  expect(menu.current(idle, 2)?.kind).toBe('menu')
+  menu.takeOver('\r')
+  expect(menu.current(idle, 3)).toBeUndefined()
+  menu.observe(resumeMenu.replace('Resume full session as-is', 'Other'))
+  expect(menu.menuOpen).toBe(false)
+})

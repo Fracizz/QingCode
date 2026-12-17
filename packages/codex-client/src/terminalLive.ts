@@ -1,7 +1,7 @@
 import type { TermAgentStatus } from '../../protocol/src/workspace'
 import { withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 
-export type TerminalPanel = { kind: 'permission' | 'question' | 'mode' | 'usage' | 'context' | 'compact' | 'sideQuestion'; text: string }
+export type TerminalPanel = { kind: 'permission' | 'question' | 'mode' | 'usage' | 'context' | 'compact' | 'sideQuestion' | 'menu'; text: string }
 
 // 无人值守时 CLI 在审批说明里逐秒倒数，如「will automatically block this request in 0:31」。窄屏会在任意空白处折行。
 const countdown = /\bautomatically\s[^?]{1,60}?\sin\s+(\d+(?::\d{2})+)/giu
@@ -182,6 +182,19 @@ function unreportedApproval(lines: string[]): TerminalPanel | undefined {
   return panel && openApproval.test(panel.text) ? panel : undefined
 }
 
+// CLI 自行弹出的选择菜单（恢复方式、项目 MCP 服务、外部 CLAUDE.md 导入等）没有专门的 Hook，只能从屏幕识别。
+// 输入框下方还有一条边框，最后一条边框之后仍有选中标记和确认底栏，说明菜单占用了输入框。
+function nativeMenu(lines: string[]): TerminalPanel | undefined {
+  const start = lines.findLastIndex((line) => divider.test(line))
+  if (start < 0 || lines.length - start > 60) return
+  const rows = lines.slice(start + 1).map(textOnly).filter((line) => line.trim())
+  const selected = rows.findIndex((line) => prompt.test(line))
+  if (selected < 1 || rows.findLastIndex((line) => prompt.test(line)) !== selected) return
+  if (!/\benter to (?:confirm|select|continue)\b[^❯]{0,120}\besc to [a-z ]{1,24}$/iu.test(rows.slice(selected + 1).join(' ').replace(/\s+/gu, ' ').trim())) return
+  const text = rows.join('\n').trim()
+  if (text.length <= 4096) return { kind: 'menu', text }
+}
+
 export type TerminalPanelOption = { index: number; label: string; selected: boolean }
 
 /**
@@ -204,8 +217,16 @@ export function terminalPanelOptions(panel: TerminalPanel | undefined): Terminal
   return options.length >= 2 && options.every((option, i) => option.index === i + 1) ? options : []
 }
 
-/** 只读当前面板。提问需阻塞 Hook，审批面板完整时以屏幕为准，不依赖阻塞事件。 */
+// 会话有名称后，CLI 弹出审批时可能在底栏下方残留一条带名称的输入框边框（批准计划时会自动命名）。
+// 只在 Hook 已报告等待处理时去掉，其余状态仍要求底栏之后没有任何内容。
+function withoutNamedBorder(lines: string[]): string[] {
+  const last = lines.findLastIndex((line) => line.trim())
+  return last > 0 && /^\s*─{8,}\s\S.*\s─+\s*$/u.test(lines[last]!) ? lines.slice(0, last) : lines
+}
+
+/** 只读当前面板。提问需阻塞 Hook，审批面板和 CLI 自行弹出的菜单完整时以屏幕为准，不依赖阻塞事件。 */
 export function readTerminalPanel(lines: string[], status?: TermAgentStatus, command?: string): TerminalPanel | undefined {
+  if (status?.source === 'hook' && status.state === 'blocked') lines = withoutNamedBorder(lines)
   if (status?.source === 'hook' && (status.state === 'working' || (status.state === 'blocked' && status.kind === 'permission'))) {
     const auto = autoModePanel(lines, status.state === 'working')
     if (auto) return auto
@@ -260,4 +281,5 @@ export function readTerminalPanel(lines: string[], status?: TermAgentStatus, com
     const row = lines.findLast((line) => /^\s*[✳✢✽✶✻✱·*\u2800-\u28ff⎿]?\s*Compact(?:ing|ed) (?:conversation|context)\b/iu.test(line))
     if (row) return { kind: 'compact', text: row.trim().slice(0, 140) }
   }
+  if (status?.state !== 'working') return nativeMenu(lines)
 }

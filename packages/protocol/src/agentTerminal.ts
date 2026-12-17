@@ -37,7 +37,7 @@ export type TermAgentLaunch = {
   forkName?: string
   /** 仅 Claude 新建会话：沿用新对话的模型偏好，经官方 `--model` 只作用于本次会话 */
   model?: string
-  /** 仅 Claude 新建会话：沿用新对话的思考强度偏好，经官方 `--effort` 只作用于本次会话 */
+  /** 仅 Claude：新建会话沿用新对话的思考强度偏好，分支由 daemon 填入来源会话的当前档位，经官方 `--effort` 只作用于本次会话 */
   effort?: string
 }
 
@@ -88,11 +88,12 @@ export function agentTerminalArgs(kind: AgentKind, launch: { sessionId?: string;
   const { sessionId, from, fork } = launch
   switch (kind) {
     case 'claude':
-      // 模型与强度只用于新建会话；续接和分支沿用原会话自身的配置。
+      // 续接沿用原会话自身的配置。分支由 CLI 沿用原会话的模型，强度会回到默认值，需要时单独传入。
       if (!from) return [...(sessionId ? ['--session-id', sessionId] : []),
         ...(launch.model ? ['--model', launch.model] : []), ...(launch.effort ? ['--effort', launch.effort] : [])]
       if (!fork) return ['--resume', from]
-      return [...(sessionId ? ['--session-id', sessionId] : []), '--fork-session', '--resume', from]
+      return [...(sessionId ? ['--session-id', sessionId] : []), '--fork-session', '--resume', from,
+        ...(launch.effort ? ['--effort', launch.effort] : [])]
     case 'codex':
       if (!from) return []
       return fork ? ['fork', from] : ['resume', from]

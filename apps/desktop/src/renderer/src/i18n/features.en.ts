@@ -700,6 +700,7 @@ export default {
   '直连、QingCode Hub 与设备配对': 'Direct access, QingCode Hub and device pairing',
   '关于': 'About',
   '版本与第三方声明': 'Version and third-party notice',
+  '项目仓库': 'Project repository',
   'Agent 可用性与路径': 'Agent availability and paths',
   '已保存的连接': 'Saved connections',
   '返回工作区': 'Back to workspace',

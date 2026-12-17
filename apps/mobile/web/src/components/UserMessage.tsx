@@ -176,13 +176,13 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
         </span>
       )}
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(submission || timestamp || parsed.text.trim() || startEdit || continueAction) && (
+      {(submission || timestamp || body.trim() || startEdit || continueAction) && (
         <div className="qn-user-actions">
           {submission && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
             <LoadingIcon size={12} />
           </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
-          {parsed.text.trim() && <MessageCopyButton text={parsed.text} label={t('复制消息')} className="qn-user-action" />}
+          {body.trim() && <MessageCopyButton text={body} label={t('复制消息')} className="qn-user-action" />}
           {startEdit && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
               <Pencil size={15} aria-hidden />

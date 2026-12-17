@@ -9,7 +9,7 @@ import { Composer } from './Composer'
 import {
   isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
-  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
+  isQueueMessage, isTerminalQuestion, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
@@ -196,7 +196,7 @@ export function TerminalChat({
     jumpToLatest()
   }, [visible, submissionId, submittingId, jumpToLatest])
   const decision = visible && ready && terminalWritable ? state?.decision : undefined
-  const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, decision?.kind === 'question')
+  const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, isTerminalQuestion(decision))
   const canInput = visible && ready && terminalWritable && !blocked
   const queueDisabled = !canInput || uploading || composing || !!action
   const queueEdit = useTerminalQueueEdit(state, controller, queueDisabled)

@@ -245,7 +245,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, canContinue, compacting, approvals.length, sendAndFollow])
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
-  const { draft, annotations, skills, knownSkills, highlightRanges, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation,
+  const { draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation,
     submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
@@ -349,7 +349,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
 
       <ChatReadingArea history={history} areaRef={messageArea} turns={currentThreadId ? flow : noFlow}
         layoutKey={JSON.stringify([chatWidth, draftKey])} contentWidthClassName={contentWidthClassName}
-        queued={queued} highlights={highlightRanges} onAdd={addAnnotation}
+        queued={queued} onAdd={addAnnotation}
         onSide={currentThreadId && !confirmingCurrentThread ? (text, itemId) => {
           if (browserPreview) closeBrowserPreview()
           openSideChat(sideChatExcerpt(items, { agent: currentAgent, text, itemId }))

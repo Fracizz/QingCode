@@ -59,6 +59,20 @@ describe('Claude 终端历史', () => {
     ])
   })
 
+  it('计划审批带出完整计划，供聊天在批准前展示', async () => {
+    await writeFile(file, jsonl(assistant('plan', [{ type: 'tool_use', id: 'plan-1', name: 'ExitPlanMode',
+      input: { plan: '# 计划\n新建 hello.txt\n', planFilePath: 'C:\\plans\\a.md' } }])))
+    const page = await readTerminalTranscript(SESSION, config)
+    expect(page.entries).toEqual([expect.objectContaining({ kind: 'tool', name: 'ExitPlanMode', plan: '# 计划\n新建 hello.txt' })])
+    await writeFile(file, jsonl(assistant('batch', [
+      { type: 'tool_use', id: 'w', name: 'Write', input: { file_path: 'C:\\Users\\a\\.claude\\plans\\a.md', content: '# 计划' } },
+      { type: 'tool_use', id: 'o', name: 'Write', input: { file_path: 'C:\\repo\\README.md', content: '# 说明' } },
+      { type: 'tool_use', id: 'e', name: 'ExitPlanMode', input: {} },
+    ])))
+    const tools = (await readTerminalTranscript(SESSION, config)).entries.filter((entry) => entry.kind === 'tool')
+    expect(tools.map((tool) => tool.plan)).toEqual(['# 计划', undefined, undefined])
+  })
+
   it('仅增量页提供当前主会话的唯一入队摘要，不生成重复用户气泡', async () => {
     const row = { type: 'queue-operation', operation: 'enqueue', sessionId: SESSION, content: '再检查一次' }
     await writeFile(file, jsonl(row))

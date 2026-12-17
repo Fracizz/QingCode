@@ -10,6 +10,7 @@ import {
   pickAccount,
   pickAccountUsage,
   pickClaudeSnapshot,
+  nextQuotaReading,
   pickResetCredits,
   pickSnapshot,
   QuotaRefreshPolicy,
@@ -152,8 +153,8 @@ export function createMobileQuota({
         [targetId]: { ...(state.rateLimits[targetId] ?? emptyRateLimit()), ...changes },
       },
     }))
-    const { snapshot, updatedAt } = changes
-    if (hasQuotaReading(snapshot) && updatedAt != null) remember(targetId, 'codex', { snapshot, updatedAt })
+    const reading = nextQuotaReading(get().quotaReadings[sessionKey(targetId, 'codex')], changes)
+    if (reading) remember(targetId, 'codex', reading)
   }
 
   const handleRateLimitNotification = (targetId: string, msg: unknown): void => {

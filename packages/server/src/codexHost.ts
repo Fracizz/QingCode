@@ -117,6 +117,7 @@ export class CodexHost extends JsonRpcAgentHost {
   /** 对话 ID → 工作目录，用于给只带 threadId 的请求找到项目附加目录。 */
   private readonly threadCwds = new Map<string, string>()
   private readonly extraDirs: ProjectExtraDirs | undefined
+  private readonly onRateLimits: ((response: unknown) => void) | undefined
   private readonly suggestions = new CodexPromptSuggestions(
     (params, signal) => this.requestManaged('thread/sample', params, 12_000, signal),
     (message) => this.emit(message),
@@ -149,9 +150,15 @@ export class CodexHost extends JsonRpcAgentHost {
     return !!version && (Number(version[1]) > 0 || Number(version[2]) >= 172)
   }
 
-  constructor(hub: AgentHostHub, options: { stateDir?: string; extraDirs?: ProjectExtraDirs } = {}) {
+  constructor(hub: AgentHostHub, options: {
+    stateDir?: string
+    extraDirs?: ProjectExtraDirs
+    /** 客户端读取额度得到的结果，daemon 自己的读取不通知。 */
+    onRateLimits?: (response: unknown) => void
+  } = {}) {
     super(hub, 'codex app-server', 'codex', options.stateDir)
     this.extraDirs = options.extraDirs
+    this.onRateLimits = options.onRateLimits
   }
 
   protected openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen> {
@@ -502,6 +509,8 @@ export class CodexHost extends JsonRpcAgentHost {
           this.suggestions.acknowledge(pending.threadId, pending.suggestion, turn)
         }
       }
+      // 只有 account/rateLimits/read 的结果带这个字段。
+      if (isRecord(msg.result) && 'rateLimitResetCredits' in msg.result) this.onRateLimits?.(msg.result)
       this.rememberThreadCwds(msg.result)
       if (this.loadingThreads.delete(msg.id)) this.readThreadAccess(msg.result)
     }

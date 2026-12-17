@@ -16,6 +16,8 @@ export type RateLimitEntry = {
   usageUpdatedAt?: number
   /** 仅 Codex：重置卡与最近一次兑换结果。 */
   resetCredits?: ResetCredits | null
+  /** 尚无实时结果时用于展示的缓存，只能查看。 */
+  cachedResetCredits?: ResetCredits | null
   resetting?: boolean
   resetNotice?: ResetCreditNotice | null
 }
