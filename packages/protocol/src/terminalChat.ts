@@ -99,7 +99,7 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   rewindPicker?: boolean
   sideQuestion?: boolean
   /** 只允许操作已经由本端 xterm 绘制完成的同一帧。 */
-  decision?: { kind: 'question' | 'permission' | 'mode' | 'binary'; seq: number }
+  decision?: { kind: 'question' | 'permission' | 'mode' | 'binary' | 'menu'; seq: number }
   writable: boolean
   revision: string
   /** 已由 UserPromptSubmit 确认的最近一次聊天发送。 */
@@ -137,6 +137,24 @@ export function claudeSwitchPrompt(setting: 'effort' | 'model', target: string):
   return `${title} Your next response will be slower and use more tokens ` +
     `This conversation is cached for the current ${subject}. Switching to ${target} means the full history gets re-read. ` +
     `❯ 1. Yes, switch to ${target} 2. No, go back enter to confirm · esc to cancel`
+}
+
+const resumeOptions = String.raw`❯?1\.Resumefromsummary(?:\([^()]{1,40}\))?❯?2\.Resumefullsessionas-is❯?3\.Don['’]taskagainentertoconfirm·esctocancel$`
+const resumeOptionsPattern = new RegExp(resumeOptions, 'iu')
+const resumeMenuPattern = new RegExp(String.raw`^Thissessionis([\da-z]{1,16})oldand([\d.,]+[km]?)tokens\.[^❯]{1,300}` + resumeOptions, 'iu')
+
+/**
+ * 续接较久、较长的会话时，CLI 自行弹出的恢复方式菜单（https://code.claude.com/docs/en/sessions），没有对应的 Hook。
+ * 目标只核对输出末尾的三个选项和底栏，局部重绘可能跳过说明文字。完整面板由客户端的 claudeResumeMenu 核对。
+ */
+export function endsWithClaudeResumeOptions(text: string): boolean {
+  return resumeOptionsPattern.test(text.replace(/\s+/gu, ''))
+}
+
+/** 整张恢复方式菜单完整时返回距上次活动的时长和会话长度，空白按 CLI 的折行忽略。 */
+export function claudeResumeMenu(text: string): { age: string; tokens: string } | undefined {
+  const match = resumeMenuPattern.exec(text.replace(/\s+/gu, ''))
+  if (match) return { age: match[1]!.replace(/(?<=[a-z])(?=\d)/giu, ' '), tokens: match[2]! }
 }
 
 /** 每一步都消费上一步返回的版本。切会话、终端插入输入或重复提交时失效。 */

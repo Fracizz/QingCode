@@ -79,7 +79,8 @@ function NumberedTerminalApproval({ decision, busy, mobile, onRespond, onTermina
 function DecisionPanel({ decision, busy, mobile, onRespond, onTerminal }: Props) {
   const [text, setText] = useState('')
   const [selected, setSelected] = useState<string>()
-  const question = decision.kind === 'question'
+  const menu = decision.kind === 'menu'
+  const question = decision.kind === 'question' || menu
   const textReady = !!text.trim() && text.length <= 256
   const submitText = () => {
     if (textReady && !busy) onRespond('text:' + text.trim())
@@ -87,7 +88,7 @@ function DecisionPanel({ decision, busy, mobile, onRespond, onTerminal }: Props)
   const binary = decision.kind === 'permission' && !!decision.confirm
   const approvalActions = !question && !binary
   const optionRole = decision.multi && !decision.custom ? 'checkbox' : binary || decision.singleChoice ? 'radio' : undefined
-  const status = busy ? mobile ? t('正在提交') : t('提交中…') : question ? t('等待回答') : t('待审批')
+  const status = busy ? mobile ? t('正在提交') : t('提交中…') : menu ? t('等待选择') : question ? t('等待回答') : t('待审批')
   const repeatedStatus = !busy && (decision.title === status || decision.title === t('等待审批'))
   // 授权范围可能带额外说明，用整行显示，避免和旁边的拒绝按钮等高拉伸。
   const twoColumns = mobile && (approvalActions
@@ -109,7 +110,7 @@ function DecisionPanel({ decision, busy, mobile, onRespond, onTerminal }: Props)
       {decision.options.length > 0 && <div className={`mb-2 ${optionLayout}`} role={optionRole === 'radio' ? 'radiogroup' : optionRole ? 'group' : undefined}>
         {decision.options.map((option, index) => approvalActions
           ? <ChatRequestButton key={option.value} mobile={mobile} disabled={busy}
-            variant={decision.kind === 'mode' ? 'default' : index === 0 ? 'primary' : index === decision.options.length - 1 ? 'danger' : 'default'}
+            variant={decision.kind === 'mode' ? 'default' : index === 0 ? 'primary' : decision.kind !== 'plan' && index === decision.options.length - 1 ? 'danger' : 'default'}
             className={twoColumns && index === 0 && decision.options.length % 2 === 1 ? 'col-span-2' : undefined}
             onClick={() => onRespond(option.value)}>
             <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">

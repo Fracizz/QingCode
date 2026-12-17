@@ -1,11 +1,12 @@
 import { t } from '../../protocol/src/i18n'
-import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
+import { claudeResumeMenu, type TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { matchesPromptBody, panelIdentity, type TerminalPanel } from './terminalLive'
 
 export type TerminalDecisionView = {
   revision: string
   screenSeq?: number
-  kind: 'permission' | 'question' | 'mode'
+  /** plan 为计划审批，menu 为 CLI 自行弹出的选择菜单。 */
+  kind: 'permission' | 'question' | 'mode' | 'plan' | 'menu'
   title: string
   detail: string
   options: { value: string; label: string; description?: string; checked?: boolean; selected?: boolean; other?: boolean }[]
@@ -46,9 +47,28 @@ function questionInput(rows: string[], editor: NonNullable<ReturnType<typeof que
     text: [match[3]!, ...continuation.map((row) => '  ' + row.trimStart())].join('\n') }
 }
 
+// 续接较久、较长的会话时由 CLI 弹出。文案已逐字核对，译成界面语言不改变选项含义。Esc 的结果没有文档说明，不提供取消。
+function resumeDecision(panel: TerminalPanel, page: TerminalChatReadResult): TerminalDecisionView | undefined {
+  const menu = claudeResumeMenu(panel.text)
+  if (!menu || page.decision?.kind !== 'menu') return
+  return { revision: page.revision, screenSeq: page.decision.seq, kind: 'menu', title: t('选择恢复方式'),
+    detail: t('距上次活动 {age}，对话约 {tokens} tokens。', menu), options: [
+      { value: '1', label: t('从摘要恢复'), description: t('以摘要代替完整历史继续，占用额度较少。Claude 推荐此项。') },
+      { value: '2', label: t('恢复完整对话'), description: t('重新读取全部历史，占用额度较多。') },
+      { value: '3', label: t('不再询问'), description: t('由 Claude CLI 保存，以后恢复对话时不再显示此选择。') },
+    ] }
+}
+
+const planChoices: Record<string, () => string> = {
+  'Yes, and use auto mode': () => t('批准，使用自动模式'),
+  'Yes, auto-accept edits': () => t('批准，自动接受编辑'),
+  'Yes, manually approve edits': () => t('批准，逐次确认编辑'),
+}
+
 // 按原生菜单的编号转发用户点选。标题、问题、命令及持久授权的限定语均保留，不推断或预选答案。
-export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadResult): TerminalDecisionView | undefined {
+export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadResult, planText?: string): TerminalDecisionView | undefined {
   const kind = panel.kind
+  if (kind === 'menu') return resumeDecision(panel, page)
   const gate = page.decision
   if (!gate || !page.writable || (kind !== 'question' && kind !== 'permission' && kind !== 'mode')) return
   const base = { revision: page.revision, screenSeq: gate.seq, kind, cancel: t('取消') } as const
@@ -83,7 +103,10 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
   if (!/esc to cancel$/iu.test(hints)) return
   const menu = rows.slice(0, end)
   const start = menu.findLastIndex((row) => /^\s*(?:❯\s*)?1\.\s+/u.test(row))
-  if (start < 1 || (!ask && !/Do you want to [^?]*\?$/iu.test(menu.slice(0, start).join(' ').trim()))) return
+  const asked = menu.slice(0, Math.max(0, start)).join(' ').trim()
+  // 计划审批的正文画在问题上方，长计划会滚出屏幕，改从会话记录取全文。
+  const plan = !ask && /\bWould you like to proceed\?$/iu.test(asked)
+  if (start < 1 || (!ask && !plan && !/Do you want to [^?]*\?$/iu.test(asked))) return
   const options: TerminalDecisionView['options'] = []
   let submitRow = ''
   for (const row of menu.slice(start)) {
@@ -107,6 +130,15 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
   const title = ask ? first.replace(/^Ask\s*·?\s*/u, '').replace(/\s+Submit$/u, '').replace(/\s{2,}/gu, ' · ') || t('等待回答') : t('等待审批')
   const detail = menu.slice(ask ? 1 : 0, start).filter((row) => !/^╌+$/u.test(row)).join('\n').trim()
   if (!detail) return
+  if (plan) {
+    // 最后一项是意见输入框。光标停在那里时数字会被当成文字，只能在终端继续。要改计划时按 Esc 退回，再从聊天说明。
+    const feedback = options.pop()!
+    if (feedback.selected || !/^(?:Tell Claude what to change|No, keep planning)$/u.test(feedback.label) ||
+      !options.length || options.some((o) => !/^Yes\b/u.test(o.label) || o.checked != null)) return
+    return { ...base, kind: 'plan', title: t('批准计划'), detail: planText || t('请先在终端查看完整计划。'),
+      options: options.map((o) => ({ value: o.value, label: planChoices[o.label]?.() ?? o.label, description: o.description })),
+      cancel: t('继续规划') }
+  }
   if (!ask) {
     if (options[0]?.label !== 'Yes' || !/^No\b/u.test(options.at(-1)!.label) || options.some((o) => o.checked != null)) return
     options[0]!.label = t('允许本次操作')
@@ -148,6 +180,11 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
   return { ...base, title, detail, options, singleChoice: !multi, multi, previous: tabs || focusSubmit,
     next: multi && !focusSubmit && tabs, review: multi && !tabs && !focusSubmit,
     confirm: focusSubmit ? t('提交回答') : multi && !tabs ? t('核对选择') : undefined }
+}
+
+/** 提问和 CLI 菜单都是让用户作选择，待处理提示按回答显示，其余按审批显示。 */
+export function isTerminalQuestion(view: Pick<TerminalDecisionView, 'kind'> | undefined): boolean {
+  return view?.kind === 'question' || view?.kind === 'menu'
 }
 
 export function decisionValueAllowed(view: TerminalDecisionView, value: string): boolean {

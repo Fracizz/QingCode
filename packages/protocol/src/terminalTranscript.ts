@@ -39,6 +39,8 @@ export type TerminalTranscriptEntry = { id: string } & (
       kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange
       /** 模型给命令写的简短说明。 */
       description?: string
+      /** ExitPlanMode 提交或写入计划文件的完整计划（Markdown），供审批卡片展示。 */
+      plan?: string
       /** TodoWrite 的完整清单，供聊天视图显示任务进度。 */
       todos?: { step: string; status: 'pending' | 'inProgress' | 'completed' }[]
     }
