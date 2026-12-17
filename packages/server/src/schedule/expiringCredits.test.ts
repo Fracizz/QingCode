@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { expiringCredits, ExpiringCreditChecker, redeemKey, RedeemUnconfirmedError } from './expiringCredits'
+import { expiringCredits, ExpiringCreditChecker, nextCreditExpiry, redeemKey, RedeemUnconfirmedError } from './expiringCredits'
 
 const NOW = 1_800_000_000_000
 const card = (id: string, secondsLeft: number | null, extra: object = {}) => ({
@@ -26,6 +26,15 @@ describe('即将过期的重置卡', () => {
     expect(expiringCredits({ rateLimitResetCredits: { availableCount: 3, credits } }, NOW).map(({ id }) => id)).toEqual(['soon', 'later'])
     expect(expiringCredits({ rateLimitResetCredits: { availableCount: 3, credits: null } }, NOW)).toEqual([])
     expect(expiringCredits(null, NOW)).toEqual([])
+  })
+
+  it('后端只给张数时不当作没有卡', () => {
+    const next = (rateLimitResetCredits: unknown) => nextCreditExpiry({ rateLimitResetCredits }, NOW)
+    expect(next({ availableCount: 1, credits: null })).toBeUndefined()
+    expect(next(undefined)).toBeUndefined()
+    expect(next({ availableCount: 0, credits: null })).toBeNull()
+    expect(next({ availableCount: 1, credits: [card('forever', null)] })).toBeNull()
+    expect(next({ availableCount: 1, credits: [card('a', 90)] })).toBe(NOW + 90_000)
   })
 
   it('离过期超过一分钟时只报告时间，不用卡', async () => {

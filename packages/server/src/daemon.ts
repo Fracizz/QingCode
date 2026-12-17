@@ -268,7 +268,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const createHost = (agent: AgentKind): AgentHost => {
     const hub = hubFor(agent)
     const hostOptions = { stateDir: paths.stateDir, extraDirs: projectExtraDirs }
-    if (agent === 'codex') return new CodexHost(hub, hostOptions)
+    if (agent === 'codex') {
+      return new CodexHost(hub, { ...hostOptions, onRateLimits: (response) => schedule.observeCredits(response) })
+    }
     if (agent === 'pi') return createPiHost(hub, hostOptions)
     return options.createClaudeHost?.(hub)
       ?? createClaudeHost(hub, hostOptions)

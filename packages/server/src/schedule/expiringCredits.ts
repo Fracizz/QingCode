@@ -6,8 +6,8 @@ export const REDEEM_LEAD = 60_000
 
 type Json = Record<string, unknown>
 export type ExpiringCredit = { id: string; expiresAt: number }
-/** nextExpiresAt 是剩余卡里最早的过期时间（毫秒），没有会过期的卡时为 null。 */
-export type CreditCheck = { outcome?: 'reset' | 'notNeeded' | 'unavailable'; nextExpiresAt: number | null }
+/** nextExpiresAt 是剩余卡里最早的过期时间（毫秒），没有会过期的卡时为 null，后端没给明细时省略。 */
+export type CreditCheck = { outcome?: 'reset' | 'notNeeded' | 'unavailable'; nextExpiresAt?: number | null }
 
 export interface CodexAccount {
   open(runtime: ScheduleRuntime): Promise<unknown>
@@ -32,6 +32,14 @@ export function expiringCredits(response: unknown, now: number): ExpiringCredit[
     .sort((a, b) => a.expiresAt - b.expiresAt)
 }
 
+/** 最近一张卡的过期时间；null 表示确实没有会过期的卡，undefined 表示后端没给明细，无从判断。 */
+export function nextCreditExpiry(response: unknown, now: number): number | null | undefined {
+  const next = expiringCredits(response, now)[0]
+  if (next) return next.expiresAt
+  const { credits, availableCount } = asRecord(asRecord(response).rateLimitResetCredits)
+  return Array.isArray(credits) || availableCount === 0 ? null : undefined
+}
+
 /** 幂等键由卡 ID 推导：重试、daemon 重启或多个任务同时处理同一张卡时，都算同一次兑换。 */
 export function redeemKey(creditId: string): string {
   const hex = createHash('sha256').update(`qingcode-expiring-credit:${creditId}`).digest('hex')
@@ -47,11 +55,13 @@ export class ExpiringCreditChecker {
 
   async check(runtime: ScheduleRuntime): Promise<CreditCheck> {
     await this.codex.open(runtime)
-    const credits = expiringCredits(await this.codex.request('account/rateLimits/read', {}), this.now())
+    const response = await this.codex.request('account/rateLimits/read', {})
+    const credits = expiringCredits(response, this.now())
     const account = runtime.codexHome ?? ''
     const pending = this.unconfirmed.get(account)
     const credit = pending && pending.expiresAt > this.now() ? pending : credits[0]
-    if (!credit || credit.expiresAt - this.now() > REDEEM_LEAD) return { nextExpiresAt: credit?.expiresAt ?? null }
+    if (!credit) return { nextExpiresAt: nextCreditExpiry(response, this.now()) }
+    if (credit.expiresAt - this.now() > REDEEM_LEAD) return { nextExpiresAt: credit.expiresAt }
     this.unconfirmed.set(account, credit)
     let result: unknown
     try {

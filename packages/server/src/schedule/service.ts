@@ -10,7 +10,7 @@ import {
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import { WorkspaceError } from '../workspace/index'
 import { nextScheduleAt, parseCadence } from './cadence'
-import { REDEEM_LEAD, RedeemUnconfirmedError, type CreditCheck, type ExpiringCreditChecker } from './expiringCredits'
+import { nextCreditExpiry, REDEEM_LEAD, RedeemUnconfirmedError, type CreditCheck, type ExpiringCreditChecker } from './expiringCredits'
 import { runtimeConfig, runtimePath, type ScheduleRunner } from './runner'
 
 const MAX_TASKS = 100
@@ -19,7 +19,7 @@ const MAX_SLEEP = 60_000
 const LATE_GRACE = 90_000
 /** 没有临近过期的卡时，多久核对一次新发放或已用掉的重置卡。 */
 const CREDIT_CHECK_INTERVAL = 24 * 60 * 60_000
-/** 读不到重置卡时的重试间隔；卡即将过期时改用短间隔。 */
+/** 读不到重置卡或其明细时的重试间隔；卡即将过期时改用短间隔。 */
 const CREDIT_RETRY = 60 * 60_000
 const CREDIT_URGENT_RETRY = 5_000
 /** 按间隔预热时，窗口重置后再等这么久才发下一次，避免请求仍落在旧窗口里。 */
@@ -384,6 +384,25 @@ export class ScheduleService {
     return this.credits && task.enabled && task.kind === 'resetCredit' ? task.creditCheckAt ?? Infinity : Infinity
   }
 
+  /**
+   * 客户端读取额度时顺带比对重置卡。与任务记录不一致（新发放、已手动用掉、换了账号）时立即重新核对，
+   * 不必等到每天一次的核对，任务行也就与额度详情一致。
+   */
+  observeCredits(response: unknown): void {
+    if (this.stopped || this.storageFailed || !this.credits || this.checkingCredits) return
+    const now = this.now()
+    const expiresAt = nextCreditExpiry(response, now)
+    // 一分钟内过期的卡已由定时核对处理，这里再触发会对同一张卡重复用卡。
+    if (expiresAt === undefined || (expiresAt !== null && expiresAt - now <= REDEEM_LEAD)) return
+    const stale = (task: Task) => task.enabled && task.kind === 'resetCredit' && task.creditExpiresAt !== expiresAt
+    if (!this.data.tasks.some(stale)) return
+    try {
+      this.commit({ ...this.data, tasks: this.data.tasks.map((task) => stale(task) ? { ...task, creditCheckAt: now } : task) })
+    } catch {
+      this.failStorage()
+    }
+  }
+
   /** 逐个核对到期的任务。与定时运行互不占用，任务正在运行也不耽误在过期前用卡。 */
   private checkCredits(now: number): void {
     if (this.checkingCredits || !this.credits) return
@@ -410,7 +429,7 @@ export class ScheduleService {
     let run: ScheduleRun | undefined
     if (check) {
       expiresAt = check.nextExpiresAt
-      checkAt = Math.min(now + CREDIT_CHECK_INTERVAL, (expiresAt ?? Infinity) - REDEEM_LEAD)
+      checkAt = Math.min(now + (expiresAt === undefined ? CREDIT_RETRY : CREDIT_CHECK_INTERVAL), (expiresAt ?? Infinity) - REDEEM_LEAD)
       if (check.outcome) {
         run = this.makeRun(current.agent, current.kind, null, check.outcome === 'reset' ? 'succeeded' : 'skipped',
           check.outcome === 'reset' ? 'resetCreditRedeemed'

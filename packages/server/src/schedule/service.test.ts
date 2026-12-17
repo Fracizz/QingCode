@@ -312,6 +312,43 @@ describe('目标机定时任务', () => {
       expect(check).toHaveBeenCalledTimes(2)
     })
 
+    it('客户端读到的重置卡与记录不一致时立即重新核对', async () => {
+      const limits = (expiresAt?: number) => ({ rateLimitResetCredits: {
+        availableCount: expiresAt ? 1 : 0,
+        credits: expiresAt ? [{ id: 'a', resetType: 'codexRateLimits', status: 'available', expiresAt: expiresAt / 1000 }] : [],
+      } })
+      const expiresAt = (Math.floor(Date.now() / 1000) + 9 * 86_400) * 1000
+      check.mockResolvedValueOnce({ nextExpiresAt: null })
+      card()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(list()[0]!.resetCreditExpiresAt).toBeNull()
+
+      check.mockResolvedValueOnce({ nextExpiresAt: expiresAt })
+      service.observeCredits(limits(expiresAt))
+      await vi.advanceTimersByTimeAsync(10)
+      expect(list()[0]!.resetCreditExpiresAt).toBe(expiresAt)
+      // 一致、缺少明细或即将过期时都不重新核对。
+      service.observeCredits(limits(expiresAt))
+      service.observeCredits({ rateLimitResetCredits: { availableCount: 1, credits: null } })
+      service.observeCredits(limits(Date.now() + 30_000))
+      await vi.advanceTimersByTimeAsync(10)
+      expect(check).toHaveBeenCalledTimes(2)
+
+      check.mockResolvedValueOnce({ nextExpiresAt: null })
+      service.observeCredits(limits())
+      await vi.advanceTimersByTimeAsync(10)
+      expect(list()[0]!.resetCreditExpiresAt).toBeNull()
+    })
+
+    it('没有读到卡片明细时一小时后重试', async () => {
+      check.mockResolvedValue({})
+      card()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(list()[0]).not.toHaveProperty('resetCreditExpiresAt')
+      await vi.advanceTimersByTimeAsync(HOUR)
+      expect(check).toHaveBeenCalledTimes(2)
+    })
+
     it('额度耗尽且缺少重置时间时仍保持启用，重新启用它不解除其他任务的暂停', async () => {
       check.mockResolvedValue({ nextExpiresAt: null })
       const credit = card()
