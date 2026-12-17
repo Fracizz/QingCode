@@ -539,6 +539,13 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(chat.send).toHaveBeenLastCalledWith('/qn-package all', undefined, expect.any(Function))
     expect(input().value).toBe('')
     expect(useCodex.getState().notice).toBe(noticeBeforeSkill)
+    // 技能名后直接写中文参数时不提示去终端，输入框保留原文，发送时补空格。
+    await typeSlash('/qn-package打包  全部')
+    expect(host.textContent).not.toContain('请在终端中输入命令。')
+    expect(input().value).toBe('/qn-package打包  全部')
+    await press('发送')
+    expect(chat.send).toHaveBeenLastCalledWith('/qn-package 打包  全部', undefined, expect.any(Function))
+    expect(input().value).toBe('')
     // 以路径开头的正文是普通消息。旧目标仍提示到终端输入。
     const pathText = '/server-mgmt/ccusage 新增重启'
     await act(() => chat.state?.({ ...state, pathMessages: false }))

@@ -61,3 +61,28 @@ it('不能扫码的环境只引导复制连接信息', async () => {
   expect(host.textContent).toContain('点「复制连接信息」，再回到这里粘贴')
   expect(button('从剪贴板导入')).toBeTruthy()
 })
+
+it('不在一起时引导走 Hub，并说明手机无需登录', async () => {
+  vi.stubGlobal('QnNative', { request: vi.fn() })
+  await act(() => root.render(<ConnectionsPage />))
+  expect(host.textContent).toContain('启用手机直连')
+  await act(() => button('不在一起')!.click())
+  expect(host.querySelectorAll('.qn-onboard-steps li')).toHaveLength(3)
+  expect(host.textContent).toContain('手机无需登录 Hub')
+  expect(host.textContent).not.toContain('启用手机直连')
+})
+
+it('添加连接时粘贴 Hub 登录码会说明用法并清空凭据，Hub 配对信息不再要求填密码', async () => {
+  const { openAddForm, setFormPaste, parsePaste } = useApp.getState()
+  openAddForm()
+  setFormPaste('qnhub://login?host=203.0.113.10&key=secret')
+  parsePaste()
+  expect(useApp.getState().form).toMatchObject({ paste: '', error: expect.stringContaining('这是 Hub 登录码') })
+
+  setFormPaste(link.replace('192.168.1.2', `${'a'.repeat(32)}.203.0.113.10.qnhub.invalid`))
+  parsePaste()
+  await act(() => root.render(<ConnectionFormPage />))
+  expect(host.querySelector('input[type="password"]')).toBeNull()
+  expect(host.textContent).toContain('仅可使用一次')
+  expect(button('配对并保存')).toBeTruthy()
+})

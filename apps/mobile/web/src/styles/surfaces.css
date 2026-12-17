@@ -91,7 +91,7 @@
   font-weight: 600;
 }
 
-/* 添加连接与 Hub 入口并排，窄屏放不下时换行。 */
+/* 添加连接靠右，可选的 Hub 管理入口在下方居中弱化显示。 */
 .qn-connection-actions {
   display: flex;
   flex-wrap: wrap;
@@ -101,6 +101,18 @@
 }
 
 .qn-connection-actions > .qn-connection-add { margin: 0; }
+
+.qn-hub-entry {
+  display: grid;
+  width: 100%;
+  justify-items: center;
+}
+
+.qn-hub-entry > p {
+  margin: 0;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+}
 
 .qn-connection-add:active { background: color-mix(in srgb, var(--color-qn-accent) 12%, var(--color-qn-bg)); }
 

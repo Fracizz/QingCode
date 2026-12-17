@@ -7,7 +7,7 @@ import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
   basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
-  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
+  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
@@ -162,7 +162,9 @@ export function TerminalChatPane({
     if (!unmountedKey.current) renderDraft(next)
     else if (next !== previous) replaceTerminalDraft(unmountedKey.current, previous, next)
   }
-  const { text, attachments, annotations = [] } = draft
+  const { text: draftText, attachments, annotations = [] } = draft
+  // 输入框保留原文，判断和发送都用补过空格的正文。
+  const text = separateTerminalSkillArgs(draftText, state?.skills)
   useEffect(() => {
     if (!seed || appliedSeeds.has(seed)) return
     appliedSeeds.add(seed)
@@ -603,18 +605,19 @@ export function TerminalChatPane({
     }
   }
 
-  const send = async (value: string, mode: SendMode) => {
+  const send = async (input: string, mode: SendMode) => {
+    const value = separateTerminalSkillArgs(input, state?.skills)
     const local = localCommand(value)
     if (local) {
       runLocalCommand(local.name)
-      setDraft((current) => current.text === value ? { ...current, text: '' } : current)
+      setDraft((current) => current.text === input ? { ...current, text: '' } : current)
       return true
     }
     if (state?.working) return sendDuringTurn(value, mode === 'immediate' ? 'insert' : mode)
     if ((!writable && ((!canResume && !canStash) || value !== text)) || pending || submitting.current) return false
     if (!attachments.length && supportsCommand(value)) {
       if (!await sendCommand(value)) return false
-      setDraft((current) => current.text === value ? { ...current, text: '' } : current)
+      setDraft((current) => current.text === input ? { ...current, text: '' } : current)
       return true
     }
     const sentDraft = draftRef.current
@@ -664,7 +667,7 @@ export function TerminalChatPane({
     // 刚填入时本次渲染仍是旧草稿，等下一次渲染。
     if (!autoSendReady || draft !== draftRef.current || submitting.current || document.hidden) return
     finishTerminalAutoSend(draftKey)
-    void send(text, 'queue')
+    void send(draftText, 'queue')
   })
   useEffect(() => { autoSend() }, [draftKey, autoSendReady, draft])
   useEffect(() => {
@@ -770,7 +773,7 @@ export function TerminalChatPane({
           compact={compact}
           queuedEdit={editing && { id: editing.index, canSave: queueEdit.canSave, cancel: queueEdit.cancel,
             remove: () => void queueEdit.remove(), save: () => void queueEdit.save() }}
-          value={editing?.item.text ?? text} annotationCount={editing ? 0 : annotations.length}
+          value={editing?.item.text ?? draftText} annotationCount={editing ? 0 : annotations.length}
           onChange={(text) => editing ? queueEdit.change({ ...editing.item, text }) : setDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
           }))}

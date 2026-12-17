@@ -96,6 +96,16 @@ export function formatAddress(host: string, port?: number | null): string {
   return `${value}${suffix}`
 }
 
+/** 纯 IP 模式的 Hub 配对信息带保留主机名；域名模式与普通域名无法区分，按普通地址处理。 */
+export function isHubHost(host: string): boolean {
+  return host.trim().toLowerCase().endsWith('.qnhub.invalid')
+}
+
+/** Hub 登录码是账号凭据，与配对链接用途不同，粘贴错位置时据此给出指引。 */
+export function hasHubLoginCode(text: string): boolean {
+  return /qnhub:\/\/login\?/i.test(text)
+}
+
 /** Hub 的保留主机名用于路由，界面显示实际拨号地址。 */
 export function formatConnectionAddress(host: string, port: number): string {
   const hubIp = /^[0-9a-f]{32}\.(\d{1,3}(?:\.\d{1,3}){3})\.qnhub\.invalid$/i.exec(host)?.[1]

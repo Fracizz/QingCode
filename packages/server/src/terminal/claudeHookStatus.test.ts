@@ -46,6 +46,23 @@ describe('后台任务', () => {
     expect(tool('backgroundTaskId')).not.toHaveProperty('backgroundTask')
   })
 
+  it('发布 Artifact 后的常驻监听不算后台任务，其他监视任务照常计入', () => {
+    const watch = { id: 'sqv8tk8p6', type: 'monitor', status: 'running', description: 'live updates for artifact https://claude.ai/artifact/x (watch requested)' }
+    const stop = (...background_tasks: unknown[]) => parseClaudeHookBody('Stop', JSON.stringify({ session_id: 's', background_tasks }), true)
+    const t = new ClaudeHookTracker()
+    t.event(ev('UserPromptSubmit'))
+    t.event(stop(watch))
+    expect(t.awaitingTasks).toBe(false)
+    expect(t.resolve('idle')).toEqual({ state: 'done' })
+    expect(stop(
+      watch,
+      { id: 'm1', type: 'monitor', status: 'running', description: 'deploy log' },
+      { id: 'm2', type: 'monitor', status: 'running', description: watch.description, command: 'tail -f log' },
+      { id: 'm3', type: 'monitor', status: 'running', description: watch.description, server: 'ci', tool: 'watch' },
+      { id: 'b1', type: 'shell', status: 'running', description: watch.description },
+    ).backgroundTasks).toEqual(['m1', 'm2', 'm3', 'b1'])
+  })
+
   it('以 Stop 的列表为准，中断时保留已记下的命令，换会话或退出后清空', () => {
     const t = new ClaudeHookTracker()
     t.event(ev('UserPromptSubmit'))

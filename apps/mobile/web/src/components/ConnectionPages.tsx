@@ -3,7 +3,7 @@ import { Check, KeyRound, LogOut, Network, Pencil, Plus, ScanLine, Settings, Tra
 import { useEffect, useState } from 'react'
 import { browserBuild } from '../browserGateway'
 import { callDevice, getGateway } from '../client'
-import { formatConnectionAddress, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink } from '../link'
+import { formatConnectionAddress, isHubHost, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink } from '../link'
 import { connectionName, pageName } from '../names'
 import { getWindowNativePort } from '../native'
 import { errorCode, friendlyError } from '../state'
@@ -76,6 +76,7 @@ export function ConnectionsPage() {
   const [signingOut, setSigningOut] = useState(false)
   const [settings, setSettings] = useState(false)
   const [showHub, setShowHub] = useState(false)
+  const [viaHub, setViaHub] = useState(false)
   const nativeHub = !browserBuild && Boolean(getWindowNativePort())
   const webRepair = browserBuild && activeId !== null && Boolean(needsRepair[activeId])
   useEffect(() => {
@@ -145,11 +146,19 @@ export function ConnectionsPage() {
           <div className="qn-onboard">
             <h1 className="qn-hero-title">QingCode</h1>
             <p className="qn-onboard-lead">{t('用手机接着跟电脑上的 AI 对话。先在电脑上做这三步：')}</p>
-            <ol className="qn-onboard-steps">
+            {nativeHub && <div className="qn-segment" role="group" aria-label={t('连接方式')}>
+              <button type="button" aria-pressed={!viaHub} onClick={() => setViaHub(false)}>{t('同一 Wi-Fi')}</button>
+              <button type="button" aria-pressed={viaHub} onClick={() => setViaHub(true)}>{t('不在一起')}</button>
+            </div>}
+            {viaHub ? <ol className="qn-onboard-steps">
+              <li><span>1</span>{t('打开「设置 → 移动端访问 → QingCode Hub」，粘贴登录码登录')}</li>
+              <li><span>2</span>{t('勾选「通过 Hub 共享这台电脑」，再点「生成配对信息」')}</li>
+              <li><span>3</span>{t('5 分钟内用手机扫二维码，手机无需登录 Hub')}</li>
+            </ol> : <ol className="qn-onboard-steps">
               <li><span>1</span>{t('打开 QingCode Next，点左下角的手机图标')}</li>
               <li><span>2</span>{t('勾选「启用手机直连」，设一个配对密码并保存')}</li>
               <li><span>3</span>{canScan ? t('在「Android 配对」里点「二维码」，再用手机扫它') : t('点「复制连接信息」，再回到这里粘贴')}</li>
-            </ol>
+            </ol>}
             {canScan && <Button variant="primary" className="w-full" disabled={scanning} onClick={() => void addFromScan()}>
               <ScanLine size={17} aria-hidden />{scanning ? t('正在扫码…') : t('扫码连接')}
             </Button>}
@@ -157,8 +166,8 @@ export function ConnectionsPage() {
             <button type="button" className="qn-empty-action qn-pressable" onClick={openAddForm}>
               <Plus size={17} aria-hidden />{t('手动添加')}
             </button>
-            <p className="qn-onboard-hint">{nativeHub
-              ? t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。不在一起时，可以用下面的 QingCode Hub。')
+            <p className="qn-onboard-hint">{viaHub
+              ? t('通过自托管的 QingCode Hub 中转，登录码由 Hub 管理员提供。电脑上的 QingCode 需要一直开着。')
               : t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。')}</p>
           </div>
         ) : (
@@ -201,12 +210,15 @@ export function ConnectionsPage() {
           </>
         )}
         {!browserBuild && !booting && (nativeHub || connections.length > 0) && <div className="qn-connection-actions">
-          {nativeHub && <Button variant="ghost" className="qn-connection-add" aria-haspopup="dialog" onClick={() => setShowHub(true)}>
-            <Network size={17} aria-hidden />QingCode Hub
-          </Button>}
           {connections.length > 0 && <Button variant="ghost" className="qn-connection-add" onClick={openAddForm}>
             <Plus size={17} aria-hidden />{t('添加连接')}
           </Button>}
+          {nativeHub && <div className="qn-hub-entry">
+            <Button variant="ghost" className="text-qn-muted" aria-haspopup="dialog" aria-describedby="qn-hub-entry-hint" onClick={() => setShowHub(true)}>
+              <Network size={16} aria-hidden />{t('管理 Hub 设备')}
+            </Button>
+            <p id="qn-hub-entry-hint">{t('可选，连接电脑无需登录')}</p>
+          </div>}
         </div>}
         {browserBuild && !booting && <BrowserDesktops />}
       </PullToRefresh>
@@ -260,6 +272,7 @@ export function ConnectionFormPage() {
   const title = isEdit ? t('编辑连接') : isRepair ? t('重新配对') : t('添加连接')
   const imported = Boolean(normalizeFingerprint(form.draft.fp))
   const codeOk = isValidPairingCode(form.draft.code)
+  const oneTimeCode = codeOk && isHubHost(form.draft.host)
   const onHostBlur = () => {
     const parsed = parseAddress(form.draft.host)
     if (parsed && parsed.host !== form.draft.host) {
@@ -293,6 +306,7 @@ export function ConnectionFormPage() {
         {!isEdit && (!imported || reimport) && (
           <Card className="mb-3">
             <p className="mb-3 text-sm">{t('在电脑上打开「设置 → 移动端访问」，扫那里的配对二维码，或点「复制连接信息」后在这里导入。')}</p>
+            <p className="mb-3 text-xs text-qn-muted">{t('不在同一 Wi-Fi 时，在电脑的「QingCode Hub」页点「生成配对信息」。手机无需登录 Hub。')}</p>
             {getWindowNativePort() && (
               <Button className="mb-2 w-full" disabled={scanning} onClick={() => void scan()}>
                 {scanning ? t('正在扫码…') : t('扫码导入')}
@@ -335,7 +349,8 @@ export function ConnectionFormPage() {
                 {normalizeFingerprint(form.draft.fp) ?? t('待导入')}
               </div>
             </details>
-            {!isEdit && (
+            {!isEdit && oneTimeCode && <p className="qn-hint">{t('通过 Hub 连接。配对信息 5 分钟内有效，仅可使用一次，配对后可长期连接。')}</p>}
+            {!isEdit && !oneTimeCode && (
               <Field label={t('配对密码')} hint={t('只在配对时使用')}>
                 <input className="qn-input" type="password" value={form.draft.code} placeholder={t('电脑端设置的配对密码')}
                   autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}

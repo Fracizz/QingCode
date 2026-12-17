@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Binary, Download, ExternalLink } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
+import { copyImageSource, ImageMenu, saveImageUrl } from '../../components/MessageImage'
 import { ZoomableImage } from '../../components/ZoomableImage'
 import { formatBytes } from '../../lib/attachments'
 import { cn } from '../../lib/cn'
@@ -22,8 +23,17 @@ export function ImageView({
 }) {
   const src = useMemo(() => imageDataUrl(content, path), [content, path])
   if (!src) return <BinaryNotice path={path} className={className} onDownload={onDownload} />
+  const name = basename(path)
   return (
-    <ZoomableImage src={src} alt={basename(path)} allowOriginalSize className={cn('bg-qn-code', className)} />
+    <ImageMenu src={src} label={name} path={path} onSave={() => saveImageUrl(src, name)}>
+      <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', className)} onKeyDown={(event) => {
+        if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'c') return
+        event.preventDefault()
+        if (!event.repeat) void copyImageSource(src)
+      }}>
+        <ZoomableImage src={src} alt={name} allowOriginalSize className="bg-qn-code" />
+      </div>
+    </ImageMenu>
   )
 }
 

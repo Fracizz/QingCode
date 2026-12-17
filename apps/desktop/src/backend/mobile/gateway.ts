@@ -447,7 +447,7 @@ export class MobileGateway {
       }
       this.failures.set(ip, recordPairFailure(this.failures.get(ip), now, this.lockMs))
       if (this.rejectLockedPair(req, res, ip, now)) return
-      return sendError(res, 401, 'pair_failed', '配对密码错误')
+      return sendError(res, 401, 'pair_failed', hub ? '请在电脑上重新生成公网配对码' : '配对密码错误')
     }
     // 校验和消耗之间不能 await，防止同一码在并发请求中配对两次。
     if (hub) this.hubCode = null

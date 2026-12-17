@@ -7,7 +7,7 @@ import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/feat
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { Composer } from './Composer'
 import {
-  isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
+  isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, isTerminalQuestion, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
@@ -213,7 +213,8 @@ export function TerminalChat({
   const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
   // 图片标签还原为完整文件名；附图编号在排队时由队列合并后统一追加。
-  const message = joinDraftQuotes(draft.annotations ?? [], composeAttachmentText(draft.text, draft.images, working ? [] : draft.images), [])
+  const message = separateTerminalSkillArgs(
+    joinDraftQuotes(draft.annotations ?? [], composeAttachmentText(draft.text, draft.images, working ? [] : draft.images), []), state?.skills)
   // 以 `/目录/文件` 开头的正文是普通消息，CLI 不会当成命令。
   const directive = isTerminalDirective(message, state?.pathMessages)
   const slashDraft = directive && message.trimStart().startsWith('/') && !draft.images.length

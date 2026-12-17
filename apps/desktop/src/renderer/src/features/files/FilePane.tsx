@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from '../../components/MermaidBlock'
+import { copyImageSource, saveImageUrl } from '../../components/MessageImage'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
 import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, projectPathKey, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
@@ -36,7 +37,7 @@ import { openFile } from '../workspace/openers'
 import { CodeEditor } from './editor/CodeEditor'
 import { DiffView } from './DiffView'
 import { BinaryNotice, ImageView } from './ImageView'
-import { dirname, fileKind } from './fileLinks'
+import { basename, dirname, fileKind, imageDataUrl } from './fileLinks'
 import { MarkdownPreview } from './MarkdownPreview'
 import { useFiles } from './filesStore'
 import { canOpenInBrowser, canPreviewHtml, openInBrowser, runInWebPreview } from './htmlRun'
@@ -239,6 +240,9 @@ export function FilePane({ className, scope, primary = false }: {
   const reason = active ? readOnlyReason(active) : null
   const textReady = active?.kind === 'file' && active.status === 'ready' && !active.binary &&
     !isPdfPath(active.path) && fileKind(active.path) !== 'image'
+  // 已完整读取的图片直接用内存中的原始字节复制和保存，项目外的文件也可用。
+  const image = active?.kind === 'file' && active.status === 'ready' && !active.binary && !active.truncated &&
+    fileKind(active.path) === 'image' && active.content ? active : null
   const sourceVisible = textReady && !(hasPreview && active.view === 'preview')
   // 预览和源码都复制文件原文，包含未保存的编辑；未读完的大文件要说明只复制了一部分。
   const copyContent = (tab: Tab): void => {
@@ -279,7 +283,7 @@ export function FilePane({ className, scope, primary = false }: {
                   <MessageSquarePlus size={13} />
                 </IconButton>
               )}
-              {scope && inProject(active) && active.kind === 'file' && active.targetId !== 'local' && (
+              {scope && inProject(active) && active.kind === 'file' && active.targetId !== 'local' && !image && (
                 <IconButton label={t('下载远程磁盘文件到本机')} size="sm"
                   onClick={() => void downloadProjectFile(active.targetId, scope.cwd, active.path)}>
                   <Download size={13} />
@@ -302,6 +306,16 @@ export function FilePane({ className, scope, primary = false }: {
                   <Copy size={13} />
                 </IconButton>
               )}
+              {image && <>
+                <IconButton label={t('复制图片')} size="sm"
+                  onClick={() => void copyImageSource(imageDataUrl(image.content, image.path))}>
+                  <Copy size={13} />
+                </IconButton>
+                <IconButton label={t('图片另存为…')} size="sm"
+                  onClick={() => saveImageUrl(imageDataUrl(image.content, image.path), basename(image.path))}>
+                  <Download size={13} />
+                </IconButton>
+              </>}
               <IconButton label={t('复制路径')} size="sm" onClick={() => copyPath(active.path)}>
                 <Link2 size={13} />
               </IconButton>

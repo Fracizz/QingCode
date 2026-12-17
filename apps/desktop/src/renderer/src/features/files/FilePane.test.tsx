@@ -8,6 +8,7 @@ import { ReplyMarkdown } from '../../components/MessageMarkdown'
 import { TooltipProvider } from '../../components/primitives'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { copyText } from '../../lib/clipboard'
+import * as imageClipboard from '../composer/imageClipboard'
 import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
@@ -417,6 +418,47 @@ it('预览和源码视图均可复制全文，截断时说明，图片与差异�
   await show(createTab({ kind: 'diff', targetId: 'local', cwd: '/repo', path: 'a.ts', mode: 'text', diff: '' }, 'diff'))
   expect(button()).toBeNull()
   expect(host.querySelector('button[aria-label="复制路径"]')).not.toBeNull()
+})
+
+it('看图页可用工具栏、右键和 Ctrl+C 复制图片，并按原文件名和内容另存，未读完时不提供', async () => {
+  const path = '/tmp/scratchpad/拓扑.svg'
+  const tab = { ...createTab({ kind: 'file' as const, targetId: 'remote', path }, '拓扑.svg'), content: 'PHN2Zy8+', status: 'ready' as const }
+  const copy = vi.spyOn(imageClipboard, 'copyImage').mockResolvedValue(true)
+  const saved: [string, string][] = []
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    saved.push([this.download, this.href])
+  })
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const copied = (times: number) => {
+    expect(copy).toHaveBeenCalledTimes(times)
+    expect(copy.mock.lastCall![0].src).toBe('data:image/svg+xml;base64,PHN2Zy8+')
+    expect(useTargets.getState().notice).toBe('已复制图片')
+    useTargets.setState({ notice: null })
+  }
+  try {
+    useFiles.setState({ tabs: [tab], activeId: tab.id, open: true })
+    await act(() => root.render(<TooltipProvider><FilePane scope={{ targetId: 'remote', cwd: '/repo' }} /></TooltipProvider>))
+    await act(async () => button('复制图片')!.click())
+    copied(1)
+    const region = host.querySelector('[aria-label="图片查看区域"]')!
+    await act(async () => region.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true })))
+    copied(2)
+    await openEditorMenu(region)
+    expect(menuItem('查看大图')).toBeUndefined()
+    await act(async () => menuItem('复制图片').click())
+    copied(3)
+    await act(() => button('图片另存为…')!.click())
+    await openEditorMenu(region)
+    await act(() => menuItem('图片另存为…').click())
+    expect(saved).toEqual(Array(2).fill(['拓扑.svg', 'data:image/svg+xml;base64,PHN2Zy8+']))
+
+    await act(() => useFiles.setState({ tabs: [{ ...tab, truncated: true }] }))
+    expect(button('复制图片')).toBeNull()
+    expect(button('图片另存为…')).toBeNull()
+  } finally {
+    copy.mockRestore()
+    click.mockRestore()
+  }
 })
 
 it.each(['mmd', 'mermaid', 'md'])('文件预览会解析 %s 中的 Mermaid', async (extension) => {

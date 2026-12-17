@@ -4,7 +4,7 @@ import type { StoreApi } from 'zustand'
 import { mobileChatEnabled, DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
-import { draftFromInfo, hubRoutedConnection, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
+import { draftFromInfo, hasHubLoginCode, hubRoutedConnection, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
 import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
 import { clearCachedHistory } from '../offlineHistory'
@@ -785,6 +785,11 @@ export function createDesktopConnection({
       const form = get().form
       if (!form || form.saving) return
       const info = parsePairingLink(form.paste)
+      if (!info && hasHubLoginCode(form.paste)) {
+        // 登录码是账号凭据，识别后不留在可见的粘贴框里。
+        set({ form: { ...form, paste: '', testing: false, error: t('这是 Hub 登录码，请在电脑上用它登录 Hub，再点「生成配对信息」，把配对信息导入手机。') } })
+        return
+      }
       if (!info) {
         set({ form: { ...form, testing: false, error: t('未找到有效的连接信息，请粘贴包含 qingcode-next://pair? 的文本') } })
         return

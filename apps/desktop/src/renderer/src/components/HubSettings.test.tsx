@@ -16,6 +16,7 @@ it('copies the same one-time connection information shown in the QR code', async
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const text = 'qingcode-next://pair?v=1&code=test'
+  let newPhone = false
   vi.mocked(copyText).mockResolvedValue(true)
   vi.mocked(call).mockImplementation(async (method) => {
     switch (method) {
@@ -24,6 +25,7 @@ it('copies the same one-time connection information shown in the QR code', async
       case 'mobile.devices': return [
         { id: 'old', name: 'Old phone', pairedAt: 1, lastSeenAt: 1, lastIp: '10.0.0.2', online: false },
         { id: 'phone', name: 'Hub phone', pairedAt: 1, lastSeenAt: 2, lastIp: 'hub', online: true },
+        ...(newPhone ? [{ id: 'new', name: 'New phone', pairedAt: 3, lastSeenAt: 3, lastIp: 'hub', online: true }] : []),
       ]
       case 'mobile.revokeDevice': return undefined
       case 'mobile.hubPairingInfo': return { link: text, text, rows: ['1'] }
@@ -48,6 +50,11 @@ it('copies the same one-time connection information shown in the QR code', async
     await act(async () => click('复制配对信息'))
     expect(copyText).toHaveBeenCalledWith(text, expect.any(HTMLButtonElement))
     expect(vi.mocked(call).mock.calls.filter(([method]) => method === 'mobile.hubPairingInfo')).toHaveLength(1)
+    expect(host.querySelector('[role="status"]')).toBeNull()
+    newPhone = true
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="刷新 Hub 设备"]')!.click())
+    expect(host.querySelector('[aria-label="Hub 手机配对二维码"]')).toBeNull()
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('手机连上了')
   } finally {
     await act(async () => root.unmount())
     host.remove()

@@ -1012,6 +1012,18 @@ it('退到终端时取消文件查找，未支持的命令保留草稿并提供�
   expect(host.textContent).not.toContain('请在终端中输入命令。')
 })
 
+it('技能名后直接写中文参数时可发送，并在发送时补空格', async () => {
+  const send = vi.fn(async () => true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push({ ...state,
+    skills: [{ name: 'sshctl', description: '', scope: 'user' }] }), send, dispose() {} }))
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage('/sshctl关闭服务'))
+  expect(host.textContent).not.toContain('请在终端中输入命令。')
+  await act(() => button('发送').click())
+  expect(send).toHaveBeenCalledWith('/sshctl 关闭服务', undefined, expect.any(Function))
+})
+
 it('迟到的回执只清除原草稿，不影响重新输入的相同内容', async () => {
   const send = vi.fn().mockResolvedValue(false)
   createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
