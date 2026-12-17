@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { useAgentTerminals } from '../agentTerminals'
 import { projectRpc } from '../projectApi'
 import { useApp } from '../store'
+import { launchTerminal, closeTerminalLaunch, useTerminalLaunch } from '../terminalLaunch'
 import { deliverTerminalEvent } from '../terminalEvents'
 import { useWorkspace } from '../workspace'
 import { TerminalPanel } from './TerminalPanel'
@@ -45,6 +46,50 @@ function mockDialog() {
     })
   }
 }
+
+it.each(['claude', 'codex', 'pi'] as const)('%s 点击即开始创建，页面挂载和重连都不重复创建', async (kind) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const project = { id: 'project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const launch = kind === 'claude' ? { kind, newChat: true as const } : { kind }
+  const created: TermInfo = {
+    termId: 'created', cwd: project.path, shell: '/bin/sh', args: [], pid: 1, agent: launch,
+    backend: 'python', supportsResize: false, alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
+  }
+  const opening = Promise.withResolvers<TermInfo>()
+  const listing = Promise.withResolvers<{ terminals: TermInfo[] }>()
+  const rpc = vi.mocked(projectRpc).mockImplementation(async (_, method) => {
+    if (method === 'mobile.term.list') return listing.promise
+    if (method === 'mobile.term.open') return opening.promise
+    if (method === 'mobile.term.attach') return { ...created, mode: 'replay', chunks: [] }
+    return {}
+  })
+  const count = (name: string) => rpc.mock.calls.filter(([, method]) => method === name).length
+  const root = createRoot(document.createElement('div'))
+  try {
+    useApp.setState({ activeId: 'desktop', eventsConnected: true, targetStates: { local: { id: 'local', state: 'ready' } } })
+    launchTerminal('desktop', project, launch)
+    expect(count('mobile.term.open')).toBe(1)
+    const request = useTerminalLaunch.getState().request!
+    await act(() => root.render(<TerminalPanel project={project} launch={launch} opening={request.opening} />))
+    await act(() => useApp.setState({ eventsConnected: false }))
+    await act(() => useApp.setState({ eventsConnected: true }))
+    await act(() => opening.resolve(created))
+    expect(count('mobile.term.attach')).toBe(1)
+    await act(() => listing.resolve({ terminals: [created] }))
+    expect(count('mobile.term.list')).toBe(2)
+    expect(count('mobile.term.open')).toBe(1)
+    expect(count('mobile.term.attach')).toBe(1)
+  } finally {
+    await act(() => root.unmount())
+    closeTerminalLaunch()
+    useApp.setState(initial, true)
+    rpc.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('打开时接回终端，可显式新建和切换，重开时接回上次选中的终端', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -190,7 +235,7 @@ it.each([undefined, { kind: 'claude', from: 'source', fork: true }] as const)('�
       useApp.setState({ activeId: 'desktop', eventsConnected: true })
       root.render(<TerminalPanel project={project} launch={launch} />)
     })
-    expect(request.mock.calls.map(([, method]) => method)).toEqual(['mobile.term.list', ...(launch ? ['mobile.term.open'] : [])])
+    expect(request.mock.calls.map(([, method]) => method)).toEqual([...(launch ? ['mobile.term.open'] : []), 'mobile.term.list'])
     const retry = () => [...host.querySelectorAll('button')].find((button) => button.textContent === '重试')!
     if (launch) expect(host.textContent).not.toContain('读取终端超时')
     else await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())

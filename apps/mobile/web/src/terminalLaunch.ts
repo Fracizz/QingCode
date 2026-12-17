@@ -1,16 +1,26 @@
 // 手机端「在终端中打开 Agent」的请求：新建对话按默认方式改走终端、对话里「在终端中继续」都经这里，
 // 由根组件 TerminalLauncher 打开全屏终端页，避免依赖某个页面恰好挂载了项目工具。
 import { AGENT_CAPABILITIES, terminalForkTitle } from '@qn/codex-client'
-import type { TermAgentLaunch } from '@qn/protocol'
+import type { TermAgentLaunch, TermOpenResult } from '@qn/protocol'
 import { createContext } from 'react'
 import { create } from 'zustand'
 import { mobileChatEnabled, agentConversationMode, type MobileAgentSettings } from './agents'
+import { projectRpc } from './projectApi'
+import { useApp } from './store'
 import type { AgentKind, Project } from './types'
 
 export type MobileTerminalLaunch = Omit<TermAgentLaunch, 'runtime'>
 
 /** startedAt：点击的时刻，新建对话的等待从这里连续计起。 */
-export type TerminalLaunchRequest = { desktopId: string; project: Project; launch?: MobileTerminalLaunch; focus?: string; id: number; startedAt?: number }
+export type TerminalLaunchRequest = {
+  desktopId: string
+  project: Project
+  launch?: MobileTerminalLaunch
+  focus?: string
+  id: number
+  startedAt?: number
+  opening?: Promise<TermOpenResult>
+}
 
 type LaunchState = {
   request: TerminalLaunchRequest | null
@@ -20,18 +30,16 @@ type LaunchState = {
 
 export const useTerminalLaunch = create<LaunchState>(() => ({ request: null, background: [] }))
 
-// 每个终端页里正在发送的聊天。发送要读终端画面核对回显，页面卸载会中断投递。
-const sending = new Map<number, Set<object>>()
+// 每页只挂载一个 TerminalScreen。记录实际发送的终端，页内切换后它可能与首次打开的终端不同。
+export type SendingTerminal = { termId: string; sessionId: string; kind?: AgentKind }
+const sending = new Map<number, SendingTerminal>()
 
-/** 终端聊天上报本页是否有正在进行的发送；后台页的发送全部结束后卸载。 */
-export function reportTerminalLaunchSending(id: number, token: object, busy: boolean): void {
-  let set = sending.get(id)
+export function reportTerminalLaunchSending(id: number, token: SendingTerminal, busy: boolean): void {
   if (busy) {
-    if (!set) sending.set(id, set = new Set())
-    set.add(token)
+    sending.set(id, token)
     return
   }
-  if (!set?.delete(token) || set.size) return
+  if (sending.get(id) !== token) return
   sending.delete(id)
   const { background } = useTerminalLaunch.getState()
   if (background.some((page) => page.id === id)) {
@@ -39,13 +47,28 @@ export function reportTerminalLaunchSending(id: number, token: object, busy: boo
   }
 }
 
-/** 终端页内的聊天经它上报发送状态；不在终端页（如项目工具）时为 null。 */
-export const TerminalLaunchSending = createContext<((token: object, busy: boolean) => void) | null>(null)
+export const TerminalLaunchSending = createContext<((token: SendingTerminal, busy: boolean) => void) | null>(null)
 
-/** 同一项目的页面仍在后台发送时，新页面先等它结束：同一台手机对同一终端只能保留一个订阅。 */
-export function waitsForBackground(request: TerminalLaunchRequest, background: TerminalLaunchRequest[]): boolean {
-  return background.some((page) => page.desktopId === request.desktopId &&
-    page.project.targetId === request.project.targetId && page.project.id === request.project.id)
+export function backgroundTerminal(pages: TerminalLaunchRequest[], desktopId: string, project: Project, termId?: string, launch?: MobileTerminalLaunch) {
+  return pages.find((page) => {
+    if (page.desktopId !== desktopId || page.project.targetId !== project.targetId ||
+        page.project.id !== project.id || page.project.path !== project.path) return false
+    if (termId) return page.focus === termId
+    // 普通 Claude 历史行按会话 ID 续接，刚发送的占位行则按终端 ID 打开。
+    const active = sending.get(page.id)
+    return !!launch?.from && !launch.fork && active?.kind === launch.kind && active.sessionId === launch.from
+  })
+}
+
+export function opensNewSession(launch?: MobileTerminalLaunch): boolean {
+  return !!launch && (!launch.from || !!launch.fork)
+}
+
+export function openProjectTerminal(desktopId: string | null, project: Project, agent?: MobileTerminalLaunch) {
+  // 手机只传会话和上次确认的模型与强度，程序路径与配置目录由电脑补齐。
+  const launch = agent?.kind === 'claude' && !agent.from && desktopId
+    ? { ...agent, ...useApp.getState().terminalLaunchModel(desktopId, project.targetId) } : agent
+  return projectRpc<TermOpenResult>(project, 'mobile.term.open', { cols: 80, rows: 20, ...(launch ? { agent: launch } : {}) }, desktopId)
 }
 
 let nextId = 0
@@ -53,21 +76,38 @@ let nextId = 0
 /** 打开项目终端页；带 launch 时在其中新建该 Agent 的终端。 */
 export function launchTerminal(desktopId: string, project: Project, launch?: MobileTerminalLaunch, sourceTitle?: string): void {
   const forkName = launch?.fork && AGENT_CAPABILITIES[launch.kind].terminalForkNameSince ? terminalForkTitle(sourceTitle) : undefined
-  useTerminalLaunch.setState({ request: {
+  const request: TerminalLaunchRequest = {
     desktopId, project, launch: launch && forkName ? { ...launch, forkName } : launch, id: ++nextId, startedAt: Date.now(),
-  } })
+  }
+  const app = useApp.getState()
+  // 在点击时就发起创建，与加载终端模块和挂载页面并行。续接仍先查列表，避免重复启动。
+  if (opensNewSession(launch) && app.activeId === desktopId && app.eventsConnected && app.targetStates[project.targetId]?.state === 'ready') {
+    request.opening = openProjectTerminal(desktopId, project, request.launch)
+    // 页面可能尚未加载或用户已返回。保留原 Promise，让终端页处理错误与手动重试。
+    void request.opening.catch(() => undefined)
+  }
+  showTerminal(request)
 }
 
-/** 打开项目终端页并选中已有终端：在终端里运行的会话从对话列表或对话页转到这里。 */
+function showTerminal(next: TerminalLaunchRequest | null) {
+  const { request, background } = useTerminalLaunch.getState()
+  const active = request && sending.get(request.id)
+  // 使用原页面的 key，保留控制器、草稿和订阅。重新挂载时也只接回，不重复执行新建。
+  const pages = request && active
+    ? [...background, { desktopId: request.desktopId, project: request.project, id: request.id, focus: active.termId }]
+    : background
+  const restored = next && backgroundTerminal(pages, next.desktopId, next.project, next.focus, next.launch)
+  useTerminalLaunch.setState(restored
+    ? { request: restored, background: pages.filter((page) => page !== restored) }
+    : { request: next, background: pages })
+}
+
 export function focusTerminal(desktopId: string, project: Project, termId: string): void {
-  useTerminalLaunch.setState({ request: { desktopId, project, focus: termId, id: ++nextId } })
+  showTerminal({ desktopId, project, focus: termId, id: ++nextId })
 }
 
 export function closeTerminalLaunch(): void {
-  const { request, background } = useTerminalLaunch.getState()
-  // 发送尚未核对完时转入后台继续，结束后自动卸载；回到列表不应中断已点发送的消息。
-  if (request && sending.get(request.id)?.size) useTerminalLaunch.setState({ request: null, background: [...background, request] })
-  else useTerminalLaunch.setState({ request: null })
+  showTerminal(null)
 }
 
 /**

@@ -163,6 +163,32 @@ it.each([
   expect(useWorkspace.getState().tab).toBe(tab)
 })
 
+it('工作台下拉刷新不被慢目标拖住，晚到的列表照常显示', async () => {
+  vi.useFakeTimers()
+  const desktopId = 'slow'
+  const slow = Promise.withResolvers<void>()
+  const project = { id: 'p', targetId: 'local', name: '慢项目', path: '/p', lastOpenedAt: 0 }
+  useApp.setState({ activeId: desktopId, eventsConnected: true, retryRecovery: async () => true,
+    loadTargets: async () => slow.promise })
+  useWorkspace.setState({ tab: 'projects', loadProjects: async (_, options) => {
+    if (options?.reuse) return
+    await options?.targetsReady
+    useWorkspace.setState({ projects: { [desktopId]: { items: [project], loaded: true, loading: false, error: false } } })
+  } })
+  try {
+    await act(() => root.render(<WorkspaceHome />))
+    const main = host.querySelector('main')!
+    await act(() => pull(main))
+    expect(main.getAttribute('aria-busy')).toBe('true')
+    await act(() => vi.advanceTimersByTimeAsync(1500))
+    expect(main.getAttribute('aria-busy')).toBe('false')
+    await act(() => slow.resolve())
+    expect(main.textContent).toContain(project.name)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('断线时项目列表仍能下拉，连上后才刷新已保存的列表', async () => {
   const desktopId = 'pull-workspace'
   const project = { id: 'project', targetId: 'local', name: '已保存项目', path: '/project', lastOpenedAt: 0 }

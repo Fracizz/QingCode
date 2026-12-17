@@ -605,22 +605,26 @@ describe('最近会话的新结果标记', () => {
     }
   })
 
-  it('下拉刷新读到的 Agent 设置有变化时按新设置补查', async () => {
+  it('下拉刷新只补查运行环境变更或新启用的 Agent，其他目标复用结果', async () => {
     const gateway = createGateway()
     const app = useApp.getState()
     const workspace = useWorkspace.getState()
-    vi.spyOn(gateway, 'rpc').mockResolvedValue([laptop] as never)
+    const items = [{ ...laptop, lastOpenedAt: 0 }, remote]
+    vi.spyOn(gateway, 'rpc').mockResolvedValue(items as never)
+    const write = vi.spyOn(gateway, 'storageSet')
     const discover = vi.fn(async () => [])
     setGateway(gateway)
     useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', eventsConnected: true, targets: [], sessions: {},
-      agentSettings: { agents: {} }, discoverWorkspaceSessions: discover,
-      loadAgentSettings: vi.fn(async () => { useApp.setState({ agentSettings: { agents: { local: { pi: { enabled: false } } } } } as never) }),
+      agentSettings: { agents: { local: { codex: { enabled: false } } } }, discoverWorkspaceSessions: discover,
+      loadAgentSettings: vi.fn(async () => { useApp.setState({ agentSettings: { agents: { local: { claude: { enabled: true, runtimeId: 'new' }, pi: { enabled: false } } } } } as never) }),
     } as never)
     useWorkspace.setState({ tab: 'sessions', threads: {},
-      projects: { [conn.id]: { items: [laptop], loading: false, error: false, loaded: true } } })
+      projects: { [conn.id]: { items, loading: false, error: false, loaded: true } } })
     try {
       await useWorkspace.getState().loadProjects(conn.id, { refreshSettings: true })
-      expect(discover).toHaveBeenCalledTimes(6)
+      expect(discover.mock.calls.slice(6)).toEqual([[[items[0]], true, 'codex'], [[items[0]], true, 'claude']])
+      expect(useWorkspace.getState().projects[conn.id]?.items).toBe(items)
+      expect(write).not.toHaveBeenCalled()
     } finally {
       useApp.setState(app)
       useWorkspace.setState(workspace)

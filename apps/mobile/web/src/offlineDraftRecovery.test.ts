@@ -43,6 +43,33 @@ async function setup() {
   return { gateway, useApp, state, workspace, advance, close }
 }
 
+it('在线新建时准备通道与写草稿并行，保存后不等握手即可编辑', async () => {
+  const { gateway, state, useApp, workspace, advance, close } = await setup()
+  const stored = Promise.withResolvers<void>()
+  const ready = Promise.withResolvers<boolean>()
+  const ensureOpen = vi.fn(() => ready.promise)
+  const save = gateway.storageSet.bind(gateway)
+  vi.spyOn(gateway, 'storageSet').mockImplementation(async (key, value) => {
+    if (key === 'offlineDrafts') await stored.promise
+    return save(key, value)
+  })
+  try {
+    useApp.setState({ ensureOpen, targetStates: { local: { id: 'local', state: 'ready' } } })
+    const opening = state().openLocalDraft('codex', workspace)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(ensureOpen).toHaveBeenCalledExactlyOnceWith('local', 'codex', { waitFor: 'agent' })
+    expect(state().selectedLocalDraftId).toBeNull()
+    stored.resolve()
+    await expect(advance(opening)).resolves.toBe(true)
+    expect(state().page).toBe('chat')
+    expect(ensureOpen).toHaveBeenCalledTimes(1)
+  } finally {
+    stored.resolve()
+    ready.resolve(true)
+    await close()
+  }
+})
+
 it('离线新建和编辑只保存本机，取消未派发的首条消息可继续编辑', async () => {
   const { gateway, state, workspace, advance, close } = await setup()
   const rpc = vi.spyOn(gateway, 'rpc')

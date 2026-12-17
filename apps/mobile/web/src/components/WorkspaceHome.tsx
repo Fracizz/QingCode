@@ -36,7 +36,7 @@ import {
 import { Button, Dialog, Empty, Loading, Note } from './ui'
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools } from './ProjectTools'
-import { PullToRefresh } from './PullToRefresh'
+import { PullToRefresh, waitForListRefresh } from './PullToRefresh'
 import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
@@ -321,7 +321,7 @@ export function WorkspaceHome() {
   useEffect(() => { if (connected) void refresh(true) }, [connected, tab, refresh])
 
   const pullRefresh = async () => {
-    await refresh(false, isSessions)
+    await waitForListRefresh(refresh(false, isSessions))
     const workspace = useWorkspace.getState()
     if (desktopId && isSessions && sortByRecentUpdate && workspace.tab === 'sessions'
       && workspace.recentProjectRecency[desktopId] === appliedRecency) refreshWorkspaceProjectOrder(desktopId)
