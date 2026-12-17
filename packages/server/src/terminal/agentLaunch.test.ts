@@ -77,6 +77,9 @@ describe('planAgentLaunch', () => {
     const fork = planAgentLaunch({ kind: 'claude', from: 'old', fork: true }, deps())
     expect(fork.info.sessionId).toBe('11111111-2222-3333-4444-555555555555')
     expect(fork.args[2]).toContain('--fork-session --resume old')
+    // 分支可带来源的思考强度，续接不带。
+    expect(planAgentLaunch({ kind: 'claude', from: 'old', fork: true, effort: 'high' }, deps(), undefined, '2.1.346').args[2]).toContain('--resume old --effort high')
+    expect(planAgentLaunch({ kind: 'claude', from: 'old', effort: 'high' }, deps(), undefined, '2.1.346').args[2]).not.toContain('--effort')
     // Codex 不能预先指定 id；pi 分支也不能。
     expect(planAgentLaunch({ kind: 'codex' }, deps()).info).toEqual({ kind: 'codex' })
     expect(planAgentLaunch({ kind: 'pi', from: 'p', fork: true }, deps()).info).toEqual({ kind: 'pi', from: 'p', fork: true })

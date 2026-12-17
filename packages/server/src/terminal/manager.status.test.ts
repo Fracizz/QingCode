@@ -776,6 +776,37 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('Claude 分支首发前显示来源会话的模型，并带上来源终端当前的思考强度', async () => {
+    const from = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c93'
+    const { manager, handlers } = hookManager({ sessionId, version: '2.1.351' })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-branch-model-'))
+    const env = { CLAUDE_CONFIG_DIR: dir }
+    try {
+      const project = path.join(dir, 'projects', '-work')
+      await mkdir(project, { recursive: true })
+      const row = (uuid: string, type: string, message: object) =>
+        JSON.stringify({ uuid, type, sessionId: from, timestamp: '2026-12-16T00:00:00.000Z', message }) + '\n'
+      await writeFile(path.join(project, `${from}.jsonl`), row('u1', 'user', { content: '问题' }) +
+        row('a1', 'assistant', { model: 'claude-sonnet-5-5', content: [{ type: 'text', text: '回答' }] }))
+
+      await manager.open(req({ agent: { kind: 'claude', from }, env }), makeCtx(1).ctx)
+      handlers[0]!({ name: 'SessionStart', source: 'resume', sessionId: from })
+      handlers[0]!({ name: 'Stop', sessionId: from, effort: 'high' })
+      const { termId } = await manager.open(req({ agent: { kind: 'claude', from, fork: true }, env }), makeCtx(2).ctx)
+      expect(ptys[1]!.options.args.at(-1)?.replace(/'/g, '')).toContain('--effort high')
+
+      const binding = { termId, sessionId }
+      expect(await manager.chatRead(binding)).toMatchObject({ inheritedHistory: true, model: 'claude-sonnet-5-5' })
+      // CLI 的分支 SessionStart 不带模型，会清掉之前的读数，需要重新读取。
+      handlers[1]!({ name: 'SessionStart', source: 'fork', sessionId })
+      expect(await manager.chatRead(binding)).toMatchObject({ inheritedHistory: true, model: 'claude-sonnet-5-5' })
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('Claude 分支首发前可翻阅来源历史，首发后切换到分支记录且消息不重复', async () => {
     const from = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c93'

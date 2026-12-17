@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, isAgentSessionId, type AgentKind } from '@qn/protocol'
+import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, TERMINAL_EFFORT_LEVELS, isAgentSessionId, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmParams, TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -442,6 +442,7 @@ export class TerminalManager {
         return { ...this.info(existing), created: false }
       }
     }
+    req = this.inheritForkEffort(req)
     // 先领取同 cwd 同规格的隐藏终端；任何失败都回退为正常 spawn，不让打开终端因预热失败而失败。
     const claimed = this.claimPrewarmed(req, ctx)
     if (claimed) return { ...claimed, created: true }
@@ -464,6 +465,16 @@ export class TerminalManager {
     }
     this.subscribe(term, ctx)
     return { ...this.info(term), created: true }
+  }
+
+  /** CLI 的分支会沿用来源会话的模型，但思考强度回到默认值。来源仍在终端里运行时，把它当前的档位带给分支。 */
+  private inheritForkEffort(req: OpenRequest): OpenRequest {
+    const { agent } = req
+    if (agent?.kind !== 'claude' || !agent.fork || !agent.from) return req
+    const source = [...this.terminals.values()].find((term) =>
+      term.proc && !term.closing && !term.sessionStale && term.agent?.kind === 'claude' && term.agent.sessionId === agent.from)
+    const effort = source?.chat?.currentEffort()
+    return effort && TERMINAL_EFFORT_LEVELS.includes(effort) ? { ...req, agent: { ...agent, effort } } : req
   }
 
   write(termId: string, data: Buffer): { acceptedBytes: number } {
@@ -522,8 +533,10 @@ export class TerminalManager {
     const { reportedModel: pageModel, reportedEffort, reportedFastMode, ...page } = transcript
     let reportedModel = pageModel
     // 续接历史会话时，首屏可能没有带模型的回复，SessionStart 也可能不带模型并作废先前的读数；增量不会再补。
-    if (!reportedModel && !inherited && !page.unavailable && chat.claimModelLookup()) {
-      const found = await readTerminalModel(params.sessionId, chat.configDir, chat.transcriptPath(params.sessionId))
+    // 分支写出自己的记录前，CLI 沿用来源会话的模型，从来源记录读取。
+    if (!reportedModel && !page.unavailable && chat.claimModelLookup()) {
+      const found = inherited && fork ? await readTerminalModel(fork.sessionId, chat.configDir)
+        : await readTerminalModel(params.sessionId, chat.configDir, chat.transcriptPath(params.sessionId))
       if (found) reportedModel = found
       else if (found === undefined) chat.retryModelLookup()
     }
@@ -619,7 +632,8 @@ export class TerminalManager {
     // 已完成过回合却读不到记录时仍按续接处理，不能换成空会话。
     const started = recorded ? page.entries.length > 0 || !!page.before : status.state === 'done'
     const agent: TermAgentLaunch = started ? { kind: 'claude', ...runtime, from: sessionId }
-      : info?.fork && info.from ? { kind: 'claude', ...runtime, from: info.from, fork: true, ...(info.forkName ? { forkName: info.forkName } : {}) }
+      : info?.fork && info.from ? { kind: 'claude', ...runtime, from: info.from, fork: true, ...(info.forkName ? { forkName: info.forkName } : {}),
+        ...(launched?.effort ? { effort: launched.effort } : {}) }
         : { kind: 'claude', ...runtime, ...(launched?.model ? { model: launched.model } : {}),
           ...(launched?.effort ? { effort: launched.effort } : {}), ...(info?.newChat ? { newChat: true as const } : {}) }
     // CLI 里 /cd 过的会话按记录所在的项目目录续接，否则 --resume 找不到它。
