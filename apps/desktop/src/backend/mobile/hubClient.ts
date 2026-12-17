@@ -82,6 +82,9 @@ function httpError(status: number): HubError {
 type Upgraded = { socket: Duplex; head: Buffer }
 
 export class HubClient {
+  /** 旧版 Hub 不认识 batch 字段会回 400，之后这个客户端只按单条领取。 */
+  private batchWait = true
+
   constructor(private readonly address: HubAddress) {}
 
   async listDevices(key: string): Promise<HubDevice[]> {
@@ -103,11 +106,20 @@ export class HubClient {
     if (result.ok !== true) throw invalidResponse()
   }
 
-  async waitForStream(secret: string, signal: AbortSignal): Promise<string | null> {
-    const result = record(await this.request('/v1/wait', secret, { body: {}, signal, timeout: WAIT_TIMEOUT }))
-    if (result.stream === null) return null
-    if (typeof result.stream !== 'string' || !result.stream || result.stream.length > 128) throw invalidResponse()
-    return result.stream
+  /** 长轮询待转发的手机连接。新版 Hub 一次交出全部排队的连接，省去逐条往返。 */
+  async waitForStreams(secret: string, signal: AbortSignal): Promise<string[]> {
+    let result: Record<string, unknown>
+    try {
+      result = record(await this.request('/v1/wait', secret, { body: this.batchWait ? { batch: true } : {}, signal, timeout: WAIT_TIMEOUT }))
+    } catch (error) {
+      if (!this.batchWait || !(error instanceof HubError) || error.status !== 400) throw error
+      this.batchWait = false
+      return this.waitForStreams(secret, signal)
+    }
+    const streams = result.streams === undefined ? (result.stream === null ? [] : [result.stream]) : result.streams
+    if (!Array.isArray(streams) || streams.length > 64 ||
+        !streams.every((stream) => typeof stream === 'string' && stream && stream.length <= 128)) throw invalidResponse()
+    return streams as string[]
   }
 
   async forwardStream(secret: string, stream: string, localPort: number, signal: AbortSignal): Promise<void> {

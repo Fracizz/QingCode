@@ -144,12 +144,12 @@ WantedBy=multi-user.target
 | `GET /v1/devices` | 账号 key | `{"devices":[…]}` |
 | `POST /v1/register` | 账号 key | `{"name":"…","fingerprint":"…"}` → `{"device":{…},"secret":"…"}`。每次登记分配独立授权。 |
 | `POST /v1/revoke` | 账号 key | `{"id":"…"}` → `{"ok":true}` |
-| `POST /v1/wait` | 设备密钥 | `{}` → `{"stream":"…"}` 或约 20 秒后 `{"stream":null}` |
+| `POST /v1/wait` | 设备密钥 | `{}` → 按到达顺序取一条 `{"stream":"…"}`，或约 20 秒后 `{"stream":null}`。`{"batch":true}` 一次取全部排队的连接（最多 32 条），另附 `"streams":[…]`；旧版 Hub 对此回 400，电脑端随即改回单条 |
 | `POST /v1/stream` | 设备密钥 | `{"stream":"…"}`，请求头包含 `Connection: Upgrade` 和 `Upgrade: qingcode-relay`，成功后以 HTTP 101 升级为双向字节流。 |
 
 普通用户登记的电脑还带有 `user`。设备字段为 `id`、`name`、`host`、`port`、`fingerprint`、`online`、`lastSeenAt` 和 `bytes`。设备指纹是电脑 TLS 证书 DER 的 SHA-256，编码为 64 位小写十六进制。时间使用 Unix 毫秒，设备首次连接前为 0。流量为双向转发字节数。长轮询、活跃流和最近 30 秒的设备信号都算在线。每个流 ID 只能由对应的设备密钥领取一次，并在 12 秒后失效。
 
-公网入口按来源 IP 约束连接速率，IPv6 按 /64 计数。每台电脑最多同时占用 24 条待转发或活跃的连接。每条流的每个方向约束在 8 MiB/s，空闲 2 分钟关闭。Hub 公网端口只接受 TLS 握手开头的连接。
+公网入口按来源 IP 约束连接速率，IPv6 按 /64 计数。每台电脑最多同时占用 64 条待转发或活跃的连接。因限速、电脑离线、连接已满或电脑 12 秒内未领取而断开手机连接时，Hub 按原因每 10 秒最多写一行日志（`relay <原因>: …`，附省略次数），可用 `journalctl -u qingcode-hub` 查看。每条流的每个方向约束在 8 MiB/s，空闲 2 分钟关闭。Hub 公网端口只接受 TLS 握手开头的连接。
 
 ## 本地验收
 

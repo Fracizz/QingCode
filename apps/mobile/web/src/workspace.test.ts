@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { archivedThreadKey, sessionKey } from './agents'
 import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
+import { NativeRequestError } from './native'
 import { useApp, type AgentSession } from './store'
 import type { Connection, Project, Target } from './types'
 import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, refreshWorkspaceProjectOrder, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
@@ -534,6 +535,39 @@ describe('最近会话的新结果标记', () => {
       expect(discover).toHaveBeenCalledTimes(3)
     } finally {
       stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('读取项目遇到网络失败时补读一次；已读到过项目时失败不弹错误条，下次仍会重读', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const rpc = vi.spyOn(gateway, 'rpc')
+      .mockRejectedValueOnce(new NativeRequestError('断开', 'network'))
+      .mockResolvedValueOnce([laptop] as never)
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', targets: [] } as never)
+    useWorkspace.setState({ tab: 'projects', projects: {} })
+    try {
+      await useWorkspace.getState().loadProjects(conn.id)
+      expect(rpc).toHaveBeenCalledTimes(2)
+      expect(useWorkspace.getState().projects[conn.id]).toMatchObject({ items: [expect.objectContaining({ id: laptop.id })], error: false, loaded: true })
+
+      rpc.mockReset().mockRejectedValue(new NativeRequestError('断开', 'network'))
+      await useWorkspace.getState().loadProjects(conn.id)
+      expect(rpc).toHaveBeenCalledTimes(2)
+      expect(useWorkspace.getState().projects[conn.id]).toMatchObject({ items: [expect.objectContaining({ id: laptop.id })], error: false, loading: false })
+
+      // 授权类失败不重试，没有读到过项目时照常提示。
+      rpc.mockReset().mockRejectedValue(new NativeRequestError('拒绝', 'unauthorized'))
+      useWorkspace.setState({ projects: {} })
+      await useWorkspace.getState().loadProjects(conn.id)
+      expect(rpc).toHaveBeenCalledTimes(1)
+      expect(useWorkspace.getState().projects[conn.id]).toMatchObject({ error: true, loaded: false })
+    } finally {
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)

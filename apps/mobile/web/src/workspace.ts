@@ -4,7 +4,7 @@ import { terminalLinkOf, useAgentTerminals } from './agentTerminals'
 import { AGENTS, mobileChatEnabled, hasListedTitle, sessionKey } from './agents'
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
-import { parseProjects, parseStoredRecord } from './state'
+import { errorCode, parseProjects, parseStoredRecord } from './state'
 import { onServerEvt, onThreadsRemoved, onThreadForked, onWorkspaceActivity, useApp } from './store'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from './terminalLaunch'
 import { observedFailureAt, startThreadAttention } from './threadAttention'
@@ -61,6 +61,20 @@ const MAX_SESSIONS = 100
 const PROJECT_LIST_MAX_AGE_MS = 15_000
 const defaultProjects: ProjectList = { items: [], loading: false, error: false, loaded: false }
 const projectListReadAt = new WeakMap<Connection, number>()
+/** Hub 中继偶尔丢掉单个新连接，读取项目这类只读请求在网络类失败后补一次。 */
+const PROJECT_LIST_RETRY_MS = 600
+const RETRYABLE_RPC_CODES = new Set(['network', 'timeout'])
+
+async function readProjectList(connection: Connection): Promise<unknown> {
+  try {
+    return await getGateway().rpc(connection, 'projects.list', {})
+  } catch (err) {
+    if (!RETRYABLE_RPC_CODES.has(errorCode(err))) throw err
+    await new Promise((resolve) => setTimeout(resolve, PROJECT_LIST_RETRY_MS))
+    if (!useApp.getState().connections.includes(connection)) throw err
+    return getGateway().rpc(connection, 'projects.list', {})
+  }
+}
 type WorkspaceState = {
   tab: WorkspaceTab
   setTab: (tab: WorkspaceTab) => void
@@ -278,7 +292,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         items = cached.items
       } else {
         patch({ loading: true, error: false })
-        const data = await getGateway().rpc(connection, 'projects.list', {})
+        const data = await readProjectList(connection)
         await targetsReady
         if (!useApp.getState().connections.includes(connection)) {
           if (get().projects[desktopId]) patch({ loading: false })
@@ -304,7 +318,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           ? refreshWorkspaceSessions(connection, items, true) : undefined),
       ])
     } catch {
-      if (get().projects[desktopId]) patch({ loading: false, error: true })
+      // 本次连接已读到过项目时保留列表、不弹错误条；不更新读取时间，下次进入或刷新会重读。
+      const current = get().projects[desktopId]
+      if (current) patch({ loading: false, error: !(current.loaded && current.items.length) })
     }
   },
 }))

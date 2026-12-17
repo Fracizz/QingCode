@@ -114,3 +114,28 @@ it('forwards buffered bytes from the HTTP upgrade and aborts the local stream wh
     await forward
   }
 })
+
+it('claims queued streams in batches and falls back to single waits on an older Hub', async () => {
+  const a = 'a'.repeat(32)
+  const b = 'b'.repeat(32)
+  const bodies: string[] = []
+  let legacy = false
+  const port = await listen(createHttpsServer(certificate, (req, res) => {
+    let body = ''
+    req.setEncoding('utf8').on('data', (chunk: string) => { body += chunk }).once('end', () => {
+      bodies.push(body)
+      // 旧版 Hub 拒绝未知字段。
+      if (legacy && body !== '{}') return res.writeHead(400).end(JSON.stringify({ error: 'invalid request fields' }))
+      res.end(JSON.stringify(legacy ? { stream: a } : body === '{"batch":true}' ? { stream: a, streams: [a, b] } : { stream: null }))
+    })
+  }))
+  const client = new HubClient({ host: '127.0.0.1', port, fingerprint: certificate.fingerprint })
+  const { signal } = new AbortController()
+  await expect(client.waitForStreams(key, signal)).resolves.toEqual([a, b])
+  legacy = true
+  await expect(client.waitForStreams(key, signal)).resolves.toEqual([a])
+  await expect(client.waitForStreams(key, signal)).resolves.toEqual([a])
+  expect(bodies).toEqual(['{"batch":true}', '{"batch":true}', '{}', '{}'])
+  legacy = false
+  await expect(client.waitForStreams(key, signal)).resolves.toEqual([])
+})

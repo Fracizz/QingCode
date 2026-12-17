@@ -15,9 +15,12 @@ import (
 )
 
 const (
-	waitTimeout    = 20 * time.Second
-	onlineGrace    = 30 * time.Second
-	maxPerDevice   = 24
+	waitTimeout = 20 * time.Second
+	onlineGrace = 30 * time.Second
+	// 手机首页刷新会按「主机 × Agent」并发发起请求，上限与电脑端同时转发的 64 条一致。
+	maxPerDevice = 64
+	// 一次长轮询最多交出的待转发连接数，电脑端随后并行领取。
+	maxWaitBatch   = 32
 	maxPublicConns = 256
 )
 
@@ -46,6 +49,7 @@ type longPoll struct{ replaced bool }
 
 type relayStream struct {
 	id      string
+	seq     uint64
 	public  net.Conn
 	relay   net.Conn
 	prefix  []byte
@@ -65,6 +69,7 @@ type hub struct {
 	byPort     map[int]*deviceState
 	bySecret   map[[32]byte]*deviceState
 	totalBytes uint64
+	streamSeq  uint64
 	closed     bool
 	dirty      bool
 
@@ -72,6 +77,7 @@ type hub struct {
 	publicSlots chan struct{}
 	publicRate  *ipLimiter
 	controlRate *ipLimiter
+	events      *eventLog
 }
 
 var (
@@ -88,7 +94,7 @@ func openHub(cfg config, account string) (*hub, error) {
 		cfg: cfg, path: filepath.Join(cfg.data, "devices.json"), accountHash: sha256.Sum256([]byte(account)),
 		devices: make(map[string]*deviceState), byPort: make(map[int]*deviceState),
 		bySecret: make(map[[32]byte]*deviceState), publicSlots: make(chan struct{}, maxPublicConns),
-		publicRate: newIPLimiter(8, 24), controlRate: newIPLimiter(12, 48),
+		publicRate: newIPLimiter(16, 64), controlRate: newIPLimiter(12, 48), events: newEventLog(),
 	}
 	state, err := readState(h.path, cfg.mode())
 	if err != nil {
@@ -256,13 +262,14 @@ func (h *hub) touchLocked(d *deviceState) {
 	h.dirty = true
 }
 
-func (h *hub) waitForStream(ctx context.Context, d *deviceState) (string, error) {
+// waitForStream 交出等待电脑领取的连接，按到达顺序排列。batch 为 false 时只交一条，兼容旧版电脑。
+func (h *hub) waitForStream(ctx context.Context, d *deviceState, batch bool) ([]string, error) {
 	timeout := time.NewTimer(waitTimeout)
 	defer timeout.Stop()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.checkDeviceLocked(d); err != nil {
-		return "", err
+		return nil, err
 	}
 	poll := &longPoll{}
 	if d.poller != nil {
@@ -278,19 +285,16 @@ func (h *hub) waitForStream(ctx context.Context, d *deviceState) (string, error)
 	}()
 	for {
 		if err := h.checkDeviceLocked(d); err != nil {
-			return "", err
+			return nil, err
 		}
 		if poll.replaced {
-			return "", errPollReplaced
+			return nil, errPollReplaced
 		}
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return nil, err
 		}
-		for _, stream := range d.streams {
-			if stream.prefix != nil && !stream.issued {
-				stream.issued = true
-				return stream.id, nil
-			}
+		if ids := issueStreamsLocked(d, batch); len(ids) > 0 {
+			return ids, nil
 		}
 		changed := d.changed
 		h.mu.Unlock()
@@ -299,12 +303,33 @@ func (h *hub) waitForStream(ctx context.Context, d *deviceState) (string, error)
 			h.mu.Lock()
 		case <-ctx.Done():
 			h.mu.Lock()
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		case <-timeout.C:
 			h.mu.Lock()
-			return "", nil
+			return nil, nil
 		}
 	}
+}
+
+func issueStreamsLocked(d *deviceState, batch bool) []string {
+	pending := make([]*relayStream, 0, len(d.streams))
+	for _, stream := range d.streams {
+		if stream.prefix != nil && !stream.issued {
+			pending = append(pending, stream)
+		}
+	}
+	// 先到的手机连接先领取，避免某个请求一直排在后面直到超时。
+	sort.Slice(pending, func(i, j int) bool { return pending[i].seq < pending[j].seq })
+	limit := 1
+	if batch {
+		limit = maxWaitBatch
+	}
+	ids := make([]string, 0, min(limit, len(pending)))
+	for _, stream := range pending[:min(limit, len(pending))] {
+		stream.issued = true
+		ids = append(ids, stream.id)
+	}
+	return ids
 }
 
 func (h *hub) checkDeviceLocked(d *deviceState) error {

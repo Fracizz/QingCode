@@ -45,13 +45,15 @@ func (c *prefixedConn) Read(p []byte) (int, error) { return c.input.Read(p) }
 
 func (h *hub) serveShared(listener *routedListener, controlSlots chan struct{}) error {
 	probeSlots := make(chan struct{}, maxSharedProbes)
-	rate := newIPLimiter(24, 48)
+	// 共用端口上电脑与手机都先经过这里，突发量需容纳一次首页刷新的并发连接。
+	rate := newIPLimiter(48, 128)
 	for {
 		conn, err := listener.Listener.Accept()
 		if err != nil {
 			return err
 		}
 		if !rate.allow(conn.RemoteAddr().String()) {
+			h.events.note("rate_limited", "来源 "+conn.RemoteAddr().String()+" 新连接过快")
 			_ = conn.Close()
 			continue
 		}
@@ -62,6 +64,7 @@ func (h *hub) serveShared(listener *routedListener, controlSlots chan struct{}) 
 				h.routeShared(conn, listener, controlSlots)
 			}()
 		default:
+			h.events.note("probe_full", "等待识别的连接已满")
 			_ = conn.Close()
 		}
 	}
@@ -92,11 +95,18 @@ func (h *hub) routeShared(conn net.Conn, listener *routedListener, controlSlots 
 		return
 	}
 	d := h.deviceForSNI(name)
-	if d == nil || !h.publicRate.allow(conn.RemoteAddr().String()) {
+	if d == nil {
+		_ = conn.Close()
+		return
+	}
+	if !h.publicRate.allow(conn.RemoteAddr().String()) {
+		h.events.note("rate_limited", "来源 "+conn.RemoteAddr().String()+" 访问电脑过快")
 		_ = conn.Close()
 		return
 	}
 	if counted := acquireConn(conn, h.publicSlots); counted != nil {
 		go h.queuePublic(counted, d, prefix)
+	} else {
+		h.events.note("public_full", "Hub 公网连接已满")
 	}
 }

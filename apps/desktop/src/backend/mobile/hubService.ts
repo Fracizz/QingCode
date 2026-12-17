@@ -310,16 +310,18 @@ export class HubService {
         if (!relay || signal.aborted) return
         if (active.size >= MAX_STREAMS) await Promise.race(active)
         if (signal.aborted) return
-        const stream = await relay.client.waitForStream(relay.secret, signal)
+        const streams = await relay.client.waitForStreams(relay.secret, signal)
         if (signal.aborted) return
         this.connection = 'online'
         this.error = undefined
         backoff = 1000
-        if (!stream) continue
         const { client, secret, port } = relay
-        const task = client.forwardStream(secret, stream, port, signal).catch(() => undefined)
-        active.add(task)
-        void task.then(() => active.delete(task))
+        // Hub 已为这批连接计时，全部立即领取，不再受上限阻塞。
+        for (const stream of streams) {
+          const task = client.forwardStream(secret, stream, port, signal).catch(() => undefined)
+          active.add(task)
+          void task.then(() => active.delete(task))
+        }
       } catch (error) {
         if (signal.aborted) return
         if (accessDenied(error)) {

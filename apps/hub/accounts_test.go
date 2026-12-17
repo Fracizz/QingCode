@@ -80,7 +80,7 @@ func TestMemberIsolationAndDisable(t *testing.T) {
 	}
 	result := make(chan error, 1)
 	go func() {
-		_, err := h.waitForStream(context.Background(), d)
+		_, err := h.waitForStream(context.Background(), d, false)
 		result <- err
 	}()
 	if err := os.Remove(memberFile(cfg.data, "alice")); err != nil {

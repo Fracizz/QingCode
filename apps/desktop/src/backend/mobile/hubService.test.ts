@@ -44,8 +44,8 @@ function setup(name = 'Desk') {
   vi.spyOn(HubClient.prototype, 'listDevices').mockResolvedValue([device])
   vi.spyOn(HubClient.prototype, 'revokeDevice').mockResolvedValue(undefined)
   const register = vi.spyOn(HubClient.prototype, 'registerDevice').mockResolvedValue({ device, secret: deviceSecret })
-  const wait = vi.spyOn(HubClient.prototype, 'waitForStream').mockImplementation((_secret, signal) => new Promise((resolve) => {
-    signal.addEventListener('abort', () => resolve(null), { once: true })
+  const wait = vi.spyOn(HubClient.prototype, 'waitForStreams').mockImplementation((_secret, signal) => new Promise((resolve) => {
+    signal.addEventListener('abort', () => resolve([]), { once: true })
   }))
   const create = () => {
     const client = new HubService(directory, cipher, name, { openHubListener, closeHubListener, issueHubCode })
