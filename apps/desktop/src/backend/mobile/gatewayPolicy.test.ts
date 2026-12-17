@@ -68,13 +68,13 @@ it('手机 Claude 额度读取只转发缓存或详情模式', () => {
 })
 
 describe('手机 Agent 设置下发', () => {
-  it('下发保存过的对话模式，不下发路径', async () => {
+  it.each(['terminal', 'chat'] as const)('下发保存过的对话模式 %s，不下发路径', async (terminalView) => {
     const { mobileAgentsFromSettings } = await import('./gatewayPolicy')
     const result = mobileAgentsFromSettings({ agents: { local: {
-      claude: { enabled: true, path: '/opt/claude', conversationMode: 'terminal', terminalView: 'chat' },
+      claude: { enabled: true, path: '/opt/claude', conversationMode: 'terminal', terminalView },
       codex: { enabled: true, conversationMode: 'chat' },
     } } })
-    expect(result.agents.local?.claude).toMatchObject({ enabled: true, conversationMode: 'terminal', terminalView: 'chat' })
+    expect(result.agents.local?.claude).toMatchObject({ enabled: true, conversationMode: 'terminal', terminalView })
     expect(result.agents.local?.claude).not.toHaveProperty('path')
     expect(result.agents.local?.codex).toEqual({ enabled: true, conversationMode: 'chat' })
     expect(result.agents.local?.pi).toBeUndefined()

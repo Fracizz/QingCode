@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { AGENT_CAPABILITIES, agentConversationMode } from '@qn/protocol'
-import { t } from '@qn/codex-client'
+import { preferredTerminalView, t } from '@qn/codex-client'
 import type { AgentPrefs, SettingsAgentKind } from '../../../../shared/backendApi'
 import { Checkbox } from '../../components/ui'
 import { targetDisplayName } from '../../components/targetName'
@@ -10,6 +10,7 @@ import { SETTINGS_AGENT_INFO, TERMINAL_GPU_OPTIONS, agentPrefs, isTerminalGpuAcc
 import { useSettings } from './settingsStore'
 import { Segmented, SettingRow, TargetPicker, useSettingsTarget } from './fields'
 import { TerminalShortcutsSetting } from './TerminalShortcutsSetting'
+import { terminalPrewarmEnabled } from '../../../../shared/terminalPrewarm'
 import { TERMINAL_HIBERNATE_MINUTES, terminalHibernateMinutes } from '../../../../shared/terminalHibernate'
 
 // 终端设置：全局的 GPU 渲染档位与快捷键栏，以及目标级的「在终端中打开」、终端预热与空闲休眠。
@@ -80,7 +81,7 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
             <SettingRow {...settingText('terminalView')} controlClassName="sm:w-auto">
               <Segmented
                 ariaLabel={settingText('terminalView').title}
-                value={agentPrefs(settings, target.id, 'claude').terminalView ?? 'terminal'}
+                value={preferredTerminalView('claude', agentPrefs(settings, target.id, 'claude').terminalView)}
                 options={[
                   { value: 'terminal', label: t('终端'), disabled: !settingsLoaded },
                   { value: 'chat', label: t('终端聊天'), disabled: !settingsLoaded },
@@ -92,7 +93,7 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
           )}
           {visible('terminalPrewarm') && (
             <SettingRow {...settingText('terminalPrewarm')}>
-              <Checkbox checked={settings.terminalPrewarm?.[target.id] === true} disabled={!settingsLoaded}
+              <Checkbox checked={terminalPrewarmEnabled(settings.terminalPrewarm, target.id)} disabled={!settingsLoaded}
                 onChange={(enabled) => void update({ terminalPrewarm: { [target.id]: enabled } })}>
                 {t('开启')}
               </Checkbox>

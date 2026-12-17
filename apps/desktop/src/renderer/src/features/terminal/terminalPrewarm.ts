@@ -3,6 +3,7 @@
 import { useEffect } from 'react'
 import type { TermAgentLaunch, WorkspaceMethods } from '@qn/protocol'
 import type { AppSettings } from '../../../../shared/backendApi'
+import { terminalPrewarmEnabled } from '../../../../shared/terminalPrewarm'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useSettings } from '../settings/settingsStore'
@@ -21,7 +22,7 @@ export function prewarmDeclaration(
   cwd: string,
   availability?: Parameters<typeof terminalAgents>[2],
 ): PrewarmDeclaration {
-  if (settings.terminalPrewarm?.[targetId] !== true) return { cwd, shell: false, agents: [] }
+  if (!terminalPrewarmEnabled(settings.terminalPrewarm, targetId)) return { cwd, shell: false, agents: [] }
   // 未安装的 Agent 预热只会反复启动失败，跳过。
   const agents = terminalAgents(settings, targetId, availability)
     .filter((agent) => prefersTerminal(settings, targetId, agent))
@@ -37,8 +38,8 @@ export function connectionPrewarmPlan(
   projectTarget: string | null,
 ): [string, TermAgentLaunch][] {
   const plan: [string, TermAgentLaunch][] = []
-  for (const [id, enabled] of Object.entries(settings.terminalPrewarm ?? {})) {
-    if (!enabled || id === projectTarget || states[id]?.state !== 'ready') continue
+  for (const [id, state] of Object.entries(states)) {
+    if (state.state !== 'ready' || id === projectTarget || !terminalPrewarmEnabled(settings.terminalPrewarm, id)) continue
     if (prefersTerminal(settings, id, 'claude') && terminalAgents(settings, id, availability[id]).includes('claude')) {
       plan.push([id, terminalAgentLaunch(settings, id, { kind: 'claude' })])
     }
@@ -58,11 +59,13 @@ export function useTerminalPrewarm(): void {
   const ready = targetId && states[targetId]?.state === 'ready'
   const settings = useSettings((state) => state.settings)
   const availability = useCodex((state) => state.agents)
-  const enabled = !!targetId && settings.terminalPrewarm?.[targetId] === true
+  // 等已保存的关闭、SDK 和 Agent 偏好加载完，避免启动时抢先预热。
+  const loaded = useSettings((state) => state.loaded)
+  const enabled = loaded && !!targetId && terminalPrewarmEnabled(settings.terminalPrewarm, targetId)
   // Claude 预热按新会话的模型偏好启动，偏好变化后重新声明，领取时规格才能对上。
   useTerminalModelKey(targetId)
-  const key = targetId && cwd && ready ? JSON.stringify(prewarmDeclaration(settings, targetId, cwd, availability[targetId])) : null
-  const connections = JSON.stringify(connectionPrewarmPlan(settings, states, availability, cwd ? targetId : null))
+  const key = enabled && cwd && ready ? JSON.stringify(prewarmDeclaration(settings, targetId, cwd, availability[targetId])) : null
+  const connections = JSON.stringify(loaded ? connectionPrewarmPlan(settings, states, availability, cwd ? targetId : null) : [])
 
   useEffect(() => {
     const plan = JSON.parse(connections) as ReturnType<typeof connectionPrewarmPlan>

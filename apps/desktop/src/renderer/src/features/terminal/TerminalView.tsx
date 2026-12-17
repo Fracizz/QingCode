@@ -4,7 +4,7 @@ import { ArrowDownToLine, Check, ChevronDown, ChevronUp, ClipboardPaste, Columns
 import { ContextMenu } from 'radix-ui'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AGENT_CAPABILITIES, t, terminalClaudeQuota, terminalRewindStep, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, preferredTerminalView, t, terminalClaudeQuota, terminalRewindStep, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { SearchField } from '../../components/SearchField'
@@ -140,7 +140,7 @@ export default function TerminalView({
   const chatKey = info.terminalChat && agent && sessionId && AGENT_CAPABILITIES[agent.kind].terminalChat
     ? JSON.stringify([targetId, termId, sessionId]) : null
   const settingsLoaded = useSettings((state) => state.loaded)
-  const preferredView = useSetting((settings) => agent ? agentPrefs(settings, targetId, agent.kind).terminalView ?? 'terminal' : 'terminal')
+  const preferredView = useSetting((settings) => agent ? preferredTerminalView(agent.kind, agentPrefs(settings, targetId, agent.kind).terminalView) : 'terminal')
   const [selection, setSelection] = useState<{ key: string | null; view?: TerminalViewMode; visited?: boolean; temporary?: boolean }>({ key: chatKey })
   if (selection.key !== chatKey) setSelection({ key: chatKey })
   const selectedView = !chatKey ? 'terminal' : selection.view ?? initialView ?? (preferredView === 'chat' ? 'chat' : 'terminal')

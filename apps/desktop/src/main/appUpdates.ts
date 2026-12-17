@@ -178,12 +178,10 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
     }
     return currentCheck
   }
-  const startupCheck = check()
-  void startupCheck.catch(() => undefined)
 
-  ipcMain.handle('updates:check', (event, refresh: unknown) => {
+  ipcMain.handle('updates:check', (event) => {
     if (event.senderFrame !== windowContents()?.mainFrame) return null
-    return refresh === true ? check() : startupCheck
+    return check()
   })
 
   ipcMain.handle('updates:download', async (event, version: unknown, source: unknown) => {

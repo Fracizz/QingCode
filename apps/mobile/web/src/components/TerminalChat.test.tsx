@@ -117,7 +117,7 @@ afterEach(async () => {
   vi.mocked(suggestFiles).mockReset()
 })
 
-async function mount(preferred?: 'chat', launch?: MobileTerminalLaunch) {
+async function mount(preferred?: 'chat' | 'terminal', launch?: MobileTerminalLaunch) {
   await act(() => {
     useApp.setState({
       activeId: 'desktop', eventsConnected: true, eventsError: null,
@@ -665,7 +665,7 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
     return { start: () => publish(state), send, stop, earlier, dispose, setVisible, setConnection }
   })
 
-  await mount()
+  await mount('terminal')
   expect(button('终端').getAttribute('aria-pressed')).toBe('true')
   expect(createChat).not.toHaveBeenCalled()
   const rawInput = host.querySelector<HTMLTextAreaElement>('.qn-terminal-host textarea')!
@@ -773,7 +773,7 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
   createChat.mockImplementation((_rpc: TerminalChatRpc, _screen: () => string[] | null, publish: (value: TerminalChatState) => void) => ({
     start: () => publish(state), send, dispose: vi.fn(),
   }))
-  await mount('chat')
+  await mount()
   expect(host.querySelector('.qn-terminal-stage > .qn-chat-header + .qn-chat-surface')).not.toBeNull()
   flushXterm()
   await terminalAction('上传文件')

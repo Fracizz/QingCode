@@ -92,7 +92,7 @@ contextBridge.exposeInMainWorld('qn', {
   },
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
   updates: {
-    check: (refresh = false) => ipcRenderer.invoke('updates:check', refresh),
+    check: () => ipcRenderer.invoke('updates:check'),
     download: async (version, source, onProgress) => {
       const report = (_event: IpcRendererEvent, progress: Parameters<typeof onProgress>[0]) => onProgress(progress)
       ipcRenderer.on('updates:progress', report)

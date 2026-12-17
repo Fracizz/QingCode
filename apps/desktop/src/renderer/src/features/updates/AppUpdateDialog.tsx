@@ -1,26 +1,23 @@
-import { getLocale, t } from '@qn/codex-client'
+import { getLocale, readUpdateChecks, scheduleUpdateChecks, t, type UpdateTrigger } from '@qn/codex-client'
 import { Check, Download, RotateCw } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { create } from 'zustand'
 import { orderUpdateSources, type AppUpdate, type UpdateSource } from '../../../../../../../packages/protocol/src/appUpdates'
 import type { AppUpdateDownloadProgress, AppUpdateInstallStage } from '../../../../shared/appUpdates'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ErrorNote, Modal, Spinner } from '../../components/ui'
 import { formatBytes } from '../../lib/attachments'
 
-const useUpdateDialog = create<{ manual: number }>(() => ({ manual: 0 }))
-
-export function checkForAppUpdates() {
-  useUpdateDialog.setState(({ manual }) => ({ manual: manual + 1 }))
-}
+export { checkForAppUpdates } from '@qn/codex-client'
 
 type Phase = { kind: 'checking' }
   | { kind: 'downloading'; source: UpdateSource; progress: AppUpdateDownloadProgress }
   | { kind: 'installing'; stage: AppUpdateInstallStage }
 
 export function AppUpdateDialog({ ready }: { ready: boolean }) {
-  const manual = useUpdateDialog((state) => state.manual)
+  const [requestState, setRequest] = useState<{ trigger: UpdateTrigger }>()
+  const trigger = requestState?.trigger
+  const manual = trigger === 'manual'
   const [open, setOpen] = useState(false)
   const [update, setUpdate] = useState<AppUpdate | null>(null)
   const [downloaded, setDownloaded] = useState<string>()
@@ -30,9 +27,21 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const [locale, setLocale] = useState(getLocale)
   const installerReady = Boolean(update && downloaded === update.version)
 
+  const requestCheck = useEffectEvent((trigger: UpdateTrigger) => {
+    // 后台检查不能覆盖正在展示的版本、下载进度或已校验的安装包。
+    if (trigger !== 'manual' && (open || phase || activeOperation.current || installerReady)) return
+    setRequest({ trigger })
+  })
+
+  useEffect(() => {
+    if (!ready || !window.qn?.updates || window.qn.platform !== 'win32') return
+    return scheduleUpdateChecks(window, requestCheck)
+  }, [ready])
+
   useEffect(() => {
     const bridge = window.qn?.updates
-    if (!ready || !bridge) return
+    if (!ready || !trigger || !bridge) return
+    if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
     let active = true
     if (manual) {
       setOpen(true)
@@ -42,8 +51,10 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       setUpdate(null)
       setPhase({ kind: 'checking' })
     }
-    void bridge.check(Boolean(manual)).then((latest) => {
+    void bridge.check().then((latest) => {
       if (!active) return
+      if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
+      setError(undefined)
       setUpdate(latest)
       if (latest) setOpen(true)
     }).catch(() => {
@@ -52,7 +63,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       if (active && manual) setPhase(undefined)
     })
     return () => { active = false }
-  }, [manual, ready])
+  }, [requestState, ready])
 
   const download = async (source: UpdateSource) => {
     if (!update || phase || activeOperation.current) return

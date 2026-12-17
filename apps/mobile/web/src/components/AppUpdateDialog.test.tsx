@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { saveUpdateCheck } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -63,5 +64,37 @@ it('后台下载关闭弹层后，回到应用可以取原生进度和安装已�
     for (const method of methods) Reflect.deleteProperty(dialog, method)
     vi.unstubAllGlobals()
     vi.useRealTimers()
+  }
+})
+
+it('Android 关闭启动检查后仅按定时检查，关闭定时后恢复前台不再检查', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const root = createRoot(document.createElement('div'))
+  const device = vi.mocked(callDevice).mockClear().mockImplementation(async (method) => {
+    if (method === 'updates.status') throw new Error('offline')
+    return null
+  })
+  const count = () => device.mock.calls.filter(([method]) => method === 'updates.status').length
+  try {
+    localStorage.clear()
+    sessionStorage.clear()
+    saveUpdateCheck('startup', false)
+    await act(() => root.render(<AppUpdateDialog ready />))
+    expect(count()).toBe(0)
+    await act(() => { vi.advanceTimersByTime(86_400_000) })
+    expect(count()).toBe(1)
+    saveUpdateCheck('periodic', false)
+    await act(() => {
+      vi.advanceTimersByTime(86_400_000)
+      window.dispatchEvent(new Event('qn-resume'))
+    })
+    expect(count()).toBe(1)
+  } finally {
+    await act(() => root.unmount())
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    localStorage.clear()
+    sessionStorage.clear()
   }
 })

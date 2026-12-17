@@ -15,7 +15,7 @@ import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from 
 import { DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../../../shared/terminalHibernate'
-import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
+import { readTerminalPrewarm, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
 import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../../../shared/terminalShortcuts'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
@@ -96,7 +96,7 @@ function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): AgentPrefs 
   // 缺省取该 Agent 的默认入口，只保存与默认不同的值。
   if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
     && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode
-  if (AGENT_CAPABILITIES[agent].terminalChat && record.terminalView === 'chat') prefs.terminalView = 'chat'
+  if (AGENT_CAPABILITIES[agent].terminalChat && (record.terminalView === 'chat' || record.terminalView === 'terminal')) prefs.terminalView = record.terminalView
   if (AGENT_CAPABILITIES[agent].sdkChat && record.terminalView === 'sdk') prefs.terminalView = 'sdk'
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
@@ -240,7 +240,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
   if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
-  const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
+  const terminalPrewarm = readTerminalPrewarm(root.terminalPrewarm)
   if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
   const terminalHibernate = sanitizeTerminalHibernatePatch(root.terminalHibernate)
   if (Object.keys(terminalHibernate).length > 0) patch.terminalHibernate = terminalHibernate
@@ -395,7 +395,7 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'telemetry' | 'about'
 
 // i18n-ignore: 名词“连接”与连接按钮的动词同形，英文不同，不能共用词条
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
@@ -416,6 +416,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
   { id: 'mobile', label: t('移动端访问'), description: t('直连、QingCode Hub 与设备配对'), keywords: ['手机连接', 'hub', '直连', '网页', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、移动端访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'telemetry', label: t('遥测'), description: t('自动检查软件更新'), keywords: ['遥测', 'telemetry'] }, // i18n-ignore: 双语分类关键词
   { id: 'about', label: t('关于'), description: t('版本与第三方声明'), keywords: ['关于', 'about'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
@@ -578,7 +579,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'terminalView',
     section: 'terminal',
     title: t('Claude 对话模式'),
-    description: t('默认使用终端。终端聊天沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
+    description: t('默认使用终端聊天。切换到终端时沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
     keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
   },
   {
@@ -666,6 +667,26 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('导入配置'),
     description: t('选择文件后先显示明细，确认后才写入。'),
     keywords: ['导入配置', '恢复', '还原', '迁移', 'import', 'restore', 'migrate', 'settings file'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'startup',
+    section: 'telemetry',
+    title: t('启动时检查更新'),
+    description: t('启动应用时检查更新。启动和定期检查合计每 24 小时最多一次。'),
+    keywords: ['启动时检查更新', '自动检查更新', 'check for updates on startup'], // i18n-ignore: 双语搜索关键词
+  },
+  {
+    id: 'periodic',
+    section: 'telemetry',
+    title: t('定期检查更新'),
+    description: t('从上次自动检查起计时。如果错过检查，下次启动或恢复运行时会补查一次。'),
+    keywords: ['定时检查更新', '自动检查更新', '定期检查更新', 'periodic updates'], // i18n-ignore: 双语搜索关键词
+  },
+  {
+    id: 'intervalDays',
+    section: 'telemetry',
+    title: t('检查频率'),
+    keywords: ['检查更新', '检查频率', '每天', '每三天', '每周', 'daily', 'every three days', 'weekly', 'update frequency'], // i18n-ignore: 双语搜索关键词
   },
   {
     id: 'about',

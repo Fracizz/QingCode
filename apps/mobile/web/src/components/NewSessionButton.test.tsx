@@ -63,17 +63,17 @@ function setupPicker(openLocalDraft = vi.fn<AppState['openLocalDraft']>(), onCre
   }
 }
 
-it('从新对话打开 Claude 终端聊天时标记来源', async () => {
+it.each([undefined, 'chat', 'terminal'] as const)('Claude 新对话按设置 %s 决定是否标记终端聊天来源', async (terminalView) => {
   const { render, open, cleanup } = setupPicker(undefined, undefined, { claude: { status: 'apiKey' } })
   try {
     await render()
     await open()
     await act(() => useApp.setState({ agentSettings: {
-      defaultAgent: 'claude', agentTerminals: true, agents: { local: { claude: { enabled: true, terminalView: 'chat' } } },
+      defaultAgent: 'claude', agentTerminals: true, agents: { local: { claude: { enabled: true, terminalView } } },
     } }))
     const button = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent?.includes('Claude'))!
     await act(() => button.click())
-    expect(useTerminalLaunch.getState().request?.launch).toEqual({ kind: 'claude', newChat: true })
+    expect(useTerminalLaunch.getState().request?.launch).toEqual(terminalView === 'terminal' ? { kind: 'claude' } : { kind: 'claude', newChat: true })
   } finally {
     closeTerminalLaunch()
     await cleanup()

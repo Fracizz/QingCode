@@ -1,6 +1,5 @@
-import { getLocale, t } from '@qn/codex-client'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { create } from 'zustand'
+import { getLocale, readUpdateChecks, scheduleUpdateChecks, t, type UpdateTrigger } from '@qn/codex-client'
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   findAppUpdate, orderUpdateSources, type AppUpdate, type UpdateAsset, type UpdateProgress,
 } from '../../../../../packages/protocol/src/appUpdates'
@@ -15,12 +14,7 @@ type DownloadStatus = UpdateProgress & { version: string } & (
   { state: 'running' | 'current' } | { state: 'ready'; id: string } | { state: 'failed'; error: string }
 )
 const ReleaseNotes = lazy(() => import('react-markdown'))
-const useUpdateDialog = create<{ manual: number }>(() => ({ manual: 0 }))
-let startupCheck: Promise<AppUpdate | null> | undefined
-
-export function checkForAppUpdates() {
-  useUpdateDialog.setState(({ manual }) => ({ manual: manual + 1 }))
-}
+export { checkForAppUpdates } from '@qn/codex-client'
 
 async function checkUpdates() {
   const { versionName } = await callDevice<{ versionName: string }>('updates.status')
@@ -29,20 +23,10 @@ async function checkUpdates() {
   )
 }
 
-function checkAtStartup() {
-  // 同一个 WebView 切换语言会重载页面，冷启动时才会创建新的浏览上下文。
-  try {
-    const key = 'qn.updateStartupChecked'
-    if (sessionStorage.getItem(key)) return Promise.resolve(null)
-    sessionStorage.setItem(key, '1')
-  } catch {
-    // 存储不可用时仍检查发布源。
-  }
-  return checkUpdates()
-}
-
 export function AppUpdateDialog({ ready }: { ready: boolean }) {
-  const manual = useUpdateDialog((state) => state.manual)
+  const [requestState, setRequest] = useState<{ trigger: UpdateTrigger }>()
+  const trigger = requestState?.trigger
+  const manual = trigger === 'manual'
   const [open, setOpen] = useState(false)
   const [update, setUpdate] = useState<AppUpdate | null>(null)
   const [downloadStatus, setDownloadStatus] = useState<DownloadStatus | null>(null)
@@ -54,12 +38,20 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const downloading = phase === 'starting' || downloadStatus?.state === 'running'
   const staged = downloadStatus?.state === 'ready' ? downloadStatus : null
 
-  useEffect(() => {
-    if (getWindowNativePort()) void (startupCheck ??= checkAtStartup()).catch(() => undefined)
-  }, [])
+  const requestCheck = useEffectEvent((trigger: UpdateTrigger) => {
+    // 后台检查不能覆盖正在展示的版本、下载进度或已校验的安装包。
+    if (trigger !== 'manual' && (open || phase || activeOperation.current || downloading || staged)) return
+    setRequest({ trigger })
+  })
 
   useEffect(() => {
     if (!ready || !getWindowNativePort()) return
+    return scheduleUpdateChecks(window, requestCheck)
+  }, [ready])
+
+  useEffect(() => {
+    if (!ready || !trigger || !getWindowNativePort()) return
+    if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
     let active = true
     if (manual) {
       setOpen(true)
@@ -76,9 +68,11 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
         setPhase('checking')
         return checkUpdates()
       })
-      : (startupCheck ??= checkAtStartup())
+      : checkUpdates()
     void request.then((latest) => {
       if (!active || latest === undefined) return
+      if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
+      setError(undefined)
       setUpdate(latest)
       if (latest && !manual) setOpen(true)
     }).catch(() => {
@@ -87,7 +81,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       if (active && manual) setPhase((current) => current === 'checking' ? undefined : current)
     })
     return () => { active = false }
-  }, [manual, ready])
+  }, [requestState, ready])
 
   useEffect(() => {
     if (!ready || !getWindowNativePort()) return

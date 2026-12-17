@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  Activity,
   ArrowLeft,
   Bot,
   ChartColumn,
@@ -26,6 +27,7 @@ import { ConfigTransferSection } from './ConfigTransferSection'
 import { ConnectionSection } from './ConnectionSection'
 import { GeneralSection } from './GeneralSection'
 import { PluginsSection } from './PluginsSection'
+import { TelemetrySection } from './TelemetrySection'
 import { TerminalSection } from './TerminalSection'
 import { UsageReportsSection } from './UsageReportsSection'
 import { closeSettings, openSettings, useSettingsDialog } from './dialogState'
@@ -71,6 +73,8 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
       return <Smartphone size={15} />
     case 'transfer':
       return <FolderSync size={15} />
+    case 'telemetry':
+      return <Activity size={15} />
     case 'about':
       return <Info size={15} />
   }
@@ -141,6 +145,8 @@ export function SettingsPage({
         return <MobileSettings />
       case 'transfer':
         return <ConfigTransferSection visible={visible} />
+      case 'telemetry':
+        return <TelemetrySection visible={visible} />
       case 'about':
         return <AboutSection />
     }

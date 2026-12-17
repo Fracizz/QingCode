@@ -1,4 +1,4 @@
-import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, newTerminalConversation, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
+import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, newTerminalConversation, preferredTerminalView, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
 import { Check, ChevronDown, CircleCheck, Ellipsis, MessageCirclePlus, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -297,7 +297,10 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
       files: activeDraft.images.map(({ name, path }) => ({ name, path })),
     })
   }, [scope, activeDraft])
-  const chatView = chatKey ? chatViews[chatKey] ?? (selectedAgent && agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView === 'chat' ? 'chat' : 'terminal') : 'terminal'
+  const preferredView = selectedAgent
+    ? preferredTerminalView(selectedAgent.kind, agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView)
+    : 'terminal'
+  const chatView = chatKey ? chatViews[chatKey] ?? (preferredView === 'chat' ? 'chat' : 'terminal') : 'terminal'
   const showChat = chatView === 'chat'
   // 从点击到聊天可以输入只显示一处等待：创建终端时，以及聊天里等 CLI 画出输入框时都盖着，下面照常挂载和接回。
   const chatStarting = !!selected && newChatTermId === selected.termId && !!chatKey && !!chatSessionId && chatView !== 'unsupported'

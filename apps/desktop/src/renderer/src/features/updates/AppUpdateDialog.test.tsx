@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { saveUpdateCheck } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -30,7 +31,7 @@ it('重新打开弹窗可接回下载，安装失败可用同一安装包重试'
       return failed
     }).mockResolvedValueOnce('started'),
   } satisfies AppUpdatesApi
-  vi.stubGlobal('qn', { updates })
+  vi.stubGlobal('qn', { platform: 'win32', updates })
   const button = (label: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === label)
   const click = async (label: string) => {
     const target = button(label)
@@ -71,5 +72,30 @@ it('重新打开弹窗可接回下载，安装失败可用同一安装包重试'
     await act(() => root.unmount())
     host.remove()
     vi.unstubAllGlobals()
+  }
+})
+
+it('关闭两项后启动与定时均不检查，手动检查仍可用', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const check = vi.fn().mockResolvedValue(null)
+  vi.stubGlobal('qn', { platform: 'win32', updates: { check } })
+  const root = createRoot(document.createElement('div'))
+  try {
+    sessionStorage.clear()
+    saveUpdateCheck('startup', false)
+    saveUpdateCheck('periodic', false)
+    await act(() => root.render(<AppUpdateDialog ready />))
+    await act(() => { vi.advanceTimersByTime(86_400_000) })
+    expect(check).not.toHaveBeenCalled()
+    await act(() => checkForAppUpdates())
+    expect(check).toHaveBeenCalledOnce()
+    expect(document.body.textContent).toContain('当前已是最新版本。')
+  } finally {
+    await act(() => root.unmount())
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    localStorage.clear()
+    sessionStorage.clear()
   }
 })

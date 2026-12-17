@@ -91,7 +91,8 @@ it('普通终端允许新对话，切换到终端聊天后只保留原会话和�
   try {
     await act(() => {
       useApp.setState({
-        activeId: 'desktop', eventsConnected: true, agentSettings: settings,
+        activeId: 'desktop', eventsConnected: true,
+        agentSettings: { ...settings, agents: { remote: { claude: { enabled: true, terminalView: 'terminal' } } } },
         targetStates: { remote: { id: 'remote', state: 'ready' } },
         projects: [project], selectedTargetId: project.targetId, selectedProjectId: project.id, threads: [original],
         loadTargets: vi.fn(), refreshThreads: vi.fn(), cancelPendingNavigation: vi.fn(),
@@ -113,7 +114,7 @@ it('普通终端允许新对话，切换到终端聊天后只保留原会话和�
     }))
     expect(pending()).toHaveLength(3)
     await act(() => {
-      useApp.setState({ agentSettings: { ...settings, agents: { remote: { claude: { enabled: true, terminalView: 'chat' } } } } })
+      useApp.setState({ agentSettings: settings })
     })
     expect(rows()).toHaveLength(3)
     expect(rows().every((row) => row.textContent?.includes(original.title))).toBe(true)
@@ -329,7 +330,8 @@ it.each(['idle', 'working', 'blocked', 'rebound', 'retry'] as const)('左滑归�
   try {
     useApp.setState({
       activeId: conn.id, connections: [conn], eventsConnected: true, archiveConversation,
-      agentSettings: { defaultAgent: 'claude', agents: {}, agentTerminals: true, terminalEnabled: true },
+      agentSettings: { defaultAgent: 'claude', agentTerminals: true, terminalEnabled: true,
+        agents: { remote: { claude: { enabled: true, terminalView: 'terminal' } } } },
       targetStates: { remote: { id: 'remote', state: 'ready' } }, projects: [project],
       selectedTargetId: project.targetId, selectedProjectId: project.id, threads: [], refreshThreads: vi.fn(),
     })

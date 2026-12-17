@@ -233,7 +233,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
       picked[agent] = {
         enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}),
         // 终端对话模式按“目标 × Agent”保存在电脑上，手机新建对话时据此选入口。
-        ...(agent === 'claude' && (item.terminalView === 'chat' || item.terminalView === 'sdk') ? { terminalView: item.terminalView } : {}),
+        ...(agent === 'claude' && (item.terminalView === 'chat' || item.terminalView === 'terminal' || item.terminalView === 'sdk') ? { terminalView: item.terminalView } : {}),
         ...(isAgentConversationMode(item.conversationMode) ? { conversationMode: item.conversationMode } : {}),
       }
     }

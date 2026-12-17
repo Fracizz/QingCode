@@ -1,6 +1,6 @@
 // 手机对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，但点开时转到终端，
 // 对话页只读，避免手机在对话里续用同一会话、与仍在运行的 CLI 同写。与电脑侧栏同一规则。
-import { AGENT_CAPABILITIES, isTerminalRunning, t, terminalThreadKey, terminalThreadLinks, type TerminalLaunchModel, type TerminalThreadLink } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, isTerminalRunning, preferredTerminalView, t, terminalThreadKey, terminalThreadLinks, type TerminalLaunchModel, type TerminalThreadLink } from '@qn/codex-client'
 import type { TermActivityEvt, TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
@@ -108,11 +108,11 @@ export function useMarkTerminalSeen(desktopId: string | null, targetId: string |
   }, [desktopId, targetId, projectId, termId, done])
 }
 
-// 未设置时默认普通终端。终端聊天只为尚未首发的新聊天和分支显示临时入口。
+// 终端聊天只为尚未首发的新聊天和分支显示临时入口。
 function showPendingChat(settings: MobileAgentSettings, targetId: string, agent: AgentKind, kind?: TerminalRow['kind']): boolean {
   const prefs = settings.agents[targetId]?.[agent]
   if (prefs?.enabled === false || prefs?.terminalView === 'sdk') return false
-  return prefs?.terminalView !== 'chat' || kind !== 'terminal'
+  return preferredTerminalView(agent, prefs?.terminalView) !== 'chat' || kind !== 'terminal'
 }
 
 /** 没有历史记录的项目没有挂载列表行，无法靠项目轮询发现电脑新建的首个终端。 */

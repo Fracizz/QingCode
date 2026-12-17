@@ -332,6 +332,7 @@ export type AgentPrefs = {
   backgroundTasks?: boolean
   /** 该目标上新建对话的默认入口；缺省为 chat，terminal 表示在终端里运行官方交互式 CLI。 */
   conversationMode?: AgentConversationMode
+  /** Claude 默认使用终端聊天，显式选择 SDK 才开启结构化对话。 */
   terminalView?: 'terminal' | 'chat' | 'sdk'
 }
 export type AppSettings = {
@@ -365,8 +366,8 @@ export type AppSettings = {
   /** 每个目标独立保存新会话的默认 Agent，缺省时自动选择。 */
   defaultAgents: DefaultAgents
   agentPresets?: AgentPresets
-  /** 按目标 id 开启终端预热：后台为当前项目准备 Shell 与默认方式为终端的 Agent。 */
-  terminalPrewarm?: Record<string, true>
+  /** 终端预热按目标 id 保存，默认开启：后台为当前项目准备 Shell 与默认方式为终端的 Agent。 */
+  terminalPrewarm?: Record<string, boolean>
   /** 按目标 id 设置 Agent 终端空闲休眠的分钟数，0 关闭；缺省 30 分钟，默认值不写入。 */
   terminalHibernate?: Record<string, number>
   /** 电脑终端快捷键栏的自定义键；默认空栏不写入文件，手机经网关只读名称与文本。 */

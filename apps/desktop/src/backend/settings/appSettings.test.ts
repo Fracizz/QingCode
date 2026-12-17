@@ -24,7 +24,7 @@ it('Claude 的三种模式按目标存储，旧偏好、其他 Agent 和无效�
   for (const terminalView of ['chat', 'sdk', 'terminal'] as const) {
     const patch = sanitizeSettingsPatch({ agents: { local: { claude: { terminalView } } } })
     settings = sanitizeAppSettings(mergeAppSettings(settings, patch))
-    expect(settings.agents.local?.claude?.terminalView ?? 'terminal').toBe(terminalView)
+    expect(settings.agents.local?.claude?.terminalView).toBe(terminalView)
   }
   expect(sanitizeAgentPrefs('claude', { terminalView: 'unknown' }).terminalView).toBeUndefined()
 })
@@ -406,12 +406,17 @@ describe('terminalGpuAcceleration', () => {
   })
 })
 
-it('Claude 终端聊天按目标保存，恢复终端默认后不存覆盖值', () => {
+it('切回普通终端并关闭预热后，重新加载仍保留选择', () => {
   const updated = mergeAppSettings(defaultAppSettings(), sanitizeSettingsPatch({
     agents: { local: { claude: { terminalView: 'chat' }, codex: { terminalView: 'chat' } } },
   }))
   expect(updated.agents.local?.claude?.terminalView).toBe('chat')
   expect(updated.agents.local?.codex?.terminalView).toBeUndefined()
-  const reverted = mergeAppSettings(updated, sanitizeSettingsPatch({ agents: { local: { claude: { terminalView: 'terminal' } } } }))
-  expect(reverted.agents.local?.claude?.terminalView).toBeUndefined()
+  const changed = mergeAppSettings(updated, sanitizeSettingsPatch({
+    agents: { local: { claude: { terminalView: 'terminal' } } },
+    terminalPrewarm: { local: false, remote: true, invalid: 'false' },
+  }))
+  const restored = sanitizeAppSettings(JSON.parse(JSON.stringify(changed)))
+  expect(restored.agents.local?.claude?.terminalView).toBe('terminal')
+  expect(restored.terminalPrewarm).toEqual({ local: false, remote: true })
 })

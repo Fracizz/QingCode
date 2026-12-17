@@ -240,7 +240,7 @@ it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async (
         onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} />
       <AppUpdateDialog ready />
     </TooltipProvider>))
-    expect(check.mock.calls).toEqual([[false]])
+    expect(check).toHaveBeenCalledOnce()
     expect(document.querySelector('[role="dialog"]')).toBeNull()
 
     const version = host.querySelector<HTMLButtonElement>('button[aria-label="v0.0.5-beta.2 · 检查更新"]')!
@@ -248,7 +248,7 @@ it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async (
     await act(() => version.focus())
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('检查更新')
     await act(() => version.click())
-    expect(check.mock.calls).toEqual([[false], [true]])
+    expect(check).toHaveBeenCalledTimes(2)
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前已是最新版本。')
   } finally {
     await act(() => root.unmount())

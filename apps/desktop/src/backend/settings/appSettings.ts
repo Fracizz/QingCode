@@ -14,7 +14,7 @@ import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFa
 import { DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
 import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../shared/terminalHibernate'
-import { readTerminalPrewarm, sanitizeTerminalPrewarmPatch, terminalPrewarmField } from '../../shared/terminalPrewarm'
+import { readTerminalPrewarm, terminalPrewarmField } from '../../shared/terminalPrewarm'
 import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../shared/terminalShortcuts'
 
 // 设置的纯逻辑：默认值、白名单校验、深合并。IO 在 settingsStore.ts，两边共用同一份形状。
@@ -104,7 +104,7 @@ export function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): Agen
   // 缺省取该 Agent 的默认入口，只保存与默认不同的值。
   if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
     && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode
-  if (AGENT_CAPABILITIES[agent].terminalChat && record.terminalView === 'chat') prefs.terminalView = 'chat'
+  if (AGENT_CAPABILITIES[agent].terminalChat && (record.terminalView === 'chat' || record.terminalView === 'terminal')) prefs.terminalView = record.terminalView
   if (AGENT_CAPABILITIES[agent].sdkChat && record.terminalView === 'sdk') prefs.terminalView = 'sdk'
   if (typeof record.path === 'string') {
     const path = trimPath(record.path)
@@ -248,7 +248,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   const defaultAgents = sanitizeDefaultAgentsPatch(root.defaultAgents)
   if (Object.keys(defaultAgents).length > 0) patch.defaultAgents = defaultAgents
   Object.assign(patch, agentPresetField(sanitizeAgentPresets(root.agentPresets, { keepEmpty: true })))
-  const terminalPrewarm = sanitizeTerminalPrewarmPatch(root.terminalPrewarm)
+  const terminalPrewarm = readTerminalPrewarm(root.terminalPrewarm)
   if (Object.keys(terminalPrewarm).length > 0) patch.terminalPrewarm = terminalPrewarm
   const terminalHibernate = sanitizeTerminalHibernatePatch(root.terminalHibernate)
   if (Object.keys(terminalHibernate).length > 0) patch.terminalHibernate = terminalHibernate

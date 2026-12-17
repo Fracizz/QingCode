@@ -314,6 +314,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     .find((element) => element.getAttribute('aria-label') === label || element.textContent?.trim() === label)!
   const press = (label: string) => act(() => button(label).click())
   try {
+    useSettings.setState({ settings: { ...settings, agents: { host: { claude: { enabled: true, terminalView: 'terminal' } } } } })
     await render(true)
     const raw = host.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')!
     expect(button('终端').getAttribute('aria-pressed')).toBe('true')

@@ -191,3 +191,50 @@ it.each([false, true])('Android 启动和主题回调同步页面与系统栏（
   }
   expect(window.__qnSystemTheme).toBeUndefined()
 })
+
+it('Android 遥测可选每三天，关闭定期检查后保留频率', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousCallback = window.__qnNativeCallback
+  vi.stubGlobal('QnNative', {
+    request(json: string) {
+      const { id, method } = JSON.parse(json)
+      const result = method === 'updates.status' ? { versionName: '1.0.0' } : false
+      queueMicrotask(() => window.__qnNativeCallback?.(JSON.stringify({ id, ok: true, result })))
+      return '{"queued":true}'
+    },
+  })
+  setGateway(null)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const dialog = HTMLDialogElement.prototype
+  const original = Object.getOwnPropertyDescriptors(dialog)
+  for (const method of ['showModal', 'close'] as const) {
+    Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  }
+  try {
+    await act(() => root.render(<MobileSettings onClose={() => {}} />))
+    const section = host.querySelector('[aria-label="遥测"]')!
+    const frequency = section.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!
+    expect(frequency.textContent).toContain('每天')
+    await act(() => frequency.click())
+    const choices = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    expect(choices.map((item) => item.textContent)).toEqual(['每天', '每三天', '每周'])
+    await act(() => choices[1]!.click())
+    await act(() => section.querySelector<HTMLButtonElement>('[aria-label="定期检查更新"]')!.click())
+    expect(frequency.disabled).toBe(true)
+    expect(frequency.textContent).toContain('每三天')
+    expect(section.querySelector('[aria-label="启动时检查更新"]')?.getAttribute('aria-checked')).toBe('true')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    setGateway(null)
+    if (previousCallback) window.__qnNativeCallback = previousCallback
+    else delete window.__qnNativeCallback
+    for (const method of ['showModal', 'close'] as const) {
+      if (original[method]) Object.defineProperty(dialog, method, original[method])
+      else Reflect.deleteProperty(dialog, method)
+    }
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
