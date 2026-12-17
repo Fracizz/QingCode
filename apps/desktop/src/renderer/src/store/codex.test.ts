@@ -40,7 +40,7 @@ type CallParams = {
   agent?: string
   targetId?: string
   params?: { agent?: string }
-  msg?: { id?: number; method?: string; params?: { cursor?: string | null; cwd?: string; archived?: boolean; threadId?: string; ephemeral?: boolean; excludeTurns?: boolean } }
+  msg?: { id?: number; method?: string; params?: { cursor?: string | null; limit?: number; cwd?: string; archived?: boolean; threadId?: string; ephemeral?: boolean; excludeTurns?: boolean } }
 }
 
 const emitRecv = (msg: unknown, agent = 'codex', targetId = 'local'): void => {
@@ -810,6 +810,81 @@ it('同范围会话列表复用在途请求，不同目标和目录仍各自加�
   expect(threadListFor(store(), 'local', '/a')?.threads.map(({ id }) => id)).toEqual(['new-a'])
   expect(threadListFor(store(), 'remote', '/b')?.threads.map(({ id }) => id)).toEqual(['remote-b'])
   expect(currentThreads(store()).map(({ id }) => id)).toEqual(['local-b'])
+})
+
+it('更新 Server 后立即重查原项目，旧连接的在途列表和排队项目不占用新连接', async () => {
+  const store = useCodex.getState
+  const stop = store().init()
+  const replies: Array<(id: string) => void> = []
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (msg?.method !== 'thread/list' || params?.agent !== 'codex') return fakeCall(method, params)
+    replies.push((id) => emitRecv({ id: msg.id, result: { data: [{ id, cwd: msg.params?.cwd }] } }))
+    return {}
+  })
+  try {
+    store().setContext('local', '/a')
+    const old = ['/a', '/b', '/c'].map((cwd) => store().refreshThreads({ targetId: 'local', cwd }))
+    await vi.waitFor(() => expect(replies).toHaveLength(2))
+    for (const cb of listeners.get('target.state') ?? []) cb({ id: 'local', state: 'deploying' })
+    for (const cb of listeners.get('server.evt') ?? []) cb({ targetId: 'local', name: 'server.restarted' })
+    for (const cb of listeners.get('target.state') ?? []) cb({ id: 'local', state: 'ready' })
+    await vi.waitFor(() => expect(replies).toHaveLength(3))
+    expect(threadListFor(store(), 'local', '/c')?.loading).toBe(false)
+    const current = store().refreshThreads()
+    replies[2]!('new')
+    await current
+    replies[0]!('old-a')
+    replies[1]!('old-b')
+    await Promise.all(old)
+    expect(replies).toHaveLength(3)
+    expect(currentThreads(store()).map(({ id }) => id)).toEqual(['new'])
+  } finally {
+    stop()
+  }
+})
+
+it('两个项目占满并发时，先加载等待过程中切到的项目', async () => {
+  const store = useCodex.getState
+  const starts: string[] = []
+  const replies: Array<() => void> = []
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    const msg = params?.msg
+    if (msg?.method !== 'thread/list' || params?.agent !== 'codex') return fakeCall(method, params)
+    starts.push(msg.params?.cwd ?? '')
+    const reply = () => emitRecv({ id: msg.id, result: { data: [] } })
+    if (starts.length <= 2) replies.push(reply)
+    else queueMicrotask(reply)
+    return {}
+  })
+  const lists = ['/a', '/b', '/c', '/d'].map((cwd) => store().refreshThreads({ targetId: 'local', cwd }))
+  await vi.waitFor(() => expect(starts).toEqual(['/a', '/b']))
+  store().setContext('local', '/d', true)
+  replies[0]!()
+  await lists[3]
+  replies[1]!()
+  await Promise.all(lists)
+  expect(starts).toEqual(['/a', '/b', '/d', '/c'])
+})
+
+it('跨项目切换复用 15 秒内的列表，手动刷新和超时后重新读取', async () => {
+  const store = useCodex.getState
+  const calls = () => callMock.mock.calls.filter(([, params]) => params?.msg?.method === 'thread/list')
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+  try {
+    for (const cwd of ['/a', '/b']) await store().refreshThreads({ targetId: 'local', cwd })
+    expect(calls()).toHaveLength(6)
+    for (const cwd of ['/a', '/b', '/a']) store().setContext('local', cwd, true)
+    await store().refreshThreads(undefined, { navigation: true })
+    expect(calls()).toHaveLength(6)
+    await store().refreshThreads()
+    expect(calls()).toHaveLength(9)
+    now.mockReturnValue(16_001)
+    await store().refreshThreads(undefined, { navigation: true })
+    expect(calls()).toHaveLength(12)
+  } finally {
+    now.mockRestore()
+  }
 })
 
 it('Claude 和 pi 尚未就绪时先展示 Codex 的首批会话', async () => {
@@ -2202,6 +2277,58 @@ describe('打开历史会话', () => {
     expect(store()).toMatchObject({ currentThreadId: 'cached', openingThread: null })
     expect(viewItems('cached', agent)[0]).toMatchObject({ text: '最新历史' })
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
+  })
+
+  it.each(['codex', 'claude', 'pi'] as const)('跨项目切回 %s 时核对最近四轮，保留连续的旧消息和原分页位置', async (agent) => {
+    const store = useCodex.getState
+    const limits: number[] = []
+    const turns = Array.from({ length: 32 }, (_, index) => ({
+      id: String(index), status: 'completed', items: [{ id: 'reply-' + index, type: 'agentMessage', text: String(index) }],
+    }))
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (msg?.method === 'thread/resume') {
+        const id = msg.params!.threadId!
+        emitRecv({ id: msg.id, result: id === 'long' ? { thread: { id, turns: [], status: { type: 'idle' } } } : history(id) }, agent)
+      } else if (msg?.method === 'thread/turns/list') {
+        const limit = msg.params!.limit!
+        limits.push(limit)
+        emitRecv({ id: msg.id, result: { data: turns.slice(-limit).reverse(), nextCursor: limit < turns.length ? 'earlier' : null } }, agent)
+      } else return fakeCall(method, params)
+      return {}
+    })
+    store().setContext('local', '/one')
+    await store().openThread('long', agent)
+    store().setContext('local', '/two')
+    await store().openThread('other', agent)
+    turns.at(-1)!.items[0]!.text = '更新'
+    store().setContext('local', '/one')
+    const returning = store().openThread('long', agent)
+    expect(store().currentThreadId).toBe('long')
+    expect(viewItems('long', agent).at(-1)).toMatchObject({ text: '31' })
+    await returning
+    expect(limits).toEqual([32, 4])
+    expect(viewItems('long', agent)).toHaveLength(32)
+    expect(viewItems('long', agent).at(-1)).toMatchObject({ text: '更新' })
+    expect(store().sessions[sessionKey('local', agent)]?.state.threads.long?.historyCursor).toBeNull()
+  })
+
+  it('新建后首次切回即可预览实时消息，仍等待恢复确认', async () => {
+    const store = useCodex.getState
+    store().setContext('local', '/one')
+    await store().send('第一条')
+    store().setContext('local', '/two')
+    store().setContext('local', '/one')
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      if (params?.msg?.method !== 'thread/resume') return fakeCall(method, params)
+      emitRecv({ id: params.msg.id, result: history('t1') })
+      return {}
+    })
+    const opening = store().openThread('t1')
+    expect(store()).toMatchObject({ currentThreadId: 't1', openingThread: { threadId: 't1' } })
+    expect(viewItems('t1')).toContainEqual(expect.objectContaining({ kind: 'user', text: '第一条' }))
+    await opening
+    expect(store().openingThread).toBeNull()
   })
 
   it('缓存的历史已丢失时恢复原对话并显示现有错误入口', async () => {

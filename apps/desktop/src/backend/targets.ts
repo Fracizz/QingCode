@@ -114,7 +114,7 @@ interface Session {
   idleUpgrade?: IdleUpgrade
   credentials: TargetCredentials
   remember: TargetCredentials | null
-  /** 渲染进程 open/attach 过的 agent；重连后逐个补 attach。 */
+  /** 渲染进程 open/attach 过的 agent；重连后并行补 attach。 */
   codexOpened: Set<AgentKind>
   everReady: boolean
   readyAt?: number
@@ -825,8 +825,8 @@ export class TargetManager {
         clearTimeout(timer)
       }
       // server 只向调用过 attach 的客户端广播 codex.recv，重连必须按 agent 各补一次。
-      for (const agent of session.codexOpened) {
-        if (!isCurrent() || !opened) break
+      await Promise.all([...session.codexOpened].map(async (agent) => {
+        if (!isCurrent() || !opened) return
         try {
           await link.request('codex.attach', agent === 'codex'
             ? { sinceSeq: session.lastSeq.codex }
@@ -834,7 +834,7 @@ export class TargetManager {
         } catch {
           // attach 失败不阻断连接，渲染进程可再发一次。
         }
-      }
+      }))
       if (!isCurrent() || !opened) {
         link.close()
         return

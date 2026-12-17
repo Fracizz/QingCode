@@ -58,4 +58,6 @@ export default {
     'Covers project trust, default permissions, preset access modes, agent executable paths, and AI project management access. Turn this on only for files you exported yourself. Otherwise new projects are added as untrusted.',
   '加密口令（文件含 {count} 条密码）': 'Encryption passphrase (passwords in file: {count})',
   '留空则不导入密码，连接时再输入。': 'Leave empty to skip passwords and enter them when you connect.',
+  '应用设置': 'App settings',
+  '{count} 个项目': '{count} projects',
 } satisfies Record<string, string>

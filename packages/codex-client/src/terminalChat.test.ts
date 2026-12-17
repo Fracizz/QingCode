@@ -1236,6 +1236,15 @@ describe('Claude 终端输入框提示', () => {
       .toEqual(['Context left until auto-compact: 9%'])
     expect(terminalInputHints([...lines(), '5 files changed · 2 tasks need your input'])).toEqual(['5 files changed', '2 tasks need your input'])
   })
+  it('已发布页面的链接和单个词的徽标不显示，其余提示保留', () => {
+    for (const hint of ['⧉ index', 'index', '◆ preview', '⧉ welcome page draft', '⏵⏵ auto mode on · ⧉ index · 1 shell · ← for agents',
+      '⏵⏵ auto mode on · 2 shells · ⧉ ind…']) {
+      expect(terminalInputHints([...lines(), hint]), hint).toEqual([])
+    }
+    expect(terminalInputHints(['❯ old', rule, '❯ ', rule, 'git:main | ~/repo', '⧉ index · ← for agents'])).toEqual([])
+    expect(terminalInputHints([...lines(), '⏵⏵ auto mode on · ⧉ index · Context left until auto-compact: 9%', tip]))
+      .toEqual(['Context left until auto-compact: 9%', tip])
+  })
   it('不显示用户配置的 statusLine', () => {
     const status = 'git:test | Opus 5.5 medium | 5h:59% 09:30 · 7d:88% 12-14 21:00 · ←…'
     const input = ['❯ old', rule, '❯ ', rule]
@@ -1253,7 +1262,7 @@ describe('Claude 终端输入框提示', () => {
     expect(terminalInputHints(null)).toEqual([])
   })
   it('去重、限长、最多三条', () => {
-    expect(terminalInputHints([...lines(), [tip, tip, 'a', 'b', 'c'].join(' · ')])).toEqual([tip, 'a', 'b'])
+    expect(terminalInputHints([...lines(), [tip, tip, 'hint a', 'hint b', 'hint c'].join(' · ')])).toEqual([tip, 'hint a', 'hint b'])
     expect(terminalInputHints([...lines(), 'x'.repeat(201)])).toEqual([])
   })
   it('随屏幕进入聊天状态，内容不变时不重建数组', async () => {
@@ -2982,4 +2991,147 @@ it('临时提问只对支持的空闲目标开放，关闭前复核同一面板�
   expect(input.mock.calls[2]![0].sendId).toBe(input.mock.calls[0]![0].sendId)
   expect(state().panel).toBeUndefined()
   chat.dispose()
+})
+
+it('续接时 Hook 确认 CLI 空闲后，上次未完成的命令不再显示运行中；仅凭输出推断的空闲不作数', async () => {
+  vi.useFakeTimers()
+  const { chat, page, state } = fixture()
+  const status = () => state().items.find((item) => item.kind === 'command')?.status
+  page.entries = [{ id: 'ask', kind: 'user', text: '问题' }, { id: 'run', kind: 'tool', toolId: 'sh', name: 'Bash', command: 'pytest' }]
+  page.status = { source: 'output', state: 'idle' }
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(status()).toBe('inProgress')
+  page.entries = []
+  page.status = { source: 'hook', state: 'working' }
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(status()).toBe('inProgress')
+  page.status = { source: 'hook', state: 'idle' }
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(status()).toBe('interrupted')
+  chat.dispose()
+})
+
+it('只有最近的模型来自切换回执时标记 modelSwitched', async () => {
+  vi.useFakeTimers()
+  const { chat, page, state } = fixture()
+  page.launchModel = 'sonnet'
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state()).toMatchObject({ launchModel: 'sonnet', modelSwitched: false })
+  page.launchModel = undefined
+  page.model = 'Opus 5.5'
+  page.entries = [{ id: 'm', kind: 'modelSwitch', model: 'Opus 5.5' }]
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state()).toMatchObject({ model: 'Opus 5.5', modelSwitched: true })
+  page.model = 'claude-opus-5-5'
+  page.entries = [{ id: 'a', kind: 'assistant', text: '好', model: 'claude-opus-5-5' }]
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(state().modelSwitched).toBe(false)
+  chat.dispose()
+})
+
+describe('窄屏折行的图文粘贴', () => {
+  const images = ['/tmp/1.png', '/tmp/2.png']
+  const text = '修复红框问题\n附图编号：\n1. [a.png]\n2. [b.png]'
+  const pasted = '[Image #1] [Image #2] [Pasted text #3\n  +4 lines]'
+
+  function open(key?: string) {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'a', writable: true, deliveryCheck: true,
+      status: { state: 'done', source: 'hook' } }
+    let frame = lines()
+    let state!: TerminalChatState
+    const echo = { final: pasted, stuck: false }
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      expect(p.revision).toBe(page.revision)
+      page.revision += '1'
+      page.writable = false
+      if (p.action === 'image') frame = lines(claudePrompt(frame) ? '[Image #1] [Image #2]' : '[Image #1]')
+      if (p.action === 'paste') frame = lines(echo.stuck ? '[Image #1] [Image #2]' : echo.final)
+      if (p.action === 'submit') {
+        frame = lines()
+        page.submitted = p.sendId
+        page.after = 'b'
+        page.entries = [{ kind: 'user', id: 'sent', text: '[Image #1] [Image #2]\n' + text, imageCount: 2 }]
+      }
+      return { revision: page.revision }
+    })
+    const create = () => {
+      const chat = createTerminalChat({ input, read: async () => ({ ...page }) }, () => frame, (next) => { state = next },
+        { termId: 't', sessionId: 's' }, key)
+      chat.start()
+      return chat
+    }
+    return { page, input, echo, create, state: () => state, show: (next: string[]) => { frame = next } }
+  }
+
+  it.each([
+    ['占位符内折行', pasted],
+    ['末张图片随正文折到下一行', '[Image #1] [Image\n  #2] [Pasted text #3 +4 lines]'],
+  ])('%s仍能核对回显并发送', async (_name, final) => {
+    const f = open()
+    f.echo.final = final
+    const chat = f.create()
+    await vi.advanceTimersByTimeAsync(0)
+    const sent = chat.send(text, images)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await sent).toBe(true)
+    expect(f.input.mock.calls.map(([p]) => p.action)).toEqual(['image', 'image', 'paste', 'submit'])
+    chat.dispose()
+  })
+
+  it.each(['气泡', '输入框'])('发送途中退出对话，重新打开后可从%s补按回车并清除原稿', async (from) => {
+    const f = open('leave-' + from)
+    f.echo.stuck = true
+    let chat = f.create()
+    await vi.advanceTimersByTimeAsync(0)
+    const confirm = vi.fn()
+    const sending = chat.send(text, images, confirm)
+    await vi.advanceTimersByTimeAsync(1000)
+    chat.dispose()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await sending).toBe(false)
+    f.show(lines(pasted))
+    chat = f.create()
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(f.state()).toMatchObject({ canRetry: true, resumeText: text, resumeImages: images, submission: { item: { sendError: 'failed' } } })
+    expect(await chat.send(text, images.slice(1))).toBe(false)
+    const sent = from === '气泡' ? chat.retry!(f.state().submission!.item.id) : chat.send(text, images)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await sent).toBe(true)
+    expect(f.input.mock.calls.map(([p]) => p.action)).toEqual(['image', 'image', 'paste', 'submit'])
+    // 输入框发出的草稿由调用方按返回值清除，气泡重发须清除原发送放回的草稿。
+    expect(confirm).toHaveBeenCalledTimes(from === '气泡' ? 1 : 0)
+    chat.dispose()
+  })
+
+  it.each(['同一条', '别的提问'])('失败后在终端发出%s', async (kind) => {
+    const f = open()
+    f.echo.stuck = true
+    const chat = f.create()
+    await vi.advanceTimersByTimeAsync(0)
+    const confirm = vi.fn()
+    const sending = chat.send(text, images, confirm)
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(await sending).toBe(false)
+    const id = f.state().submission!.item.id
+    // 已开始运行但转录未到，还分不清是不是这条消息。
+    Object.assign(f.page, { revision: 'manual', writable: true, queueTurn: 'turn', status: { state: 'working', source: 'hook' } })
+    f.show(lines())
+    await vi.advanceTimersByTimeAsync(2600)
+    expect(f.state()).toMatchObject({ working: true, canRetry: false })
+    f.page.after = 'b'
+    f.page.entries = [kind === '同一条' ? { kind: 'user', id: 'manual', text: '[Image #1] [Image #2]\n' + text, imageCount: 2 }
+      : { kind: 'user', id: 'manual', text: '另一个问题' }]
+    await vi.advanceTimersByTimeAsync(2600)
+    if (kind === '别的提问') {
+      expect(f.state().canRetry).toBe(true)
+      expect(confirm).not.toHaveBeenCalled()
+      expect(await chat.retry!(id)).toBe(true)
+      expect(f.state().queueItems).toEqual([{ text, images }])
+    }
+    expect(f.state()).toMatchObject({ submission: undefined, error: null, canRetry: false })
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(f.input.mock.calls.some(([p]) => p.action === 'submit')).toBe(false)
+    chat.dispose()
+  })
 })

@@ -176,3 +176,18 @@ it('自定义答案仅主动提交，拒绝空白和超长，输入法选词不�
   click('提交回答')
   expect(respond).toHaveBeenLastCalledWith('text:新答案')
 })
+
+it.each([false, true])('恢复方式和计划审批的选项直接发送所选编号，不把其中一项标成拒绝（手机 %s）', (mobile) => {
+  render({ kind: 'menu', cancel: undefined, options: [
+    { value: '1', label: '从摘要恢复' }, { value: '2', label: '恢复完整对话' }, { value: '3', label: '不再询问' }] }, false, mobile)
+  expect(document.body.textContent).toContain('等待选择')
+  expect(document.body.textContent).not.toContain('取消')
+  click('恢复完整对话')
+  expect(respond).toHaveBeenCalledExactlyOnceWith('2')
+  render({ kind: 'plan', revision: 'b', detail: '# 计划', cancel: '继续规划', options: [
+    { value: '1', label: '批准，使用自动模式' }, { value: '2', label: '批准，逐次确认编辑' }] }, false, mobile)
+  expect(document.body.textContent).toContain('# 计划')
+  expect(document.querySelector('.qn-button-danger, .text-qn-danger')).toBeNull()
+  click('继续规划')
+  expect(respond).toHaveBeenLastCalledWith('cancel')
+})

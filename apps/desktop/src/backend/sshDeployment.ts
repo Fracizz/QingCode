@@ -41,7 +41,7 @@ import {
 } from './remoteCommands'
 import { execChecked, execCommand, sftpUpload } from './sshTransport'
 
-export const ENSURE_TIMEOUT_MS = 30_000
+export const ENSURE_TIMEOUT_MS = 45_000
 
 interface ServerBundle {
   path: string

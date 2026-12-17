@@ -241,6 +241,10 @@ function toolEntry(id: string, block: JsonRecord, row: JsonRecord): Tool | undef
       tool.change = { path: file, kind: name === 'Write' ? 'add' : 'update', ...(diff ? { diff } : {}) }
     }
   }
+  // CLI 在同一批里写计划文件并请求批准时，ExitPlanMode 的参数为空，正文只在写文件的记录里。
+  const plan = name === 'ExitPlanMode' ? string(input?.plan)
+    : name === 'Write' && /[\\/]plans[\\/][^\\/]+\.md$/iu.test(string(input?.file_path) ?? '') ? string(input?.content) : undefined
+  if (plan?.trim()) tool.plan = clip(plan.trim(), 20_000)
   if (name === 'TodoWrite' && Array.isArray(input?.todos)) {
     tool.todos = input.todos.slice(0, 100).flatMap((raw) => {
       const todo = record(raw)

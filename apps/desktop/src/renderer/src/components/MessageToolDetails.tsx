@@ -152,7 +152,7 @@ export function CommandItem({ item }: { item: Extract<ItemView, { kind: 'command
       icon={<TerminalIcon running={running} />}
       summary={
         <>
-          {running ? `${t('正在运行')} ` : `${t('已运行')} `}
+          {running ? `${t('正在运行')} ` : item.status === 'interrupted' ? `${t('已中断')} ` : `${t('已运行')} `}
           <code className="font-mono text-ui-sm text-qn-text/90">{item.command || t('（命令）')}</code>
         </>
       }

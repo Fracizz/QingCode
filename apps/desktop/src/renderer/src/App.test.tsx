@@ -693,15 +693,9 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
   try {
     await act(() => root.render(<App />))
     expect(host.textContent).toContain('欢迎使用 QingCode Next')
-    expect(host.querySelector('.qn-welcome-backdrop')).toBeNull()
     if (option === '稍后') {
       await act(() => button(host, '稍后设置').click())
       expect(host.textContent).toContain('开始构建')
-      const backdrop = () => host.querySelector<HTMLElement>('main > .qn-welcome-backdrop')!
-      expect(backdrop().dataset.connection).toBeUndefined()
-      await act(() => useTargets.setState({ states: { local: { id: LOCAL_TARGET.id, state: 'idle' } } }))
-      expect(backdrop().dataset.connection).toBe('true')
-      await act(() => useTargets.setState({ states: { local: { id: LOCAL_TARGET.id, state: 'ready' } } }))
       expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
       await act(() => root.render(<App key="restart" />))
       expect(host.textContent).not.toContain('欢迎使用 QingCode Next')

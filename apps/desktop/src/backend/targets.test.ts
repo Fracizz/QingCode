@@ -394,6 +394,35 @@ describe('TargetManager', () => {
     manager.shutdown()
   })
 
+  it('重连并行接回各 Agent，等待最慢的回放结束再就绪', async () => {
+    vi.useFakeTimers()
+    const restored = new FakeLink()
+    let release!: () => void
+    const request = vi.spyOn(restored, 'request')
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve }))
+      .mockRejectedValueOnce(new Error('unavailable'))
+    const { manager, hooks } = harness(vi.fn(() => restored).mockReturnValueOnce(new FakeLink()))
+    try {
+      await manager.connect(LOCAL_TARGET, {})
+      for (const agent of ['codex', 'claude', 'pi'] as const) await manager.request('local', 'codex.open', { agent })
+      hooks[0]?.onCodexRecv(9, {}, 'pi')
+      hooks[0]?.onClose(new Error('连接中断'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(request.mock.calls).toEqual([
+        ['codex.attach', { sinceSeq: 0 }],
+        ['codex.attach', { agent: 'claude', sinceSeq: 0 }],
+        ['codex.attach', { agent: 'pi', sinceSeq: 9 }],
+      ])
+      expect(manager.getState('local')).toBe('connecting')
+      release()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(manager.getState('local')).toBe('ready')
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
   it('codex.open 过的目标重连后自动 codex.attach{sinceSeq:lastSeq}', async () => {
     vi.useFakeTimers()
     const { manager, links, hooks, emitted } = harness()

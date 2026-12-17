@@ -903,7 +903,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     if (layout === 'grouped') {
       expect(groupState()).toBe('false')
     } else {
-      expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId: remote.id, cwd: project.path })
+      expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId: remote.id, cwd: project.path }, { navigation: true, quiet: true })
       refreshThreads.mockClear()
     }
     await act(() => button.click())
@@ -1301,7 +1301,7 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     })
     useCodex.setState({ threadLists: {}, refreshThreads })
     await act(renderTree)
-    expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId, cwd })
+    expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId, cwd }, { navigation: true, quiet: true })
     expect(rows()).toHaveLength(0)
     expect(sessionDot()?.classList.contains('bg-qn-accent')).toBe(true)
 

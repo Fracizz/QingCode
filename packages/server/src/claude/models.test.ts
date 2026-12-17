@@ -17,15 +17,29 @@ function data(list: Json | null): Json[] {
 }
 
 describe('静态别名列表', () => {
-  it('六个官方别名，形状为 v2 ModelListResponse/Model，且不声明 serviceTier', () => {
+  it('内置版本加官方别名，形状为 v2 ModelListResponse/Model，且不声明 serviceTier', () => {
     const list = staticModelList()
     expect(list.nextCursor).toBeNull()
     const rows = data(list)
     expect(rows.map((row) => row.model)).toEqual([
       'default',
+      'claude-opus-5-5',
+      'claude-fable-5-2',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+      'claude-fable-5-1',
+      'claude-haiku-4-5-20251001',
+      'claude-sonnet-5',
+      'claude-opus-5',
+      'claude-fable-5',
+      'claude-opus-4-8',
+      'claude-opus-4-7',
+      'claude-opus-4-6',
+      'claude-sonnet-4-6',
       'sonnet',
       'opus',
       'haiku',
+      'fable',
       'sonnet[1m]',
       'opusplan',
     ])
@@ -42,11 +56,11 @@ describe('静态别名列表', () => {
     })
     for (const row of rows) {
       expect(row.aliasFallback).toBe(true)
-      expect(String(row.description)).toContain('别名，由 Claude 自身配置解析')
-      expect(row.supportedReasoningEfforts).toEqual(
-        CLAUDE_EFFORTS.map((effort) => ({ reasoningEffort: effort, description: '' })),
-      )
-      expect(row.defaultReasoningEffort).toBe('medium')
+      const id = String(row.model)
+      if (!id.startsWith('claude-')) expect(String(row.description)).toContain('别名，由 Claude 自身配置解析')
+      const efforts = id.includes('haiku-4-5') ? [] : CLAUDE_EFFORTS.filter((effort) => effort !== 'xhigh' || !id.endsWith('-4-6'))
+      expect(row.supportedReasoningEfforts).toEqual(efforts.map((effort) => ({ reasoningEffort: effort, description: '' })))
+      expect(row.defaultReasoningEffort).toBe(efforts.length ? 'medium' : null)
       expect(row.serviceTiers).toEqual([])
       // vendor Model 的必填字段都要在，字段缺失会让严格客户端解析失败。
       for (const field of ['upgrade', 'upgradeInfo', 'availabilityNux', 'modelSpecialty', 'multiAgentVersion', 'availableAccessPrograms']) {
@@ -54,6 +68,18 @@ describe('静态别名列表', () => {
       }
     }
     expect(rows.filter((row) => row.isDefault === true)).toHaveLength(1)
+  })
+
+  it('目标机用过的新版本排在内置版本之前，已收录的不重复', () => {
+    const rows = data(staticModelList(['claude-opus-6', 'claude-sonnet-5-5', 'claude-haiku-4-5']))
+    expect(rows.slice(0, 4).map((row) => [row.model, row.displayName])).toEqual([
+      ['default', '账号默认'],
+      ['claude-opus-6', 'Opus 6'],
+      ['claude-opus-5-5', 'Opus 5.5'],
+      ['claude-fable-5-2', 'Fable 5.2'],
+    ])
+    expect(rows.filter((row) => row.displayName === 'Sonnet 5.5' || row.displayName === 'Haiku 4.5')).toHaveLength(2)
+    expect(rows[1]).toMatchObject({ aliasFallback: true, isDefault: false, description: '目标机最近使用的版本' })
   })
 })
 

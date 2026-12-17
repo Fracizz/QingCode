@@ -9,6 +9,8 @@ export interface ServerPaths {
   tokenFile: string
   daemonJson: string
   daemonLog: string
+  /** 最近一次拉起 daemon 的 stderr，启动失败时供 ensure 读取原因。 */
+  daemonStderr: string
   /** POSIX 是 unix socket 路径，Windows 是命名管道名。 */
   endpoint: string
   /** 仅 POSIX：陈旧 socket 文件需要删除后重新监听。 */
@@ -29,6 +31,7 @@ export interface DaemonInfo {
   startedAt: number
 }
 
+const RECOVERY_DIR = '.qn-recovery'
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/
 
 export function defaultStateDir(
@@ -63,10 +66,13 @@ export function resolvePaths(stateDir?: string, opts: PathOptions = {}): ServerP
   const isWindows = platform === 'win32'
 
   const fallback = defaultStateDir(env, platform, homedir)
-  const resolved = stateDir ? resolveStateDir(stateDir, isWindows) : fallback
+  const requested = stateDir ? resolveStateDir(stateDir, isWindows) : fallback
+  // 目录本身是持久标记，确保本机、SSH 的 ensure 和后续独立启动的 connect --stdio 选中同一条管道。
+  const recovery = isWindows ? path.win32.join(requested, RECOVERY_DIR) : undefined
+  const resolved = recovery && fs.lstatSync(recovery, { throwIfNoEntry: false })?.isDirectory() ? recovery : requested
   // 明确传入默认目录时仍按默认处理，避免出现两个不同的管道名。
   const normalize = (s: string): string => (isWindows ? s.toLowerCase() : s)
-  const customStateDir = stateDir !== undefined && normalize(resolved) !== normalize(fallback)
+  const customStateDir = normalize(resolved) !== normalize(fallback)
   const join = isWindows ? path.win32.join : path.posix.join
   const runDir = join(resolved, 'run')
   const user = sanitizeUser(opts.username ?? env.USERNAME ?? env.USER ?? 'user')
@@ -88,10 +94,25 @@ export function resolvePaths(stateDir?: string, opts: PathOptions = {}): ServerP
     tokenFile: join(runDir, 'token'),
     daemonJson: join(runDir, 'daemon.json'),
     daemonLog: join(runDir, 'daemon.log'),
+    daemonStderr: join(runDir, 'daemon-stderr.log'),
     endpoint,
     ...(socketFile !== undefined ? { socketFile } : {}),
     customStateDir,
   }
+}
+
+/**
+ * 旧版 Windows daemon 可能在整个状态目录被清空后仍占用原管道，且不会写回凭据。
+ * 仅在没有注册记录和持久数据时隔离重建，避免隐藏已有配置或让两个 daemon 同时执行定时任务。
+ */
+export function prepareRecoveryDir(paths: ServerPaths): boolean {
+  if (paths.socketFile || path.basename(paths.stateDir) === RECOVERY_DIR) return false
+  const recovery = path.join(paths.stateDir, RECOVERY_DIR)
+  const entries = fs.readdirSync(paths.stateDir)
+  if (entries.includes(RECOVERY_DIR)) return fs.lstatSync(recovery).isDirectory()
+  if (fs.existsSync(paths.daemonJson) || entries.some((name) => name !== 'run')) return false
+  fs.mkdirSync(recovery, { recursive: true, mode: 0o700 })
+  return true
 }
 
 export function ensureRunDir(paths: ServerPaths, platform: NodeJS.Platform = process.platform): void {
@@ -124,6 +145,18 @@ export function readOrCreateToken(paths: ServerPaths, platform: NodeJS.Platform 
     const winner = readToken(paths)
     if (winner) return winner
     throw cause
+  }
+}
+
+/** 运行目录被清理后，新进程会写入另一份 token；以正在监听的 daemon 为准写回，后续握手才能通过。 */
+export function restoreToken(paths: ServerPaths, token: string): boolean {
+  if (readToken(paths) === token) return false
+  try {
+    ensureRunDir(paths)
+    fs.writeFileSync(paths.tokenFile, `${token}\n`, { mode: 0o600 })
+    return true
+  } catch {
+    return false
   }
 }
 

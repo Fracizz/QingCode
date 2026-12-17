@@ -50,7 +50,7 @@ import { CHAT_SURFACE_CLASS, ChatInputArea } from './ChatLayout'
 import { TargetStatusItems } from './TargetStatusItems'
 import { MainHeader } from './shell/MainHeader'
 import { RightPanelTabs } from './shell/RightPanelTabs'
-import { WelcomeBackdrop, WelcomePane } from './shell/WelcomePane'
+import { WelcomePane } from './shell/WelcomePane'
 import { SubagentLauncher } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { EmptyState, ErrorNote, Spinner } from './ui'
@@ -332,14 +332,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       : null
   const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
-  const showWelcome = isDraft && empty && !firstRun
-
   return <>
     <main data-chat-find-scope=""
-      className={cn('qn-enter qn-vt-chat', CHAT_SURFACE_CLASS, showWelcome && 'isolate', previewBesideTerminal && 'hidden')}
+      className={cn('qn-enter qn-vt-chat', CHAT_SURFACE_CLASS, previewBesideTerminal && 'hidden')}
       style={{ ['--qn-enter-order' as string]: 2 }}
     >
-      {showWelcome && <WelcomeBackdrop />}
       <ChatFind chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
         header={<MainHeader previewOpen={!!browserPreview}
           subagents={!showDeliveryCard && subagents && <ChatSubagents key={chatKey} {...subagents} />} />}

@@ -476,9 +476,11 @@ export class TerminalManager {
       (params.projectRoot !== undefined && prewarmPathKey(params.projectRoot) !== prewarmPathKey(term.cwd))) {
       throw termError('term_not_found', '终端会话已变化，请重新连接')
     }
-    const writable = !!term.proc && !term.closing && !term.restarting && !term.sessionStale &&
-      term.chat.confirmed === params.sessionId
-    return { term, chat: term.chat, writable }
+    const live = !!term.proc && !term.closing && !term.restarting && !term.sessionStale
+    const writable = live && term.chat.confirmed === params.sessionId
+    // 恢复方式菜单可能早于会话确认。除它之外，确认前不接受任何聊天输入。
+    const answerable = writable || (live && !term.chat.confirmed && !!term.chat.decision?.menuOpen)
+    return { term, chat: term.chat, writable, answerable }
   }
 
   chatQueue(params: TerminalQueueParams) {
@@ -572,7 +574,7 @@ export class TerminalManager {
       ...(chat.effortStatus ? { effortStatus: true as const } : {}),
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
-      decision: current.writable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
+      decision: current.answerable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
       ...(liveReply ? { liveReply } : {}),
       status, writable: current.writable && chat.acceptsNewInput,
@@ -667,8 +669,8 @@ export class TerminalManager {
   }
 
   private writeChatInput(params: TerminalChatInputParams) {
-    const { term, chat, writable } = this.chatTarget(params)
-    if (!writable) throw termError('params', '终端暂时无法输入，请切到终端检查')
+    const { term, chat, writable, answerable } = this.chatTarget(params)
+    if (!(params.action === 'respond' ? answerable : writable)) throw termError('params', '终端暂时无法输入，请切到终端检查')
     if (params.action === 'respond') {
       // 同步刷出未下发的输出。任一端已操作、菜单改画或 CLI 正在登录时都不能消费旧卡片。
       this.flush(term)
@@ -989,7 +991,10 @@ export class TerminalManager {
 
   /** 读取输出：应答 OSC 7501 查询、更新状态、发现本地地址。隐藏的预热终端也要应答并记录，否则领取后 CLI 不再自报。 */
   private observeOutput(term: Terminal, chunk: Buffer): void {
+    const menuOpen = term.chat?.decision?.menuOpen
     const text = term.chat?.output(chunk) ?? chunk.toString('utf8')
+    // 菜单没有 Hook，也不写会话文件，出现时主动通知聊天补读。
+    if (term.chat?.decision?.menuOpen !== menuOpen) this.notifyChat(term)
     const seen = term.program.feed(text)
     if (seen.blocked) term.chat?.blockPicker()
     if (seen.query) this.answerProgramQuery(term)

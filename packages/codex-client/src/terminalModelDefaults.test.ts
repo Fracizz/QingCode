@@ -53,6 +53,45 @@ describe('createTerminalModelTracker', () => {
     expect(track({ model: 'opus', effort: 'max' }, models)).toEqual({ model: 'opus', effort: 'max' })
   })
 
+  it('新会话首条回复前只有启动参数，首次读到的切换回执也记为默认', () => {
+    const track = createTerminalModelTracker()
+    expect(track({ launchModel: 'claude-sonnet-5-5', effort: 'high' }, models)).toBeUndefined()
+    expect(track({ model: 'Opus 5.5', switched: true }, models)).toEqual({ model: 'opus' })
+    expect(track({ model: 'Opus 5.5', switched: true, effort: 'high' }, models)).toEqual({ model: 'opus', effort: 'high' })
+    expect(track({ model: 'Opus 5.5', switched: true, effort: 'high' }, models)).toBeUndefined()
+    expect(track({ model: 'claude-opus-5-5', effort: 'high' }, models)).toBeUndefined()
+  })
+
+  it('没有切换时，启动后首次回报的模型只作基准；打开旧会话读到的历史回执也不计入', () => {
+    const fresh = createTerminalModelTracker()
+    fresh({ launchModel: 'default' }, models)
+    expect(fresh({ model: 'claude-opus-5-5', effort: 'high' }, models)).toBeUndefined()
+    const old = createTerminalModelTracker()
+    expect(old({}, models)).toBeUndefined()
+    expect(old({ model: 'Opus 5.5', switched: true, effort: 'high' }, models)).toBeUndefined()
+    expect(old({ model: 'Opus 5.5', switched: true, effort: 'max' }, models)).toEqual({ model: 'opus', effort: 'max' })
+  })
+
+  it('回执只有显示名时按别名表或解析 ID 对应，版本不符不猜测，列表晚到后补记', () => {
+    const aliases = [option('default', [], { isDefault: true }), option('sonnet', []), option('opus', []), option('opusplan', [])]
+    const alias = createTerminalModelTracker()
+    alias({ launchModel: 'sonnet' }, [])
+    expect(alias({ model: 'Opus 5.5', switched: true }, [])).toBeUndefined()
+    expect(alias({ model: 'Opus 5.5', switched: true }, aliases)).toEqual({ model: 'opus' })
+    expect(alias({ model: 'claude-opus-5-5' }, aliases)).toBeUndefined()
+
+    const resolved = [option('default', [], { isDefault: true, resolvedModel: 'claude-opus-5-5' }),
+      option('sonnet', [], { displayName: 'Sonnet', resolvedModel: 'claude-sonnet-5-5' })]
+    const switchTo = (model: string) => {
+      const track = createTerminalModelTracker()
+      track({ launchModel: 'haiku' }, resolved)
+      return track({ model, switched: true }, resolved)
+    }
+    expect(switchTo('Sonnet 5.5')).toEqual({ model: 'sonnet' })
+    expect(switchTo('Opus 5.5')).toEqual({ model: 'default' })
+    expect(switchTo('Sonnet 4.6')).toBeUndefined()
+  })
+
   it('模型列表未加载时不解析模型，避免加载后别名被误当成切换；未知档位忽略', () => {
     const track = createTerminalModelTracker()
     expect(track({ model: 'claude-opus-5-5', effort: 'turbo' }, [])).toBeUndefined()

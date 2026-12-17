@@ -1,5 +1,6 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '访问 GitHub': 'Visit GitHub',
   '正在安装…': 'Installing…',
   '取消安装': 'Cancel installation',
   '安装失败': 'Installation failed',
@@ -754,6 +755,7 @@ export default {
   '运行中': 'Running',
   '正在运行 ': 'Running ',
   '已运行 ': 'Ran ',
+  '已中断 ': 'Interrupted ',
   '（命令）': '(command)',
   '退出码 {code}': 'Exit code {code}',
   '（只显示末尾 200 行）': '(Showing the last 200 lines)',
@@ -1124,4 +1126,7 @@ export default {
   '打开终端': 'Open terminal',
   '审批失败': 'Approval failed',
   '批准': 'Approve',
+  '对话操作': 'Session actions',
+  '调整侧栏宽度': 'Resize sidebar',
+  '查看技能': 'View skill',
 } satisfies Record<string, string>

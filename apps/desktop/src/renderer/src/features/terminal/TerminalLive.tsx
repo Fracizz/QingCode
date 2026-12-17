@@ -47,7 +47,7 @@ export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile
       : panel.kind === 'question' ? t('在终端回答') : t('前往终端')
     const title = panel.kind === 'sideQuestion' ? t('临时提问') : panel.kind === 'mode' ? t('权限设置')
       : panel.kind === 'permission' ? t('等待审批') : panel.kind === 'question' ? t('等待回答')
-      : panel.kind === 'usage' ? t('额度用量') : panel.kind === 'context' ? t('上下文占用') : t('对话压缩')
+      : panel.kind === 'menu' ? t('等待选择') : panel.kind === 'usage' ? t('额度用量') : panel.kind === 'context' ? t('上下文占用') : t('对话压缩')
     return <section className="qn-terminal-live qn-terminal-live-panel" aria-label={title}>
       <div className="qn-terminal-live-title">
         <strong>{title}</strong>

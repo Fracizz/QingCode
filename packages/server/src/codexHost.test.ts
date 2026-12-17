@@ -217,7 +217,7 @@ it.each([undefined, '0.171.0'])('没有启用后台终端或版本 %s 过旧时�
   }
 })
 
-function harness(extraDirs?: ProjectExtraDirs) {
+function harness(extraDirs?: ProjectExtraDirs, onRateLimits?: (response: unknown) => void) {
   const messages: ServerMessage[] = []
   const broadcasts: Record<string, unknown>[] = []
   const logs: string[] = []
@@ -229,7 +229,7 @@ function harness(extraDirs?: ProjectExtraDirs) {
     broadcastRecv: (_seq, message) => { broadcasts.push(message) },
     broadcastEvt: () => {},
     log: (message) => { logs.push(message) },
-  }, { extraDirs })
+  }, { extraDirs, onRateLimits })
   async function request(id: string, method: string, params: Record<string, unknown> = {}) {
     host.handleClientMessage(1, { id, method, params })
     return vi.waitFor(() => {
@@ -240,6 +240,22 @@ function harness(extraDirs?: ProjectExtraDirs) {
   }
   return { host, request, messages, broadcasts, logs }
 }
+
+it('客户端读取额度的结果会通知 daemon，daemon 自己的读取和其他响应不通知', async () => {
+  const onRateLimits = vi.fn()
+  const { host, request } = harness(undefined, onRateLimits)
+  const limits = { rateLimitResetCredits: { availableCount: 0, credits: [] } }
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await host.requestManaged('account/rateLimits/read', limits)
+    await request('other', 'test/echo', { rateLimits: {} })
+    expect(onRateLimits).not.toHaveBeenCalled()
+    await request('limits', 'account/rateLimits/read', limits)
+    expect(onRateLimits.mock.calls).toEqual([[limits]])
+  } finally {
+    host.shutdown()
+  }
+})
 
 it('Codex 在停止回执丢失时使用本轮完成事件，合并重复请求', async () => {
   const { host, request, messages } = harness()

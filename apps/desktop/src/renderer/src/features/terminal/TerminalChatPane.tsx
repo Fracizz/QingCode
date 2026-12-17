@@ -6,8 +6,8 @@ import { threadListFor } from '../../store/codexState'
 import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
-  basename, imageDataUrl, newTerminalConversation, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
-  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, createTerminalChat, isImagePath, retainDraftAttachments,
+  basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
+  terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
@@ -29,7 +29,7 @@ import { SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
 import { MenuItem, menuItemClass } from '../../components/primitives'
-import { WelcomeBackdrop, WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
+import { WelcomePane, type WelcomeActions } from '../../components/shell/WelcomePane'
 import { SessionStatusBadge } from '../../components/shell/SessionStatusBadge'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
@@ -125,7 +125,7 @@ export function TerminalChatPane({
   const [state, setState] = useState<TerminalChatState | null>(
     () => cachedTerminalChatState(terminalDraftKey(targetId, termId, sessionId, info.startedAt)))
   // 与主聊天发送后一样，会话里确认的模型或强度切换成为下次新建 Claude 终端对话的默认。
-  useRememberTerminalModel(agent === 'claude', targetId, sessionId, state?.model, state?.effort)
+  useRememberTerminalModel(agent === 'claude', targetId, sessionId, state)
   const waitingForNewChat = launch?.newChat && (!state || state.loading || state.starting)
   useEffect(() => {
     if (launch?.newChat && !waitingForNewChat) onLaunchSettled?.()
@@ -348,8 +348,9 @@ export function TerminalChatPane({
   }, [editingIndex, focused, visible])
   const writable = !!(connected && state?.writable && !state.blocked && !state.sending)
   // 只有原样恢复的草稿可以补发回车，快捷操作、切档和新消息仍要求空提示符。
-  const canResume = connected && !state?.blocked && !state?.sending && !state?.working && !attachments.length &&
-    state?.resumeText !== undefined && state.resumeText === (annotations.length ? buildAnnotatedMessage(annotations, text) : text)
+  const resumeDraft = state?.resumeText === undefined ? null : terminalChatMessage(text, attachments)
+  const canResume = connected && !state?.blocked && !state?.sending && !state?.working && !!resumeDraft &&
+    canResumeTerminalDraft(state, annotations.length ? buildAnnotatedMessage(annotations, resumeDraft.text) : resumeDraft.text, resumeDraft.images)
   const revisionScope = JSON.stringify(['terminal', targetId, termId, sessionId])
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
@@ -684,7 +685,7 @@ export function TerminalChatPane({
   const subagentLauncher = !!subagents.length && <SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
     renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />
-  const pendingCard = decision && { key: decision.revision, label: decision.kind === 'question' ? t('待回答') : t('待审批') }
+  const pendingCard = decision && { key: decision.revision, label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
   const live = ready && <TerminalLive state={state}
     onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
@@ -701,12 +702,12 @@ export function TerminalChatPane({
     fork={state?.history?.hasUser ? fork : undefined} rewind={compact || state?.history?.hasUser ? history.rewind : undefined}
     side={canSide && !sideExists ? () => void useTerminalSideChats.getState().open(sideOwner, sideRequest()) : undefined} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
-  const activity = state?.blocked ? (decision?.kind === 'question' || state.panel?.kind === 'question' ? 'input' : 'pending')
+  const activity = state?.blocked ? (isTerminalQuestion(decision) || state.panel?.kind === 'question' || state.panel?.kind === 'menu' ? 'input' : 'pending')
     : state?.working || submittingId || terminalThreadStatus(terminalStatus, true) === 'running' ? 'running'
       : terminalStatus?.state === 'done' ? 'completed' : terminalStatus?.state === 'error' ? 'failed' : null
   // 能在聊天里作答时定位到对应卡片，其余情况与输入框上方的提示一样交给终端处理。
-  const attention = decision ? [{ key: decision.revision, title: decision.title, question: decision.kind === 'question' }]
-    : waitingForUser ? [{ key: 'terminal', title: t('终端正在等待审批或回答。'), question: state?.panel?.kind === 'question' }] : []
+  const attention = decision ? [{ key: decision.revision, title: decision.title, question: isTerminalQuestion(decision) }]
+    : waitingForUser ? [{ key: 'terminal', title: t('终端正在等待审批或回答。'), question: state?.panel?.kind === 'question' || state?.panel?.kind === 'menu' }] : []
   const deliveryCard = showDeliveryCard && <TurnDeliveryCard key={sessionId} chat={{ targetId, agent, threadId: sessionId }}
     view={delivery.view} cwd={cwd} turnError={delivery.error?.text} attention={attention}
     onAttention={(key) => {
@@ -737,8 +738,7 @@ export function TerminalChatPane({
 
   return (
     <div inert={!visible} className={cn('absolute inset-0 flex min-h-0 min-w-0', !visible && 'invisible pointer-events-none')}>
-    <div ref={pane} data-chat-find-scope="" className={cn(CHAT_SURFACE_CLASS, showWelcome && 'isolate')}>
-      {showWelcome && <WelcomeBackdrop />}
+    <div ref={pane} data-chat-find-scope="" className={CHAT_SURFACE_CLASS}>
       <ChatFind chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
         header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>

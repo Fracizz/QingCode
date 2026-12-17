@@ -4,9 +4,9 @@ import { STALE_SERVER_NOTICE, parseEnsureResult, redactToken, type EnsureFlag, t
 import { ServerClient, toFramedStream } from './serverClient'
 import type { LocalLinkContext, TargetLink } from './types'
 
-// 更新后首启要先等旧版 daemon 退出（最多 5s）再拉起新版（最多 10s），加上新安装的
-// 可执行文件首次启动较慢（杀软扫描），15s 不够，会误报"启动超时"且首连失败不重试。
-const DEFAULT_ENSURE_TIMEOUT_MS = 30_000
+// 更新后首启要先等旧版 daemon 退出（最多 5s）再拉起新版（最多 25s），加上新安装的
+// 可执行文件首次启动较慢（杀软扫描）。时限过短会误报"启动超时"且首连失败不重试。
+const DEFAULT_ENSURE_TIMEOUT_MS = 45_000
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
 
 /** ensure 用 Electron 自带 Node 运行，stdout 只含一行 JSON（含 token，绝不写日志）。 */

@@ -413,9 +413,11 @@ export default {
   '--listen 格式应为 host:port 或 port: {value}': '--listen must be host:port or port: {value}',
   'daemon 启动超时': 'Timed out starting the daemon',
   '旧版 Server 仍在运行，强制更新未完成': 'The old Server is still running. The forced update did not finish',
-  'qn-server ensure: 无法拉起 daemon: {message}\n': 'qn-server ensure: cannot launch the daemon: {message}\n',
-  // stderr 会被调用方裁掉末尾换行，另登记无换行形式。
-  'qn-server ensure: 无法拉起 daemon: {message}': 'qn-server ensure: cannot launch the daemon: {message}',
+  '无法拉起 daemon: {message}': 'Cannot launch the daemon: {message}',
+  'daemon 启动后退出（{status}）': 'The daemon exited during startup ({status})',
+  'daemon 启动后退出（{status}）：{detail}': 'The daemon exited during startup ({status}): {detail}',
+  '已有 QingCode Server 在运行，但无法连接。请注销或重启该电脑后重试':
+    'A QingCode Server is already running but cannot be reached. Sign out of or restart that computer, then try again',
   '直连未开启，请先执行 direct enable --listen <端口>':
     'Direct connections are not enabled. Run direct enable --listen <port> first',
   '直连监听失败: {reason}': 'Direct listener failed: {reason}',
@@ -501,6 +503,8 @@ export default {
   '速度与能力均衡，适合日常编码': 'Balances speed and capability for everyday coding',
   '能力最强，适合复杂编码与长任务': 'Most capable, for complex coding and long tasks',
   '最轻量，适合快速、简单任务': 'Lightest, for quick and simple tasks',
+  '适合最难、耗时最长的任务': 'For the hardest and longest-running tasks',
+  '目标机最近使用的版本': 'Recently used on this host',
   '100 万 token 上下文': '1M token context',
   '规划用 Opus、执行用 Sonnet': 'Opus for planning, Sonnet for execution',
   '未找到 claude{path}；请在目标机安装官方 Claude CLI，或用 claudePath 指定可执行文件':

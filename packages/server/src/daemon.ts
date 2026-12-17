@@ -43,6 +43,7 @@ import {
   readOrCreateToken,
   removeDaemonJson,
   resolvePaths,
+  restoreToken,
   writeDaemonJson,
   type ServerPaths,
 } from './paths'
@@ -267,7 +268,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const createHost = (agent: AgentKind): AgentHost => {
     const hub = hubFor(agent)
     const hostOptions = { stateDir: paths.stateDir, extraDirs: projectExtraDirs }
-    if (agent === 'codex') return new CodexHost(hub, hostOptions)
+    if (agent === 'codex') {
+      return new CodexHost(hub, { ...hostOptions, onRateLimits: (response) => schedule.observeCredits(response) })
+    }
     if (agent === 'pi') return createPiHost(hub, hostOptions)
     return options.createClaudeHost?.(hub)
       ?? createClaudeHost(hub, hostOptions)
@@ -856,6 +859,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               })
           if (!check.ok) {
             if (origin === 'direct') logger.warn(`直连 ${peer ?? '?'} 握手失败: ${check.message}`) // i18n-ignore: 仅进日志
+            else if (check.code === 'auth' && restoreToken(paths, token)) {
+              logger.warn('token 文件缺失或不一致，已恢复') // i18n-ignore: 仅进日志
+            }
             fail(session, check.code, check.message)
             return
           }

@@ -1039,4 +1039,7 @@ export default {
   '启用手机直连（局域网或手动转发）': 'Enable direct mobile access (local network or manual forwarding)',
   '直连配对密码': 'Direct pairing password',
   '局域网和手动转发连接已停用。': 'Local network and manually forwarded connections are disabled.',
+  '1 条消息排队': '1 message queued',
+  '{count} 条消息排队': '{count} messages queued',
+  '待发送的消息': 'Messages to send',
 } satisfies Record<string, string>

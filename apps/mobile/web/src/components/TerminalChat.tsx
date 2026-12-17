@@ -7,9 +7,9 @@ import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/feat
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { Composer } from './Composer'
 import {
-  isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, createTerminalChat,
+  isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
-  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
+  isQueueMessage, isTerminalQuestion, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
@@ -81,7 +81,7 @@ export function TerminalChat({
   const [chatFont] = useState(readChatFont)
   const [state, setState] = useState<TerminalChatState | null>(() => cachedTerminalChatState(historyKey))
   // 与主聊天发送后一样，会话里确认的模型或强度切换成为下次新建 Claude 终端对话的默认。
-  useRememberTerminalModel(desktopId, targetId, sessionId, state?.model, state?.effort)
+  useRememberTerminalModel(desktopId, targetId, sessionId, state)
   const waitingForNewChat = !!onStartupSettled && (!state || state.loading || state.starting)
   useEffect(() => {
     if (onStartupSettled && !waitingForNewChat) onStartupSettled()
@@ -196,7 +196,7 @@ export function TerminalChat({
     jumpToLatest()
   }, [visible, submissionId, submittingId, jumpToLatest])
   const decision = visible && ready && terminalWritable ? state?.decision : undefined
-  const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, decision?.kind === 'question')
+  const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, isTerminalQuestion(decision))
   const canInput = visible && ready && terminalWritable && !blocked
   const queueDisabled = !canInput || uploading || composing || !!action
   const queueEdit = useTerminalQueueEdit(state, controller, queueDisabled)
@@ -228,7 +228,7 @@ export function TerminalChat({
   const unsupportedCommand = !command && directive
   // 技能和压缩与普通消息一样，终端留有草稿时由 CLI 先暂存再恢复。
   const canStash = state?.canStashPrompt && (!command || skill || isTerminalCompactCommand(message))
-  const canResume = !draft.images.length && state?.resumeText === message
+  const canResume = canResumeTerminalDraft(state, message, imagePaths)
   const canSend = !unsupportedCommand && !composing && canInput && (state?.writable || canResume || canStash) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
 
   const queueable = isQueueMessage(message, imagePaths, {

@@ -1,12 +1,13 @@
-import { t } from '@qn/codex-client'
+import { getLocale, t } from '@qn/codex-client'
 import { scheduleDayMinutes } from '@qn/protocol'
 import type {
-  AgentKind, ScheduleAccessMode, ScheduleCadence, ScheduleKind, ScheduleMethods, ScheduleQuotaWindow, ScheduleRunReason,
-  ScheduleRunStatus, ScheduleSummary, ScheduleWarmupResult,
+  AgentKind, ScheduleAccessMode, ScheduleCadence, ScheduleKind, ScheduleMethods, ScheduleQuotaWindow, ScheduleRun,
+  ScheduleRunReason, ScheduleRunStatus, ScheduleSummary, ScheduleWarmupResult,
 } from '@qn/protocol'
 import type { Project } from '../../../../shared/backendApi'
 import { BackendCallError, call } from '../../lib/backend'
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
+import { systemTimeZone } from './timeZones'
 
 export { AGENT_LABELS as AGENTS } from '@qn/codex-client'
 
@@ -45,9 +46,24 @@ export function kindHint(agent: AgentKind, kind: ScheduleKind): string {
 }
 
 /** 按间隔预热时当天的各次运行时刻，如 09:00 · 14:00 · 19:00。 */
-export function dayTimesText(cadence: ScheduleCadence): string {
+export function dayTimesText(cadence: ScheduleCadence, separator = ' · '): string {
   return scheduleDayMinutes(cadence).map((at) =>
-    `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`).join(' · ')
+    `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`).join(separator)
+}
+
+const localeTag = () => getLocale() === 'en' ? 'en-US' : 'zh-CN'
+
+/** day 从周日起算，与 ScheduleCadence.weekday 一致。 */
+export function weekdayName(day: number, style: 'long' | 'short'): string {
+  return new Intl.DateTimeFormat(localeTag(), { weekday: style, timeZone: 'UTC' }).format(Date.UTC(2026, 0, 4 + day))
+}
+
+/** 任务行里的运行周期，如「工作日 09:00」；时区与本机不同时一并标出。 */
+export function cadenceText(cadence: ScheduleCadence): string {
+  const day = cadence.frequency === 'daily' ? t('每天') : cadence.frequency === 'weekdays' ? t('工作日')
+    : t('每{weekday}', { weekday: weekdayName(cadence.weekday ?? 1, 'short') })
+  const zone = cadence.timeZone === systemTimeZone() ? '' : ` ${cadence.timeZone}`
+  return `${day} ${dayTimesText(cadence, ' / ')}${zone}`
 }
 
 /** 预热读到的窗口：按窗口时长命名，给出剩余额度与重置时间。 */
@@ -57,7 +73,7 @@ export function warmupWindowText(window: ScheduleQuotaWindow | null, fallback: '
     ? t('每周') : window.windowDurationMins !== null && window.windowDurationMins !== 300
       ? t('{minutes} 分钟窗口', { minutes: window.windowDurationMins }) : t('5 小时')
   const remaining = window.usedPercent === null ? null : Math.round(Math.min(100, Math.max(0, 100 - window.usedPercent)))
-  const reset = window.resetsAt === null ? null : formatTime(window.resetsAt * 1000)
+  const reset = window.resetsAt === null ? null : describeTime(window.resetsAt * 1000)
   if (remaining === null) return reset && t('{name} 窗口将于 {time} 重置', { name, time: reset })
   if (!reset) return t('{name} 剩余 {percent}%', { name, percent: remaining })
   return t('{name} 剩余 {percent}%，将于 {time} 重置', { name, percent: remaining, time: reset })
@@ -103,6 +119,29 @@ export function scheduleError(error: unknown): string {
 
 export function formatTime(at: number, timeZone?: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone }).format(at)
+}
+
+/** timeZone 中的日历日，以 UTC 零点表示，只用来算相差几天。 */
+function calendarDay(at: number, timeZone?: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'numeric', day: 'numeric', timeZone }).formatToParts(at)
+  const part = (type: string) => Number(parts.find((item) => item.type === type)?.value)
+  return Date.UTC(part('year'), part('month') - 1, part('day'))
+}
+
+/** 临近的时间说成「今天 09:00」「周五 09:00」，更远的显示完整日期。 */
+export function describeTime(at: number, timeZone?: string, now = Date.now()): string {
+  const days = Math.round((calendarDay(at, timeZone) - calendarDay(now, timeZone)) / 86_400_000)
+  if (days < -1 || days > 6) return formatTime(at, timeZone)
+  const day = days > 1
+    ? new Intl.DateTimeFormat(localeTag(), { weekday: 'short', timeZone }).format(at)
+    : new Intl.RelativeTimeFormat(localeTag(), { numeric: 'auto' }).format(days, 'day')
+  const time = new Intl.DateTimeFormat(localeTag(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone }).format(at)
+  return `${day} ${time}`
+}
+
+/** 运行记录按开始时间显示；没有启动的（跳过、错过）用计划时间。 */
+export function runTime(run: ScheduleRun): number | null {
+  return run.startedAt ?? run.scheduledAt ?? run.finishedAt
 }
 
 /** 任务路径由目标机规范化，项目路径可能是 `/D:/x` 形态，比较前统一成工作区根。 */

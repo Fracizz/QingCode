@@ -1,16 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, History, MessageSquare, MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
-import type { ScheduleSummary } from '@qn/protocol'
-import { LoadingIcon } from '../../components/LoadingIcon'
+import { defaultScheduleAccess, scheduleAccessModes, type ScheduleRun, type ScheduleSummary } from '@qn/protocol'
+import { AgentIcon } from '../../components/AgentIcon'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../../components/primitives'
+import { Badge, IconButton, Modal } from '../../components/ui'
+import { cn } from '../../lib/cn'
 import { effortLabel } from '../../lib/models'
-import { Modal } from '../../components/ui'
-import { defaultScheduleAccess } from '@qn/protocol'
+import { Switch } from '../settings/fields'
 import {
-  accessLabels, AGENTS, dayTimesText, formatTime, kindLabels, needsAttention, reasons, scheduleCall, scheduleError, statuses,
+  accessLabels, AGENTS, cadenceText, describeTime, formatTime, kindLabels, needsAttention, runTime, scheduleCall, scheduleError,
   warmupText, type ScheduleProject,
 } from './scheduleApi'
 import { ScheduleEditor } from './ScheduleEditor'
-import { HistoryDialog } from './ScheduleHistory'
+import { HistoryDialog, openScheduleRun } from './ScheduleHistory'
+import { ScheduleRunStatusText } from './ScheduleRunStatus'
 import { useMarkSchedulesSeen } from './scheduleSeen'
 import { useSchedules } from './scheduleStore'
 
@@ -24,20 +28,42 @@ function resetCreditState(task: ScheduleSummary): string {
   if (!task.enabled) return t('已暂停')
   if (task.resetCreditExpiresAt === undefined) return t('暂未读到重置卡')
   return task.resetCreditExpiresAt === null
-    ? t('暂无会过期的重置卡') : t('最近一张将于 {time} 过期', { time: formatTime(task.resetCreditExpiresAt) })
+    ? t('暂无会过期的重置卡') : t('最近一张将于 {time} 过期', { time: describeTime(task.resetCreditExpiresAt) })
+}
+
+/** 任务名下的说明：项目、周期和与默认不同的运行设置，按 · 连成一行。 */
+function taskDetails(task: ScheduleSummary, project: ScheduleProject | undefined, showProject: boolean): ReactNode[] {
+  const details: ReactNode[] = []
+  if (showProject) {
+    details.push(project ? <span data-qn-tip={project.path}>{project.name}</span>
+      : <><span className="text-qn-warn">{t('项目已移除')}</span> {task.cwd}</>)
+  }
+  if (task.kind !== 'resetCredit' && task.cadence) details.push(cadenceText(task.cadence))
+  // 预热固定用临时对话和默认档位，重置卡任务不启动对话，都不必列对话方式与权限。
+  if (task.kind && task.kind !== 'prompt') return details
+  if (task.threadId) details.push(t('继续已有对话'))
+  if (task.model) {
+    details.push(task.effort ? t('{model} · 推理强度 {effort}', { model: task.model, effort: effortLabel(task.effort) }) : task.model)
+  }
+  // pi 没有权限档位，按自身配置执行。
+  if (scheduleAccessModes(task.agent).length) {
+    const access = accessOf(task)
+    details.push(<span className={access === 'fullAccess' ? 'text-qn-warn' : undefined}>{accessLabels[access]}</span>)
+  }
+  return details
 }
 
 /**
- * 一个目标上的任务卡片及其操作。项目面板只传当前项目的任务，集中管理页传筛选后的任务并显示所属项目。
+ * 一个目标上的任务列表及其操作。项目面板只传当前项目的任务，集中管理页传筛选后的任务并显示所属项目。
+ * 行内布局按列表自身宽度切换，窄面板里状态换到名称下方。
  * busy 按目标计算：同一目标同时只运行一项定时任务。
  */
-export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject = false, layout = 'list', onChanged }: {
+export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject = false, onChanged }: {
   targetId: string
   tasks: readonly ScheduleSummary[]
   busy: boolean
   projectOf: (task: ScheduleSummary) => ScheduleProject | undefined
   showProject?: boolean
-  layout?: 'list' | 'grid'
   onChanged: () => void
 }) {
   const list = useRef<HTMLDivElement>(null)
@@ -52,10 +78,8 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
     rateLimitedUntil !== null && rateLimitedUntil > now ? [rateLimitedUntil] : []))
 
   useEffect(() => {
-    if (!Number.isFinite(nextRateLimitReset)) return
-    // 额度重置时 daemon 可能没有任务变更，界面按已知时间更新。
-    const delay = Math.min(2_147_483_647, Math.max(0, nextRateLimitReset - Date.now()))
-    const timer = setTimeout(() => setNow(Date.now()), delay)
+    // 额度重置时 daemon 可能没有任务变更，界面按已知时间更新；每分钟也刷新一次，跨天后「今天」「明天」仍然正确。
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(60_000, Math.max(0, nextRateLimitReset - Date.now())))
     return () => clearTimeout(timer)
   }, [nextRateLimitReset, now])
 
@@ -80,75 +104,77 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
   const editProject = edit && projectOf(edit)
   return <>
     {actionError && !confirmation && <p role="alert" className="py-2 text-qn-danger">{actionError}</p>}
-    <div ref={list} className={layout === 'grid' ? 'grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] items-start gap-3' : 'space-y-3'}>
+    <div ref={list} className="@container divide-y divide-qn-card-divider rounded-xl bg-qn-card shadow-[var(--qn-card-shadow)]">
       {tasks.map((task) => {
         const project = projectOf(task)
         const untrusted = !project?.trusted
-        const currentRun = task.activeRun ?? task.lastRun
-        const { rateLimitedUntil } = task
+        const { activeRun, rateLimitedUntil } = task
         const rateLimited = rateLimitedUntil !== null && rateLimitedUntil > now
+        const warmup = warmupText((activeRun ?? task.lastRun)?.warmup)
         return (
           <article key={task.id} data-attention={needsAttention(task) || undefined}
-            className="space-y-2 rounded-xl bg-qn-card p-3 shadow-[var(--qn-card-shadow)]">
-            <div className="flex flex-wrap items-start justify-between gap-1">
-              <h3 className="min-w-0 wrap-anywhere font-medium text-qn-text">{task.name}</h3>
-              <span className="text-ui-sm text-qn-muted">
-                {AGENTS[task.agent]}
-                {task.kind && task.kind !== 'prompt'
-                  // 预热固定用临时对话和默认档位，重置卡任务不启动对话，都不必列对话方式与权限。
-                  ? <> · {kindLabels[task.kind]}</>
-                  : <>
-                    {' · '}{task.threadId ? t('继续已有对话') : t('每次新建对话')}{' · '}
-                    <span className={accessOf(task) === 'fullAccess' ? 'text-qn-warn' : undefined}>
-                      {accessLabels[accessOf(task)]}
-                    </span>
-                  </>}
-              </span>
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-3 py-3 text-ui-sm text-qn-muted @2xl:grid-cols-[minmax(0,1fr)_18rem_6rem] @2xl:grid-rows-[auto_1fr] @2xl:gap-x-6 @2xl:px-4">
+            <div className="flex min-w-0 items-start gap-2 text-ui @max-[15rem]:col-span-2">
+              <AgentIcon agent={task.agent} size={14} className={cn('h-lh', !task.enabled && 'opacity-50')} />
+              <span className="sr-only">{AGENTS[task.agent]}</span>
+              <div className="min-w-0">
+                <h3 className={cn('mr-2 inline wrap-anywhere font-medium', task.enabled ? 'text-qn-text' : 'text-qn-muted')}>{task.name}</h3>
+                {task.kind && task.kind !== 'prompt' && <Badge>{kindLabels[task.kind]}</Badge>}
+              </div>
             </div>
-            {showProject && <p className="wrap-anywhere text-ui-sm text-qn-muted">
-              {project
-                ? <span data-qn-tip={project.path}>{project.name}</span>
-                : <><span className="text-qn-warn">{t('项目已移除')}</span> · {task.cwd}</>}
-            </p>}
-            {task.model && <p className="wrap-anywhere text-ui-sm text-qn-muted">
-              {task.effort ? t('{model} · 推理强度 {effort}', { model: task.model, effort: effortLabel(task.effort) }) : task.model}
-            </p>}
-            {task.kind === 'warmup' && task.cadence?.intervalHours && <p className="text-ui-sm text-qn-muted">
-              {t('每 {hours} 小时一次', { hours: task.cadence.intervalHours })} · {dayTimesText(task.cadence)}
-            </p>}
-            {task.kind === 'resetCredit'
-              ? <p className="text-ui-sm text-qn-muted">{resetCreditState(task)}</p>
-              : <p className="text-ui-sm text-qn-muted">
-                {task.enabled && task.nextRunAt !== null
-                  ? t('下次运行 {time}', { time: formatTime(task.nextRunAt, task.cadence?.timeZone) }) : t('已暂停')}
-                {task.enabled && task.nextRunAt !== null && <span className="block wrap-anywhere">{task.cadence?.timeZone}</span>}
-              </p>}
-            {currentRun && <p className={`flex items-center gap-1.5 text-ui-sm ${needsAttention(task) ? 'text-qn-warn' : 'text-qn-muted'}`}>
-              {currentRun.status === 'running' && <LoadingIcon />}
-              <span>{statuses[currentRun.status]}{currentRun.reason && <> · {reasons[currentRun.reason]}</>}</span>
-            </p>}
-            {currentRun?.warmup && <p className="wrap-anywhere text-ui-sm text-qn-muted">{warmupText(currentRun.warmup)}</p>}
-            {rateLimited && <p className="text-ui-sm text-qn-warn">
-              {t('额度预计于 {time} 恢复', { time: formatTime(rateLimitedUntil, task.cadence?.timeZone) })}
-            </p>}
-            {task.requiresManualResume && <p className="text-ui-sm text-qn-warn">{t('确认额度恢复后，请重新启用任务。')}</p>}
-            <div className="flex flex-wrap gap-1">
-              <button type="button" className="qn-button-subtle" onClick={() => setHistory(task)}>{t('运行记录')}</button>
-              <button type="button" className="qn-button-subtle" disabled={saving || (untrusted && !task.enabled)} onClick={() => {
-                void mutate(() => scheduleCall(targetId, 'schedule.setEnabled', { cwd: cwdOf(task), id: task.id, enabled: !task.enabled }))
-              }}>{task.enabled ? t('暂停') : t('启用')}</button>
-              {task.kind !== 'resetCredit' && <button type="button" className="qn-button-subtle"
+            <p className="col-span-2 min-w-0 wrap-anywhere @2xl:col-span-1 @2xl:pl-[1.375rem]">
+              {taskDetails(task, project, showProject).map((detail, index) => <span key={index}>{index > 0 && ' · '}{detail}</span>)}
+            </p>
+
+            <div className="col-span-2 min-w-0 space-y-1 @2xl:col-span-1 @2xl:col-start-2 @2xl:row-span-2 @2xl:row-start-1">
+              {activeRun && <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <ScheduleRunStatusText run={activeRun} />
+                {activeRun.status === 'waiting' && activeRun.threadId && <button type="button"
+                  className="qn-button-subtle inline-flex items-center gap-1.5 px-2 py-0.5 text-ui-sm"
+                  onClick={() => openScheduleRun(targetId, project, task, { ...activeRun, threadId: activeRun.threadId! })}>
+                  <MessageSquare size={13} aria-hidden />{t('打开对话')}
+                </button>}
+              </div>}
+              {rateLimited
+                ? <p className="text-qn-warn" data-qn-tip={formatTime(rateLimitedUntil)}>
+                  {t('额度预计于 {time} 恢复', { time: describeTime(rateLimitedUntil, undefined, now) })}
+                </p>
+                : task.requiresManualResume ? <p className="text-qn-warn">{t('确认额度恢复后，请重新启用任务。')}</p>
+                  : task.kind === 'resetCredit' ? <p>{resetCreditState(task)}</p>
+                    : task.enabled && task.nextRunAt !== null
+                      ? <p data-qn-tip={`${formatTime(task.nextRunAt, task.cadence?.timeZone)} ${task.cadence?.timeZone ?? ''}`.trim()}>
+                        {t('下次运行 {time}', { time: describeTime(task.nextRunAt, task.cadence?.timeZone, now) })}
+                      </p>
+                      : <p>{t('已暂停')}</p>}
+              {!activeRun && task.lastRun && <LastRun run={task.lastRun} now={now} onOpen={() => setHistory(task)} />}
+            </div>
+
+            <div className="col-start-2 row-start-1 flex h-6 items-center justify-end gap-1 @max-[15rem]:col-span-2 @max-[15rem]:col-start-1 @max-[15rem]:row-start-4 @2xl:col-start-3">
+              {task.kind !== 'resetCredit' && <IconButton size="sm" label={t('立即运行')}
                 disabled={saving || untrusted || busy || rateLimited || task.requiresManualResume}
                 onClick={() => { setActionError(''); setConfirmation({ task, action: 'runNow' }) }}>
-                {t('立即运行')}
-              </button>}
-              <button type="button" className="qn-button-subtle" disabled={saving || untrusted || !!task.activeRun}
-                onClick={() => setEdit(task)}>{t('编辑')}</button>
-              <button type="button" className="qn-button-subtle" disabled={saving || !!task.activeRun}
-                onClick={() => { setActionError(''); setConfirmation({ task, action: 'delete' }) }}>
-                {t('删除')}
-              </button>
+                <Play size={14} aria-hidden />
+              </IconButton>}
+              <Menu>
+                <MenuTrigger asChild>
+                  <IconButton size="sm" label={t('更多操作')} tooltip={false}><MoreHorizontal size={14} aria-hidden /></IconButton>
+                </MenuTrigger>
+                <MenuContent align="end" className="min-w-36">
+                  <MenuItem icon={<History size={14} />} onSelect={() => setHistory(task)}>{t('运行记录')}</MenuItem>
+                  <MenuItem icon={<Pencil size={14} />} disabled={saving || untrusted || !!activeRun}
+                    onSelect={() => setEdit(task)}>{t('编辑')}</MenuItem>
+                  <MenuSeparator />
+                  <MenuItem danger icon={<Trash2 size={14} />} disabled={saving || !!activeRun}
+                    onSelect={() => { setActionError(''); setConfirmation({ task, action: 'delete' }) }}>{t('删除')}</MenuItem>
+                </MenuContent>
+              </Menu>
+              <span className="ml-1 inline-flex" data-qn-tip={task.enabled ? t('暂停') : t('启用')}>
+                <Switch label={t('启用')} checked={task.enabled} disabled={saving || (untrusted && !task.enabled)} onChange={(enabled) => {
+                  void mutate(() => scheduleCall(targetId, 'schedule.setEnabled', { cwd: cwdOf(task), id: task.id, enabled }))
+                }} />
+              </span>
             </div>
+            {warmup && <p className="col-span-2 wrap-anywhere @2xl:col-span-3 @2xl:pl-[1.375rem]">{warmup}</p>}
           </article>
         )
       })}
@@ -161,11 +187,12 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
         setEdit(undefined)
       }} />}
     {history && <HistoryDialog targetId={targetId} project={projectOf(history)} task={history} close={() => setHistory(undefined)} />}
-    {confirmation && <Modal title={confirmation.action === 'delete' ? t('删除定时任务') : t('立即运行')}
+    {confirmation && <Modal title={confirmation.action === 'delete' ? t('删除定时任务') : t('立即运行')} width="max-w-md"
       onClose={saving ? undefined : () => setConfirmation(undefined)}
       footer={<div className="flex justify-end gap-2">
         <button type="button" className="qn-button-subtle" disabled={saving} onClick={() => setConfirmation(undefined)}>{t('取消')}</button>
-        <button type="button" className="qn-button" disabled={saving} onClick={() => {
+        <button type="button" disabled={saving} className={cn('qn-button', confirmation.action === 'delete' &&
+          'bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active')} onClick={() => {
           void mutate(() => scheduleCall(targetId,
             confirmation.action === 'delete' ? 'schedule.delete' : 'schedule.runNow',
             { cwd: cwdOf(confirmation.task), id: confirmation.task.id })).then((ok) => {
@@ -175,7 +202,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
           })
         }}>{confirmation.action === 'delete' ? t('删除') : t('立即运行')}</button>
       </div>}>
-      <p className="text-qn-text">{confirmation.task.name}</p>
+      <p className="wrap-anywhere font-medium text-qn-text">{confirmation.task.name}</p>
       <p className="mt-2 text-qn-muted">{confirmation.action === 'delete'
         ? t('删除会移除任务及运行记录，已有 Agent 对话仍可在项目中查看。')
         : confirmation.task.kind === 'warmup'
@@ -191,4 +218,14 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
       {actionError && <p role="alert" className="mt-2 text-qn-danger">{actionError}</p>}
     </Modal>}
   </>
+}
+
+/** 上次运行的结果，点开即是运行记录。 */
+function LastRun({ run, now, onOpen }: { run: ScheduleRun; now: number; onOpen: () => void }) {
+  const at = runTime(run)
+  return <button type="button" onClick={onOpen} data-qn-tip={t('运行记录')}
+    className="group -mx-1.5 flex max-w-[calc(100%+0.75rem)] items-start gap-1 rounded-md px-1.5 text-left outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
+    <ScheduleRunStatusText run={run} suffix={at === null ? undefined : describeTime(at, undefined, now)} />
+    <span className="grid h-lh shrink-0 place-items-center"><ChevronRight size={13} aria-hidden /></span>
+  </button>
 }

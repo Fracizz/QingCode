@@ -154,12 +154,12 @@ it('卡片标出预热类型与读到的窗口，重置卡任务显示过期时�
     const [card, redeemCard] = [...host.querySelectorAll('article')] as [HTMLElement, HTMLElement]
     expect(card.textContent).toContain('额度预热')
     expect(card.textContent).not.toContain('重置卡')
-    expect(card.textContent).toContain('立即运行')
+    expect(card.querySelector('[aria-label="立即运行"]')).not.toBeNull()
     expect(redeemCard.textContent).toContain('使用重置卡')
     expect(redeemCard.textContent).toContain('最近一张将于')
     expect(redeemCard.textContent).not.toContain('已暂停')
-    expect(redeemCard.textContent).not.toContain('立即运行')
-    expect(card.textContent).toContain('每 6 小时一次 · 06:30 · 12:30 · 18:30')
+    expect(redeemCard.querySelector('[aria-label="立即运行"]')).toBeNull()
+    expect(card.textContent).toContain('每天 06:30 / 12:30 / 18:30')
     expect(card.textContent).toContain('5 小时 剩余 97%')
     expect(card.textContent).toContain('每周 剩余 59%')
     // 预热固定用临时对话与默认档位，卡片不再重复这两项。

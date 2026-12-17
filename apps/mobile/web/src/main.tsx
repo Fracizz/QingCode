@@ -1,27 +1,5 @@
 import './i18n'
-import { readLocalePreference } from '@qn/codex-client'
-import { trackPointerFocus } from '@qn/codex-client/browser/focusOrigin'
-import { createRoot } from 'react-dom/client'
-import { App } from './App'
-import { startBrowserCapabilities } from './browserCapabilities'
-import { BrowserGateway, browserBuild } from './browserGateway'
-import { startBrowserViewport } from './browserViewport'
-import { setGateway } from './client'
-import { setNativeLocale } from './native'
-import { startSplash } from './startupSplash'
 
-setNativeLocale(readLocalePreference())
-trackPointerFocus(document)
-
-if (browserBuild) {
-  setGateway(new BrowserGateway(window.location))
-  startBrowserCapabilities()
-  document.documentElement.dataset.qnBrowser = ''
-  startBrowserViewport()
-}
-
-const container = document.getElementById('root')
-if (container) {
-  startSplash(container)
-  createRoot(container).render(<App />)
-}
+// 界面必须动态导入：打包后静态依赖会拆成公共分包，先于入口执行，
+// 模块顶层的 t() 会在语言确定前取到中文。
+void import('./bootstrap')

@@ -47,15 +47,15 @@ Upgrading from the old QingCode? See [Migrating from the old version](#migrating
 
 ### Windows desktop
 
-[![Full-screen Windows workbench showing the session list, conversation, and project files](./docs/screenshots/windows-workspace.png)](./docs/screenshots/windows-workspace.png)
+[![Windows welcome screen with options to choose a local folder, connect to a server, or import projects](./docs/screenshots/windows-welcome.png)](./docs/screenshots/windows-welcome.png)
 
 ### Mobile
 
 <p align="center">
-  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="The same conversation open on mobile" width="320" /></a>
+  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="A conversation open on mobile" width="320" /></a>
 </p>
 
-Both screenshots show a demo conversation. The mobile screenshot was captured in the development preview.
+The desktop screenshot shows the welcome screen on first launch. The mobile screenshot shows a demo conversation in the development preview.
 
 ## Features
 

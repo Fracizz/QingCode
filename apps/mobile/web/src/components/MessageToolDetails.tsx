@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CircleX, FilePen, GitCompare, MessageSquarePlus } from 'lucide-react'
+import { Check, ChevronRight, CircleStop, CircleX, FilePen, GitCompare, MessageSquarePlus } from 'lucide-react'
 import { countDiffLines, diffLineNumber, diffSelectionQuote, getLocale, isAbsolutePath, parseUnifiedDiff, projectPathKey,
   selectDiffLine, selectedDiffLine, t, type DiffSelection, type ItemView } from '@qn/codex-client'
 import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-tools'
@@ -109,13 +109,15 @@ export function CommandItem({
   onQuote?: (text: string) => void
 }) {
   const status = toolStatus(item)
+  // CLI 退出或被停止时命令没有结果，不能显示成已完成。
+  const interrupted = item.status === 'interrupted'
   return (
     <LazyDetails className="qn-tool" summary={
       <summary className="qn-tool-row">
         <TerminalIcon running={status === 'running'} className={status === 'running' ? '' : 'text-qn-muted'} />
-        <span className="min-w-0 flex-1 truncate">{status === 'running' ? t('正在运行 ') : t('已运行 ')}<code className="qn-mono">{item.command || t('（命令）')}</code></span>
+        <span className="min-w-0 flex-1 truncate">{status === 'running' ? t('正在运行 ') : interrupted ? t('已中断 ') : t('已运行 ')}<code className="qn-mono">{item.command || t('（命令）')}</code></span>
         {status === 'failed' && typeof item.exitCode === 'number' && <span className="text-qn-danger">{t('退出码 {code}', { code: item.exitCode })}</span>}
-        <ToolStatusIcon status={status} />
+        {interrupted ? <CircleStop size={14} className="shrink-0 text-qn-dim" aria-hidden /> : <ToolStatusIcon status={status} />}
         <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
       </summary>
     }>

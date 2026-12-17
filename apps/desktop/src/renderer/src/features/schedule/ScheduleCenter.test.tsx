@@ -42,13 +42,22 @@ it('按目标列出全部项目的任务，需处理的排在前面，并标出�
     expect(cards[0]!.textContent).toContain('项目乙')
     expect(cards[2]!.textContent).toContain('项目已移除')
     // 遗留任务仍可删除，但无法启用或编辑。
-    const button = (card: Element, label: string) => [...card.querySelectorAll('button')].find((item) => item.textContent === label)!
-    expect(button(cards[2]!, '删除').disabled).toBe(false)
+    const button = (card: Element, label: string) => card.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
     expect(button(cards[2]!, '启用').disabled).toBe(true)
-    expect(button(cards[2]!, '编辑').disabled).toBe(true)
+    await act(async () => { button(cards[2]!, '更多操作').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    const item = (label: string) => [...document.querySelectorAll('[role="menuitem"]')].find((element) => element.textContent === label)!
+    expect(item('删除').hasAttribute('data-disabled')).toBe(false)
+    expect(item('编辑').hasAttribute('data-disabled')).toBe(true)
+    await act(async () => { item('删除').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     expect(host.textContent).toContain('以下目标未连接，连接后显示其定时任务：服务器')
-    expect(host.textContent).toContain('3 / 3 项')
     expect(call).not.toHaveBeenCalled()
+    // 状态筛选带数量，点一下即切换。
+    const filter = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="状态"] button')]
+      .find((element) => element.textContent?.startsWith(label))!
+    expect(filter('全部').textContent).toBe('全部3')
+    expect(filter('需要处理').textContent).toBe('需要处理1')
+    await act(async () => { filter('需要处理').click() })
+    expect([...host.querySelectorAll('article h3')].map((title) => title.textContent)).toEqual(['周报'])
   } finally {
     await act(() => root.unmount())
     host.remove()

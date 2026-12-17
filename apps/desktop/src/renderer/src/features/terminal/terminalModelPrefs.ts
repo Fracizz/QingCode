@@ -1,5 +1,5 @@
 // 终端聊天与主聊天共用 Claude 的新会话模型偏好：新建终端按偏好传官方启动参数，终端里切换后写回偏好。
-import { createTerminalModelTracker, terminalLaunchModel, type TerminalLaunchModel } from '@qn/codex-client'
+import { createTerminalModelTracker, terminalLaunchModel, type TerminalChatState, type TerminalLaunchModel } from '@qn/codex-client'
 import { useEffect, useRef } from 'react'
 import { sessionKey } from '../../lib/agents'
 import type { ModelPrefs } from '../../lib/models'
@@ -32,14 +32,16 @@ export function rememberTerminalModel(targetId: string, sessionId: string, patch
 }
 
 /** 会话内 CLI 回报的模型或强度变了（模型选择器、/model、/effort 或终端原生面板），记为新会话默认。打开旧会话读到的初始配置不改偏好。 */
-export function useRememberTerminalModel(enabled: boolean, targetId: string, sessionId: string, model: string | undefined, effort: string | undefined): void {
+export function useRememberTerminalModel(enabled: boolean, targetId: string, sessionId: string,
+  state: Pick<TerminalChatState, 'model' | 'effort' | 'launchModel' | 'modelSwitched'> | null): void {
+  const { model, effort, launchModel, modelSwitched: switched } = state ?? {}
   const models = useModels((state) => state.lists[sessionKey(targetId, 'claude')]?.models)
   const tracker = useRef<ReturnType<typeof createTerminalModelTracker> | null>(null)
   useEffect(() => { tracker.current = null }, [targetId, sessionId])
   useEffect(() => {
     if (!enabled) return
     tracker.current ??= createTerminalModelTracker()
-    const patch = tracker.current({ model, effort }, models ?? [])
+    const patch = tracker.current({ model, effort, launchModel, switched }, models ?? [])
     if (patch) rememberTerminalModel(targetId, sessionId, patch)
-  }, [enabled, targetId, sessionId, model, effort, models])
+  }, [enabled, targetId, sessionId, model, effort, launchModel, switched, models])
 }

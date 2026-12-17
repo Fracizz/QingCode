@@ -21,27 +21,25 @@ import {
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from '../../components/MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
-import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, isHtmlPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
+import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, projectPathKey, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
-import { basename } from '../../lib/attachments'
 import { copyText } from '../../lib/clipboard'
-import { openBrowserPreview } from '../../store/browserPreview'
 import { composerDraftKey, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { addProjectFileReference, addProjectMention, prepareProjectDiffAnnotation } from '../composer/projectMention'
 import { isWithinPath, relativePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { downloadProjectFile } from '../workspace/download'
 import { openFile } from '../workspace/openers'
-import { openLocalPath } from '../workspace/openLocal'
 import { CodeEditor } from './editor/CodeEditor'
 import { DiffView } from './DiffView'
 import { BinaryNotice, ImageView } from './ImageView'
 import { dirname, fileKind } from './fileLinks'
 import { MarkdownPreview } from './MarkdownPreview'
 import { useFiles } from './filesStore'
+import { canOpenInBrowser, canPreviewHtml, openInBrowser, runInWebPreview } from './htmlRun'
 import { readOnlyLabel, readOnlyReason } from './editModel'
 import type { Tab } from './filesModel'
 import { FileDialogs } from './dialogs'
@@ -51,22 +49,6 @@ type ProjectScope = { targetId: string; cwd: string }
 
 function canPreviewMermaid(tab: Tab): boolean {
   return tab.kind === 'file' && isMermaidPath(tab.path) && tab.status === 'ready' && !tab.binary && !tab.truncated
-}
-
-function canPreviewHtml(tab: Tab): boolean {
-  return tab.kind === 'file' && isHtmlPath(tab.path) && tab.status === 'ready' && !tab.binary && !tab.truncated &&
-    tab.size <= MAX_HTML_PREVIEW_BYTES && tab.content.length <= MAX_HTML_PREVIEW_BYTES
-}
-
-/** 本机目标的 HTML 可直接交给默认浏览器；浏览器读磁盘文件，未保存的编辑不会带过去。 */
-function canOpenInBrowser(tab: Tab): boolean {
-  return tab.targetId === 'local' && sandboxRelativePath(tab.path) === null && Boolean(window.qn?.openLocalPath)
-}
-
-async function openInBrowser(tab: Tab): Promise<void> {
-  if (await openLocalPath(tab.path, 'open') && tab.dirty) {
-    useTargets.setState({ notice: t('浏览器打开的是已保存的版本，未保存的修改不会显示') })
-  }
 }
 
 function HtmlPreview({ content, title, onOpenInBrowser, onRun }: {
@@ -188,7 +170,7 @@ function TabBody({
     </div>
   } else if (tab.view === 'preview' && canPreviewHtml(tab)) {
     const run = window.qn?.browserPreview
-      ? () => openBrowserPreview(tab.targetId, project?.cwd ?? null, undefined, null, { name: basename(tab.path), html: tab.content })
+      ? () => runInWebPreview(tab, project?.cwd ?? null)
       : undefined
     body = <HtmlPreview key={tab.id} title={tab.title} content={tab.content} onRun={run}
       onOpenInBrowser={canOpenInBrowser(tab) ? () => void openInBrowser(tab) : undefined} />
@@ -381,8 +363,7 @@ export function FilePane({ className, scope, primary = false }: {
             {/* 内嵌预览停用脚本；网页预览在隔离页面里运行，内容取编辑器当前文本。 */}
             {window.qn?.browserPreview && active.kind === 'file' && (
               <IconButton label={t('在网页预览中运行')} size="sm"
-                onClick={() => openBrowserPreview(active.targetId, inProject(active) ? scope?.cwd ?? null : null, undefined, null,
-                  { name: basename(active.path), html: active.content })}>
+                onClick={() => runInWebPreview(active, inProject(active) ? scope?.cwd ?? null : null)}>
                 <Globe size={13} />
               </IconButton>
             )}

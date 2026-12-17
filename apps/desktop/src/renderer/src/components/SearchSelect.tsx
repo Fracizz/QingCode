@@ -8,7 +8,7 @@ import { SearchField } from './SearchField'
 
 export type SearchSelectOption = { value: string; label: string; description?: string }
 
-function revealActiveOption(list: HTMLDivElement | null) {
+export function revealActiveOption(list: HTMLDivElement | null) {
   const option = list?.querySelector<HTMLElement>('[aria-selected="true"]')
   if (!list || !option) return
   const top = option.offsetTop

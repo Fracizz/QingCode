@@ -1,9 +1,9 @@
 import { BookOpen, Bug, CircleQuestionMark, ExternalLink } from 'lucide-react'
 import { getLocale, t } from '@qn/codex-client'
+import { githubRepositoryUrl as repository } from '../../../../../../../packages/protocol/src/appUpdates'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 
-const repository = 'https://github.com/Fracizz/QingCode'
 const guides = { zh: '帮助文档.md', en: 'HELP.md' } // i18n-ignore: 仓库文件名
 
 export function HelpMenu() {

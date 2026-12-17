@@ -1072,6 +1072,34 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('恢复方式菜单早于会话确认也可作答，其他聊天输入仍被拒绝，会话确认后菜单保持到作答', async () => {
+    const { manager, handlers } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { ctx } = makeCtx(1)
+    const changed = vi.spyOn(ctx, 'emit')
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', from: sessionId } }), ctx)
+    const pty = ptys[0]!
+    const read = () => manager.chatRead({ termId, sessionId })
+    expect((await read()).decision).toBeUndefined()
+    pty.emitData('This session is 1h 14m old and 327.8k tokens.\r\n❯ 1. Resume from summary (instant, recommended)\r\n' +
+      "  2. Resume full session as-is\r\n  3. Don't ask again\r\nenter to confirm · esc to cancel")
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(changed).toHaveBeenCalledWith('term.chatChanged', { termId, sessionId })
+    const page = await read()
+    expect(page).toMatchObject({ writable: false, decision: { kind: 'menu' } })
+    const p = { termId, sessionId, action: 'respond' as const, sendId: 'one', revision: page.revision, decisionSeq: page.decision!.seq, text: '1' }
+    expect(() => manager.chatInput({ ...p, text: 'cancel' })).toThrow()
+    expect(() => manager.chatInput({ termId, sessionId, action: 'paste', sendId: 'x', revision: page.revision, text: '你好' })).toThrow()
+    handlers[0]!({ name: 'SessionStart', source: 'resume', sessionId })
+    const confirmed = await read()
+    expect(confirmed.decision?.kind).toBe('menu')
+    expect(() => manager.chatInput(p)).toThrow()
+    manager.chatInput({ ...p, revision: confirmed.revision })
+    expect(pty.written).toEqual(['1'])
+    expect((await read()).decision).toBeUndefined()
+    manager.shutdown()
+  })
+
   it('聊天面板只在原版本写入，OSC 报告审批即使同一块内已解除也会中断按键', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

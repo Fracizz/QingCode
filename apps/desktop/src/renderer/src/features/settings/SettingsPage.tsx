@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  ArrowDownUp,
   ArrowLeft,
   Bot,
   ChartColumn,
+  FolderSync,
   Info,
   Network,
   Palette,
@@ -70,7 +70,7 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
     case 'mobile':
       return <Smartphone size={15} />
     case 'transfer':
-      return <ArrowDownUp size={15} />
+      return <FolderSync size={15} />
     case 'about':
       return <Info size={15} />
   }
