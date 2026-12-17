@@ -28,7 +28,8 @@ function get(url: string, timeout: number, source?: UpdateSource): Promise<Updat
   return new Promise((resolve, reject) => {
     const request = net.request({ url, redirect: 'manual', credentials: 'omit' })
     request.setHeader('Cache-Control', 'no-cache')
-    request.setHeader('Accept-Encoding', 'identity')
+    // 下载要按 content-length 核对大小，不压缩。发布列表走默认压缩，慢速网络下 Gitee 才来得及在超时前返回。
+    if (source) request.setHeader('Accept-Encoding', 'identity')
     let redirects = 0
     let response: UpdateResponse | undefined
     const fail = (error: Error) => {
@@ -69,7 +70,7 @@ function get(url: string, timeout: number, source?: UpdateSource): Promise<Updat
 }
 
 async function readText(url: string, max: number, source?: UpdateSource): Promise<string> {
-  const response = await get(url, 10_000, source)
+  const response = await get(url, 15_000, source)
   const decoder = new TextDecoder()
   let value = ''
   let total = 0

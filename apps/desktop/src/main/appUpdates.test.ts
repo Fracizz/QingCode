@@ -162,6 +162,10 @@ it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', asy
     responses.set(base + name + '.part02', second)
     expect(await invoke('updates:download', version, 'Gitee')).toBe(true)
     expect(await readFile(join(directory, 'app-updates', name))).toEqual(installer)
+    const identityUrls = mocks.request.mock.calls.flatMap(([{ url }], call) =>
+      mocks.request.mock.results[call]!.value.setHeader.mock.calls.some(([key]: [string]) => key === 'Accept-Encoding') ? [url] : [])
+    expect(identityUrls).not.toContain(index)
+    expect(identityUrls).toContain(`${base}${name}.part01`)
   } finally {
     vi.unstubAllGlobals()
     Object.defineProperty(process, 'platform', platform)
