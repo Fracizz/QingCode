@@ -22,9 +22,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: List removable attachments
+      - name: Delete backed-up attachments
         env:
           QINGCODE_GITEE_RELEASE_REPOSITORY: ${{ vars.QINGCODE_GITEE_RELEASE_REPOSITORY || 'FrancizTest_admin/qing-code' }}
           GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/prune-gitee-attachments.mjs
+        run: node scripts/prune-gitee-attachments.mjs --apply
