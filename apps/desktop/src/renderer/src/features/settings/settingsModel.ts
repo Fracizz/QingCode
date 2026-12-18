@@ -47,6 +47,7 @@ export function defaultAppSettings(): AppSettings {
     general: {
       sendKey: 'enter',
       restoreLastTargetOnStartup: false,
+      chatNotifications: false,
       autoArchiveDays: 0,
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
@@ -128,6 +129,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     general: {
       sendKey: isSettingsSendKey(general.sendKey) ? general.sendKey : defaults.general.sendKey,
       restoreLastTargetOnStartup: general.restoreLastTargetOnStartup === true,
+      chatNotifications: general.chatNotifications === true,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
@@ -183,6 +185,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   }
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
   if (typeof general.restoreLastTargetOnStartup === 'boolean') nextGeneral.restoreLastTargetOnStartup = general.restoreLastTargetOnStartup
+  if (typeof general.chatNotifications === 'boolean') nextGeneral.chatNotifications = general.chatNotifications
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
@@ -441,6 +444,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: LANGUAGE_TITLE,
     description: t('切换后重新加载界面。'),
     keywords: ['语言', '中文', '英文', '国际化', '跟随系统', 'language', 'chinese', 'english', 'locale', 'system'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'chatNotifications',
+    section: 'general',
+    title: t('是否通知消息'),
+    description: t('对话完成、失败或需要审批、回答时发送系统通知。'),
+    keywords: ['消息通知', '提醒', '审批', '回答', 'notifications', 'approval', 'alert'], // i18n-ignore: 双语搜索关键词
   },
   {
     id: 'sendKey',

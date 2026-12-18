@@ -10,6 +10,7 @@ import {
   MessageChannelMain,
   nativeImage,
   nativeTheme,
+  Notification,
   shell,
   Tray,
   utilityProcess,
@@ -298,6 +299,17 @@ function registerIpc(): void {
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)
   registerConfigFile(() => win)
+  ipcMain.on('chat:notify', (event, body: unknown) => {
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+      typeof body !== 'string' || !body || body.length > 160 || !Notification.isSupported()) return
+    try {
+      const notification = new Notification({ title: 'QingCode', body })
+      notification.once('click', showWindow)
+      notification.show()
+    } catch {
+      // 系统通知不可用时不影响对话。
+    }
+  })
   // 防休眠：renderer 在有对话轮次或 Agent 终端工作期间发 true（每 2 分钟重发），否则发 false；
   // 主进程只负责持有/释放，10 分钟没收到 true 自动释放。
   ipcMain.on('power:setKeepAwake', (event, active: unknown) => {

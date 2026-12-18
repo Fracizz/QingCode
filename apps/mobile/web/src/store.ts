@@ -16,6 +16,7 @@ import {
   archiveThread,
   CodexRpc,
   completedPlanExit,
+  createChatNotifications,
   createDeltaBuffer,
   emptyState,
   failActiveThreads,
@@ -102,7 +103,9 @@ import {
   type MobileAgentSettings,
 } from './agents'
 import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
-import { getGateway, serverRpc, type Gateway } from './client'
+import { useMobilePreferences } from './mobilePreferences'
+import { getWindowNativePort } from './native'
+import { callDevice, getGateway, serverRpc, type Gateway } from './client'
 import type { DraftImage } from './composerLogic'
 import {
   parsePrefs,
@@ -480,6 +483,13 @@ export function onWorkspaceActivity(listener: WorkspaceActivityListener): () => 
 export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
 export const useApp = create<AppState>((set, get, api) => {
+  const notifications = createChatNotifications()
+  const notify = (body: string | null) => {
+    if (body && useMobilePreferences.getState().chatNotifications && getWindowNativePort()) {
+      void callDevice('notifications.show', { body }).catch(() => undefined)
+    }
+  }
+
   let targetListRead: { connection: Connection; epoch: number; streamEpoch: number; expiresAt: number; pending?: Promise<void> } | undefined
   /** 最近一次读到设置时的连接，事件流重连后失效。 */
   let agentSettingsScope: string | undefined
@@ -3269,7 +3279,13 @@ export const useApp = create<AppState>((set, get, api) => {
           return
         case 'mobile.terminal': {
           const desktopId = get().activeId
-          if (desktopId) deliverTerminalEvent(desktopId, event.payload)
+          if (desktopId) {
+            deliverTerminalEvent(desktopId, event.payload)
+            const terminal = event.payload
+            if (isRecord(terminal) && terminal.name === 'term.activity' && typeof terminal.targetId === 'string') {
+              notify(notifications.terminalEvent(desktopId, terminal.targetId, terminal.payload))
+            }
+          }
           return
         }
         case 'target.removed': {
@@ -3379,6 +3395,7 @@ export const useApp = create<AppState>((set, get, api) => {
           const key = recvSessionKey(payload)
           if (key) get().sessions[key]?.transport.handleRecv(payload)
           const desktopId = get().activeId
+          if (desktopId) notify(notifications.agentEvent(desktopId, payload))
           if (desktopId && isRecord(payload) && typeof payload.targetId === 'string' && typeof payload.seq === 'number'
             && payload.replay !== true && isRecord(payload.msg)
             && (payload.msg.method === 'thread/started' || payload.msg.method === 'turn/completed')) {

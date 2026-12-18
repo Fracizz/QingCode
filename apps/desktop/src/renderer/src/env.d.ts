@@ -28,6 +28,7 @@ declare global {
         onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean>
       version(): Promise<string>
       updates?: AppUpdatesApi
+      showChatNotification(body: string): void
       smokeDone(): void
       requestPort(): void
       isSmoke: boolean

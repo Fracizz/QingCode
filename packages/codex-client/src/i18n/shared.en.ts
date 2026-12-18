@@ -1,5 +1,10 @@
 // 键为中文原文，值为英文。
 export default {
+  '是否通知消息': 'Chat notifications',
+  '对话完成、失败或需要审批、回答时发送系统通知。': 'Get system notifications when a turn finishes, fails, or needs approval or an answer.',
+  '本轮对话已完成': 'Turn completed',
+  '本轮对话执行失败': 'Turn failed',
+  '需要你处理': 'Action required',
   '正在同步队列…': 'Syncing queue…',
   '技能不能引导。可用「插入」，或等本轮结束自动发送。': 'Skills cannot be used to steer. Use Insert, or wait for this turn to finish and the skill will be sent automatically.',
   '电脑上的服务版本不支持带图引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。': 'The service on this computer cannot steer with images. Update it, use Insert now, or let the message send when this turn ends.',

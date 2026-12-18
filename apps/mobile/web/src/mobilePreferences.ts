@@ -21,6 +21,7 @@ type MobilePreferences = {
   theme: MobileTheme
   followSystemDark: boolean
   reduceMotion: boolean
+  chatNotifications: boolean
   sessionPreviewCount: SessionPreviewCount
   codexQuotaRefreshMinutes: number
   chatSidebarWidth: number
@@ -39,6 +40,7 @@ const storageKey = 'qn.mobile.preferences'
  * 选择存在 runningSendMode 字段：旧版把当时的默认值「引导」写进过 runningSend，不能当作用户的选择。
  */
 const defaults: MobilePreferences = {
+  chatNotifications: false,
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
   codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
   chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
@@ -71,6 +73,7 @@ function readPreferences(): MobilePreferences {
     return {
       theme: parseTheme(value?.theme),
       followSystemDark: value?.followSystemDark === true,
+      chatNotifications: value?.chatNotifications === true,
       reduceMotion: value?.reduceMotion === true,
       sessionPreviewCount: parseSessionPreviewCount(value?.sessionPreviewCount),
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(value?.codexQuotaRefreshMinutes)

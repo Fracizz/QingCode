@@ -14,7 +14,7 @@ import {
   SEND_KEY_OPTIONS,
   settingText,
 } from './settingsModel'
-import { Segmented, SettingRow } from './fields'
+import { Segmented, SettingRow, Switch } from './fields'
 
 const archiveOptions = AUTO_ARCHIVE_DAYS.map((days) => ({
   value: String(days),
@@ -67,6 +67,13 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
             options={languageOptions}
             onValueChange={changeLanguage}
           />
+        </SettingRow>
+      )}
+
+      {visible('chatNotifications') && (
+        <SettingRow {...settingText('chatNotifications')}>
+          <Switch label={settingText('chatNotifications').title} checked={general.chatNotifications}
+            onChange={(chatNotifications) => void update({ general: { chatNotifications } })} />
         </SettingRow>
       )}
 

@@ -21,6 +21,12 @@ import {
 } from './settingsModel'
 
 describe('默认设置与白名单', () => {
+  it('可按审批搜索通知开关，只接受布尔值', () => {
+    expect(filterSettings('审批').itemIds).toContain('chatNotifications')
+    expect(mergeAppSettings(defaultAppSettings(), { general: { chatNotifications: true } }).general.chatNotifications).toBe(true)
+    expect(sanitizeSettingsPatch({ general: { chatNotifications: 'true' } })).toEqual({})
+  })
+
   it('设置可以按归档搜索，乐观更新使用相同的天数档位', () => {
     expect(filterSettings('归档').itemIds).toContain('autoArchiveDays')
     expect(mergeAppSettings(defaultAppSettings(), { general: { autoArchiveDays: 7 } }).general.autoArchiveDays).toBe(7)
@@ -32,6 +38,7 @@ describe('默认设置与白名单', () => {
     expect(first.general).toEqual({
       sendKey: 'enter',
       restoreLastTargetOnStartup: false,
+      chatNotifications: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
@@ -66,6 +73,7 @@ describe('默认设置与白名单', () => {
     expect(result.general).toEqual({
       sendKey: 'enter',
       restoreLastTargetOnStartup: false,
+      chatNotifications: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,

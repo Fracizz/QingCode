@@ -58,6 +58,9 @@
 | `background.connection` | `{active}` | 同步当前是否有选中的电脑，返回 `active`。开关开启且有电脑时，由前台 Activity 启动连接服务。 |
 | `battery.status` | `{}` | `{ignoring}`：本应用是否已在系统电池优化白名单中 |
 | `battery.request` | `{}` | 在前台依次尝试打开电池优化豁免页、电池优化列表页、应用详情页，返回 `{opened:true}`；都不可用时报 `unsupported` |
+| `notifications.request` | `{}` | 主动启用对话通知时请求 Android 13 及以上的通知权限，返回 `true` 表示已处理请求。 |
+| `notifications.allowed` | `{}` | 返回系统和对话通知渠道是否允许通知，授权弹窗或系统设置返回后重新读取。 |
+| `notifications.show` | `{body}` | 发送本机对话状态通知，正文限 160 字符。返回是否已提交通知。 |
 | `screen.get` | `{}` | 本机屏幕常亮开关，默认 `false` |
 | `screen.set` | `{enabled}` | 保存并返回屏幕常亮开关。应用窗口可见时生效。 |
 | `appearance.systemTheme` | `{}` | 返回 Android 当前是否使用浅色主题。系统主题变化或应用回到前台时调用 `window.__qnSystemTheme(light)`。 |

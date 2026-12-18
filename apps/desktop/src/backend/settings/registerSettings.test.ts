@@ -49,6 +49,7 @@ describe('registerSettingsMethods', () => {
       general: {
         sendKey: 'enter',
         restoreLastTargetOnStartup: false,
+        chatNotifications: false,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
         codexQuotaRefreshMinutes: 30,
@@ -118,7 +119,7 @@ describe('registerSettingsMethods', () => {
     expect(first.agents.local?.codex).toEqual({ enabled: false, path: 'C:\\bin\\codex.exe' })
 
     const second = (await instance.invoke('settings.save', {
-      general: { density: 'compact', autoArchiveDays: 90, theme: 'light', accentColor: 'pink' },
+      general: { density: 'compact', chatNotifications: true, autoArchiveDays: 90, theme: 'light', accentColor: 'pink' },
       agents: { local: { codex: { path: 'D:\\codex.exe' } }, 'ssh-1': { pi: { enabled: true } } },
     })) as AppSettings
     expect(second.general.sendKey).toBe(sendKey)
@@ -130,7 +131,7 @@ describe('registerSettingsMethods', () => {
 
     expect(await instance.invoke('settings.get', undefined)).toEqual(second)
     const text = await readFile(join(userData, 'settings.json'), 'utf8')
-    expect(JSON.parse(text)).toMatchObject({ general: { density: 'compact', autoArchiveDays: 90, theme: 'light' } })
+    expect(JSON.parse(text)).toMatchObject({ general: { density: 'compact', chatNotifications: true, autoArchiveDays: 90, theme: 'light' } })
     expect(events).toEqual([
       { name: 'settings.access', payload: { globalAccessModes: { codex: 'auto', claude: 'default' } } },
       { name: 'settings.defaultAgents', payload: {} },
