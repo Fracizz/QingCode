@@ -96,7 +96,7 @@ export async function readTerminalConversationMarkdown({ read, termId, sessionId
       const page = await read({ termId, sessionId, ...(before === undefined ? {} : { before }) })
       // 新会话提交首条消息前还没有会话文件。
       if (!page.unavailable || (before === undefined && page.newChat)) return page
-      if (attempt === TRANSCRIPT_ATTEMPTS) throw new Error(t('暂时读不到会话记录，请重试'))
+      if (attempt === TRANSCRIPT_ATTEMPTS) throw new Error(t('暂时读不到对话记录，请重试'))
       await new Promise((resolve) => setTimeout(resolve, TRANSCRIPT_RETRY_MS))
     }
   }
@@ -106,7 +106,7 @@ export async function readTerminalConversationMarkdown({ read, termId, sessionId
   do {
     const page = await readPage(before)
     // 游标失效时目标会改回最新一页，不能接在已读内容前面。
-    if (before !== undefined && page.reset) throw new Error(t('会话记录已变化，请重试'))
+    if (before !== undefined && page.reset) throw new Error(t('对话记录已变化，请重试'))
     pages.push(page.entries)
     before = page.before
     if (before !== undefined) {

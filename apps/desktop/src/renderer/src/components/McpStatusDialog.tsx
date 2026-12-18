@@ -58,7 +58,7 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
       const result = await rpc.request('qingcode/mcp/status', { threadId })
       if (result.available && result.statusText) return { statusText: result.statusText }
       if (result.reason === 'busy') return { hint: t('请在当前轮次结束后刷新 MCP 状态') }
-      if (result.reason === 'unsupported') return { hint: t('此 pi 会话未提供可读取的 MCP 状态') }
+      if (result.reason === 'unsupported') return { hint: t('当前 Pi 对话未提供可读取的 MCP 状态') }
       return { hint: t('请先在此对话中发送一条消息') }
     }
     void request().then(

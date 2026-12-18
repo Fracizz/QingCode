@@ -1,7 +1,7 @@
 // Claude 终端聊天的侧边对话：与主聊侧聊对齐，从当前终端会话分出一个新的 Claude 终端，在右侧以聊天视图打开。
 // 终端模式不使用 SDK，分支仍由官方 CLI 的 --resume/--fork-session 创建；关闭时结束分支终端，分支会话留在会话列表。
 import { AGENT_CAPABILITIES, type TermInfo } from '@qn/protocol'
-import { t, terminalForkTitle, translateMessage } from '@qn/codex-client'
+import { basename, mergeDraftInput, t, terminalForkTitle, translateMessage } from '@qn/codex-client'
 import { create } from 'zustand'
 import { friendlyError } from '../../lib/errors'
 import { useTargets } from '../../store/targets'
@@ -11,8 +11,8 @@ import { terminalAgentLaunch } from './agentConversation'
 import { agentTerminalEntries, useAgentTerminals } from './agentTerminals'
 import { useTerminalDock } from './dockState'
 
-/** send：用户已选择直接发送（排队消息「侧边栏继续」），侧聊就绪后自动发出；否则只预填。 */
-export type TerminalSideSeed = { id: number; text: string; send?: true }
+/** send：用户已选择直接发送（排队消息「侧边栏继续」），侧聊就绪后自动发出；否则只预填。files 是已在目标机上的附件。 */
+export type TerminalSideSeed = { id: number; text: string; files?: { name: string; path: string }[]; send?: true }
 
 export type TerminalSideChat = {
   targetId: string
@@ -27,11 +27,11 @@ export type TerminalSideChat = {
   seed?: TerminalSideSeed
 }
 
-export type TerminalSideRequest = { targetId: string; cwd: string; parent: string; title?: string; draft?: string; send?: true }
+export type TerminalSideRequest = { targetId: string; cwd: string; parent: string; title?: string; draft?: string; draftFiles?: string[]; send?: true }
 
 type State = {
   chats: Record<string, TerminalSideChat>
-  /** 打开或展开 owner（主终端聊天）对应的侧聊；draft 预填到侧聊输入框，带 send 时就绪后自动发送。 */
+  /** 打开或展开 owner（主终端聊天）对应的侧聊；draft 和 draftFiles 预填到侧聊输入框，带 send 时就绪后自动发送。 */
   open: (owner: string, request: TerminalSideRequest) => Promise<void>
   collapse: (owner: string) => void
   toggle: (owner: string, request: TerminalSideRequest) => void
@@ -44,6 +44,14 @@ export const terminalSideScope = (owner: string) => 'side:' + owner
 
 let seedId = 0
 
+/** 分支还没建好（或创建失败）时，上一条内容尚未填入输入框，与新内容合并，避免已出队的消息丢失。 */
+function mergeSeeds(pending: TerminalSideSeed | undefined, next: TerminalSideSeed | undefined): TerminalSideSeed | undefined {
+  if (!pending || !next) return next ?? pending
+  const { text, attachments } = mergeDraftInput({ text: pending.text.trimEnd(), attachments: pending.files ?? [] },
+    { text: next.text, attachments: next.files ?? [] })
+  return { id: next.id, text, ...(attachments.length ? { files: attachments } : {}), ...(pending.send && next.send ? { send: true } : {}) }
+}
+
 export const useTerminalSideChats = create<State>((set, get) => {
   const patch = (owner: string, change: Partial<TerminalSideChat>) => set((state) => {
     const current = state.chats[owner]
@@ -51,9 +59,11 @@ export const useTerminalSideChats = create<State>((set, get) => {
   })
   return {
     chats: {},
-    open: async (owner, { targetId, cwd, parent, title, draft, send }) => {
-      const seed = draft ? { id: ++seedId, text: draft, ...(send ? { send } : {}) } : undefined
+    open: async (owner, { targetId, cwd, parent, title, draft, draftFiles = [], send }) => {
       const current = get().chats[owner]
+      const files = draftFiles.map((path) => ({ name: basename(path), path }))
+      const seed = mergeSeeds(current?.info ? undefined : current?.seed, draft || files.length
+        ? { id: ++seedId, text: draft ?? '', ...(files.length ? { files } : {}), ...(send ? { send } : {}) } : undefined)
       if (current && (current.info || current.opening)) {
         patch(owner, { open: true, ...(seed ? { seed } : {}) })
         return

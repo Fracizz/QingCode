@@ -869,7 +869,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   const projectTreeKey = `qn.projects.tree.${remote.id}`
   const originalProjectTree = localStorage.getItem(projectTreeKey)
   const hidden = { ...project, id: 'hidden', name: '隐藏项目', path: '/hidden', hidden: true }
-  const older: ThreadSummary = { id: 'old', agent: 'pi', title: '历史对话', preview: 'Old Alpha summary', cwd: 'd:\\work\\alpha', updatedAt: 1 }
+  const older: ThreadSummary = { id: 'old', agent: 'pi', title: '历史对话 Beta', preview: 'Alpha summary', cwd: 'd:\\work\\alpha', updatedAt: 1 }
   const hiddenThread = { ...older, id: 'hidden-thread', title: '隐藏对话', cwd: hidden.path }
   const recent = Array.from({ length: 25 }, (_, index) => ({ ...older, id: `new-${index}`, title: `近期对话 ${index}`, preview: '', updatedAt: 2 + index }))
   const open = vi.fn<typeof originalCodex.openThread>(async (threadId, agent = older.agent) => {
@@ -941,24 +941,28 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
     const results = () => Array.from(host.querySelectorAll('button[data-search-result]'), (row) => row.textContent)
     await query('Alpha')
     expect(results()).toEqual(['Alpha/D:/Work/Alpha · 远端'])
-    await query(' OLD ')
+    await query(' BETA ')
     expect(results()).toEqual([])
     expect(refreshThreads).not.toHaveBeenCalled()
     await act(() => sessionsScope!.click())
+    expect(sessionsScope?.textContent).toBe('对话')
     expect(sessionsScope?.getAttribute('aria-pressed')).toBe('true')
-    expect(input.getAttribute('aria-label')).toBe('搜索会话')
-    expect(input.value).toBe(' OLD ')
+    expect(input.getAttribute('aria-label')).toBe('搜索对话标题')
+    expect(input.value).toBe(' BETA ')
     expect(host.textContent).toContain('正在搜索…')
     expect(refreshThreads).toHaveBeenCalledExactlyOnceWith({ targetId: remote.id, cwd: null })
     await act(async () => { finishLoading() })
-    expect(results()).toEqual(['历史对话Alpha · 远端'])
+    expect(results()).toEqual([`${older.title}Alpha · 远端`])
     expect(host.querySelector('[data-search-result]')?.lastElementChild?.getAttribute('data-qn-tip')).toBe('Pi')
+    // 会话只匹配显示标题，ID、摘要和所属项目名不参与匹配。
+    await query(older.id)
+    expect(results()).toEqual([])
     await query('Alpha')
-    expect(results()).toEqual(['历史对话Alpha · 远端'])
+    expect(results()).toEqual([])
     await act(() => projectsScope!.click())
     expect(results()).toEqual(['Alpha/D:/Work/Alpha · 远端'])
     await act(() => sessionsScope!.click())
-    expect(results()).toEqual(['历史对话Alpha · 远端'])
+    expect(results()).toEqual([])
     expect(refreshThreads).toHaveBeenCalledOnce()
     await query('隐藏')
     expect(results()).toEqual([])

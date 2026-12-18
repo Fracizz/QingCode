@@ -242,9 +242,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     ? capabilities.delete ? 'delete' as const : capabilities.archive ? 'archive' as const : null
     : null
   const retentionDescription = !side.forked ? ''
-    : branchRemoval === 'delete' ? t('可保留分支，之后在会话列表中继续，也可删除这条分支。')
-    : branchRemoval === 'archive' ? t('可保留分支，之后在会话列表中继续，也可归档这条分支。')
-    : t('分支历史将保留，可在会话列表中继续。')
+    : branchRemoval === 'delete' ? t('可保留分支，之后在对话列表中继续，也可删除这条分支。')
+    : branchRemoval === 'archive' ? t('可保留分支，之后在对话列表中继续，也可归档这条分支。')
+    : t('分支历史将保留，可在对话列表中继续。')
   const access = sessionAccessOptions(agent).find((option) => option.mode ===
     (untrusted ? 'default' : resolveAccessMode(agent, accessDefaults, accessMode)))
 

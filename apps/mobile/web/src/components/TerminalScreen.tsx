@@ -365,7 +365,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
         onAction={() => requestConnect(project.targetId)} />
     )}
     {status.attaching && !onStartupSettled && <Loading text={t('正在接回终端…')} />}
-    {status.exit?.reason === 'hibernated' ? <Note message={t('终端已因空闲休眠，会话已保存。')} />
+    {status.exit?.reason === 'hibernated' ? <Note message={t('终端已因空闲休眠，对话记录已保存。')} />
       : status.exit && <Note message={`${t('终端已退出')}${status.exit.signal ? ` · ${status.exit.signal}`
       : status.exit.code !== null ? ` · ${t('退出码 {code}', { code: status.exit.code })}` : ''}`} />}
     {/* 聊天从会话记录读取历史，原终端的回放提示留在终端视图。 */}

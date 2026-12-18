@@ -593,7 +593,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'terminalHibernate',
     section: 'terminal',
     title: t('空闲终端自动休眠'),
-    description: t('终端里的 Agent 等待输入超过所选时长后自动结束，释放内存。正在工作或等待审批的不受影响。会话已保存，在对话列表中点开可查看，并可在终端中继续。'),
+    description: t('终端里的 Agent 等待输入超过所选时长后自动结束，释放内存。正在工作或等待审批的不受影响。对话记录会保留，可从对话列表查看，也可在终端中继续。'),
     keywords: ['休眠', '空闲', '内存', '释放', '自动结束', 'hibernate', 'idle', 'memory', 'sleep'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {

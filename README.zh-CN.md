@@ -28,7 +28,7 @@
 - **对话优先**：Codex、Claude、pi 的对话放在同一个工作台里，支持流式回复、审批、提问、计划、子代理、后台任务、引导与排队。
 - **哪台机器都一样**：本机、SSH 主机和 TLS 直连目标运行同一份 server。Windows 目标和 Linux 目标使用同一套功能。
 - **断线不丢对话**：对话和终端由目标机上的常驻 daemon 托管。关闭窗口或网络中断后，Agent 继续运行，重连时接回原对话。
-- **手机接着用**：Android 端通过已配对的电脑访问目标，可以查看进度、回复审批、继续发送消息和打开终端。
+- **手机接着用**：Android 端通过已配对的电脑访问目标，可以直连，也可以走自行部署的 [QingCode Hub](./apps/hub/README.md)。手机上可以查看进度、回复审批、继续发送消息和打开终端。
 - **够用的开发闭环**：文件树与编辑、差异、Git 面板、多标签终端、运行配置和定时任务都在同一个窗口。
 - **只用官方程序**：QingCode 驱动用户在目标机上安装并预先完成认证的 Claude、Codex 或 pi 官方程序。QingCode 不内置模型，也不代理请求。审批由用户完成。
 
@@ -39,7 +39,7 @@
 3. 打开 QingCode。桌面版会用自带的 Node.js 启动本机服务，无需另外安装 Node.js。远程机器可在侧栏或「设置 → 连接」中添加。
 4. 点击侧栏「工作区」右侧的 **新增项目（＋）**，选择主机和项目目录。首次打开时确认是否信任该项目。
 5. 按 `Ctrl+N` 新建对话，在输入框选择 Agent、模型和访问模式后发送消息。
-6. 需要在手机上继续时，到「设置 → 移动端访问」启用网关，用 Android 端扫码配对。
+6. 需要在手机上继续时，到「设置 → 移动端访问」启用网关，用 Android 端扫码配对。手机无法直接访问电脑时，见[通过自托管 Hub 连接](./帮助文档.md#通过自托管-hub-连接)。
 
 从旧版 QingCode 升级见[从旧版迁移](#从旧版迁移)。
 
@@ -55,23 +55,25 @@
   <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="手机端打开的一条对话" width="320" /></a>
 </p>
 
-桌面图为首次启动时的欢迎页。手机图为开发预览中的演示会话。
+桌面图为首次启动时的欢迎页。手机图为开发预览中的演示对话。
 
 ## 核心能力
 
 | 能力 | 说明 |
 |---|---|
 | 多 Agent 对话 | 新建、恢复、分页历史、重命名、归档、分支和编辑重发。可按目标设置新对话的默认 Agent |
-| 运行中交互 | 运行中发送默认排队，也可以改为引导或打断后发送。排队消息可编辑，并在重启后保留 |
+| Claude 终端聊天 | 新建 Claude 对话的默认方式。同一个官方 CLI 进程提供聊天、终端和双窗视图，电脑和手机内容同步。可按目标改用原终端或官方 Agent SDK |
+| 运行中交互 | 运行中发送默认排队，也可以改为引导或打断后发送。排队消息可编辑、拖动排序，并在重启后保留 |
 | 审批与访问模式 | 提供「请求批准」「替我批准」「完全访问」三档。Agent 的提问和 MCP 请求以卡片形式交给用户处理 |
 | 模型与用量 | 模型和推理强度按 Agent 与目标提供选项，显示上下文占用、账号额度和工具调用摘要，支持手动压缩 |
 | 远程目标 | SSH 支持密码、私钥和 ssh-agent，首次连接确认主机指纹，并自动部署和拉起远端 server。TLS 直连使用证书指纹固定和按客户端授权 |
-| 文件与 Git | 文件树、文件名和内容搜索、CodeMirror 编辑、冲突合并、差异视图，以及暂存、提交、分支和远端操作 |
+| 项目管理 | 可把同一父目录下的多个仓库归为项目组，为项目附加同一主机上的其他目录，并导入本机 Codex 和 Cursor 用过的项目 |
+| 文件与 Git | 带 Git 状态的文件树、文件名和内容搜索、CodeMirror 编辑、冲突合并、差异视图，以及暂存、提交、分支和远端操作 |
 | 终端 | daemon 托管的多标签终端，支持输出搜索、断线接回，可把选中输出加入对话草稿。Windows 目标可使用系统 ConPTY |
 | 运行配置 | 兼容 `.qingcode/run.json`，可一键启动或停止一组服务 |
-| 定时任务 | 按项目为 Codex、Claude、pi 设置每天、工作日或每周的计划，调度在目标机执行 |
-| 手机端 | 扫码配对，可保存多台电脑。手机端支持对话、只读浏览和下载项目文件、终端、主题与字号设置 |
-| 界面 | 深色、灰色、浅色三种主题，提供中英文界面和命令面板 |
+| 定时任务 | 按项目为 Codex、Claude、pi 设置每天、工作日或每周运行的提示词，调度在目标机执行。另支持 Codex 和 Claude 的额度预热，以及在 Codex 重置卡过期前自动使用 |
+| 手机端 | 扫码配对，可保存多台电脑，支持直连和自托管 Hub。手机端支持对话、只读浏览和下载项目文件、终端、主题与字号设置 |
+| 界面 | 深色、灰色、浅色三种主题，提供中英文界面、命令面板，以及设置的导入与导出 |
 
 各 Agent 的具体支持范围见 [Agent 能力矩阵](docs/agent-capabilities.md)，两端差异见[电脑版与手机版能力对齐](docs/client-capabilities.md)。
 
@@ -86,10 +88,12 @@
 | Linux x64 | `*-linux-x64.tar.gz`，解压后运行 `qingcode` |
 | macOS Apple Silicon | `*-macos-arm64.dmg` |
 | macOS Intel | `*-macos-x64.dmg` |
+| QingCode Hub 服务端（可选） | `*-hub-linux-x64.tar.gz` 或 `*-hub-linux-arm64.tar.gz`，见 [Hub 部署说明](./apps/hub/README.md) |
 | 校验 | `SHA256SUMS-<版本>.txt` |
 
 - Beta 版以预发行发布。Windows 和 Android 可使用[应用内更新](#应用内更新)，Linux 和 macOS 从发布页下载新版。
-- Android 版只通过 Releases 分发，使用同一发布签名覆盖安装更新。
+- APK 也可从 [Gitee 镜像](https://gitee.com/FrancizTest_admin/qing-code/releases)下载。镜像上的 Windows 安装包是供应用内更新使用的分片，手动下载请用 GitHub 上的完整安装包。
+- Android 版未上架应用商店，使用同一发布签名覆盖安装更新。
 - 在限制用户命名空间的 Ubuntu 上，需要为 `qingcode` 可执行文件配置 AppArmor 规则。参见 [Ubuntu 说明](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions)。
 - macOS 安装包采用临时签名，首次打开时可能被 Gatekeeper 拦截。
 
@@ -97,14 +101,14 @@
 
 Windows 和 Android 默认开启启动检查和定期检查。可在「设置 → 遥测」中分别关闭，定期检查可选每天（默认）、每三天或每周。两项合计每 24 小时最多自动检查一次。仍可在 Windows 的「关于」或 Android 的「关于与更新」中手动检查。正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。
 
-下载并校验后，Windows 用户可选择「安装并重启」，Android 用户可在系统提示中确认安装。
+同一版本在 GitHub 和 Gitee 都可下载时，可自行选择来源，下载中也能改选。下载并校验后，Windows 用户可选择「安装并重启」，Android 用户可在系统提示中确认安装。
 
 ## 使用前提
 
 - 桌面端：Windows x64、Linux x64、macOS Apple Silicon 或 Intel。
 - 目标机：本机使用桌面版自带的运行环境。SSH 连接时，QingCode 优先复用远端可运行的 Node.js 18 或更高版本，也能离线推送随安装包附带的兼容运行时。两者都不可用时，连接界面会给出远端安装命令。
 - Agent：在目标机安装官方 `codex`、`claude` 或 `pi`，并在官方程序中完成登录或提供方配置。
-- 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale 或端口转发访问运行中的电脑。
+- 手机端：Android 8.0 及以上，并且能通过局域网、Tailscale、端口转发或自托管 QingCode Hub 访问运行中的电脑。Hub 公网访问仍在验收中。
 
 在桌面端点击左侧栏底部的问号图标，可选择在默认浏览器中查看[在线帮助文档](./帮助文档.md)、[反馈 Bug](https://github.com/Fracizz/QingCode/issues/new)或[访问 GitHub](https://github.com/Fracizz/QingCode)。
 
@@ -121,7 +125,7 @@ QingCode 是用户在目标机上安装并预先完成认证的官方 Agent 的�
 
 ## 技术栈
 
-Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMirror 6 · xterm.js · ssh2。目标机 server 只使用 Node 内置模块。Android 端由 Java 原生外壳加 WebView 组成。
+Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMirror 6 · xterm.js · ssh2。目标机 server 只使用 Node 内置模块。Android 端由 Java 原生外壳加 WebView 组成。QingCode Hub 使用 Go 编写，只依赖标准库。
 
 ## 开源致谢
 

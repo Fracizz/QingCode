@@ -749,7 +749,7 @@ export function startWorkspaceObserver(): () => void {
         if (item.targetId !== targetId || item.agent !== agent || !ids.has(item.id)) return true
         // 查询期间已经收到首条消息时保留新标题。旧缓存的占位可能来自另一种界面语言。
         return reason === 'empty' && (Boolean(item.preview.trim()) ||
-          (item.title !== '未命名对话' && item.title !== 'Untitled session')) // i18n-ignore: 匹配两种语言写入的历史缓存占位值。
+          !['未命名对话', 'Untitled chat', 'Untitled session'].includes(item.title)) // i18n-ignore: 兼容中英文占位和旧版英文缓存。
       })
       if (!retained || retained.length === threads?.length) return
       useWorkspace.setState((state) => ({ threads: { ...state.threads, [desktopId]: retained } }))

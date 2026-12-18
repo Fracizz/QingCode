@@ -1,7 +1,8 @@
-import { attachmentTextPattern, composeAttachmentText, isImagePath, loadTerminalDraft, saveTerminalDraft } from '@qn/codex-client'
+import { attachmentTextPattern, composeAttachmentText, isImagePath, loadTerminalDraft, mergeDraftInput, saveTerminalDraft } from '@qn/codex-client'
 import { buildAnnotatedMessage, type Annotation } from '../../lib/annotations'
 import { imagePlaceholder, stripAttachmentPlaceholders, type Attachment } from '../../lib/attachments'
 import { formatMention } from '../composer/mentions'
+import { appendComposerSeed } from './terminalComposerModel'
 
 export type TerminalChatAttachment = Attachment & { targetPath: string | null }
 
@@ -32,6 +33,15 @@ export function restoredTerminalDraft(saved: StoredTerminalDraft | undefined): T
       id: 'saved-' + i, name, kind: 'file', localPath: '', targetPath: path, status: 'ready',
     })) ?? [],
   }
+}
+
+/** 把移来的正文和已上传的附件接到现有草稿后面，与现有附件重名时改名并同步正文里的标签。 */
+export function appendTerminalDraft(current: TerminalChatDraft, { text, files }: StoredTerminalDraft, idPrefix: string): TerminalChatDraft {
+  const added = restoredTerminalDraft({ text, files }).attachments.map((item, i) => ({ ...item, id: idPrefix + i }))
+  const merged = mergeDraftInput({ text: '', attachments: current.attachments }, { text, attachments: added })
+  // 引用后的空行要保留，否则接着输入的问题会并进引用行。
+  const gap = text.endsWith('\n\n') ? '\n\n' : ''
+  return { ...current, text: appendComposerSeed(current.text, merged.text) + gap, attachments: merged.attachments }
 }
 
 const sameDraft = (a: StoredTerminalDraft, b: StoredTerminalDraft) => a.text === b.text && a.files.length === b.files.length &&

@@ -87,7 +87,7 @@ it('终端会话记录短暂读不到时重读，仍失败、游标失效或不�
     await vi.runAllTimersAsync()
     await expect(copied).resolves.toContain('回复')
     for (const [older, message] of [
-      [page({ unavailable: true }), '暂时读不到会话记录'], [{ ...latest, reset: true }, '会话记录已变化'], [latest, '分页未前进'],
+      [page({ unavailable: true }), '暂时读不到对话记录'], [{ ...latest, reset: true }, '对话记录已变化'], [latest, '分页未前进'],
     ] as const) {
       const failed = expect(readTerminalConversationMarkdown({ read: vi.fn().mockResolvedValue(older).mockResolvedValueOnce(latest), ...terminal }))
         .rejects.toThrow(message)

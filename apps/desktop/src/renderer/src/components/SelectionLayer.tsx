@@ -213,7 +213,7 @@ export function SelectionLayer({
                   clearDomSelection(root)
                 })}
               >
-                <MessageSquarePlus size={13} /> {t('添加到对话')}
+                <MessageSquarePlus size={13} /> {t('批注')}
               </button>
               {showSideAction && (
                 <button
@@ -237,7 +237,7 @@ export function SelectionLayer({
                 onKeyDown={commentKeyDown}
               />
               <IconButton
-                label={t('确认注释（Enter）')}
+                label={t('确认批注（Enter）')}
                 className="h-7 w-7 text-qn-ok"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={confirm}

@@ -36,7 +36,7 @@ export default {
   '再次输入口令': 'Confirm passphrase',
   '两次输入的口令不一致': 'The passphrases do not match',
   '文件会列出主机地址、用户名和项目路径，请妥善保管。不包含 Agent 登录凭据、私钥文件、已配对设备的授权、Hub 登录、浏览器保存的密码，以及目标机上的对话和定时任务。':
-    'The file lists host addresses, usernames, and project paths, so keep it safe. It does not include agent credentials, private key files, paired device authorizations, the Hub sign-in, passwords saved in the browser, or sessions and scheduled tasks on targets.',
+    'The file lists host addresses, usernames, and project paths, so keep it safe. It does not include agent credentials, private key files, paired device authorizations, the Hub sign-in, passwords saved in the browser, or chats and scheduled tasks on targets.',
   '正在导出…': 'Exporting…',
   '导出配置…': 'Export configuration…',
   '配置已导出': 'Configuration exported',

@@ -259,7 +259,7 @@ it('仅就绪且尚未首发的新对话略过缺少转录的提示，保留不�
   page.writable = true
   delete page.newChat
   await vi.advanceTimersByTimeAsync(3000)
-  expect(state().notice).toContain('尚未读到会话记录')
+  expect(state().notice).toContain('尚未读到对话记录')
   chat.dispose()
 })
 
@@ -1317,7 +1317,7 @@ describe('Claude 终端权限模式', () => {
     expect(state().fullAccessAvailable).toBe(available)
     expect(input).toHaveBeenCalledTimes(4)
     if (!available) {
-      expect(state().error).toContain('当前会话未提供「完全访问」')
+      expect(state().error).toContain('当前对话未提供「完全访问」')
       expect(await chat.setPermissionMode('fullAccess')).toBe(false)
       expect(input).toHaveBeenCalledTimes(4)
     }
@@ -1476,7 +1476,7 @@ describe('Claude 终端权限模式', () => {
       await vi.advanceTimersByTimeAsync(200)
     }
     expect(await result).toBe(false)
-    expect(state().error).toContain('当前会话未提供「替我批准」')
+    expect(state().error).toContain('当前对话未提供「替我批准」')
     page.permissionCycle = false
     await vi.advanceTimersByTimeAsync(1200)
     expect(await chat.setPermissionMode('plan')).toBe(false)

@@ -400,7 +400,7 @@ export default function TerminalView({
   }
   const remote = targetId !== 'local'
   const exitLabel = status.exit && (
-    status.exit.reason === 'hibernated' ? t('已休眠：空闲超过设定时长，会话已保存。可在对话列表中打开并在终端中继续。')
+    status.exit.reason === 'hibernated' ? t('已休眠：空闲超过设定时长，对话记录已保存。可从对话列表打开，在终端中继续。')
       : status.exit.signal ? t('终端已退出（{signal}）', { signal: status.exit.signal })
       : status.exit.code !== null ? t('终端已退出（退出码 {code}）', { code: status.exit.code }) : t('终端已退出')
   )

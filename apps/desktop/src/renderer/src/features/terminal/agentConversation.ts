@@ -139,7 +139,7 @@ export async function continueTerminalInChat(targetId: string, cwd: string, info
   if (codex.currentTargetId !== targetId || codex.currentCwd !== cwd) return t('请先切换到终端所在的项目')
   if (!agent.sessionId) await codex.refreshThreads({ targetId, cwd })
   const sessionId = terminalSessionId(agent, info.startedAt, currentThreads(useCodex.getState()))
-  if (!sessionId) return t('还没有找到终端里的会话，请先在终端里发送一条消息')
+  if (!sessionId) return t('还没有找到终端里的对话，请先在终端里发送一条消息')
   const forked = await useCodex.getState().forkThread(sessionId, agent.kind)
   // 预设了会话 id 的 CLI 在发出第一条消息前还没有会话记录，这是最常见的失败原因。
   if (!forked) return useCodex.getState().error

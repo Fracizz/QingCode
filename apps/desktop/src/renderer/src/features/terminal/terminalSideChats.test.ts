@@ -14,6 +14,7 @@ vi.mock('../workspace/serverCall', () => ({
 
 const { terminalSideScope, useTerminalSideChats } = await import('./terminalSideChats')
 const { useTerminalDock } = await import('./dockState')
+const { serverCall } = await import('../workspace/serverCall')
 
 beforeEach(() => {
   calls.length = 0
@@ -37,4 +38,28 @@ it('从主会话分出 Claude 终端，归属侧聊作用域，再次打开只�
   expect(await useTerminalSideChats.getState().end('owner')).toBe(true)
   expect(calls.at(-1)).toMatchObject({ method: 'term.close', params: { termId: chat.info!.termId } })
   expect(useTerminalSideChats.getState().chats.owner).toBeUndefined()
+})
+
+it('分支建好前连续移来的消息合并保留，重名图片改名；创建失败后重试仍带上', async () => {
+  const request = { targetId: 'local', cwd: '/p', parent: 'main', send: true as const }
+  vi.mocked(serverCall).mockRejectedValueOnce(new Error('offline'))
+  const { open } = useTerminalSideChats.getState()
+  const first = open('owner', { ...request, draft: '[image.png] 第一条', draftFiles: ['/a/image.png'] })
+  await open('owner', { ...request, draft: '[image.png] 第二条', draftFiles: ['/b/image.png'] })
+  await first
+  const seed = {
+    text: '[image.png] 第一条\n\n[image-2.png] 第二条', send: true,
+    files: [{ name: 'image.png', path: '/a/image.png' }, { name: 'image-2.png', path: '/b/image.png' }],
+  }
+  const failed = useTerminalSideChats.getState().chats.owner!
+  expect(failed.error).toBeTruthy()
+  expect(failed.seed).toMatchObject(seed)
+
+  await open('owner', { targetId: 'local', cwd: '/p', parent: 'main' })
+  const retried = useTerminalSideChats.getState().chats.owner!
+  expect(retried.info).toBeDefined()
+  expect(retried.seed).toMatchObject(seed)
+  // 分支建好后由侧聊输入框接手，新消息不再与已填入的内容合并。
+  await open('owner', { ...request, draftFiles: ['/c/only.png'] })
+  expect(useTerminalSideChats.getState().chats.owner!.seed).toMatchObject({ text: '', files: [{ name: 'only.png', path: '/c/only.png' }] })
 })

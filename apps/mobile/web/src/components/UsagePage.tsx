@@ -324,7 +324,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
         {agents.includes('pi') && (
           <UsageCard agent="pi">
             <UsageSection agent="pi" title={t('额度')}>
-              <p className="qn-usage-empty-text">{t('不提供账号额度数据。会话用量可在对话中查看。')}</p>
+              <p className="qn-usage-empty-text">{t('不提供账号额度数据。打开对话即可查看用量。')}</p>
             </UsageSection>
             <UsageHistorySection report={reports.pi} loading={reportsLoading} installHint={installHint('pi')} />
           </UsageCard>

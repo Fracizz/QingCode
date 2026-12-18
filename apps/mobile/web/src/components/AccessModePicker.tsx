@@ -89,7 +89,7 @@ function pickerChoices(props: AccessPickerProps): AccessChoice[] {
       const unavailable = option.mode === 'fullAccess' && props.fullAccessAvailable === false && !props.fullAccessRestart
       return {
         ...option,
-        hint: unavailable ? t('当前 Claude 会话未开放完全访问。') : terminalPermissionHint(option.mode),
+        hint: unavailable ? t('当前 Claude 对话未开放完全访问。') : terminalPermissionHint(option.mode),
         disabled: !props.supported || unavailable,
         warning: option.mode !== props.mode ? option.warning : undefined,
         select: () => { if (option.mode !== props.mode) props.onChange(option.mode) },

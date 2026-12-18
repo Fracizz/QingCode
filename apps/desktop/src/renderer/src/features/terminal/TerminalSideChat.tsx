@@ -82,7 +82,7 @@ export function TerminalSideChatPanel({ owner, visible }: { owner: string; visib
       </div>
       {confirmEnd && (
         <Modal title={t('关闭分支对话？')} onClose={() => setConfirmEnd(false)}
-          description={t('分支终端将关闭，分支会话保留在会话列表中，可之后继续。')}
+          description={t('分支终端将关闭。分支对话会保留在对话列表中，之后可以继续。')}
           width="max-w-md" bodyClassName="hidden" children={null}
           footer={(
             <div className="flex justify-end gap-2">

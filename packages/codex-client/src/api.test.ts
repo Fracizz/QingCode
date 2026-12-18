@@ -347,6 +347,6 @@ describe('chat_unavailable', () => {
     expect(isChatUnavailableError(new Error('chat_unavailable: claude runs in terminal'))).toBe(true)
     expect(isChatUnavailableError({ code: 'not_found' })).toBe(false)
     expect(describeThreadError('chat_unavailable')).toContain('终端')
-    expect(describeThreadError('Claude 只能在终端中使用。')).toContain('请在终端中新建或续接会话')
+    expect(describeThreadError('Claude 只能在终端中使用。')).toContain('请在终端中新建或续接对话')
   })
 })
