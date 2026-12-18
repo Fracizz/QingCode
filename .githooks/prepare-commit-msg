@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+const fs = require('node:fs')
+const file = process.argv[2]
+const message = fs.readFileSync(file, 'utf8')
+// 只过滤工具署名，保留真实协作者和正文中的工具名称。
+const filtered = message.replace(
+  /^Co-authored-by:[ \t]*(?:(?:Claude(?: Code| (?:Opus|Sonnet|Haiku)[0-9. ]*)|Cursor(?: Agent)?|(?:OpenAI )?Codex)[ \t]*<[^>\r\n]+>|[^<\r\n]*<(?:noreply@anthropic\.com|cursoragent@cursor\.com|noreply@openai\.com)>)[ \t]*\r?\n?/gim,
+  ''
+)
+if (filtered !== message) fs.writeFileSync(file, filtered)
