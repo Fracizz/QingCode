@@ -13,9 +13,10 @@
 - QingCode Hub 中继更快，并发连接上限提高。手机读取项目遇到网络失败时会自动补读一次。
 - 手机连接页整理了配对指引和 Hub 入口，Hub 连接标明线路。
 - 手机终端聊天发送中离开页面后继续投递。修复截图标签重复的问题，恢复连接时保留离线草稿。
+- 更新弹窗下载中可改选 Gitee 或 GitHub，电脑版和 Android 会中断当前下载并从新来源重下。
 - 修复电脑版长表单中测试连接结果被遮挡的问题。
 
-本版应用代码来自提交 `5138127b`。
+本版应用代码来自提交 `2a8adc81`。
 
 ## English
 
@@ -32,6 +33,7 @@
 - The QingCode Hub relay is faster and allows more concurrent connections. Mobile retries once when loading projects fails on a network error.
 - The mobile connection page has clearer pairing steps and Hub entry points, and labels Hub routes.
 - Mobile terminal chat keeps delivering a message after you leave the page. Fixed duplicate screenshot labels, and offline drafts are kept when reconnecting.
+- You can now switch between Gitee and GitHub while an update is downloading. Desktop and Android stop the current download and restart from the new source.
 - Fixed the connection test result being hidden on long forms in the desktop app.
 
-The app code for this release comes from commit `5138127b`.
+The app code for this release comes from commit `2a8adc81`.
