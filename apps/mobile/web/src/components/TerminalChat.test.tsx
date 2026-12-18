@@ -179,6 +179,27 @@ it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览�
   expect(progress()).toBeNull()
 })
 
+it('终端重绘时不把残留代码显示在手机输入框上方，保留正常提示和回复里的代码', async () => {
+  const { createTerminalChat } = await vi.importActual<typeof import('@qn/codex-client')>('@qn/codex-client')
+  const rule = '─'.repeat(32)
+  const code = 'const result = await run()'
+  const hint = 'Context left until auto-compact: 9%'
+  const screen = [rule, '❯ ', rule, '? for shortcuts', code, hint]
+  createChat.mockImplementation((rpc, _screen, push, options) => createTerminalChat({
+    ...rpc,
+    read: async () => ({
+      entries: [{ kind: 'assistant', id: 'reply', text: code }],
+      after: 'end', writable: true, revision: '0',
+    }),
+  }, () => screen, push, options))
+  await mount('chat')
+  await act(() => flushXterm())
+  const footer = host.querySelector('.qn-terminal-chat .qn-composer-footer')!
+  expect(footer.textContent).toContain(hint)
+  expect(footer.textContent).not.toContain(code)
+  expect(host.querySelector('[data-chat-entry="reply"]')?.textContent).toContain(code)
+})
+
 it('终端发送截图时只有路径也只显示一个文件名，点按行内标签打开原图', async () => {
   const name = 'Screenshot_2026-12-17-23-49-58-61.jpg'
   const path = `/work/.qingcode/terminal-paste/upload-${name}`

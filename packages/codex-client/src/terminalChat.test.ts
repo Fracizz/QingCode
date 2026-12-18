@@ -1255,6 +1255,14 @@ describe('Claude 终端输入框提示', () => {
     expect(terminalInputHints([...input, status])).toEqual([])
     expect(terminalInputHints([...input, status, tip])).toEqual([tip])
   })
+  it('窄屏重绘缺少固定行或同一行混入输出时，只取能单独识别的提示', () => {
+    const input = [rule, '❯ ', rule]
+    expect(terminalInputHints([...input, 'git:main | ~/repo', 'return result', '  "ok": true,'])).toEqual([])
+    expect(terminalInputHints([...lines(), '⏵⏵ auto mode on · const a = 1 · 2 messages queued', 'git diff --stat', tip]))
+      .toEqual(['2 messages queued', tip])
+    expect(terminalInputHints([...input, '1 queued message · 5 files changed +42', 'Context left until auto-compact: 9% xyz']))
+      .toEqual(['1 queued message'])
+  })
   it('补全列表、选择面板和读不到输入框时不取提示', () => {
     expect(terminalInputHints([...lines('/mo'), '❯ /model'])).toEqual([])
     expect(terminalInputHints([...lines(), tip, 'esc to cancel'])).toEqual([])
@@ -1262,8 +1270,9 @@ describe('Claude 终端输入框提示', () => {
     expect(terminalInputHints(null)).toEqual([])
   })
   it('去重、限长、最多三条', () => {
-    expect(terminalInputHints([...lines(), [tip, tip, 'hint a', 'hint b', 'hint c'].join(' · ')])).toEqual([tip, 'hint a', 'hint b'])
-    expect(terminalInputHints([...lines(), 'x'.repeat(201)])).toEqual([])
+    const hints = [tip, '1 message queued', '5 files changed', '2 tasks need your input']
+    expect(terminalInputHints([...lines(), [tip, ...hints].join(' · ')])).toEqual(hints.slice(0, 3))
+    expect(terminalInputHints([...lines(), tip.padEnd(201, 'x')])).toEqual([])
   })
   it('随屏幕进入聊天状态，内容不变时不重建数组', async () => {
     vi.useFakeTimers()

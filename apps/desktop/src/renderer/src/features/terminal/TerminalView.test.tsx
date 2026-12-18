@@ -1039,7 +1039,7 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     document.getSelection()!.addRange(selection)
     await act(() => source.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
     expect(button('在侧边聊天中提问')).toBeUndefined()
-    await press('添加到对话')
+    await press('批注')
     const comment = host.querySelector<HTMLInputElement>('[data-qn-selection] input')!
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(comment, '请解释')
