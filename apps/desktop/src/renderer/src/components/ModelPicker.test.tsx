@@ -208,7 +208,7 @@ it('模型列表加载失败后不打开选择器也会自动重拉一次', asyn
   }
 })
 
-it('七档推理强度显示「持续」，选中后发送原始 persistent ID', async () => {
+it('七档推理强度悬停显示英文档位和说明，选中「持续」后发送原始 persistent ID', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useModels.getState()
   const host = document.createElement('div')
@@ -222,7 +222,9 @@ it('七档推理强度显示「持续」，选中后发送原始 persistent ID',
     await act(() => root.render(<ModelPicker targetId="local" agent="codex" threadId={null} open />))
     const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="推理强度"] button'))
     expect(buttons.map((button) => button.textContent)).toEqual(['低', '中', '高', '超高', '极高', '极致', '持续'])
-    expect(host.querySelector('[aria-label="推理强度"]')?.textContent).toContain('持续处理耗时较长的任务')
+    const tips = Array.from(host.querySelectorAll('[aria-label="推理强度"] [data-tip]'), (tip) => tip.textContent)
+    expect(tips.map((tip) => tip?.split(' · ')[0])).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])
+    expect(tips[6]).toBe('persistent · 持续处理耗时较长的任务')
     await act(() => buttons[6]!.click())
     expect(buttons[6]!.getAttribute('aria-checked')).toBe('true')
     expect(host.querySelector('[aria-label="选择模型与推理强度"]')?.textContent).toContain('· 持续')

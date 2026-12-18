@@ -1,4 +1,4 @@
-import { effortLabel, localizeModelDescription, translateMessage, type ModelOption, type ResolvedSelection } from '@qn/codex-client'
+import { effortHint, effortLabel, localizeModelDescription, translateMessage, type ModelOption, type ResolvedSelection } from '@qn/codex-client'
 
 export {
   EMPTY_MODEL_PREFS as EMPTY_PREFS, modelTurnOverrides as turnOverrides,
@@ -17,6 +17,11 @@ export function filterModels(models: ModelOption[], query: string): ModelOption[
 }
 
 export { effortHint, effortLabel, localizeModelDescription } from '@qn/codex-client'
+
+export function effortTooltip(value: string, description?: string): string {
+  const hint = effortHint(value, description)
+  return hint ? `${value} · ${hint}` : value
+}
 
 export function triggerLabel(selection: ResolvedSelection): string {
   if (!selection.model) return ''

@@ -6,8 +6,8 @@ import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
 import {
   contextUsage,
-  effortHint,
   effortLabel,
+  effortTooltip,
   filterModels,
   localizeModelDescription,
   resolveSelection,
@@ -177,31 +177,21 @@ export function ModelSettings({ efforts, selectedEffort, speeds, selectedSpeed, 
             role="radiogroup"
             aria-label={t('推理强度')}
           >
-            {efforts.map((effort) => {
-              const active = effort.value === selectedEffort
-              const button = (
+            {efforts.map((effort) => (
+              <Tip key={effort.value} label={effortTooltip(effort.value, effort.description)}>
                 <button
-                  key={effort.value}
                   type="button"
                   role="radio"
                   disabled={disabled}
-                  aria-checked={active}
+                  aria-checked={effort.value === selectedEffort}
                   className={cn('h-8 flex-1 whitespace-nowrap text-ui-sm',
                     compactEfforts ? 'px-1 [&:lang(en)]:basis-1/5' : 'px-2.5')}
                   onClick={() => onEffort(effort.value)}
                 >
                   {effortLabel(effort.value)}
                 </button>
-              )
-              const hint = effortHint(effort.value, effort.description)
-              return hint ? (
-                <Tip key={effort.value} label={hint}>
-                  {button}
-                </Tip>
-              ) : (
-                button
-              )
-            })}
+              </Tip>
+            ))}
           </div>
         </div>
       )}

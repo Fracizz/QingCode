@@ -3,6 +3,7 @@ import {
   contextUsage,
   effortHint,
   effortLabel,
+  effortTooltip,
   filterModels,
   localizeModelDescription,
   formatTokens,
@@ -98,6 +99,11 @@ describe('effortLabel / serviceTiers', () => {
   it('强度说明用中文，未知档位回落原文', () => {
     expect(effortHint('high', 'Deeper reasoning')).toMatch(/复杂问题/)
     expect(effortHint('turbo', 'Turbo mode')).toBe('Turbo mode')
+  })
+
+  it('强度悬浮提示保留英文原值，没有说明时只显示档位', () => {
+    expect(effortTooltip('xhigh')).toBe('xhigh · 推理非常深入，耗时更长')
+    expect(effortTooltip('turbo')).toBe('turbo')
   })
 
   it('模型说明中文化', () => {

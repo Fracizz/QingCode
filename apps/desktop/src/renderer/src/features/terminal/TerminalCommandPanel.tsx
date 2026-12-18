@@ -1,6 +1,7 @@
-import { effortHint, effortLabel, t, type TerminalChatController, type TerminalChatState } from '@qn/codex-client'
+import { t, type TerminalChatController, type TerminalChatState } from '@qn/codex-client'
 import { Check, SlidersHorizontal, TriangleAlert } from 'lucide-react'
 import type { RefObject } from 'react'
+import { effortLabel, effortTooltip } from '../../lib/models'
 import './terminalCommandPanel.css'
 
 /** 只展示当前命令已识别出的选项。不接管键盘焦点，避免输入草稿时误确认。 */
@@ -30,7 +31,7 @@ export function TerminalCommandPanel({ state, controller, disabled }: {
         <div className="qn-command-levels">
           {picker.levels.map((level) => (
             <button key={level} type="button" disabled={busy} aria-pressed={level === picker.selected}
-              data-qn-tip={effortHint(level)} onClick={() => choose(level)}>
+              data-qn-tip={effortTooltip(level)} onClick={() => choose(level)}>
               {level === picker.selected && <Check size={14} aria-hidden />}
               {effortLabel(level)}
             </button>
