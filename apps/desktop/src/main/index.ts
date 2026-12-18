@@ -27,6 +27,7 @@ import { registerTerminalClipboard } from './terminalClipboard'
 import { registerLocalFileOpen } from './localFileOpen'
 import { createCrashLog, createPowerControl, installRendererRecovery, registerChildProcessLogging } from './reliability'
 import { BackendRestartThrottle } from './restartGuard'
+import { dimColor, parseScrim } from './windowChrome'
 
 addEnglishMessages(nodeMessages)
 
@@ -420,14 +421,21 @@ function registerIpc(): void {
     }
   })
   ipcMain.handle('app:version', () => app.getVersion())
-  ipcMain.on('app:setTheme', (event, theme: unknown) => {
+  ipcMain.on('app:setTheme', (event, theme: unknown, scrimValue: unknown) => {
     const chrome = typeof theme === 'string' && Object.hasOwn(THEME_CHROME, theme) ? THEME_CHROME[theme] : undefined
     const target = BrowserWindow.fromWebContents(event.sender)
     if (!chrome || !target || target.isDestroyed()) return
     // Electron 根据原生主题绘制最小化、最大化和还原按钮的悬停底色。
     if (process.platform === 'win32') nativeTheme.themeSource = theme === 'light' ? 'light' : 'dark'
     target.setBackgroundColor(chrome.color)
-    if (process.platform !== 'darwin') target.setTitleBarOverlay({ ...chrome, height: TITLEBAR_HEIGHT })
+    if (process.platform === 'darwin') return
+    // 系统窗口按钮画在网页之上，弹窗遮罩盖不住，按遮罩的不透明度同步压暗。
+    const scrim = parseScrim(scrimValue)
+    target.setTitleBarOverlay({
+      color: dimColor(chrome.color, scrim),
+      symbolColor: dimColor(chrome.symbolColor, scrim),
+      height: TITLEBAR_HEIGHT,
+    })
   })
   ipcMain.on('app:smokeDone', () => {
     if (!smoke) return

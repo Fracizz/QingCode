@@ -138,6 +138,7 @@
 
 - `titleBarStyle: 'hidden'` + `titleBarOverlay`（颜色 `#141414` / 图标 `#a1a1aa` / 高 38，与 `--color-qn-chrome` 和标题栏高度同步）；非 macOS `Menu.setApplicationMenu(null)`；开发态补回 F12 / Ctrl+R。
 - Windows 窗口按钮的悬停底色跟随应用主题，深色和灰色用原生深色模式，浅色用原生浅色模式。关闭按钮悬停时显示原生红底，最大化按钮支持 Windows 11 贴靠布局。
+- 系统窗口按钮画在网页之上，页面遮罩盖不住。全窗遮罩（`DialogFrame`、图片预览）打开时用 `useWindowScrim` 上报不透明度，按钮底色和图标同步压暗，关闭后恢复。
 - 标题栏 `qn-drag`，按钮等自动 `no-drag`；**所有 Radix 浮层与遮罩带 `qn-no-drag`**（它们 Portal 到 body，可能盖在拖动区上）。
 - 系统按钮占位用 `env(titlebar-area-*)`，不支持时按 138px；macOS 左侧留 76px。
 - 进场页静态写在 `index.html`，React 负责状态和淡出（`lib/splash.ts`、`hooks/useBootSplash.ts`）。启动检查最多等待 8 秒，初始化时间计入最短展示时间。减少动效时直接在检查完成或超时后淡出，时长为 500ms。

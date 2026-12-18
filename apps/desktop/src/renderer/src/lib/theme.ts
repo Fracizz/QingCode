@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import type { SettingsTheme } from '../../../shared/backendApi'
 
 // 主题只切 html[data-theme]，具体颜色全在 styles.css 的 token 里；这里负责缓存、广播与系统标题栏同步。
@@ -29,13 +30,18 @@ export function currentTheme(): SettingsTheme {
 }
 
 let chromeTheme: SettingsTheme | null = null
+let chromeScrim = 0
+const scrims = new Map<symbol, number>()
 let waitingSplash = false
 
 function syncWindowChrome(): void {
   const theme = currentTheme()
-  if (chromeTheme === theme) return
+  // 多层弹窗的黑色遮罩逐层叠加。
+  const scrim = scrims.size ? 1 - [...scrims.values()].reduce((light, opacity) => light * (1 - opacity), 1) : 0
+  if (chromeTheme === theme && chromeScrim === scrim) return
   chromeTheme = theme
-  window.qn?.setTheme?.(theme)
+  chromeScrim = scrim
+  window.qn?.setTheme?.(theme, scrim)
 }
 
 function scheduleWindowChrome(): void {
@@ -53,6 +59,21 @@ function scheduleWindowChrome(): void {
     },
     { once: true },
   )
+}
+
+/** 登记一层全窗黑色遮罩，让系统窗口按钮同步压暗；返回取消函数。 */
+export function pushWindowScrim(opacity: number): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {}
+  const key = Symbol('scrim')
+  scrims.set(key, opacity)
+  scheduleWindowChrome()
+  return () => {
+    if (scrims.delete(key)) scheduleWindowChrome()
+  }
+}
+
+export function useWindowScrim(active: boolean, opacity: number): void {
+  useEffect(() => (active ? pushWindowScrim(opacity) : undefined), [active, opacity])
 }
 
 export function applyTheme(theme: SettingsTheme): void {
