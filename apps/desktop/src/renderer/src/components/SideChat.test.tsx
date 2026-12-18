@@ -237,7 +237,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     await act(() => useCodex.setState({ sessions: { [key]: session } }))
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain('可保留分支，之后在会话列表中继续，也可删除这条分支。')
+    expect(dialog.textContent).toContain('可保留分支，之后在对话列表中继续，也可删除这条分支。')
     expect([...dialog.querySelectorAll('button')].map((button) => button.textContent).filter(Boolean)).toEqual(['取消', '删除分支', '保留分支'])
     const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === '保留分支')!
     await act(() => confirm.click())

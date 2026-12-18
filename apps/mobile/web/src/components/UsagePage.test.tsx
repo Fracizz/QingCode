@@ -181,7 +181,7 @@ it.each([
     }))
     expect(host.querySelectorAll('.qn-usage-card')).toHaveLength(1)
     const piCard = host.querySelector('.qn-usage-card[aria-label="Pi"]')!
-    expect(piCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('不提供账号额度数据。会话用量可在对话中查看。'))
+    expect(piCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('不提供账号额度数据。打开对话即可查看用量。'))
     expect(piCard.querySelector('[role="meter"]')).toBeNull()
   } finally {
     await act(() => root.unmount())

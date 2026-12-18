@@ -91,7 +91,7 @@ it('待处理的 Claude 会话从所属项目打开终端', async () => {
     await act(() => root.render(<ThreadAttentionDialog onClose={onClose} />))
     const row = host.querySelector<HTMLButtonElement>('.qn-row-trigger')!
     await act(() => row.click())
-    expect(host.textContent).toContain('请在项目的对话列表中打开此会话。')
+    expect(host.textContent).toContain('请从项目的对话列表中打开这条对话。')
     expect(onClose).not.toHaveBeenCalled()
 
     await act(() => useWorkspace.setState({

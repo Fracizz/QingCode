@@ -255,17 +255,18 @@ describe('移动工作台', () => {
     const conn: Connection = { id: 'empty-claude', name: '电脑', host: 'localhost', port: 38500,
       fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
     const empty = thread(laptop, { agent: 'claude', title: '未命名对话' })
-    const english = { ...empty, id: 'en', title: 'Untitled session' }
+    const english = { ...empty, id: 'en', title: 'Untitled chat' }
+    const legacy = { ...empty, id: 'legacy', title: 'Untitled session' }
     const kept = [
       { ...empty, id: 'sent', title: '已收到首条消息' }, { ...empty, id: 'unknown' },
       { ...empty, agent: 'codex' }, thread(remote, { agent: 'claude', title: '未命名对话' }),
     ]
     await gateway.storageSet('workspace.sessions', JSON.stringify({
-      [conn.id]: { fingerprint: conn.fp, projects: [laptop, remote], threads: [empty, english, ...kept] },
+      [conn.id]: { fingerprint: conn.fp, projects: [laptop, remote], threads: [empty, english, legacy, ...kept] },
     }))
     setGateway(gateway)
     const key = sessionKey('local', 'claude')
-    const request = vi.fn(async () => ({ data: [], emptySessionIds: [empty.id, english.id, 'sent'] }))
+    const request = vi.fn(async () => ({ data: [], emptySessionIds: [empty.id, english.id, legacy.id, 'sent'] }))
     const session = { key, agent: 'claude', targetId: 'local', rpc: { request }, transport: {}, state: { threads: {} } } as unknown as AgentSession
     useApp.setState({
       connections: [conn], activeId: conn.id, eventsConnected: false, targets, threads: [],

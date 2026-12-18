@@ -219,7 +219,7 @@ export function Sidebar({
   )
   const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
   const hostSort = useSidebarSort(grouped && !keyword ? orderedTargets.map(({ id }) => ({ id, group: 0 })) : [], moveSidebarTarget)
-  const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索会话')
+  const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索对话标题')
   const searchId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -460,7 +460,7 @@ export function Sidebar({
             <Segmented<WorkspaceSearchScope>
               value={searchScope}
               ariaLabel={t('搜索范围')}
-              options={[{ value: 'projects', label: t('项目') }, { value: 'sessions', label: t('会话') }]}
+              options={[{ value: 'projects', label: t('项目') }, { value: 'sessions', label: t('对话') }]}
               className="shrink-0 gap-0.5 rounded-md p-0.5 whitespace-nowrap [&>button]:min-h-6 [&>button]:rounded-sm [&>button]:px-1.5 [&>button]:py-0 [&>button]:text-ui-xs"
               onChange={(scope) => {
                 setSearchScope(scope)

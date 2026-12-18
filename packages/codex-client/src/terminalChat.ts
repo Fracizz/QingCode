@@ -313,7 +313,7 @@ function skillEcho(sendId: string, start: TerminalChatReadResult, text: string, 
 }
 
 function deliveryError(result: TerminalDelivery) {
-  if (result === 'mismatch') return t('会话记录中的正文或图片数量与发送内容不符，已保留草稿。请检查终端，避免重复发送。')
+  if (result === 'mismatch') return t('对话记录中的正文或图片数量与发送内容不符，已保留草稿。请检查终端，避免重复发送。')
   if (result === 'unknown' || result === 'submitted') return t('已提交，暂未核对到完整内容。草稿已保留，请检查终端，避免重复发送。')
   return t('未确认发送，草稿已保留。请先检查终端，避免重复发送。')
 }
@@ -1366,7 +1366,7 @@ export function createTerminalChat(
         if (!blocked && !state.sending && !ready && !actionError) {
           if (!starting && !menuPrompt && notReadySince !== undefined && Date.now() - notReadySince >= LIVE_PROMPT_GRACE_MS) notice = t('请到终端检查提示或未发送的输入。')
         }
-        else if (unavailableSince !== undefined && Date.now() - unavailableSince >= UNAVAILABLE_GRACE_MS) notice = t('尚未读到会话记录，可在终端查看实时输出。')
+        else if (unavailableSince !== undefined && Date.now() - unavailableSince >= UNAVAILABLE_GRACE_MS) notice = t('尚未读到对话记录，可在终端查看实时输出。')
       }
       const { mode: permissionMode, busy: permissionBusy } = terminalPermissionFooter(lines)
       const canCyclePermission = !!permissionMode && !permissionBusy && !!page.permissionCycle && ready && idle
@@ -1891,7 +1891,7 @@ export function createTerminalChat(
         if (cancelled() || !latest || latest.revision !== revision || !state.canCyclePermission) throw new Error()
         if (!reached) {
           if (permission === 'fullAccess') update({ fullAccessAvailable: false })
-          actionError = t('当前会话未提供「{mode}」，已停止切换。', { mode: terminalPermissionLabel(permission) })
+          actionError = t('当前对话未提供「{mode}」，已停止切换。', { mode: terminalPermissionLabel(permission) })
           return false
         }
         if (state.permissionMode !== permission) throw new Error()

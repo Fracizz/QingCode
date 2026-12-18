@@ -92,7 +92,7 @@ export function WorkspaceSearchResults({ query, scope, targets, listRef, onOpen,
           }
         }
         for (const thread of applyThreadPrefs([...threads.values()], prefs?.[targetId])) {
-          if (matches(thread.title, thread.preview, thread.id)) results.push({ project, targetName, thread })
+          if (matches(thread.title)) results.push({ project, targetName, thread })
         }
       }
     }

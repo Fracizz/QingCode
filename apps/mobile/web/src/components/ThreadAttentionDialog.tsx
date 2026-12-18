@@ -28,7 +28,7 @@ export function ThreadAttentionDialog({ onClose }: { onClose: () => void }) {
             const project = thread && projects?.find((item) => item.id === thread.projectId && item.targetId === target.id)
             const open = async () => {
               if ((!thread || !project) && !mobileChatEnabled(useApp.getState().agentSettings, target.id, agent)) {
-                setError(t('请在项目的对话列表中打开此会话。'))
+                setError(t('请从项目的对话列表中打开这条对话。'))
                 return
               }
               const failedToOpen = t('打开对话失败，请稍后重试')

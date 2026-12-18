@@ -124,7 +124,7 @@ export function isChatUnavailableError(err: unknown): boolean {
 }
 
 export function chatUnavailableMessage(): string {
-  return t('当前模式仅支持终端。请在终端中新建或续接会话，或在电脑的终端设置中选择 SDK。')
+  return t('当前模式仅支持终端。请在终端中新建或续接对话，或在电脑的终端设置中选择 SDK。')
 }
 
 export function describeThreadError(message: string): string {

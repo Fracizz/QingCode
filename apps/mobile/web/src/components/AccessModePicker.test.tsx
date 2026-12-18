@@ -123,7 +123,7 @@ it('终端只列三档，完全访问需确认，会话未开放或旧端不提�
     await render(false, true, false)
     await press('权限设置')
     expect(host.querySelector<HTMLButtonElement>('[aria-label="完全访问"]')?.disabled).toBe(true)
-    expect(host.querySelector('dialog')?.textContent).toContain('当前 Claude 会话未开放完全访问。')
+    expect(host.querySelector('dialog')?.textContent).toContain('当前 Claude 对话未开放完全访问。')
     await render(true)
     expect(host.querySelector('dialog')).toBeNull()
     await render(false, false)

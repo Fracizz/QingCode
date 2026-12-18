@@ -120,7 +120,7 @@ export default {
   '全部项目': 'All projects',
   '已移除的项目': 'Removed projects',
   '集中查看所有已连接目标上的定时任务。调度在目标机执行。': 'Scheduled tasks on all connected hosts. Tasks run on their host.',
-  '返回对话': 'Back to sessions',
+  '返回对话': 'Back to chats',
   '状态': 'Status',
   '需要处理': 'Needs attention',
   '以下目标未连接，连接后显示其定时任务：{names}': 'Connect these hosts to show their scheduled tasks: {names}',
