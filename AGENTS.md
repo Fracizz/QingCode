@@ -33,6 +33,8 @@
 - Node 侧仅用内置模块和任务卡允许的已装依赖。禁止运行 `pnpm install`、`pnpm add`、`npm install` 或下载资源。任何 `package.json`、`pnpm-lock.yaml` 和根配置均不得修改。缺依赖时报告名称和用途，由总管处理。
 - 旧项目 `D:\code\qingcode` 只读。禁止执行 `git commit`、`git push`、`git checkout`、`git stash`，由总管审查后提交。
 
+- 提交时禁止给 Claude、Cursor、Codex 添加 `Co-authored-by` 署名，保留真实协作者。新克隆在仓库根运行 `git config --local core.hooksPath .githooks` 启用提交消息过滤。
+
 ## 开发与验收
 
 以下命令从仓库根运行。桌面联调用 `pnpm dev`，它先构建 server，再启动 Electron。
