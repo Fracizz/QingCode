@@ -351,6 +351,7 @@ public final class NativeBridge {
       return result;
     }
     if ("updates.progress".equals(method)) return AppUpdateDownloadService.status();
+    if ("updates.cancel".equals(method)) return AppUpdateDownloadService.cancel();
     if ("updates.install".equals(method)) return updates.install(params);
     if ("storage.get".equals(method)) return storageGet(params);
     if ("storage.set".equals(method)) return storageSet(params);

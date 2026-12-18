@@ -23,6 +23,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const [downloaded, setDownloaded] = useState<string>()
   const [phase, setPhase] = useState<Phase>()
   const activeOperation = useRef(false)
+  const downloadRun = useRef(0)
   const [error, setError] = useState<string>()
   const [locale, setLocale] = useState(getLocale)
   const installerReady = Boolean(update && downloaded === update.version)
@@ -66,19 +67,30 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   }, [requestState, ready])
 
   const download = async (source: UpdateSource) => {
-    if (!update || phase || activeOperation.current) return
+    if (!update) return
+    // 下载中允许改选另一来源，主进程会中断旧下载；其他操作进行时忽略。
+    const switching = phase?.kind === 'downloading' && phase.progress.stage === 'downloading' && phase.source !== source
+    if (!switching && (phase || activeOperation.current)) return
+    const run = ++downloadRun.current
+    const current = () => downloadRun.current === run
     activeOperation.current = true
-    const report = (progress: AppUpdateDownloadProgress) => setPhase({ kind: 'downloading', source, progress })
+    const report = (progress: AppUpdateDownloadProgress) => {
+      if (current()) setPhase({ kind: 'downloading', source, progress })
+    }
     setError(undefined)
     report({ stage: 'downloading', received: 0, total: update.assets.find((asset) => asset.source === source)?.size })
     try {
-      if (!(await window.qn?.updates?.download(update.version, source, report))) throw new Error()
+      const ok = await window.qn?.updates?.download(update.version, source, report)
+      if (!current()) return
+      if (!ok) throw new Error()
       setDownloaded(update.version)
     } catch {
-      setError(t('下载或校验更新失败，请重试。'))
+      if (current()) setError(t('下载或校验更新失败，请重试。'))
     } finally {
-      activeOperation.current = false
-      setPhase(undefined)
+      if (current()) {
+        activeOperation.current = false
+        setPhase(undefined)
+      }
     }
   }
 
@@ -114,6 +126,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     : installerReady ? t('安装包已校验，可以安装') : undefined
   const [preferred, ...mirrors] = update ? orderUpdateSources(update.assets, getLocale()) : []
   const sources = preferred ? [...mirrors, preferred] : []
+  const alternatives = progress && downloading ? sources.filter((asset) => asset.source !== phase.source) : []
   const notes = update?.notes[locale] ?? update?.notes[locale === 'zh' ? 'en' : 'zh']
 
   return (
@@ -146,6 +159,11 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
             {installing && <p className="pl-[23px] text-ui-xs text-qn-muted">{t('覆盖安装完成后将自动打开新版。')}</p>}
           </div>}
           {update && !installing && <div className="flex flex-wrap justify-end gap-2">
+            {alternatives.map((asset) => (
+              <button key={asset.source} type="button" className="qn-button-subtle" onClick={() => void download(asset.source)}>
+                {t('改从 {source} 下载', { source: asset.source })}
+              </button>
+            ))}
             <button type="button" className="qn-button-subtle" onClick={() => setOpen(false)}>
               {downloading ? t('后台下载') : t('稍后')}
             </button>

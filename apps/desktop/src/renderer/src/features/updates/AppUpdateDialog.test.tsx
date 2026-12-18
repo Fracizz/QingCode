@@ -99,3 +99,49 @@ it('关闭两项后启动与定时均不检查，手动检查仍可用', async (
     sessionStorage.clear()
   }
 })
+
+it('下载中可改从另一来源下载，旧下载的结果和进度不再覆盖界面', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const runs: Array<{ source: string; report: Parameters<AppUpdatesApi['download']>[2]; finish: (ok: boolean) => void }> = []
+  const updates = {
+    check: vi.fn<AppUpdatesApi['check']>().mockResolvedValue({
+      version: '0.1.0',
+      notes: { zh: '升级说明' },
+      assets: [
+        { source: 'GitHub', name: 'setup.exe', url: 'https://example.test/setup.exe', size: 1024 },
+        { source: 'Gitee', name: 'setup.exe', url: 'https://example.test/gitee.exe', size: 1024 },
+      ],
+    }),
+    download: vi.fn<AppUpdatesApi['download']>().mockImplementation((_version, source, report) =>
+      new Promise((finish) => { runs.push({ source, report, finish }) })),
+    install: vi.fn<AppUpdatesApi['install']>(),
+  } satisfies AppUpdatesApi
+  vi.stubGlobal('qn', { platform: 'win32', updates })
+  const click = async (label: string) => {
+    const target = [...document.querySelectorAll('button')].find((item) => item.textContent === label)
+    expect(target).toBeDefined()
+    await act(() => target!.click())
+  }
+  const status = () => document.querySelector('[role="status"]')?.textContent
+
+  try {
+    await act(() => root.render(<AppUpdateDialog ready />))
+    await act(() => checkForAppUpdates())
+    await click('从 GitHub 下载')
+    expect(status()).toBe('正在从 GitHub 下载')
+    await click('改从 Gitee 下载')
+    expect(runs.map((run) => run.source)).toEqual(['GitHub', 'Gitee'])
+    await act(() => runs[0]!.report({ stage: 'downloading', received: 900, total: 1024 }))
+    await act(() => runs[0]!.finish(false))
+    expect(status()).toBe('正在从 Gitee 下载')
+    expect(document.body.textContent).not.toContain('下载或校验更新失败')
+    await act(() => runs[1]!.finish(true))
+    expect(status()).toBe('安装包已校验，可以安装')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
