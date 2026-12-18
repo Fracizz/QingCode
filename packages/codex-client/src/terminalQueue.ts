@@ -10,6 +10,8 @@ type Submit = (text: string, options: {
   images: string[]
   turn?: string
   queued: true
+  /** 即将向终端写入任何内容。未调用就返回 false 时，终端原样未动，可以放心重试。 */
+  onWrite: () => void
   /** 即将写回车。此后即使返回 false，内容也可能已送达。 */
   /** 写回车前调用；随后确知请求在写入前就被拒绝时以 false 再次调用，正文留在队列里正常重试。 */
   onAttempt: (attempted?: boolean) => void
@@ -54,6 +56,9 @@ export class ChatQueue {
   private suspended?: string
   /** 原轮内连续未能写入终端的次数。偶发的读屏或版本竞争自动重试，屡次失败再交给用户。 */
   private retries = 0
+  /** 尚未写入任何内容就放弃的连续次数（读屏未就绪、输入版本刚变化）。终端没有被动过，一直重试，只逐步放慢。 */
+  private deferrals = 0
+  private retryAt = 0
   /** 显式暂停的次数。发送期间被暂停（接管、换轮、编辑）就不再自动重试。 */
   private pauses = 0
   turn?: string
@@ -77,7 +82,7 @@ export class ChatQueue {
   pause() {
     this.epoch++
     this.pauses++
-    this.retries = 0
+    this.retries = this.deferrals = this.retryAt = 0
     if (!this.turn && !this.suspended) return
     this.turn = this.suspended = undefined
     this.update({ queuePaused: !!this.items.length })
@@ -99,7 +104,7 @@ export class ChatQueue {
     const saved = this.suspended
     if (!saved) return
     if (broken || (turn !== saved && (turn || !pending))) return this.pause()
-    if (pending || !ready || this.busy || this.unverified || !this.items.length) return
+    if (pending || !ready || Date.now() < this.retryAt || this.busy || this.unverified || !this.items.length) return
     this.suspended = undefined
     this.turn = saved
   }
@@ -219,6 +224,7 @@ export class ChatQueue {
     // 引导和插入在原行按钮上显示进度，保留原行。
     this.update({ queueBusy: true, ...(mode ? {} : visibleQueue(batch, index ?? 'all')) })
     let attempted = false
+    let wrote = false
     let received = false
     let late: (() => void) | undefined
     let deliveredTurn: string | undefined
@@ -233,10 +239,10 @@ export class ChatQueue {
         ...(index !== undefined && this.snapshot?.itemDelivery ? { action: 'claimItem', index } : { action: 'claim' }) })
       if (this.active() && this.epoch === epoch) {
         const onAttempt = (value = true) => { attempted = value }
-        if (await submit(text, { images, turn, queued: true, onAttempt, onLateConfirmation: confirmed })) received = true
+        if (await submit(text, { images, turn, queued: true, onWrite: () => { wrote = true }, onAttempt, onLateConfirmation: confirmed })) received = true
       }
       if (received || !attempted) {
-        const retryTurn = !received && pauses === this.pauses && (!turn || this.retries < 2) ? scheduled : undefined
+        const retryTurn = !received && pauses === this.pauses && (!turn || !wrote || this.retries < 2) ? scheduled : undefined
         const nextTurn = received ? deliveredTurn ?? (mode === 'steer' || compact ? scheduled : undefined) : retryTurn
         const next = claim && request && await request({ ...this.binding, action: received ? 'complete' : 'release', version: claim.version,
           ...(claim.sharedTurn && nextTurn ? { turn: nextTurn } : {}) })
@@ -244,9 +250,12 @@ export class ChatQueue {
         // 用下一次回读取证。重绘和短暂不可写会挂起，换轮或接管使旧轮次失效。
         if (!received && this.scheduledTurn) this.suspend()
         if (received) {
-          this.retries = 0
+          this.retries = this.deferrals = this.retryAt = 0
           this.rpc.queueDelivered?.(images)
-        } else this.retries = turn && this.scheduledTurn ? this.retries + 1 : 0
+        } else if (!turn || !this.scheduledTurn) this.retries = this.deferrals = this.retryAt = 0
+        else if (wrote) this.retries++
+        // 前两次随下一次回读立即重试，之后放慢，也给其他端留出领取的时间。
+        else if (++this.deferrals > 2) this.retryAt = Date.now() + Math.min(15_000, 1000 * 2 ** (this.deferrals - 3))
         return received
       }
       // 回车已写出但未确认。不释放领取，任何一端都不能马上重发。迟到回执由本端完成领取，

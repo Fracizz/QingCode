@@ -23,7 +23,7 @@ import { matchingSkills, type SkillItem } from '../skills'
 import { matchingSlashCommands, matchingTerminalCommands } from '../slashCommands'
 import type { AgentKind, Project } from '../types'
 import { InputHistoryDialog } from './InputHistoryDialog'
-import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
+import { ComposerImages } from './ComposerImages'
 import { Button, Dialog, LoadingIcon } from './ui'
 import { toast } from '../toast'
 
@@ -167,7 +167,7 @@ export function Composer({
   const editorHost = useAtomicComposer(textarea, mirror, () => setCaret(textarea.current?.selectionStart ?? null))
   const pendingCaret = useRef<number | null>(null)
   // 终端聊天每次渲染都传入新的图片数组，按文件名缓存，避免反复重建标签。
-  const imageNames = JSON.stringify((terminal?.images ?? images).map(({ name }) => name))
+  const imageNames = JSON.stringify((terminal?.images ?? queuedEdit?.images ?? images).map(({ name }) => name))
   const { imageTokens, imagePattern } = useMemo(() => {
     const imageTokens = new Map((JSON.parse(imageNames) as string[]).map((name) => [imagePlaceholder(name), name]))
     return { imageTokens, imagePattern: attachmentTextPattern(imageTokens.keys()) }
@@ -618,24 +618,12 @@ export function Composer({
         )}
         {/* 附件放进输入框内：方形缩略图 + 右上角移除角标，与常见聊天应用一致。 */}
         {previews.length > 0 && (
-          <ImagePreviewGroup key={draftKey}>
-            <ul className="qn-composer-images" aria-label={t('图片附件')}>
-              {previews.map((image, index) => (
-                <li className="qn-composer-image" key={terminal || queuedEdit?.images ? index : image.name}>
-                  {image.preview ? <ImageThumbnail src={image.preview} alt={image.name} className="qn-composer-image-img" buttonRef={(button) => {
-                    const token = imagePlaceholder(image.name)
-                    if (button) imagePreviewTriggers.current.set(token, button)
-                    else imagePreviewTriggers.current.delete(token)
-                  }} /> : <span className="block max-w-40 truncate px-2 py-3 text-sm">{image.name}</span>}
-                  <button type="button" className="qn-composer-image-remove" disabled={!terminal && (disabled || sending || picking)}
-                    onClick={image.remove}
-                    aria-label={terminal || queuedEdit?.images ? t('移除图片 {name}', { name: image.name }) : t('移除 {name}', { name: image.name })}>
-                    <X size={12} strokeWidth={2.5} aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </ImagePreviewGroup>
+          <ComposerImages key={draftKey} triggers={imagePreviewTriggers} disabled={!terminal && Boolean(disabled || sending || picking)}
+            images={previews.map((image, index) => {
+              const indexed = terminal || queuedEdit?.images
+              return { ...image, key: indexed ? index : image.name,
+                removeLabel: indexed ? t('移除图片 {name}', { name: image.name }) : t('移除 {name}', { name: image.name }) }
+            })} />
         )}
         <div className="qn-composer-editor relative" data-composing={imeActive || undefined}>
           <div ref={editorHost} className="qn-atomic-host" onKeyDownCapture={onKeyDown} />
@@ -684,9 +672,9 @@ export function Composer({
                 if (kind === 'text') return <span key={index} aria-hidden>{token}</span>
                 const image = kind === 'attachment'
                 const skill = image ? undefined : styledSkills.find((entry) => entry.name === token.slice(1))
-                // 恢复的终端草稿只有文件名，没有可打开的预览。
-                const previewable = !terminal || terminal.images.some(({ name, preview }) => preview && name === imageTokens.get(token))
-                const open = image ? previewable ? () => imagePreviewTriggers.current.get(token)?.click() : undefined
+                // 恢复的终端草稿和排队图片可能只有文件名，没有可打开的预览。
+                const previewable = previews.some(({ name, preview }) => preview && name === imageTokens.get(token))
+                const open = image ? previewable ? () => imagePreviewTriggers.current.get(imageTokens.get(token)!)?.click() : undefined
                   : skill?.path && onOpenSkill ? () => onOpenSkill(skill.path) : undefined
                 const label = <>{token}<i aria-hidden><span data-label={image ? token.slice(1, -1) : token}>{image && <ImageIcon className="qn-reference-icon" />}</span></i></>
                 const className = image ? 'qn-composer-attachment-reference qn-composer-image-reference' : 'qn-composer-skill-reference'

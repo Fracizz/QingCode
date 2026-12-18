@@ -300,7 +300,6 @@ export default {
   '更新 {version} 已下载，可在「关于与更新」中安装。': 'Update {version} is ready to install in About & updates.',
   '无法启动后台下载，请回到应用前台重试': 'Could not start the background download. Return to the app and try again.',
   '下载或校验更新失败，请重试。': 'Could not download or verify the update. Try again.',
-  '从本地 APK 更新': 'Update from local APK',
   '更新源地址无效': 'Invalid update source URL',
   '安装包校验失败': 'Package integrity check failed',
   '安装包版本与发布版本不一致': 'The package version does not match the release',

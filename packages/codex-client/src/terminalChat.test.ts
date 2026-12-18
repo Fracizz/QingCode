@@ -2820,6 +2820,46 @@ describe('Claude 终端聊天下一轮排队', () => {
     chat.dispose()
   })
 
+  it('收尾阶段多次未能开始写入时不转为暂停，画面稳定后自动发送一次', async () => {
+    const { chat, page, state, read, input, show } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    const original = read.getMockImplementation()!
+    let failures = 0
+    read.mockImplementation(async (...args) => {
+      // 每次自动发送的首次回读都遇到重绘，随后画面恢复，前后共五次。
+      if (state().sending && failures < 5) {
+        failures++
+        show(null)
+        setTimeout(() => show(lines()), 50)
+      }
+      return original(...args)
+    })
+    page.status = { state: 'done', source: 'hook' }
+    for (let i = 0; i < 60 && state().queued?.length !== 0; i++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(state().queuePaused).toBeFalsy()
+    }
+    expect(failures).toBe(5)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    expect(state()).toMatchObject({ queued: [], error: null })
+    chat.dispose()
+  })
+
+  it('历史游标失效只挂起，排队标识未变时照常发送', async () => {
+    const { chat, page, state, input } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    page.reset = true
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().queuePaused).toBeFalsy()
+    expect(input).not.toHaveBeenCalled()
+    page.reset = undefined
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    expect(state().queued).toEqual([])
+    chat.dispose()
+  })
+
   it('排队消息已写回车但未确认时只留在队列待核对，聊天里不再重复显示气泡', async () => {
     const { chat, page, state, input } = await working()
     expect(chat.enqueue?.('待发送')).toBe(true)

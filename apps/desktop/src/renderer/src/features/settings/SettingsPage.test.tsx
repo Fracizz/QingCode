@@ -251,7 +251,7 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
     const history = host.querySelector('[aria-label="目标机历史用量"]')
     expect(history?.textContent).toContain('来源 ccusage')
     expect(history?.textContent).toContain('读取时间')
-    expect(history?.textContent).toContain('统计时区 Asia/Shanghai')
+    expect(history?.textContent).toContain('统计时区Asia/Shanghai')
     expect(host.textContent).toContain('50tokens')
     expect(request).not.toHaveBeenCalledWith('plugins.status', expect.anything())
     const range = [...history!.querySelectorAll('button')].find((button) => button.textContent === '近 15 天')!

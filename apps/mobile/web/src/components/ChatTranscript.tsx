@@ -36,7 +36,7 @@ type ChatTranscriptProps = {
   requestsOffline: boolean
   replyOffline: boolean
   onQuote: (text: string) => void
-  revisionFor: (itemId: string) => { onResend?: (text: string, attachments: UserInput[]) => Promise<boolean>; resendNote?: string; revisionScope?: string }
+  revisionFor: (itemId: string) => { onResend?: (text: string, attachments: UserInput[], removedImages?: readonly number[]) => Promise<boolean>; resendNote?: string; revisionScope?: string }
   forkAction: (itemId: string) => (() => void) | undefined
 }
 

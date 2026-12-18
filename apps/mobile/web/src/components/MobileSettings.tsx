@@ -200,7 +200,6 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const [chatFont, setChatFont] = useState(readChatFont)
   const [localError, setLocalError] = useState<string | null>(null)
   const [version, setVersion] = useState<string | null>(null)
-  const [installing, setInstalling] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const background = useApp((state) => state.backgroundConnectionEnabled)
   const deviceId = useApp((state) => state.activeId)
@@ -357,19 +356,6 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
     else setLocalError(t('部分离线对话缓存未能清除'))
   }
 
-  const installLocalApk = async () => {
-    setError(null)
-    setInstalling(true)
-    try {
-      const result = await callDevice<{ started: boolean }>('updates.install', {}, 300_000)
-      if (result.started) toast(t('在 Android 系统界面中确认安装。'))
-    } catch (err) {
-      setError(friendlyError(err, t('无法安装所选 APK')))
-    } finally {
-      setInstalling(false)
-    }
-  }
-
   return (
     <Dialog title={t('应用设置')} onClose={onClose} placement="full">
       <div className="qn-settings">
@@ -377,7 +363,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
         <SettingGroup title={t('外观')}>
           {/* i18n-ignore: 语言入口固定双语，看不懂当前语言时也能找到 */}
           <ChoiceRow icon={Languages} title="语言 / Language" value={readLocalePreference()} options={languages}
-            disabled={installing} onChange={changeLanguage} />
+            onChange={changeLanguage} />
           <ChoiceRow icon={Palette} title={t('主题')} value={theme} options={themes}
             onChange={(value) => reportLocalSave(update({ theme: value }))} />
           <SwitchRow icon={Moon} title={t('跟随系统深色模式')} checked={followSystemDark}
@@ -510,16 +496,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             {version && <span className="qn-setting-value">{version}</span>}
           </div>
           {native && (
-            <button type="button" className="qn-setting-row qn-setting-link" disabled={installing} onClick={checkForAppUpdates}>
+            <button type="button" className="qn-setting-row qn-setting-link" onClick={checkForAppUpdates}>
               <RowIcon icon={Download} />
               <RowText title={t('检查更新')} />
-              <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
-            </button>
-          )}
-          {native && (
-            <button type="button" className="qn-setting-row qn-setting-link" disabled={installing} onClick={() => void installLocalApk()}>
-              <RowIcon icon={Download} />
-              <RowText title={t('从本地 APK 更新')} />
               <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
             </button>
           )}

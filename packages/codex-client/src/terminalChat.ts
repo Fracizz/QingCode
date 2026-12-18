@@ -1374,9 +1374,10 @@ export function createTerminalChat(
       // 停止后退回或暂存后恢复的旧消息会一直留在输入框。标识未变说明没有人正在终端里输入，清除旧消息或由 CLI 暂存草稿后照常代发。
       const keepQueue = inputReady && !blocked && !page.reset &&
         (working || (ended && (!lines || prompt === '' || (draftSettled && canStashPrompt))))
-      const broken = page.reset || (!pendingTurn && (!hooked || (!working && !blocked && !ended))) ||
+      // 会话文件换位置或重写只让历史游标失效，是否仍是原轮由排队标识判断。本次先挂起，下次回读再继续。
+      const broken = (!pendingTurn && (!hooked || (!working && !blocked && !ended))) ||
         (draftSettled && !canStashPrompt)
-      const waiting = !hookTurn && (pendingTurn || hooked && (working || blocked))
+      const waiting = !hookTurn && (page.reset || pendingTurn || hooked && (working || blocked))
       if (queue.turn && (broken || (!!hookTurn && queue.turn !== hookTurn))) pauseQueue()
       else if (queue.turn && (!keepQueue || waiting)) suspendQueue()
       else queue.reconcile(hookTurn, keepQueue, broken, waiting)
@@ -1721,7 +1722,7 @@ export function createTerminalChat(
     }
   }
 
-  async function submit(text: string, { allowStash = false, images = [], imagePreviews, stop = false, permission, onAttempt, onLateConfirmation, turn, setting, live, effortStatus = false, queued = false }: {
+  async function submit(text: string, { allowStash = false, images = [], imagePreviews, stop = false, permission, onWrite, onAttempt, onLateConfirmation, turn, setting, live, effortStatus = false, queued = false }: {
     allowStash?: boolean
     live?: 'steer' | 'insert'
     /** 来自排队：失败时正文仍留在队列，不再另显示失败气泡。 */
@@ -1730,6 +1731,7 @@ export function createTerminalChat(
     imagePreviews?: string[]
     stop?: boolean
     permission?: TerminalPermissionMode
+    onWrite?: () => void
     onAttempt?: (attempted?: boolean) => void
     onLateConfirmation?: (nextTurn?: string) => void
     turn?: string
@@ -1773,6 +1775,8 @@ export function createTerminalChat(
     if (skill) text = text.replace(/^(\S+)\s+/u, '$1 ')
     if (!stop && !command && isTerminalDirective(text, state.pathMessages)) {
       actionError = t('请在终端中输入命令。')
+      // 这类正文重试也不会成功，交给用户修改。
+      if (queued) pauseQueue()
       update({ error: actionError })
       return false
     }
@@ -1862,6 +1866,7 @@ export function createTerminalChat(
       const writeInput = async (action: TerminalChatInputParams['action'], body?: string, screenSeq?: number) => {
         // 请求一旦发出，目标可能已写入终端。此后失败须让用户核对输入框，只能用同一版本和发送 ID 重发原请求。
         wrote = true
+        onWrite?.()
         const params = { ...binding, revision, sendId, action, text: body, ...(screenSeq === undefined ? {} : { screenSeq }) }
         // 暂存和清除草稿只认当时那一帧画面，不重发。
         const result = await (patient && action !== 'stashPrompt' && action !== 'clearSentPrompt' ? sendInput(params, cancelled) : rpc.input(params))

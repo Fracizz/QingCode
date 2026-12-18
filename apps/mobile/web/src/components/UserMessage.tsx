@@ -3,16 +3,17 @@ import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/co
 import { useMessageRevision } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
-import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes,
+import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, removePlaceholder,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft,
   type ItemView, type UserInput } from '@qn/codex-client'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
+import { ComposerImages } from './ComposerImages'
 import { ImagePreviewGroup } from './ImageThumbnail'
 import { MessageActions, MessageCopyButton } from './MessageActions'
 import { canPreviewMessageImage, FileActionsContext, MessageImage } from './MessageMarkdown'
 import { Button, Dialog, LoadingIcon } from './ui'
 
-export type Resend = (text: string, attachments: UserInput[]) => Promise<boolean>
+export type Resend = (text: string, attachments: UserInput[], removedImages?: readonly number[]) => Promise<boolean>
 export type ContinueAction = { disabled: boolean; onClick: () => void }
 
 /** 用户消息超过 8 行或 600 字时折叠（参考 Orca 手机版），粘贴的大段日志不再占满屏幕。 */
@@ -39,6 +40,7 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
   const [menu, setMenu] = useState(false)
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
+  const editPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills, item.images?.length)
   const timestamp = formatSentTime(item.sentAt)
   const body = userMessageDraft(parsed)
@@ -59,16 +61,28 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
     const open = preview ? () => imagePreviewTriggers.current.get(index)?.click()
       : fileActions && location && isImagePath(location.path) ? () => fileActions.openFile(location) : undefined
     if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview, imageIndex: index })
-    return { src, alt: parsed.images[index] ?? t('附件图片 {index}', { index: index + 1 }) }
+    return { src, name, preview, alt: parsed.images[index] ?? t('附件图片 {index}', { index: index + 1 }) }
   })
   const parts = sentMessageParts(parsed.text, parsed.skills, item.answeredQuestions)
   const hasBody = Boolean(body)
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
-  const localImage = attachments.some((item) => item.type === 'localImage')
-  const revision = edit === null ? null : editUserMessage(item, joinDraftQuotes(edit.quotes, edit.body, parsed.skills))
+  const revision = edit === null ? null : editUserMessage(item, joinDraftQuotes(edit.quotes, edit.body, parsed.skills), edit.removedImages)
+  const localImage = (revision?.attachments ?? attachments).some((item) => item.type === 'localImage')
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
   const canSave = Boolean(onResend && revision && !localImage && (revision.text.trim() || revision.attachments.length))
+  const removedImages = edit?.removedImages ?? []
+  const editImages = images.flatMap(({ src, name, preview }, index) => removedImages.includes(index) ? []
+    : [{ index, name: name || t('附件图片 {index}', { index: index + 1 }), preview: preview ? src : undefined }])
+  const changeBody = (next: string) => {
+    if (!edit) return
+    // 与输入框一致：删掉最后一个标签，同时移除它代表的图片。
+    const gone = editImages.filter(({ name }) => {
+      const label = attachmentReferenceText(name)
+      return edit.body.includes(label) && !next.includes(label)
+    })
+    setBody(next, gone.length ? [...removedImages, ...gone.map(({ index }) => index)] : undefined)
+  }
   const startEdit = onResend ? () => begin(parsed.text, parsed.skills) : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
@@ -103,7 +117,8 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
 
   async function resend() {
     if (!onResend || !revision || !canSave) return
-    await submit(() => onResend(revision.text, revision.attachments))
+    await submit(() => removedImages.length ? onResend(revision.text, revision.attachments, removedImages)
+      : onResend(revision.text, revision.attachments))
   }
 
   return (
@@ -226,8 +241,16 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
                 </label>
               </div>
             ))}
-            <RevisionEditor className="qn-input" label={t('修改消息')} value={edit.body} skills={skillTokens}
-              disabled={saving} onChange={setBody} />
+            {editImages.length > 0 && <div className="mb-2">
+              <ComposerImages triggers={editPreviewTriggers} disabled={saving} images={editImages.map(({ index, name, preview }) => ({
+                key: index, name, preview, removeLabel: t('移除图片 {name}', { name }),
+                remove: () => setBody(removePlaceholder(attachmentDraftText(edit.body, [{ name }]), name), [...removedImages, index]),
+              }))} />
+            </div>}
+            <RevisionEditor images={editImages.map(({ name, preview }) => ({
+              name, label: t('查看图片：{alt}', { alt: name }), open: preview ? () => editPreviewTriggers.current.get(name)?.click() : undefined,
+            }))} className="qn-input" label={t('修改消息')} value={edit.body} skills={skillTokens}
+              disabled={saving} onChange={changeBody} />
             {resendNote && <p className="mt-2 text-xs text-qn-muted">{resendNote}</p>}
             {localImage && <p className="mt-2 text-xs text-qn-warn">{t('此消息含目标机本地图片，请在电脑上重发。')}</p>}
             {edit.failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}

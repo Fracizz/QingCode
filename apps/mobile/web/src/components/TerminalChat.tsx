@@ -14,13 +14,16 @@ import {
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
+import { serverRpc } from '../client'
+import { imageDataUrl } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
+import { parseFsRead, viewKind } from '../viewer'
 import { AccessModePicker } from './AccessModePicker'
-import { mobileTerminalQueueControls } from './ChatQueueActions'
+import { mobileTerminalQueueControls, QueueImageLoader } from './ChatQueueActions'
 import { ChatReadingArea } from './ChatReadingArea'
 import { ChatSurface } from './ChatSurface'
 import { ContextUsage } from './ContextUsage'
@@ -32,6 +35,7 @@ import { useRememberTerminalModel } from '../terminalModelPrefs'
 import { toast } from '../toast'
 import type { Project } from '../types'
 import { TranscriptRows } from './ChatTranscript'
+import { canPreviewMessageImage } from './MessageMarkdown'
 import { StatusButtons } from './StatusDock'
 import { usePendingAttention } from './pendingCards'
 import type { FileActions } from './MessageItem'
@@ -200,6 +204,16 @@ export function TerminalChat({
   const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, isTerminalQuestion(decision))
   const canInput = visible && ready && terminalWritable && !blocked
   const queueDisabled = !canInput || uploading || composing || !!action
+  // 与点开图片查看走同一个只读接口，项目外的文件由电脑端网关按原规则拒绝。
+  const loadQueueImage = useCallback(async (path: string) => {
+    const { activeId, connections } = useApp.getState()
+    const connection = activeId === desktopId ? connections.find((entry) => entry.id === desktopId) : undefined
+    if (!connection) return null
+    const file = parseFsRead(await serverRpc(connection, { targetId, method: 'fs.read', params: { path, encoding: 'base64' } }), path)
+    if (!file || file.truncated || viewKind(file) !== 'image') return null
+    const src = imageDataUrl(file.content, path)
+    return canPreviewMessageImage(src) ? src : null
+  }, [desktopId, targetId])
   const queueEdit = useTerminalQueueEdit(state, controller, queueDisabled)
   const revisionScope = JSON.stringify(['terminal', desktopId, id, targetId, termId, sessionId])
   const history = useTerminalHistory({
@@ -431,13 +445,13 @@ export function TerminalChat({
           )}
         </TranscriptRows>
       </ChatReadingArea>}
-      queue={<TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls} newChat={queueNewChat}
+      queue={<QueueImageLoader value={loadQueueImage}><TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls} newChat={queueNewChat}
           hasAttachments={!!draft.images.length} editor={queueEdit}
           disabled={queueDisabled}
           setDraft={(text) => {
             setDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }))
             input.current?.focus()
-          }} />}
+          }} /></QueueImageLoader>}
       notices={<>
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
         {working && !blocked && !canQueue && !unsupportedCommand && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&

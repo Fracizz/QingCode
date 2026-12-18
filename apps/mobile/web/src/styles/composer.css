@@ -51,6 +51,14 @@
   object-fit: cover;
 }
 
+/* 没有预览时用同尺寸的图标占位，读到图片后不会挤动输入框。 */
+.qn-composer-image-empty {
+  display: grid;
+  place-items: center;
+  background: var(--color-qn-raised);
+  color: var(--color-qn-muted);
+}
+
 /* 触控区 28px，可见圆 20px（背景裁到内容区），压在缩略图右上角。 */
 .qn-composer-image-remove {
   position: absolute;
