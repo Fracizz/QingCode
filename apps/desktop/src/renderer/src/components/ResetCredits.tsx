@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { resetCreditExpiry, resetCreditText, t, unlistedResetCredits, type ResetCredit } from '@qn/codex-client'
+import { displayedResetCredits, hasQuotaReading, resetCreditExpiry, resetCreditText, t, unlistedResetCredits, type ResetCredit } from '@qn/codex-client'
 import type { RateLimitEntry } from '../lib/rateLimitsEntry'
 import { useRateLimits } from '../store/rateLimits'
 import { Modal } from './ui'
@@ -19,10 +19,12 @@ export function ResetCredits({ targetId, entry, opened, now }: {
   const [showCards, setShowCards] = useState(false)
   // credit 为 null 表示后端没给明细，由 Codex 选卡。
   const [confirm, setConfirm] = useState<{ targetId: string; credit: ResetCredit | null } | null>(null)
-  const summary = entry?.resetCredits
+  const { summary, stale } = displayedResetCredits(entry?.resetCredits, entry?.cachedResetCredits, now)
   const notice = entry?.resetNotice
   const busy = entry?.resetting === true
-  if (!summary && !notice) return null
+  // 有额度但从未读过重置卡时给出提示，避免看起来像没有卡。
+  const unread = summary === undefined && hasQuotaReading(entry?.snapshot) && !entry?.loading
+  if (!summary && !notice && !unread) return null
   const unlisted = summary ? unlistedResetCredits(summary) : 0
   const pending = confirm?.targetId === targetId ? confirm : null
   const collapsible = (summary?.availableCount ?? 0) > 1
@@ -33,7 +35,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
     <button
       type="button"
       className="qn-button-subtle shrink-0 px-2 py-1 text-ui-sm disabled:opacity-40"
-      disabled={!opened || busy || credit?.redeeming === true}
+      disabled={!opened || busy || stale || credit?.redeeming === true}
       onClick={() => setConfirm({ targetId, credit })}
     >
       {busy || credit?.redeeming ? t('使用中…') : label}
@@ -74,6 +76,11 @@ export function ResetCredits({ targetId, entry, opened, now }: {
           ? <div className="mt-1.5 flex justify-end">{useButton(null, t('使用一张'))}</div>
           : <div className="mt-1.5 text-ui-sm text-qn-muted">{t('另有 {count} 张未列出明细', { count: unlisted })}</div>)}
       </div>
+      {(unread || (stale && summary && summary.availableCount > 0)) && (
+        <div className="mt-1.5 text-ui-sm text-qn-muted">
+          {unread ? t('重置卡需刷新后查看') : t('这是上次读取的重置卡，刷新后可使用')}
+        </div>
+      )}
       {notice && <div role="status" className={`mt-1.5 text-ui-sm ${noticeClass[notice.tone]}`}>{notice.text}</div>}
       {pending && (
         <Modal
@@ -87,7 +94,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
               <button
                 type="button"
                 className="qn-button disabled:opacity-40"
-                disabled={!opened || busy}
+                disabled={!opened || busy || stale}
                 onClick={() => {
                   setConfirm(null)
                   void consume(targetId, pending.credit?.id ?? null)

@@ -53,6 +53,25 @@ export function pickResetCredits(response: unknown): ResetCredits | null {
   return { availableCount, credits }
 }
 
+/** 解析本地缓存里的重置卡。undefined 表示没有读过或缓存无效。 */
+export function parseStoredResetCredits(value: unknown): ResetCredits | null | undefined {
+  if (value === null) return null
+  if (!isRecord(value)) return undefined
+  const credits = (Array.isArray(value.credits) ? value.credits : []).filter(isRecord)
+    .map((credit) => ({ ...credit, status: credit.redeeming === true ? 'redeeming' : 'available' }))
+  return pickResetCredits({ rateLimitResetCredits: { ...value, credits } }) ?? undefined
+}
+
+/** 没有实时结果时展示缓存，并去掉已过期的卡。stale 为 true 时只能查看，不能兑换。 */
+export function displayedResetCredits(
+  live: ResetCredits | null | undefined, cached: ResetCredits | null | undefined, now: number,
+): { summary: ResetCredits | null | undefined; stale: boolean } {
+  if (live !== undefined || !cached) return { summary: live === undefined ? cached : live, stale: false }
+  const credits = cached.credits.filter(({ expiresAt }) => expiresAt === null || expiresAt * 1000 > now)
+  const expired = cached.credits.filter((credit) => !credit.redeeming && !credits.includes(credit)).length
+  return { summary: { availableCount: Math.max(0, cached.availableCount - expired), credits }, stale: true }
+}
+
 /** 有可用张数但明细里没有列出的卡数。 */
 export function unlistedResetCredits(summary: ResetCredits): number {
   return Math.max(0, summary.availableCount - summary.credits.filter((credit) => !credit.redeeming).length)

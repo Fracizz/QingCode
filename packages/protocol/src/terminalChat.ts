@@ -228,6 +228,16 @@ export function isTerminalChatSkill(text: string, skills: readonly TerminalChatS
 }
 
 /**
+ * 中文输入常在技能名后直接写参数，如 `/sshctl关闭服务`，CLI 会把整段当成未知命令。
+ * 开头恰好是已知技能名且紧跟非 ASCII 字符时补一个空格，其余正文原样返回。
+ */
+export function separateTerminalSkillArgs(text: string, skills: readonly TerminalChatSkill[] | undefined): string {
+  const match = /^\s*\/([a-zA-Z0-9_:-]+)(?=[^\x00-\x7f\s])/u.exec(text)
+  if (!match || !isTerminalSkillName(match[1]!) || !skills?.some(({ name }) => name === match[1])) return text
+  return match[0] + ' ' + text.slice(match[0].length)
+}
+
+/**
  * 草稿里的 `/` 片段能否补全技能名。正文中段的 `/技能名` 随普通消息发送，由 Claude 自行识别；
  * 以命令开头的草稿只在写命令名，或给技能写参数时补全，避免补出无法提交的嵌套指令。
  */

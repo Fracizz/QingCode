@@ -2,8 +2,6 @@
 export default {
   // 软件更新
   '升级说明语言': 'Release notes language',
-  '正在从 {source} 下载': 'Downloading from {source}',
-  '正在校验安装包…': 'Verifying the installer…',
   '安装包已校验，可以安装': 'Update verified and ready to install',
   '正在检查安装包…': 'Checking package…',
   '正在准备安装更新…': 'Preparing to install the update…',

@@ -1,8 +1,9 @@
 import {
   CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, getLocale, readLocalePreference, saveLocalePreference, t, type LocalePreference,
+  readUpdateChecks, saveUpdateCheck, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
-  ALargeSmall, BatteryCharging, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, ExternalLink, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, ExternalLink, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -154,6 +155,31 @@ function SwitchRow({ icon, title, hint, checked, onChange, disabled }: {
       <RowText title={title} hint={hint} />
       <span className="qn-switch" aria-hidden />
     </button>
+  )
+}
+
+function TelemetrySettings() {
+  const [checks, setChecks] = useState(readUpdateChecks)
+  const [error, setError] = useState(false)
+  const change = (...args: Parameters<typeof saveUpdateCheck>) => {
+    const saved = saveUpdateCheck(...args)
+    if (saved) setChecks(readUpdateChecks())
+    setError(!saved)
+  }
+
+  return (
+    <SettingGroup title={t('遥测')}
+      footnote={t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。')}>
+      <SwitchRow icon={Power} title={t('启动时检查更新')}
+        hint={t('启动应用时检查更新。启动和定期检查合计每 24 小时最多一次。')}
+        checked={checks.startup} onChange={(value) => change('startup', value)} />
+      <SwitchRow icon={Clock} title={t('定期检查更新')}
+        hint={t('从上次自动检查起计时。如果错过检查，下次启动或恢复运行时会补查一次。')}
+        checked={checks.periodic} onChange={(value) => change('periodic', value)} />
+      <ChoiceRow icon={CalendarDays} title={t('检查频率')} value={checks.intervalDays} options={updateIntervalOptions()}
+        disabled={!checks.periodic} onChange={(value) => change('intervalDays', value)} />
+      {error && <Note tone="error" message={t('无法保存更新检查设置，请重试。')} />}
+    </SettingGroup>
   )
 }
 
@@ -444,6 +470,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
         )}
 
         {error && <Note tone="error" message={error} />}
+        {native && <TelemetrySettings />}
         <SettingGroup title={t('关于与更新')}
           footnote={t('QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系。Agent 用量计入你自己的账号。')}>
           <div className="qn-setting-row">

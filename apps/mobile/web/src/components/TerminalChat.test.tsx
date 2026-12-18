@@ -117,7 +117,7 @@ afterEach(async () => {
   vi.mocked(suggestFiles).mockReset()
 })
 
-async function mount(preferred?: 'chat', launch?: MobileTerminalLaunch) {
+async function mount(preferred?: 'chat' | 'terminal', launch?: MobileTerminalLaunch) {
   await act(() => {
     useApp.setState({
       activeId: 'desktop', eventsConnected: true, eventsError: null,
@@ -177,6 +177,43 @@ it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览�
   expect(host.textContent).toContain('在终端审批')
   await act(() => publish({ ...state, items: [user, ...state.items] }))
   expect(progress()).toBeNull()
+})
+
+it('终端发送截图时只有路径也只显示一个文件名，点按行内标签打开原图', async () => {
+  const name = 'Screenshot_2026-12-17-23-49-58-61.jpg'
+  const path = `/work/.qingcode/terminal-paste/upload-${name}`
+  const item = { kind: 'user' as const, id: 'pending-image', text: `偶现这个 [${name}] 问题`, images: [path], pending: true }
+  const openFile = vi.fn()
+  useApp.setState({ openFile })
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, submission: { item }, sending: true, delivery: 'sending' }), dispose() {},
+  }))
+  await mount('chat')
+  await act(() => flushXterm())
+  const bubble = host.querySelector('[data-chat-entry="pending-image"] .qn-user-bubble')!
+  expect(bubble.querySelectorAll('button')).toHaveLength(1)
+  const link = bubble.querySelector<HTMLButtonElement>('button.qn-user-attachment')!
+  expect(link.getAttribute('aria-label')).toBe(`查看图片：${name}`)
+  await act(() => link.click())
+  expect(openFile).toHaveBeenCalledWith({ path }, { targetId: 'local', cwd: '/work' })
+})
+
+it('终端图文混发时保留未引用的路径附件，行内预览仍指向对应的内嵌图片', async () => {
+  const src = 'data:image/png;base64,iVBORw0KGgo='
+  const item = {
+    kind: 'user' as const, id: 'mixed-images', images: ['/work/a.jpg', src, '/work/c.jpg'],
+    text: '对比 [a.jpg] 和 [b.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [a.jpg]\n2. [b.png]\n3. [c.jpg]',
+  }
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, items: [item] }), dispose() {},
+  }))
+  await mount('chat')
+  await act(() => flushXterm())
+  const bubble = host.querySelector('[data-chat-entry="mixed-images"] .qn-user-bubble')!
+  expect(bubble.querySelectorAll('[aria-label="查看图片：a.jpg"]')).toHaveLength(1)
+  expect(bubble.querySelector('button[aria-label="查看图片：c.jpg"]')).toBeTruthy()
+  await act(() => bubble.querySelector<HTMLButtonElement>('button.qn-user-attachment[aria-label="查看图片：b.png"]')!.click())
+  expect(host.querySelector('dialog[open] img')?.getAttribute('src')).toBe(src)
 })
 
 it('终端历史复用聊天缩略图和行内预览，工作过程仅在结束后折叠', async () => {
@@ -536,7 +573,10 @@ it('终端聊天只补全当前会话技能，点选后允许带入参数并提�
   expect(chatInput().value).toBe('')
   expect(useToasts.getState().items).toBe(before)
   await act(() => editMessage('/login'))
-  expect(button('发送').disabled).toBe(true)
+  await act(() => button('发送').click())
+  expect(host.textContent).toContain('请在终端中输入命令。')
+  expect(send).toHaveBeenCalledOnce()
+  expect(chatInput().value).toBe('/login')
 })
 
 it('手输模型命令失败时显示错误并保留草稿，提交后清空草稿并继续聊天', async () => {
@@ -665,7 +705,7 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
     return { start: () => publish(state), send, stop, earlier, dispose, setVisible, setConnection }
   })
 
-  await mount()
+  await mount('terminal')
   expect(button('终端').getAttribute('aria-pressed')).toBe('true')
   expect(createChat).not.toHaveBeenCalled()
   const rawInput = host.querySelector<HTMLTextAreaElement>('.qn-terminal-host textarea')!
@@ -773,7 +813,7 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
   createChat.mockImplementation((_rpc: TerminalChatRpc, _screen: () => string[] | null, publish: (value: TerminalChatState) => void) => ({
     start: () => publish(state), send, dispose: vi.fn(),
   }))
-  await mount('chat')
+  await mount()
   expect(host.querySelector('.qn-terminal-stage > .qn-chat-header + .qn-chat-surface')).not.toBeNull()
   flushXterm()
   await terminalAction('上传文件')
@@ -1001,7 +1041,8 @@ it('退到终端时取消文件查找，未支持的命令保留草稿并提供�
   expect(signal?.aborted).toBe(true)
   await act(() => button('聊天').click())
   await act(() => editMessage('/unknown'))
-  expect(button('发送').disabled).toBe(true)
+  expect(host.textContent).not.toContain('请在终端中输入命令。')
+  await act(() => button('发送').click())
   expect(host.textContent).toContain('请在终端中输入命令。')
   await act(() => button('转到终端').click())
   expect(chatInput().value).toBe('/unknown')
@@ -1010,6 +1051,18 @@ it('退到终端时取消文件查找，未支持的命令保留草稿并提供�
   await act(() => editMessage('/server-mgmt/ccusage 新增重启'))
   expect(button('发送').disabled).toBe(false)
   expect(host.textContent).not.toContain('请在终端中输入命令。')
+})
+
+it('技能名后直接写中文参数时可发送，并在发送时补空格', async () => {
+  const send = vi.fn(async () => true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push({ ...state,
+    skills: [{ name: 'sshctl', description: '', scope: 'user' }] }), send, dispose() {} }))
+  await mount('chat')
+  flushXterm()
+  await act(() => editMessage('/sshctl关闭服务'))
+  expect(host.textContent).not.toContain('请在终端中输入命令。')
+  await act(() => button('发送').click())
+  expect(send).toHaveBeenCalledWith('/sshctl 关闭服务', undefined, expect.any(Function))
 })
 
 it('迟到的回执只清除原草稿，不影响重新输入的相同内容', async () => {
@@ -1074,6 +1127,20 @@ it('手机终端聊天不保留顶部工具栏，定位引用时展开查找栏'
   expect(toolbar()?.querySelector('input')?.value).toBe('原文')
   await act(() => button('关闭对话查找').click())
   expect(toolbar()).toBeNull()
+})
+
+it('未启用 SDK 时，从终端操作复制完整对话只读终端会话记录', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), dispose() {} }))
+  await mount('chat')
+  const base = request.getMockImplementation()!
+  request.mockImplementation(async (...args) => args[1] === 'mobile.term.chatRead'
+    ? { entries: [{ kind: 'user', id: 'u', text: '检查项目' }, { kind: 'assistant', id: 'a', text: '已完成' }], writable: true, revision: '0' }
+    : base(...args))
+  await terminalAction('复制完整对话为 Markdown')
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('# 未命名对话\n\n## 用户\n\n检查项目\n\n## Claude\n\n已完成\n'))
+  expect(request).toHaveBeenCalledWith(project, 'mobile.term.chatRead', { termId: 'claude-pty', sessionId: 'session-a' }, 'desktop')
 })
 
 it('从终端操作触屏查找正文，切回终端只提供输出搜索，草稿不变', async () => {
@@ -1304,7 +1371,9 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     await act(() => publish({ ...busy, queueCompact: true }))
     expect(button('排队').disabled).toBe(false)
     await act(() => editMessage('/commit-push all 打包'))
-    expect(button('排队').disabled).toBe(true)
+    await act(() => button('排队').click())
+    expect(host.textContent).toContain('请在终端中输入命令。')
+    expect(chatInput().value).toBe('/commit-push all 打包')
     await act(() => publish({ ...busy, queueSkills: true, skills: [{ name: 'commit-push', scope: 'user', description: '打包' }] }))
     expect(button('排队').disabled).toBe(false)
     await act(() => button('排队').click())

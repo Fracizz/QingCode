@@ -3,7 +3,7 @@ import type { MobileAgentSettings } from './agents'
 import type { Project } from './types'
 import {
   canContinueInTerminal, closeTerminalLaunch, focusTerminal, launchTerminal, newConversationRoute, reportTerminalLaunchSending,
-  terminalPastePath, terminalRelativePath, useTerminalLaunch, waitsForBackground,
+  terminalPastePath, terminalRelativePath, useTerminalLaunch,
 } from './terminalLaunch'
 
 describe('终端上传路径缩短', () => {
@@ -93,20 +93,30 @@ describe('离开终端页时的后台发送', () => {
     useTerminalLaunch.setState({ request: null, background: [] })
     focusTerminal('d1', project, 'term1')
     const page = useTerminalLaunch.getState().request!
-    const token = {}
+    const token = { termId: 'term2', sessionId: 'session', kind: 'claude' as const }
+    const other = { ...token, termId: 'term3', sessionId: 'other' }
+    // 实际发送的是页内切换后的 term2。
     reportTerminalLaunchSending(page.id, token, true)
     closeTerminalLaunch()
-    expect(useTerminalLaunch.getState()).toMatchObject({ request: null, background: [page] })
-    // 同一项目的新页面要等后台发送结束，其他项目不受影响。
-    launchTerminal('d1', project)
-    expect(waitsForBackground(useTerminalLaunch.getState().request!, useTerminalLaunch.getState().background)).toBe(true)
-    expect(waitsForBackground({ ...page, project: { ...project, id: 'p2' } }, [page])).toBe(false)
-    reportTerminalLaunchSending(page.id, token, false)
-    expect(useTerminalLaunch.getState().background).toEqual([])
+    expect(useTerminalLaunch.getState()).toMatchObject({ request: null, background: [{ id: page.id, focus: 'term2' }] })
+    focusTerminal('d2', project, 'term2')
+    expect(useTerminalLaunch.getState().request?.id).not.toBe(page.id)
+    focusTerminal('d1', { ...project, id: 'p2' }, 'term2')
+    expect(useTerminalLaunch.getState().request?.id).not.toBe(page.id)
+    launchTerminal('d1', project, { kind: 'claude', from: 'session', fork: true })
+    expect(useTerminalLaunch.getState().request?.id).not.toBe(page.id)
+    launchTerminal('d1', project, { kind: 'claude', from: 'session' })
+    expect(useTerminalLaunch.getState().request?.id).toBe(page.id)
+    launchTerminal('d1', project, { kind: 'claude', newChat: true })
     const next = useTerminalLaunch.getState().request!
+    expect(next.id).not.toBe(page.id)
+    reportTerminalLaunchSending(next.id, other, true)
+    focusTerminal('d1', project, 'term2')
+    expect(useTerminalLaunch.getState()).toMatchObject({ request: { id: page.id }, background: [{ id: next.id }] })
+    reportTerminalLaunchSending(page.id, token, false)
+    expect(useTerminalLaunch.getState().request?.id).toBe(page.id)
     closeTerminalLaunch()
+    reportTerminalLaunchSending(next.id, other, false)
     expect(useTerminalLaunch.getState()).toMatchObject({ request: null, background: [] })
-    reportTerminalLaunchSending(next.id, token, false)
-    expect(useTerminalLaunch.getState().background).toEqual([])
   })
 })

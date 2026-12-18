@@ -19,10 +19,10 @@ export function imageFileName(label: string, src: string): string {
 }
 
 /** data/blob 图片交给 Chromium 下载流程，Electron 未接管主窗口下载时会弹出系统另存为对话框。 */
-function saveImageUrl(src: string, label: string): void {
+export function saveImageUrl(src: string, fileName: string): void {
   const anchor = document.createElement('a')
   anchor.href = src
-  anchor.download = imageFileName(label, src)
+  anchor.download = fileName
   anchor.rel = 'noopener'
   anchor.click()
 }
@@ -42,17 +42,18 @@ async function saveDiagramPng(src: string): Promise<void> {
   }
 }
 
-async function copyImageSource(src: string): Promise<void> {
+export async function copyImageSource(src: string): Promise<void> {
   const image = new Image()
   image.src = src
   useTargets.setState({ notice: await copyImage(image) ? t('已复制图片') : t('复制失败') })
 }
 
-/** 对话里的图片右键菜单：查看大图、复制、另存为，沙箱图片额外可复制路径。 */
-function ImageMenu({ src, label, onPreview, onSave, path, children }: {
+/** 对话和文件预览共用的图片右键菜单：查看大图、复制、另存为，有目标机路径时可复制路径。 */
+export function ImageMenu({ src, label, onPreview, onSave, path, children }: {
   src: string
   label: string
-  onPreview: () => void
+  /** 已在看图页时不传，菜单不再提供「查看大图」。 */
+  onPreview?: () => void
   onSave?: () => void
   path?: string
   children: ReactElement
@@ -61,9 +62,9 @@ function ImageMenu({ src, label, onPreview, onSave, path, children }: {
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenuContent aria-label={t('图片操作')}>
-        <ContextMenuItem icon={<Maximize2 size={14} />} onSelect={onPreview}>{t('查看大图')}</ContextMenuItem>
+        {onPreview && <ContextMenuItem icon={<Maximize2 size={14} />} onSelect={onPreview}>{t('查看大图')}</ContextMenuItem>}
         <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyImageSource(src)}>{t('复制图片')}</ContextMenuItem>
-        <ContextMenuItem icon={<Download size={14} />} onSelect={onSave ?? (() => saveImageUrl(src, label))}>{t('图片另存为…')}</ContextMenuItem>
+        <ContextMenuItem icon={<Download size={14} />} onSelect={onSave ?? (() => saveImageUrl(src, imageFileName(label, src)))}>{t('图片另存为…')}</ContextMenuItem>
         {src.startsWith('data:image/svg+xml;') && !onSave &&
           <ContextMenuItem icon={<Download size={14} />} onSelect={() => void saveDiagramPng(src)}>{t('另存为 PNG…')}</ContextMenuItem>}
         {path && <>

@@ -102,10 +102,11 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
     if (!version || locked) return false
     return controller.current?.replaceQueue?.(next, version)
   }
+  const sortId = (index: number) => JSON.stringify([version, index])
   const move = (from: number, to: number) => {
     const next = items.slice()
     next.splice(to, 0, ...next.splice(from, 1))
-    void change(next)
+    return change(next)
   }
   // 暂时发不出时按钮仍可点按并说明原因，不让它看起来坏掉。
   const sendBlocked = locked ? state?.sending || state?.queueBusy ? t('队列正在同步，请稍候。') : t('当前终端暂时无法输入，请稍后重试。')
@@ -124,7 +125,15 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
   return (
     <>
       {!items.length && state?.queueError && queueStatus}
-      {!!items.length && <ChatQueueCard count={items.length} mobile={mobile}
+      {!!items.length && <ChatQueueCard count={items.length} mobile={mobile} sort={{
+        rows: items.map((_, index) => ({ id: sortId(index) })),
+        // 待核对的消息可能已送达，只调整顺序不能当作已经核对。
+        disabled: rowsLocked || !!edit || !!delivering || !!state?.queueUnverified,
+        onMove: async (id, anchorId) => {
+          const ids = items.map((_, index) => sortId(index))
+          await move(ids.indexOf(id), ids.indexOf(anchorId))
+        },
+      }}
         status={state?.queueBusy && !state.queueUnverified && <span role="status" aria-label={t('正在同步队列…')}>
           <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden />
         </span>} beforeList={queueStatus}>
@@ -181,10 +190,10 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
               },
             })
           }
-          if (index > 0) actions.push({ label: t('上移排队消息'), Icon: ArrowUp, onSelect: () => move(index, index - 1) })
-          if (index + 1 < items.length) actions.push({ label: t('下移排队消息'), Icon: ArrowDown, onSelect: () => move(index, index + 1) })
+          if (index > 0) actions.push({ label: t('上移排队消息'), Icon: ArrowUp, onSelect: () => void move(index, index - 1) })
+          if (index + 1 < items.length) actions.push({ label: t('下移排队消息'), Icon: ArrowDown, onSelect: () => void move(index, index + 1) })
           // 队列跨端更新后关掉旧菜单，避免原索引已指向另一条消息。
-          return <ChatQueueRow key={JSON.stringify([version, index])} mobile={mobile} editing={edit?.index === index && !editor.stale}
+          return <ChatQueueRow key={sortId(index)} sortId={sortId(index)} mobile={mobile} editing={edit?.index === index && !editor.stale}
             footer={notice?.index === index && <p role="status" className="px-0.5 pb-1 text-ui-xs text-qn-warn wrap-anywhere">{notice.text}</p>} actions={<>
             {!mobile && edit?.index === index && !editor.stale && <Badge>{t('编辑中')}</Badge>}
             {index === 0 && canSendFirst && <button type="button" className={mobile ? 'qn-button qn-button-ghost qn-queue-steer' : chatQueueActionClass}

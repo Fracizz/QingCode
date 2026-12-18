@@ -28,6 +28,8 @@ public final class AppUpdateDownloadService extends Service {
     JSONObject result;
     String error;
     boolean finished;
+    boolean cancelled;
+    Thread thread;
 
     Download(JSONObject params) {
       this.params = params;
@@ -57,12 +59,30 @@ public final class AppUpdateDownloadService extends Service {
     Download download = current;
     if (download == null) return JSONObject.NULL;
     JSONObject progress = AppUpdates.progress().put("version", download.version());
+    String source = download.params.optString("source");
+    if (!source.isEmpty()) progress.put("source", source);
     if (!download.finished) return progress.put("state", "running");
     if (download.error != null) return progress.put("state", "failed").put("error", download.error);
     String id = download.result.optString("id");
     if (id.isEmpty()) return progress.put("state", "current");
     if (!AppUpdates.hasStagedArchive(id)) return JSONObject.NULL;
     return progress.put("state", "ready").put("id", id);
+  }
+
+  /** 取消正在进行的下载，网页随后轮询到空状态即可改从其他来源下载。 */
+  static synchronized Object cancel() throws Exception {
+    Download download = current;
+    if (download != null && !download.finished) {
+      download.cancelled = true;
+      if (download.thread != null) download.thread.interrupt();
+      AppUpdates.abortDownload();
+    }
+    return status();
+  }
+
+  private static synchronized boolean attach(Download download) {
+    download.thread = Thread.currentThread();
+    return !download.cancelled;
   }
 
   private static synchronized Download activeDownload() {
@@ -73,6 +93,11 @@ public final class AppUpdateDownloadService extends Service {
     download.result = result;
     download.error = error;
     download.finished = true;
+    if (download.cancelled) {
+      download.result = null;
+      download.error = null;
+      if (current == download) current = null;
+    }
     AppUpdates.finishOperation();
   }
 
@@ -107,6 +132,7 @@ public final class AppUpdateDownloadService extends Service {
     JSONObject result = null;
     String error = null;
     try {
+      if (!attach(download)) throw new BridgeException("update_timeout", "读取更新超时或已取消");
       result = AppUpdates.releaseDownload(getApplicationContext(), download.params);
     } catch (BridgeException exception) {
       error = exception.getMessage();
@@ -114,8 +140,8 @@ public final class AppUpdateDownloadService extends Service {
       error = "下载或校验更新失败，请重试。";
     }
     complete(download, result, error);
-    final boolean failed = error != null;
-    final boolean available = result != null && result.optBoolean("available");
+    final boolean failed = download.error != null;
+    final boolean available = download.result != null && download.result.optBoolean("available");
     main.post(() -> {
       if (stopSelfResult(startId)) stopForeground(STOP_FOREGROUND_REMOVE);
       if (!failed && !available) return;

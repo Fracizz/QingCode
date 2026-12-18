@@ -2,7 +2,7 @@ import { getLocale, t } from '@qn/codex-client'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { callDevice } from '../client'
-import { formatConnectionAddress, normalizeFingerprint } from '../link'
+import { formatConnectionAddress, normalizeFingerprint, parsePairingLink } from '../link'
 import { connectionName } from '../names'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
@@ -88,6 +88,14 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
 
   function login() {
     if (!code.trim()) return
+    // 配对信息贴到登录框时直接转去配对，无需用户重新粘贴。
+    if (parsePairingLink(code)) {
+      onClose()
+      openAddForm()
+      useApp.getState().setFormPaste(code)
+      useApp.getState().parsePaste()
+      return
+    }
     void perform(async () => {
       setStatus(await callDevice<HubStatus>('hub.login', { code: code.trim() }))
       setCode('')
@@ -112,14 +120,15 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog title="QingCode Hub" onClose={onClose}>
+    <Dialog title={t('管理 Hub 设备')} onClose={onClose}>
       <div className="space-y-3" aria-busy={pending}>
         {error && <div role="alert"><Note message={error} tone="error" onClose={() => setError(null)} /></div>}
         {loading && !status && <Loading text={t('正在读取 Hub 状态…')} />}
         {!loading && !status && <Button onClick={refresh}>{t('刷新')}</Button>}
         {status && !status.endpoint && (
           <form onSubmit={(event) => { event.preventDefault(); login() }}>
-            <Field label={t('Hub 登录码')} hint={t('粘贴自托管 QingCode Hub 提供的登录码。')}>
+            <p className="mb-3 text-sm text-qn-muted">{t('登录后可查看电脑是否在线、撤销共享，或让已配对的电脑改走 Hub。只想连接电脑时无需登录，直接扫电脑上的配对二维码即可。')}</p>
+            <Field label={t('Hub 登录码')} hint={t('与电脑登录 Hub 时使用的是同一个登录码。')}>
               <input className="qn-input qn-mono" type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off"
                 spellCheck={false} placeholder="qnhub://login?…" maxLength={2048} value={code} disabled={pending}
                 onChange={(event) => setCode(event.target.value)} />

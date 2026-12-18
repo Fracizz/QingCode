@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -28,6 +29,7 @@ func (h *hub) servePublic(listener net.Listener, port int) error {
 			return err
 		}
 		if !h.publicRate.allow(conn.RemoteAddr().String()) {
+			h.events.note("rate_limited", "来源 "+conn.RemoteAddr().String()+" 新连接过快")
 			_ = conn.Close()
 			continue
 		}
@@ -37,6 +39,7 @@ func (h *hub) servePublic(listener net.Listener, port int) error {
 		allowed := !h.closed && (h.cfg.domain != "" || (d != nil && d.onlineLocked(time.Now())))
 		h.mu.Unlock()
 		if !allowed {
+			h.events.note("device_offline", "端口 "+strconv.Itoa(port)+" 的电脑不在线")
 			_ = conn.Close()
 			continue
 		}
@@ -97,11 +100,20 @@ func (h *hub) queuePublic(conn net.Conn, d *deviceState, head []byte) {
 	_ = conn.SetReadDeadline(time.Time{})
 	stream := &relayStream{id: id, public: conn, prefix: head, matched: make(chan struct{}), done: make(chan struct{})}
 	h.mu.Lock()
-	if h.checkDeviceLocked(d) != nil || !d.onlineLocked(time.Now()) || len(d.streams) >= maxPerDevice {
+	if h.checkDeviceLocked(d) != nil || !d.onlineLocked(time.Now()) {
 		h.mu.Unlock()
+		h.events.note("device_offline", "电脑 "+d.ID+" 不在线或已撤销")
 		_ = conn.Close()
 		return
 	}
+	if len(d.streams) >= maxPerDevice {
+		h.mu.Unlock()
+		h.events.note("device_busy", "电脑 "+d.ID+" 待转发连接已满")
+		_ = conn.Close()
+		return
+	}
+	h.streamSeq++
+	stream.seq = h.streamSeq
 	d.streams[id] = stream
 	d.notifyLocked()
 	h.mu.Unlock()
@@ -112,10 +124,14 @@ func (h *hub) queuePublic(conn net.Conn, d *deviceState, head []byte) {
 	case <-stream.matched:
 	case <-timeout.C:
 		h.mu.Lock()
-		if stream.relay == nil {
+		expired := stream.relay == nil
+		if expired {
 			h.removeStreamLocked(d, stream)
 		}
 		h.mu.Unlock()
+		if expired {
+			h.events.note("claim_timeout", "电脑 "+d.ID+" 未及时领取手机连接")
+		}
 	}
 }
 

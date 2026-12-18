@@ -1,6 +1,6 @@
 // 终端对话模式的桌面入口：按“目标 × Agent”的默认对话方式决定新建对话走草稿还是终端，
 // 以及对话与终端之间的分支接续。终端里的输入全部由用户发起，这里只负责按官方参数启动 CLI。
-import { agentLabel, chatUnavailableMessage, newTerminalConversation, t, terminalForkTitle } from '@qn/codex-client'
+import { agentLabel, chatUnavailableMessage, newTerminalConversation, preferredTerminalView, t, terminalForkTitle } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, agentChatEnabled, agentConversationMode, type AgentKind, type TermAgentInfo, type TermAgentLaunch, type TermInfo } from '@qn/protocol'
 import type { AppSettings } from '../../../../shared/backendApi'
 import { configuredAgentRuntime } from '../../../../shared/agentOpenConfig'
@@ -45,7 +45,7 @@ export function openThreadInTerminal(targetId: string, cwd: string, agent: Agent
 
 /** 从对话入口接回已有终端，聊天偏好使用主区显示。 */
 export function focusAgentConversation(targetId: string, cwd: string, agent: AgentKind, termId: string, onMissing?: () => void): void {
-  const expanded = AGENT_CAPABILITIES[agent].terminalChat && agentPrefs(useSettings.getState().settings, targetId, agent).terminalView === 'chat'
+  const expanded = preferredTerminalView(agent, agentPrefs(useSettings.getState().settings, targetId, agent).terminalView) === 'chat'
   useTerminalDock.getState().focus({ targetId, cwd, termId, expanded, onMissing })
 }
 

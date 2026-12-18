@@ -72,7 +72,7 @@ it('排队消息可预览图片和附件，技能只显示命令文本', async (
     expect(imageOnly?.textContent).not.toContain('附件或技能')
     expect(command!.querySelector('code.qn-inline-code')?.textContent).toBe('/compact')
     expect(command!.textContent).toBe('/compact')
-    expect(command!.querySelectorAll('button')).toHaveLength(1)
+    expect(command!.querySelectorAll('button:not([data-queue-grip])')).toHaveLength(1)
     expect(plain!.querySelector('code')).toBeNull()
     expect(skillOnly!.querySelector('span.truncate')?.textContent).toBe('/review')
     expect(host.querySelector('[aria-label="查看技能 review"]')).toBeNull()

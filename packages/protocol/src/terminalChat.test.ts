@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { canCompleteTerminalSkill, isQueueMessage, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText } from './terminalChat'
+import { canCompleteTerminalSkill, isQueueMessage, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, separateTerminalSkillArgs } from './terminalChat'
 
 it.each([
   '/server-mgmt/ccusage 新增重启', '/server-mgmt/ccusage', ' /home/', '/src/a.ts:12 有问题', '/compact/foo', '// 注释', '普通 /compact',
@@ -30,6 +30,16 @@ it('技能参数可以换行，旧目标仍只接受单行', () => {
   for (const text of ['/agent-cli-x\n/login', '/agent-cli-x\n!ls', '/login\n正文', '/agent-cli-x a\x1b\nb']) {
     expect(isTerminalChatSkill(text, [{ ...skill, multilineArgs: true }, { ...skill, name: 'login', multilineArgs: true }])).toBe(false)
   }
+})
+
+it('已知技能名后紧跟中文参数时补空格，其他正文不变', () => {
+  const skills = ['sshctl', 'login'].map((name) => ({ name, description: '', scope: 'user' as const }))
+  expect(separateTerminalSkillArgs('/sshctl关闭8.136.103.31云端的hub   迁移到', skills)).toBe('/sshctl 关闭8.136.103.31云端的hub   迁移到')
+  expect(separateTerminalSkillArgs(' /sshctl，关闭', skills)).toBe(' /sshctl ，关闭')
+  for (const text of ['/sshctl 关闭', '/sshctl', '/sshctl2关闭', '/ssh关闭', '/login关闭', '/sshctl/关闭', '先 /sshctl关闭', '!sshctl关闭']) {
+    expect(separateTerminalSkillArgs(text, skills)).toBe(text)
+  }
+  expect(separateTerminalSkillArgs('/sshctl关闭', undefined)).toBe('/sshctl关闭')
 })
 
 it('排队正文按能力接受路径和技能，其他命令始终拦截', () => {

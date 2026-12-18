@@ -1,5 +1,5 @@
 import {
-  embeddedImageName, isTerminalChatSkill, isTerminalLiveText, splitUserText, t, translateMessage, type ItemView, type UserInput, type TerminalChatController, type TerminalChatState,
+  embeddedImageName, isTerminalChatSkill, isTerminalLiveText, separateTerminalSkillArgs, splitUserText, t, translateMessage, type ItemView, type UserInput, type TerminalChatController, type TerminalChatState,
 } from '@qn/codex-client'
 import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { lateRevisionConfirmation } from '../composer/useMessageRevision'
@@ -50,7 +50,8 @@ export function useTerminalHistory(options: HistoryOptions) {
   const latest = useRef(options)
   useLayoutEffect(() => { latest.current = options })
   return useMemo(() => {
-    const submit = async (text: string, action: 'edit' | 'continue' | 'rewind', item?: UserItem) => {
+    const submit = async (value: string, action: 'edit' | 'continue' | 'rewind', item?: UserItem) => {
+      const text = action === 'edit' ? separateTerminalSkillArgs(value, latest.current.state?.skills) : value
       const { controller, pending, onError, uploadImages } = latest.current
       const previews = item?.images?.length ? item.images : undefined
       const current = controller.current

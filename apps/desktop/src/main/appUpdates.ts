@@ -14,7 +14,7 @@ import type { AppUpdateDownloadProgress, AppUpdateInstallResult } from '../share
 const maxInstallerBytes = 512 * 1024 * 1024
 type UpdateResponse = Readable & Pick<IncomingMessage, 'statusCode' | 'headers'>
 
-function get(url: string, timeout: number, source?: UpdateSource): Promise<UpdateResponse> {
+function get(url: string, timeout: number, source?: UpdateSource, signal?: AbortSignal): Promise<UpdateResponse> {
   const allowed = (url: string) => {
     try {
       const endpoint = new URL(url)
@@ -25,19 +25,25 @@ function get(url: string, timeout: number, source?: UpdateSource): Promise<Updat
     }
   }
   if (!allowed(url)) return Promise.reject(new Error('Invalid update URL'))
+  if (signal?.aborted) return Promise.reject(new Error('Update download cancelled'))
   return new Promise((resolve, reject) => {
     const request = net.request({ url, redirect: 'manual', credentials: 'omit' })
     request.setHeader('Cache-Control', 'no-cache')
-    request.setHeader('Accept-Encoding', 'identity')
+    // 下载要按 content-length 核对大小，不压缩。发布列表走默认压缩，慢速网络下 Gitee 才来得及在超时前返回。
+    if (source) request.setHeader('Accept-Encoding', 'identity')
     let redirects = 0
     let response: UpdateResponse | undefined
     const fail = (error: Error) => {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', cancel)
       reject(error)
       response?.destroy(error)
       request.abort()
     }
     const timer = setTimeout(() => fail(new Error('Update request timed out')), timeout)
+    // 用户改选来源时中断当前请求，包括已在读取的响应流。
+    const cancel = () => fail(new Error('Update download cancelled'))
+    signal?.addEventListener('abort', cancel, { once: true })
     request.on('redirect', (_status, _method, nextUrl) => {
       if (source && ++redirects <= 5 && allowed(nextUrl)) request.followRedirect()
       else fail(new Error('Invalid update redirect'))
@@ -52,6 +58,7 @@ function get(url: string, timeout: number, source?: UpdateSource): Promise<Updat
       const stream = message
       stream.once('close', () => {
         clearTimeout(timer)
+        signal?.removeEventListener('abort', cancel)
         if (!stream.readableEnded) request.abort()
       })
       stream.once('end', () => clearTimeout(timer))
@@ -68,8 +75,8 @@ function get(url: string, timeout: number, source?: UpdateSource): Promise<Updat
   })
 }
 
-async function readText(url: string, max: number, source?: UpdateSource): Promise<string> {
-  const response = await get(url, 10_000, source)
+async function readText(url: string, max: number, source?: UpdateSource, signal?: AbortSignal): Promise<string> {
+  const response = await get(url, 15_000, source, signal)
   const decoder = new TextDecoder()
   let value = ''
   let total = 0
@@ -85,16 +92,18 @@ async function readText(url: string, max: number, source?: UpdateSource): Promis
   }
 }
 
-async function installerChecksum(asset: UpdateAsset): Promise<string> {
+async function installerChecksum(asset: UpdateAsset, signal?: AbortSignal): Promise<string> {
   const digest = asset.sha256 ?? (asset.checksumUrl
-    ? updateChecksum(await readText(asset.checksumUrl, 64 * 1024, asset.source), asset.name)
+    ? updateChecksum(await readText(asset.checksumUrl, 64 * 1024, asset.source, signal), asset.name)
     : undefined)
   if (!digest) throw new Error('Missing installer checksum')
   return digest
 }
 
-async function downloadInstaller(asset: UpdateAsset, file: string, report: (progress: AppUpdateDownloadProgress) => void) {
-  const sha256 = await installerChecksum(asset)
+async function downloadInstaller(
+  asset: UpdateAsset, file: string, report: (progress: AppUpdateDownloadProgress) => void, signal?: AbortSignal,
+) {
+  const sha256 = await installerChecksum(asset, signal)
   let total = asset.size
   const output = await open(file, 'wx', 0o600)
   const hash = createHash('sha256')
@@ -102,7 +111,7 @@ async function downloadInstaller(asset: UpdateAsset, file: string, report: (prog
   let reportedAt = 0
   try {
     for (const part of asset.parts ?? [asset]) {
-      const response = await get(part.url, 10 * 60_000, asset.source)
+      const response = await get(part.url, 10 * 60_000, asset.source, signal)
       const length = Number(response.headers['content-length'])
       const partSize = part.size ?? (Number.isSafeInteger(length) && length > 0 ? length : undefined)
       if (!asset.parts) total ??= partSize
@@ -165,6 +174,7 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
   let currentCheck: Promise<AppUpdate | null> | undefined
   let staged: { version: string; file: string; sha256: string } | undefined
   let busy = false
+  let active: { version: string; source: UpdateSource; controller: AbortController; done: Promise<unknown> } | undefined
 
   const check = () => {
     if (!enabled) return Promise.resolve(null)
@@ -178,26 +188,33 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
     }
     return currentCheck
   }
-  const startupCheck = check()
-  void startupCheck.catch(() => undefined)
 
-  ipcMain.handle('updates:check', (event, refresh: unknown) => {
+  ipcMain.handle('updates:check', (event) => {
     if (event.senderFrame !== windowContents()?.mainFrame) return null
-    return refresh === true ? check() : startupCheck
+    return check()
   })
 
   ipcMain.handle('updates:download', async (event, version: unknown, source: unknown) => {
     const contents = windowContents()
     const update = offer
-    if (!contents || event.senderFrame !== contents.mainFrame || !update || update.version !== version || busy) return false
+    if (!contents || event.senderFrame !== contents.mainFrame || !update || update.version !== version) return false
     const selected = update.assets.find((asset) => asset.source === source)
     if (!selected) return false
     if (staged?.version === update.version) return true
-    busy = true
-    const report = (progress: AppUpdateDownloadProgress) => {
-      if (!contents.isDestroyed()) contents.send('updates:progress', progress)
+    // 下载中改选另一来源：中断当前下载，等它清理完文件后从新来源重下。
+    if (busy && active?.version === update.version && active.source !== selected.source) {
+      const previous = active
+      previous.controller.abort()
+      await previous.done.catch(() => undefined)
+      if (staged?.version === update.version) return true
     }
-    try {
+    if (busy) return false
+    busy = true
+    const controller = new AbortController()
+    const report = (progress: AppUpdateDownloadProgress) => {
+      if (!controller.signal.aborted && !contents.isDestroyed()) contents.send('updates:progress', progress)
+    }
+    const run = (async () => {
       await cleaned
       await mkdir(directory, { recursive: true, mode: 0o700 })
       if (staged) await rm(staged.file, { force: true })
@@ -205,14 +222,23 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
       const file = join(directory, selected.name)
       await rm(file, { force: true })
       try {
-        staged = { version: update.version, ...(await downloadInstaller(selected, file, report)) }
-        return true
+        staged = { version: update.version, ...(await downloadInstaller(selected, file, report, controller.signal)) }
       } catch (error) {
         await rm(file, { force: true }).catch(() => undefined)
         throw error
       }
-    } finally {
+    })().finally(() => {
+      // 先释放占用再让改选来源的请求继续，避免它看到旧下载仍在进行。
+      if (active?.controller === controller) active = undefined
       busy = false
+    })
+    active = { version: update.version, source: selected.source, controller, done: run }
+    try {
+      await run
+      return true
+    } catch (error) {
+      if (controller.signal.aborted) return false
+      throw error
     }
   })
 

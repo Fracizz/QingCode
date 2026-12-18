@@ -171,6 +171,19 @@ describe('SSH 直连加速选择', () => {
     expect(onSaved).toHaveBeenCalledOnce()
   })
 
+  it('测试结果显示在滚动区之外，成功和失败都不会被底栏挡住', async () => {
+    await render(ssh)
+    await click('测试连接')
+    expect(host.textContent).toContain('连接成功')
+    expect(host.querySelector('form')?.textContent).not.toContain('连接成功')
+
+    test.mockRejectedValueOnce(new Error('认证失败'))
+    await click('测试连接')
+    expect(host.textContent).not.toContain('连接成功')
+    expect(host.textContent).toContain('认证失败')
+    expect(host.querySelector('form')?.textContent).not.toContain('认证失败')
+  })
+
   it('试连缺少 Node 的 Windows 主机时，可复制实际安装命令', async () => {
     test.mockRejectedValueOnce(sshNodeInstallHint('Windows', '远端缺少 Node.js'))
     vi.mocked(copyText).mockResolvedValue(true)

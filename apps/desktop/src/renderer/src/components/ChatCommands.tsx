@@ -111,15 +111,13 @@ export function useChatCommands({
   })
   const threadActionBlocked = !opened || !targetReady || !rpc ? t('请先连接当前 Agent')
     : !view || openingThread ? t('请先打开对话') : null
-  const reviewBlocked = untrusted ? t('项目未信任') : quotaBlocked ? t('当前额度已用完')
-    : queued || hasApprovals ? t('请先等待当前操作结束') : null
   const commandReason = (id: ChatCommandId) => {
     if (id === 'model' && !opened) return t('请先连接当前 Agent')
     if (id === 'diff' && !currentCwd) return t('请先选择项目')
     return chatCommandUnavailable(id, {
       agent: currentAgent, thread: !!currentThreadId, running,
       busy: sending || compacting || !!openingThread || commandPending, compactBlocked, hasReply: !!latestReply, planBlocked,
-      threadActionBlocked, reviewBlocked,
+      threadActionBlocked,
     })
   }
   const slashItems: SlashItem[] = [
@@ -215,10 +213,9 @@ export function useChatCommands({
     }
   }
 
-  const threadAction = (activeCommand === 'goal' || activeCommand === 'review') && rpc && currentThreadId ? {
-    action: activeCommand, rpc, threadId: currentThreadId, offline: !targetReady || !opened, untrusted,
-    reviewBlocked: commandReason('review'),
-    onClose: () => setCommandDialog((current) => current?.key === draftKey && current.id === activeCommand ? null : current),
+  const threadAction = activeCommand === 'goal' && rpc && currentThreadId ? {
+    rpc, threadId: currentThreadId, offline: !targetReady || !opened, untrusted,
+    onClose: () => setCommandDialog((current) => current?.key === draftKey && current.id === 'goal' ? null : current),
   } : undefined
   return {
     activeCommand, commandMessage, commandName, commandPending, setCommandName, compactBlocked, compactWillQueue,

@@ -1,6 +1,6 @@
 import { getLocale, t, THREAD_LIST_PAGE_SIZE } from '@qn/codex-client'
 import { Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { mergeThreadSummaries } from '../agents'
 import { browserBuild } from '../browserGateway'
 import { callDevice } from '../client'
@@ -9,6 +9,7 @@ import { getWindowNativePort, NativeRequestError } from '../native'
 import { folderCrumbs, formatFileTime, parentFolder, projectRpc, type DeviceDownload, type ProjectFile, type ProjectFiles } from '../projectApi'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
+import { launchTerminal } from '../terminalLaunch'
 import type { Project } from '../types'
 import { formatBytes } from '../viewer'
 import { threadPreferenceKey, toggleProjectPin, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
@@ -16,8 +17,6 @@ import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { SearchField } from './SearchField'
 import { AgentTag, Button, Dialog, Empty, Loading, LoadingIcon, Note, SheetAction } from './ui'
 import { toast } from '../toast'
-
-const TerminalPanel = lazy(async () => ({ default: (await import('./TerminalPanel')).TerminalPanel }))
 
 /** 由调用方追加到项目工具菜单末尾的操作；点击后先关菜单再执行，避免两层弹层叠在一起。 */
 export interface ProjectToolAction {
@@ -36,8 +35,12 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
   className?: string
   actions?: readonly ProjectToolAction[]
 }) {
-  const [tool, setTool] = useState<'files' | 'terminal' | 'menu' | 'archive' | null>(null)
+  const [tool, setTool] = useState<'files' | 'menu' | 'archive' | null>(null)
   const desktopId = useApp((s) => s.activeId)
+  const openTerminal = () => {
+    setTool(null)
+    if (desktopId) launchTerminal(desktopId, project)
+  }
   const pinned = useWorkspacePreferences()?.pinnedProjects?.includes(workspaceProjectKey(project)) ?? false
   return (
     <>
@@ -46,7 +49,7 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
           <Folder size={19} strokeWidth={1.75} aria-hidden />
         </Button>
       )}
-      {terminalShortcut && <Button variant="ghost" className={className} onClick={() => setTool('terminal')}
+      {terminalShortcut && <Button variant="ghost" className={className} onClick={openTerminal}
         aria-label={t('打开项目终端')} aria-haspopup="dialog" title={t('项目终端')}>
         <Terminal size={19} strokeWidth={1.75} aria-hidden />
       </Button>}
@@ -64,7 +67,7 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
               </SheetAction>
             )}
             {compact && <SheetAction icon={Folder} onClick={() => setTool('files')}>{t('浏览项目文件')}</SheetAction>}
-            <SheetAction icon={Terminal} onClick={() => setTool('terminal')}>{t('打开项目终端')}</SheetAction>
+            <SheetAction icon={Terminal} onClick={openTerminal}>{t('打开项目终端')}</SheetAction>
             <SheetAction icon={Archive} onClick={() => setTool('archive')}>{t('已归档对话')}</SheetAction>
             {actions.map(({ icon, label, onClick, disabled }) => (
               <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setTool(null); onClick() }}>{label}</SheetAction>
@@ -75,13 +78,6 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
       )}
       {tool === 'files' && <ProjectFileBrowser key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
       {tool === 'archive' && desktopId && <ArchivedConversations key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
-      {tool === 'terminal' && (
-        <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" hideHeader onClose={() => setTool(null)}>
-          <Suspense fallback={<p className="py-4 text-center text-sm text-qn-muted" role="status">{t('正在加载终端…')}</p>}>
-            <TerminalPanel key={`${desktopId}:${project.id}`} project={project} onClosePage={() => setTool(null)} />
-          </Suspense>
-        </Dialog>
-      )}
     </>
   )
 }

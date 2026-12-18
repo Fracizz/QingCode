@@ -46,7 +46,7 @@ describe('终端对话入口', () => {
     try {
       const project = { targetId: 'local', cwd: '/selected' }
       expect(startConversation({ ...project, agent: 'claude' })).toBe('terminal')
-      expect(openNew).toHaveBeenNthCalledWith(1, { ...project, agent: { kind: 'claude' } })
+      expect(openNew).toHaveBeenNthCalledWith(1, { ...project, agent: { kind: 'claude', newChat: true } })
       openAgentTerminal(project.targetId, project.cwd, { kind: 'claude', from: 'source', fork: true }, '需求评审')
       expect(openNew).toHaveBeenNthCalledWith(2, {
         ...project, agent: { kind: 'claude', from: 'source', fork: true, forkName: '需求评审（分支）' },
@@ -65,6 +65,9 @@ describe('终端对话入口', () => {
       startConversation({ targetId: 'ssh1', cwd: '/project', agent: 'claude' })
       expect(terminalAgentLaunch(current, 'ssh1', openNew.mock.calls[0]![0].agent!).newChat).toBe(true)
       expect(terminalAgentLaunch(current, 'ssh1', { kind: 'claude' }).newChat).toBeUndefined()
+      useSettings.setState({ settings: mergeAppSettings(current, { agents: { ssh1: { claude: { terminalView: 'terminal' } } } }) })
+      startConversation({ targetId: 'ssh1', cwd: '/project', agent: 'claude' })
+      expect(openNew.mock.calls[1]![0].agent).toEqual({ kind: 'claude' })
     } finally {
       useSettings.setState({ settings: previous })
       openNew.mockRestore()
@@ -77,7 +80,7 @@ describe('终端对话入口', () => {
     useTerminalDock.setState({ focus, openNew })
     useAgentTerminals.setState({ links: { ssh1: { 'claude:live': { termId: 'term-1', cwd: '/repo' } } } })
     openThreadInTerminal('ssh1', '/repo', 'claude', 'live')
-    expect(focus).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'ssh1', cwd: '/repo', termId: 'term-1' }))
+    expect(focus).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'ssh1', cwd: '/repo', termId: 'term-1', expanded: true }))
     expect(openNew).not.toHaveBeenCalled()
     // 终端恰好已退出时也改为续接。
     focus.mock.calls[0]![0].onMissing()

@@ -27,8 +27,8 @@ it('手机版目标可读取和暂停，清除会先要求确认', async () => {
   const root = createRoot(host)
   const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === label)
   try {
-    await act(() => root.render(<CodexThreadActions action="goal" rpc={rpc} threadId="t" offline={false}
-      untrusted={false} reviewBlocked={null} onClose={() => {}} />))
+    await act(() => root.render(<CodexThreadActions rpc={rpc} threadId="t" offline={false}
+      untrusted={false} onClose={() => {}} />))
     expect(host.querySelector('textarea')?.value).toBe('跑完验收')
     await act(() => button('暂停目标')!.click())
     expect(request).toHaveBeenLastCalledWith('thread/goal/set', { threadId: 't', status: 'paused', origin: 'user' })

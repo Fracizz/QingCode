@@ -249,3 +249,11 @@
   overscroll-behavior: contain;
   padding-bottom: 12px;
 }
+
+/* 下载状态用圆角浅底卡片，与电脑端更新弹窗一致。 */
+.qn-update-progress {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-qn-text) 5%, transparent);
+}
+

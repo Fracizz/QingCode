@@ -74,6 +74,8 @@ export function HubSettings() {
   const [refreshError, setRefreshError] = useState<string | null>(null)
   const [refreshId, setRefreshId] = useState(0)
   const [pairing, setPairing] = useState<HubPairingInfo | null>(null)
+  const [knownPhones, setKnownPhones] = useState<string[]>([])
+  const [pairNotice, setPairNotice] = useState<'paired' | 'expired' | null>(null)
   const [copied, setCopied] = useState(false)
   const [showManualCopy, setShowManualCopy] = useState(false)
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null)
@@ -121,9 +123,19 @@ export function HubSettings() {
     setCopied(false)
     setShowManualCopy(false)
     if (!pairing) return
-    const timer = window.setTimeout(() => setPairing(null), PAIRING_LIFETIME_MS)
+    const timer = window.setTimeout(() => {
+      setPairing(null)
+      setPairNotice('expired')
+    }, PAIRING_LIFETIME_MS)
     return () => window.clearTimeout(timer)
   }, [pairing])
+
+  useEffect(() => {
+    // 配对码用过即失效，出现新手机后收起二维码并告知结果。
+    if (!pairing || phones.every((phone) => knownPhones.includes(phone.id))) return
+    setPairing(null)
+    setPairNotice('paired')
+  }, [pairing, phones, knownPhones])
 
   async function perform(action: () => Promise<void>) {
     if (busy) return
@@ -145,6 +157,18 @@ export function HubSettings() {
     })
   }
 
+  function generatePairing() {
+    void perform(async () => {
+      // 先取最新名单作基准，避免把早已配对的手机当成刚连上的。
+      const paired = await call('mobile.devices')
+      const info = await call('mobile.hubPairingInfo')
+      setKnownPhones(paired.map((phone) => phone.id))
+      useMobile.setState({ devices: paired })
+      setPairNotice(null)
+      setPairing(info)
+    })
+  }
+
   async function copyPairing(event: MouseEvent<HTMLButtonElement>) {
     if (!pairing) return
     const ok = await copyText(translateMessage(pairing.text), event.currentTarget)
@@ -162,6 +186,11 @@ export function HubSettings() {
       {!status?.endpoint && status?.error && <ErrorNote message={translateMessage(status.error)} />}
       {status && !status.endpoint && (
         <div className="space-y-3">
+          <ol className="list-decimal space-y-1 pl-5 text-ui-sm leading-5 text-qn-muted" aria-label={t('通过 Hub 连接手机')}>
+            <li>{t('在这台电脑上粘贴登录码，登录 Hub。')}</li>
+            <li>{t('勾选「通过 Hub 共享这台电脑」，再点「生成配对信息」。')}</li>
+            <li>{t('用手机 QingCode 扫二维码。手机无需登录 Hub。')}</li>
+          </ol>
           <FormField label={t('Hub 登录码')} hint={t('粘贴自托管 QingCode Hub 提供的登录码。')}>
             {(control) => <input {...control} type="password" autoComplete="off" className="qn-input"
               placeholder="qnhub://login?…" maxLength={2048} value={code} disabled={busy}
@@ -196,18 +225,23 @@ export function HubSettings() {
               </Badge>
             </div>
             {status.error && <ErrorNote message={translateMessage(status.error)} />}
+            {!status.enabled && <p className="text-ui-sm text-qn-muted">{t('勾选后即可生成配对信息，让手机从任意网络连接这台电脑。')}</p>}
             {status.address && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted" aria-label={t('公网地址')}>{status.address}</span>
                 <button className="qn-button" type="button" disabled={busy || connection === 'offline'}
-                  onClick={() => void perform(async () => setPairing(await call('mobile.hubPairingInfo')))}>
+                  onClick={generatePairing}>
                   {pairing ? t('重新生成配对信息') : t('生成配对信息')}
                 </button>
               </div>
             )}
+            {pairNotice && <p role="status" className={`text-ui-sm ${pairNotice === 'paired' ? 'text-qn-ok' : 'text-qn-warn'}`}>
+              {pairNotice === 'paired' ? t('手机连上了，现在可以在手机上继续对话') : t('配对信息已过期，请重新生成。')}
+            </p>}
             {pairing && (
               <div className="space-y-2 rounded-lg bg-qn-inset p-3">
                 {pairing.rows.length > 0 && <ConnectionQr label={t('Hub 手机配对二维码')} rows={pairing.rows} />}
+                <p className="text-ui-sm text-qn-text">{t('用手机 QingCode 扫码，或复制后在手机上从剪贴板导入。手机无需登录 Hub。')}</p>
                 <p className="text-ui-sm text-qn-muted">{t('此配对信息 5 分钟内有效，仅可使用一次。')}</p>
                 <button className="qn-button flex items-center gap-1.5" type="button" onClick={(event) => void copyPairing(event)}>
                   <Copy size={14} aria-hidden /> {copied ? t('已复制配对信息') : t('复制配对信息')}

@@ -1,6 +1,7 @@
 // 额度展示的纯逻辑：桌面端与手机端共用，输入允许是线上 JSON 的任意形状。
 import { getLocale, t, translateMessage } from '../../protocol/src/i18n'
 import type { RateLimitSnapshot, RateLimitWindow } from './codex-types'
+import { parseStoredResetCredits, type ResetCredits } from './resetCredits'
 
 export type RateLimitSeverity = 'ok' | 'warn' | 'danger'
 export type ClaudeRateLimitSnapshot = RateLimitSnapshot & {
@@ -12,7 +13,12 @@ export type ClaudeRateLimitSnapshot = RateLimitSnapshot & {
   mixedSources?: boolean
 }
 
-export type QuotaReading = { snapshot: ClaudeRateLimitSnapshot; updatedAt: number }
+export type QuotaReading = {
+  snapshot: ClaudeRateLimitSnapshot
+  updatedAt: number
+  /** 仅 Codex：最近一次读到的重置卡。null 表示 Codex 未提供，省略表示没有读过。 */
+  resetCredits?: ResetCredits | null
+}
 
 export function hasQuotaReading(snapshot: ClaudeRateLimitSnapshot | null | undefined): snapshot is ClaudeRateLimitSnapshot {
   return Boolean(snapshot?.primary || snapshot?.secondary || snapshot?.credits || snapshot?.individualLimit
@@ -26,10 +32,24 @@ export function parseQuotaReadings(value: unknown): Record<string, QuotaReading>
     const snapshot = pickClaudeSnapshot({ rateLimits: entry?.snapshot })
     const updatedAt = finite(entry?.updatedAt)
     if (hasQuotaReading(snapshot) && updatedAt !== null && updatedAt > 0 && updatedAt <= 8.64e15) {
-      readings[key] = { snapshot, updatedAt }
+      const resetCredits = parseStoredResetCredits(entry?.resetCredits)
+      readings[key] = { snapshot, updatedAt, ...(resetCredits !== undefined ? { resetCredits } : {}) }
     }
   }
   return readings
+}
+
+/** 合并出要缓存的读数，没有可缓存的变化时返回 null。额度推送不含重置卡，沿用上次读到的卡。 */
+export function nextQuotaReading(
+  previous: QuotaReading | undefined,
+  changes: { snapshot?: ClaudeRateLimitSnapshot | null; updatedAt?: number | null; resetCredits?: ResetCredits | null },
+): QuotaReading | null {
+  const resetCredits = changes.resetCredits !== undefined ? changes.resetCredits : previous?.resetCredits
+  const credits = resetCredits !== undefined ? { resetCredits } : {}
+  if (hasQuotaReading(changes.snapshot)) {
+    return { snapshot: changes.snapshot, updatedAt: changes.updatedAt ?? Date.now(), ...credits }
+  }
+  return changes.resetCredits !== undefined && previous ? { ...previous, ...credits } : null
 }
 
 export function formatCachedQuotaTime(updatedAt: number): string {

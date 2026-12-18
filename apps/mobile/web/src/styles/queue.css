@@ -97,6 +97,32 @@
   font-size: 14px;
 }
 .qn-queue-list .qn-icon-button { min-width: 36px; min-height: 40px; color: var(--color-qn-muted); }
+/* 拖柄独占触摸手势，其余区域仍可滚动列表。负外边距让图标与标题图标左缘对齐。 */
+.qn-queue-grip {
+  display: inline-flex;
+  width: 32px;
+  min-height: 44px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  margin: 0 -8px 0 -9px;
+  border-radius: var(--radius-md);
+  color: var(--color-qn-muted);
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.qn-queue-grip[aria-disabled="true"] { opacity: 0.4; }
+.qn-queue-list[data-sorting] > .qn-queue-item:not([data-dragging]) { transition: transform 160ms ease; }
+.qn-queue-list > .qn-queue-item[data-dragging] {
+  z-index: 2;
+  border-radius: var(--qn-radius);
+  background: var(--color-qn-raised);
+  box-shadow: 0 2px 10px var(--qn-composer-shadow);
+}
+@media (prefers-reduced-motion: reduce) {
+  .qn-queue-list[data-sorting] > .qn-queue-item { transition: none; }
+}
 /* 引导是本行主操作，用强调色浅底与图标按钮区分。 */
 .qn-queue-steer {
   min-width: 0;

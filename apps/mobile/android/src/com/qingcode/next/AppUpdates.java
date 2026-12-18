@@ -43,6 +43,7 @@ final class AppUpdates {
   private static final AtomicBoolean busy = new AtomicBoolean();
   private static volatile long received;
   private static volatile long total = -1;
+  private static volatile HttpsURLConnection activeDownload;
   private static VerifiedArchive staged;
   private final Activity activity;
   private final ActivityRequests requests;
@@ -119,6 +120,12 @@ final class AppUpdates {
   static void resetProgress() {
     received = 0;
     total = -1;
+  }
+
+  /** 用户改选来源时断开正在读取的连接，阻塞中的读取会立即抛错。 */
+  static void abortDownload() {
+    HttpsURLConnection connection = activeDownload;
+    if (connection != null) connection.disconnect();
   }
 
   static JSONObject progress() throws Exception {
@@ -232,7 +239,9 @@ final class AppUpdates {
     boolean github = "github.com".equalsIgnoreCase(endpoint.getHost());
     for (int redirects = 0; redirects <= 5 && SystemClock.elapsedRealtime() < deadline; redirects++) {
       HttpsURLConnection connection = updateConnection(endpoint, 20_000);
+      activeDownload = connection;
       try {
+        if (Thread.currentThread().isInterrupted()) throw new BridgeException("update_timeout", "读取更新超时或已取消");
         int status = connection.getResponseCode();
         if (status == HttpsURLConnection.HTTP_OK) {
           long length = expectedSize > 0 ? expectedSize : connection.getContentLengthLong();
@@ -247,6 +256,7 @@ final class AppUpdates {
         endpoint = NativeFileRules.releaseRedirectUrl(endpoint, connection.getHeaderField("Location"), github);
         if (endpoint == null) break;
       } finally {
+        activeDownload = null;
         connection.disconnect();
       }
     }

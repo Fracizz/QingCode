@@ -2,7 +2,7 @@ import {
   AGENT_CAPABILITIES, ARCHIVED_THREAD_ERROR, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
   codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isArchivedThreadError, isMessageDeliveryUnconfirmed, isSteerRejected,
   dropOptimisticUsers, editQueuedMessage, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
-  messageRevisionModes, openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
+  messageRevisionModes, moveQueuedMessage, openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sentModelPrefs, startThread, startThreadCompaction,
   STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, t, translateMessage, turnModelNote, truncateThreadHistory,
   userItemFromInput,
@@ -34,6 +34,8 @@ export type SendActions = {
   sendRevision: (itemId: string, text: string, attachments: UserInput[], mode?: MessageRevisionMode) => Promise<boolean>
   send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode, options?: { keepDraft?: boolean }) => Promise<boolean>
   removeQueuedSend: (id: string) => void
+  /** 把排队消息移到另一条之前或之后，必要时先从电脑收回队列。 */
+  moveQueuedSend: (id: string, anchorId: string, placement: 'before' | 'after') => Promise<boolean>
   beginQueuedEdit: (id: string) => QueueEditRelease | null | Promise<QueueEditRelease | null>
   editQueuedSend: (id: string, text: string, availableSkills?: readonly QueuedMessageSkill[], removedImages?: readonly number[]) => Promise<boolean>
   steerQueuedSend: (id: string) => Promise<boolean>
@@ -1209,6 +1211,26 @@ export function createSendQueue({
       }
     },
 
+    moveQueuedSend: async (id, anchorId, placement) => {
+      const address = selectedSendAddress(get())
+      if (!address) return false
+      const key = sendKey(address)
+      const list = get().queuedSends[key] ?? []
+      // 电脑按交接时的顺序代发，没有收回前在手机上排序不会生效。
+      if (manualSends.has(key) || relay.ownsOrIsTakingQueue(address.desktopId, key) || list.some((item) => item.relayPending || item.saving)) {
+        set({ notice: t('对话正在处理消息或恢复连接，请稍后再试') })
+        return false
+      }
+      const move: QueueUpdate = (items) => moveQueuedMessage(items, id, anchorId, placement, {
+        // i18n-ignore: 随发送队列持久化并参与比较，展示时用 translateMessage 翻译
+        message: '队列已暂停', isQueuePause: (error) => error.endsWith('队列已暂停'),
+      })
+      if (move(list) === list) return false
+      void updateQueue(key, move)
+      void flushQueue(address)
+      return true
+    },
+
     beginQueuedEdit: (id) => {
       const address = selectedSendAddress(get())
       if (!address) return null
@@ -1639,6 +1661,7 @@ export function createSendQueue({
         }
         void withLocalQueue(address, () => removeQueuedSend(address, id), undefined)
       },
+      moveQueuedSend: (...args) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.moveQueuedSend(...args), false)),
       beginQueuedEdit: (id) => withLocalQueue(selectedSendAddress(get()), () => actions.beginQueuedEdit(id), null),
       steerQueuedSend: async (id) => {
         const state = get()

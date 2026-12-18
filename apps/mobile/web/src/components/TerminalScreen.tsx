@@ -1,8 +1,8 @@
-import { AGENT_CAPABILITIES, inputHistory, t, terminalRewindStep } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, agentLabel, inputHistory, readTerminalConversationMarkdown, t, terminalRewindStep } from '@qn/codex-client'
 import type { TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { useTerminalRewindClose } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalRewindClose'
 import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, FileText, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, SquareTerminal, TextCursorInput, Type, X } from 'lucide-react'
-import type { TermExitInfo, TermInfo } from '@qn/protocol'
+import type { TermExitInfo, TerminalChatReadResult, TermInfo } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -383,10 +383,12 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     onCloseMenu()
     setCopying(true)
     try {
-      const thread = { id: chat.sessionId, agent, title: t('未命名对话') }
       const content = format === 'storagePath'
-        ? await useApp.getState().readStoragePath(project.targetId, thread)
-        : await useApp.getState().readConversationText(project.targetId, thread)
+        ? await useApp.getState().readStoragePath(project.targetId, { id: chat.sessionId, agent })
+        : await readTerminalConversationMarkdown({
+          read: (params) => projectRpc<TerminalChatReadResult>(project, 'mobile.term.chatRead', params, desktopId),
+          termId: info.termId, sessionId: chat.sessionId, title: t('未命名对话'), agent: agentLabel(agent),
+        })
       if (!content) {
         toast(format === 'storagePath' ? t('当前对话没有可用的存储路径') : t('当前对话没有可复制的消息'), { tone: 'warn' })
         return

@@ -43,7 +43,8 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
   const timestamp = formatSentTime(item.sentAt)
   const body = userMessageDraft(parsed)
   const files = userFileReferences(item, parsed)
-  const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean }>()
+  const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean; imageIndex?: number }>()
+  const inlineOnlyImages = new Set<number>()
   for (const { name, path } of files) {
     const token = attachmentReferenceText(name)
     if (attachmentLinks.has(token)) continue
@@ -57,7 +58,7 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
     const location = !preview && fileActions ? parseFileHref(src, fileActions.cwd) : null
     const open = preview ? () => imagePreviewTriggers.current.get(index)?.click()
       : fileActions && location && isImagePath(location.path) ? () => fileActions.openFile(location) : undefined
-    if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview })
+    if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview, imageIndex: index })
     return { src, alt: parsed.images[index] ?? t('附件图片 {index}', { index: index + 1 }) }
   })
   const parts = sentMessageParts(parsed.text, parsed.skills, item.answeredQuestions)
@@ -84,6 +85,8 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
     }
     const link = kind === 'attachment' ? attachmentLinks.get(text) : undefined
     if (link) {
+      // 只有路径时，行内标签已展示文件名。内嵌图片仍需缩略图来打开和切换预览。
+      if (link.imageIndex !== undefined && !link.preview) inlineOnlyImages.add(link.imageIndex)
       const displayName = imagePlaceholder(link.name).slice(1, -1)
       const tooltip = displayName === text.slice(1, -1) ? undefined : link.name
       const label = <><link.Icon className="qn-reference-icon" aria-hidden />{displayName}</>
@@ -153,9 +156,9 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
             {expanded ? t('收起') : t('展开全文')}
           </button>
         )}
-        {images.length > 0 && <div className="mt-1 flex flex-wrap gap-2">
+        {images.length > inlineOnlyImages.size && <div className="mt-1 flex flex-wrap gap-2">
           <ImagePreviewGroup>
-            {images.map(({ src, alt }, index) => <MessageImage key={index} src={src} alt={alt} buttonRef={(button) => {
+            {images.map(({ src, alt }, index) => !inlineOnlyImages.has(index) && <MessageImage key={index} src={src} alt={alt} buttonRef={(button) => {
               if (button) imagePreviewTriggers.current.set(index, button)
               else imagePreviewTriggers.current.delete(index)
             }} />)}
@@ -176,13 +179,13 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
         </span>
       )}
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(submission || timestamp || parsed.text.trim() || startEdit || continueAction) && (
+      {(submission || timestamp || body.trim() || startEdit || continueAction) && (
         <div className="qn-user-actions">
           {submission && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
             <LoadingIcon size={12} />
           </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
-          {parsed.text.trim() && <MessageCopyButton text={parsed.text} label={t('复制消息')} className="qn-user-action" />}
+          {body.trim() && <MessageCopyButton text={body} label={t('复制消息')} className="qn-user-action" />}
           {startEdit && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
               <Pencil size={15} aria-hidden />

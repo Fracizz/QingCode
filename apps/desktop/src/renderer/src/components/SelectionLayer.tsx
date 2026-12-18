@@ -20,7 +20,6 @@ import {
 } from '../lib/selection'
 import { IconButton } from './ui'
 
-const emptyHighlights: readonly Range[] = []
 const annotationHighlightName = 'qn-chat-annotation'
 type ActiveSelection = { snapshot: SelectionSnapshot; position: ToolbarPosition }
 
@@ -32,7 +31,6 @@ export function SelectionLayer({
   label,
   onAdd,
   onSide,
-  highlights = emptyHighlights,
   onScroll,
   className = '',
   showSideAction = true,
@@ -41,9 +39,8 @@ export function SelectionLayer({
 }: {
   children: ReactNode
   label?: string
-  onAdd: (quote: string, comment: string, range: Range) => void
+  onAdd: (quote: string, comment: string) => void
   onSide?: (quote: string, itemId?: string) => void
-  highlights?: readonly Range[]
   onScroll?: (event: UIEvent<HTMLDivElement>) => void
   className?: string
   showSideAction?: boolean
@@ -58,19 +55,18 @@ export function SelectionLayer({
   const commentRange = commenting ? snapshot?.range : undefined
 
   useLayoutEffect(() => {
-    const ranges = commentRange ? [...highlights, commentRange] : highlights
     const registry = globalThis.CSS?.highlights
-    if (!registry || ranges.length === 0) return
+    if (!registry || !commentRange) return
 
-    // 主对话和侧聊共用样式，关闭其中一处时只移除它自己的选区。
+    // 只在输入评论时标出原文，引用完成后不保留。主对话和侧聊共用样式，关闭其中一处时只移除它自己的选区。
     const highlight = registry.get(annotationHighlightName) ?? new Highlight()
-    for (const range of ranges) highlight.add(range)
+    highlight.add(commentRange)
     registry.set(annotationHighlightName, highlight)
     return () => {
-      for (const range of ranges) highlight.delete(range)
+      highlight.delete(commentRange)
       if (highlight.size === 0) registry.delete(annotationHighlightName)
     }
-  }, [highlights, commentRange])
+  }, [commentRange])
 
   const dismiss = useCallback((clearBrowserSelection = true) => {
     setActive(null)
@@ -159,7 +155,7 @@ export function SelectionLayer({
   }
 
   const confirm = () => withSelection((snapshot) => {
-    onAdd(snapshot.text, comment.trim(), snapshot.range)
+    onAdd(snapshot.text, comment.trim())
     dismiss()
   })
 

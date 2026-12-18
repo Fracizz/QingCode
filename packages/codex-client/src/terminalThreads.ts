@@ -6,9 +6,16 @@ import { isAgentSessionId, normalizeTerminalForkName, TERMINAL_FORK_NAME_LIMIT, 
 import type { AgentKind } from '../../protocol/src/messages'
 import type { TermAgentStatus, TermInfo, TerminalThreadInfo } from '../../protocol/src/workspace'
 
+// 未设置时，支持终端聊天的 Agent 默认打开聊天。目标是否支持仍由 TermInfo 决定。
+export function preferredTerminalView(kind: AgentKind, stored?: string): 'chat' | 'terminal' | 'sdk' {
+  const capabilities = AGENT_CAPABILITIES[kind]
+  if (capabilities.sdkChat && stored === 'sdk') return 'sdk'
+  return capabilities.terminalChat && stored !== 'terminal' ? 'chat' : 'terminal'
+}
+
 /** 只从「新对话」调用。手动启动的终端即使支持聊天，也不提前占用对话行。 */
 export function newTerminalConversation(kind: AgentKind, terminalView?: string): Omit<TermAgentLaunch, 'runtime'> {
-  return AGENT_CAPABILITIES[kind].terminalChat && terminalView === 'chat' ? { kind, newChat: true } : { kind }
+  return preferredTerminalView(kind, terminalView) === 'chat' ? { kind, newChat: true } : { kind }
 }
 
 export function terminalForkTitle(source: string | undefined): string | undefined {

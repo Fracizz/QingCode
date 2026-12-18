@@ -37,7 +37,6 @@ import {
   prependThreadHistory,
   projectPathKey,
   QUOTA_ACTIVITY_EVENT,
-  readConversationMarkdown,
   readConversationStoragePath,
   readEarlierPlan,
   readQuotaActivity,
@@ -96,6 +95,7 @@ import {
   recvAgent,
   recvSessionKey,
   sessionKey,
+  sessionListConfig,
   hasListedTitle,
   threadKey,
   withLocalTitle,
@@ -360,8 +360,6 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   restoreLocalConversation: (chat?: SavedChat) => Promise<boolean>
   loadEarlierHistory: (beforeApply: () => void) => Promise<void>
   readStoragePath: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<string | null>
-  /** 不打开对话页，直接读完整会话导出 Markdown；终端聊天的「对话操作」使用。 */
-  readConversationText: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'> & { title: string }) => Promise<string | null>
   archiveConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   /** 归档无法打开的对话；目标机也找不到它时改为只在手机上归档。 */
   archiveMissingThread: (missing: MissingThread) => Promise<void>
@@ -856,6 +854,22 @@ export const useApp = create<AppState>((set, get, api) => {
     }
   }
 
+  const openSavedLocalDraft = (id: string, workspace: WorkspaceProject, preparedStream?: number): boolean => {
+    const state = get()
+    const conn = activeConnection(state)
+    const item = state.localDrafts[id]
+    if (!conn || state.needsRepair[conn.id] || item?.desktopId !== conn.id || item.fp !== conn.fp) return false
+    const { project, agent } = item
+    if (project.id !== workspace.project.id || project.targetId !== workspace.project.targetId) return false
+    const projects = workspace.projects.filter((entry) => entry.id !== project.id || entry.targetId !== project.targetId)
+    showLocalDraft(item, { ...workspace, project, projects: [...projects, project] })
+    if (get().eventsConnected) {
+      if (preparedStream !== desktopConnection.eventStreamEpoch) void get().ensureOpen(project.targetId, agent, { waitFor: 'agent' })
+      resumeLocalDrafts()
+    }
+    return true
+  }
+
   /** 把本地占位补进服务端列表；服务端已返回的以服务端为准。 */
   const withLocalThreads = (desktopId: string, targetId: string, cwd: string | undefined, listed: ThreadSummary[]): ThreadSummary[] => {
     const known = new Map(listed.map((item) => [threadKey(item.agent, item.id), item]))
@@ -1044,7 +1058,12 @@ export const useApp = create<AppState>((set, get, api) => {
     const target = state.targetStates[targetId]
     if (target && target.state !== 'ready') return null
     if (!manual && unavailableAgents(state, targetId, [agent]).size) return null
-    if (!(await get().ensureOpen(targetId, agent)) || epoch !== desktopConnection.desktopEpoch) return null
+    // 列表只需已接回的通道。通过 status + attach 发现的 Agent 未必声明访问模式，
+    // 无需为这次下拉再做一次 open、attach 和模型预取。
+    const existing = state.sessions[sessionKey(targetId, agent)]
+    const sdk = agent === 'claude' && state.agentSettings?.agents[targetId]?.claude?.terminalView === 'sdk'
+    if (existing?.opened && !existing.linkInterrupted && !desktopConnection.reconnectTask && !!existing.claudeSdk === sdk) return existing
+    if (!(await get().ensureOpen(targetId, agent, { waitFor: 'agent' })) || epoch !== desktopConnection.desktopEpoch) return null
     const session = get().sessions[sessionKey(targetId, agent)]
     return session?.opened ? session : null
   }
@@ -2191,7 +2210,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const shownRows = (agent: AgentKind) => isCurrent() ? get().threads.filter((row) => row.agent === agent) : []
       type AgentThreads = { agent: AgentKind; threads: ThreadSummary[]; error: string | null }
       const readAgentThreads = async (agent: AgentKind, onFirstPage: () => void): Promise<AgentThreads> => {
-        if (!(await get().ensureOpen(targetId, agent))) {
+        if (!(await get().ensureOpen(targetId, agent, { waitFor: 'agent' }))) {
           const message = get().sessions[sessionKey(targetId, agent)]?.openError
           if (isMissingAgentExecutable(message)) return { agent, threads: [], error: null }
           return { agent, threads: shownRows(agent), error: message ?? t('{agent} 未就绪', { agent: agentLabel(agent) }) }
@@ -2299,14 +2318,19 @@ export const useApp = create<AppState>((set, get, api) => {
         const cwds = [...paths.values()].map((project) => project.path)
         return targetAgents(get(), targetId).filter((agent) => !onlyAgent || agent === onlyAgent).map(async (agent) => {
           const key = sessionKey(targetId, agent)
-          const restartEpoch = get().sessions[key]?.restartEpoch
-          const isTargetCurrent = () => isCurrent() && linkEpoch === targetLinkEpochs.get(targetId)
-            && restartEpoch === get().sessions[key]?.restartEpoch && targetAgents(get(), targetId).includes(agent)
+          const currentSession = get().sessions[key]
+          const restartEpoch = currentSession?.restartEpoch
+          const config = () => sessionListConfig(get().agentSettings, targetId, agent)
+          const initialConfig = config()
+          const isTargetCurrent = () => initialConfig === config() && isCurrent() && linkEpoch === targetLinkEpochs.get(targetId)
+            && restartEpoch === get().sessions[key]?.restartEpoch
           // Claude 默认只读会话元数据，打开不会启动 CLI，但 daemon 对它总是报告未运行，只接已运行的 Agent 会漏掉电脑上的会话。
           // 下拉刷新是用户明确要求，未运行的 Codex 和 pi 也一并打开。
           const opens = manual || agent === 'claude'
           // 活动触发的读取独立于进入工作台时已发出的查询，后者可能在新轮次保存前取到了旧时间。
-          const scope = JSON.stringify([conn.id, epoch, streamEpoch, navigation, targetId, linkEpoch, agent, restartEpoch, pathKeys, onlyAgent, opens])
+          const reuse = currentSession?.opened && !currentSession.linkInterrupted && !desktopConnection.reconnectTask
+          const scope = JSON.stringify([conn.id, epoch, streamEpoch, navigation, targetId, linkEpoch, agent, restartEpoch,
+            initialConfig, pathKeys, onlyAgent, opens || reuse])
           let pending = workspaceDiscoveries.get(scope)
           if (!pending) {
             // 项目列表返回后仍可触发刷新，同范围的会话查找共用已发出的请求。
@@ -2352,30 +2376,20 @@ export const useApp = create<AppState>((set, get, api) => {
         !draftSaves.has(item.id) && !drafts[draftKey(conn.id, project.targetId, project.id, agent, `draft:${item.id}`, conn.fp)])
       const item = existing ?? { id: makeId(), desktopId: conn.id, fp: conn.fp, project, agent, preset }
       try {
+        // 普通对话把通道准备与本机存储并行。仍等草稿保存成功再切页，首发时才创建远端会话。
+        const preparedStream = !existing && state.eventsConnected && state.targetStates[project.targetId]?.state === 'ready'
+          ? desktopConnection.eventStreamEpoch : undefined
+        if (preparedStream !== undefined) void state.ensureOpen(project.targetId, agent, { waitFor: 'agent' })
         if (!existing) await changeLocalDrafts((all) => ({ ...all, [item.id]: item }))
         if (signal?.aborted || navigation !== navigationEpoch || activeConnection(get()) !== conn) return false
-        return get().openSavedLocalDraft(item.id, workspace)
+        return openSavedLocalDraft(item.id, workspace, preparedStream)
       } catch {
         if (navigation === navigationEpoch) set({ error: t('无法保存离线草稿') })
         return false
       }
     },
 
-    openSavedLocalDraft: (id, workspace) => {
-      const state = get()
-      const conn = activeConnection(state)
-      const item = state.localDrafts[id]
-      if (!conn || state.needsRepair[conn.id] || item?.desktopId !== conn.id || item.fp !== conn.fp) return false
-      const { project, agent } = item
-      if (project.id !== workspace.project.id || project.targetId !== workspace.project.targetId) return false
-      const projects = workspace.projects.filter((entry) => entry.id !== project.id || entry.targetId !== project.targetId)
-      showLocalDraft(item, { ...workspace, project, projects: [...projects, project] })
-      if (get().eventsConnected) {
-        void get().ensureOpen(project.targetId, agent, { waitFor: 'agent' })
-        resumeLocalDrafts()
-      }
-      return true
-    },
+    openSavedLocalDraft,
 
     cancelLocalDraftSend: async () => {
       const id = get().selectedLocalDraftId
@@ -2837,17 +2851,6 @@ export const useApp = create<AppState>((set, get, api) => {
       })
       if (epoch !== desktopConnection.desktopEpoch) throw new Error(t('电脑连接已切换'))
       return path
-    },
-
-    readConversationText: async (targetId, thread) => {
-      const epoch = desktopConnection.desktopEpoch
-      const isCurrent = () => epoch === desktopConnection.desktopEpoch
-      const text = await desktopConnection.whileConnected(async () => {
-        const session = await conversationSession(targetId, thread.agent, epoch)
-        return readConversationMarkdown({ rpc: session.rpc, threadId: thread.id, title: thread.title, agent: agentLabel(thread.agent), isCurrent })
-      })
-      if (!isCurrent()) throw new Error(t('电脑连接已切换'))
-      return text
     },
 
     archiveConversation: async (targetId, thread) => {

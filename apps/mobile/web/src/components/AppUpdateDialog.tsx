@@ -1,26 +1,21 @@
-import { getLocale, t } from '@qn/codex-client'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { create } from 'zustand'
+import { getLocale, readUpdateChecks, scheduleUpdateChecks, t, type UpdateTrigger } from '@qn/codex-client'
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
-  findAppUpdate, orderUpdateSources, type AppUpdate, type UpdateAsset, type UpdateProgress,
+  findAppUpdate, orderUpdateSources, type AppUpdate, type UpdateAsset, type UpdateProgress, type UpdateSource,
 } from '../../../../../packages/protocol/src/appUpdates'
 import { callDevice } from '../client'
 import { getWindowNativePort, NativeRequestError } from '../native'
 import { friendlyError } from '../state'
 import { toast } from '../toast'
-import { Button, Dialog, Note } from './ui'
+import { formatBytes } from '../viewer'
+import { Button, Dialog, LoadingIcon, Note } from './ui'
 
 type Phase = 'checking' | 'starting' | 'installing'
-type DownloadStatus = UpdateProgress & { version: string } & (
+type DownloadStatus = UpdateProgress & { version: string; source?: UpdateSource } & (
   { state: 'running' | 'current' } | { state: 'ready'; id: string } | { state: 'failed'; error: string }
 )
 const ReleaseNotes = lazy(() => import('react-markdown'))
-const useUpdateDialog = create<{ manual: number }>(() => ({ manual: 0 }))
-let startupCheck: Promise<AppUpdate | null> | undefined
-
-export function checkForAppUpdates() {
-  useUpdateDialog.setState(({ manual }) => ({ manual: manual + 1 }))
-}
+export { checkForAppUpdates } from '@qn/codex-client'
 
 async function checkUpdates() {
   const { versionName } = await callDevice<{ versionName: string }>('updates.status')
@@ -29,24 +24,15 @@ async function checkUpdates() {
   )
 }
 
-function checkAtStartup() {
-  // 同一个 WebView 切换语言会重载页面，冷启动时才会创建新的浏览上下文。
-  try {
-    const key = 'qn.updateStartupChecked'
-    if (sessionStorage.getItem(key)) return Promise.resolve(null)
-    sessionStorage.setItem(key, '1')
-  } catch {
-    // 存储不可用时仍检查发布源。
-  }
-  return checkUpdates()
-}
-
 export function AppUpdateDialog({ ready }: { ready: boolean }) {
-  const manual = useUpdateDialog((state) => state.manual)
+  const [requestState, setRequest] = useState<{ trigger: UpdateTrigger }>()
+  const trigger = requestState?.trigger
+  const manual = trigger === 'manual'
   const [open, setOpen] = useState(false)
   const [update, setUpdate] = useState<AppUpdate | null>(null)
   const [downloadStatus, setDownloadStatus] = useState<DownloadStatus | null>(null)
   const [phase, setPhase] = useState<Phase>()
+  const [startingSource, setStartingSource] = useState<UpdateSource>()
   const activeOperation = useRef(false)
   const lastDownloadState = useRef<DownloadStatus['state'] | undefined>(undefined)
   const [error, setError] = useState<string>()
@@ -54,12 +40,20 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const downloading = phase === 'starting' || downloadStatus?.state === 'running'
   const staged = downloadStatus?.state === 'ready' ? downloadStatus : null
 
-  useEffect(() => {
-    if (getWindowNativePort()) void (startupCheck ??= checkAtStartup()).catch(() => undefined)
-  }, [])
+  const requestCheck = useEffectEvent((trigger: UpdateTrigger) => {
+    // 后台检查不能覆盖正在展示的版本、下载进度或已校验的安装包。
+    if (trigger !== 'manual' && (open || phase || activeOperation.current || downloading || staged)) return
+    setRequest({ trigger })
+  })
 
   useEffect(() => {
     if (!ready || !getWindowNativePort()) return
+    return scheduleUpdateChecks(window, requestCheck)
+  }, [ready])
+
+  useEffect(() => {
+    if (!ready || !trigger || !getWindowNativePort()) return
+    if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
     let active = true
     if (manual) {
       setOpen(true)
@@ -76,9 +70,11 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
         setPhase('checking')
         return checkUpdates()
       })
-      : (startupCheck ??= checkAtStartup())
+      : checkUpdates()
     void request.then((latest) => {
       if (!active || latest === undefined) return
+      if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
+      setError(undefined)
       setUpdate(latest)
       if (latest && !manual) setOpen(true)
     }).catch(() => {
@@ -87,7 +83,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       if (active && manual) setPhase((current) => current === 'checking' ? undefined : current)
     })
     return () => { active = false }
-  }, [manual, ready])
+  }, [requestState, ready])
 
   useEffect(() => {
     if (!ready || !getWindowNativePort()) return
@@ -121,15 +117,28 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     lastDownloadState.current = downloadStatus?.state
   }, [downloadStatus, open, staged])
 
-  const download = async ({ url, size, sha256 }: UpdateAsset) => {
-    if (!update || downloading || activeOperation.current) return
+  const download = async ({ source, url, size, sha256 }: UpdateAsset) => {
+    if (!update || phase || activeOperation.current) return
+    // 下载中可改选另一来源：先让原生层取消旧下载，等下载线程退出后再从新来源下载。
+    const running = downloadStatus?.state === 'running' ? downloadStatus : undefined
+    if (running && (running.source === source || running.version !== update.version)) return
     activeOperation.current = true
     setPhase('starting')
-    setDownloadStatus(null)
+    setStartingSource(source)
     setError(undefined)
     try {
+      if (running) {
+        await callDevice('updates.cancel', {}, 5_000)
+        for (let attempt = 0; ; attempt++) {
+          const status = await callDevice<DownloadStatus | null>('updates.progress', {}, 2_000)
+          if (status?.state !== 'running') break
+          if (attempt >= 120) throw new Error(t('无法切换下载来源，请稍后重试。'))
+          await new Promise((resolve) => window.setTimeout(resolve, 250))
+        }
+      }
+      setDownloadStatus(null)
       const status = await callDevice<DownloadStatus>(
-        'updates.releaseDownload', { version: update.version, url, size, sha256 },
+        'updates.releaseDownload', { version: update.version, url, source, size, sha256 },
       )
       setDownloadStatus(status)
     } catch (err) {
@@ -137,6 +146,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     } finally {
       activeOperation.current = false
       setPhase(undefined)
+      setStartingSource(undefined)
     }
   }
 
@@ -161,7 +171,13 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const offer = downloadStatus?.state === 'current' && update?.version === downloadStatus.version ? null : update
   const version = staged?.version ?? (downloading ? downloadStatus?.version : undefined) ?? offer?.version
   const notes = offer?.notes[locale] ?? offer?.notes[locale === 'zh' ? 'en' : 'zh']
-  const percent = downloadStatus?.total ? Math.floor(downloadStatus.received * 100 / downloadStatus.total) : undefined
+  const progress = downloadStatus?.state === 'running' && phase !== 'starting' ? downloadStatus : undefined
+  const percent = progress?.total ? Math.floor(progress.received * 100 / progress.total) : undefined
+  const activeSource = startingSource ?? progress?.source
+  const assets = offer ? orderUpdateSources(offer.assets, getLocale()) : []
+  const alternatives = progress ? assets.filter((asset) => asset.source !== activeSource) : []
+  const downloadLabel = percent === 100 ? t('正在校验安装包…')
+    : activeSource ? t('正在从 {source} 下载', { source: activeSource }) : t('正在下载并验证更新…')
   const downloadError = downloadStatus?.state === 'failed' ? downloadStatus.error : undefined
   const message = error ?? (downloadError ? friendlyError({ message: downloadError }, t('下载或校验更新失败，请重试。')) : undefined)
 
@@ -188,18 +204,36 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       {(version || message) && (
         <div className="shrink-0 space-y-2 border-t border-qn-border pt-3">
           {message && <Note tone="error" message={message} />}
-          {downloading && <div role="status">
-            <p>{percent === undefined ? t('正在下载并验证更新…') : t('下载进度 {percent}%', { percent })}</p>
-            <progress className="w-full accent-qn-accent" max={100} value={percent} aria-label={t('下载进度')} />
+          {downloading && <div className="qn-update-progress space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div role="status" className="flex min-w-0 items-center gap-2 font-medium text-qn-text">
+                <LoadingIcon size={15} className="shrink-0 text-qn-accent" />
+                <span className="truncate">{downloadLabel}</span>
+              </div>
+              {progress && progress.received > 0 && <span className="shrink-0 text-xs tabular-nums text-qn-muted">
+                {formatBytes(progress.received)}{progress.total ? ` / ${formatBytes(progress.total)}` : ''}
+              </span>}
+            </div>
+            <div className="flex items-center gap-2">
+              <progress className="qn-meter min-w-0 flex-1" max={100} value={percent} aria-label={t('下载进度')} />
+              {percent !== undefined && <span aria-hidden="true" className="min-w-9 text-right text-xs tabular-nums text-qn-muted">
+                {percent}%
+              </span>}
+            </div>
           </div>}
           <div className="flex flex-wrap justify-end gap-2">
+            {alternatives.map((asset) => (
+              <Button key={asset.source} variant="ghost" onClick={() => void download(asset)}>
+                {t('改从 {source} 下载', { source: asset.source })}
+              </Button>
+            ))}
             {downloading && <Button variant="ghost" onClick={() => setOpen(false)}>{t('后台下载')}</Button>}
             {staged ? (
               <Button variant="primary" disabled={Boolean(phase)} onClick={() => void install()}>
                 {phase === 'installing' ? t('正在检查安装包…') : t('安装 {version}', { version: staged.version })}
               </Button>
-            ) : offer && orderUpdateSources(offer.assets, getLocale()).map((asset) => (
-              <Button key={asset.source} variant="primary" disabled={Boolean(phase) || downloading} onClick={() => void download(asset)}>
+            ) : !downloading && assets.map((asset) => (
+              <Button key={asset.source} variant="primary" disabled={Boolean(phase)} onClick={() => void download(asset)}>
                 {t('从 {source} 下载', { source: asset.source })}
               </Button>
             ))}

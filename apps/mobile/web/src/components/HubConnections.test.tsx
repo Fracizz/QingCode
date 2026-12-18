@@ -90,7 +90,7 @@ afterEach(async () => {
 it('保存 Hub 登录、查看和刷新设备，确认撤销后移除记录，退出后恢复登录入口', async () => {
   const native = mockHub(false)
   await act(() => root.render(<ConnectionsPage />))
-  await act(() => button('QingCode Hub').click())
+  await act(() => button('管理 Hub 设备').click())
   const dialog = host.querySelector('dialog[open]')!
   const input = dialog.querySelector('input')!
   expect(input.type).toBe('password')
@@ -136,12 +136,12 @@ it('仅按电脑证书指纹重用已有配对，优先打开 Hub 地址', async
   useApp.setState({ connections: [lanConnection, unrelated, hubConnection], routeViaHub, openAddForm })
   await act(() => root.render(<ConnectionsPage />))
   expect(host.textContent).not.toContain('qnhub.invalid')
-  await act(() => button('QingCode Hub').click())
+  await act(() => button('管理 Hub 设备').click())
   await act(() => button('连接 Work PC').click())
   expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('hub', desktop.host, desktop.port)
   expect(host.querySelector('dialog[open]')).toBeNull()
 
-  await act(() => button('QingCode Hub').click())
+  await act(() => button('管理 Hub 设备').click())
   expect(host.textContent).toContain('生成一次性配对二维码')
   await act(() => button('扫码或手动添加', host.querySelector('dialog[open]')!).click())
   expect(routeViaHub).toHaveBeenCalledTimes(1)
@@ -157,7 +157,7 @@ it('只有局域网配对时也通过 Hub 连接，保存失败则留在弹窗�
   }
   useApp.setState({ connections: [lanConnection], routeViaHub })
   await act(() => root.render(<ConnectionsPage />))
-  await act(() => button('QingCode Hub').click())
+  await act(() => button('管理 Hub 设备').click())
   await act(() => button('连接 Work PC').click())
   expect(routeViaHub).toHaveBeenCalledWith('lan', desktop.host, desktop.port)
   const dialog = host.querySelector('dialog[open]')!
@@ -176,7 +176,7 @@ it('当前电脑已经过 Hub 连接时显示已连接，不再提示连接，�
   }
   useApp.setState({ connections: [connection], activeId: 'hub', eventsConnected: true, needsRepair: {}, routeViaHub })
   await act(() => root.render(<ConnectionsPage />))
-  await act(() => button('QingCode Hub').click())
+  await act(() => button('管理 Hub 设备').click())
   const dialog = host.querySelector('dialog[open]')!
   const card = dialog.querySelector('li')!
   expect(card.querySelector('.qn-badge')?.textContent).toBe('已连接')
@@ -189,7 +189,7 @@ it('当前电脑已经过 Hub 连接时显示已连接，不再提示连接，�
 
   // 事件流断开后恢复为可连接。
   await act(() => useApp.setState({ eventsConnected: false }))
-  await act(() => button('QingCode Hub').click())
+  await act(() => button('管理 Hub 设备').click())
   expect(host.querySelector('dialog[open] li .qn-badge')?.textContent).toBe('在线')
   button('连接 Work PC')
 })
@@ -203,7 +203,7 @@ it('当前经局域网连接时说明线路并可改用 Hub，已配对但离线
   const offline = { ...lanConnection, id: 'offline', name: laptop.name, fp: laptop.fingerprint, host: laptop.host, port: laptop.port }
   useApp.setState({ connections: [lanConnection, offline], activeId: 'lan', eventsConnected: true, needsRepair: {}, routeViaHub })
   await act(() => root.render(<ConnectionsPage />))
-  await act(() => button('QingCode Hub').click())
+  await act(() => button('管理 Hub 设备').click())
   const [current, other] = host.querySelectorAll('dialog[open] li')
   expect(current!.querySelector('.qn-badge')?.textContent).toBe('已连接')
   expect(current!.textContent).toContain('当前使用 192.168.1.2:38500，未经过 Hub。')
@@ -219,6 +219,22 @@ it('浏览器构建不显示 Hub 入口，即使环境存在同名原生桥', as
   const native = mockHub(false)
   await act(() => root.render(<ConnectionsPage />))
   expect(host.textContent).toContain('配对密码')
-  expect(host.textContent).not.toContain('QingCode Hub')
+  expect(host.textContent).not.toContain('管理 Hub 设备')
   expect(native).not.toHaveBeenCalled()
+})
+
+it('配对信息贴到 Hub 登录框时转入配对，不当作登录码提交', async () => {
+  const native = mockHub(false)
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  const dialog = host.querySelector('dialog[open]')!
+  const input = dialog.querySelector('input')!
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input,
+      `qingcode-next://pair?v=1&host=${desktop.host}&port=16003&fp=${desktop.fingerprint}&code=secret123&name=PC`)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(() => button('登录', dialog).click())
+  expect(native).not.toHaveBeenCalledWith('hub.login', expect.anything())
+  expect(useApp.getState().form?.draft).toMatchObject({ host: desktop.host, code: 'secret123' })
 })

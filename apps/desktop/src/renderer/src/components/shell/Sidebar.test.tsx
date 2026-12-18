@@ -240,7 +240,7 @@ it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async (
         onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} />
       <AppUpdateDialog ready />
     </TooltipProvider>))
-    expect(check.mock.calls).toEqual([[false]])
+    expect(check).toHaveBeenCalledOnce()
     expect(document.querySelector('[role="dialog"]')).toBeNull()
 
     const version = host.querySelector<HTMLButtonElement>('button[aria-label="v0.0.5-beta.2 · 检查更新"]')!
@@ -248,7 +248,7 @@ it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async (
     await act(() => version.focus())
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('检查更新')
     await act(() => version.click())
-    expect(check.mock.calls).toEqual([[false], [true]])
+    expect(check).toHaveBeenCalledTimes(2)
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前已是最新版本。')
   } finally {
     await act(() => root.unmount())
@@ -802,6 +802,28 @@ it('工作区时钟按提示点切换排序操作，后台更新期间项目保�
       .toEqual(['codex:0', 'codex:2', 'codex:1', 'codex:3'])
     await act(() => rows()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })))
     expect(titles()).toEqual(['运行二', '空闲一', '运行一', '空闲二'])
+
+    // 指针越过首行、落在项目标题上时，仍按预览排到第一；拖出侧栏则取消。
+    const drag = async (index: number, from: number, to: number) => {
+      const zone = rows()[index]!.closest<HTMLElement>('[data-sort-row]')!
+      rows().forEach((row, i) => vi.spyOn(row.closest<HTMLElement>('[data-sort-row]')!, 'getBoundingClientRect')
+        .mockReturnValue(new DOMRect(0, 100 + 34 * i, 250, 32)))
+      await pointer(rows()[index]!, 'pointerdown', from)
+      await pointer(window, 'pointermove', to)
+      expect(zone.style.transform).toBe(`translateY(${to - from}px)`)
+      await pointer(window, 'pointerup', to)
+    }
+    await drag(1, 150, 80)
+    expect(titles()).toEqual(['空闲一', '运行二', '运行一', '空闲二'])
+    await drag(1, 150, -20)
+    expect(titles()).toEqual(['空闲一', '运行二', '运行一', '空闲二'])
+    await drag(0, 116, 260)
+    expect(titles()).toEqual(['运行二', '运行一', '空闲二', '空闲一'])
+    // 普通对话拖到置顶对话上方时，停在普通分组的第一位。
+    await act(() => useThreadPrefs.getState().setPinned('local', 'codex:2', true))
+    await drag(3, 218, 110)
+    expect(titles()).toEqual(['运行二', '空闲一', '运行一', '空闲二'])
+    await act(() => useThreadPrefs.getState().setPinned('local', 'codex:2', false))
 
     // 最近更新排序下移动项目：沿用当前显示顺序写成手动顺序，并切回手动排序。
     await act(() => recent.click())

@@ -13,8 +13,6 @@ import type {
   ModelListParams,
   ModelListResponse,
   RequestId,
-  ReviewStartParams,
-  ReviewStartResponse,
   SkillsListParams,
   SkillsListResponse,
   ServerNotification,
@@ -82,7 +80,6 @@ export type ClientRequestMap = {
   'turn/start': { params: TurnStartParams; result: TurnStartResponse }
   'turn/interrupt': { params: TurnInterruptParams; result: TurnInterruptResponse }
   'turn/steer': { params: TurnSteerParams; result: TurnSteerResponse }
-  'review/start': { params: ReviewStartParams; result: ReviewStartResponse }
   'model/list': { params: ModelListParams; result: ModelListResponse }
   'mcpServerStatus/list': { params: ListMcpServerStatusParams; result: ListMcpServerStatusResponse }
   'skills/list': { params: SkillsListParams; result: SkillsListResponse }

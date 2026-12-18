@@ -11,9 +11,9 @@ const panel = vi.hoisted(() => ({ mounts: 0, unmounts: 0, busy: true, report: un
 
 vi.mock('./TerminalPanel', () => ({
   // 代替真实终端页：挂载期间上报一次发送，可由测试结束发送。
-  TerminalPanel: function FakePanel() {
+  TerminalPanel: function FakePanel({ focus }: { focus: string }) {
     const report = useContext(TerminalLaunchSending)
-    const token = useRef({})
+    const token = useRef({ termId: focus, sessionId: 'session-' + focus, kind: 'claude' as const })
     useEffect(() => {
       panel.mounts++
       panel.report = (busy) => report?.(token.current, busy)
@@ -59,17 +59,21 @@ it('发送中离开终端页时转入后台继续，结束后才卸载', async (
     expect(panel).toMatchObject({ mounts: 1, unmounts: 0 })
     expect(host.querySelector('dialog')?.dataset).toMatchObject({ mode: 'show', background: '' })
 
-    // 再次打开同一项目时先等后台发送结束，避免同一终端出现两个订阅。
+    // 回到正在发送的终端时直接恢复原页，核对结束也不重新挂载。
     await act(() => focusTerminal('d1', project, 'term1'))
-    expect(host.textContent).toContain('正在完成上一条消息的发送')
-    expect(panel.mounts).toBe(1)
+    expect(host.textContent).toBe('终端内容')
+    expect(host.querySelector('dialog')?.dataset.mode).toBe('modal')
+    expect(panel).toMatchObject({ mounts: 1, unmounts: 0 })
 
-    await act(() => panel.report!(false))
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    const finishFirst = panel.report!
+    await act(() => closeTerminalLaunch())
+    await act(() => focusTerminal('d1', project, 'term2'))
+    expect(host.querySelectorAll('dialog')).toHaveLength(2)
+    expect(panel).toMatchObject({ mounts: 2, unmounts: 0 })
+    await act(() => finishFirst(false))
     expect(panel).toMatchObject({ mounts: 2, unmounts: 1 })
     expect(host.querySelectorAll('dialog')).toHaveLength(1)
-
-    // 空闲时关闭直接卸载。
+    expect(host.querySelector('dialog')?.dataset.mode).toBe('modal')
     await act(() => panel.report!(false))
     await act(() => closeTerminalLaunch())
     expect(host.querySelectorAll('dialog')).toHaveLength(0)

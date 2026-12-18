@@ -139,12 +139,12 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   const runtime = launch.runtime ?? {}
   const sessionId = agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined
   const executable = deps.resolveExecutable(kind, runtime) ?? kind
-  // 旧版 CLI 不认识 --effort 会直接退出；版本未知或过低时只传模型，强度沿用 CLI 自身配置。
+  // 旧版 CLI 不认识 --effort 会直接退出；版本未知或过低时不传，强度沿用 CLI 自身配置。
   const effortSince = AGENT_CAPABILITIES[kind].terminalEffortFlagSince
-  const effort = launch.effort && version && effortSince && (compareVersions(version, effortSince) ?? -1) >= 0 ? launch.effort : undefined
+  const effort = (!from || fork) && launch.effort && version && effortSince && (compareVersions(version, effortSince) ?? -1) >= 0 ? launch.effort : undefined
   const cliArgs = [...(extras?.args ?? []), ...agentTerminalArgs(kind, {
     sessionId: from && !fork ? undefined : sessionId, from, fork,
-    ...(!from && launch.model ? { model: launch.model } : {}), ...(!from && effort ? { effort } : {}),
+    ...(!from && launch.model ? { model: launch.model } : {}), ...(effort ? { effort } : {}),
   })]
 
   const configEnv: Record<string, string> = {}
@@ -181,14 +181,14 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
     const nameArg = !forkName ? '' : kind === 'claude' ? ` ('--name=' + $env:${FORK_NAME_ENV})` : ` '--name' $env:${FORK_NAME_ENV}`
     let command = `& ${[executable, ...cliArgs].map(quotePowerShell).join(' ')}${nameArg}`
     if (extras?.markClaudeExit) command += "; [Console]::Write(([char]27).ToString() + ']777;qn-claude-exit' + [char]7)"
-    return { shell: windowsPowerShell(deps.env), args: ['-NoLogo', '-NoExit', '-Command', command], env: configEnv, info, ...(effort && !from ? { effort } : {}) }
+    return { shell: windowsPowerShell(deps.env), args: ['-NoLogo', '-NoExit', '-Command', command], env: configEnv, info, ...(effort ? { effort } : {}) }
   }
   // 登录 Shell 加载用户 PATH（nvm 等），CLI 退出后 exec 回到交互式 Shell。
   const shell = deps.defaultShell
   const nameArg = !forkName ? '' : kind === 'claude' ? ` --name="$${FORK_NAME_ENV}"` : ` --name "$${FORK_NAME_ENV}"`
   const mark = extras?.markClaudeExit ? "printf '\\033]777;qn-claude-exit\\007'; " : ''
   const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; ${mark}exec ${quotePosix(shell)} -l`
-  return { shell, args: ['-l', '-c', line], env: configEnv, info, ...(effort && !from ? { effort } : {}) }
+  return { shell, args: ['-l', '-c', line], env: configEnv, info, ...(effort ? { effort } : {}) }
 }
 
 function isFile(file: string): boolean {

@@ -185,7 +185,7 @@ See [Scheduled tasks](docs/scheduled-tasks.md) (Chinese) for the detailed rules.
 
 1. Follow the [Hub deployment guide](apps/hub/README.md) to set up a public server and issue a personal login code.
 2. Paste the login code in **Settings → Mobile access → QingCode Hub** on your computer. Sign in and enable sharing. Direct access can stay off.
-3. Generate pairing information and scan or paste it on Android within five minutes. Generate a separate code for each device. A new code replaces the previous one. To manage registered computers on Android, sign in with your personal Hub login code on the connections page. This is optional for chat. The desktop and Android apps can share a single IPv4 port, TCP 16003 by default.
+3. Generate pairing information and scan or paste it on Android within five minutes. Generate a separate code for each device. A new code replaces the previous one. To manage registered computers on Android, tap **Manage Hub devices** on the connections page and sign in with your personal Hub login code. This is optional for chat. The desktop and Android apps can share a single IPv4 port, TCP 16003 by default.
 4. For Safari, install the web certificate on the computer first. Scan the web address QR code with the camera, then import the one-time pairing information on the page.
 
 Keep QingCode running on the computer. Turning off Hub sharing disconnects the relay. To revoke a phone across all routes, remove it under **Paired devices**.

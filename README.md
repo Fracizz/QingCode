@@ -95,7 +95,7 @@ Choose an Electron release on [GitHub Releases](https://github.com/Fracizz/QingC
 
 ### In-app updates
 
-Windows and Android check for updates at launch. You can also check manually from About. Stable builds receive stable updates. Beta builds can receive newer beta or stable releases.
+Windows and Android enable startup and periodic checks by default. In **Settings → Telemetry**, you can turn off either check and choose a daily (default), three-day, or weekly interval. Combined, automatic checks run at most once every 24 hours. Manual checks remain available in **About** on Windows and **About & updates** on Android. Stable builds receive stable updates. Beta builds can receive newer beta or stable releases.
 
 After the download is verified, select **Install and restart** on Windows or confirm installation in the Android system prompt.
 

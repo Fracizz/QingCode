@@ -1,38 +1,48 @@
-import { getLocale, t } from '@qn/codex-client'
+import { getLocale, readUpdateChecks, scheduleUpdateChecks, t, type UpdateTrigger } from '@qn/codex-client'
 import { Check, Download, RotateCw } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { create } from 'zustand'
 import { orderUpdateSources, type AppUpdate, type UpdateSource } from '../../../../../../../packages/protocol/src/appUpdates'
 import type { AppUpdateDownloadProgress, AppUpdateInstallStage } from '../../../../shared/appUpdates'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { ErrorNote, Modal, Spinner } from '../../components/ui'
 import { formatBytes } from '../../lib/attachments'
 
-const useUpdateDialog = create<{ manual: number }>(() => ({ manual: 0 }))
-
-export function checkForAppUpdates() {
-  useUpdateDialog.setState(({ manual }) => ({ manual: manual + 1 }))
-}
+export { checkForAppUpdates } from '@qn/codex-client'
 
 type Phase = { kind: 'checking' }
   | { kind: 'downloading'; source: UpdateSource; progress: AppUpdateDownloadProgress }
   | { kind: 'installing'; stage: AppUpdateInstallStage }
 
 export function AppUpdateDialog({ ready }: { ready: boolean }) {
-  const manual = useUpdateDialog((state) => state.manual)
+  const [requestState, setRequest] = useState<{ trigger: UpdateTrigger }>()
+  const trigger = requestState?.trigger
+  const manual = trigger === 'manual'
   const [open, setOpen] = useState(false)
   const [update, setUpdate] = useState<AppUpdate | null>(null)
   const [downloaded, setDownloaded] = useState<string>()
   const [phase, setPhase] = useState<Phase>()
   const activeOperation = useRef(false)
+  const downloadRun = useRef(0)
   const [error, setError] = useState<string>()
   const [locale, setLocale] = useState(getLocale)
   const installerReady = Boolean(update && downloaded === update.version)
 
+  const requestCheck = useEffectEvent((trigger: UpdateTrigger) => {
+    // 后台检查不能覆盖正在展示的版本、下载进度或已校验的安装包。
+    if (trigger !== 'manual' && (open || phase || activeOperation.current || installerReady)) return
+    setRequest({ trigger })
+  })
+
+  useEffect(() => {
+    if (!ready || !window.qn?.updates || window.qn.platform !== 'win32') return
+    return scheduleUpdateChecks(window, requestCheck)
+  }, [ready])
+
   useEffect(() => {
     const bridge = window.qn?.updates
-    if (!ready || !bridge) return
+    if (!ready || !trigger || !bridge) return
+    if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
     let active = true
     if (manual) {
       setOpen(true)
@@ -42,8 +52,10 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       setUpdate(null)
       setPhase({ kind: 'checking' })
     }
-    void bridge.check(Boolean(manual)).then((latest) => {
+    void bridge.check().then((latest) => {
       if (!active) return
+      if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
+      setError(undefined)
       setUpdate(latest)
       if (latest) setOpen(true)
     }).catch(() => {
@@ -52,22 +64,33 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       if (active && manual) setPhase(undefined)
     })
     return () => { active = false }
-  }, [manual, ready])
+  }, [requestState, ready])
 
   const download = async (source: UpdateSource) => {
-    if (!update || phase || activeOperation.current) return
+    if (!update) return
+    // 下载中允许改选另一来源，主进程会中断旧下载；其他操作进行时忽略。
+    const switching = phase?.kind === 'downloading' && phase.progress.stage === 'downloading' && phase.source !== source
+    if (!switching && (phase || activeOperation.current)) return
+    const run = ++downloadRun.current
+    const current = () => downloadRun.current === run
     activeOperation.current = true
-    const report = (progress: AppUpdateDownloadProgress) => setPhase({ kind: 'downloading', source, progress })
+    const report = (progress: AppUpdateDownloadProgress) => {
+      if (current()) setPhase({ kind: 'downloading', source, progress })
+    }
     setError(undefined)
     report({ stage: 'downloading', received: 0, total: update.assets.find((asset) => asset.source === source)?.size })
     try {
-      if (!(await window.qn?.updates?.download(update.version, source, report))) throw new Error()
+      const ok = await window.qn?.updates?.download(update.version, source, report)
+      if (!current()) return
+      if (!ok) throw new Error()
       setDownloaded(update.version)
     } catch {
-      setError(t('下载或校验更新失败，请重试。'))
+      if (current()) setError(t('下载或校验更新失败，请重试。'))
     } finally {
-      activeOperation.current = false
-      setPhase(undefined)
+      if (current()) {
+        activeOperation.current = false
+        setPhase(undefined)
+      }
     }
   }
 
@@ -103,6 +126,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     : installerReady ? t('安装包已校验，可以安装') : undefined
   const [preferred, ...mirrors] = update ? orderUpdateSources(update.assets, getLocale()) : []
   const sources = preferred ? [...mirrors, preferred] : []
+  const alternatives = progress && downloading ? sources.filter((asset) => asset.source !== phase.source) : []
   const notes = update?.notes[locale] ?? update?.notes[locale === 'zh' ? 'en' : 'zh']
 
   return (
@@ -135,6 +159,11 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
             {installing && <p className="pl-[23px] text-ui-xs text-qn-muted">{t('覆盖安装完成后将自动打开新版。')}</p>}
           </div>}
           {update && !installing && <div className="flex flex-wrap justify-end gap-2">
+            {alternatives.map((asset) => (
+              <button key={asset.source} type="button" className="qn-button-subtle" onClick={() => void download(asset.source)}>
+                {t('改从 {source} 下载', { source: asset.source })}
+              </button>
+            ))}
             <button type="button" className="qn-button-subtle" onClick={() => setOpen(false)}>
               {downloading ? t('后台下载') : t('稍后')}
             </button>

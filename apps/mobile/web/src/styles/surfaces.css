@@ -91,7 +91,7 @@
   font-weight: 600;
 }
 
-/* 添加连接与 Hub 入口并排，窄屏放不下时换行。 */
+/* 添加连接靠右，Hub 管理入口在下方独占一行，图标和文字与电脑卡片对齐。 */
 .qn-connection-actions {
   display: flex;
   flex-wrap: wrap;
@@ -101,6 +101,14 @@
 }
 
 .qn-connection-actions > .qn-connection-add { margin: 0; }
+
+.qn-hub-entry { width: 100%; margin-top: 6px; }
+
+.qn-connection-card.qn-hub-entry .qn-row-trigger {
+  align-items: center;
+  padding-inline-end: 12px;
+  border-radius: var(--qn-radius);
+}
 
 .qn-connection-add:active { background: color-mix(in srgb, var(--color-qn-accent) 12%, var(--color-qn-bg)); }
 

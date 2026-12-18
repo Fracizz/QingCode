@@ -135,7 +135,7 @@ export type ClaudeHookEvent = {
   transcriptPath?: string
   /** StopFailure 的官方错误类型，如 rate_limit、authentication_failed */
   error?: string
-  /** Stop 时仍在后台运行的任务 id；旧版 CLI 不带此字段，空数组表示确实没有 */
+  /** Stop 时仍在后台运行的任务 id，不含 Artifact 监听；旧版 CLI 不带此字段，空数组表示确实没有 */
   backgroundTasks?: string[]
   /** PostToolUse 刚转入后台的命令 id */
   backgroundTask?: string
@@ -143,12 +143,26 @@ export type ClaudeHookEvent = {
   delta?: ClaudeMessageDelta
 }
 
-/** 任务 id 只用来计数，并与会话记录里的结束通知对应。命令、说明等内容不读取。 */
+const ARTIFACT_WATCH_PREFIX = 'live updates for artifact '
+
+/**
+ * Claude 发布 Artifact 后会自动监听它的更新，监听随会话常驻，不代表还有工作在进行。
+ * SDK 用 ambient 标记这类任务，Stop Hook 没有该字段，只能按 CLI 的固定说明识别（2.1.351 实测）。
+ * 用户发起的监视任务（带命令、MCP 服务器或其他说明）照常计入。
+ */
+function isArtifactWatch(task: Record<string, unknown>): boolean {
+  return task.type === 'monitor' && task.command === undefined && task.server === undefined &&
+    typeof task.description === 'string' && task.description.startsWith(ARTIFACT_WATCH_PREFIX)
+}
+
+/** 任务 id 只用来计数，并与会话记录里的结束通知对应。类型和说明只用于排除 Artifact 监听，不保留。 */
 function backgroundTaskIds(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined
   return value.flatMap((task: unknown) => {
-    const id = typeof task === 'object' && task !== null && 'id' in task ? stringField(task.id) : undefined
-    return id ? [id] : []
+    if (typeof task !== 'object' || task === null) return []
+    const record = task as Record<string, unknown>
+    const id = stringField(record.id)
+    return id && !isArtifactWatch(record) ? [id] : []
   })
 }
 

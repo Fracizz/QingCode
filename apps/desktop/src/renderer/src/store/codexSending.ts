@@ -1,6 +1,6 @@
 import {
   addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
-  isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers,
+  isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
   setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
@@ -211,7 +211,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     else if (!replacing.has(pendingSendKey(chat))) pausePending(chat, t('上一轮未完成，队列已暂停'), true)
   }
 
-  const actions: Pick<CodexState, 'send' | 'sendRevision' | 'removePendingSend' | 'retryPendingSend' | 'holdPendingSend' |
+  const actions: Pick<CodexState, 'send' | 'sendRevision' | 'removePendingSend' | 'movePendingSend' | 'retryPendingSend' | 'holdPendingSend' |
     'editPendingSend' | 'steerPendingSend' | 'interruptPendingSend' | 'sendPendingInNewThread' | 'compactConversation'> = {
     sendRevision: createCodexRevision({ get, set }, {
       sessions, threads, turns, patchSide, submitting, updatePending, nextQueueId: () => ++nextPendingId, flushPending,
@@ -500,6 +500,15 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         return remaining
       })
+    },
+
+    movePendingSend: (chat, id, anchorId, placement) => {
+      const queuePauses = [t('上一轮未完成，队列已暂停'), t('Agent 已退出，队列已暂停'), t('队列已暂停')]
+      updatePending(chat, (list) => moveQueuedMessage(list, id, anchorId, placement, {
+        message: t('队列已暂停'), isQueuePause: (error) => queuePauses.includes(error),
+      }))
+      // 正在编辑的队首会挡住自动发送，换到队首的消息可能现在就能发。
+      void flushPending(chat)
     },
 
     retryPendingSend: (chat) => {

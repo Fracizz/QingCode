@@ -129,7 +129,7 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
       return { ok: false, code: 'invalid_params', message: '压缩说明无效' }
     }
     if (isCodexThreadActionMethod(inner) && !validCodexThreadActionParams(inner, args)) {
-      return { ok: false, code: 'invalid_params', message: '无效的对话目标或评审参数' }
+      return { ok: false, code: 'invalid_params', message: '无效的对话目标参数' }
     }
     if (inner === 'qingcode/claude/quota/read') {
       if (!isRecord(args) || (args.mode !== 'cache' && args.mode !== 'detail')) {
@@ -233,7 +233,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
       picked[agent] = {
         enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}),
         // 终端对话模式按“目标 × Agent”保存在电脑上，手机新建对话时据此选入口。
-        ...(agent === 'claude' && (item.terminalView === 'chat' || item.terminalView === 'sdk') ? { terminalView: item.terminalView } : {}),
+        ...(agent === 'claude' && (item.terminalView === 'chat' || item.terminalView === 'terminal' || item.terminalView === 'sdk') ? { terminalView: item.terminalView } : {}),
         ...(isAgentConversationMode(item.conversationMode) ? { conversationMode: item.conversationMode } : {}),
       }
     }

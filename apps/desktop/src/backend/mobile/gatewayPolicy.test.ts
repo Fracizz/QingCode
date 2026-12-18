@@ -41,7 +41,7 @@ it('手机可查询 pi 技能列表，并只转发工作目录', () => {
   expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request({ cwds: ['/project'] }))
 })
 
-it('手机对话目标与代码评审只转给 Codex，目标写入需声明用户来源', () => {
+it('手机对话目标只转给 Codex，目标写入需声明用户来源', () => {
   const check = (agent: string, method: string, params?: object) =>
     checkRpcWhitelist('codex.send', { targetId: 'local', agent, msg: { id: 't', method, params } })
   expect(check('codex', 'thread/goal/get', { threadId: 't' }).ok).toBe(true)
@@ -49,9 +49,7 @@ it('手机对话目标与代码评审只转给 Codex，目标写入需声明用�
   expect(check('codex', 'thread/goal/clear', { threadId: 't', origin: 'automatic' }).ok).toBe(false)
   expect(check('codex', 'thread/goal/set', { threadId: 't', origin: 'user', status: 'complete' }).ok).toBe(false)
   expect(check('claude', 'thread/goal/get', { threadId: 't' }).ok).toBe(false)
-  expect(check('pi', 'review/start', { threadId: 't', target: { type: 'uncommittedChanges' } }).ok).toBe(false)
-  expect(check('codex', 'review/start', { threadId: 't', target: { type: 'baseBranch', branch: 'main' } }).ok).toBe(true)
-  expect(check('codex', 'review/start', { threadId: 't', target: { type: 'baseBranch', branch: 'main', cwd: '/elsewhere' } }).ok).toBe(false)
+  expect(check('codex', 'review/start', { threadId: 't', target: { type: 'uncommittedChanges' } }).ok).toBe(false)
 })
 
 it('手机 Claude 额度读取只转发缓存或详情模式', () => {
@@ -68,13 +66,13 @@ it('手机 Claude 额度读取只转发缓存或详情模式', () => {
 })
 
 describe('手机 Agent 设置下发', () => {
-  it('下发保存过的对话模式，不下发路径', async () => {
+  it.each(['terminal', 'chat'] as const)('下发保存过的对话模式 %s，不下发路径', async (terminalView) => {
     const { mobileAgentsFromSettings } = await import('./gatewayPolicy')
     const result = mobileAgentsFromSettings({ agents: { local: {
-      claude: { enabled: true, path: '/opt/claude', conversationMode: 'terminal', terminalView: 'chat' },
+      claude: { enabled: true, path: '/opt/claude', conversationMode: 'terminal', terminalView },
       codex: { enabled: true, conversationMode: 'chat' },
     } } })
-    expect(result.agents.local?.claude).toMatchObject({ enabled: true, conversationMode: 'terminal', terminalView: 'chat' })
+    expect(result.agents.local?.claude).toMatchObject({ enabled: true, conversationMode: 'terminal', terminalView })
     expect(result.agents.local?.claude).not.toHaveProperty('path')
     expect(result.agents.local?.codex).toEqual({ enabled: true, conversationMode: 'chat' })
     expect(result.agents.local?.pi).toBeUndefined()

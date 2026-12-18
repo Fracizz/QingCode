@@ -63,6 +63,39 @@ it('rejects weak keys and malformed login URLs without revealing their input', (
   expect(() => parseHubLoginCode(`${base.replace('127.0.0.1', 'localhost%2Fpath')}&key=${key}`)).toThrow()
 })
 
+it.each([true, false])('reuses the long poll for Upgrade when the Hub allows keep-alive (%s)', async (keepAlive) => {
+  const ports: number[] = []
+  const center = createHttpsServer(certificate, (req, res) => {
+    ports.push(req.socket.remotePort!)
+    req.resume()
+    if (!keepAlive) res.setHeader('Connection', 'close')
+    res.end(JSON.stringify({ stream: ports.length === 1 ? null : 'stream' }))
+  })
+  center.on('upgrade', (req, socket) => {
+    ports.push(req.socket.remotePort!)
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: qingcode-relay\r\n\r\n')
+  })
+  const port = await listen(center)
+  const local = createServer()
+  const localPort = await listen(local)
+  const client = new HubClient({ host: '127.0.0.1', port, fingerprint: certificate.fingerprint })
+  const controller = new AbortController()
+  const { signal } = controller
+  try {
+    await expect(client.waitForStreams(key, signal)).resolves.toEqual([])
+    await expect(client.waitForStreams(key, signal)).resolves.toEqual(['stream'])
+    const connected = once(local, 'connection')
+    const forward = client.forwardStream(key, 'stream', localPort, signal)
+    await Promise.race([connected, forward])
+    expect(ports).toHaveLength(3)
+    expect(new Set(ports).size).toBe(keepAlive ? 1 : 3)
+    controller.abort()
+    await forward
+  } finally {
+    controller.abort()
+  }
+})
+
 it('forwards buffered bytes from the HTTP upgrade and aborts the local stream when sharing stops', async () => {
   const eager = Buffer.from([0x16, 0x03, 0x01, 0xff, 0x00])
   const reply = Buffer.from([0x16, 0x03, 0x03, 0x00, 0xff])
@@ -113,4 +146,29 @@ it('forwards buffered bytes from the HTTP upgrade and aborts the local stream wh
     controller.abort()
     await forward
   }
+})
+
+it('claims queued streams in batches and falls back to single waits on an older Hub', async () => {
+  const a = 'a'.repeat(32)
+  const b = 'b'.repeat(32)
+  const bodies: string[] = []
+  let legacy = false
+  const port = await listen(createHttpsServer(certificate, (req, res) => {
+    let body = ''
+    req.setEncoding('utf8').on('data', (chunk: string) => { body += chunk }).once('end', () => {
+      bodies.push(body)
+      // 旧版 Hub 拒绝未知字段。
+      if (legacy && body !== '{}') return res.writeHead(400).end(JSON.stringify({ error: 'invalid request fields' }))
+      res.end(JSON.stringify(legacy ? { stream: a } : body === '{"batch":true}' ? { stream: a, streams: [a, b] } : { stream: null }))
+    })
+  }))
+  const client = new HubClient({ host: '127.0.0.1', port, fingerprint: certificate.fingerprint })
+  const { signal } = new AbortController()
+  await expect(client.waitForStreams(key, signal)).resolves.toEqual([a, b])
+  legacy = true
+  await expect(client.waitForStreams(key, signal)).resolves.toEqual([a])
+  await expect(client.waitForStreams(key, signal)).resolves.toEqual([a])
+  expect(bodies).toEqual(['{"batch":true}', '{"batch":true}', '{}', '{}'])
+  legacy = false
+  await expect(client.waitForStreams(key, signal)).resolves.toEqual([])
 })

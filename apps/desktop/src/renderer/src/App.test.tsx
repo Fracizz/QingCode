@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { CodexRpc } from '@qn/codex-client'
 import { encodeDirectCode } from '@qn/protocol'
 import { LOCAL_TARGET, type DirectTarget, type Project, type SshTarget } from '../../shared/backendApi'
@@ -37,6 +37,9 @@ vi.mock('./lib/backend', async (importOriginal) => ({
     return undefined
   }),
 }))
+
+// 主区对话会记到本机，下一个用例渲染 App 时不应把它当作重启前的对话。
+afterEach(() => localStorage.removeItem('qn-last-conversation'))
 
 it('阻止桌面整页全选，保留文本输入框和终端的按键处理', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -1202,6 +1205,67 @@ it.each([
     useTargets.setState(originalTargets, true)
     rpc.mockImplementation(fallback)
     savedKeys.forEach(([key, value]) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value))
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { label: '项目列表先于设置读完', targetId: LOCAL_TARGET.id, slow: 'settings.get' },
+  { label: '项目列表晚于设置读完', targetId: LOCAL_TARGET.id, slow: 'projects.list' },
+  { label: '对话在 SSH 主机上且未开启恢复上次目标', targetId: 'last-remote', slow: 'projects.list' },
+])('重启后重新打开原对话并选中它的项目：$label', async ({ targetId, slow }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalSettings = useSettings.getState()
+  const originalProjects = useProjects.getState()
+  const originalCodex = useCodex.getState()
+  const remote: SshTarget = { id: 'last-remote', name: '远程主机', kind: 'ssh', host: 'dev.example', username: 'dev', port: 22, auth: { kind: 'agent' } }
+  const project = (id: string, owner: string): Project => ({ id, targetId: owner, name: id, path: `/${id}`, lastOpenedAt: 1, trusted: true })
+  const treeKey = `qn.projects.tree.${targetId}`
+  const saved = { targetId, cwd: '/task', thread: { agent: 'codex', threadId: 'running' } }
+  localStorage.setItem('qn-last-conversation', JSON.stringify(saved))
+  // 上次打开的项目与对话所在项目不同，恢复项目不能盖掉对话。
+  localStorage.setItem(treeKey, JSON.stringify({ projectId: 'other', collapsedIds: [] }))
+  const rpc = vi.mocked(call)
+  const fallback = rpc.getMockImplementation()!
+  rpc.mockClear().mockImplementation(async (method, params) => {
+    if (method === slow) await new Promise((resolve) => setTimeout(resolve, 20))
+    if (method === 'targets.list') return [LOCAL_TARGET, remote].map((target) => ({ ...target, connectionState: 'idle' }))
+    if (method === 'settings.get') return { general: {} }
+    if (method === 'projects.list') {
+      const owner = (params as { targetId: string }).targetId
+      return [project('other', owner), project('task', owner)]
+    }
+    return fallback(method, params)
+  })
+  const openThread = vi.fn(async (threadId: string) => { useCodex.setState({ currentThreadId: threadId, currentAgent: 'codex' }) })
+  useTargets.setState(useTargets.getInitialState(), true)
+  useSettings.setState(useSettings.getInitialState(), true)
+  useProjects.setState(useProjects.getInitialState(), true)
+  useCodex.setState({ ...useCodex.getInitialState(), openThread }, true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(<StrictMode><App /></StrictMode>)
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    })
+    expect(openThread).toHaveBeenCalledExactlyOnceWith('running', 'codex')
+    expect(useTargets.getState().selectedId).toBe(targetId)
+    expect(useProjects.getState().selectedId).toBe('task')
+    expect(useCodex.getState()).toMatchObject({ currentTargetId: targetId, currentCwd: '/task', currentThreadId: 'running' })
+    expect(JSON.parse(localStorage.getItem('qn-last-conversation')!)).toEqual(saved)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(originalCodex, true)
+    useProjects.setState(originalProjects, true)
+    useSettings.setState(originalSettings, true)
+    useTargets.setState(originalTargets, true)
+    rpc.mockImplementation(fallback)
+    localStorage.removeItem('qn-last-conversation')
+    localStorage.removeItem(treeKey)
     vi.unstubAllGlobals()
   }
 })

@@ -15,6 +15,16 @@ function pullDistance(delta: number): number {
   return Math.max(0, Math.min(MAX_DISTANCE, (delta - TOUCH_SLOP) * 0.65))
 }
 
+/** 列表刷新共用一次等待上限，较慢的目标、设置和分页在后台继续更新。 */
+export async function waitForListRefresh(refresh: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([refresh, new Promise<void>((resolve) => { timer = setTimeout(resolve, 1500) })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 type RefreshOptions = {
   disabled?: boolean
   connection?: 'reuse' | 'reconnect'

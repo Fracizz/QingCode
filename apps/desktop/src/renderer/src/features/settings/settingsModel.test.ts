@@ -198,7 +198,7 @@ describe('界面元数据与合规文案', () => {
 
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
-      'general', 'appearance', 'agents', 'terminal', 'connections', 'plugins', 'usage', 'mobile', 'transfer', 'about',
+      'general', 'appearance', 'agents', 'terminal', 'connections', 'plugins', 'usage', 'mobile', 'transfer', 'telemetry', 'about',
     ])
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
@@ -218,6 +218,10 @@ describe('filterSettings', () => {
 
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
     expect(filterSettings('外观 终端').itemIds).toEqual(['showTurnDelivery', 'terminalFontSize'])
+    expect(filterSettings('遥测').itemIds).toEqual(['startup', 'periodic', 'intervalDays'])
+    expect(filterSettings('telemetry 24').itemIds).toEqual(['startup'])
+    expect(filterSettings('遥测 每周').itemIds).toEqual(['intervalDays'])
+    expect(filterSettings('启动时检查更新').itemIds).toEqual(['startup'])
     expect(filterSettings('webgl').itemIds).toEqual(['terminalGpuAcceleration'])
     expect(filterSettings('webgl').sections).toEqual([{ id: 'terminal', itemIds: ['terminalGpuAcceleration'] }])
     expect(filterSettings('appearance').sections.map(({ id }) => id)).toEqual(['appearance'])

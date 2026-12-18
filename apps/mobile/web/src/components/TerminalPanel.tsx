@@ -1,7 +1,7 @@
-import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, newTerminalConversation, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
+import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, newTerminalConversation, preferredTerminalView, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
 import { Check, ChevronDown, CircleCheck, Ellipsis, MessageCirclePlus, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals, terminalListParams, useMarkTerminalSeen, useSeenTerminals } from '../agentTerminals'
 import { agentLabel, enabledAgents, isAgentKind, type TerminalView } from '../agents'
 import { useConnectionWarning } from '../calmWarning'
@@ -9,7 +9,7 @@ import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
-import type { MobileTerminalLaunch } from '../terminalLaunch'
+import { backgroundTerminal, focusTerminal, openProjectTerminal, opensNewSession, useTerminalLaunch, type MobileTerminalLaunch } from '../terminalLaunch'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { queuedTerminalDraft, type TerminalChatDraft } from '../terminalChatDraft'
 import { terminalTitles, useProjectThreadTitles } from '../terminalTitles'
@@ -25,11 +25,6 @@ import { Button, Dialog, LaunchWait, Loading, LoadingIcon, Note } from './ui'
 type TerminalError =
   | { message: string; action: 'open'; agent?: MobileTerminalLaunch; initialView?: 'chat'; seed?: TerminalChatDraft }
   | { message: string; action: 'list' | 'connect' | 'close' }
-
-/** 新建聊天和分支总是得到新会话，不需要先查已有终端，与读取列表并行。续接原会话仍须先查，避免重复启动。 */
-function opensNewSession(launch: MobileTerminalLaunch | undefined): boolean {
-  return launch?.newChat === true || launch?.fork === true
-}
 
 function isTermAgent(value: unknown): value is TermAgentInfo {
   return typeof value === 'object' && value !== null && typeof (value as { kind?: unknown }).kind === 'string'
@@ -84,8 +79,8 @@ function TerminalOption({ item, title, shell, managing, checked, selected, seen,
 }
 
 /** 全屏项目终端在聊天和原始终端的顶栏复用同一组视图切换按钮。 */
-export function TerminalPanel({ project, launch, focus, startedAt, background = false, onClosePage }: {
-  project: Project; launch?: MobileTerminalLaunch; focus?: string; startedAt?: number; background?: boolean; onClosePage?: () => void
+export function TerminalPanel({ project, launch, opening, focus, startedAt, background = false, onClosePage }: {
+  project: Project; launch?: MobileTerminalLaunch; opening?: Promise<TermOpenResult>; focus?: string; startedAt?: number; background?: boolean; onClosePage?: () => void
 }) {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
@@ -120,7 +115,7 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
   const launchable = agentSettings?.agentTerminals ? enabledAgents(agentSettings, project.targetId) : []
   const pendingLaunch = useRef(launch)
   const pendingFocus = useRef(focus)
-  const openRevision = useRef({ parallel: false })
+  const openRevision = useRef<{ parallel: boolean; termId?: string }>({ parallel: false })
   // 与列表并行的创建正在进行。
   const openingNew = useRef(false)
   const openingNewChat = useRef(false)
@@ -133,12 +128,12 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
   const [picked, setPicked] = useState<string[]>([])
 
   useEffect(() => {
-    if (termId !== undefined) saveTerminalPreferences(preferenceKey, { selectedId: termId ?? undefined, names })
-  }, [preferenceKey, termId, names])
+    if (!background && termId !== undefined) saveTerminalPreferences(preferenceKey, { selectedId: termId ?? undefined, names })
+  }, [background, preferenceKey, termId, names])
   // 新建、关闭或读到列表后同步对话列表里的终端关联，不必等下一次轮询。
-  useEffect(() => { if (desktopId && list) publishProjectTerminals(desktopId, project, list) }, [desktopId, project, list])
+  useEffect(() => { if (!background && desktopId && list) publishProjectTerminals(desktopId, project, list) }, [background, desktopId, project, list])
 
-  const open = useCallback(async (agent?: MobileTerminalLaunch, initialView?: 'chat', seed?: TerminalChatDraft) => {
+  const open = useCallback(async (agent?: MobileTerminalLaunch, initialView?: 'chat', seed?: TerminalChatDraft, started?: Promise<TermOpenResult>) => {
     setError(null)
     setBusy(true)
     openingNew.current = opensNewSession(agent)
@@ -149,14 +144,10 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
       launchClick.current = undefined
     }
     try {
-      // 只传 Agent 类型与续接会话；程序路径与配置目录由电脑按自己的设置补齐。
-      // 新建 Claude 会话与主聊天一样沿用上次确认的模型与强度。
-      const launch = agent?.kind === 'claude' && !agent.from && desktopId
-        ? { ...agent, ...useApp.getState().terminalLaunchModel(desktopId, project.targetId) } : agent
-      const terminal = await projectRpc<TermOpenResult>(project, 'mobile.term.open', { cols: 80, rows: 20, ...(launch ? { agent: launch } : {}) }, desktopId)
+      const terminal = await (started ?? openProjectTerminal(desktopId, project, agent))
       if (!terminal.termId) throw new Error(t('电脑返回了无效的终端信息'))
       if (seed) setSeedDrafts((current) => ({ ...current, [terminal.termId]: seed }))
-      openRevision.current = { parallel: opensNewSession(agent) }
+      openRevision.current = { parallel: opensNewSession(agent), termId: terminal.termId }
       if (agent?.newChat && terminal.terminalChat) setNewChatTermId(terminal.termId)
       if (initialView && terminal.terminalChat && terminal.agent?.sessionId) {
         const key = JSON.stringify([terminal.termId, terminal.agent.sessionId])
@@ -174,7 +165,18 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
   }, [desktopId, project])
 
   useEffect(() => {
-    if (!desktopId || !connected) return
+    const request = pendingLaunch.current
+    if (!request || busy || (!opening && !connected)) return
+    if (opensNewSession(request)) {
+      if (!opening && targetState && targetState !== 'ready') return
+    } else if (list === null || loadingList || error) return
+    pendingLaunch.current = undefined
+    void open(request, undefined, undefined, opening)
+  }, [list, loadingList, busy, connected, error, open, opening, targetState])
+
+  useEffect(() => {
+    // 后台页只保留原终端的订阅，避免重新读列表时自动选中前台的终端。
+    if (background || !desktopId || !connected) return
     let current = true
     const revision = openRevision.current
     setLoadingList(true)
@@ -182,8 +184,13 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
       // 重连时可能同时查列表和启动终端。较早的列表不能覆盖已打开的新终端。
       if (!current) return
       if (revision !== openRevision.current) {
-        if (openRevision.current.parallel) setRefresh((attempt) => attempt + 1)
-        return
+        // 点击时已发出创建请求，列表常常已包含新终端。只在返回旧快照时补查。
+        const opened = openRevision.current
+        if (!opened.parallel) return
+        if (!Array.isArray(result?.terminals) || !result.terminals.some((item) => item.termId === opened.termId)) {
+          setRefresh((attempt) => attempt + 1)
+          return
+        }
       }
       if (!Array.isArray(result?.terminals)) throw new Error(t('当前电脑版本不支持手机终端，请更新电脑端。'))
       setError((current) => current?.action === 'open' ? current : null)
@@ -231,7 +238,7 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
       if (current) setLoadingList(false)
     })
     return () => { current = false }
-  }, [desktopId, project, connected, targetState, refresh])
+  }, [desktopId, project, connected, targetState, refresh, background])
 
   // 运行状态由目标 server 判定；网关只转发已接入终端的翻转，其余终端在重新读列表时更新。
   useEffect(() => {
@@ -256,22 +263,18 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
     })
   }, [desktopId, project.targetId, project.id])
 
-  useEffect(() => {
-    const request = pendingLaunch.current
-    if (!request || busy || !connected) return
-    if (opensNewSession(request)) {
-      if (targetState && targetState !== 'ready') return
-    } else if (list === null || loadingList || error) return
-    pendingLaunch.current = undefined
-    void open(request)
-  }, [list, loadingList, busy, connected, error, open, targetState])
-
   const creatingChat = openingNewChat.current || !!pendingLaunch.current?.newChat
   const creatingFork = !creatingChat && (openingNew.current || pendingLaunch.current?.fork === true)
   const finishChatStartup = useCallback(() => setNewChatTermId(null), [])
 
   const selectedIndex = list?.findIndex((item) => item.termId === termId) ?? -1
-  const selected = list?.[selectedIndex]
+  // 页内切换、默认选中和按会话续接也可能命中后台终端。先恢复原页，避免第二个订阅。
+  const restore = useTerminalLaunch((state) => !background && !!onClosePage && !!desktopId && !!termId &&
+    !!backgroundTerminal(state.background, desktopId, project, termId))
+  useLayoutEffect(() => {
+    if (restore && desktopId && termId) focusTerminal(desktopId, project, termId)
+  }, [restore, desktopId, project, termId])
+  const selected = restore ? undefined : list?.[selectedIndex]
   const selectedAgent = selected?.agent
   const seenTerminals = useSeenTerminals(desktopId, project.targetId, project.id)
   useMarkTerminalSeen(desktopId, project.targetId, project.id, selected?.termId, !background && selected?.status?.state === 'done')
@@ -297,7 +300,10 @@ export function TerminalPanel({ project, launch, focus, startedAt, background = 
       files: activeDraft.images.map(({ name, path }) => ({ name, path })),
     })
   }, [scope, activeDraft])
-  const chatView = chatKey ? chatViews[chatKey] ?? (selectedAgent && agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView === 'chat' ? 'chat' : 'terminal') : 'terminal'
+  const preferredView = selectedAgent
+    ? preferredTerminalView(selectedAgent.kind, agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView)
+    : 'terminal'
+  const chatView = chatKey ? chatViews[chatKey] ?? (preferredView === 'chat' ? 'chat' : 'terminal') : 'terminal'
   const showChat = chatView === 'chat'
   // 从点击到聊天可以输入只显示一处等待：创建终端时，以及聊天里等 CLI 画出输入框时都盖着，下面照常挂载和接回。
   const chatStarting = !!selected && newChatTermId === selected.termId && !!chatKey && !!chatSessionId && chatView !== 'unsupported'

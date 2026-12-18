@@ -519,6 +519,33 @@ export function TargetForm({
     )
   }
 
+  // 结果固定在操作按钮上方：表单较长时，放在滚动区末尾会被底栏挡住。
+  const feedback = (passed || error) && (
+    <div className="qn-scroll mb-3 max-h-40 overflow-y-auto empty:hidden">
+      <FeedbackRow
+        message={passed}
+        icon={<CircleCheck size={15} />}
+        className="rounded-lg bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
+      />
+      {!directMode && !disabled && error && sshNodeInstallCommand(error) ? (
+        <SshNodeInstallNotice message={error} onInstall={(event) => {
+          const input = buildInput()
+          if (!input) return
+          openSshNodeInstall({
+            input,
+            credentials: typedCredentials(),
+            trigger: event.currentTarget,
+            onInstalled: (probe) => {
+              if (!alive.current) return
+              setError(null)
+              setPassed(describeProbe(probe))
+            },
+          })
+        }} />
+      ) : <ErrorNote message={error} onClose={() => setError(null)} className="select-text" />}
+    </div>
+  )
+
   return (
     <Modal
       title={modalTitle}
@@ -533,22 +560,25 @@ export function TargetForm({
         returnFocusTo.focus()
       }}
       footer={
-        <div className="flex justify-end gap-2">
-          {!directMode && (
-            <button className="qn-button-subtle mr-auto" type="button" disabled={busy !== null || disabled}
-              onClick={() => void runTest()}>
-              {busy === 'test' ? t('测试中…') : t('测试连接')}
+        <>
+          {feedback}
+          <div className="flex justify-end gap-2">
+            {!directMode && (
+              <button className="qn-button-subtle mr-auto" type="button" disabled={busy !== null || disabled}
+                onClick={() => void runTest()}>
+                {busy === 'test' ? t('测试中…') : t('测试连接')}
+              </button>
+            )}
+            <button className="qn-button-subtle" type="button" onClick={onClose}>
+              {t('取消')}
             </button>
-          )}
-          <button className="qn-button-subtle" type="button" onClick={onClose}>
-            {t('取消')}
-          </button>
-          <button className="qn-button" type="submit" form="target-form" disabled={busy !== null || noteInvalid}>
-            {busy === 'save'
-              ? (directMode || disabled ? t('保存中…') : t('保存并测试中…'))
-              : initial ? t('保存') : t('保存并连接')}
-          </button>
-        </div>
+            <button className="qn-button" type="submit" form="target-form" disabled={busy !== null || noteInvalid}>
+              {busy === 'save'
+                ? (directMode || disabled ? t('保存中…') : t('保存并测试中…'))
+                : initial ? t('保存') : t('保存并连接')}
+            </button>
+          </div>
+        </>
       }
     >
       <form id="target-form" className="space-y-2" onSubmit={(event) => {
@@ -748,27 +778,6 @@ export function TargetForm({
           )}
         </>
       )}
-      <FeedbackRow
-        message={passed}
-        icon={<CircleCheck size={15} />}
-        className="rounded-lg bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
-      />
-      {!directMode && !disabled && error && sshNodeInstallCommand(error) ? (
-        <SshNodeInstallNotice message={error} onInstall={(event) => {
-          const input = buildInput()
-          if (!input) return
-          openSshNodeInstall({
-            input,
-            credentials: typedCredentials(),
-            trigger: event.currentTarget,
-            onInstalled: (probe) => {
-              if (!alive.current) return
-              setError(null)
-              setPassed(describeProbe(probe))
-            },
-          })
-        }} />
-      ) : <ErrorNote message={error} onClose={() => setError(null)} className="select-text" />}
       </form>
     </Modal>
   )

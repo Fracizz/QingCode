@@ -114,6 +114,7 @@ export function SendQueue({
   const cannotSteer = useCodex((state) => !!(showSteer && pending?.length && targetId && threadId && key &&
     turnSteerBlock(agent, state.sessions[sessionKey(targetId, agent)]?.state.threads[threadId], !!state.compacting[key]) !== null))
   const remove = useCodex((state) => state.removePendingSend)
+  const move = useCodex((state) => state.movePendingSend)
   const retry = useCodex((state) => state.retryPendingSend)
   const hold = useCodex((state) => state.holdPendingSend)
   const steer = useCodex((state) => state.steerPendingSend)
@@ -169,7 +170,10 @@ export function SendQueue({
 
   return (
     <div className={`shrink-0 py-1.5 ${compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}`}>
-      <ChatQueueCard count={pending.length} widthClass={contentWidthClassName}>
+      <ChatQueueCard count={pending.length} widthClass={contentWidthClassName} sort={{
+        rows: pending.map((item) => ({ id: String(item.id), fixed: item.sending })),
+        onMove: (id, anchorId, placement) => move(chat, Number(id), Number(anchorId), placement),
+      }}>
         {pending.map((item) => {
           const editing = editingId === item.id
           const replies = parseAsyncQuestionReply(item.text)
@@ -177,7 +181,7 @@ export function SendQueue({
           const steerBlocked = showItemSteer && isChatCommandInput(agent, item.input)
             ? t('此命令需在新一轮发送') : turnSteerHint
           return (
-            <ChatQueueRow key={item.id} editing={editing}
+            <ChatQueueRow key={item.id} sortId={String(item.id)} editing={editing}
               footer={item.error && <FeedbackRow message={item.error} dismissible={false} className="pb-1 text-ui-xs text-qn-warn" />}
               actions={<>
                   {editing && <Badge>{t('编辑中')}</Badge>}

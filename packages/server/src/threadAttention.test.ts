@@ -177,10 +177,10 @@ it('失败回执只能确认已观察的失败，且随后成功的轮次会移�
   expect(service.list()).toEqual([])
 })
 
-it('直连 Codex 允许经校验的目标与评审字段，其他 Agent 和非用户来源拒绝', () => {
-  const params = { threadId: 't', target: { type: 'uncommittedChanges' }, sandbox: 'danger-full-access' }
-  expect(directAgentRequest('codex', 'review/start', { params })).toEqual({ params: { threadId: 't', target: params.target } })
-  expect(directAgentRequest('claude', 'review/start', { params })).toBeNull()
+it('直连 Codex 允许经校验的目标字段，其他 Agent 和非用户来源拒绝', () => {
+  const params = { threadId: 't', sandbox: 'danger-full-access' }
+  expect(directAgentRequest('codex', 'thread/goal/get', { params })).toEqual({ params: { threadId: 't' } })
+  expect(directAgentRequest('claude', 'thread/goal/get', { params })).toBeNull()
   expect(directAgentRequest('codex', 'thread/goal/clear', { params: { threadId: 't', origin: 'automatic' } })).toBeNull()
   expect(directAgentRequest('codex', 'thread/goal/clear', { params: { threadId: 't', origin: 'user' } })).not.toBeNull()
 })

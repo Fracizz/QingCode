@@ -1,8 +1,7 @@
 import { t } from '../../protocol/src/i18n'
-import type { ReviewTarget, ThreadGoal, ThreadGoalSetParams, ThreadGoalStatus } from './codex-types'
+import type { ThreadGoal, ThreadGoalSetParams, ThreadGoalStatus } from './codex-types'
 import { CodexRpcError, type CodexRpc } from './rpc'
 
-export type CodexThreadAction = 'goal' | 'review'
 export type ThreadActionRpc = Pick<CodexRpc, 'request' | 'onNotification'>
 export type GoalChanges = Pick<ThreadGoalSetParams, 'objective' | 'tokenBudget'> & { status?: 'active' | 'paused' }
 
@@ -57,28 +56,6 @@ export function goalDraftChanges(objective: string, budget: string, goal: Thread
   if (!text || [...text].length > 4000 || (tokenBudget !== null && (!/^\d+$/.test(budget.trim()) || !Number.isSafeInteger(tokenBudget) || tokenBudget < 1))) return
   if (!goal || text !== goal.objective) return { objective: text, tokenBudget, status: 'active' }
   return tokenBudget !== goal.tokenBudget ? { tokenBudget } : undefined
-}
-
-export const REVIEW_TARGETS = [
-  { type: 'uncommittedChanges', label: t('未提交的改动') },
-  { type: 'baseBranch', label: t('与基准分支比较') },
-  { type: 'commit', label: t('指定提交') },
-  { type: 'custom', label: t('自定义评审说明') },
-] as const
-
-export function reviewTarget(type: ReviewTarget['type'], value: string): ReviewTarget | undefined {
-  const text = value.trim()
-  if (type === 'uncommittedChanges') return { type }
-  if (!text) return
-  if (type === 'baseBranch') return { type, branch: text }
-  if (type === 'commit') return /^[\da-f]{4,64}$/i.test(text) ? { type, sha: text, title: null } : undefined
-  return { type, instructions: text }
-}
-
-export function reviewTargetInputLabel(type: ReviewTarget['type']): string {
-  if (type === 'baseBranch') return t('基准分支名称')
-  if (type === 'commit') return t('提交 SHA')
-  return t('评审说明')
 }
 
 export function threadActionError(error: unknown): string {

@@ -27,15 +27,13 @@ describe('斜杠命令匹配', () => {
     expect(exactChatCommand('/help.', 'codex')).toBeUndefined()
   })
 
-  it('Codex 提供目标和评审入口，其他 Agent 可保留自己的扩展命令', () => {
-    for (const name of ['goal', 'review']) {
-      expect(exactChatCommand(`/${name}`, 'codex')?.name).toBe(name)
-      expect(exactChatCommand(`/${name}`, 'claude')).toBeUndefined()
-      expect(exactChatCommand(`/${name}`, 'pi')).toBeUndefined()
-    }
+  it('Codex 提供目标入口，其他 Agent 可保留自己的扩展命令', () => {
+    expect(exactChatCommand('/goal', 'codex')?.name).toBe('goal')
+    expect(exactChatCommand('/goal', 'claude')).toBeUndefined()
+    expect(exactChatCommand('/goal', 'pi')).toBeUndefined()
+    expect(exactChatCommand('/review', 'codex')).toBeUndefined()
     const state = { agent: 'codex', thread: true, running: true, busy: false, compactBlocked: null, hasReply: false } as const
     expect(chatCommandUnavailable('goal', state)).toBeNull()
-    expect(chatCommandUnavailable('review', state)).toBe('请先等待当前操作结束')
   })
 
   it('Claude 与 Codex 识别本地 /plan，pi 保留给扩展', () => {

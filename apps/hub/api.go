@@ -137,10 +137,13 @@ func (h *hub) handleRevoke(w http.ResponseWriter, r *http.Request, scope string)
 }
 
 func (h *hub) handleWait(w http.ResponseWriter, r *http.Request, d *deviceState) {
-	if !readJSON(w, r, &struct{}{}) {
+	var body struct {
+		Batch bool `json:"batch"`
+	}
+	if !readJSON(w, r, &body) {
 		return
 	}
-	id, err := h.waitForStream(r.Context(), d)
+	ids, err := h.waitForStream(r.Context(), d, body.Batch)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return
 	}
@@ -149,12 +152,17 @@ func (h *hub) handleWait(w http.ResponseWriter, r *http.Request, d *deviceState)
 		return
 	}
 	var stream *string
-	if id != "" {
-		stream = &id
+	if len(ids) > 0 {
+		stream = &ids[0]
 	}
-	sendJSON(w, struct {
-		Stream *string `json:"stream"`
-	}{stream})
+	reply := struct {
+		Stream  *string  `json:"stream"`
+		Streams []string `json:"streams,omitempty"`
+	}{Stream: stream}
+	if body.Batch {
+		reply.Streams = append([]string{}, ids...)
+	}
+	sendJSON(w, reply)
 }
 
 func (h *hub) handleStream(w http.ResponseWriter, r *http.Request, d *deviceState) {

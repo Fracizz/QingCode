@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, isTerminalModelId, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
+import { readTerminalPrewarm, terminalPrewarmEnabled } from '../../shared/terminalPrewarm'
 import { RouterError } from '../router'
 import { mobileProject } from './projectAccess'
 
@@ -103,8 +104,7 @@ export type MobilePrewarmDeclaration = { cwd: string; shell: boolean; agents: Te
  */
 export function mobilePrewarmDeclaration(settings: unknown, targetId: string, cwd: string, claudeModel: LaunchModel = {}): MobilePrewarmDeclaration | null {
   if (!isRecord(settings)) return null
-  const prewarm = isRecord(settings.terminalPrewarm) ? settings.terminalPrewarm : null
-  if (!prewarm || !Object.hasOwn(prewarm, targetId) || prewarm[targetId] !== true) return null
+  if (!terminalPrewarmEnabled(readTerminalPrewarm(settings.terminalPrewarm), targetId)) return null
   const all = isRecord(settings.agents) && Object.hasOwn(settings.agents, targetId) && isRecord(settings.agents[targetId]) ? settings.agents[targetId] : {}
   const agents = AGENT_KINDS.flatMap((kind): TermAgentLaunch[] => {
     const prefs = Object.hasOwn(all, kind) && isRecord(all[kind]) ? all[kind] : {}

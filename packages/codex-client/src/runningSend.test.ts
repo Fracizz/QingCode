@@ -30,7 +30,7 @@ describe('运行中发送', () => {
   })
 
   it('仅将当前 Agent 对应的 QingCode 会话操作识别为命令', () => {
-    expect(isChatCommandDraft('codex', '/review 变更')).toBe(true)
+    expect(isChatCommandDraft('codex', '/goal 变更')).toBe(true)
     expect(isChatCommandDraft('claude', '/compact 保留结论')).toBe(true)
     expect(isChatCommandDraft('claude', '  /plugin:skill 参数')).toBe(false)
     expect(isChatCommandDraft('pi', '/skill:review')).toBe(false)

@@ -7,7 +7,7 @@ import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/feat
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { Composer } from './Composer'
 import {
-  isTerminalComposerCommand, isTerminalChatSkill, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
+  isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, isTerminalQuestion, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
@@ -92,12 +92,13 @@ export function TerminalChat({
   // 引导和插入不占用 action，单独记一笔；草稿放回输入框之后才算本次发送结束。
   const [liveSending, setLiveSending] = useState(false)
   const reportSending = useContext(TerminalLaunchSending)
-  const sendToken = useRef({})
+  const sendToken = useMemo(() => ({ termId, sessionId, kind: info.agent?.kind }), [termId, sessionId, info.agent?.kind])
   const sendingNow = !!state?.sending || action === 'send' || liveSending
   // 离开终端页时仍在发送，页面转入后台继续核对与投递，结束后再卸载。
-  useEffect(() => { reportSending?.(sendToken.current, sendingNow) }, [reportSending, sendingNow])
-  useEffect(() => () => reportSending?.(sendToken.current, false), [reportSending])
+  useLayoutEffect(() => { reportSending?.(sendToken, sendingNow) }, [reportSending, sendToken, sendingNow])
+  useLayoutEffect(() => () => reportSending?.(sendToken, false), [reportSending, sendToken])
   const [actionError, setActionError] = useState<string | null>(null)
+  const [rejectedCommand, setRejectedCommand] = useState<string>()
   const [quoteDraft, quote] = useState<string | null>(null)
   const [composing, setComposing] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
@@ -213,7 +214,8 @@ export function TerminalChat({
   const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
   // 图片标签还原为完整文件名；附图编号在排队时由队列合并后统一追加。
-  const message = joinDraftQuotes(draft.annotations ?? [], composeAttachmentText(draft.text, draft.images, working ? [] : draft.images), [])
+  const message = separateTerminalSkillArgs(
+    joinDraftQuotes(draft.annotations ?? [], composeAttachmentText(draft.text, draft.images, working ? [] : draft.images), []), state?.skills)
   // 以 `/目录/文件` 开头的正文是普通消息，CLI 不会当成命令。
   const directive = isTerminalDirective(message, state?.pathMessages)
   const slashDraft = directive && message.trimStart().startsWith('/') && !draft.images.length
@@ -438,7 +440,7 @@ export function TerminalChat({
           }} />}
       notices={<>
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
-        {working && !blocked && !canQueue && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&
+        {working && !blocked && !canQueue && !unsupportedCommand && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
         {!decision && (blocked
           ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal}
@@ -476,8 +478,11 @@ export function TerminalChat({
           } : undefined}
           terminal={{
             input, desktopId, state, onComposition: setComposing, available: canInput,
-            busy: !!action || !!state?.sending, canSend: working ? canQueue : !!canSend, canInsert,
-            submit: (mode) => working ? sendDuringTurn(mode === 'immediate' ? 'insert' : mode) : submit(),
+            busy: !!action || !!state?.sending, canSend: unsupportedCommand ? canInput && !composing && !action && !state?.sending : working ? canQueue : !!canSend, canInsert,
+            submit: async (mode) => {
+              if (unsupportedCommand) return setRejectedCommand(message)
+              await (working ? sendDuringTurn(mode === 'immediate' ? 'insert' : mode) : submit())
+            },
             images: draft.images.map((image) => ({
               name: image.name, preview: image.preview,
               remove: () => setDraft((current) => ({
@@ -485,7 +490,7 @@ export function TerminalChat({
               })),
             })),
             pickImages, uploading,
-            commandNotice: unsupportedCommand && !state?.skillsLoading && !blocked && !state?.notice &&
+            commandNotice: unsupportedCommand && rejectedCommand === message && !state?.skillsLoading && !blocked && !state?.notice &&
               <Note message={t('请在终端中输入命令。')} actionLabel={t('转到终端')} onAction={onTerminal} />,
           }}
           toolbar={<>

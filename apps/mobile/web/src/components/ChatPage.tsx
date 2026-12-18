@@ -508,13 +508,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     : sending || compacting ? t('请先等待当前操作结束') : null
   const threadActionOffline = syncing || !eventsConnected || !session?.opened
   const threadActionBlocked = threadActionOffline ? t('请先连接当前 Agent') : !view ? t('请先打开对话') : null
-  const reviewBlocked = untrusted ? t('项目未信任')
-    : turnBusy ? t('请先等待当前操作结束') : compactionBlockedReason
   const commandReason = (id: ChatCommandId) => {
     if (id === 'model' && !session?.opened) return t('请先连接当前 Agent')
     return chatCommandUnavailable(id, {
       agent: selectedAgent, thread: !!selectedThreadId, running, busy: sending || compacting || commandPending,
-      compactBlocked: compactionBlockedReason, hasReply: !!latestReply, planBlocked, threadActionBlocked, reviewBlocked,
+      compactBlocked: compactionBlockedReason, hasReply: !!latestReply, planBlocked, threadActionBlocked,
     })
   }
   const closeCommand = () => setCommandDialog(null)
@@ -806,10 +804,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         <p className="text-sm">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.label ?? t('Pi 不经审批直接执行工具')}</p>
         <p className="text-sm text-qn-muted">{sessionAccessOptions(selectedAgent).find((option) => option.mode === accessMode)?.hint}</p>
       </Dialog>}
-      {(activeCommand === 'goal' || activeCommand === 'review') && session && selectedThreadId && (
-        <CodexThreadActions key={chatKey} action={activeCommand} rpc={session.rpc} threadId={selectedThreadId}
-          offline={threadActionOffline} untrusted={untrusted} reviewBlocked={commandReason('review')}
-          onClose={() => setCommandDialog((current) => current?.key === chatKey && current.id === activeCommand ? null : current)} />
+      {activeCommand === 'goal' && session && selectedThreadId && (
+        <CodexThreadActions key={chatKey} rpc={session.rpc} threadId={selectedThreadId}
+          offline={threadActionOffline} untrusted={untrusted}
+          onClose={() => setCommandDialog((current) => current?.key === chatKey && current.id === 'goal' ? null : current)} />
       )}
       {(activeCommand === 'rename' || activeCommand === 'archive' || activeCommand === 'fork') && (
         <Dialog title={activeCommand === 'rename' ? t('重命名对话') : activeCommand === 'archive' ? t('归档对话') : t('创建对话分支')} onClose={closeCommand}>

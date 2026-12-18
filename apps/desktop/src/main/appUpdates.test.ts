@@ -62,12 +62,17 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
 
   try {
     registerAppUpdates(() => contents as never, false)
-    expect(await invoke('updates:check')).toMatchObject({ version })
-    expect(await invoke('updates:check')).toMatchObject({ version })
+    expect(mocks.request).not.toHaveBeenCalled()
+    const first = invoke('updates:check')
+    const concurrent = invoke('updates:check')
+    expect(await first).toMatchObject({ version })
+    expect(await concurrent).toMatchObject({ version })
     expect(mocks.request.mock.calls.map(([request]) => request.url)).toEqual([
       'https://api.github.com/repos/Fracizz/QingCode/releases?per_page=100',
       'https://gitee.com/api/v5/repos/FrancizTest_admin/qing-code/releases?per_page=100',
     ])
+    expect(await invoke('updates:check')).toMatchObject({ version })
+    expect(mocks.request).toHaveBeenCalledTimes(4)
     expect(await invoke('updates:install', version)).toBe('unavailable')
     await expect(invoke('updates:download', version, 'GitHub')).rejects.toThrow('integrity')
     expect(mocks.spawn).not.toHaveBeenCalled()
@@ -162,6 +167,10 @@ it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', asy
     responses.set(base + name + '.part02', second)
     expect(await invoke('updates:download', version, 'Gitee')).toBe(true)
     expect(await readFile(join(directory, 'app-updates', name))).toEqual(installer)
+    const identityUrls = mocks.request.mock.calls.flatMap(([{ url }], call) =>
+      mocks.request.mock.results[call]!.value.setHeader.mock.calls.some(([key]: [string]) => key === 'Accept-Encoding') ? [url] : [])
+    expect(identityUrls).not.toContain(index)
+    expect(identityUrls).toContain(`${base}${name}.part01`)
   } finally {
     vi.unstubAllGlobals()
     Object.defineProperty(process, 'platform', platform)

@@ -8,8 +8,7 @@ export type TerminalChatAttachment = Attachment & { targetPath: string | null }
 export type TerminalChatDraft = {
   text: string
   attachments: TerminalChatAttachment[]
-  /** 聊天记录里划选的引用带 range 用于高亮；项目编辑器引用没有。 */
-  annotations?: (Annotation & { range?: Range })[]
+  annotations?: Annotation[]
 }
 
 /** 终端聊天草稿的存储键：同一终端换会话或重启后不沿用旧草稿。 */
