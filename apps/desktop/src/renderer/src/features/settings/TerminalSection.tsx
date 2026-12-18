@@ -8,7 +8,7 @@ import { useTargets } from '../../store/targets'
 import { resolveTerminalGpuAcceleration } from '../terminal/terminalGpu'
 import { SETTINGS_AGENT_INFO, TERMINAL_GPU_OPTIONS, agentPrefs, isTerminalGpuAcceleration, settingText, terminalGpuDescription } from './settingsModel'
 import { useSettings } from './settingsStore'
-import { Segmented, SettingRow, TargetPicker, useSettingsTarget } from './fields'
+import { Segmented, SettingRow, Switch, TargetPicker, useSettingsTarget } from './fields'
 import { TerminalShortcutsSetting } from './TerminalShortcutsSetting'
 import { terminalPrewarmEnabled } from '../../../../shared/terminalPrewarm'
 import { TERMINAL_HIBERNATE_MINUTES, terminalHibernateMinutes } from '../../../../shared/terminalHibernate'
@@ -36,7 +36,7 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
   const showTargetRows = visible('terminalMode') || visible('terminalView') || visible('terminalPrewarm') || visible('terminalHibernate')
 
   return (
-    <div className="space-y-3">
+    <div>
       {/* GPU 加速对所有目标生效，放在目标选择器之上，避免误以为按目标保存。 */}
       {visible('terminalGpuAcceleration') && (
         <SettingRow title={settingText('terminalGpuAcceleration').title} description={terminalGpuDescription(gpu)} controlClassName="sm:w-auto">
@@ -51,13 +51,13 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
         </SettingRow>
       )}
       {visible('terminalShortcuts') && <TerminalShortcutsSetting />}
-      {showTargetRows && <TargetPicker targets={targets} value={target?.id} onChange={select} />}
+      {showTargetRows && <div className="py-3"><TargetPicker targets={targets} value={target?.id} onChange={select} /></div>}
       {!showTargetRows ? null : target ? (
         <div>
           {visible('terminalMode') && (
             <SettingRow {...settingText('terminalMode')}>
               <div
-                className="flex flex-wrap gap-x-4 gap-y-2"
+                className="flex flex-wrap gap-x-4 gap-y-2 sm:justify-end"
                 role="group"
                 aria-label={t('{target}在终端中打开的 Agent', { target: targetDisplayName(target) })}
               >
@@ -92,11 +92,10 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
             </SettingRow>
           )}
           {visible('terminalPrewarm') && (
-            <SettingRow {...settingText('terminalPrewarm')}>
-              <Checkbox checked={terminalPrewarmEnabled(settings.terminalPrewarm, target.id)} disabled={!settingsLoaded}
-                onChange={(enabled) => void update({ terminalPrewarm: { [target.id]: enabled } })}>
-                {t('开启')}
-              </Checkbox>
+            <SettingRow {...settingText('terminalPrewarm')} controlClassName="sm:w-auto">
+              <Switch label={settingText('terminalPrewarm').title}
+                checked={terminalPrewarmEnabled(settings.terminalPrewarm, target.id)} disabled={!settingsLoaded}
+                onChange={(enabled) => void update({ terminalPrewarm: { [target.id]: enabled } })} />
             </SettingRow>
           )}
           {visible('terminalHibernate') && (

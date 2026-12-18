@@ -24,7 +24,7 @@ export function AboutSection() {
         </SettingRow>
       )}
       <SettingRow title={t('发行版下载')}>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 sm:justify-end">
           {orderUpdateSources(appReleasePages, getLocale()).map(({ source, url }) => (
             <WebLink key={source} className="qn-button-subtle" href={url}>{source}</WebLink>
           ))}

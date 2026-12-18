@@ -19,13 +19,14 @@ import {
   type AddressOption,
   type SettingsDraft,
 } from '../lib/mobileSettings'
+import { SwitchField } from '../features/settings/fields'
 import { useMobile } from '../store/mobile'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
 import { ConnectionQr } from './ConnectionQr'
 import { HubSettings } from './HubSettings'
 import { Select, TabsContent, TabsList, TabsRoot, TabsTrigger } from './primitives'
-import { Badge, Checkbox, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
+import { Badge, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
 const PAIR_CHECK_MS = 3000
 
@@ -157,11 +158,11 @@ export function MobileSettings() {
   const passwordError =
     draft?.password && !isValidPairingCode(draft.password) ? t('配对密码需为 6–20 位且不含空白字符') : null
   const status = gatewayStatus(settings)
-  // 只看已保存的设置，勾选后没点保存不算完成。
+  // 只看已保存的设置，开启后没点保存不算完成。
   const accessReady = !!settings?.enabled && settings.hasPassword && !dirty
   const qrShown = pairQr?.address === address && !dirty
   const guideSteps = [
-    { text: t('勾选「启用手机直连」，自己设一个 6–20 位的配对密码，再点「保存设置」。'), done: accessReady },
+    { text: t('打开「启用手机直连」，自己设一个 6–20 位的配对密码，再点「保存设置」。'), done: accessReady },
     { text: t('在下方「Android 配对」里点「二维码」。'), done: accessReady && qrShown },
     { text: t('在手机上打开 QingCode，点「扫码连接」，对准二维码。'), done: pairedNow },
   ]
@@ -300,23 +301,24 @@ export function MobileSettings() {
               </section>
             )}
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <Checkbox checked={draft?.enabled ?? false} onChange={(value) => patch({ enabled: value })}>
-                  {t('启用手机直连（局域网或手动转发）')}
-                </Checkbox>
-                <Badge tone={status.tone}>{status.label}</Badge>
-                <IconButton label={t('刷新状态')} className="ml-auto h-7 w-7" disabled={busy !== null} onClick={() => void load()}>
-                  <RotateCw size={14} />
-                </IconButton>
-              </div>
+              <SwitchField
+                label={t('启用手机直连（局域网或手动转发）')}
+                checked={draft?.enabled ?? false}
+                onChange={(value) => patch({ enabled: value })}
+                badge={<Badge tone={status.tone}>{status.label}</Badge>}
+                action={(
+                  <IconButton label={t('刷新状态')} className="h-7 w-7" disabled={busy !== null} onClick={() => void load()}>
+                    <RotateCw size={14} />
+                  </IconButton>
+                )}
+              />
               {busy && <Spinner label={busy} />}
               {settings?.error
                 ? <ErrorNote message={settings.error} onRetry={() => void retry()} />
                 : status.detail && <p className="text-ui-sm text-qn-muted">{status.detail}</p>}
             </div>
-            <Checkbox checked={draft?.terminalEnabled ?? false} onChange={(value) => patch({ terminalEnabled: value })}>
-              {t('允许本人已配对的手机在项目中打开终端')}
-            </Checkbox>
+            <SwitchField label={t('允许本人已配对的手机在项目中打开终端')} checked={draft?.terminalEnabled ?? false}
+              onChange={(value) => patch({ terminalEnabled: value })} />
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
               <FormField label={t('监听端口')} hint={t('更改后请更新手机上保存的端口。')} error={portError}>
                 {(control) => (
@@ -399,9 +401,8 @@ export function MobileSettings() {
                   {t('网页版外部地址')}
                 </button>
               }>
-                <Checkbox checked={draft?.webHttpEnabled ?? false} onChange={(value) => patch({ webHttpEnabled: value })}>
-                  {t('启用网页 HTTP，与 Android 共用监听端口')}
-                </Checkbox>
+                <SwitchField label={t('启用网页 HTTP，与 Android 共用监听端口')} checked={draft?.webHttpEnabled ?? false}
+                  onChange={(value) => patch({ webHttpEnabled: value })} />
                 {webLink && (
                   <>
                     <AccessRow

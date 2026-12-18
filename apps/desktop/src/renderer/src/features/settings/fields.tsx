@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Switch as RadixSwitch } from 'radix-ui'
 import { t } from '@qn/codex-client'
 import type { Target } from '../../../../shared/backendApi'
@@ -33,12 +33,13 @@ export function SettingRow({
   controlClassName?: string
 }) {
   return (
-    <div className="flex flex-col gap-2 border-b border-qn-card-divider py-3 last:border-b-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+    <div className="qn-setting-row flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
       <div className="min-w-0 flex-1">
         <div className="text-ui-md font-medium text-qn-text">{title}</div>
         {description && <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{description}</p>}
       </div>
-      <div className={cn('w-full shrink-0 sm:w-[17rem]', controlClassName)}>{children}</div>
+      {/* 控件统一靠右，宽度不足一列的分段、开关和按钮也与下拉框右缘对齐。 */}
+      <div className={cn('flex w-full shrink-0 items-center sm:w-[17rem] sm:justify-end', controlClassName)}>{children}</div>
     </div>
   )
 }
@@ -138,14 +139,17 @@ export function Switch({
   onChange,
   label,
   disabled,
+  id,
 }: {
   checked: boolean
   onChange: (value: boolean) => void
   label: string
   disabled?: boolean
+  id?: string
 }) {
   return (
     <RadixSwitch.Root
+      id={id}
       checked={checked}
       disabled={disabled}
       aria-label={label}
@@ -154,6 +158,35 @@ export function Switch({
     >
       <RadixSwitch.Thumb className="block size-3.5 rounded-full data-[state=checked]:translate-x-4 motion-safe:transition-transform" />
     </RadixSwitch.Root>
+  )
+}
+
+/** 没有单独标题的启停项：文字在左、开关靠右，点文字也能切换。多项选择仍用 Checkbox。 */
+export function SwitchField({
+  label,
+  badge,
+  action,
+  ...props
+}: {
+  label: string
+  checked: boolean
+  onChange: (value: boolean) => void
+  disabled?: boolean
+  /** 紧跟文字的状态徽标。 */
+  badge?: ReactNode
+  /** 排在开关左侧的相关操作。 */
+  action?: ReactNode
+}) {
+  const id = useId()
+  return (
+    <div className="flex min-h-7 items-center gap-3">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <label htmlFor={id} className={cn('text-ui', props.disabled ? 'text-qn-muted' : 'text-qn-text')}>{label}</label>
+        {badge}
+      </div>
+      {action}
+      <Switch id={id} label={label} {...props} />
+    </div>
   )
 }
 

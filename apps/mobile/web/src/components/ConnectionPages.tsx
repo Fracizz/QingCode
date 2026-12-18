@@ -152,11 +152,11 @@ export function ConnectionsPage() {
             </div>}
             {viaHub ? <ol className="qn-onboard-steps">
               <li><span>1</span>{t('打开「设置 → 移动端访问 → QingCode Hub」，粘贴登录码登录')}</li>
-              <li><span>2</span>{t('勾选「通过 Hub 共享这台电脑」，再点「生成配对信息」')}</li>
+              <li><span>2</span>{t('打开「通过 Hub 共享这台电脑」，再点「生成配对信息」')}</li>
               <li><span>3</span>{t('5 分钟内用手机扫二维码，手机无需登录 Hub')}</li>
             </ol> : <ol className="qn-onboard-steps">
               <li><span>1</span>{t('打开 QingCode Next，点左下角的手机图标')}</li>
-              <li><span>2</span>{t('勾选「启用手机直连」，设一个配对密码并保存')}</li>
+              <li><span>2</span>{t('打开「启用手机直连」，设一个配对密码并保存')}</li>
               <li><span>3</span>{canScan ? t('在「Android 配对」里点「二维码」，再用手机扫它') : t('点「复制连接信息」，再回到这里粘贴')}</li>
             </ol>}
             {canScan && <Button variant="primary" className="w-full" disabled={scanning} onClick={() => void addFromScan()}>

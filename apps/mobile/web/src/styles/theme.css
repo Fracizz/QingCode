@@ -12,10 +12,14 @@
   --color-qn-bg: #181818;
   --color-qn-panel: #222222;
   --color-qn-card: #232323;
+  /* 列表、表单和设置等分组页的底色：深色与灰色同页面底，浅色用浅灰托起白卡片。 */
+  --color-qn-grouped: var(--color-qn-bg);
   --color-qn-raised: #2e2e2e;
   --color-qn-control: #3e3f43;
   --color-qn-control-active: color-mix(in srgb, var(--color-qn-bg) 20%, var(--color-qn-control));
   --color-qn-control-danger: #ffac9e;
+  /* 输入框工具和字号步进的填充：浅色比普通按钮再浅一档。 */
+  --color-qn-control-soft: var(--color-qn-control);
   /* 底部导航选中胶囊：品牌青浅调，比中性灰更能和普通卡片区分。 */
   --color-qn-nav-selected: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-panel));
   /* 微青的胶囊底色与聊天表面区分，告警色按胶囊上的对比度取值。 */

@@ -272,7 +272,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
 
   return (
     <div
-      className={`relative${index > 0 ? ' mt-2' : ''}`}
+      className={`relative${index > 0 ? ' mt-3' : ''}`}
       data-sort-row={project.id}
     >
       <ProjectRow
@@ -435,8 +435,8 @@ function ProjectRow({
 
   return (
     <div
-      className={`group/project relative flex min-h-(--qn-tree-row-height) items-center rounded-lg pl-(--qn-tree-row-start) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover has-[>button[data-project-revealed]]:bg-qn-nav-selected has-[>button[data-project-revealed]]:text-qn-text ${
-        highlighted ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-muted'
+      className={`group/project relative flex min-h-(--qn-tree-row-height) items-center rounded-lg pl-(--qn-tree-row-start) font-(family-name:--qn-project-font-family) text-[length:var(--qn-project-font-size)] leading-tight hover:bg-qn-hover has-focus-visible:bg-qn-hover font-medium text-qn-text has-[>button[data-project-revealed]]:bg-qn-nav-selected ${
+        highlighted ? 'bg-qn-nav-selected' : ''
       } ${hostActions ? 'gap-1 pr-2' : 'gap-(--qn-tree-row-inset) pr-(--qn-tree-status-inset)'} ${menuOpen ? 'bg-qn-hover' : ''}`}
     >
       <button
@@ -470,7 +470,7 @@ function ProjectRow({
       </button>
       {hostActions && (
         <span
-          className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1 rounded-md bg-qn-active px-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-normal text-qn-muted ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
+          className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1.5 font-normal font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-normal ${highlighted ? 'text-qn-text' : 'text-qn-muted'} ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
           data-qn-tip={`${targetName} · ${targetLabel}`}
         >
           {/* 省略样式会裁剪超出文字行高的笔画，使用正常行高保留字母下伸部。 */}
@@ -782,7 +782,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
       })}
 
       {(remaining > 0 || canCollapse) && (
-        <div className="flex min-h-7 pl-(--qn-tree-title-start) font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-detail-font-size)] leading-tight text-qn-muted">
+        <div className="flex min-h-7 pl-(--qn-tree-title-start) font-(family-name:--qn-session-font-family) text-[length:max(10px,calc(var(--qn-session-font-size)_-_2px))] leading-tight text-qn-muted">
           {remaining > 0 && (
             <button type="button" className="flex-1 rounded-lg py-0.5 text-left hover:bg-qn-hover hover:text-qn-text"
               aria-label={`${moreLabel} · ${project.name}`} aria-expanded={false} onClick={() => setPages(pages + 1)}>

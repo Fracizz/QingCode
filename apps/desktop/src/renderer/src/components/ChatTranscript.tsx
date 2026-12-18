@@ -5,19 +5,18 @@ import { playEnter } from '../lib/motion'
 import { pendingSendKey, useCodex } from '../store/codex'
 import type { ChatAddress } from '../store/codexState'
 import { ApprovalCard } from './ApprovalCard'
-import { MessageItem, ToolGroup, TurnStopped, WorkGroup } from './MessageItem'
+import { MessageItem, messageSpacing, ToolGroup, TurnStopped, WorkGroup } from './MessageItem'
 import { TurnErrorNote } from './TurnErrorNote'
 import { UserInputCard } from './UserInputCard'
 
-type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item' | 'showStreamingDots' | 'replyTimeInSummary'>
+type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item' | 'showStreamingDots'>
 
 const ENTER_SETTLE_MS = 400
 
-const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, streaming, replyTimeInSummary, onFork, messageOptions, enterSince }: {
+const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, streaming, onFork, messageOptions, enterSince }: {
   item: ItemView
   anchored: boolean
   streaming: boolean
-  replyTimeInSummary: boolean
   onFork?: MessageOptions['onFork']
   messageOptions?: (item: ItemView) => MessageOptions
   enterSince?: number
@@ -30,8 +29,8 @@ const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, stre
     }
   }, [])
   if (isEmptyReasoning(item)) return null
-  return <div ref={ref} data-chat-entry={item.id} data-turn-anchor={anchored ? item.id : undefined}>
-    <MessageItem item={item} showStreamingDots={streaming} replyTimeInSummary={replyTimeInSummary} onFork={onFork} {...messageOptions?.(item)} />
+  return <div ref={ref} className={messageSpacing(item)} data-chat-entry={item.id} data-turn-anchor={anchored ? item.id : undefined}>
+    <MessageItem item={item} showStreamingDots={streaming} onFork={onFork} {...messageOptions?.(item)} />
   </div>
 })
 
@@ -59,12 +58,11 @@ export function ChatTranscript({
   const send = useCodex((state) => state.send)
   // 回显可能在可见消息范围之外，按整段已加载的历史判断问题是否已经回答。
   const answerState = useMemo(() => replyKey ? asyncQuestionAnswerState(items, queue) : null, [replyKey, items, queue])
-  return entries.map((entry, index) => {
+  return entries.map((entry) => {
     const groupKey = groupKeyPrefix + entry.key
     switch (entry.kind) {
       case 'tools': return <div key={groupKey} data-chat-entry={entry.key}><ToolGroup items={entry.items} /></div>
-      case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} entries={entry.entries}
-        replyCompletedAtMs={entry.reply?.completedAtMs} onFork={onFork} /></div>
+      case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} entries={entry.entries} onFork={onFork} /></div>
       case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs} /></div>
       case 'turnError': return <TurnErrorNote key={messageKeyPrefix + entry.key} entryKey={entry.key}
         attention={entry.key === attentionErrorKey} error={entry.error} interrupted={entry.interrupted} />
@@ -79,10 +77,8 @@ export function ChatTranscript({
               if (reply) void send(reply, { ...chat, sideKey, mode: 'steer' })
             }} /></div>
         }
-        const previous = entries[index - 1]
         return <TranscriptMessage key={key} item={entry.item} anchored={anchoredUsers && entry.item.kind === 'user'}
           streaming={entry.item.id === streamingId} enterSince={enterSince}
-          replyTimeInSummary={previous?.kind === 'work' && previous.reply?.id === entry.item.id}
           onFork={onFork} messageOptions={messageOptions} />
       }
     }

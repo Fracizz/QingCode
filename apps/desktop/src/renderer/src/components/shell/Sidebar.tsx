@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, Funnel, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
@@ -42,7 +42,6 @@ const SORT_KEY = 'qn-sidebar-project-sort'
 type ProjectSort = 'manual' | 'recent'
 const workspaceButtonClass = 'h-7 w-7'
 const versionClass = 'ml-auto max-w-full truncate px-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)]'
-const expandedWorkspaceButtonCount = 6
 function readLayout(): WorkspaceLayout {
   try {
     return localStorage.getItem(LAYOUT_KEY) === 'grouped' ? 'grouped' : 'mixed'
@@ -197,11 +196,7 @@ export function Sidebar({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchScope, setSearchScope] = useState<WorkspaceSearchScope>('projects')
   const [query, setQuery] = useState('')
-  const [compactToolbar, setCompactToolbar] = useState(false)
-  const workspaceHeader = useRef<HTMLDivElement>(null)
-  const workspaceTitle = useRef<HTMLSpanElement>(null)
   const workspaceLabel = t('工作区')
-  const filterLabel = t('筛选')
   const filterItems = (
     <>
       <MenuLabel>{t('显示方式')}</MenuLabel>
@@ -224,26 +219,6 @@ export function Sidebar({
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const searchResults = useRef<HTMLDivElement>(null)
-
-  useLayoutEffect(() => {
-    const header = workspaceHeader.current!
-    const title = workspaceTitle.current!
-    const button = searchButton.current!
-    const measure = () => {
-      // 标题和工具栏之间也留一个按钮间距，标题宽度随语言和字体变化。
-      const gap = Number.parseFloat(getComputedStyle(header).columnGap) || 0
-      const buttonWidth = Number.parseFloat(getComputedStyle(button).width) || button.offsetWidth
-      const requiredWidth = title.getBoundingClientRect().width + (buttonWidth + gap) * expandedWorkspaceButtonCount
-      setCompactToolbar(header.getBoundingClientRect().width < requiredWidth)
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(header)
-    observer.observe(title)
-    observer.observe(button)
-    return () => observer.disconnect()
-  }, [])
 
   // 从创建项目对话框返回时，展开对应主机并让选中的项目可见。
   useEffect(() => {
@@ -346,11 +321,8 @@ export function Sidebar({
       </div>
 
       <div className="pb-0.5 pl-4 pr-2 pt-3">
-        <div ref={workspaceHeader} className="flex items-center gap-0.5">
-          <div className="relative min-w-0 flex-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] text-qn-muted">
-            <span className="block truncate" data-qn-tip={workspaceLabel}>{workspaceLabel}</span>
-            <span ref={workspaceTitle} aria-hidden="true" className="invisible absolute left-0 top-0 w-max whitespace-nowrap">{workspaceLabel}</span>
-          </div>
+        <div className="flex items-center gap-0.5">
+          <span className="min-w-0 flex-1 truncate font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)] text-qn-muted" data-qn-tip={workspaceLabel}>{workspaceLabel}</span>
           <IconButton
             ref={searchButton}
             label={t('搜索对话或项目')}
@@ -379,43 +351,24 @@ export function Sidebar({
             <Clock size={15} aria-hidden />
             {pendingRecency && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
           </IconButton>
-          <IconButton
-            label={anyProjectExpanded ? t('收起全部对话') : t('展开全部对话')}
-            className={workspaceButtonClass}
-            aria-expanded={anyProjectExpanded ?? undefined}
-            disabled={anyProjectExpanded === null}
-            onClick={() => useProjects.getState().setVisibleProjectsExpanded(visibleTargetIds, !anyProjectExpanded)}
-          >
-            {anyProjectExpanded ? <ChevronsDownUp size={15} aria-hidden /> : <ChevronsUpDown size={15} aria-hidden />}
-          </IconButton>
-          {compactToolbar ? (
-            <Menu>
-              <MenuTrigger asChild>
-                <IconButton label={t('更多工作区操作')} className={`${workspaceButtonClass} data-[state=open]:bg-qn-active data-[state=open]:text-qn-text`}>
-                  <Ellipsis size={15} aria-hidden />
-                </IconButton>
-              </MenuTrigger>
-              <MenuContent side="bottom" align="start">
-                {filterItems}
-                <MenuSeparator />
-                <MenuItem icon={<FolderCog size={14} />} onSelect={() => setManagerOpen(true)}>{t('项目管理')}</MenuItem>
-              </MenuContent>
-            </Menu>
-          ) : (
-            <>
-              <Menu>
-                <MenuTrigger asChild>
-                  <IconButton label={filterLabel} className={`${workspaceButtonClass} data-[state=open]:bg-qn-active data-[state=open]:text-qn-text`}>
-                    <Funnel size={15} aria-hidden />
-                  </IconButton>
-                </MenuTrigger>
-                <MenuContent side="bottom" align="start">{filterItems}</MenuContent>
-              </Menu>
-              <IconButton label={t('项目管理')} className={workspaceButtonClass} onClick={() => setManagerOpen(true)}>
-                <FolderCog size={15} aria-hidden />
+          {/* 常用的搜索、排序和新增直接显示，其余操作收进菜单，标题栏在最窄侧栏里也放得下。 */}
+          <Menu>
+            <MenuTrigger asChild>
+              <IconButton label={t('更多工作区操作')} className={`${workspaceButtonClass} data-[state=open]:bg-qn-active data-[state=open]:text-qn-text`}>
+                <Ellipsis size={15} aria-hidden />
               </IconButton>
-            </>
-          )}
+            </MenuTrigger>
+            <MenuContent side="bottom" align="start">
+              <MenuItem icon={anyProjectExpanded ? <ChevronsDownUp size={14} /> : <ChevronsUpDown size={14} />}
+                disabled={anyProjectExpanded === null}
+                onSelect={() => useProjects.getState().setVisibleProjectsExpanded(visibleTargetIds, !anyProjectExpanded)}>
+                {anyProjectExpanded ? t('收起全部对话') : t('展开全部对话')}
+              </MenuItem>
+              <MenuItem icon={<FolderCog size={14} />} onSelect={() => setManagerOpen(true)}>{t('项目管理')}</MenuItem>
+              <MenuSeparator />
+              {filterItems}
+            </MenuContent>
+          </Menu>
           <IconButton label={t('新增项目')} className={workspaceButtonClass} aria-haspopup="dialog" onClick={(event) => onAddProject(event.currentTarget)}>
             <Plus size={15} aria-hidden />
           </IconButton>
@@ -470,7 +423,7 @@ export function Sidebar({
           </div>
         )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col border-y border-qn-border py-1">
+      <div className="qn-scroll-edges flex min-h-0 flex-1 flex-col py-1">
         {keyword && <WorkspaceSearchResults query={keyword} scope={searchScope} targets={orderedTargets} listRef={searchResults}
           onOpen={openSearchResult} onClose={closeSearch} />}
 

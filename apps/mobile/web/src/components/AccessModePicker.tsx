@@ -160,7 +160,7 @@ export function AccessModePicker(props: AccessPickerProps) {
               {props.terminal && !props.supported && <p className="text-xs text-qn-muted">{t('请在终端中切换权限模式')}</p>}
               {!props.terminal && !props.supported && <p className="text-xs text-qn-muted">{t('当前电脑或目标服务版本暂不支持对话权限覆盖。')}</p>}
               {deferred && <p className="text-xs text-qn-muted">{t('本轮仍在运行，修改从下一轮开始生效。')}</p>}
-              <div className="qn-sheet-options w-full max-w-[280px] gap-2">
+              <div className="qn-sheet-options gap-2">
                 {available.map((option) => (
                   <AccessOptionRow key={option.mode} mode={option.mode} label={option.label} hint={option.hint}
                     selected={option.mode === mode} disabled={disabled || option.disabled}

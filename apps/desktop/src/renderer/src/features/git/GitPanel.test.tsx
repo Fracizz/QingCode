@@ -28,6 +28,9 @@ it('暂存重命名后继续修改，只从未暂存组放弃新路径的修改'
   const root = createRoot(host)
   try {
     await act(() => root.render(<TooltipProvider><GitPanel targetId="local" cwd="/repo" /></TooltipProvider>))
+    // 刚打开面板还没填写时不显示校验错误，原因只在提交按钮的悬停提示里。
+    expect(host.textContent).not.toContain('请输入提交信息')
+    expect(host.querySelector('[data-qn-tip="请输入提交信息"] button')?.hasAttribute('disabled')).toBe(true)
     const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="放弃更改"]')
     expect(buttons).toHaveLength(1)
     expect(buttons[0]!.closest('section')?.textContent).toContain('未暂存')

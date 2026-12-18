@@ -165,7 +165,7 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
             return (
               <SettingRow key={id} title={area} description={description} controlClassName={familyId ? 'sm:w-80' : 'sm:w-36'}>
                 {familyId ? (
-                  <div className="grid grid-cols-[minmax(0,1fr)_9rem] gap-2">
+                  <div className="grid w-full grid-cols-[minmax(0,1fr)_9rem] gap-2">
                     <SearchSelect
                       searchLabel={t('搜索字体')}
                       searchPlaceholder={t('搜索字体…')}

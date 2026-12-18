@@ -71,7 +71,7 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
       )}
 
       {visible('chatNotifications') && (
-        <SettingRow {...settingText('chatNotifications')}>
+        <SettingRow {...settingText('chatNotifications')} controlClassName="sm:w-auto">
           <Switch label={settingText('chatNotifications').title} checked={general.chatNotifications}
             onChange={(chatNotifications) => void update({ general: { chatNotifications } })} />
         </SettingRow>

@@ -23,7 +23,7 @@ export function AgentPresetsSection({ targetId }: { targetId: string }) {
   const presets = settings.agentPresets?.[targetId] ?? NO_PRESETS
   const [edit, setEdit] = useState<AgentPreset>()
 
-  return <section>
+  return <>
     <SettingRow title={t('对话预设')} description={presets.length ? undefined
       : available.length ? t('暂无预设。可把常用的 Agent、模型和访问模式保存为预设。') : t('请先启用至少一个 Agent。')}>
       <button type="button" className="qn-button-subtle" disabled={!ready || saving || !available.length}
@@ -53,7 +53,7 @@ export function AgentPresetsSection({ targetId }: { targetId: string }) {
         void update({ agentPresets: { [targetId]: next } })
         setEdit(undefined)
       }} />}
-  </section>
+  </>
 }
 
 function PresetEditor({ targetId, initial, available, onClose, onSave }: {

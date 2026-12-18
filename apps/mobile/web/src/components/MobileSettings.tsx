@@ -168,7 +168,7 @@ function TelemetrySettings() {
   }
 
   return (
-    <SettingGroup title={t('遥测')}
+    <SettingGroup title={t('软件更新')}
       footnote={t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。')}>
       <SwitchRow icon={Power} title={t('启动时检查更新')}
         hint={t('启动应用时检查更新。启动和定期检查合计每 24 小时最多一次。')}

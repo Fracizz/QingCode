@@ -80,7 +80,7 @@ function UntrustedRunNotice({ targetId, cwd }: { targetId: string; cwd: string }
   const project = useProjects((s) => s.byTarget[targetId]?.projects.find((item) => !item.trusted && isPathUntrusted([item.path], cwd)))
   const setTrusted = useProjects((s) => s.setTrusted)
   return (
-    <div className="flex h-full min-h-0 flex-col bg-qn-panel text-qn-text">
+    <div className="flex h-full min-h-0 flex-col text-qn-text">
       <div className="flex shrink-0 items-center gap-1 border-b border-qn-border px-2 py-2">
         <span className="px-1 text-ui-sm font-medium">{t('运行')}</span>
       </div>
@@ -221,7 +221,7 @@ function TrustedRunPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   const paths = runConfigPaths(cwd)
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-qn-panel text-qn-text">
+    <div className="flex h-full min-h-0 flex-col text-qn-text">
       <div className="flex shrink-0 items-center gap-1 border-b border-qn-border px-2 py-2">
         <span className="px-1 text-ui-sm font-medium">{t('运行')}</span>
         {view.platform && <Badge>{view.platform}</Badge>}

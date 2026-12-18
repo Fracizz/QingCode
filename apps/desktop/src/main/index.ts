@@ -159,8 +159,8 @@ const CHROME_SYMBOL = '#a1a1aa'
 // 与 styles.css 各主题的 --color-qn-chrome 保持一致，系统窗口按钮区才不会出现色块。
 const THEME_CHROME: Record<string, { color: string; symbolColor: string }> = {
   dark: { color: CHROME_COLOR, symbolColor: CHROME_SYMBOL },
-  gray: { color: '#1c2128', symbolColor: '#9aa6b2' },
-  light: { color: '#ebebeb', symbolColor: '#4a4a4a' },
+  gray: { color: '#202020', symbolColor: '#a4a4a4' },
+  light: { color: '#f5f5f7', symbolColor: '#4a4a4a' },
 }
 const TITLEBAR_HEIGHT = 38
 

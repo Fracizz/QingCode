@@ -14,7 +14,7 @@ import { applyThreadPrefs } from '../../lib/threadPrefs'
 import { threadListFor, useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { isSamePath, toWorkspaceRoot } from '../explorer/treeModel'
-import { InfoBlock, Segmented } from '../settings/fields'
+import { InfoBlock, Segmented, SwitchField } from '../settings/fields'
 import { useSettings } from '../settings/settingsStore'
 import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
 import { AccessModeIcon } from '../access/accessIcons'
@@ -371,10 +371,9 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         {resetCredit && <Checkbox checked={resetCreditAcknowledged} onChange={setResetCreditAcknowledged}>
           {t('我确认目标机可以在无人值守时动用我账号里的重置卡')}
         </Checkbox>}
-        <Checkbox checked={enabled} onChange={setEnabled}>
-          {resetCredit ? t('启用后，目标机将在重置卡过期前自动使用')
-            : kind === 'warmup' ? t('启用后，目标机将按时预热额度') : t('启用后，目标机将自动发送这段提示词')}
-        </Checkbox>
+        <SwitchField checked={enabled} onChange={setEnabled}
+          label={resetCredit ? t('启用后，目标机将在重置卡过期前自动使用')
+            : kind === 'warmup' ? t('启用后，目标机将按时预热额度') : t('启用后，目标机将自动发送这段提示词')} />
       </div>
     </form>
   </Modal>

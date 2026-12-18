@@ -1026,7 +1026,8 @@ it('终端聊天翻页后保留阅读位置，引用和评论只随普通消息�
     })
     const workSummary = host.querySelector('[data-chat-entry="work-think"] summary')
     expect(workSummary?.textContent).toContain('工作了 1m 47s')
-    expect(workSummary?.querySelector('svg + time')?.getAttribute('datetime')).toBe('2026-12-12T15:20:00.000Z')
+    expect(workSummary?.querySelector('time')).toBeNull()
+    expect(host.querySelector('[data-chat-entry="first-reply"] time')?.getAttribute('datetime')).toBe('2026-12-12T15:20:00.000Z')
     expect(scroll.scrollTop).toBe(350)
     expect(button('回到底部')).toBeDefined()
     const source = row.querySelector('strong')!

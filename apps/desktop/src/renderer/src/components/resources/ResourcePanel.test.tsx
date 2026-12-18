@@ -17,7 +17,7 @@ const request = vi.mocked(call)
 const MiB = 1024 ** 2
 const usage = (memory: number, cpu: number | null = 1.5) => ({ cpu, memory, processes: 2 })
 const processes: SystemProcessesResult = {
-  collectedAt: 0, memoryMetric: 'working-set', memoryUsed: 1800 * MiB, memoryTotal: 128 * 1024 * MiB, cpuUsage: 3, cpuThreads: 20,
+  collectedAt: 0, memoryMetric: 'working-set', memoryUsed: 1800 * MiB, memoryTotal: 128 * 1024 * MiB, cpuUsage: 3, cpuThreads: 20, cpuFrequencyMhz: 3425,
   server: usage(60 * MiB),
   terminals: [{ termId: 't1', pid: 10, cwd: 'D:\\code\\app', usage: usage(72 * MiB) }],
   agents: [{ agent: 'claude', usage: usage(300 * MiB) }],
@@ -66,6 +66,7 @@ it('本机目标显示三类汇总、项目分组和应用自身进程', async (
   await act(() => root.render(<TooltipProvider><ResourcePanel targetId="local" local titleId="t" /></TooltipProvider>))
   const text = host.textContent ?? ''
   expect(text).toContain('1.8 GiB / 128 GiB')
+  expect(text).toContain('CPU3% · 3.42 GHz')
   // QingCode = 目标服务 60 + 应用 650；智能体 = 对话 Claude 300；其他终端 = 72。
   expect(text).toContain('QingCode710 MiB')
   expect(text).toContain('智能体300 MiB')
@@ -75,6 +76,13 @@ it('本机目标显示三类汇总、项目分组和应用自身进程', async (
   expect(text).toContain('pwsh.exe 1')
   expect(text).toContain('Claude 对话')
   expect(request).toHaveBeenCalledWith('app.metrics')
+})
+
+it('旧目标服务没有频率时只显示占用率', async () => {
+  const { cpuFrequencyMhz: _, ...legacy } = processes
+  respond({ 'system.processes': legacy })
+  await act(() => root.render(<TooltipProvider><ResourcePanel targetId="ssh1" local={false} titleId="t" /></TooltipProvider>))
+  expect(host.querySelector('section[aria-label="CPU"]')?.textContent).toBe('CPU3%')
 })
 
 it('结束终端需要行内二次确认', async () => {

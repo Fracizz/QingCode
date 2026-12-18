@@ -71,7 +71,7 @@ export function ConnectionSection({
   const keepAwake = useSettings((state) => state.settings.general.keepAwake)
   const update = useSettings((state) => state.update)
   return (
-    <div className="space-y-3">
+    <div>
       {visible('restoreLastTargetOnStartup') && (
         <SettingRow {...settingText('restoreLastTargetOnStartup')} controlClassName="sm:w-auto">
           <Switch
@@ -128,7 +128,7 @@ function SavedConnections({
 
   const failure = t('连接失败')
   return (
-    <ul className="space-y-1.5">
+    <ul className="space-y-1.5 pt-3 first:pt-0">
       {targets.map((target) => {
         const disabled = isTargetDisabled(target)
         const status = states[target.id]

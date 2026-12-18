@@ -43,7 +43,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
   )
 
   return (
-    <section className="mt-2 rounded-lg bg-qn-inset p-2" aria-label={t('重置卡')}>
+    <section className="mt-2 rounded-lg bg-qn-inset px-3 py-2" aria-label={t('重置卡')}>
       {collapsible ? (
         <button type="button" className="group/disclosure flex w-full items-center justify-between gap-2 rounded-sm text-left focus-visible:outline-qn-outline-hover"
           aria-expanded={expanded} aria-controls={cardsId} onClick={() => setShowCards(!expanded)}>

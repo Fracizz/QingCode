@@ -167,7 +167,7 @@ export function TargetUsageSummary({ report, now = Date.now() }: { report: Usage
             </div>
           ))}
         </dl>
-        {summary.daily.length > 0 && <DailyUsageChart days={summary.daily} now={now} />}
+        {/* 分类图的柱高就是每日总量，不再单独画一张总量图。 */}
         <UsageCharts chart={summary.chart} stacked />
         {summary.daily.length > 0 ? <>
           <h4 className="text-ui-sm text-qn-muted">{breakdownTitle}</h4>

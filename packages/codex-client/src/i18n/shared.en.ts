@@ -256,7 +256,6 @@ export default {
   '页面脚本已停用，交互和脚本生成的内容不会显示': 'Page scripts are disabled. Interactions and script-generated content are not shown',
   '页面脚本已停用，交互和脚本生成的内容不会显示。需要交互时在电脑版的网页预览中运行。': 'Page scripts are disabled. Interactions and script-generated content are not shown. To interact, run it in the web preview on desktop.',
   '发行版下载': 'Release downloads',
-  '遥测': 'Telemetry',
   '自动检查软件更新': 'Automatic software update checks',
   '启动时检查更新': 'Check for updates at startup',
   '启动应用时检查更新。启动和定期检查合计每 24 小时最多一次。': 'Check when the app starts. Startup and periodic checks together run at most once every 24 hours.',

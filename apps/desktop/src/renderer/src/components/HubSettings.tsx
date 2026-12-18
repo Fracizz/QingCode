@@ -10,7 +10,8 @@ import { useMobile } from '../store/mobile'
 import { ConnectionQr } from './ConnectionQr'
 import { FormField } from './FormField'
 import { HubWebSettings } from './HubWebSettings'
-import { Badge, Checkbox, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
+import { SwitchField } from '../features/settings/fields'
+import { Badge, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
 const PAIRING_LIFETIME_MS = 5 * 60 * 1000
 const DEVICE_REFRESH_MS = 5000
@@ -197,7 +198,7 @@ export function HubSettings() {
           </div>
           <ol className="list-decimal space-y-1 pl-5 text-ui-sm leading-5 text-qn-muted" aria-label={t('通过 Hub 连接手机')}>
             <li>{t('在这台电脑上粘贴登录码，登录 Hub。')}</li>
-            <li>{t('勾选「通过 Hub 共享这台电脑」，再点「生成配对信息」。')}</li>
+            <li>{t('打开「通过 Hub 共享这台电脑」，再点「生成配对信息」。')}</li>
             <li>{t('用手机 QingCode 扫二维码。手机无需登录 Hub。')}</li>
           </ol>
           <FormField label={t('Hub 登录码')} hint={t('粘贴自托管 QingCode Hub 提供的登录码。')}>
@@ -225,16 +226,21 @@ export function HubSettings() {
           </div>
 
           <section className="space-y-2" aria-label={t('公网访问')}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Checkbox checked={status.enabled} disabled={busy} onChange={(enabled) => void perform(async () => {
+            <SwitchField
+              label={t('通过 Hub 共享这台电脑')}
+              checked={status.enabled}
+              disabled={busy}
+              onChange={(enabled) => void perform(async () => {
                 setStatus(await call('mobile.hubSetEnabled', { enabled }))
-              })}>{t('通过 Hub 共享这台电脑')}</Checkbox>
-              <Badge tone={connection === 'online' ? 'ok' : connection === 'revoked' ? 'danger' : 'muted'}>
-                {STATUS_LABELS[connection]()}
-              </Badge>
-            </div>
+              })}
+              badge={(
+                <Badge tone={connection === 'online' ? 'ok' : connection === 'revoked' ? 'danger' : 'muted'}>
+                  {STATUS_LABELS[connection]()}
+                </Badge>
+              )}
+            />
             {status.error && <ErrorNote message={translateMessage(status.error)} />}
-            {!status.enabled && <p className="text-ui-sm text-qn-muted">{t('勾选后即可生成配对信息，让手机从任意网络连接这台电脑。')}</p>}
+            {!status.enabled && <p className="text-ui-sm text-qn-muted">{t('开启后即可生成配对信息，让手机从任意网络连接这台电脑。')}</p>}
             {status.address && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted" aria-label={t('公网地址')}>{status.address}</span>

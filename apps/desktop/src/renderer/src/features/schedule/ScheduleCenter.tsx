@@ -72,7 +72,7 @@ export function ScheduleCenter() {
   const refreshing = ready.some((target) => byTarget[target.id]?.loading)
   const filtered = projectFilter !== 'all' || statusFilter !== 'all'
 
-  return <section className="qn-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-auto" aria-label={t('定时任务')}>
+  return <section className="qn-grouped-page qn-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-auto" aria-label={t('定时任务')}>
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-5 text-ui">
       <header className="flex items-center gap-2">
         <IconButton className="-ml-2" label={t('返回对话')}

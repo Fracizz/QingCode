@@ -21,7 +21,7 @@ export function ChatMainHeaderFrame({ project, children, terminal }: {
 }
 
 export function ChatHeaderTools({ children }: { children: ReactNode }) {
-  return <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">{children}</div>
+  return <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5">{children}</div>
 }
 
 export function ChatSideHeader({ title, subtitle, tools }: { title: string; subtitle: ReactNode; tools: ReactNode }) {

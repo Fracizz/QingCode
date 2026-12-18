@@ -173,6 +173,10 @@ export function formatMemory(bytes: number | null): string {
   return `${Math.round(bytes / 1024 ** 2)} MiB`
 }
 
+export function formatFrequency(mhz: number): string {
+  return `${(mhz / 1000).toFixed(2)} GHz`
+}
+
 export function formatCpu(cpu: number | null): string {
   if (cpu === null) return '—'
   return `${cpu < 10 ? cpu.toFixed(1).replace(/\.0$/, '') : Math.round(cpu)}%`

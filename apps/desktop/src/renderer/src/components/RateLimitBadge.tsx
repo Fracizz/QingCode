@@ -199,7 +199,7 @@ function Body({
                 <WindowRow label={t('每周')} value={snapshot?.secondary ?? null} now={now} />
               </>
             ) : (
-              <div className="rounded-lg bg-qn-inset p-2">
+              <div className="rounded-lg bg-qn-inset px-3 py-2">
                 <div className="flex items-center justify-between">
                   <span>{t('额度状态')}</span>
                   <span className={percentClass(snapshot?.primary?.usedPercent ?? 0)}>
@@ -225,7 +225,7 @@ function Body({
                 <span className="text-ui-xs text-qn-muted">{time}</span>
               </div>
               {snapshot?.primary || snapshot?.secondary ? (
-                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+                <div className="space-y-2">
                   {snapshot.primary && (
                     <WindowRow
                       label={windowLabel(snapshot.primary.windowDurationMins ?? 300)}
@@ -351,7 +351,7 @@ export function RateLimitBadge({
         {/* 不带下拉箭头：胶囊只打开额度详情，带箭头会被误认为目标切换器。 */}
         <button
           type="button"
-          className="flex h-6 items-center gap-1.5 rounded-md bg-qn-quota-badge px-2 text-ui-sm leading-4 text-qn-muted hover:bg-qn-quota-badge-active data-[state=open]:bg-qn-quota-badge-active"
+          className="flex h-6 items-center gap-1.5 rounded-md px-2 text-ui-sm leading-4 text-qn-muted hover:bg-qn-active data-[state=open]:bg-qn-active"
           aria-label={t('查看 {agent} 用量详情', { agent: agentLabel(agent) })}
         >
           <AgentIcon agent={agent} size={13} />

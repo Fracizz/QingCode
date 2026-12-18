@@ -217,7 +217,7 @@
   z-index: -1;
   inset: 4px 0;
   border-radius: var(--qn-radius);
-  background: var(--color-qn-control);
+  background: var(--color-qn-control-soft);
   content: '';
 }
 

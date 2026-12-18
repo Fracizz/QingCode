@@ -53,7 +53,7 @@ export function ComposerShortcutsSetting() {
   }
 
   return (
-    <section aria-labelledby={headingId} className="border-b border-qn-card-divider py-3 last:border-b-0">
+    <section aria-labelledby={headingId} className="qn-setting-row py-3">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 id={headingId} className="text-ui-md font-medium text-qn-text">{settingText('composerShortcuts').title}</h3>
