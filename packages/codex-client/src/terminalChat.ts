@@ -484,28 +484,17 @@ const AGENTS_HINT = /^←/u
 const TASK_COUNT = String.raw`\d+\s+(?:(?:artifact\s+comment|background|cloud|local|dynamic|mcp)\s+)*(?:shell|monitor|agent|task|workflow|session|team|teammate)s?`
 const TASKS_HINT = new RegExp(String.raw`^${TASK_COUNT}(?:,\s*${TASK_COUNT})*\s*…?$`, 'iu')
 
-/** 窄屏把底栏截断后的残段：单独的 `…`，或只剩开头的计数与按键，如 `1 she…`、`↓ to…`。 */
-const TRUNCATED_HINT = new RegExp(String.raw`^(?:\d+\s+[a-z ]*|${KEY}(?:\s+(?:to?|for?)?)?)?\s*…$`, 'iu')
-
 /** 已发布页面或 IDE 选区的链接，如 `⧉ index`（取自 index.html）：只是终端里的点击入口，聊天里看只剩一个孤立的文件名。 */
 const LINK_HINT = /^⧉/u
 
-/** 单个词（前面可带一个图标）是 CLI 的徽标或链接名，不成一句提示。新版 CLI 增加徽标时也不会漏进聊天。 */
-const BARE_LABEL = /^(?:[^\p{L}\p{N}\s]+\s+)?\S+$/u
-
-/** 聊天里已有对应控件、或只能在终端里按的提示，不重复显示。 */
-const SKIPPED_HINTS = [
-  // 权限档位：聊天输入框左侧已有访问模式按钮。
-  /^(?:⏸|⏵⏵)\uFE0F?\s/u,
-  // 按键提示：聊天输入框里按这些键只会输入字符或移动光标，包括 `esc to interrupt`（聊天用停止按钮）。
-  KEY_HINT,
-  AGENTS_HINT,
-  TASKS_HINT,
-  TRUNCATED_HINT,
-  LINK_HINT,
-  BARE_LABEL,
-  // Vim 模式标记。
-  /^--\s*\w+\s*--$/u,
+// 窄屏重排或 PTY 分批重绘时，分隔线下方可能还留有命令、代码或自定义状态栏的片段。
+// 每段都要能独立识别为 CLI 提示，不能因为同一行有真实提示就照搬整行。
+const INPUT_HINTS = [
+  /^※\s*Tip:\s*\S/iu,
+  /^Context left until auto-compact:\s*\d{1,3}(?:\.\d+)?%$/iu,
+  /^\d+\s+(?:messages? queued|queued messages?)$/iu,
+  /^(?:Up to )?\d+ files? changed$/iu,
+  /^\d+ tasks? needs? your input$/iu,
 ]
 
 /** 权限档位、按键提示、后台任务计数或页面链接开头的一行，是 CLI 底栏的固定行，statusLine 在它上方。 */
@@ -537,7 +526,7 @@ export function terminalInputHints(lines: string[] | null): string[] {
     for (const part of line.split('·')) {
       const text = part.trim()
       if (!text || text.length > HINT_LENGTH_LIMIT || hints.includes(text)) continue
-      if (SKIPPED_HINTS.some((pattern) => pattern.test(text))) continue
+      if (!INPUT_HINTS.some((pattern) => pattern.test(text))) continue
       hints.push(text)
       if (hints.length === HINT_LIMIT) return hints
     }

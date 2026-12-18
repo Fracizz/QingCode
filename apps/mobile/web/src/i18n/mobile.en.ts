@@ -283,6 +283,8 @@ export default {
   '无法保存到本机存储，重启后可能恢复到上次保存值。': 'Couldn’t save to device storage. The last saved value may return after restarting.',
   'QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系。Agent 用量计入你自己的账号。': 'QingCode Next is a third-party client, not affiliated with OpenAI or Anthropic. Agent usage counts against your own account.',
   '跟随系统': 'System default',
+  '请在系统设置中允许 QingCode 发送对话通知。': 'Allow chat notifications from QingCode in system settings.',
+  '对话完成、失败或需要审批、回答时发送系统通知。锁屏或切到后台时需开启「后台保持连接」。': 'Get notified when a turn finishes, fails, or needs approval or an answer. Turn on “Stay connected in background” to receive them in the background or on the lock screen.',
   '后台保持连接': 'Stay connected in background',
   '切到后台或锁屏后保持电脑连接，继续处理已排队消息。': 'Keeps the computer connected when the app is in the background or the screen is locked, so queued messages keep sending.',
   '无法读取应用版本': 'Failed to read the app version',

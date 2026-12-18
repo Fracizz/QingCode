@@ -339,6 +339,7 @@ export type AppSettings = {
   general: Record<FontFamilyKey, string> & Record<FontSizeKey, number> & {
     sendKey: SettingsSendKey
     restoreLastTargetOnStartup: boolean
+    chatNotifications: boolean
     autoArchiveDays: AutoArchiveDays
     globalAccessModes: GlobalAccessModes
     density: SettingsDensity

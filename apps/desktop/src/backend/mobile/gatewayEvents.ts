@@ -1,11 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { once } from 'node:events'
+import type { Writable } from 'node:stream'
+import { constants, createGzip } from 'node:zlib'
 import { MAX_FRAME_BYTES, type JsonRpcId } from '@qn/protocol'
-import { clientIp } from './gatewayHttp'
+import { GZIP_LEVEL, acceptsGzip, clientIp } from './gatewayHttp'
 import type { DeviceStore } from './pairing'
 
 export const EVENT_HEARTBEAT_MS = 20_000
 const MAX_PENDING_EVENT_BYTES = 2 * 1024 * 1024
+/** Android 后台服务的保活流只用来检测断线，收到的业务事件都会丢弃，因此只发心跳。 */
+const KEEPALIVE_CLIENT = 'keepalive'
 export type GatewayEvent = { name: string; payload?: unknown }
 
 export function replayStreamKey(targetId: unknown, agent: unknown): string {
@@ -25,6 +29,8 @@ type EventClient = {
   webOrigin?: string
   ip: string
   res: ServerResponse
+  /** 事件写入口：响应本身，或接到响应上的压缩流。 */
+  out: Writable
   timer: ReturnType<typeof setInterval> | null
   closed: boolean
   pending: boolean
@@ -48,12 +54,18 @@ export class MobileEventStreams {
 
   open(req: IncomingMessage, res: ServerResponse, deviceId: string, webOrigin?: string): void {
     const existing = [...this.eventClients].find((client) => client.deviceId === deviceId)
+    res.statusCode = 200
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8')
+    res.setHeader('Cache-Control', webOrigin ? 'no-store, no-transform' : 'no-cache, no-transform')
+    res.setHeader('Connection', 'keep-alive')
+    res.setHeader('X-Accel-Buffering', 'no')
     const client: EventClient = {
       deviceId,
       eventClient: eventClientId(req),
       ...(webOrigin ? { webOrigin } : {}),
       ip: clientIp(req),
       res,
+      out: this.eventOutput(req, res, webOrigin),
       timer: null,
       closed: false,
       pending: false,
@@ -68,11 +80,6 @@ export class MobileEventStreams {
     const cleanup = () => this.closeClient(client)
     req.on('close', cleanup)
     res.on('close', cleanup)
-    res.statusCode = 200
-    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8')
-    res.setHeader('Cache-Control', webOrigin ? 'no-store, no-transform' : 'no-cache, no-transform')
-    res.setHeader('Connection', 'keep-alive')
-    res.setHeader('X-Accel-Buffering', 'no')
     res.flushHeaders()
     this.writeEvent(client, { name: 'ping' })
     if (!client.closed && this.heartbeatMs > 0) {
@@ -80,6 +87,18 @@ export class MobileEventStreams {
       timer.unref?.()
       client.timer = timer
     }
+  }
+
+  private eventOutput(req: IncomingMessage, res: ServerResponse, webOrigin: string | undefined): Writable {
+    // 部分浏览器会攒够一段才交出解压后的流，网页版保持明文，避免实时输出变得一顿一顿。
+    if (webOrigin || !acceptsGzip(req.headers['accept-encoding'])) return res
+    res.setHeader('Content-Encoding', 'gzip')
+    // 每行写完立即冲刷，手机不用等后续事件就能解出这一行。
+    const gzip = createGzip({ level: GZIP_LEVEL, flush: constants.Z_SYNC_FLUSH })
+    gzip.on('error', () => res.destroy())
+    res.once('close', () => gzip.destroy())
+    gzip.pipe(res)
+    return gzip
   }
 
   private replayClient(deviceId: string, eventClient: string | undefined): EventClient | undefined {
@@ -91,7 +110,7 @@ export class MobileEventStreams {
   }
 
   /** 回放占用这台设备的当前流，其余设备和其它 Agent 继续接收实时事件。 */
-  async replay<T extends { lastSeq: number; pendingInteractionIds?: JsonRpcId[] }>(
+  async replay<T extends { lastSeq: number; truncated: boolean; accessModes: boolean; pendingInteractionIds?: JsonRpcId[] }>(
     deviceId: string, eventClient: string | undefined, targetId: string, agent: string,
     run: (send: (event: GatewayEvent) => Promise<void>, signal: AbortSignal) => Promise<T | null>,
   ): Promise<T | null> {
@@ -104,8 +123,8 @@ export class MobileEventStreams {
     client.replays.set(key, deferred)
     let sent = false
     const waitWritable = async () => {
-      while (client.res.writableNeedDrain) {
-        client.drain ??= once(client.res, 'drain', { signal }).finally(() => { client.drain = undefined })
+      while (client.out.writableNeedDrain) {
+        client.drain ??= once(client.out, 'drain', { signal }).finally(() => { client.drain = undefined })
         await client.drain
       }
       signal.throwIfAborted()
@@ -113,8 +132,8 @@ export class MobileEventStreams {
     const sendLine = async (line: string) => {
       signal.throwIfAborted()
       // 等待时其它 Agent 也可能写到同一条流，恢复后要重新检查。
-      while (client.res.writableNeedDrain) await waitWritable()
-      client.res.write(line)
+      while (client.out.writableNeedDrain) await waitWritable()
+      client.out.write(line)
       sent = true
     }
     let offset = 0
@@ -132,14 +151,17 @@ export class MobileEventStreams {
             offset = 0
           }
         }
-        if (!result || !client.res.writableNeedDrain) break
+        if (!result || !client.out.writableNeedDrain) break
         await waitWritable()
       }
       if (result) {
         // 写分隔事件和恢复实时广播之间不能让出事件循环。
         signal.throwIfAborted()
-        const { lastSeq, pendingInteractionIds } = result
-        this.writeEvent(client, { name: 'mobile.replay.complete', payload: { targetId, agent, lastSeq, pendingInteractionIds } })
+        const { lastSeq, truncated, accessModes, pendingInteractionIds } = result
+        // 带上接入结果：慢网下 HTTP 回包可能先超时，手机仍能凭这条事件完成接入。
+        this.writeEvent(client, { name: 'mobile.replay.complete', payload: {
+          targetId, agent, lastSeq, truncated, accessModes, pendingInteractionIds,
+        } })
       }
       return result
     } catch (error) {
@@ -196,7 +218,7 @@ export class MobileEventStreams {
     const recv = event.name === 'codex.recv' ? event.payload as { seq?: unknown; targetId?: unknown; agent?: unknown } | undefined : undefined
     const key = typeof recv?.seq === 'number' && typeof recv.targetId === 'string' ? replayStreamKey(recv.targetId, recv.agent) : undefined
     for (const client of [...this.eventClients]) {
-      if (deviceId !== undefined && client.deviceId !== deviceId) continue
+      if (client.eventClient === KEEPALIVE_CLIENT || (deviceId !== undefined && client.deviceId !== deviceId)) continue
       const deferred = key ? client.replays.get(key) : undefined
       if (deferred) {
         if (client.deferredBytes > 0 && client.deferredBytes + bytes > MAX_PENDING_EVENT_BYTES) this.closeClient(client, undefined, true)
@@ -222,12 +244,12 @@ export class MobileEventStreams {
   }
 
   private writeLine(client: EventClient, line: string, bytes: number, limit: number): void {
-    if (client.closed || client.res.writableEnded) {
+    if (client.closed || client.out.writableEnded) {
       this.closeClient(client)
       return
     }
     // 单条合法大事件可独占写缓冲。遇到持续积压时关闭慢流，由手机从实收游标恢复。
-    const pending = client.res.writableLength
+    const pending = client.out.writableLength
     if (pending <= limit) client.largeWriteLimit = 0
     // 大历史回包仍可独占流，外加一个普通事件缓冲额度。
     if (limit === MAX_PENDING_EVENT_BYTES && bytes > limit && pending <= 64 * 1024) {
@@ -238,7 +260,7 @@ export class MobileEventStreams {
       return
     }
     try {
-      client.res.write(line)
+      client.out.write(line)
     } catch {
       this.closeClient(client)
     }
@@ -246,9 +268,9 @@ export class MobileEventStreams {
 
   private closeClient(client: EventClient, lastEvent?: GatewayEvent, abort = false): void {
     if (client.closed) return
-    if (lastEvent && !client.res.writableEnded) {
+    if (lastEvent && !client.out.writableEnded) {
       try {
-        client.res.write(`${JSON.stringify(lastEvent)}\n`)
+        client.out.write(`${JSON.stringify(lastEvent)}\n`)
       } catch {
         // 连接可能已断开。
       }
@@ -264,7 +286,7 @@ export class MobileEventStreams {
     }
     try {
       if (abort) client.res.destroy()
-      else if (!client.res.writableEnded) client.res.end()
+      else if (!client.out.writableEnded) client.out.end()
     } catch {
       // 连接可能已断开。
     }

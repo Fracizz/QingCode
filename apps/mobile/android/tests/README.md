@@ -1,6 +1,6 @@
 # Java 纯逻辑小测
 
-`PureLogicTest.java` 只依赖 JDK，覆盖 JSON、证书指纹、配对链接、Hub 登录码、文件名、分块限制、图片签名、在线更新 URL 校验、界面语言判定、机型名称及屏幕圆角间距。在仓库根目录运行：
+`PureLogicTest.java` 只依赖 JDK，覆盖 JSON、gzip 响应与事件流解压、证书指纹、配对链接、Hub 登录码、文件名、分块限制、图片签名、在线更新 URL 校验、界面语言判定、机型名称及屏幕圆角间距。在仓库根目录运行：
 
 ```powershell
 $jdk = 'D:\code\.qn-toolchain\jdk'
@@ -8,6 +8,7 @@ New-Item -ItemType Directory -Force -Path apps/mobile/android/build/test-classes
 & "$jdk\bin\javac.exe" --release 17 -encoding UTF-8 -d apps/mobile/android/build/test-classes `
   apps/mobile/android/src/com/qingcode/next/Json.java `
   apps/mobile/android/src/com/qingcode/next/EventLines.java `
+  apps/mobile/android/src/com/qingcode/next/GzipBody.java `
   apps/mobile/android/src/com/qingcode/next/Fingerprints.java `
   apps/mobile/android/src/com/qingcode/next/HubLogin.java `
   apps/mobile/android/src/com/qingcode/next/BridgeException.java `

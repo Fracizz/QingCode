@@ -77,6 +77,7 @@ export class MobileCodexTransport implements CodexTransport {
   private replayOverflow = false
   private replayActivityAt = 0
   private completedReplaySeq: number | null = null
+  private completedReplayResult: unknown = null
   private replayReady: Promise<boolean> | null = null
   private finishReplay: ((completed: boolean) => void) | undefined
   private disposed = false
@@ -149,12 +150,16 @@ export class MobileCodexTransport implements CodexTransport {
     if (opened || this.replayReady) void this.beginReplay(true)
   }
 
-  completeReplay(lastSeq?: number, reconcilePending?: () => void): void {
+  completeReplay(lastSeq?: number, reconcilePending?: () => void, result?: unknown): void {
     const saved = this.deferredLive
     this.deferredLive = null
     this.deferredBytes = 0
-    if (lastSeq !== undefined) this.setLastSeq(lastSeq)
+    if (lastSeq !== undefined) {
+      this.setLastSeq(lastSeq)
+      this.replayActivityAt = Date.now()
+    }
     this.completedReplaySeq = lastSeq ?? null
+    this.completedReplayResult = result ?? null
     if (saved) reconcilePending?.()
     for (const recv of saved ?? []) {
       // 网关回放已覆盖到快照游标，暂存的旧帧不能再恢复已处理的请求。
@@ -170,7 +175,7 @@ export class MobileCodexTransport implements CodexTransport {
     if (this.replayReady === ready) void this.beginReplay(true)
   }
 
-  /** 最近一次收到回放帧的时间，没有收到过时为 0。 */
+  /** 最近一次收到回放帧或结束事件的时间，没有收到过时为 0。 */
   replayActivity(): number {
     return this.replayActivityAt
   }
@@ -178,6 +183,15 @@ export class MobileCodexTransport implements CodexTransport {
   /** 最近一次回放结束事件携带的游标，用来识别上一次接入迟到的结束事件；未携带时为 null。 */
   replayCompletedThrough(): number | null {
     return this.completedReplaySeq
+  }
+
+  /** 最近一次回放结束事件携带的接入结果。旧网关不带缺口标记，按需要补读历史处理。 */
+  replayResult(): JsonRecord {
+    const result = isRecord(this.completedReplayResult) ? this.completedReplayResult : {}
+    return {
+      lastSeq: this.completedReplaySeq, truncated: result.truncated !== false, isolatedReplay: true,
+      ...(result.accessModes === true ? { mobileAccessModes: true } : {}),
+    }
   }
 
   consumeReplayOverflow(): boolean {
@@ -219,6 +233,7 @@ export class MobileCodexTransport implements CodexTransport {
     this.lastSeq = null
     this.backgroundTaskSeq = null
     this.completedReplaySeq = null
+    this.completedReplayResult = null
     this.seen.clear()
   }
 

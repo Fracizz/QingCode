@@ -1011,6 +1011,8 @@ export default {
   'Hub 请求失败。': 'The Hub request failed.',
   '正在加载 QingCode Hub': 'Loading QingCode Hub',
   '通过 Hub 连接手机': 'Connect your phone through Hub',
+  '还没有登录码？向 Hub 管理员索取，或自行部署。': 'Need a login code? Ask your Hub administrator or host your own Hub.',
+  'Hub 配置指南与 AI 提示词（GitHub）': 'Hub setup guide and AI prompt (GitHub)',
   '在这台电脑上粘贴登录码，登录 Hub。': 'Paste your login code on this computer and sign in to Hub.',
   '勾选「通过 Hub 共享这台电脑」，再点「生成配对信息」。': 'Turn on “Share this computer through the Hub”, then select “Generate pairing info”.',
   '用手机 QingCode 扫二维码。手机无需登录 Hub。': 'Scan the QR code with QingCode on your phone. No Hub sign-in needed on the phone.',

@@ -7,7 +7,7 @@ import { connect as connectTcp, createServer as createTcpServer, type Socket } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PeerCertificate } from 'node:tls'
-import { gzipSync, gunzipSync } from 'node:zlib'
+import { createGunzip, gzipSync, gunzipSync } from 'node:zlib'
 import { remoteAgentReply } from '@qn/protocol'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AppSettings, BackendParams } from '../../shared/backendApi'
@@ -181,8 +181,10 @@ function openEventStream(token: string, accept = (event: GatewayEvent) => event.
       }
       return
     }
-    res.setEncoding('utf8')
-    res.on('data', (chunk: string) => {
+    const body = res.headers['content-encoding'] === 'gzip' ? res.pipe(createGunzip()) : res
+    body.on('error', () => undefined)
+    body.setEncoding('utf8')
+    body.on('data', (chunk: string) => {
       buffer += chunk
       let newline = buffer.indexOf('\n')
       while (newline >= 0) {
@@ -1851,6 +1853,99 @@ describe('手机网关 HTTPS 集成', () => {
       handleAgentReplay = undefined
       first.close()
       second.close()
+    }
+  })
+
+  it('积压过大时只补发精简事件并标记缺口，压缩的事件流逐条送达，保活流只收心跳', async () => {
+    const phone = await deviceStore.add({ name: '久未打开的手机', ip: '127.0.0.1', now })
+    const log: GatewayEvent[] = []
+    const keepalive: GatewayEvent[] = []
+    const header = { 'X-QingCode-Event-Client': 'android-long', 'Accept-Encoding': 'gzip' }
+    const page = openEventStream(phone.token, (event) => {
+      if (event.name === 'codex.recv' || event.name === 'mobile.replay.complete') log.push(event)
+      return event.name === 'target.state'
+    }, undefined, header)
+    const service = openEventStream(phone.token, (event) => {
+      if (event.name !== 'ping') keepalive.push(event)
+      return false
+    }, undefined, { 'X-QingCode-Event-Client': 'keepalive' })
+    service.event.catch(() => undefined)
+    const targetId = 'long-replay'
+    const params = { threadId: 't', turnId: 'r', itemId: 'i' }
+    handleAgentReplay = ({ sinceSeq }) => sinceSeq === 1
+      ? { events: [{ seq: 2, msg: { method: 'item/started', params } },
+          { seq: 3, msg: { method: 'item/commandExecution/outputDelta', params: { ...params, delta: 'x'.repeat(600 * 1024) } } }],
+        lastSeq: 5, truncated: false, next: { sinceSeq: 3, throughSeq: 5 }, accessModes: true }
+      : { events: [{ seq: 4, msg: { method: 'item/completed', params } },
+          { seq: 5, msg: { method: 'turn/completed', params: { threadId: 't', turn: { id: 'r' } } } }],
+        lastSeq: 5, truncated: false, next: null, accessModes: true }
+    try {
+      await Promise.all([page.ready, service.ready])
+      const attached = await requestJson('/rpc', 'POST', { method: 'server.req', params: {
+        targetId, method: 'codex.attach', params: { sinceSeq: 1, agent: 'codex' },
+      } }, phone.token, header)
+      expect(attached.json()).toMatchObject({ lastSeq: 5, truncated: true, isolatedReplay: true })
+      router.emit('codex.recv', { targetId, agent: 'codex', seq: 6, msg: { method: 'turn/diff/updated', params: { diff: 'x' } } })
+      router.emit('target.state', { id: targetId, state: 'ready' })
+      await page.event
+      expect(log).toMatchObject([
+        { payload: { seq: 5, replay: true, msg: { method: 'turn/completed' } } },
+        { name: 'mobile.replay.complete', payload: { lastSeq: 5, truncated: true, accessModes: true } },
+      ])
+      expect(keepalive).toEqual([])
+    } finally {
+      handleAgentReplay = undefined
+      page.close()
+      service.close()
+    }
+  })
+
+  it('手机打开长对话时首页按大小缩短，超长的一轮改按条目读取，响应可压缩', async () => {
+    const { token } = await deviceStore.add({ name: '长对话手机', ip: '127.0.0.1', now })
+    const address = { targetId: 'local', agent: 'codex', threadId: 'long-thread' }
+    const row = (id: string, kilobytes: number) => ({ id, type: 'agentMessage', text: '输出'.repeat(kilobytes * 171) })
+    const calls: { method: string; limit?: number }[] = []
+    let turns: { id: string; items: unknown[] }[] = []
+    let itemsSupported = true
+    handleCodexRequest = ({ targetId, agent, msg }) => {
+      const { id, method, params } = msg as { id: string; method: string; params: { limit: number; itemsView?: string } }
+      if (method.endsWith('/list')) calls.push({ method, limit: params.limit })
+      const page = <T>(rows: T[]) => ({ data: rows.slice(0, params.limit), nextCursor: rows.length > params.limit ? `after-${params.limit}` : null })
+      const reply = method === 'thread/turns/list'
+        ? { result: page(params.itemsView === 'full' ? turns : turns.map((turn) => ({ ...turn, items: [] }))) }
+        : method === 'thread/items/list'
+          ? itemsSupported ? { result: page([...turns[0]!.items].reverse().map((item) => ({ item }))) }
+            : { error: { code: -32601, message: 'Method not found' } }
+          : { result: { thread: { id: address.threadId, status: { type: 'idle' }, turns: [] } } }
+      router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, ...reply } })
+    }
+    const read = async () => {
+      calls.length = 0
+      const response = await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params: address }, token, { 'Accept-Encoding': 'gzip' })
+      expect(response.status).toBe(200)
+      expect(response.headers['content-encoding']).toBe('gzip')
+      const text = gunzipSync(response.bytes).toString('utf8')
+      expect(response.bytes.length).toBeLessThan(text.length / 5)
+      return JSON.parse(text) as { thread: { turns: { id: string; items: { id: string }[] }[] }; earlier: unknown }
+    }
+    try {
+      turns = Array.from({ length: 10 }, (_, index) => ({ id: `turn-${10 - index}`, items: [row(`item-${10 - index}`, 200)] }))
+      const recent = await read()
+      expect(recent.thread.turns.map(({ id }) => id)).toEqual(['turn-9', 'turn-10'])
+      expect(recent.earlier).toEqual({ turns: 'after-2' })
+      expect(calls.map(({ limit }) => limit)).toEqual([32, 2])
+
+      turns = [{ id: 'huge', items: Array.from({ length: 40 }, (_, index) => row(`i${index}`, 50)) }]
+      const tail = await read()
+      expect(tail.thread.turns[0]?.items.map(({ id }) => id)).toEqual(Array.from({ length: 10 }, (_, index) => `i${30 + index}`))
+      expect(tail.earlier).toMatchObject({ turn: { id: 'huge' }, items: 'after-10', nextTurn: null })
+
+      // 旧版 Agent 没有条目分页时仍返回完整的一轮。
+      itemsSupported = false
+      const whole = await read()
+      expect(whole.thread.turns[0]?.items).toHaveLength(40)
+    } finally {
+      handleCodexRequest = undefined
     }
   })
 

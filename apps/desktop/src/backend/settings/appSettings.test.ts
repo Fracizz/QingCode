@@ -76,6 +76,7 @@ describe('defaultAppSettings', () => {
       general: {
         sendKey: 'enter',
         restoreLastTargetOnStartup: false,
+        chatNotifications: false,
         autoArchiveDays: 0,
         sessionPreviewCount: 10,
         codexQuotaRefreshMinutes: 30,
@@ -139,6 +140,7 @@ describe('sanitizeAppSettings', () => {
     expect(result.general).toEqual({
       sendKey: 'ctrlEnter',
       restoreLastTargetOnStartup: false,
+      chatNotifications: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
@@ -255,6 +257,7 @@ describe('mergeAppSettings', () => {
     expect(next.general).toEqual({
       sendKey: 'enter',
       restoreLastTargetOnStartup: true,
+      chatNotifications: false,
       autoArchiveDays: 0,
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,

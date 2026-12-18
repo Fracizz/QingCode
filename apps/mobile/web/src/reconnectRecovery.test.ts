@@ -193,6 +193,63 @@ it('锁屏后对话接入超时，手动重试可替换弱网下未完成的拨�
   }
 })
 
+it.each([
+  { frames: '持续抵达', recovered: true },
+  { frames: '中途停住', recovered: false },
+])('慢网下接入请求先超时，回放 $frames 时按事件流判断', async ({ recovered }) => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  let slow = false
+  let attaches = 0
+  const reads = vi.fn()
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; msg?: { method?: string; params?: { threadId?: string } } }
+    if (slow && method === 'server.req' && request.method === 'codex.attach') {
+      attaches++
+      return new Promise((_, reject) => setTimeout(() =>
+        reject(Object.assign(new Error('连接或读取超时'), { code: 'network' })), 30_000))
+    }
+    if (method === 'codex.send' && request.msg?.method === 'thread/read') reads(request.msg.params?.threadId)
+    return actualRpc(...args)
+  })
+  try {
+    const opening = state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    const base = { targetId: 'local', agent: 'codex' }
+    const cursor = state().sessions['codex:local']!.transport.getLastSeq() ?? 0
+    slow = true
+    window.__qnNetworkLost?.()
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(attaches).toBe(1)
+    reads.mockClear()
+    const frames = recovered ? 8 : 1
+    for (let index = 1; index <= frames; index++) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      state().handleGatewayEvent({ name: 'codex.recv', payload: { ...base, replay: true, seq: cursor + index,
+        msg: { method: 'thread/name/updated', params: { threadId: 't-demo' } } } })
+    }
+    if (recovered) {
+      expect(state().sessions['codex:local']).toMatchObject({ recoveryError: undefined })
+      state().handleGatewayEvent({ name: 'mobile.replay.complete', payload: {
+        ...base, lastSeq: cursor + frames, truncated: true, accessModes: true, pendingInteractionIds: [],
+      } })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(attaches).toBe(1)
+      expect(reads).toHaveBeenCalledWith('t-demo')
+      expect(state().sessions['codex:local']).toMatchObject({ opened: true, linkInterrupted: false, recoveryError: undefined })
+    } else {
+      await vi.advanceTimersByTimeAsync(27_000)
+      expect(attaches).toBe(2)
+    }
+  } finally {
+    await teardown()
+  }
+})
+
 it('没有事件游标时从 Agent 当前游标接入，并补读原对话', async () => {
   const { gateway, useApp, teardown } = await setup()
   const state = useApp.getState

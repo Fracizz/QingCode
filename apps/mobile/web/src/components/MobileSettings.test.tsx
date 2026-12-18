@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { readChatFont } from '../chatFont'
 import { setGateway } from '../client'
 import { useMobileAppearance, useMobilePreferences } from '../mobilePreferences'
+import { useApp } from '../store'
 import { Composer } from './Composer'
 import { MobileSettings } from './MobileSettings'
 
@@ -90,7 +91,7 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await choose('终端 GPU 加速', '关')
     await choose('终端草稿回车', '回车发送')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toEqual({
-      theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium',
+      chatNotifications: false, theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium',
       sessionPreviewCount: 10, chatSidebarWidth: 300, codexQuotaRefreshMinutes: 360, terminalGpu: 'off', terminalSendKey: 'send',
     })
     await choose('Codex 额度自动刷新间隔', '5 分钟')
@@ -192,6 +193,20 @@ it.each([false, true])('Android 启动和主题回调同步页面与系统栏（
   expect(window.__qnSystemTheme).toBeUndefined()
 })
 
+function stubSettingsDialog() {
+  const dialog = HTMLDialogElement.prototype
+  const original = Object.getOwnPropertyDescriptors(dialog)
+  for (const method of ['showModal', 'close'] as const) {
+    Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  }
+  return () => {
+    for (const method of ['showModal', 'close'] as const) {
+      if (original[method]) Object.defineProperty(dialog, method, original[method])
+      else Reflect.deleteProperty(dialog, method)
+    }
+  }
+}
+
 it('Android 遥测可选每三天，关闭定期检查后保留频率', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previousCallback = window.__qnNativeCallback
@@ -206,11 +221,7 @@ it('Android 遥测可选每三天，关闭定期检查后保留频率', async ()
   setGateway(null)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const dialog = HTMLDialogElement.prototype
-  const original = Object.getOwnPropertyDescriptors(dialog)
-  for (const method of ['showModal', 'close'] as const) {
-    Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
-  }
+  const restoreDialog = stubSettingsDialog()
   try {
     await act(() => root.render(<MobileSettings onClose={() => {}} />))
     const section = host.querySelector('[aria-label="遥测"]')!
@@ -230,10 +241,64 @@ it('Android 遥测可选每三天，关闭定期检查后保留频率', async ()
     setGateway(null)
     if (previousCallback) window.__qnNativeCallback = previousCallback
     else delete window.__qnNativeCallback
-    for (const method of ['showModal', 'close'] as const) {
-      if (original[method]) Object.defineProperty(dialog, method, original[method])
-      else Reflect.deleteProperty(dialog, method)
-    }
+    restoreDialog()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Android 对话通知按本机开关发送，回前台刷新授权状态，关闭后停止提醒', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useMobilePreferences.getState()
+  const previousCallback = window.__qnNativeCallback
+  const activeId = useApp.getState().activeId
+  const requests = vi.fn()
+  let allowed = false
+  vi.stubGlobal('QnNative', {
+    request(json: string) {
+      const { id, method, params } = JSON.parse(json)
+      requests(method, params)
+      const result = method === 'updates.status' ? { versionName: '1.0.0' } : allowed
+      queueMicrotask(() => window.__qnNativeCallback?.(JSON.stringify({ id, ok: true, result })))
+      return '{"queued":true}'
+    },
+  })
+  setGateway(null)
+  useApp.setState({ activeId: 'test-pc' })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const restoreDialog = stubSettingsDialog()
+  const send = (id: number) => useApp.getState().handleGatewayEvent({ name: 'codex.recv', payload: {
+    targetId: 'local', seq: id, msg: { id, method: 'item/fileChange/requestApproval', params: { threadId: 'chat' } },
+  } })
+  try {
+    await act(() => root.render(<MobileSettings onClose={() => {}} />))
+    const toggle = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="是否通知消息"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    send(1)
+    await act(() => toggle.click())
+    expect(requests.mock.calls.some(([name]) => name === 'notifications.request')).toBe(true)
+    expect(host.textContent).toContain('请在系统设置中允许')
+    expect(JSON.parse(localStorage.getItem('qn.mobile.preferences')!).chatNotifications).toBe(true)
+    allowed = true
+    await act(() => { window.dispatchEvent(new Event('qn-resume')) })
+    expect(host.textContent).not.toContain('请在系统设置中允许')
+    send(2)
+    send(2)
+    await act(() => toggle.click())
+    send(3)
+    expect(requests.mock.calls.filter(([name]) => name === 'notifications.show')).toEqual([
+      ['notifications.show', { body: 'Codex · 等待审批' }],
+    ])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    setGateway(null)
+    if (previousCallback) window.__qnNativeCallback = previousCallback
+    else delete window.__qnNativeCallback
+    restoreDialog()
+    useApp.setState({ activeId })
+    useMobilePreferences.setState(initial)
     localStorage.clear()
     vi.unstubAllGlobals()
   }

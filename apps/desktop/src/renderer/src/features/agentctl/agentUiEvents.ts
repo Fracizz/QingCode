@@ -1,6 +1,8 @@
-// Agent 经 `qn notify` / `qn open` 发来的界面事件：daemon 广播 evt，这里转成系统通知与打开文件。
+// 桌面全局监听对话状态，以及 Agent 经 qn notify / qn open 发来的提醒与打开文件请求。
 import type { UiNotifyEvt, UiOpenEvt } from '@qn/protocol'
-import { t } from '@qn/codex-client'
+import { createChatNotifications, t } from '@qn/codex-client'
+import { on } from '../../lib/backend'
+import { useSettings } from '../settings/settingsStore'
 import { onServerEvt } from '../workspace/serverCall'
 import { openFile } from '../workspace/openers'
 
@@ -9,6 +11,12 @@ let installed = false
 export function installAgentUiEvents(): void {
   if (installed) return
   installed = true
+  const notifications = createChatNotifications()
+  const show = (body: string | null) => {
+    if (body && useSettings.getState().settings.general.chatNotifications) window.qn.showChatNotification(body)
+  }
+  on('codex.recv', (event) => show(notifications.agentEvent('', event)))
+  onServerEvt('term.activity', (targetId, event) => show(notifications.terminalEvent('', targetId, event)))
   onServerEvt<UiNotifyEvt>('ui.notify', (_targetId, evt) => {
     if (!evt || typeof evt.body !== 'string') return
     try {

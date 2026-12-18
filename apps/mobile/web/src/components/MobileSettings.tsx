@@ -186,6 +186,8 @@ function TelemetrySettings() {
 export function MobileSettings({ onClose }: { onClose: () => void }) {
   const theme = useMobilePreferences((state) => state.theme)
   const followSystemDark = useMobilePreferences((state) => state.followSystemDark)
+  const chatNotifications = useMobilePreferences((state) => state.chatNotifications)
+  const [notificationsAllowed, setNotificationsAllowed] = useState<boolean | null>(null)
   const reduceMotion = useMobilePreferences((state) => state.reduceMotion)
   const sessionPreviewCount = useMobilePreferences((state) => state.sessionPreviewCount)
   const codexQuotaRefreshMinutes = useMobilePreferences((state) => state.codexQuotaRefreshMinutes)
@@ -237,6 +239,24 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
     })
     return () => { cancelled = true }
   }, [native])
+
+  useEffect(() => {
+    if (!native || !chatNotifications) return
+    let cancelled = false
+    const refresh = () => {
+      void callDevice<boolean>('notifications.allowed').then((allowed) => {
+        if (!cancelled) setNotificationsAllowed(allowed)
+      }).catch(() => {
+        if (!cancelled) setNotificationsAllowed(false)
+      })
+    }
+    refresh()
+    window.addEventListener('qn-resume', refresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener('qn-resume', refresh)
+    }
+  }, [native, chatNotifications])
 
   useEffect(() => {
     if (!native || !background) return
@@ -433,6 +453,17 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
                 <RowIcon icon={Sun} />
                 <RowText title={t('屏幕常亮')} hint={t('屏幕常亮需要支持此功能的 HTTPS 浏览器。')} />
               </div>
+            )}
+            {native && (
+              <SwitchRow icon={Bell} title={t('是否通知消息')} checked={chatNotifications}
+                hint={chatNotifications && notificationsAllowed === false
+                  ? t('请在系统设置中允许 QingCode 发送对话通知。')
+                  : t('对话完成、失败或需要审批、回答时发送系统通知。锁屏或切到后台时需开启「后台保持连接」。')}
+                onChange={(enabled) => {
+                  reportLocalSave(update({ chatNotifications: enabled }))
+                  setNotificationsAllowed(null)
+                  if (enabled) void callDevice('notifications.request').catch(() => setNotificationsAllowed(false))
+                }} />
             )}
             {browserBuild && (pushUnavailable ? (
               <div className="qn-setting-row">

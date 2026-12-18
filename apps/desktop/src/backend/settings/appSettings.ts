@@ -53,6 +53,7 @@ export function defaultAppSettings(): AppSettings {
     general: {
       sendKey: 'enter',
       restoreLastTargetOnStartup: false,
+      chatNotifications: false,
       autoArchiveDays: 0,
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
@@ -138,6 +139,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       sendKey: isSettingsSendKey(general.sendKey) ? general.sendKey : defaults.general.sendKey,
       // 旧字段默认即为 true，无法区分默认值与主动开启。
       restoreLastTargetOnStartup: general.restoreLastTargetOnStartup === true,
+      chatNotifications: general.chatNotifications === true,
       autoArchiveDays: isAutoArchiveDays(general.autoArchiveDays) ? general.autoArchiveDays : defaults.general.autoArchiveDays,
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
@@ -191,6 +193,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   }
   if (isSettingsSendKey(general.sendKey)) nextGeneral.sendKey = general.sendKey
   if (typeof general.restoreLastTargetOnStartup === 'boolean') nextGeneral.restoreLastTargetOnStartup = general.restoreLastTargetOnStartup
+  if (typeof general.chatNotifications === 'boolean') nextGeneral.chatNotifications = general.chatNotifications
   if (isAutoArchiveDays(general.autoArchiveDays)) nextGeneral.autoArchiveDays = general.autoArchiveDays
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes

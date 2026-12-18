@@ -2,6 +2,10 @@ package com.qingcode.next;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -314,6 +318,12 @@ public final class NativeBridge {
     }
     if ("battery.status".equals(method)) return batteryStatus();
     if ("battery.request".equals(method)) return requestBatteryExemption();
+    if ("notifications.request".equals(method)) {
+      requestNotifications(true);
+      return true;
+    }
+    if ("notifications.allowed".equals(method)) return chatNotificationsAllowed();
+    if ("notifications.show".equals(method)) return showChatNotification(requireString(params, "body"));
     if ("screen.get".equals(method)) return callback.keepScreenOn();
     if ("screen.set".equals(method)) {
       Object enabled = params.opt("enabled");
@@ -338,7 +348,7 @@ public final class NativeBridge {
     if ("keyboard.show".equals(method)) return showKeyboard();
     if ("download.start".equals(method)) {
       Object result = downloads.start(params);
-      if (result != JSONObject.NULL) requestDownloadNotifications();
+      if (result != JSONObject.NULL) requestNotifications(false);
       return result;
     }
     if ("download.status".equals(method)) return downloads.status(params);
@@ -347,7 +357,7 @@ public final class NativeBridge {
     if ("updates.releaseMetadata".equals(method)) return updates.releaseMetadata(params);
     if ("updates.releaseDownload".equals(method)) {
       Object result = AppUpdateDownloadService.enqueue(appContext, params);
-      requestDownloadNotifications();
+      requestNotifications(false);
       return result;
     }
     if ("updates.progress".equals(method)) return AppUpdateDownloadService.status();
@@ -385,15 +395,43 @@ public final class NativeBridge {
     return true;
   }
 
-  private void requestDownloadNotifications() {
+  private static final String CHAT_CHANNEL = "chat_notifications";
+  private static final AtomicInteger chatNotificationId = new AtomicInteger();
+
+  private boolean chatNotificationsAllowed() {
+    NotificationManager manager = appContext.getSystemService(NotificationManager.class);
+    if (!manager.areNotificationsEnabled()) return false;
+    NotificationChannel channel = manager.getNotificationChannel(CHAT_CHANNEL);
+    return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+  }
+
+  private boolean showChatNotification(String body) {
+    if (body.length() > 160 || !chatNotificationsAllowed()) return false;
+    NotificationManager manager = appContext.getSystemService(NotificationManager.class);
+    manager.createNotificationChannel(new NotificationChannel(CHAT_CHANNEL,
+      NativeLocale.string(appContext, R.string.chat_notification_channel), NotificationManager.IMPORTANCE_HIGH));
+    PendingIntent openApp = PendingIntent.getActivity(appContext, 0, new Intent(appContext, MainActivity.class),
+      PendingIntent.FLAG_IMMUTABLE);
+    Notification notification = new Notification.Builder(appContext, CHAT_CHANNEL)
+      .setSmallIcon(R.drawable.ic_connection_notification)
+      .setContentTitle(NativeLocale.string(appContext, R.string.app_name))
+      .setContentText(body)
+      .setContentIntent(openApp)
+      .setAutoCancel(true)
+      .build();
+    manager.notify(CHAT_CHANNEL, chatNotificationId.incrementAndGet(), notification);
+    return true;
+  }
+
+  private void requestNotifications(boolean userInitiated) {
     if (Build.VERSION.SDK_INT < 33) return;
     activity.runOnUiThread(() -> {
       if (!callback.canShowSystemUi() ||
         activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
       var preferences = activity.getSharedPreferences("app_preferences", Context.MODE_PRIVATE);
-      if (preferences.getBoolean("download_notifications_requested", false)) return;
+      if (!userInitiated && preferences.getBoolean("download_notifications_requested", false)) return;
       preferences.edit().putBoolean("download_notifications_requested", true).apply();
-      // 通知授权仅影响提醒，下载已由前台服务接管。
+      // 下载只自动申请一次，用户主动打开对话通知时可再次申请。
       activity.requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 322);
     });
   }

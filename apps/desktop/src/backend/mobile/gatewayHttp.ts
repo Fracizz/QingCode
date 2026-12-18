@@ -1,6 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { pipeline } from 'node:stream'
+import { createGzip } from 'node:zlib'
 
 export const MAX_REQUEST_BYTES = 1024 * 1024
+const MIN_GZIP_CHARS = 1024
+/** 手机网络上节省流量比压缩率的最后几个百分点重要，选较快的级别。 */
+export const GZIP_LEVEL = 4
 
 export class HttpGatewayError extends Error {
   constructor(
@@ -38,6 +43,18 @@ export function reportedDeviceName(req: IncomingMessage): string | undefined {
   } catch {
     return undefined
   }
+}
+
+export function acceptsGzip(value: string | undefined): boolean {
+  let wildcard = false
+  for (const part of value?.toLowerCase().split(',') ?? []) {
+    const [coding, ...params] = part.trim().split(';')
+    const quality = params.find((param) => param.trim().startsWith('q='))?.trim().slice(2)
+    const allowed = quality === undefined || (Number(quality) > 0 && Number(quality) <= 1)
+    if (coding?.trim() === 'gzip') return allowed
+    if (coding?.trim() === '*') wildcard = allowed
+  }
+  return wildcard
 }
 
 export async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
@@ -103,5 +120,16 @@ export function sendJson(
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   for (const [key, value] of Object.entries(headers ?? {})) res.setHeader(key, value)
-  res.end(text)
+  if (text.length < MIN_GZIP_CHARS || !acceptsGzip(res.req.headers['accept-encoding'])) {
+    res.end(text)
+    return
+  }
+  // 对话历史多为重复度高的 JSON，压缩后通常只有原来的几分之一。
+  res.setHeader('Content-Encoding', 'gzip')
+  res.setHeader('Vary', 'Accept-Encoding')
+  res.flushHeaders()
+  const gzip = createGzip({ level: GZIP_LEVEL })
+  // 客户端中途断开时由响应的 close 事件处理，这里只负责释放压缩流。
+  pipeline(gzip, res, () => undefined)
+  gzip.end(text)
 }

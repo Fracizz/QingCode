@@ -355,6 +355,28 @@ describe('按需读取会话历史', () => {
     expect(replaced.threads.t1?.items.map(({ id }) => id)).toEqual(['item-other'])
   })
 
+  it('运行中的长轮次只读到末尾一段时保持条目顺序，缺口两侧不混排', () => {
+    const entries = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) =>
+      item('agentMessage', `i${from + index}`, { text: `${from + index}` }))
+    const turn = (from: number, to: number) => ({ id: 'active', status: 'inProgress', items: entries(from, to) }) as unknown as Turn
+    const page = (from: number, to: number) => ({ id: 't1', status: { type: 'active' }, turns: [turn(from, to)] }) as unknown as Thread
+    const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => `i${from + index}`)
+    const ids = (state: ConversationState) => state.threads.t1?.items.map(({ id }) => id)
+    const cursor = { turn: turn(1, 0), items: 'tail', nextTurn: null }
+    const before = reduce(loadRecentThreadHistory(emptyState(), page(1, 4), null, undefined), [
+      note('item/started', { threadId: 't1', turnId: 'active', item: item('commandExecution', 'long', { command: 'build', status: 'inProgress' }) }),
+    ])
+
+    const touching = loadRecentThreadHistory(before, page(3, 6), cursor, before.threads.t1, { preserveEarlier: true })
+    expect(ids(touching)).toEqual([...range(1, 6), 'long'])
+
+    const away = loadRecentThreadHistory(before, page(8, 9), cursor, before.threads.t1, { preserveEarlier: true })
+    expect(ids(away)).toEqual(['long', 'i8', 'i9'])
+    expect(away.threads.t1).toMatchObject({ historyCursor: cursor, status: 'running', activeTurnId: 'active' })
+    const filled = prependThreadHistory(away, 't1', { turns: [turn(1, 7)], earlier: null })
+    expect(ids(filled)).toEqual([...range(1, 7), 'long', 'i8', 'i9'])
+  })
+
   it('最近页保留实时条目和审批，前插早期页时去重且保持当前轮次', () => {
     const active = { id: 'active', status: 'inProgress', items: [] } as unknown as Turn
     let state = reduce(emptyState(), [
