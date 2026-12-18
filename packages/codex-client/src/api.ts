@@ -253,6 +253,10 @@ export type ThreadHistoryCursor =
   | { turns: string }
   | { turn: Turn; items: string; nextTurn: string | null }
 
+/** short 供手机使用，减少一次翻页的流量和渲染量；recent 用于补齐最近几轮。 */
+export type HistoryPageMode = 'normal' | 'short' | 'recent'
+const HISTORY_PAGE_TURNS: Record<HistoryPageMode, number> = { normal: 32, short: 8, recent: 4 }
+
 export type ThreadHistoryPage = { turns: Turn[]; earlier: ThreadHistoryCursor | null }
 
 function assertHistoryCurrent(isCurrent?: () => boolean): void {
@@ -331,7 +335,7 @@ export async function readThreadHistoryPage(
   threadId: string,
   earlier: ThreadHistoryCursor | null,
   isCurrent?: () => boolean,
-  pageMode: 'normal' | 'recent' = 'normal',
+  pageMode: HistoryPageMode = 'normal',
 ): Promise<ThreadHistoryPage> {
   if (earlier && 'items' in earlier) {
     return readTurnItemsPage(rpc, threadId, earlier.turn, earlier.items, earlier.nextTurn, isCurrent)
@@ -339,7 +343,7 @@ export async function readThreadHistoryPage(
   const cursor = earlier?.turns ?? null
   let page: ThreadTurnsListResponse
   try {
-    page = await fitHistoryPage(pageMode === 'recent' ? 4 : 32, (limit) => rpc.request('thread/turns/list', {
+    page = await fitHistoryPage(HISTORY_PAGE_TURNS[pageMode], (limit) => rpc.request('thread/turns/list', {
       threadId, cursor, limit, sortDirection: 'desc', itemsView: 'full',
     }), isCurrent)
   } catch (error) {
@@ -367,7 +371,7 @@ export async function openThreadHistory(
   threadId: string,
   mode: 'resume' | 'read',
   isCurrent?: () => boolean,
-  pageMode: 'normal' | 'recent' = 'normal',
+  pageMode: HistoryPageMode = 'normal',
 ): Promise<{ thread: Thread; earlier: ThreadHistoryCursor | null }> {
   assertHistoryCurrent(isCurrent)
   let result: ThreadResumeResponse | ThreadReadResponse

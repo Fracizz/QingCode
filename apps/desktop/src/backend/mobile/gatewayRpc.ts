@@ -1,19 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride } from '@qn/codex-client'
-import { DEFAULT_AGENT_CONVERSATION_MODES, agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, isRemoteAgentEvent, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
+import { DEFAULT_AGENT_CONVERSATION_MODES, agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import type { MobileRecoveryPhase } from '../diagnostics'
 import { redactToken } from '../remoteCommands'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
 import { eventClientId, replayStreamKey, type MobileEventStreams } from './gatewayEvents'
 import { HttpGatewayError, readJsonBody, sendError, sendJson } from './gatewayHttp'
-import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, isRecord, mobileAgentsFromSettings, mobileGlobalAccessModes, mobileTurnParams, type JsonRecord } from './gatewayPolicy'
+import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, isMobileAgentEvent, isRecord, mobileAgentsFromSettings, mobileGlobalAccessModes, mobileTurnParams, type JsonRecord } from './gatewayPolicy'
 import { openMobileHistory } from './history'
 import { mobileOperationKey, operationId, type MobileOperationReceipts } from './operationReceipts'
 import type { DeviceStore } from './pairing'
 import { mobileProjectFiles, mobileProjectPreview, mobileSandboxImage } from './projectAccess'
 import { MobileQueueRelay, parseRelayPut, type RelayRequest } from './queue'
+import { ReplayBacklog } from './replayBacklog'
 import type { MobileTerminals } from './terminals'
 
 export type RouterGateway = {
@@ -129,6 +130,8 @@ export class MobileRpc {
       let backgroundTaskSnapshot: AgentReplayPage['backgroundTaskSnapshot']
       let pendingInteractionIds: AgentReplayPage['pendingInteractionIds']
       const replayedApprovals = new Set<number>()
+      // 先收齐再发：积压很大时整段补发会在慢网上拖到超时，且内容随后还要补读历史。
+      const backlog = new ReplayBacklog()
       do {
         signal.throwIfAborted()
         const request: AgentReplayCursor = cursor
@@ -147,26 +150,32 @@ export class MobileRpc {
         const page = value as AgentReplayPage
         lastSeq = page.lastSeq
         truncated ||= page.truncated
+        // 缓冲已有缺口，手机必定补读历史，不必再补发正文。
+        if (truncated) backlog.compact()
         accessModes = page.accessModes
         if (request.throughSeq === undefined) {
           backgroundTaskSnapshot = page.backgroundTaskSnapshot
           pendingInteractionIds = page.pendingInteractionIds
         }
         for (const { seq, msg } of page.events) {
-          if (!isRemoteAgentEvent(msg)) continue
+          if (!isMobileAgentEvent(msg)) continue
           // 末页补发的未决请求可能已在前页出现。按事件序号去重，保留游标之前的审批。
           if (isJsonRpcRequest(msg)) {
             if (replayedApprovals.has(seq)) continue
             replayedApprovals.add(seq)
           }
           this.observeApproval(targetId, agent, msg)
-          await send({ name: 'codex.recv', payload: { targetId, agent, seq, msg, replay: true } })
+          backlog.push({ seq, msg })
         }
         cursor = page.next
         if (cursor && cursor.sinceSeq === request.sinceSeq && cursor.approvalsAfter === request.approvalsAfter) {
           throw new RouterError('protocol', '事件回放游标未前进')
         }
       } while (cursor)
+      truncated ||= backlog.compacted
+      for (const { seq, msg } of backlog.events()) {
+        await send({ name: 'codex.recv', payload: { targetId, agent, seq, msg, replay: true } })
+      }
       if (backgroundTaskSnapshot) {
         await send({ name: 'codex.recv', payload: {
           targetId, agent, seq: null, msg: backgroundTaskSnapshot, replay: true, backgroundTaskSeq: lastSeq,

@@ -82,7 +82,7 @@ final class EventStream implements Runnable {
     String error = null;
     InputStream input = null;
     try {
-      input = connection.getInputStream();
+      input = PinnedHttps.body(connection);
       EventLines reader = new EventLines(new InputStreamReader(input, StandardCharsets.UTF_8), MAX_LINE_CHARS);
       while (!closed.get()) {
         String line = reader.next();

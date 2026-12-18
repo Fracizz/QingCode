@@ -1,11 +1,21 @@
 package com.qingcode.next;
 
-import java.net.URI;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.io.StringReader;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPOutputStream;
 
 public final class PureLogicTest {
   private PureLogicTest() {}
@@ -51,7 +61,39 @@ public final class PureLogicTest {
     verifyLanguageRules();
     verifyScreenCorner();
     verifyEventLines();
+    verifyGzipBody();
     System.out.println("pure logic tests passed");
+  }
+
+  private static void verifyGzipBody() throws Exception {
+    InputStream plain = new ByteArrayInputStream(new byte[] { 1 });
+    check(GzipBody.open(plain, null) == plain, "identity body unchanged");
+    check(GzipBody.open(null, "gzip") == null, "missing error body");
+
+    PipedInputStream raw = new PipedInputStream(64 * 1024);
+    PipedOutputStream pipe = new PipedOutputStream(raw);
+    GZIPOutputStream gzip = new GZIPOutputStream(pipe, 512, true);
+    gzip.write("{\"name\":\"ping\"}\n".getBytes(StandardCharsets.UTF_8));
+    gzip.flush();
+    // 连接未结束、后面没有新数据时，已冲刷的一行也必须立即可读。
+    ExecutorService reader = Executors.newSingleThreadExecutor(task -> {
+      Thread thread = new Thread(task);
+      thread.setDaemon(true);
+      return thread;
+    });
+    try {
+      EventLines lines = new EventLines(
+        new InputStreamReader(GzipBody.open(raw, "gzip"), StandardCharsets.UTF_8), 1024);
+      check("{\"name\":\"ping\"}".equals(reader.submit(lines::next).get(5, TimeUnit.SECONDS)), "flushed gzip line");
+      gzip.write("中文\n".getBytes(StandardCharsets.UTF_8));
+      gzip.flush();
+      check("中文".equals(reader.submit(lines::next).get(5, TimeUnit.SECONDS)), "next gzip line");
+      gzip.close();
+      check(reader.submit(lines::next).get(5, TimeUnit.SECONDS) == null, "gzip end");
+      check(raw.read() < 0, "raw body drained");
+    } finally {
+      reader.shutdownNow();
+    }
   }
 
   private static void verifyEventLines() throws Exception {

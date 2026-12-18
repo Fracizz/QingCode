@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join } from 'node:path'
 import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
-import { sendError } from './gatewayHttp'
+import { acceptsGzip, sendError } from './gatewayHttp'
 import { sendMobileWebPage } from './gatewayWebPage'
 
 const SECURE_COOKIE = '__Host-qn-mobile'
@@ -40,18 +40,6 @@ export function readWebCookie(req: IncomingMessage, origin: string): string | nu
 export function webCookie(token: string | null, origin: string): string {
   const attrs = origin.startsWith('https:') ? 'Path=/; HttpOnly; Secure' : 'Path=/web; HttpOnly'
   return `${cookieName(origin)}=${token ?? ''}; ${attrs}; SameSite=Strict; Max-Age=${token ? COOKIE_MAX_AGE : 0}`
-}
-
-function acceptsGzip(value: string | undefined): boolean {
-  let wildcard = false
-  for (const part of value?.toLowerCase().split(',') ?? []) {
-    const [coding, ...params] = part.trim().split(';')
-    const quality = params.find((param) => param.trim().startsWith('q='))?.trim().slice(2)
-    const allowed = quality === undefined || (Number(quality) > 0 && Number(quality) <= 1)
-    if (coding?.trim() === 'gzip') return allowed
-    if (coding?.trim() === '*') wildcard = allowed
-  }
-  return wildcard
 }
 
 export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, path: string, root: string): Promise<void> {

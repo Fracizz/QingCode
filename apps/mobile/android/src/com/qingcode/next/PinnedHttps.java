@@ -92,7 +92,7 @@ final class PinnedHttps {
     try {
       connection = open(target, recorder, null, "GET", false);
       ensureSuccess(connection);
-      String text = readLimited(connection.getInputStream());
+      String text = readLimited(body(connection));
       Object parsed = unwrap(parseJson(text));
       JSONObject info = parsed instanceof JSONObject ? (JSONObject) parsed : new JSONObject();
       String fingerprint = recorder.fingerprint();
@@ -143,7 +143,7 @@ final class PinnedHttps {
         }
       }
       ensureSuccess(connection);
-      String text = readLimited(connection.getInputStream());
+      String text = readLimited(body(connection));
       // 响应已读完，连接交还系统留给下一次 RPC；disconnect 会直接关闭它。
       keep = reusable;
       return unwrap(parseJson(text));
@@ -153,10 +153,6 @@ final class PinnedHttps {
         if (reusable) FACTORIES.drop(shared);
       }
     }
-  }
-
-  static HttpsURLConnection openEvents(URL target, String fingerprint, String token) throws Exception {
-    return openEvents(target, fingerprint, token, null);
   }
 
   static HttpsURLConnection openEvents(URL target, String fingerprint, String token, String eventClient)
@@ -216,7 +212,7 @@ final class PinnedHttps {
     connection.setUseCaches(false);
     connection.setRequestMethod(method);
     connection.setRequestProperty("Accept", events ? "application/x-ndjson" : "application/json");
-    connection.setRequestProperty("Accept-Encoding", "identity");
+    connection.setRequestProperty("Accept-Encoding", "gzip");
     connection.setRequestProperty("User-Agent", "QingCodeNextAndroid");
     if (token != null && !token.isEmpty()) {
       validateHeaderValue(token);
@@ -269,9 +265,14 @@ final class PinnedHttps {
   static void ensureSuccess(HttpsURLConnection connection) throws Exception {
     int status = connection.getResponseCode();
     if (status < 200 || status >= 300) {
-      String text = readLimited(connection.getErrorStream());
+      String text = readLimited(GzipBody.open(connection.getErrorStream(), connection.getContentEncoding()));
       throw httpFailure(status, text);
     }
+  }
+
+  /** 电脑网关会压缩较大的响应和事件流，统一从这里取解压后的正文。 */
+  static InputStream body(HttpsURLConnection connection) throws java.io.IOException {
+    return GzipBody.open(connection.getInputStream(), connection.getContentEncoding());
   }
 
   private static String readLimited(InputStream stream) throws Exception {

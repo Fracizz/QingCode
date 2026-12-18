@@ -23,6 +23,8 @@ import javax.net.ssl.HttpsURLConnection;
 public final class DesktopConnectionService extends Service {
   private static final String CHANNEL = "desktop_connection";
   private static final Object LOCK = new Object();
+  // 本服务只检测断线，用这个编号告诉网关不必下发业务事件。
+  private static final String KEEPALIVE_CLIENT = "keepalive";
 
   /** 仅在进程内存中保存原生桥当前使用的配对端点。 */
   static final class Endpoint {
@@ -152,7 +154,7 @@ public final class DesktopConnectionService extends Service {
     HttpsURLConnection connection = null;
     boolean repair = false;
     try {
-      connection = PinnedHttps.openEvents(source.url, source.fingerprint, source.token);
+      connection = PinnedHttps.openEvents(source.url, source.fingerprint, source.token, KEEPALIVE_CLIENT);
       synchronized (LOCK) {
         if (generation != expected) return;
         socket = connection;

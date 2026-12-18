@@ -150,11 +150,16 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
   return { ok: true, method }
 }
 
+/** 手机用得到的 Agent 事件。累积 diff 每次改动都会重发整份，手机界面并不显示，不占用流量。 */
+export function isMobileAgentEvent(msg: unknown): boolean {
+  return isRemoteAgentEvent(msg) && !(isRecord(msg) && msg.method === 'turn/diff/updated')
+}
+
 /** 主机指纹确认只能发生在电脑端；手机只收到不含 promptId 的提示。 */
 export function mobileEventFromRouter(name: string, payload: unknown): GatewayEvent | null {
   // 点对点回复由 router 匹配请求归属后直接投递，旁路只转发通知和审批。
   if (name === 'codex.recv' && isRecord(payload)) {
-    if (payload.seq === null || payload.replay === true || !isRemoteAgentEvent(payload.msg)) return null
+    if (payload.seq === null || payload.replay === true || !isMobileAgentEvent(payload.msg)) return null
   }
   // 桌面终端由网关另行按设备分发，定时任务管理事件只供电脑版使用。
   if (name === 'server.evt' && isRecord(payload) && typeof payload.name === 'string' &&

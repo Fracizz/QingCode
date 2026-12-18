@@ -144,7 +144,7 @@ export function createAgentSessions({
       const direct = conn ? await connection().whileConnected(() =>
         readGatewayHistory(conn, session.targetId, session.agent, threadId, 'read')) : undefined
       if (!current()) return false
-      const result = direct ?? await connection().whileConnected(() => openThreadHistory(session.rpc, threadId, 'read', current))
+      const result = direct ?? await connection().whileConnected(() => openThreadHistory(session.rpc, threadId, 'read', current, 'short'))
       if (!current()) return false
       if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
       patchSession(session.key, (value) => ({
@@ -177,11 +177,26 @@ export function createAgentSessions({
     const streamEpoch = connection().eventStreamEpoch
     let ready = session.transport.beginReplay()
     let timer: ReturnType<typeof setTimeout> | undefined
+    const replayIdle = (waitingSince: number, error: () => unknown) => new Promise<never>((_, reject) => {
+      const check = () => {
+        const idle = Date.now() - Math.max(waitingSince, session.transport.replayActivity())
+        if (idle >= REPLAY_COMPLETION_TIMEOUT_MS) reject(error())
+        else timer = setTimeout(check, REPLAY_COMPLETION_TIMEOUT_MS - idle)
+      }
+      check()
+    })
+    const startedAt = Date.now()
     try {
       const request = serverRpc<unknown>(conn, {
         targetId: session.targetId,
         method: 'codex.attach',
         params: { agent: session.agent, sinceSeq },
+      }).catch(async (err: unknown) => {
+        // 慢网下回放本身可能超过单次 HTTP 时限。回放帧仍在抵达时改以事件流的结束事件为准，
+        // 否则每次重试都会超时，对话一直停在「暂时无法接回」。
+        if (!['network', 'timeout'].includes(errorCode(err)) || session.transport.replayActivity() < startedAt) throw err
+        if (!await Promise.race([ready, replayIdle(0, () => err)])) throw streamClosed()
+        return session.transport.replayResult()
       })
       // 事件流和 HTTP 回包各自抵达，任一阶段断线都要结束这次接入。
       const result = await Promise.race([request, ready.then((completed) => {
@@ -192,15 +207,7 @@ export function createAgentSessions({
       if (isolatedReplay) {
         // HTTP 已返回时，仍须等同一事件流应用完回放。回放帧仍在抵达就继续等，
         // 连续 10 秒既无回放帧也无结束事件才允许重试。
-        const waitingSince = Date.now()
-        const deadline = new Promise<never>((_, reject) => {
-          const check = () => {
-            const idle = Date.now() - Math.max(waitingSince, session.transport.replayActivity())
-            if (idle >= REPLAY_COMPLETION_TIMEOUT_MS) reject(new NativeRequestError(t('请求超时，请检查电脑是否在线'), 'timeout'))
-            else timer = setTimeout(check, REPLAY_COMPLETION_TIMEOUT_MS - idle)
-          }
-          timer = setTimeout(check, REPLAY_COMPLETION_TIMEOUT_MS)
-        })
+        const deadline = replayIdle(Date.now(), () => new NativeRequestError(t('请求超时，请检查电脑是否在线'), 'timeout'))
         let completed = await Promise.race([ready, deadline])
         // 上一次超时接入的结束事件可能迟到，游标未覆盖本次回放时继续等本次的结束事件。
         const target = attachResult(result).lastSeq
@@ -385,7 +392,10 @@ export function createAgentSessions({
             linkInterrupted: false,
             recoveryError: undefined,
           }), session)
-          if (truncated) void reloadActiveConversation(session)
+          if (truncated) {
+            session.loadedThreads.clear()
+            void reloadActiveConversation(session)
+          }
           if (agent === 'codex') void get().refreshRateLimits(targetId)
           else if (agent === 'claude') void readClaudeQuota(session)
           // 打开即预取模型表，弹层打开时不必再等。
@@ -555,6 +565,8 @@ export function createAgentSessions({
         if (!isCurrent()) return
       }
       if (!restarted) session.transport.setLastSeq(cursor)
+      // 回放有缺口或已精简，其他对话再次打开时要重读历史。
+      if (info.truncated) session.loadedThreads.clear()
       patchSession(session.key, (value) => ({
         ...value,
         opened: true,

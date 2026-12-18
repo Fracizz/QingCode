@@ -2698,7 +2698,7 @@ export const useApp = create<AppState>((set, get, api) => {
         if (!shouldLoad()) return false
         if (!result) {
           const readHistory = (mode: 'resume' | 'read') => desktopConnection.whileConnected(() =>
-            openThreadHistory(session.rpc, id, mode, () => shouldLoad() && streamEpoch === desktopConnection.eventStreamEpoch))
+            openThreadHistory(session.rpc, id, mode, () => shouldLoad() && streamEpoch === desktopConnection.eventStreamEpoch, 'short'))
           try {
             result = { ...await readHistory('resume'), resumed: true }
           } catch (err) {
@@ -2831,7 +2831,7 @@ export const useApp = create<AppState>((set, get, api) => {
           current?.transport === session.transport && current.state.threads[selectedThreadId]?.historyCursor === cursor
       }
       try {
-        const page = await readThreadHistoryPage(session.rpc, selectedThreadId, cursor, isCurrent)
+        const page = await readThreadHistoryPage(session.rpc, selectedThreadId, cursor, isCurrent, 'short')
         if (!isCurrent()) return
         beforeApply()
         patchSession(key, (value) => ({ ...value, state: prependThreadHistory(value.state, selectedThreadId, page) }), session)
@@ -3396,7 +3396,7 @@ export const useApp = create<AppState>((set, get, api) => {
           if (session) session.transport.completeReplay(seq,
             Array.isArray(ids) && ids.every((id) => typeof id === 'string' || typeof id === 'number')
               ? () => reconcilePendingApprovals(session, new Set<RequestId>(ids))
-              : undefined)
+              : undefined, payload ?? undefined)
           return
         }
         case 'server.evt': {
