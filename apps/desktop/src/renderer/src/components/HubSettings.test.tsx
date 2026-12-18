@@ -10,6 +10,25 @@ import { TooltipProvider } from './primitives'
 vi.mock('../lib/backend', () => ({ call: vi.fn() }))
 vi.mock('../lib/clipboard', () => ({ copyText: vi.fn() }))
 
+it('opens the GitHub setup guide before Hub sign-in', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  vi.mocked(call).mockResolvedValueOnce({ enabled: false, connection: 'disabled' })
+  try {
+    await act(async () => root.render(<TooltipProvider><HubSettings /></TooltipProvider>))
+    const guide = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('AI 提示词'))
+    guide?.click()
+    expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/Fracizz/QingCode/blob/test/apps/hub/README.md', '_blank', 'noopener,noreferrer')
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    open.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('copies the same one-time connection information shown in the QR code', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -35,6 +54,7 @@ it('copies the same one-time connection information shown in the QR code', async
   const click = (label: string) => Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === label)?.click()
   try {
     await act(async () => root.render(<TooltipProvider><HubSettings /></TooltipProvider>))
+    expect(host.textContent).not.toContain('AI 提示词')
     expect(host.textContent).toContain('Current desktop（本机）')
     expect(host.textContent).toContain('已传输 2.0 KiB')
     const rows = () => Array.from(host.querySelectorAll('[aria-label="Hub 设备"] li'))

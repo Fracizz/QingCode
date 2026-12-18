@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { t, translateMessage } from '@qn/codex-client'
-import { Copy, Link2, Monitor, RotateCw, Smartphone, type LucideIcon } from 'lucide-react'
+import { Copy, ExternalLink, Link2, Monitor, RotateCw, Smartphone, type LucideIcon } from 'lucide-react'
+import { githubRepositoryUrl } from '../../../../../../packages/protocol/src/appUpdates'
 import type { HubDevice, HubPairingInfo, HubStatus } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
@@ -186,6 +187,14 @@ export function HubSettings() {
       {!status?.endpoint && status?.error && <ErrorNote message={translateMessage(status.error)} />}
       {status && !status.endpoint && (
         <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm">
+            <span className="text-qn-muted">{t('还没有登录码？向 Hub 管理员索取，或自行部署。')}</span>
+            <button type="button" className="inline-flex items-center gap-1 text-qn-accent hover:underline"
+              onClick={() => window.open(`${githubRepositoryUrl}/blob/test/apps/hub/README.md`, '_blank', 'noopener,noreferrer')}>
+              {t('Hub 配置指南与 AI 提示词（GitHub）')}
+              <ExternalLink size={14} aria-hidden />
+            </button>
+          </div>
           <ol className="list-decimal space-y-1 pl-5 text-ui-sm leading-5 text-qn-muted" aria-label={t('通过 Hub 连接手机')}>
             <li>{t('在这台电脑上粘贴登录码，登录 Hub。')}</li>
             <li>{t('勾选「通过 Hub 共享这台电脑」，再点「生成配对信息」。')}</li>
