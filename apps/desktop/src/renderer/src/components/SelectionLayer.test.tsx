@@ -109,9 +109,11 @@ it('输入评论时标出原文，引用完成后取消标记和选区', async (
   vi.stubGlobal('Highlight', Set)
   vi.stubGlobal('CSS', { highlights: registry })
   await selectMessage()
-  await act(() => toolbar()!.querySelector('button')!.click())
+  const annotate = toolbar()!.querySelector('button')!
+  expect(annotate.textContent?.trim()).toBe('批注')
+  await act(() => annotate.click())
   expect(registry.get('qn-chat-annotation')?.size).toBe(1)
-  await act(() => toolbar()!.querySelector<HTMLButtonElement>('[aria-label="确认注释（Enter）"]')!.click())
+  await act(() => toolbar()!.querySelector<HTMLButtonElement>('[aria-label="确认批注（Enter）"]')!.click())
   expect(onAdd).toHaveBeenCalledExactlyOnceWith('要引用的一行文字', '')
   expect(toolbar()).toBeNull()
   expect(registry.size).toBe(0)
