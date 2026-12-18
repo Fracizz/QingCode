@@ -29,6 +29,9 @@ export function currentTheme(): SettingsTheme {
   return isTheme(value) ? value : 'dark'
 }
 
+// 手机端会经共用弹窗间接引用本文件，但不加载桌面的 env.d.ts，所以在这里声明用到的桥接方法。
+type ChromeWindow = Window & { qn?: { setTheme?: (theme: SettingsTheme, scrim: number) => void } }
+
 let chromeTheme: SettingsTheme | null = null
 let chromeScrim = 0
 const scrims = new Map<symbol, number>()
@@ -41,7 +44,8 @@ function syncWindowChrome(): void {
   if (chromeTheme === theme && chromeScrim === scrim) return
   chromeTheme = theme
   chromeScrim = scrim
-  window.qn?.setTheme?.(theme, scrim)
+  const { qn }: ChromeWindow = window
+  qn?.setTheme?.(theme, scrim)
 }
 
 function scheduleWindowChrome(): void {
