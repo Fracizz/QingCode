@@ -10,8 +10,9 @@ import { copyWithFeedback } from '../clipboard'
 import { startProjectDownload } from '../downloads'
 import { basename, imageDataUrl, isImagePath } from '../fileLinks'
 import { getWindowNativePort } from '../native'
-import { projectFileLocation } from '../projectApi'
-import { friendlyError } from '../state'
+import { projectConnection, projectFileLocation } from '../projectApi'
+import { getGateway } from '../client'
+import { friendlyError, parseProjects } from '../state'
 import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
@@ -111,11 +112,33 @@ function FileDownloadButton({ desktopId, project, path, name, size }: {
   )
 }
 
+/** 可下载文件所属的项目。终端能从工作台直接打开，此时页面没有加载该目标的项目列表，需要单独查询。 */
+function useDownloadLocation(desktopId: string | null, targetId: string | undefined, path: string | undefined) {
+  const projects = useApp((s) => s.projects)
+  const [fetched, setFetched] = useState<{ desktopId: string; targetId: string; projects: Project[] } | null>(null)
+  const known = targetId && path ? projectFileLocation(projects, targetId, path) : null
+  const missing = Boolean(desktopId && targetId && path && !known)
+
+  useEffect(() => {
+    const connection = missing ? projectConnection(desktopId) : null
+    if (!connection || !desktopId || !targetId) return
+    let active = true
+    // 查询失败时只是不显示下载入口，不影响查看文件。
+    getGateway().rpc<unknown>(connection, 'projects.list', { targetId }).then((result) => {
+      if (active) setFetched({ desktopId, targetId, projects: parseProjects(result) })
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [missing, desktopId, targetId, path])
+
+  if (known || !targetId || !path) return known
+  return fetched?.desktopId === desktopId && fetched?.targetId === targetId
+    ? projectFileLocation(fetched.projects, targetId, path) : null
+}
+
 /** 全屏只读查看页，可下载项目内的原文件。 */
 export function FileViewer() {
   const viewer = useApp((s) => s.viewer)
   const desktopId = useApp((s) => s.activeId)
-  const projects = useApp((s) => s.projects)
   const close = useApp((s) => s.closeViewer)
   const loadMore = useApp((s) => s.loadMoreFile)
   const openFile = useApp((s) => s.openFile)
@@ -132,12 +155,11 @@ export function FileViewer() {
 
   const file = viewer?.file
   const pdfRef = useMemo(() => file && pdfFrameRef(file.path, file.content, file.encoding, file.truncated), [file])
+  const downloadable = Boolean(file && viewer?.mode === 'file' && (browserBuild || getWindowNativePort()))
+  const download = useDownloadLocation(desktopId, viewer?.targetId, downloadable ? viewer?.path : undefined)
   if (!viewer) return null
   const kind = pdfRef ? 'pdf' : file ? viewKind(file) : null
   const title = basename(viewer.path) || viewer.path
-  const download = desktopId && file && viewer.mode === 'file' && (browserBuild || getWindowNativePort())
-    ? projectFileLocation(projects, viewer.targetId, viewer.path)
-    : null
   const imageRequested = viewer.mode === 'file' && isImagePath(viewer.path)
   const markdown = viewer.mode === 'file' && kind === 'text' && isMarkdownPath(viewer.path)
   const mermaid = viewer.mode === 'file' && kind === 'text' && isMermaidPath(viewer.path) && !!file && !file.truncated

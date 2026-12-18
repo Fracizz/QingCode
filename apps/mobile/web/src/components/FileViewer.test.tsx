@@ -228,6 +228,28 @@ it('下载入口只匹配同一目标上的项目目录', async () => {
   }
 })
 
+it('从终端打开其他项目的文件时查询该目标的项目，仍可下载', async () => {
+  vi.stubGlobal('QnNative', { postMessage: vi.fn() })
+  useApp.setState({
+    activeId: 'pc',
+    connections: [{ host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token', id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0 }],
+    projects: [],
+  })
+  const rpc = vi.spyOn(client.getGateway(), 'rpc').mockResolvedValue([
+    { id: 'p', targetId: 't', name: 'repo', path: 'D:\\code\\repo', lastOpenedAt: 0 },
+  ])
+  const { host, root } = await mount(viewer('D:/code/repo/release/app.apk'))
+  try {
+    expect(rpc).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'pc' }), 'projects.list', { targetId: 't' })
+    expect(host.textContent).toContain('下载')
+    await act(() => useApp.setState({ viewer: viewer('D:/other/app.apk') }))
+    expect(host.textContent).not.toContain('下载')
+  } finally {
+    await act(() => root.unmount())
+    rpc.mockRestore()
+  }
+})
+
 it('完整 PDF 交给内置查看器，截断时释放地址并保留下载', async () => {
   vi.stubGlobal('navigator', Object.create(navigator, { pdfViewerEnabled: { value: true } }))
   vi.stubGlobal('QnNative', { postMessage: vi.fn() })
