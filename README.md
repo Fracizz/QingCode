@@ -4,7 +4,7 @@
 
 <h1 align="center">QingCode</h1>
 
-<p align="center"><b>Drive Codex, Claude, and pi on your own machine, over SSH, or on Windows targets, and pick up the same conversation on your phone when you step away.</b></p>
+<p align="center"><b>Drive Codex, Claude, and pi on your own machine, over SSH, or on Windows targets, and pick up the same chat on your phone when you step away.</b></p>
 
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases"><strong>Download</strong></a> ·
@@ -25,21 +25,21 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="platforms" />
 </p>
 
-- **Conversation first**: Codex, Claude, and pi sessions live in one workbench, with streaming replies, approvals, questions, plans, subagents, background tasks, steering, and queued messages.
+- **Chat first**: Codex, Claude, and pi chats live in one workbench, with streaming replies, approvals, questions, plans, subagents, background tasks, steering, and queued messages.
 - **Every machine works the same way**: local, SSH, and TLS direct targets all run the same server. Windows targets get the same features as Linux targets.
-- **Sessions survive disconnects**: a resident daemon on the target machine hosts sessions and terminals. If you close the window or lose the network, the agent keeps running, and you reattach when you reconnect.
-- **Continue on your phone**: the Android app reaches targets through a paired computer. You can follow progress, answer approvals, keep sending messages, and open terminals.
+- **Chats survive disconnects**: a resident daemon on the target machine hosts chats and terminals. If you close the window or lose the network, the agent keeps running, and you reattach when you reconnect.
+- **Continue on your phone**: the Android app reaches targets through a paired computer, either directly or through a [QingCode Hub](./apps/hub/README.md) you host yourself. You can follow progress, answer approvals, keep sending messages, and open terminals.
 - **A practical dev loop**: file tree and editor, diffs, a Git panel, tabbed terminals, run configurations, and scheduled tasks all sit in one window.
-- **Official programs only**: QingCode drives the official Claude, Codex, or pi program that you install and authenticate on the target machine before starting a conversation. QingCode ships no model and proxies no requests. You handle approvals.
+- **Official programs only**: QingCode drives the official Claude, Codex, or pi program that you install and authenticate on the target machine before starting a chat. QingCode ships no model and proxies no requests. You handle approvals.
 
 ## Quick start
 
 1. Download the build for your computer from the [release page](https://github.com/Fracizz/QingCode/releases). See [Get the app](#get-the-app) for the files.
 2. Install and authenticate the official agent on the target machine. For Codex, run `codex login`. For Claude, run `/login` inside the official `claude` program. For pi, configure a provider in the official program.
-3. Open QingCode. The local target is available by default. Add remote machines from the sidebar or **Settings → Connections**.
+3. Open QingCode. The desktop app starts the local service with its bundled Node.js, so you don't need to install Node.js separately. Add remote machines from the sidebar or **Settings → Connections**.
 4. Click **Add project (+)** next to Workspaces in the sidebar and pick a host and project directory. Confirm whether to trust the project the first time you open it.
-5. Press `Ctrl+N` for a new session, choose the agent, model, and access mode in the composer, and send a message.
-6. To continue on your phone, enable the gateway in **Settings → Mobile access** and scan the pairing code with the Android app.
+5. Press `Ctrl+N` for a new chat, choose the agent, model, and access mode in the composer, and send a message.
+6. To continue on your phone, enable the gateway in **Settings → Mobile access** and scan the pairing code with the Android app. If the phone cannot reach the computer directly, see [Connect through a self-hosted Hub](./HELP.md#connect-through-a-self-hosted-hub).
 
 Upgrading from the old QingCode? See [Migrating from the old version](#migrating-from-the-old-version).
 
@@ -52,26 +52,28 @@ Upgrading from the old QingCode? See [Migrating from the old version](#migrating
 ### Mobile
 
 <p align="center">
-  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="A conversation open on mobile" width="320" /></a>
+  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="A chat open on mobile" width="320" /></a>
 </p>
 
-The desktop screenshot shows the welcome screen on first launch. The mobile screenshot shows a demo conversation in the development preview.
+The desktop screenshot shows the welcome screen on first launch. The mobile screenshot shows a demo chat in the development preview.
 
 ## Features
 
 | Feature | Details |
 |---|---|
-| Multi-agent sessions | Create, resume, page through history, rename, archive, fork, and edit and resend. Set a default agent for new sessions per target |
-| Sending while running | Messages sent during a run are queued by default. You can also steer the current turn or interrupt and send. Queued messages can be edited and survive restarts |
+| Multi-agent chats | Create, resume, page through history, rename, archive, fork, and edit and resend. Set a default agent for new chats per target |
+| Claude terminal chat | The default for new Claude chats. One official CLI process with chat, terminal, and split views, in sync on desktop and mobile. You can switch each target to the plain terminal or the official Agent SDK |
+| Sending while running | Messages sent during a run are queued by default. You can also steer the current turn or interrupt and send. Queued messages can be edited, dragged to reorder, and survive restarts |
 | Approvals and access | Three levels: Ask for approval, Approve for me, and Full access. Agent questions and MCP requests appear as cards for you to handle |
 | Models and usage | Model and reasoning effort options follow the agent and target. Shows context usage, account quota, and a tool-call summary, with manual compaction |
 | Remote targets | SSH supports passwords, key files, and ssh-agent. The first connection confirms the host fingerprint, then the remote server is deployed and started automatically. TLS direct connections pin the certificate fingerprint and authorize each client separately |
-| Files and Git | File tree, file name and content search, CodeMirror editing, conflict merging, diff views, plus staging, commits, branches, and remote operations |
+| Projects | Group repositories under one parent folder, give a project additional folders on the same host, and import local projects from Codex and Cursor |
+| Files and Git | File tree with Git status, file name and content search, CodeMirror editing, conflict merging, diff views, plus staging, commits, branches, and remote operations |
 | Terminal | Tabbed terminals hosted by the daemon, with output search and reattach after disconnects. Selected output can go into the chat draft. Windows targets can use the system ConPTY |
 | Run configurations | Compatible with `.qingcode/run.json`. Start or stop a group of services in one click |
-| Scheduled tasks | Per-project daily, weekday, or weekly schedules for Codex, Claude, and pi, executed on the target machine |
-| Mobile | QR pairing with multiple saved computers. The phone supports chat, read-only browsing and downloading of project files, terminals, theme, and font size |
-| Interface | Dark, Gray, and Light themes, Chinese and English UI, and a command palette |
+| Scheduled tasks | Per-project daily, weekday, or weekly prompts for Codex, Claude, and pi, executed on the target machine. Also supports quota warm-up for Codex and Claude, and using Codex reset credits before they expire |
+| Mobile | QR pairing with multiple saved computers, over a direct connection or a self-hosted Hub. The phone supports chat, read-only browsing and downloading of project files, terminals, theme, and font size |
+| Interface | Dark, Gray, and Light themes, Chinese and English UI, a command palette, and settings import and export |
 
 See the [Agent capability matrix](docs/agent-capabilities.md) for per-agent coverage and [Desktop vs. mobile](docs/client-capabilities.md) for platform differences. Both documents are in Chinese.
 
@@ -86,10 +88,12 @@ Choose an Electron release on [GitHub Releases](https://github.com/Fracizz/QingC
 | Linux x64 | `*-linux-x64.tar.gz`, extract and run `qingcode` |
 | macOS Apple Silicon | `*-macos-arm64.dmg` |
 | macOS Intel | `*-macos-x64.dmg` |
+| QingCode Hub server (optional) | `*-hub-linux-x64.tar.gz` or `*-hub-linux-arm64.tar.gz`. See the [Hub deployment guide](./apps/hub/README.md) (Chinese) |
 | Checksums | `SHA256SUMS-<version>.txt` |
 
 - Betas are published as prereleases. [In-app updates](#in-app-updates) are available on Windows and Android. Download updates for Linux and macOS from the release page.
-- The Android app is distributed through Releases only. Updates install over the existing app with the same release signature.
+- The APK is also available from the [Gitee mirror](https://gitee.com/FrancizTest_admin/qing-code/releases). The Windows installer there is split into parts for in-app updates, so download the full installer from GitHub.
+- The Android app is not listed in app stores. Updates install over the existing app with the same release signature.
 - On Ubuntu systems that restrict unprivileged user namespaces, configure an AppArmor profile for the `qingcode` executable. See the [Ubuntu release notes](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions).
 - The macOS packages are ad-hoc signed. Gatekeeper may block the first launch.
 
@@ -97,31 +101,31 @@ Choose an Electron release on [GitHub Releases](https://github.com/Fracizz/QingC
 
 Windows and Android enable startup and periodic checks by default. In **Settings → Telemetry**, you can turn off either check and choose a daily (default), three-day, or weekly interval. Combined, automatic checks run at most once every 24 hours. Manual checks remain available in **About** on Windows and **About & updates** on Android. Stable builds receive stable updates. Beta builds can receive newer beta or stable releases.
 
-After the download is verified, select **Install and restart** on Windows or confirm installation in the Android system prompt.
+When a version is available from both GitHub and Gitee, you can choose the source and switch it during the download. After the download is verified, select **Install and restart** on Windows or confirm installation in the Android system prompt.
 
 ## Requirements
 
 - Desktop: Windows x64, Linux x64, or macOS on Apple Silicon or Intel.
-- Targets: the local machine, or a Linux or Windows host reachable over SSH. If the remote host lacks Node 18 or later and the installer bundles Node for that platform, the bundled Node is pushed and used automatically.
-- Install the official `codex`, `claude`, or `pi` program on the target machine. Sign in or configure a provider in the official program.
-- Mobile: Android 8.0 or later, with network access to the running computer over LAN, Tailscale, or port forwarding.
+- Targets: the local machine, or a Linux or Windows host reachable over SSH. The local machine uses the runtime bundled with the desktop app. On SSH hosts, QingCode prefers an existing Node.js 18 or later and can push a compatible runtime bundled with the installer without internet access. If neither is available, the connection screen shows the install command for the remote host.
+- Agents: install the official `codex`, `claude`, or `pi` program on the target machine. Sign in or configure a provider in the official program.
+- Mobile: Android 8.0 or later, with network access to the running computer over LAN, Tailscale, port forwarding, or a self-hosted QingCode Hub. Hub access is still being validated.
 
 On desktop, click the question mark at the bottom of the left sidebar to open the [online user guide](./HELP.md), [report a bug](https://github.com/Fracizz/QingCode/issues/new), or [visit the GitHub repository](https://github.com/Fracizz/QingCode) in your default browser.
 
 ## Migrating from the old version
 
-The old QingCode was built with Tauri and Rust around a multi-project terminal workbench. It is archived on the [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) branch. Its last stable release is v0.1.23 and it receives no further updates. QingCode is a conversation-first reimplementation that keeps SSH remotes, terminals, run configurations, and mobile access in the new architecture.
+The old QingCode was built with Tauri and Rust around a multi-project terminal workbench. It is archived on the [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) branch. Its last stable release is v0.1.23 and it receives no further updates. QingCode is a chat-first reimplementation that keeps SSH remotes, terminals, run configurations, and mobile access in the new architecture.
 
 - Windows: when the installer finds the old version, it installs over it and keeps the old data. After the first launch, import the old connections and projects with **Import** in the sidebar or **Import legacy QingCode data** in the command palette.
 - Android: the package name stays `com.qingcode.companion`, so the APK installs over the old app.
 
 ## Compliance
 
-QingCode is a front end for official agents that you install and authenticate on the target machine before starting a conversation. It does not read or store agent credentials, impersonate official clients, call private APIs, or make approval decisions for you. Logs never contain tokens, passwords, or private keys. See the [Agent adapter rules](docs/agent-adapters.md) (Chinese) for the full terms.
+QingCode is a front end for official agents that you install and authenticate on the target machine before starting a chat. It does not read or store agent credentials, impersonate official clients, call private APIs, or make approval decisions for you. Logs never contain tokens, passwords, or private keys. See the [Agent adapter rules](docs/agent-adapters.md) (Chinese) for the full terms.
 
 ## Tech stack
 
-Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMirror 6 · xterm.js · ssh2. The target server uses only Node built-in modules. The Android app is a native Java shell around a WebView.
+Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMirror 6 · xterm.js · ssh2. The target server uses only Node built-in modules. The Android app is a native Java shell around a WebView. QingCode Hub is written in Go using only the standard library.
 
 ## Acknowledgments
 
@@ -132,4 +136,4 @@ Thank you to the maintainers and contributors who share their work as open sourc
 - The usage history view can read daily reports generated on the target machine by [ccusage](https://github.com/ccusage/ccusage).
 - QingCode connects to pi, an open-source coding agent, through its official RPC mode. [pi source](https://github.com/earendil-works/pi) · [RPC documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
 - Thanks to Anthropic for the public Agent SDK and CLI interfaces that QingCode uses to integrate Claude Code. [Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
-- Thanks to OpenAI for open-sourcing the Codex CLI and publishing the App Server protocol that QingCode uses to connect to Codex sessions. [Codex CLI source](https://github.com/openai/codex) · [App Server documentation](https://learn.chatgpt.com/docs/app-server)
+- Thanks to OpenAI for open-sourcing the Codex CLI and publishing the App Server protocol that QingCode uses to connect to Codex chats. [Codex CLI source](https://github.com/openai/codex) · [App Server documentation](https://learn.chatgpt.com/docs/app-server)
