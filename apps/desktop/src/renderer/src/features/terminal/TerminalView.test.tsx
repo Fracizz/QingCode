@@ -1871,7 +1871,7 @@ it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改�
   })
   const screenSeq = () => 0
   const screen = () => []
-  const render = (seed: { id: number; text: string; send?: true }) => act(async () => root.render(<TooltipProvider>
+  const render = (seed: { id: number; text: string; files?: { name: string; path: string }[]; send?: true }) => act(async () => root.render(<TooltipProvider>
     <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact seed={seed}
       visible focused ready ptyWritable screenSeq={screenSeq} screen={screen} onShowTerminal={vi.fn()} />
   </TooltipProvider>))
@@ -1902,6 +1902,14 @@ it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改�
     expect(enqueue).toHaveBeenCalledExactlyOnceWith('运行中追加', [])
     expect(input().value).toBe('')
 
+    // 带图的消息连同图片一起发出。
+    await act(async () => push(ready))
+    await render({ id: 16, text: '[shot.png] 看这张图', files: [{ name: 'shot.png', path: '/tmp/shot.png' }], send: true })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1]![0]).toContain('看这张图')
+    expect(send.mock.calls[1]![1]).toEqual(['/tmp/shot.png'])
+    expect(input().value).toBe('')
+
     // 等待期间改动过正文，改由用户确认。
     await act(async () => push(booting))
     await render({ id: 13, text: '第三条', send: true })
@@ -1915,7 +1923,7 @@ it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改�
     // 划词引用只预填。
     await render({ id: 15, text: '> 引用' })
     expect(input().value).toContain('> 引用')
-    expect(send).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledTimes(2)
   } finally {
     await act(() => root.unmount())
     host.remove()

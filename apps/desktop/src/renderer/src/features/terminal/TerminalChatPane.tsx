@@ -65,7 +65,7 @@ import { prepareTerminalAttachments } from './terminalAttachmentUpload'
 import { appendComposerSeed } from './terminalComposerModel'
 import { useRememberTerminalModel } from './terminalModelPrefs'
 import { useTerminalHistoryFill } from './useTerminalHistoryFill'
-import { awaitsTerminalAutoSend, finishTerminalAutoSend, requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
+import { appendTerminalDraft, awaitsTerminalAutoSend, finishTerminalAutoSend, requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
 import { terminalQuoteText } from '../composer/projectMention'
 import { terminalLocalCommands, type TerminalLocalCommand } from './terminalLocalCommands'
 import { copyText } from '../../lib/clipboard'
@@ -168,10 +168,8 @@ export function TerminalChatPane({
   useEffect(() => {
     if (!seed || appliedSeeds.has(seed)) return
     appliedSeeds.add(seed)
-    // 引用后的空行要保留，否则接着输入的问题会并进引用行。
-    const gap = seed.text.endsWith('\n\n') ? '\n\n' : ''
     const { text, attachments, annotations } = draftRef.current
-    setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, seed.text) + gap }))
+    setDraft((current) => appendTerminalDraft(current, { text: seed.text, files: seed.files ?? [] }, `seed-${seed.id}-`))
     // 侧聊里已有未发送的内容时只追加，不替用户一并发出。
     if (seed.send && !text.trim() && !attachments.length && !annotations?.length) requestTerminalAutoSend(draftKey, storedTerminalDraft(draftRef.current))
     textarea.current?.focus()
@@ -388,8 +386,8 @@ export function TerminalChatPane({
   const canSide = sideChat && agent === 'claude' && !!fork
   const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
   const sideExists = useTerminalSideChats((s) => !!s.chats[sideOwner])
-  const sideRequest = (draft?: string, send?: true) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
-    ...(draft ? { draft } : {}), ...(send ? { send } : {}) })
+  const sideRequest = (draft?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
+    ...(draft ? { draft } : {}) })
   // 与主聊一致的 QingCode 本地命令：在客户端执行，不写入 CLI。
   const localCommands = terminalLocalCommands.filter(({ name }) => name !== 'fork' || !!fork)
   const localCommand = (value: string) => !attachments.length && !annotations.length
@@ -885,7 +883,8 @@ export function TerminalChatPane({
             <div className="py-1.5 empty:hidden">
               <TerminalQueue state={state} controller={controller} editor={queueEdit} draft={text}
                 hasAttachments={!!attachments.length || !!annotations.length} disabled={!connected}
-                sideContinue={canSide ? (value) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(value, true)) : undefined}
+                sideContinue={canSide ? (item) => void useTerminalSideChats.getState().open(sideOwner,
+                  { ...sideRequest(item.text), draftFiles: item.images, send: true }) : undefined}
                 newChat={queueNewChat}
                 setDraft={(value) => {
                   setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))

@@ -60,8 +60,8 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
   draft: string
   hasAttachments: boolean
   setDraft: (text: string) => void
-  /** 与主聊一致的「侧边栏继续」：出队后把正文交给侧边对话，没有侧聊能力时不提供。 */
-  sideContinue?: (text: string) => void
+  /** 与主聊一致的「侧边栏继续」：出队后把正文和图片交给侧边对话，没有侧聊能力时不提供。 */
+  sideContinue?: (item: TerminalQueueItem) => void
   /** 出队后在新的终端对话里打开，正文和图片填入新对话的输入框，就绪后自动发送。 */
   newChat?: TerminalQueueNewChat
   disabled: boolean
@@ -170,13 +170,6 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
               if (await change(items.filter((_, i) => i !== index))) setDraft(text)
             },
           })
-          // 侧聊输入框是独立的，不受主草稿影响；图片无法随草稿带过去，与「取回排队消息」一样只对纯文本提供。
-          if (sideContinue && !images.length && !compact) actions.push({
-            label: t('侧边栏继续'), Icon: PanelRightOpen, hint: t('移到侧边对话并直接发送'),
-            onSelect: async () => {
-              if (await change(items.filter((_, i) => i !== index))) sideContinue(text)
-            },
-          })
           for (const [mode, label, Icon, open] of [
             ['start', t('新对话开始'), MessageSquarePlus, newChat?.start],
             ['continue', t('新对话继续'), GitBranch, newChat?.continue],
@@ -190,6 +183,13 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
               },
             })
           }
+          // 侧聊输入框是独立的，不受主草稿影响，图片已在目标机上，随正文一起带过去。
+          if (sideContinue && !compact) actions.push({
+            label: t('侧边栏继续'), Icon: PanelRightOpen, hint: t('移到侧边对话并直接发送'),
+            onSelect: async () => {
+              if (await change(items.filter((_, i) => i !== index))) sideContinue(item)
+            },
+          })
           if (index > 0) actions.push({ label: t('上移排队消息'), Icon: ArrowUp, onSelect: () => void move(index, index - 1) })
           if (index + 1 < items.length) actions.push({ label: t('下移排队消息'), Icon: ArrowDown, onSelect: () => void move(index, index + 1) })
           // 队列跨端更新后关掉旧菜单，避免原索引已指向另一条消息。
