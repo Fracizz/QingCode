@@ -221,12 +221,14 @@
   color: var(--color-qn-text);
 }
 
-/* 提问选项用填充和右上角的选择指示区分状态。 */
+/* 提问选项用填充和左侧的选择标记区分状态。 */
 .qn-choice {
-  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
   min-width: 0;
   min-height: 44px;
-  padding: 7px 26px 7px 11px;
+  padding: 12px 11px;
   border-radius: var(--qn-radius);
   background: var(--color-qn-choice);
   text-align: left;
@@ -235,26 +237,6 @@
 
 .qn-choice[aria-checked="true"] {
   background: var(--qn-accent-surface);
-}
-
-.qn-choice[aria-checked="false"]::after {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 14px;
-  height: 14px;
-  border: 1px solid var(--color-qn-outline-hover);
-  border-radius: var(--radius-sm);
-  content: "";
-}
-
-.qn-choice[role="radio"]::after { border-radius: 50%; }
-
-.qn-choice-check {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  color: var(--color-qn-ok);
 }
 
 /* 工具步骤：一行紧凑摘要，点开看细节。 */

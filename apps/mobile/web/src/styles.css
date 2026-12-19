@@ -58,3 +58,4 @@
 @source "../../../desktop/src/renderer/src/components/QuestionPanel.tsx";
 @source "../../../desktop/src/renderer/src/components/UserInputCard.tsx";
 @source "../../../desktop/src/renderer/src/components/ChatRequestCard.tsx";
+@source "../../../desktop/src/renderer/src/features/terminal/TerminalDecision.tsx";

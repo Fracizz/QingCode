@@ -1,5 +1,5 @@
 import {
-  asyncQuestionReply, chatQuestions, t, type ApprovalView, type ItemView, type QuestionGroup, type ThreadView,
+  asyncQuestionReply, chatQuestions, t, translateMessage, USER_INPUT_METHOD, type ApprovalView, type ItemView, type QuestionGroup, type ThreadView,
 } from '@qn/codex-client'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LocateFixed, MessageCircleQuestion } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -41,32 +41,41 @@ export function QuestionPanel({ mobile, width, title, summary, collapsed, toggle
 }) {
   const Chevron = collapsed ? ChevronUp : ChevronDown
   return <section data-question-panel="" aria-label={t('待回答')}
-    className={`mx-auto flex max-h-[40cqh] min-h-0 w-full flex-col px-3 pb-1 ${width ?? ''} ${mobile ? 'text-sm' : 'text-ui-sm'}`}>
-    <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-qn-warn/40 bg-qn-warn/5">
-      <div className="flex shrink-0 items-center gap-2 bg-qn-warn/10 px-3 text-qn-warn">
+    className={`flex max-h-[40cqh] min-h-0 w-full flex-col pb-1 ${mobile ? 'px-3 text-sm' : 'px-6 text-ui-sm @max-[28rem]:px-4'}`}>
+    {/* 与输入框同宽同底，琥珀色只留给状态图标和文字。 */}
+    <div className={`mx-auto flex min-h-0 w-full flex-col overflow-hidden rounded-xl bg-qn-composer forced-colors:border ${width ?? ''} ${
+      mobile ? 'shadow-[0_4px_16px_var(--qn-composer-shadow)]' : 'shadow-(--qn-composer-shadow)'}`}>
+      <div className="flex shrink-0 items-center gap-2 px-3.5 text-qn-muted">
         <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left" aria-expanded={!collapsed}
           onClick={toggle}>
-          <MessageCircleQuestion size={16} className="shrink-0" aria-hidden />
-          <span className="max-w-full truncate font-medium" aria-live="polite">{title}</span>
+          <MessageCircleQuestion size={16} className="shrink-0 text-qn-warn" aria-hidden />
+          <span className={`truncate font-medium text-qn-warn ${collapsed ? 'max-w-[50%] shrink-0' : 'min-w-0'}`} aria-live="polite">{title}</span>
           {collapsed && <span className="min-w-0 flex-1 truncate text-qn-text">{summary}</span>}
-          <Chevron size={15} className="ml-auto shrink-0" aria-hidden />
+          <Chevron size={15} className="shrink-0" aria-hidden />
         </button>
         {!collapsed && controls}
       </div>
-      <div hidden={collapsed} className="qn-scroll min-h-0 overflow-y-auto overscroll-contain p-3" data-question-body="">
+      <div hidden={collapsed} className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-3.5 pb-3 pt-0.5" data-question-body="">
         {children}
       </div>
     </div>
   </section>
 }
 
+export function QuestionContextButton({ onClick }: { onClick: () => void }) {
+  return <button type="button" className="shrink-0 py-2 enabled:hover:text-qn-text" aria-label={t('查看上下文')} onClick={onClick}>
+    <LocateFixed size={16} className="mx-1 hidden @max-[24rem]:block" aria-hidden />
+    <span className="@max-[24rem]:hidden">{t('查看上下文')}</span>
+  </button>
+}
+
 export function QuestionRecord({ text, open }: { text: string; open: () => void }) {
   return <button type="button" onClick={open}
-    className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-qn-warn/10 px-3 py-2 text-left text-sm text-qn-warn hover:bg-qn-warn/15">
-    <MessageCircleQuestion size={15} className="shrink-0" aria-hidden />
-    <span className="shrink-0">{t('待回答')}</span>
-    <span className="min-w-0 flex-1 truncate text-qn-text">{text}</span>
-    <span className="shrink-0">{t('去回答')}</span>
+    className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-qn-card px-3 py-2 text-left text-sm text-qn-muted hover:text-qn-text">
+    <MessageCircleQuestion size={15} className="shrink-0 text-qn-warn" aria-hidden />
+    <span className="shrink-0 text-qn-warn">{t('待回答')}</span>
+    <span className="min-w-0 flex-1 truncate">{text}</span>
+    <span className="inline-flex shrink-0 items-center gap-0.5 text-qn-text">{t('去回答')}<ChevronRight size={14} aria-hidden /></span>
   </button>
 }
 
@@ -163,7 +172,9 @@ export function useQuestionPanel(options: Options) {
   const status = group?.retained ? t('回答已保留')
     : busy ? mobile ? t('正在提交') : t('提交中…')
       : collapsed ? total > 1 ? t('{count} 项待回答', { count: total }) : t('待回答')
-        : request ? t('等待回答') : t('待回答 · 可继续工作')
+        : !request ? t('待回答 · 可继续工作')
+          // MCP 表单用来源作标题，其余请求的通用标题与状态重复。
+          : request.method === USER_INPUT_METHOD ? t('等待回答') : translateMessage(request.title)
   const adjacent = (delta: number) => open(groups[(index + delta + groups.length) % groups.length]!)
   const panel = <>
     {missing && !offline && <EarlierQuestions key={scope} cursor={cursor} loadEarlier={options.loadEarlier} mobile={mobile} />}
@@ -176,11 +187,7 @@ export function useQuestionPanel(options: Options) {
           {index + 1}/{groups.length}
           <button className="px-1.5 py-2" type="button" aria-label={t('下一组问题')} onClick={() => adjacent(1)}><ChevronRight size={16} /></button>
         </div>}
-        <button type="button" className="shrink-0 py-2" aria-label={t('查看上下文')}
-          onClick={() => group.itemId ? options.jump(group.itemId) : options.latest()}>
-          <LocateFixed size={16} className="mx-1 hidden @max-[24rem]:block" aria-hidden />
-          <span className="@max-[24rem]:hidden">{t('查看上下文')}</span>
-        </button>
+        <QuestionContextButton onClick={() => group.itemId ? options.jump(group.itemId) : options.latest()} />
       </>}>
       <UserInputCard draftKey={{ scope, key: currentKey }} embedded mobile={mobile}
         approval={request ?? { title: t('Agent 需要你的回答'), questions: group.questions }}

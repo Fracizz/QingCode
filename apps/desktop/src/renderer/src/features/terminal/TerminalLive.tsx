@@ -2,7 +2,7 @@ import { t, withLiveCountdown, type TerminalChatState } from '@qn/codex-client'
 import { SquareTerminal } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { LoadingIcon } from '../../components/LoadingIcon'
-import { QuestionPanel, QuestionRecord } from '../../components/QuestionPanel'
+import { QuestionContextButton, QuestionPanel, QuestionRecord } from '../../components/QuestionPanel'
 import { discardResolvedDrafts, type QuestionDraftKey } from '../../components/questionDraft'
 import { TerminalDecision } from './TerminalDecision'
 import './terminalLive.css'
@@ -31,19 +31,20 @@ export function TerminalHistoryLoading() {
 }
 
 /** 两端共享的瞬时内容，不写入会话历史，也不参与搜索。 */
-export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile, draftKey, children }: {
+export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile, embedded, draftKey, children }: {
   state: TerminalChatState | null
   onCloseSide?: () => void
   onRespond?: (value: string) => void
   onTerminal: () => void
   mobile?: boolean
+  embedded?: boolean
   draftKey?: QuestionDraftKey
   children?: ReactNode
 }) {
   if (!state) return null
   const { preview, panel } = state
   if (state.decision && onRespond) return <TerminalDecision
-    decision={{ ...state.decision, detail: withLiveCountdown(state.decision.detail, panel?.text) }} busy={state.sending} mobile={mobile} draftKey={draftKey}
+    decision={{ ...state.decision, detail: withLiveCountdown(state.decision.detail, panel?.text) }} busy={state.sending} mobile={mobile} embedded={embedded} draftKey={draftKey}
     onTerminal={onTerminal} onRespond={onRespond} />
   if (panel) {
     const action = panel.kind === 'permission' ? t('在终端审批')
@@ -96,10 +97,10 @@ export function useTerminalQuestion({ scope, decision, mobile, width, latest, re
   const summary = decision.detail || decision.title
   return {
     record: <QuestionRecord text={summary} open={() => collapse(undefined)} />,
-    panel: <QuestionPanel mobile={mobile} width={width} title={t('等待回答')} summary={summary} collapsed={collapsed}
+    panel: <QuestionPanel mobile={mobile} width={width} title={!state?.sending ? t('等待回答') : mobile ? t('正在提交') : t('提交中…')} summary={summary} collapsed={collapsed}
       toggle={() => collapse(collapsed ? undefined : key)}
-      controls={<button type="button" onClick={latest}>{t('查看上下文')}</button>}>
-      <TerminalLive key={key} draftKey={{ scope, key }} mobile={mobile} state={state} onRespond={respond} onTerminal={onTerminal} />
+      controls={<QuestionContextButton onClick={latest} />}>
+      <TerminalLive key={key} embedded draftKey={{ scope, key }} mobile={mobile} state={state} onRespond={respond} onTerminal={onTerminal} />
     </QuestionPanel>,
   }
 }

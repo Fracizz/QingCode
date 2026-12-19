@@ -61,7 +61,6 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
   const content = (
     <>
       <div className="qn-question-fields qn-scroll">
-        {embedded && allowSkip && <p className="mb-2 break-words font-medium">{translateMessage(approval.title)}</p>}
         {approval.intro && (
           <p className="mb-2 max-h-20 overflow-auto whitespace-pre-wrap break-words text-xs text-qn-muted">{approval.intro}</p>
         )}
@@ -82,7 +81,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
             const draft = drafts[question.id] ?? initialUserInputDraft(question)
             return (
               <fieldset key={question.id} className="min-w-0" disabled={mobile ? submitting : disabled}>
-                <legend className={mobile ? 'mb-2 whitespace-pre-wrap text-compact break-words' : 'mb-2 whitespace-pre-wrap break-words text-ui-md'}>
+                <legend className={`mb-2 whitespace-pre-wrap break-words ${mobile ? 'text-sm' : 'text-ui-md'}`}>
                   {!paged && question.header && <span className="mr-2 text-xs text-qn-muted">{question.header}</span>}
                   {question.question}
                   {/* 标记不折行：宁可整体换到下一行，也不拆成「可多 / 选」。 */}
@@ -118,7 +117,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
                 )}
                 {question.isOther && question.multiline && (
                   <textarea
-                    className={`qn-input qn-answer-field min-h-24 w-full py-2 font-mono${question.options.length > 0 ? ' mt-2.5' : ''}`}
+                    className={`qn-input qn-answer-field min-h-24 w-full py-2 font-mono${question.options.length > 0 ? ' mt-1.5' : ''}`}
                     value={draft.other}
                     aria-label={question.question}
                     onChange={(event) => update(question, (value) => typeUserInputOther(question, value, event.target.value))}
@@ -126,7 +125,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
                 )}
                 {question.isOther && !question.multiline && (
                   <ChatAnswerField mobile={mobile} choice={question.options.length > 0}
-                    className={question.options.length > 0 ? 'mt-2.5' : undefined}
+                    className={question.options.length > 0 ? 'mt-1.5' : undefined}
                     type={question.isSecret ? 'password' : 'text'}
                     value={draft.other}
                     placeholder={question.options.length > 0 ? t('其他（自行输入）') : t('输入你的回答')}
