@@ -316,7 +316,7 @@ it('连接分区顶部用开关控制启动时恢复上次目标，与各 SSH �
   }
 })
 
-it('软件更新的两个更新检查开关默认开启，可独立修改并保存', async () => {
+it('关于页的两个更新检查开关默认开启，可独立修改并保存', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('qn', { platform: 'win32' })
   const previousSettings = useSettings.getState()
@@ -332,7 +332,7 @@ it('软件更新的两个更新检查开关默认开启，可独立修改并保�
   const values = () => switches().map((button) => button.getAttribute('aria-checked'))
   try {
     await act(() => root.render(<SettingsPage />))
-    await navigate('软件更新')
+    expect(Array.from(host.querySelectorAll('nav button')).some((item) => item.textContent === '软件更新')).toBe(false)
     expect(switches().map((button) => button.getAttribute('aria-label'))).toEqual(['启动时检查更新', '定期检查更新'])
     const options = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="检查频率"] button'))
     expect(options().map((button) => button.textContent)).toEqual(['每天', '每三天', '每周'])
@@ -342,8 +342,8 @@ it('软件更新的两个更新检查开关默认开启，可独立修改并保�
     await act(() => switches()[0]!.click())
     expect(values()).toEqual(['false', 'true'])
     await act(() => switches()[1]!.click())
+    await navigate('通用')
     await navigate('关于')
-    await navigate('软件更新')
     expect(values()).toEqual(['false', 'false'])
     expect(options().every((button) => button.disabled)).toBe(true)
     await act(() => switches()[1]!.click())

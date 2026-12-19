@@ -697,7 +697,7 @@ export default {
   '已保存的本机与远程目标，以及启动时的自动连接': 'Saved local and remote targets, and connecting on startup',
   '直连、QingCode Hub 与设备配对': 'Direct access, QingCode Hub and device pairing',
   '关于': 'About',
-  '版本与第三方声明': 'Version and third-party notice',
+  '版本、软件更新与第三方声明': 'Version, software updates, and third-party notice',
   '项目仓库': 'Project repository',
   'Agent 可用性与路径': 'Agent availability and paths',
   '已保存的连接': 'Saved connections',

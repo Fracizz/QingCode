@@ -432,7 +432,7 @@ export default function TerminalView({
           </MenuContent>
         </Menu> : <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
-            <div className="qn-segment flex shrink-0 items-center gap-0.5 !p-0.5" role="group"
+            <div className="qn-segment flex shrink-0 items-center gap-0.5 rounded-lg p-0.5" role="group"
               aria-label={t('终端视图')} data-qn-tip={t('右键设置此目标机的默认视图')}>
               {([
                 ['chat', MessagesSquare, t('聊天')],
@@ -442,7 +442,7 @@ export default function TerminalView({
                 <button key={view} type="button" aria-pressed={selectedView === view}
                   aria-label={label}
                   onMouseDown={(event) => event.preventDefault()} onClick={() => showView(view)}
-                  className="inline-flex min-h-6 items-center gap-1 whitespace-nowrap px-1.5 text-ui-xs hover:bg-qn-hover focus-visible:outline-qn-outline-hover">
+                  className="inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-ui-xs hover:bg-qn-hover focus-visible:outline-qn-outline-hover">
                   <Icon size={13} aria-hidden /><span className={fullChat ? '@max-[40rem]:sr-only' : undefined}>{label}</span>
                 </button>
               ))}

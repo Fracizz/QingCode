@@ -253,7 +253,6 @@
   border-inline-start: 1px solid color-mix(in srgb, var(--color-qn-text) 25%, transparent);
   padding-inline-start: 5px;
   color: var(--color-qn-text);
-  font-weight: 600;
 }
 
 .qn-composer-model > .qn-button:disabled {

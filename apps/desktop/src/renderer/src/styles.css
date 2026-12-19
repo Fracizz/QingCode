@@ -492,7 +492,6 @@ button:disabled {
     flex-shrink: 0;
     border-inline-start: 1px solid color-mix(in srgb, var(--color-qn-text) 25%, transparent);
     padding-inline-start: 5px;
-    font-weight: 600;
   }
 
   :is(.qn-composer-control, .qn-composer-chip):focus-visible {

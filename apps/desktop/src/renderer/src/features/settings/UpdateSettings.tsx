@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { readUpdateChecks, saveUpdateCheck, t, updateIntervalOptions } from '@qn/codex-client'
 import { ErrorNote } from '../../components/ui'
+import { checkForAppUpdates } from '../updates/AppUpdateDialog'
 import { Segmented, SettingRow, Switch } from './fields'
 import { settingText } from './settingsModel'
 
-export function TelemetrySection({ visible }: { visible: (id: string) => boolean }) {
+/** 「关于」分类里的软件更新设置：手动检查与自动检查开关。 */
+export function UpdateSettings({ visible }: { visible: (id: string) => boolean }) {
   const [checks, setChecks] = useState(readUpdateChecks)
   const [error, setError] = useState<string | null>(null)
   const change = (...args: Parameters<typeof saveUpdateCheck>) => {
@@ -14,14 +16,21 @@ export function TelemetrySection({ visible }: { visible: (id: string) => boolean
   }
 
   if (window.qn?.platform !== 'win32') {
-    return <p className="text-ui text-qn-muted">{t('目前仅 Windows 安装版支持在桌面端检查更新。')}</p>
+    if (!['softwareUpdate', 'startup', 'periodic', 'intervalDays'].some(visible)) return null
+    return (
+      <SettingRow title={settingText('softwareUpdate').title} description={t('目前仅 Windows 安装版支持在桌面端检查更新。')}>{null}</SettingRow>
+    )
   }
 
   return (
-    <div>
-      <p className="mb-2 text-ui-sm leading-5 text-qn-muted">
-        {t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。')}
-      </p>
+    <>
+      {visible('softwareUpdate') && (
+        <SettingRow {...settingText('softwareUpdate')} controlClassName="sm:w-auto">
+          {window.qn.updates && (
+            <button type="button" className="qn-button-subtle" onClick={checkForAppUpdates}>{t('检查更新')}</button>
+          )}
+        </SettingRow>
+      )}
       {(['startup', 'periodic'] as const).map((kind) => {
         if (!visible(kind)) return null
         const item = settingText(kind)
@@ -38,8 +47,7 @@ export function TelemetrySection({ visible }: { visible: (id: string) => boolean
             onChange={(value) => change('intervalDays', value)} />
         </SettingRow>
       )}
-      <p className="mt-3 text-ui-sm text-qn-muted">{t('关闭两项后，仍可在「关于」中手动检查更新。')}</p>
       <ErrorNote message={error} />
-    </div>
+    </>
   )
 }
