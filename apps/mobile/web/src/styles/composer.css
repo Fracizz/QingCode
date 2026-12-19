@@ -260,8 +260,9 @@
   color: var(--color-qn-muted);
 }
 
+/* 终端同步时模型会短暂禁用，保留浅底并减弱填充，让次要文字仍有足够对比度。 */
 .qn-composer-model > .qn-button:disabled::before {
-  background: var(--color-qn-composer);
+  background: color-mix(in srgb, var(--color-qn-control) 70%, var(--color-qn-composer));
 }
 
 .qn-access-chip {
