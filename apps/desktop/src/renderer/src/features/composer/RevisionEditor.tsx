@@ -1,10 +1,15 @@
-import { splitSkillTokens } from '@qn/codex-client'
-import { useLayoutEffect, useRef, useState, type KeyboardEventHandler } from 'react'
+import { attachmentReferenceText, attachmentTextPattern, imagePlaceholder, splitComposerTokens } from '@qn/codex-client'
+import { ImageIcon } from 'lucide-react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEventHandler } from 'react'
 import { useAtomicComposer } from './atomicComposer'
 
-export function RevisionEditor({ value, skills, label, className, disabled, autoFocus, onChange, onKeyDownCapture }: {
+export type RevisionImage = { name: string; label: string; open?: () => void }
+
+export function RevisionEditor({ value, skills, images, label, className, disabled, autoFocus, onChange, onKeyDownCapture }: {
   value: string
   skills: readonly { name: string }[]
+  /** 正文里的 `[文件名]` 显示为图片标签，保存的仍是原文。 */
+  images?: readonly RevisionImage[]
   label: string
   className: string
   disabled: boolean
@@ -16,6 +21,8 @@ export function RevisionEditor({ value, skills, label, className, disabled, auto
   const source = useRef<HTMLDivElement>(null)
   const [composing, setComposing] = useState(false)
   const host = useAtomicComposer(area, source)
+  const imageTokens = useMemo(() => new Map(images?.map((image) => [attachmentReferenceText(image.name), image])), [images])
+  const parts = splitComposerTokens(value, attachmentTextPattern(imageTokens.keys()), skills, true)
   useLayoutEffect(() => {
     if (autoFocus) area.current?.focus({ preventScroll: true })
   }, [autoFocus])
@@ -28,10 +35,17 @@ export function RevisionEditor({ value, skills, label, className, disabled, auto
         wrap="soft" spellCheck={false} onChange={(event) => onChange(event.target.value)}
         onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
       <div ref={source} hidden>
-        {splitSkillTokens(value, skills, true).map(({ text, skill }, index) => (
-          <span key={index} className={skill ? 'qn-composer-skill-reference' : undefined}
-            data-inline-code={skill ? text : undefined}>{text}</span>
-        ))}
+        {parts.map(({ text, kind }, index) => {
+          const image = kind === 'attachment' ? imageTokens.get(text) : undefined
+          if (image) return (
+            <span key={index} className="qn-composer-image-reference" data-inline-code={text} onClick={image.open}
+              {...(image.open ? { role: 'button', tabIndex: 0, 'aria-haspopup': 'dialog' as const, 'aria-label': image.label } : {})}>
+              {text}<i data-label={imagePlaceholder(image.name).slice(1, -1)}><ImageIcon className="qn-reference-icon" aria-hidden /></i>
+            </span>
+          )
+          return <span key={index} className={kind === 'skill' ? 'qn-composer-skill-reference' : undefined}
+            data-inline-code={kind === 'skill' ? text : undefined}>{text}</span>
+        })}
       </div>
     </div>
   )

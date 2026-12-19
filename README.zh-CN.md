@@ -25,6 +25,20 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="支持平台" />
 </p>
 
+## 为什么开发 QingCode？
+
+我们的项目分散在 Windows 电脑和 Linux 服务器上，有些只能从内网访问。我们希望**项目留在原来的机器上，人走到哪儿都能接着做**。比如，出门前让 Claude Code 在服务器上跑测试，路上用手机查看输出、处理审批，回到电脑前继续同一个会话。
+
+Codex 官方客户端、T3 Code、Orca 和 Paseo 都给了我们启发。我们开发 QingCode，是为了在一个工作台里通过 SSH 管理多台机器上的 Codex、Claude Code 和 pi，也能按需自建远程访问服务。
+
+### 为什么 Claude 默认用终端聊天？
+
+**终端聊天由官方 Claude Code CLI 直接驱动。** QingCode 为它的交互式终端界面（TUI）提供聊天视图。你可以随时切回原终端，继续同一个会话。登录在官方程序中完成，审批由你决定，QingCode 不读取或保存登录凭据。
+
+选择交互式 CLI 也有额度方面的考虑。[社区测试](./docs/claude-usage.md)发现，完成相近的工作时，部分 Agent SDK 应用比交互式 CLI 更快用完 5 小时订阅额度。你现在就可以按主机选用 SDK。我们会持续跟踪这项差异，待差异消失后再评估默认模式。
+
+## 功能概览
+
 - **对话优先**：Codex、Claude、pi 的对话放在同一个工作台里，支持流式回复、审批、提问、计划、子代理、后台任务、引导与排队。
 - **哪台机器都一样**：本机、SSH 主机和 TLS 直连目标运行同一份 server。Windows 目标和 Linux 目标使用同一套功能。
 - **断线不丢对话**：对话和终端由目标机上的常驻 daemon 托管。关闭窗口或网络中断后，Agent 继续运行，重连时接回原对话。
@@ -49,13 +63,19 @@
 
 [![Windows 首次启动的欢迎页，可选择本机文件夹、连接服务器或导入项目](./docs/screenshots/windows-welcome.zh-CN.png)](./docs/screenshots/windows-welcome.zh-CN.png)
 
+[![Claude 正在远程服务器的项目里运行测试，右侧列出本轮改动的文件和验证结果](./docs/screenshots/windows-claude.zh-CN.png)](./docs/screenshots/windows-claude.zh-CN.png)
+
+[![在 Codex 对话中附上截图提出修改](./docs/screenshots/windows-codex.zh-CN.png)](./docs/screenshots/windows-codex.zh-CN.png)
+
 ### 手机端
+
+[![手机端的连接、对话、项目和用量四个页面](./docs/screenshots/mobile-overview.zh-CN.png)](./docs/screenshots/mobile-overview.zh-CN.png)
 
 <p align="center">
   <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="手机端打开的一条对话" width="320" /></a>
 </p>
 
-桌面图为首次启动时的欢迎页。手机图为开发预览中的演示对话。
+第一张桌面图为首次启动时的欢迎页，其余桌面图和手机图均为开发预览中的演示数据。
 
 ## 核心能力
 
@@ -99,7 +119,7 @@
 
 ### 应用内更新
 
-Windows 和 Android 默认开启启动检查和定期检查。可在「设置 → 遥测」中分别关闭，定期检查可选每天（默认）、每三天或每周。两项合计每 24 小时最多自动检查一次。仍可在 Windows 的「关于」或 Android 的「关于与更新」中手动检查。正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。
+Windows 和 Android 默认开启启动检查和定期检查。可在「设置 → 软件更新」中分别关闭，定期检查可选每天（默认）、每三天或每周。两项合计每 24 小时最多自动检查一次。仍可在 Windows 的「关于」或 Android 的「关于与更新」中手动检查。正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。
 
 同一版本在 GitHub 和 Gitee 都可下载时，可自行选择来源，下载中也能改选。下载并校验后，Windows 用户可选择「安装并重启」，Android 用户可在系统提示中确认安装。
 
@@ -134,6 +154,7 @@ Electron · React 19 · TypeScript · Vite · Tailwind CSS · Zustand · CodeMir
 - QingCode 的功能与交互设计参考了 [Orca](https://github.com/stablyai/orca) 和 [Paseo](https://github.com/getpaseo/paseo)。
 - 桌面端和移动端遵循统一的界面设计原则，移动端也参考了 Android 的 [Material Design 3 指南](https://developer.android.com/design/ui/mobile/guides/components/material-overview)。
 - 目标机的历史用量页面支持读取 [ccusage](https://github.com/ccusage/ccusage) 生成的逐日报表。
+- 开发联调时使用 [magpie](https://github.com/yetone/magpie) 为 Codex、Claude 和 pi 接入同一测试模型，验证三种 Agent 的对话功能。
 - QingCode 通过开源编程 Agent pi 的官方 RPC 模式接入会话。[pi 源码](https://github.com/earendil-works/pi) · [RPC 文档](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
 - 感谢 Anthropic 提供公开的 Agent SDK 和 CLI 接口，供 QingCode 接入 Claude Code。[Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
 - 感谢 OpenAI 开源 Codex CLI 并提供公开的 App Server 协议，供 QingCode 接入 Codex 会话。[Codex CLI 源码](https://github.com/openai/codex) · [App Server 文档](https://learn.chatgpt.com/docs/app-server)

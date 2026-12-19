@@ -20,7 +20,7 @@ import { Badge } from './ui'
 
 export { ReplyMarkdown } from './MessageMarkdown'
 
-function ReplyTime({ completedAtMs, className }: { completedAtMs: number; className: string }) {
+function ReplyTime({ completedAtMs, className }: { completedAtMs: number; className?: string }) {
   const day = useSyncExternalStore(subscribeToReplyDay, localReplyDay, localReplyDay)
   const time = formatReplyTime(completedAtMs, day)
   return time && <time className={className} dateTime={time.dateTime} data-qn-tip={time.full}>{time.label}</time>
@@ -33,11 +33,11 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
   const content = useRef<HTMLDivElement>(null)
   return (
     <div className="group/msg">
-      {!streaming && completedAtMs !== undefined && <ReplyTime completedAtMs={completedAtMs} className="mb-1 block text-ui-sm tabular-nums text-qn-muted" />}
       <div ref={content} className={cn('qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
-      {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onContinue={onFork?.(id)} />}
+      {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onContinue={onFork?.(id)}
+        time={completedAtMs !== undefined && <ReplyTime completedAtMs={completedAtMs} className="ml-1 tabular-nums" />} />}
     </div>
   )
 }
@@ -77,7 +77,6 @@ type MessageItemProps = {
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
   showStreamingDots?: boolean
-  replyTimeInSummary?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
   onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
   revisionScope?: string
@@ -91,12 +90,19 @@ type MessageItemProps = {
   onRewind?: () => void
 }
 
+/**
+ * 消息流条目统一间隔 24px（space-y-6）。消息下方的操作条高 24px，用负外边距收进这段间隔，
+ * 有无操作条的条目因此间距一致。子代理等内嵌内容不在此列，按各自容器排布。
+ */
+export const messageSpacing = (item: ItemView) =>
+  item.kind === 'agent' || item.kind === 'user' ? '[--qn-message-actions-overlap:-1.5rem]' : undefined
+
 export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   if (isEmptyReasoning(props.item)) return null
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, replyTimeInSummary, onFork, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, onFork, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
@@ -105,7 +111,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
     case 'agent':
       return item.text.trim()
         ? <AgentMessage id={item.id} text={item.text} model={item.model} streaming={item.streaming === true}
-          completedAtMs={replyTimeInSummary ? undefined : item.completedAtMs} showStreamingDots={showStreamingDots} onFork={onFork} />
+          completedAtMs={item.completedAtMs} showStreamingDots={showStreamingDots} onFork={onFork} />
         : null
     case 'reasoning':
       return (
@@ -132,14 +138,8 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
           {item.images.map((src, index) => <MessageImage key={index} src={src} label={t('图片')} />)}
         </ImagePreviewGroup></div>}
       </div>
-      // 本机提示（如中途切换模型）：居中细线分隔，不当作消息或工具步骤。
-      return (
-        <div role="status" className="flex items-center gap-3 text-ui text-qn-muted">
-          <span className="h-px flex-1 bg-qn-border" aria-hidden />
-          <span className="min-w-0 truncate">{item.text}</span>
-          <span className="h-px flex-1 bg-qn-border" aria-hidden />
-        </div>
-      )
+      // 本机提示（如中途切换模型）：居中小字，不当作消息或工具步骤。
+      return <div role="status" className="truncate text-center text-ui-sm text-qn-muted">{item.text}</div>
     case 'backgroundTask': {
       const label = backgroundTaskLabel(item.status)
       return (
@@ -212,12 +212,10 @@ export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] 
 /** 已结束一轮的过程折叠头（"工作了 4m 56s ⌄"），展开后按原样显示思考与工具步骤。 */
 export const WorkGroup = memo(function WorkGroup({
   durationMs,
-  replyCompletedAtMs,
   entries,
   onFork,
 }: {
   durationMs: number | null
-  replyCompletedAtMs?: number
   entries: FlowEntry[]
   onFork?: (itemId: string) => (() => void) | undefined
 }) {
@@ -225,11 +223,12 @@ export const WorkGroup = memo(function WorkGroup({
     <ActivityDetails
       inline
       summary={<span>{workSummaryLabel(durationMs)}</span>}
-      afterChevron={replyCompletedAtMs !== undefined && <ReplyTime completedAtMs={replyCompletedAtMs} className="ml-2 whitespace-nowrap text-ui-sm tabular-nums text-qn-muted" />}
     >
-      <ToolPages items={entries} className="mt-2 space-y-3" renderItem={(entry) => entry.kind === 'tools'
+      <ToolPages items={entries} className="mt-2 space-y-6" renderItem={(entry) => entry.kind === 'tools'
         ? <ToolGroup key={entry.key} items={entry.items} />
-        : <MessageItem key={entry.key} item={entry.item} onFork={onFork} />} />
+        : isEmptyReasoning(entry.item) ? null
+          // 折叠区会裁掉溢出内容，末条的操作条按实际高度占位。
+          : <div key={entry.key} className={cn(messageSpacing(entry.item), 'last:[--qn-message-actions-overlap:0px]')}><MessageItem item={entry.item} onFork={onFork} /></div>} />
     </ActivityDetails>
   )
 })

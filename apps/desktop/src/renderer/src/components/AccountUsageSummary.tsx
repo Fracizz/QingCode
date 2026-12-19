@@ -22,7 +22,7 @@ import {
   type UsageChart,
   type UsageChartDay,
   usageReportSource,
-  usageReportTime,
+  usageReportDetails,
   type AccountUsageDay,
   type UsageReport,
   type UsageReportRange,
@@ -78,18 +78,21 @@ function UsageCharts({ chart, stacked = false }: { chart: UsageChart; stacked?: 
   useLayoutEffect(() => revealSelectedUsageBar(stack.current, selectedBar.current), [shown?.date, chart.days.length])
   if (!shown) return null
   const legend = stacked ? usageChartLegend(chart) : []
+  // 宽布局把全部柱子压进一屏，日期放不下时从最近一天起按间隔标注。
+  const labelStep = chart.days.length > 15 ? 5 : chart.days.length > 7 ? 3 : 1
   const selectDay = (day: UsageChartDay) => ({
     'aria-pressed': day.date === shown.date,
     onClick: () => setSelected(day.date),
   })
+  // usageCharts.css 不在 cascade layer 内，覆盖它的工具类需加 !。
   return (
-    <>
-      <figure className="qn-usage-visual" aria-label={t('用量日历')}>
+    <div className={stacked ? 'grid gap-2 @xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : undefined}>
+      <figure className="qn-usage-visual content-between" aria-label={t('用量日历')}>
         <figcaption><strong>{t('用量日历')}</strong><span>{usageChartDayText(shown)}</span></figcaption>
         <div className="qn-usage-calendar">
           {usageChartWeekdays().map((weekday, index) => <span key={index} aria-hidden>{weekday}</span>)}
           {chart.days.map((day, index) => (
-            <button key={day.date} type="button" aria-label={usageChartDayText(day)} {...selectDay(day)}
+            <button key={day.date} type="button" className="@xl:min-h-9!" aria-label={usageChartDayText(day)} {...selectDay(day)}
               style={index === 0 ? { gridColumnStart: chart.firstColumn } : undefined}>
               <span className="qn-usage-key-swatch" data-level={day.level} aria-hidden />
               <span aria-hidden>{day.date.endsWith('-01') ? formatUsageDay(day.date) : Number(day.date.slice(-2))}</span>
@@ -106,13 +109,14 @@ function UsageCharts({ chart, stacked = false }: { chart: UsageChart; stacked?: 
           </li>
         </ul>
       </figure>
-      {stacked && <figure className="qn-usage-visual" aria-label={t('每日分类用量')}>
+      {stacked && <figure className="qn-usage-visual @xl:grid-rows-[auto_1fr_auto]" aria-label={t('每日分类用量')}>
         <figcaption><strong>{t('每日分类用量')}</strong><span>{usageChartDayText(shown)}</span></figcaption>
-        <div className="qn-usage-stack" ref={stack}>
-          {chart.days.map((day) => (
+        <div className="qn-usage-stack @xl:auto-cols-fr! @xl:overflow-visible!" ref={stack}>
+          {chart.days.map((day, index) => (
             <button key={day.date} type="button" ref={day.date === shown.date ? selectedBar : undefined}
+              className="grid-cols-[minmax(0,1fr)] @xl:grid-rows-[1fr_auto]"
               aria-label={usageChartStackText(day, legend)} {...selectDay(day)}>
-              <span className="qn-usage-stack-slot" aria-hidden>
+              <span className="qn-usage-stack-slot @xl:h-auto! @xl:min-h-21" aria-hidden>
                 {day.tokens && day.breakdown ? (
                   <span className="qn-usage-stack-col" style={{ height: `max(3px, ${day.tokens / chart.max * 100}%)` }}>
                     {legend.map(({ category }) => {
@@ -123,7 +127,7 @@ function UsageCharts({ chart, stacked = false }: { chart: UsageChart; stacked?: 
                   </span>
                 ) : <span className="qn-usage-stack-col h-1" data-level={day.level} />}
               </span>
-              <span aria-hidden>{formatUsageDay(day.date)}</span>
+              <span className={(chart.days.length - 1 - index) % labelStep ? '@xl:invisible' : undefined} aria-hidden>{formatUsageDay(day.date)}</span>
             </button>
           ))}
         </div>
@@ -136,7 +140,7 @@ function UsageCharts({ chart, stacked = false }: { chart: UsageChart; stacked?: 
           ))}
         </ul>
       </figure>}
-    </>
+    </div>
   )
 }
 
@@ -145,20 +149,20 @@ export function TargetUsageSummary({ report, now = Date.now() }: { report: Usage
   const summary = importedUsageSummary(report, new Date(now), range)
   const { tiles, breakdown, breakdownTitle } = importedUsageMetrics(summary)
   return (
-    <section className="space-y-2" aria-label={t('目标机历史用量')}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+    <section className="@container space-y-2" aria-label={t('目标机历史用量')}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h3 className="font-semibold">{t('目标机历史用量')}</h3>
-        <span className="text-ui-xs text-qn-muted">{usageReportSource(report)}</span>
-      </div>
-      {report.daily.length === 0 ? <p className="text-ui-sm text-qn-muted">{t('报表中没有用量记录')}</p> : <>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="ms-auto text-ui-xs text-qn-muted @2xl:order-last">{usageReportSource(report)}</span>
+        {report.daily.length > 0 && <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 @2xl:basis-auto">
           <Segmented<UsageReportRange> value={range} onChange={setRange} ariaLabel={t('统计范围')}
             options={USAGE_REPORT_RANGES.map((days) => ({ value: days, label: t('近 {days} 天', { days }) }))} />
           <span className="text-ui-xs text-qn-muted">{summary.since} – {summary.until}</span>
-        </div>
-        <dl className="grid grid-cols-2 gap-2">
+        </div>}
+      </div>
+      {report.daily.length === 0 ? <p className="text-ui-sm text-qn-muted">{t('报表中没有用量记录')}</p> : <>
+        <dl className="grid grid-cols-2 gap-2 @xl:grid-cols-3">
           {tiles.map(({ label, value, unit }, index) => (
-            <div key={label} className={`min-w-0 rounded-lg bg-qn-inset px-3 py-2 ${index === 0 ? 'col-span-full' : ''}`}>
+            <div key={label} className={`min-w-0 rounded-lg bg-qn-inset px-3 py-2 ${index === 0 ? 'col-span-full @xl:col-span-1' : ''}`}>
               <dt className="text-ui-sm text-qn-muted">{label}</dt>
               <dd className="flex flex-wrap items-baseline gap-x-1.5">
                 <strong className="text-ui-lg tabular-nums">{value}</strong>
@@ -167,18 +171,24 @@ export function TargetUsageSummary({ report, now = Date.now() }: { report: Usage
             </div>
           ))}
         </dl>
-        {summary.daily.length > 0 && <DailyUsageChart days={summary.daily} now={now} />}
+        {/* 分类图的柱高就是每日总量，不再单独画一张总量图。 */}
         <UsageCharts chart={summary.chart} stacked />
-        {summary.daily.length > 0 ? <>
-          <h4 className="text-ui-sm text-qn-muted">{breakdownTitle}</h4>
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-sm">
+        {summary.daily.length > 0 ? <div className="flex flex-col gap-x-6 gap-y-2 @3xl:flex-row @3xl:items-baseline">
+          <h4 className="shrink-0 text-ui-sm text-qn-muted">{breakdownTitle}</h4>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-sm @xl:grid-cols-4 @3xl:flex-1 @xl:gap-x-6">
             {breakdown.map(({ label, value }) => <div key={label} className="flex flex-wrap justify-between gap-x-1">
               <dt className="text-qn-muted">{label}</dt><dd className="tabular-nums">{value}</dd>
             </div>)}
           </dl>
-        </> : <p className="text-ui-sm text-qn-muted">{t('所选范围暂无用量记录')}</p>}
+        </div> : <p className="text-ui-sm text-qn-muted">{t('所选范围暂无用量记录')}</p>}
       </>}
-      <p className="text-ui-xs text-qn-muted">{[summary.first && t('记录范围 {range}', { range: `${summary.first} – ${summary.last}` }), usageReportTime(report)].filter(Boolean).join(' · ')}</p>
+      <dl className="flex flex-col gap-x-6 gap-y-1 border-t border-qn-border pt-2 text-ui-xs text-qn-muted @xl:flex-row @xl:flex-wrap" aria-label={t('报表信息')}>
+        {usageReportDetails(report, summary).map(({ label, value }) => (
+          <div key={label} className="flex items-baseline justify-between gap-x-3">
+            <dt className="shrink-0">{label}</dt><dd className="min-w-0 text-end tabular-nums wrap-anywhere">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   )
 }

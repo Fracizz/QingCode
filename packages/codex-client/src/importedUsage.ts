@@ -20,6 +20,18 @@ export function usageReportTime(report: UsageReport): string {
   return live && report.timeZone ? `${label} · ${t('统计时区 {timeZone}', { timeZone: report.timeZone })}` : label
 }
 
+/** 报表说明按「名称、值」分行，便于窄弹窗对齐显示。 */
+export function usageReportDetails(report: UsageReport, summary: { first?: string; last?: string }): Pick<AccountUsageMetric, 'label' | 'value'>[] {
+  const live = 'source' in report
+  const time = new Date(live ? report.readAt : report.importedAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN',
+    { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  return [
+    ...(summary.first ? [{ label: t('记录范围'), value: `${summary.first} – ${summary.last}` }] : []),
+    { label: live ? t('读取时间') : t('导入时间'), value: time },
+    ...(live && report.timeZone ? [{ label: t('统计时区'), value: report.timeZone }] : []),
+  ]
+}
+
 function sumReportTokens(days: ImportedUsageDay[]) {
   return days.reduce((sum, row) => ({
     totalTokens: sum.totalTokens + row.totalTokens,

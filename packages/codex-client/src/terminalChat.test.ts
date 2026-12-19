@@ -722,6 +722,89 @@ describe('Claude 终端投递核对', () => {
     chat.dispose()
   })
 
+  it('未确认的消息之后用户在终端另起提问时撤下旧提示，气泡留在原位置', async () => {
+    const { chat, page, state } = await setup()
+    page.entries = [{ ...user, id: 'old' }, { kind: 'assistant', id: 'reply', text: '好的' }]
+    page.after = 'old'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    const result = chat.send('聊天里发的')
+    await vi.advanceTimersByTimeAsync(200)
+    page.submitted = 'other'
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await result).toBe(false)
+    expect(state().error).toBeTruthy()
+    const bubble = state().submission!.item.id
+
+    // 引导和翻旧页读到的提问不算另起提问。
+    page.entries = [{ kind: 'user', id: 'steer', text: '补充', steering: 'currentTurn' }]
+    page.after = 'steer'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    expect(state().error).toBeTruthy()
+
+    page.entries = [{ kind: 'user', id: 'typed', text: '终端里另问的', promptSource: 'typed' }, { kind: 'assistant', id: 'answer', text: '答复' }]
+    page.after = 'typed'
+    await vi.advanceTimersByTimeAsync(1300)
+    page.entries = []
+    expect(state()).toMatchObject({ error: null, submission: { item: { sendError: 'unconfirmed' } } })
+    expect(terminalChatItems(state().items, state().submission).map(({ id }) => id))
+      .toEqual(['old', 'reply', 'steer', bubble, 'typed', 'answer'])
+    chat.dispose()
+  })
+
+  it('切到终端处理期间聊天不回读，回来后按新提问撤下旧提示', async () => {
+    const { chat, page, state } = await setup()
+    const result = chat.send('聊天里发的')
+    await vi.advanceTimersByTimeAsync(200)
+    page.submitted = 'other'
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await result).toBe(false)
+    chat.setVisible?.(false)
+    page.revision = 'terminal'
+    page.entries = [{ kind: 'user', id: 'typed', text: '终端里另问的', promptSource: 'typed' }]
+    page.after = 'typed'
+    await vi.advanceTimersByTimeAsync(3000)
+    chat.setVisible?.(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().error).toBeNull()
+    chat.dispose()
+  })
+
+  it('粘贴未能核对后，用户在终端清空输入框即撤下提示，失败气泡仍可重发', async () => {
+    const { chat, page, state, show, input } = await setup()
+    page.status = { source: 'hook', state: 'idle' }
+    const result = chat.send('第一条')
+    await vi.advanceTimersByTimeAsync(0)
+    show(lines('别的内容'))
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(await result).toBe(false)
+    expect(state().error).toContain('请检查终端输入框')
+    expect(input.mock.calls.map(([params]) => params.action)).toEqual(['paste'])
+    // 输入版本没变，说明没有人处理过，画面短暂为空不撤下提示。
+    show(lines())
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().error).toContain('请检查终端输入框')
+    page.revision = 'terminal'
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state()).toMatchObject({ error: null, canRetry: true, submission: { item: { sendError: 'failed' } } })
+    chat.dispose()
+  })
+
+  it('停止未能确认时，CLI 在终端停下后撤下提示', async () => {
+    const { chat, page, state, input } = await setup()
+    page.status = { source: 'hook', state: 'working' }
+    await vi.advanceTimersByTimeAsync(1300)
+    input.mockRejectedValueOnce(new Error('rejected'))
+    await chat.stop()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state().error).toContain('无法确认停止')
+    page.status = { source: 'hook', state: 'idle' }
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().error).toBeNull()
+    chat.dispose()
+  })
+
   it('核对失效后只有旧的同文记录或多条同文新记录时，保留未确认气泡', async () => {
     const { chat, page, state } = await setup()
     page.entries = [{ ...user, id: 'old' }]
@@ -2817,6 +2900,46 @@ describe('Claude 终端聊天下一轮排队', () => {
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
     expect(input.mock.calls[0]?.[0].text).toBe('第一句\n\n第二句')
     expect(state()).toMatchObject({ queued: [], error: null })
+    chat.dispose()
+  })
+
+  it('收尾阶段多次未能开始写入时不转为暂停，画面稳定后自动发送一次', async () => {
+    const { chat, page, state, read, input, show } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    const original = read.getMockImplementation()!
+    let failures = 0
+    read.mockImplementation(async (...args) => {
+      // 每次自动发送的首次回读都遇到重绘，随后画面恢复，前后共五次。
+      if (state().sending && failures < 5) {
+        failures++
+        show(null)
+        setTimeout(() => show(lines()), 50)
+      }
+      return original(...args)
+    })
+    page.status = { state: 'done', source: 'hook' }
+    for (let i = 0; i < 60 && state().queued?.length !== 0; i++) {
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(state().queuePaused).toBeFalsy()
+    }
+    expect(failures).toBe(5)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    expect(state()).toMatchObject({ queued: [], error: null })
+    chat.dispose()
+  })
+
+  it('历史游标失效只挂起，排队标识未变时照常发送', async () => {
+    const { chat, page, state, input } = await working()
+    expect(chat.enqueue?.('待发送')).toBe(true)
+    page.reset = true
+    page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().queuePaused).toBeFalsy()
+    expect(input).not.toHaveBeenCalled()
+    page.reset = undefined
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    expect(state().queued).toEqual([])
     chat.dispose()
   })
 

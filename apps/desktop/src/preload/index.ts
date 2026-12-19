@@ -114,7 +114,7 @@ contextBridge.exposeInMainWorld('qn', {
   } satisfies AppUpdatesApi,
   smokeDone: (): void => ipcRenderer.send('app:smokeDone'),
   requestPort: (): void => ipcRenderer.send('backend-port-request'),
-  setTheme: (theme: string): void => ipcRenderer.send('app:setTheme', theme),
+  setTheme: (theme: string, scrim: number): void => ipcRenderer.send('app:setTheme', theme, scrim),
   setLocale: (locale: 'zh' | 'en'): void => ipcRenderer.send('app:setLocale', locale),
   showChatNotification: (body: string): void => ipcRenderer.send('chat:notify', body),
   setKeepAwake: (active: boolean): void => ipcRenderer.send('power:setKeepAwake', active),

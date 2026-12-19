@@ -8,16 +8,16 @@ const UPLOAD_STEM_MAX = 24
 /**
  * 上传文件名只保留最后一段，并替换 Windows 与 Shell 中有特殊含义的字符。
  * 同批文件已放进带时间戳的独立目录，名字只需可辨认：去掉截图等文件名里的长哈希，主体截到 24 个字符。
+ * 末尾的重名序号不截掉，否则同名图片保存后又变回同一个名字，与正文里的标签对不上。
  */
 export function safeUploadName(name: unknown): string {
   const base = typeof name === 'string' ? name.split(/[\\/]/).at(-1) ?? '' : ''
   const cleaned = base.replace(/[\u0000-\u001f\u007f<>:"|?*'`$!&;(){}[\]\s]+/g, '_').replace(/^[.\-_]+/, '')
   const dot = cleaned.lastIndexOf('.')
   const extension = dot > 0 && cleaned.length - dot <= 10 ? cleaned.slice(dot) : ''
-  const stem = (extension ? cleaned.slice(0, dot) : cleaned)
-    .replace(/[_\-.]?[0-9a-f]{16,}/gi, '')
-    .slice(0, UPLOAD_STEM_MAX)
-    .replace(/[.\-_]+$/, '')
+  const full = (extension ? cleaned.slice(0, dot) : cleaned).replace(/[_\-.]?[0-9a-f]{16,}/gi, '')
+  const numbered = full.replace(/-\d{1,2}$/, '').length <= UPLOAD_STEM_MAX
+  const stem = (numbered ? full : full.slice(0, UPLOAD_STEM_MAX)).replace(/[.\-_]+$/, '')
   return stem ? stem + extension : extension ? `file${extension}` : 'file'
 }
 

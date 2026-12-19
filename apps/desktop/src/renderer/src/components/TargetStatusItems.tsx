@@ -10,7 +10,7 @@ import { TargetMetrics } from './TargetMetrics'
 import { targetDisplayName } from './targetName'
 
 /**
- * 主聊底栏与终端对话底栏共用的目标信息：连接状态、目标名、工作目录、Git 分支和资源占用。
+ * 主聊底栏与终端对话底栏共用的目标信息：连接状态、目标名、工作目录和 Git 分支。资源占用并入主机名，悬停查看，偏高时才直接显示数值。
  * 外层需提供 @container，窄宽度下路径缩成简名、内存缩成百分比。
  */
 export function TargetStatusItems({ targetId, project, cwd, active, compact = false, cliUpdates = false }: {
@@ -38,22 +38,29 @@ export function TargetStatusItems({ targetId, project, cwd, active, compact = fa
   const directoryName = path && currentProject && projectPathKey(path) === projectPathKey(currentProject.path)
     ? currentProject.name : path && (basename(path) || path)
 
+  const hostTip = target && (compact && directory ? `${targetDisplayName(target)} · ${directory}` : targetDisplayName(target))
+  const host = (
+    <span className="flex min-w-0 max-w-40 items-baseline gap-1.5 @max-[30rem]:max-w-28">
+      <StatusDot className={`self-center ${targetDotClass[targetState]}`} title={targetStateLabel[targetState]} />
+      <TargetIcon size={13} className="shrink-0 self-center" aria-hidden />
+      <span className="truncate text-qn-text">{target ? targetDisplayName(target) : t('未选择目标')}</span>
+    </span>
+  )
+
   return (
     <>
-      <span className="flex min-w-0 max-w-40 items-baseline gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={target ? (compact && directory ? `${targetDisplayName(target)} · ${directory}` : targetDisplayName(target)) : undefined}>
-        <StatusDot className={`self-center ${targetDotClass[targetState]}`} title={targetStateLabel[targetState]} />
-        <TargetIcon size={13} className="shrink-0 self-center" aria-hidden />
-        <span className="truncate text-qn-text">{target ? targetDisplayName(target) : t('未选择目标')}</span>
-      </span>
+      {live && showMetrics && target
+        ? <TargetMetrics key={targetId} targetId={targetId!} name={targetDisplayName(target)} tip={hostTip!}>{host}</TargetMetrics>
+        : <span className="flex min-w-0" data-qn-tip={hostTip}>{host}</span>}
+      {/* 空间不足时先压缩路径，主机名和分支保持完整。 */}
       {path && !compact && (
-        <span className="flex min-w-0 items-baseline gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={root ? `${t('Git 工作区')}\n${root}` : path}>
+        <span className="flex min-w-0 shrink-[999] items-baseline gap-1.5 @max-[30rem]:max-w-28" data-qn-tip={root ? `${t('Git 工作区')}\n${root}` : path}>
           <DirectoryIcon size={13} className="shrink-0 self-center" aria-hidden />
           <span className="truncate font-mono @max-[30rem]:hidden">{path}</span>
           <span className="hidden truncate @max-[30rem]:inline">{directoryName}</span>
         </span>
       )}
       {branchStatus && <GitBranchBadge status={branchStatus} />}
-      {live && showMetrics && <TargetMetrics key={targetId} targetId={targetId!} />}
       {active && cliUpdates && <AgentCliUpdateStatus />}
     </>
   )

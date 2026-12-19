@@ -164,6 +164,7 @@ export function PopoverContent({
   return (
     <Popover.Portal>
       <Popover.Content
+        data-qn-popover=""
         sideOffset={sideOffset}
         align={align}
         collisionPadding={8}
@@ -402,6 +403,15 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof Tabs.
       {...props}
     />
   )
+}
+
+/** 分段控件外观的标签页，用于一个面板内的视图切换。 */
+export function SegmentTabsList({ className, ...props }: ComponentProps<typeof Tabs.List>) {
+  return <Tabs.List className={cn('qn-segment grid auto-cols-fr grid-flow-col gap-1', className)} {...props} />
+}
+
+export function SegmentTabsTrigger({ className, ...props }: ComponentProps<typeof Tabs.Trigger>) {
+  return <Tabs.Trigger className={cn('flex min-h-7 items-center justify-center gap-1.5 px-2.5 text-ui-sm', className)} {...props} />
 }
 
 export function TabsContent({ className, ...props }: ComponentProps<typeof Tabs.Content>) {

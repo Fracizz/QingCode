@@ -76,6 +76,8 @@ export type AgentCapabilities = {
   /** 用户确认后可重启终端会话，附带官方放权参数开放完全访问 */
   terminalFullAccessRestart?: boolean
   terminalEffortPicker?: boolean
+  /** 可提交 `/effort <档位>` 直接切换思考强度。 */
+  terminalEffortCommand?: boolean
   terminalEffortStatusSince?: string
   /** Claude 交互式 CLI 的 /fast on|off，与 SDK 对话的 serviceTiers 分开判断。 */
   terminalFastMode?: boolean
@@ -117,7 +119,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
     terminalRewindPicker: true, terminalSideQuestion: true, terminalChatDecisions: true,
-    terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortStatusSince: '2.1.304', terminalFastMode: true,
+    terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortCommand: true, terminalEffortStatusSince: '2.1.304', terminalFastMode: true,
     terminalCommandPicker: true, terminalChatQueue: true,
     terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalPromptStash: true, terminalForkNameSince: '2.1.76',
     terminalEffortFlagSince: '2.1.346',

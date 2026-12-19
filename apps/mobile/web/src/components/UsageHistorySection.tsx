@@ -68,7 +68,6 @@ function ImportedUsageDetails({ report }: { report: UsageReport }) {
             <dt>{label}</dt><dd><strong>{value}</strong>{unit && <span>{unit}</span>}</dd>
           </div>)}
         </dl>
-        {summary.daily.length > 0 && <DailyChart days={summary.daily} />}
         <UsageCharts chart={summary.chart} stacked />
         {summary.daily.length > 0 ? <>
           <p className="qn-usage-note">{breakdownTitle}</p>

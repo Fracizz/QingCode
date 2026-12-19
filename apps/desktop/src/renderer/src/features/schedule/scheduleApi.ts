@@ -118,7 +118,7 @@ export function scheduleError(error: unknown): string {
 }
 
 export function formatTime(at: number, timeZone?: string): string {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone }).format(at)
+  return new Intl.DateTimeFormat(localeTag(), { dateStyle: 'short', timeStyle: 'short', timeZone }).format(at)
 }
 
 /** timeZone 中的日历日，以 UTC 零点表示，只用来算相差几天。 */

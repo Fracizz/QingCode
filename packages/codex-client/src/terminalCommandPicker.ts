@@ -1,4 +1,4 @@
-import { claudeSwitchPrompt, isTerminalModelLabel } from '../../protocol/src/terminalChat'
+import { claudeSwitchPrompt, isTerminalModelLabel, terminalEffortCommandLevel } from '../../protocol/src/terminalChat'
 
 export type TerminalCommandPicker =
   | { kind: 'effort'; levels: string[]; selected: string }
@@ -41,8 +41,8 @@ export function isEffortRedrawing(lines: string[]): boolean {
 export function terminalCommandPicker(lines: string[] | null, command: string, effortTarget?: string): TerminalCommandPicker | undefined {
   if (!lines) return
   const body = pickerBody(lines)
-  const effort = command === '/effort'
-  if (effort && body[0]?.trim() === 'Effort') {
+  const effort = command === '/effort' || !!terminalEffortCommandLevel(command)
+  if (command === '/effort' && body[0]?.trim() === 'Effort') {
     const selected = effortLevel(body)
     if (!selected) return
     const hints = compact(body.slice(body[1]?.trim().startsWith('Faster') ? 4 : 2))
@@ -94,9 +94,10 @@ function commandOutput(lines: string[], command: string): string | undefined {
   return compact(lines.slice(start + 1, end))
 }
 
-export function terminalEffortResult(lines: string[]): string | undefined {
-  const result = commandOutput(lines, '/effort') ?? ''
-  return /^⎿ Set effort level to (low|medium|high|xhigh|max) \(this session only\)(?:$|:)/u.exec(result)?.[1]
+/** 面板保存只作用于本次会话，`/effort <档位>` 由 CLI 决定保存范围，括号里的说明不影响档位。 */
+export function terminalEffortResult(lines: string[], command = '/effort'): string | undefined {
+  const result = commandOutput(lines, command) ?? ''
+  return /^⎿ Set effort level to (low|medium|high|xhigh|max)(?: \([^()]{1,160}\))?(?:$|:)/u.exec(result)?.[1]
 }
 
 export function terminalEffortStatus(lines: string[]): string | undefined {

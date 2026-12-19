@@ -2,7 +2,7 @@ import { splitDraftQuotes } from '@qn/codex-client'
 import { useState } from 'react'
 import { create } from 'zustand'
 
-type RevisionDraft = ReturnType<typeof splitDraftQuotes> & { saving?: boolean; failed?: boolean; attempt?: symbol }
+type RevisionDraft = ReturnType<typeof splitDraftQuotes> & { removedImages?: readonly number[]; saving?: boolean; failed?: boolean; attempt?: symbol }
 type UpdateDraft = (draft: RevisionDraft | null) => RevisionDraft | null
 
 // 消息历史会在切换对话和分页时卸载。草稿在当前窗口内按消息保留。
@@ -60,7 +60,9 @@ export function useMessageRevision(scope: string | undefined, itemId: string) {
     draft,
     begin: (text: string, skills: readonly string[]) => update((current) => current ?? splitDraftQuotes(text, skills)),
     cancel: () => update((current) => current?.saving ? current : null),
-    setBody: (body: string) => update((current) => current && { ...current, body, attempt: undefined }),
+    /** removedImages 是原消息附图的序号，随正文一起更新。 */
+    setBody: (body: string, removedImages?: readonly number[]) => update((current) => current && {
+      ...current, body, removedImages: removedImages ?? current.removedImages, attempt: undefined }),
     setQuotes: (change: (quotes: RevisionDraft['quotes']) => RevisionDraft['quotes']) =>
       update((current) => current && { ...current, quotes: change(current.quotes), attempt: undefined }),
     async submit(send: () => Promise<boolean>) {

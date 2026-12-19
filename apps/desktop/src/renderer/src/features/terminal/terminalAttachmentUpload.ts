@@ -8,8 +8,8 @@ import { TERMINAL_PASTE_DIR, joinTargetPath, pasteBatchName, safeAttachmentName,
 export type TerminalAttachmentSource =
   /** 剪贴板里复制的本机文件 */
   | { kind: 'path'; path: string }
-  /** 拖入或选取的文件 */
-  | { kind: 'file'; file: File }
+  /** 拖入或选取的文件。name 为聊天正文里的标签，另存时沿用，模型才能按路径对上。 */
+  | { kind: 'file'; file: File; name?: string }
   /** 剪贴板截图等无本机路径的内容（base64） */
   | { kind: 'bytes'; name: string; data: string }
 
@@ -95,7 +95,7 @@ export async function prepareTerminalAttachments(
         skipped.push(source.file.name)
         continue
       }
-      resolved.push({ index, upload: { name: source.file.name, data: encodeBuffer(data) } })
+      resolved.push({ index, upload: { name: source.name ?? source.file.name, data: encodeBuffer(data) } })
     }
   }
   const uploads = resolved.flatMap((item) => 'upload' in item ? [item.upload] : [])

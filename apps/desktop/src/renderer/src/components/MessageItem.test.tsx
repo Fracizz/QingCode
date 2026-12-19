@@ -24,7 +24,7 @@ vi.mock('./CodeBlock', () => ({
     return null
   },
 }))
-vi.mock('./MessageActions', () => ({ MessageActions: () => null }))
+vi.mock('./MessageActions', () => ({ MessageActions: ({ time }: { time?: ReactNode }) => <div data-actions>{time}</div> }))
 vi.mock('./SubagentDetails', () => ({ SubagentDetails: () => null }))
 vi.mock('./ui', () => ({
   Badge: ({ children }: { children: ReactNode }) => <span>{children}</span>,
@@ -148,7 +148,10 @@ it.each([
     const item: ItemView = { kind: 'user', id: 'user', text: '继续检查', sentAt }
     await act(() => root.render(<MessageItem item={item} />))
     expect(host.textContent).toContain(item.text)
-    expect(host.querySelector('time')?.textContent ?? null).toBe(clock)
+    const time = host.querySelector('time')
+    expect(time?.textContent ?? null).toBe(clock)
+    // 发送时间平时隐藏，悬停或键盘聚焦消息时显出。
+    if (time) expect([...time.parentElement!.classList]).toEqual(expect.arrayContaining(['opacity-0', 'focus-within:opacity-100', 'group-hover/msg:opacity-100']))
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()
@@ -731,7 +734,7 @@ it('折叠思考组在思考或后续工具运行时沿用呼吸星芒', async (
   }
 })
 
-it('把最终回复时间放在工作摘要右侧，简单回复在正文上方显示', async () => {
+it('回复完成时间交给正文下方的操作条，工作摘要不显示时间', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2026, 0, 1, 0, 15))
@@ -740,14 +743,15 @@ it('把最终回复时间放在工作摘要右侧，简单回复在正文上方�
   const reply: ItemView = { kind: 'agent', id: 'reply', text: '已完成', streaming: false, completedAtMs: new Date(2025, 11, 31, 23, 58).getTime() }
   try {
     await act(() => root.render(<>
-      <WorkGroup durationMs={360_000} entries={[]} replyCompletedAtMs={reply.completedAtMs} />
-      <MessageItem item={reply} replyTimeInSummary />
+      <WorkGroup durationMs={360_000} entries={[]} />
+      <MessageItem item={reply} />
     </>))
     expect(host.querySelector('summary')?.textContent).toContain('工作了 6m 0s')
-    expect(host.querySelector('summary time')?.textContent).toBe('2025-12-31 23:58:00')
+    expect(host.querySelector('summary time')).toBeNull()
     expect(host.querySelectorAll('time')).toHaveLength(1)
-    await act(() => root.render(<MessageItem item={reply} />))
-    expect(host.querySelector('time')?.nextElementSibling?.classList.contains('qn-markdown')).toBe(true)
+    const time = host.querySelector('time')!
+    expect(time.textContent).toBe('2025-12-31 23:58:00')
+    expect(time.closest('[data-actions]')?.previousElementSibling?.classList.contains('qn-markdown')).toBe(true)
   } finally {
     await act(() => root.unmount())
     vi.useRealTimers()

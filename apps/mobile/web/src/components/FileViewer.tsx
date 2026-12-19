@@ -1,7 +1,7 @@
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from './MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
-import { isHtmlPath, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
+import { isHtmlPath, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye, Link2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -10,12 +10,13 @@ import { copyWithFeedback } from '../clipboard'
 import { startProjectDownload } from '../downloads'
 import { basename, imageDataUrl, isImagePath } from '../fileLinks'
 import { getWindowNativePort } from '../native'
-import { projectFileLocation } from '../projectApi'
-import { friendlyError } from '../state'
+import { projectConnection, projectFileLocation } from '../projectApi'
+import { getGateway, serverRpc } from '../client'
+import { friendlyError, parseProjects } from '../state'
 import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
-import { diffRows, formatBytes, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
+import { diffRows, formatBytes, numberLines, parentDir, parseFsRead, viewKind, type DiffRow } from '../viewer'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
 import { Badge, Button, Dialog, Header, Loading, LoadingIcon, Note } from './ui'
@@ -111,11 +112,33 @@ function FileDownloadButton({ desktopId, project, path, name, size }: {
   )
 }
 
+/** 可下载文件所属的项目。终端能从工作台直接打开，此时页面没有加载该目标的项目列表，需要单独查询。 */
+function useDownloadLocation(desktopId: string | null, targetId: string | undefined, path: string | undefined) {
+  const projects = useApp((s) => s.projects)
+  const [fetched, setFetched] = useState<{ desktopId: string; targetId: string; projects: Project[] } | null>(null)
+  const known = targetId && path ? projectFileLocation(projects, targetId, path) : null
+  const missing = Boolean(desktopId && targetId && path && !known)
+
+  useEffect(() => {
+    const connection = missing ? projectConnection(desktopId) : null
+    if (!connection || !desktopId || !targetId) return
+    let active = true
+    // 查询失败时只是不显示下载入口，不影响查看文件。
+    getGateway().rpc<unknown>(connection, 'projects.list', { targetId }).then((result) => {
+      if (active) setFetched({ desktopId, targetId, projects: parseProjects(result) })
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [missing, desktopId, targetId, path])
+
+  if (known || !targetId || !path) return known
+  return fetched?.desktopId === desktopId && fetched?.targetId === targetId
+    ? projectFileLocation(fetched.projects, targetId, path) : null
+}
+
 /** 全屏只读查看页，可下载项目内的原文件。 */
 export function FileViewer() {
   const viewer = useApp((s) => s.viewer)
   const desktopId = useApp((s) => s.activeId)
-  const projects = useApp((s) => s.projects)
   const close = useApp((s) => s.closeViewer)
   const loadMore = useApp((s) => s.loadMoreFile)
   const openFile = useApp((s) => s.openFile)
@@ -126,18 +149,27 @@ export function FileViewer() {
   const viewKey = viewer ? `${viewer.path}:${viewer.line ?? ''}` : ''
   const markdownActions = useMemo<FileActions | null>(() => viewer?.mode === 'file' ? {
     cwd: parentDir(viewer.path),
+    loadImage: async (path) => {
+      // 仅自动加载文档目录下的图片，跨目录链接仍需手动打开。网关继续校验项目边界和符号链接。
+      const directory = projectPathKey(parentDir(viewer.path))
+      const connection = projectConnection(desktopId)
+      if (!connection || !directory || !projectPathKey(path).startsWith(directory.replace(/\/$/, '') + '/')) return null
+      const image = parseFsRead(await serverRpc(connection, {
+        targetId: viewer.targetId, method: 'fs.read', params: { path, encoding: 'base64' },
+      }), path)
+      return image && !image.truncated && viewKind(image) === 'image' ? imageDataUrl(image.content, path) : null
+    },
     openFile: (location) => void openFile(location, terminal),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }, terminal),
-  } : null, [viewer?.mode, viewer?.path, openFile, openDiff, terminal])
+  } : null, [desktopId, viewer?.mode, viewer?.path, viewer?.targetId, openFile, openDiff, terminal])
 
   const file = viewer?.file
   const pdfRef = useMemo(() => file && pdfFrameRef(file.path, file.content, file.encoding, file.truncated), [file])
+  const downloadable = Boolean(file && viewer?.mode === 'file' && (browserBuild || getWindowNativePort()))
+  const download = useDownloadLocation(desktopId, viewer?.targetId, downloadable ? viewer?.path : undefined)
   if (!viewer) return null
   const kind = pdfRef ? 'pdf' : file ? viewKind(file) : null
   const title = basename(viewer.path) || viewer.path
-  const download = desktopId && file && viewer.mode === 'file' && (browserBuild || getWindowNativePort())
-    ? projectFileLocation(projects, viewer.targetId, viewer.path)
-    : null
   const imageRequested = viewer.mode === 'file' && isImagePath(viewer.path)
   const markdown = viewer.mode === 'file' && kind === 'text' && isMarkdownPath(viewer.path)
   const mermaid = viewer.mode === 'file' && kind === 'text' && isMermaidPath(viewer.path) && !!file && !file.truncated
@@ -235,8 +267,7 @@ export function FileViewer() {
             {preview && markdown && (
               <FileActionsContext.Provider value={markdownActions}>
                 <div ref={markdownRef} className="qn-markdown qn-markdown-file break-words text-sm">
-                  <Markdown text={file.content} streaming={false} interactiveTables={false}
-                    sourceLocation={viewer.line ? { line: viewer.line, container: markdownRef } : undefined} />
+                  <Markdown text={file.content} streaming={false} filePreview={{ line: viewer.line, container: markdownRef }} />
                 </div>
               </FileActionsContext.Provider>
             )}

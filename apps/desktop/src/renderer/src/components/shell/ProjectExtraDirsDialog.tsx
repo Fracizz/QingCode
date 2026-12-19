@@ -67,7 +67,7 @@ export function ProjectExtraDirsDialog({ project, targetName, onClose, restoreFo
               <button type="button" className="qn-button-subtle" disabled={saving} onClick={onClose}>{t('取消')}</button>
               <button
                 type="button"
-                className="qn-button bg-qn-text text-qn-bg hover:bg-qn-text/90"
+                className="qn-button"
                 disabled={saving || !changed}
                 onClick={() => void save()}
               >

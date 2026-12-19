@@ -35,7 +35,7 @@ import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { useRevisionSlashDraft } from '../composer/useMessageRevision'
 import { call, on } from '../../lib/backend'
-import { TerminalHistoryLoading, TerminalLive } from './TerminalLive'
+import { TerminalHistoryLoading, TerminalLive, useTerminalQuestion } from './TerminalLive'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { sessionKey } from '../../lib/agents'
@@ -462,7 +462,8 @@ export function TerminalChatPane({
     const chat = controller.current
     setActionError(null)
     try {
-      const result = await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))
+      const result = await prepareTerminalAttachments(targetId, info,
+        files.map((file, index) => ({ kind: 'file', file, name: batch[index]!.name })))
       if (controller.current !== chat) return
       const resolved = new Map<FileAttachment, TerminalChatAttachment>()
       await Promise.all(result.paths.map(async (path, index) => {
@@ -566,7 +567,7 @@ export function TerminalChatPane({
     allowCompact: state?.queueCompact && !attachments.length && !annotations.length,
     pathMessages: !!state?.pathMessages,
   })
-  const queuedDraft = state?.canQueue && terminalChatMessage(text, attachments, true)
+  const queuedDraft = state?.canQueue && terminalChatMessage(text, attachments)
   const canQueue = !!(connected && queuedDraft && !state?.queueUnverified && !state?.queueBusy && !state?.sending && !pending &&
     canQueueBody(annotations.length ? buildAnnotatedMessage(annotations, queuedDraft.text) : queuedDraft.text, queuedDraft.images))
   const liveText = canQueue && writable && !attachments.length && !annotations.length && isTerminalLiveText(text, state?.pathMessages)
@@ -580,7 +581,7 @@ export function TerminalChatPane({
     if (!chat || !canQueue || !state?.working || submitting.current || document.hidden) return false
     if (mode === 'steer' && !canSteer || mode === 'insert' && !canInsert) return false
     const original = draftRef.current
-    const message = terminalChatMessage(value, attachments, mode === 'queue')
+    const message = terminalChatMessage(value, attachments)
     if (!message) return false
     const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
     if (!canQueueBody(body, message.images)) return false
@@ -690,10 +691,15 @@ export function TerminalChatPane({
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
     renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />
   const pendingCard = decision && { key: decision.revision, label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
-  const live = ready && <TerminalLive state={state}
+  const question = useTerminalQuestion({
+    scope: JSON.stringify([targetId, info.termId, info.startedAt, sessionId]), decision, state, width,
+    latest: scrollToBottom, onTerminal: onShowTerminal,
+    respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },
+  })
+  const live = question?.record ?? (ready && <TerminalLive state={state}
     onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
-    onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>
+    onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>)
   const tools = visible && <>
     {/* 与主聊一致：默认不占顶栏，从「对话操作」开启；侧聊已收起时才显示展开按钮，可见时由侧聊顶栏收起。 */}
     {canSide && sideExists && !sideOpen && <IconButton size="sm" label={t('展开侧边对话')} tooltipSide="bottom" aria-expanded={false}
@@ -761,14 +767,14 @@ export function TerminalChatPane({
               {pendingCard ? <div data-chat-attention={pendingCard.key} tabIndex={-1}>{live}</div> : live}
             </>}>
               <MessageFileContext.Provider value={context}>
-                {state && <ChatTranscript entries={reading.visibleFlow} items={items} messageKeyPrefix={sessionId}
+                {state && <ChatTranscript entries={reading.visibleFlow} messageKeyPrefix={sessionId}
                   streamingId={state.liveReply && items.at(-1)?.id} anchoredUsers onFork={forkFromMessage} messageOptions={messageOptions} />}
               </MessageFileContext.Provider>
             </ChatHistoryWindow>
           )}
         </ChatReadingArea>
       </ChatFind>
-      <ChatInputArea composer={<Composer
+      <ChatInputArea questions={question?.panel} composer={<Composer
           agent={agent} terminalScope={{ targetId, cwd, canStop: writable, canQueue, canSteer, canInsert, inputRef: textarea,
             inPlanMode: state?.permissionMode === 'plan' }}
           contentWidthClassName={width} suggestionBoundaryRef={scroll}

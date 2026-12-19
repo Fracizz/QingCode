@@ -63,7 +63,7 @@
   content: "";
 }
 
-/* 底部弹层的动作行铺满居中的操作组，图标与文字左对齐。 */
+/* 底部弹层的动作行通栏排列，图标与文字靠左。 */
 .qn-sheet-action {
   display: flex;
   align-items: center;
@@ -95,14 +95,12 @@
   color: var(--color-qn-muted);
 }
 
-/* 底部菜单按最宽的一行定宽，整组居中，行内沿同一左边缘排列。 */
+/* 底部菜单占满弹层宽度，整行可点，各行沿同一左边缘排列。 */
 .qn-sheet-actions,
 .qn-sheet-options {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  width: fit-content;
-  max-width: 100%;
-  margin-inline: auto;
+  width: 100%;
 }
 
 .qn-sheet-actions {

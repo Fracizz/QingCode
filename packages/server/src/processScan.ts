@@ -3,9 +3,9 @@ import type { Readable, Writable } from 'node:stream'
 import { readFile, readdir } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import type { SystemProcessesResult } from '@qn/protocol'
-import { parsePsProcesses, parseProcStat, parseWindowsProcesses } from './processParse'
+import { parsePsProcesses, parseProcStat, parseWindowsCpuMhz, parseWindowsProcesses } from './processParse'
 import { buildUsages, groupProcesses, type ProcessRoots, type ProcSample, type ProcSnapshot } from './processTree'
-import { availableMemory, cpuUsage, sampleCpu, type CpuSample } from './systemMetrics'
+import { availableMemory, averageCpuMhz, cpuUsage, sampleCpu, type CpuSample } from './systemMetrics'
 import { encodePowerShell, windowsPowerShell } from './terminal/windowsConptyHost'
 
 // system.processes 的 I/O：异步扫描全机进程并计算占用。
@@ -19,7 +19,7 @@ const REUSE_WITHIN_MS = 1_000
 const PROC_CONCURRENCY = 64
 
 /** startedAt/finishedAt 为扫描实际取数的单调时刻；缺省时由采样器用调用前后的时刻代替。 */
-export type ScanResult = { samples: ProcSample[]; startedAt?: number; finishedAt?: number }
+export type ScanResult = { samples: ProcSample[]; cpuMhz?: number | null; startedAt?: number; finishedAt?: number }
 
 const END_MARKER = 'QN_END'
 const READY_MARKER = 'QN_READY'
@@ -29,13 +29,25 @@ const COLD_TIMEOUT_MS = 15_000
 
 // 常驻循环：每收到一行输入就扫一遍并以 END_MARKER 收尾，省掉每次约 2 秒的 PowerShell 启动。
 // 只输出数字，不含进程名；CreationDate 缺失的进程（空闲进程）跳过。stdin 关闭时循环自然结束。
+// os.cpus() 在 Windows 上只有标称频率，所以当前频率由性能计数器换算：标称频率 × 两次采样间的平均性能百分比。
+// 首次请求没有上一次采样，以进程扫描前后为窗口。
 const WINDOWS_SCRIPT = `$ErrorActionPreference = 'SilentlyContinue'
+function Read-CpuPerf { Get-CimInstance Win32_PerfRawData_Counters_ProcessorInformation -Filter "Name='_Total'" -Property ProcessorFrequency,PercentProcessorPerformance,PercentProcessorPerformance_Base }
+$last = $null
 '${READY_MARKER}'
 [Console]::Out.Flush()
 while ($null -ne [Console]::In.ReadLine()) {
+  if (-not $last) { $last = Read-CpuPerf }
   Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,CreationDate | ForEach-Object {
     if ($_.CreationDate) { '{0} {1} {2} {3} {4}' -f $_.ProcessId, $_.ParentProcessId, $_.WorkingSetSize, ($_.KernelModeTime + $_.UserModeTime), $_.CreationDate.ToFileTimeUtc() }
   }
+  $perf = Read-CpuPerf
+  if ($last -and $perf) {
+    $base = [double]$perf.PercentProcessorPerformance_Base - [double]$last.PercentProcessorPerformance_Base
+    $value = [double]$perf.PercentProcessorPerformance - [double]$last.PercentProcessorPerformance
+    if ($base -gt 0 -and $value -gt 0) { 'QN_MHZ {0}' -f [long]($perf.ProcessorFrequency * $value / $base / 100) }
+  }
+  $last = $perf
   '${END_MARKER}'
 }`
 
@@ -181,7 +193,7 @@ async function scanWindows(): Promise<ScanResult> {
     ready: true,
   })
   const { text, startedAt, finishedAt } = await windowsScanner.scan()
-  return { samples: parseWindowsProcesses(text), startedAt, finishedAt }
+  return { samples: parseWindowsProcesses(text), cpuMhz: parseWindowsCpuMhz(text), startedAt, finishedAt }
 }
 
 let pageSizeCache: number | undefined
@@ -214,7 +226,7 @@ async function scanLinux(): Promise<ScanResult> {
     }
   }
   await Promise.all(Array.from({ length: Math.min(PROC_CONCURRENCY, pids.length) }, worker))
-  return { samples }
+  return { samples, cpuMhz: averageCpuMhz(cpus().map((core) => core.speed)) }
 }
 
 async function scanPs(): Promise<ScanResult> {
@@ -232,6 +244,7 @@ type Sampled = {
   current: ProcSnapshot
   previous?: ProcSnapshot
   cpu: number | null
+  cpuMhz: number | null
   finishedAt: number
 }
 
@@ -284,7 +297,7 @@ export function createProcessSampler(deps: ProcessSamplerDeps = defaultProcessSa
     // 整机 CPU 与进程 CPU 共用同一个基线窗口，数值才能互相对照。
     const cpu = usable ? cpuUsage(usable.cpuSample, cpuAfter) : null
     if (samples.length > 0) last = { snapshot: current, cpuSample: cpuAfter }
-    return { current, ...(usable ? { previous: usable.snapshot } : {}), cpu, finishedAt }
+    return { current, ...(usable ? { previous: usable.snapshot } : {}), cpu, cpuMhz: scanned.cpuMhz ?? null, finishedAt }
   }
 
   const shared = (): Promise<Sampled> => {
@@ -312,6 +325,7 @@ export function createProcessSampler(deps: ProcessSamplerDeps = defaultProcessSa
         memoryTotal,
         cpuUsage: sampled.cpu,
         cpuThreads: deps.cores(),
+        cpuFrequencyMhz: sampled.cpuMhz,
         ...usages,
       }
     },

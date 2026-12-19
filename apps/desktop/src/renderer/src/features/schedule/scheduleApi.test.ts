@@ -24,6 +24,8 @@ describe('定时任务的时间文案', () => {
     expect(at('2026-12-21T09:00:00Z')).toBe('周一 09:00')
     const far = Date.parse('2026-12-24T09:00:00Z')
     expect(describeTime(far, 'UTC', now)).toBe(formatTime(far, 'UTC'))
+    // 跟随界面语言而不是系统语言，英文系统上的中文界面也用中文日期。
+    expect(formatTime(Date.parse('2026-12-16T22:29:00Z'), 'UTC')).toBe('2026/12/16 22:29')
   })
 
   it('周期写明星期与当天各次时刻，时区与本机不同时标出', () => {

@@ -485,8 +485,9 @@
 }
 
 .qn-group-title-details > .qn-source-tag {
-  /* 保留标签内边距，让地址文字与项目名对齐。 */
-  margin-left: calc(-1 * var(--qn-source-tag-padding));
+  /* 项目名下方只留文字，不画标签底，左边缘与项目名对齐。 */
+  padding-inline: 0;
+  background: none;
   max-width: none;
 }
 

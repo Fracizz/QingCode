@@ -76,6 +76,8 @@ function ThreadStatusIcon({ status, label }: { status: ThreadRowStatus | 'idle';
   )
 }
 
+// 来源图标是行尾的次要信息：平时降低饱和度，悬停或当前行恢复原色。
+const ROW_AGENT_CLASS = 'saturate-50 group-hover/thread-row:saturate-100 group-has-[>button[aria-current]]/thread-row:saturate-100'
 // 行内操作（悬停、键盘聚焦、菜单打开）出现时让位的行尾元素。
 const HIDE_ON_ROW_ACTIONS = 'group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden'
 
@@ -271,13 +273,13 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current,
           <Archive size={13} />
         </IconButton>
       </span>
-      <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
-        <RelativeTime at={entry.startedAt} />
-      </span>
       <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
         <SquareTerminal size={12} aria-hidden />
       </span>
-      {showAgent && <AgentIcon agent={entry.kind} size={12} />}
+      <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted tabular-nums', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
+        <RelativeTime at={entry.startedAt} />
+      </span>
+      {showAgent && <AgentIcon agent={entry.kind} size={12} className={ROW_AGENT_CLASS} />}
     </div>
     {confirmClose && (
       <Modal title={t('归档对话')} onClose={() => setConfirmClose(false)} width="max-w-md"
@@ -611,21 +613,6 @@ export const ThreadRow = memo(function ThreadRow({
                 <Archive size={13} />
               </IconButton>
             </span>
-            {/* 时间和分支标记一起给行内操作让位。 */}
-            {(thread.updatedAt > 0 || forked) && (
-              <span className={cn('flex shrink-0 items-center gap-(--qn-tree-row-inset) text-qn-muted', HIDE_ON_ROW_ACTIONS)}>
-                {thread.updatedAt > 0 && (
-                  <span className="text-[length:calc(var(--qn-session-font-size)_-_1px)]" aria-hidden="true">
-                    <RelativeTime at={thread.updatedAt} />
-                  </span>
-                )}
-                {forked && (
-                  <span role="img" aria-label={t('聊天分支')}>
-                    <GitBranch size={12} aria-hidden />
-                  </span>
-                )}
-              </span>
-            )}
             {terminalLink ? (
               // CLI 仍在运行：用状态绿标明存活，点击转到终端。
               <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
@@ -639,7 +626,18 @@ export const ThreadRow = memo(function ThreadRow({
                 <SquareTerminal size={12} aria-hidden />
               </span>
             )}
-            {showAgent && <AgentIcon agent={thread.agent} size={12} />}
+            {forked && (
+              <span role="img" className={cn('flex shrink-0 text-qn-muted', HIDE_ON_ROW_ACTIONS)} aria-label={t('聊天分支')}>
+                <GitBranch size={12} aria-hidden />
+              </span>
+            )}
+            {/* 时间紧邻固定宽度的 Agent 图标，各行右对齐成一列；终端和分支标记排在时间之前。 */}
+            {thread.updatedAt > 0 && (
+              <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted tabular-nums', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
+                <RelativeTime at={thread.updatedAt} />
+              </span>
+            )}
+            {showAgent && <AgentIcon agent={thread.agent} size={12} className={ROW_AGENT_CLASS} />}
           </div>
         </ContextMenu.Trigger>
         <ContextMenuContent className="min-w-52" onKeyDown={onMenuKeyDown}>

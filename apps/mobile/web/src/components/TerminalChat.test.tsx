@@ -852,6 +852,27 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
   expect(button('移除图片 a.png')).toBeUndefined()
 })
 
+it('多张图片按正文引用顺序发送，预览顺序一致，正文不追加附图编号', async () => {
+  const send = vi.fn().mockResolvedValue(true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  await mount()
+  flushXterm()
+  await terminalAction('上传文件')
+  await act(async () => {
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!
+    Object.defineProperty(input, 'files', { value: [new File(['a'], 'a.png', { type: 'image/png' }), new File(['b'], 'b.png', { type: 'image/png' })] })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await vi.waitFor(() => expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.upload')).toHaveLength(2))
+  })
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(chatInput(), '先看 [b.png] 再看 [a.png]')
+    chatInput().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(() => button('发送').click())
+  expect(send).toHaveBeenCalledWith('先看 [b.png] 再看 [a.png]', ['/work/pasted files/b.png', '/work/pasted files/a.png'],
+    expect.any(Function), ['data:image/png;base64,Yg==', 'data:image/png;base64,YQ=='])
+})
+
 it('终端回放超出缓冲时只在终端视图提示，聊天仍可翻阅历史', async () => {
   request.mockImplementation(async (_project, method) => {
     if (method === 'mobile.term.list') return { terminals: [terminal] }
@@ -1233,6 +1254,40 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
   }
 })
 
+it('编辑带图的已发消息时显示缩略图和图片标签，移除后只重新上传剩余图片', async () => {
+  const long = '12345678901234567890abcdefg.png'
+  const urls = ['YQ==', 'Yg==', 'Yw=='].map((data) => `data:image/png;base64,${data}`)
+  const note = (names: string[]) => '\n\n附图编号（按本条消息中图片的先后顺序）：\n' + names.map((name, index) => `${index + 1}. [${name}]`).join('\n')
+  const send = vi.fn().mockResolvedValue(true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, history: { hasUser: true, editable: new Set(['u']) },
+      items: [{ kind: 'user', id: 'u', text: `看 [a.png] [${long}] [c.png]${note(['a.png', long, 'c.png'])}`, images: urls }] }),
+    send, dispose() {},
+  }))
+  await mount('chat')
+  flushXterm()
+  await act(() => button('编辑消息').click())
+  const dialog = host.querySelector('dialog[aria-label="编辑并重发"]')!
+  const field = dialog.querySelector<HTMLTextAreaElement>('.qn-revision-editor textarea')!
+  const labels = () => [...dialog.querySelectorAll<HTMLElement>('.qn-composer-image-reference [data-label]')].map((item) => item.dataset.label)
+  expect(field.value).toBe(`看 [a.png] [${long}] [c.png]`)
+  expect(labels()).toEqual(['a.png', '12345678…abcdefg.png', 'c.png'])
+  expect([...dialog.querySelectorAll('.qn-composer-image img')].map((image) => image.getAttribute('src'))).toEqual(urls)
+  await act(() => dialog.querySelector<HTMLElement>('[data-inline-code="[c.png]"]')!.click())
+  expect(host.querySelector('[aria-label="图片位置"]')?.textContent).toBe('3 / 3')
+  await act(() => host.querySelector<HTMLButtonElement>('dialog[aria-label="c.png"] button[aria-label="关闭"]')!.click())
+  await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="移除图片 a.png"]')!.click())
+  expect(field.value).toBe(`看 [${long}] [c.png]`)
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, `只看 [${long}]`)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(dialog.querySelectorAll('.qn-composer-image')).toHaveLength(1)
+  await act(() => button('重新发送').click())
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(send).toHaveBeenCalledWith(`只看 [${long}]`, [`/work/pasted files/${long}`], expect.any(Function), [urls[1]])
+})
+
 it('手机发送途中切到其他终端，之后收到送达确认时清除原终端的草稿', async () => {
   const other = { ...terminal, termId: 'other-pty', agent: { kind: 'claude', sessionId: 'session-b' } }
   const previous = request.getMockImplementation()!
@@ -1462,6 +1517,47 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     expect(chatInput().value).toBe('')
   } finally {
     for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
+  }
+})
+
+it('重新编辑带图排队消息时显示短标签和缩略图，读不到的图片保留占位，标签与图片一起移除', async () => {
+  const long = '12345678901234567890abcdefg.png'
+  const images = ['/work/a/shot.png', '/work/b/shot.png', `/work/${long}`]
+  const queued = { ...state, working: true, canQueue: true, queueItems: [{ text: `看 [shot.png] [shot-2.png] [${long}]`, images }], queueVersion: 'v1' }
+  const finishQueueEdit = vi.fn().mockResolvedValue(true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push(queued), beginQueueEdit: async () => 'v1', finishQueueEdit, dispose() {},
+  }))
+  const read = vi.spyOn(client.getGateway(), 'rpc').mockImplementation(async (_connection, _method, raw) => {
+    const { path } = (raw as { params: { path: string } }).params
+    if (path === images[1]) throw new Error('forbidden')
+    return { path, content: 'YQ==', encoding: 'base64', size: 1, offset: 0, length: 1, truncated: false } as never
+  })
+  try {
+    useApp.setState({ connections: [{ id: 'desktop' }] as never })
+    await mount('chat')
+    flushXterm()
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送队列"] [aria-label="更多操作"]')!.click())
+    await act(() => button('重新编辑').click())
+    const field = host.querySelector<HTMLTextAreaElement>('[aria-label="排队消息正文"]')!
+    const editor = field.closest('.qn-composer')!
+    expect(field.value).toBe('看 [shot.png] [shot-2.png] [12345678…abcdefg.png]')
+    expect(editor.querySelectorAll('.qn-composer-image-reference')).toHaveLength(3)
+    expect(read).toHaveBeenCalledWith(expect.anything(), 'server.req',
+      { targetId: 'local', method: 'fs.read', params: { path: images[0], encoding: 'base64' } })
+    expect(editor.querySelectorAll('img.qn-composer-image-img')).toHaveLength(2)
+    expect(editor.querySelector('[role="img"][aria-label="shot-2.png"]')).not.toBeNull()
+    await act(() => button('移除图片 shot.png').click())
+    expect(field.value).toBe('看 [shot-2.png] [12345678…abcdefg.png]')
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '改看 [12345678…abcdefg.png]')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(button('移除图片 shot-2.png')).toBeUndefined()
+    await act(() => button('保存').click())
+    expect(finishQueueEdit).toHaveBeenCalledWith([{ text: `改看 [${long}]`, images: [images[2]] }], 'v1')
+  } finally {
+    read.mockRestore()
   }
 })
 
@@ -1890,11 +1986,22 @@ it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时保留
   })
   await act(() => publish({ ...state, blocked: true, writable: false, decision }))
   expect(scroll.scrollTop).toBe(100)
-  const card = scroll.querySelector<HTMLElement>('.qn-card.qn-approval[data-pending-card]')!
-  expect(card.textContent).toContain('请选择')
-  card.scrollIntoView = vi.fn()
-  await act(() => button(kind === 'question' ? '1 项待回答' : '1 项待审批').click())
-  expect(card.scrollIntoView).toHaveBeenCalledOnce()
+  if (kind === 'question') {
+    const panel = host.querySelector('[data-question-panel]')!
+    expect(panel.textContent).toContain('请选择')
+    expect(scroll.contains(panel)).toBe(false)
+    expect(scroll.querySelector('[role="radio"]')).toBeNull()
+    await act(() => panel.querySelector('button')!.click())
+    await act(() => [...scroll.querySelectorAll('button')].find((node) => node.textContent?.includes('去回答'))!.click())
+    expect(panel.querySelector('button')!.getAttribute('aria-expanded')).toBe('true')
+    expect(scroll.scrollTop).toBe(100)
+  } else {
+    const card = scroll.querySelector<HTMLElement>('.qn-card.qn-approval[data-pending-card]')!
+    expect(card.textContent).toContain('请选择')
+    card.scrollIntoView = vi.fn()
+    await act(() => button('1 项待审批').click())
+    expect(card.scrollIntoView).toHaveBeenCalledOnce()
+  }
   expect(respond).not.toHaveBeenCalled()
   await act(() => button('选项二').click())
   if (kind === 'question') {

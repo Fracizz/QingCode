@@ -76,7 +76,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const currentContext = useMessageFileContext()
   const context = attachmentContext ?? currentContext
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
-  const parsed = splitUserText(item.text, item.skills, item.images?.length)
+  const parsed = splitUserText(item.text, item.skills, item.images?.length, item.imageNames)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
   // 开头的技能命令会从正文拆出，复制时要补回。
@@ -187,7 +187,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   }
 
   return (
-    <div className="flex flex-col items-end gap-1.5">
+    <div className="group/msg flex flex-col items-end gap-1">
       {!item.pendingSteer && item.steering && <span className="text-ui-sm text-qn-muted">
         {item.steering === 'nextTurn' ? t('引导 · 下一轮') : t('引导 · 当前轮')}
       </span>}
@@ -328,7 +328,9 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
         </span>
       )}
       {edit === null && (pendingSteerLabel || timestamp || copyable.trim() || visible.length > 0 || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
-        <div className="flex h-6 items-center gap-1 text-ui-sm text-qn-muted">
+        // 与回复一致：发送时间和操作平时隐藏，悬停消息时显出；等待引导或可继续时常驻。
+        <div className={cn('-mt-1 mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-1 text-ui-sm text-qn-muted', !pendingSteerLabel && !continueAction && !copied &&
+          'opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100')}>
           {pendingSteerLabel && (
             <Tip label={pendingSteerLabel}>
               <span role="status" tabIndex={0} className="inline-flex size-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-qn-outline-hover">

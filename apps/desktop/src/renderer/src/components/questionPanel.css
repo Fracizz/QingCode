@@ -1,0 +1,27 @@
+[data-question-panel] .qn-input.qn-answer-field {
+  border: 1px solid var(--color-qn-outline);
+}
+
+/* 软键盘弹起后可用高度不足，允许操作区和题目一起滚动。 */
+@container (height >= 500px) {
+  [data-question-body]:has(> .qn-question-actions):not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  [data-question-body] > .qn-question-fields {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 10px 12px;
+  }
+
+  [data-question-body] > .qn-question-actions {
+    flex-shrink: 0;
+    margin-top: 0;
+    padding: 6px 12px 8px;
+    border-top: 1px solid var(--color-qn-border);
+  }
+}

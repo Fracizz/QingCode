@@ -32,8 +32,6 @@ const rules: Rule[] = [
     good: ['text-qn-warn', 'bg-qn-danger/10', 'text-white', 'from-qn-bg'],
     allow: {
       [`${desktopUi}/components/ConnectionQr.tsx`]: '二维码必须是白底才能扫',
-      [`${desktopUi}/components/DialogFrame.tsx`]: '弹窗遮罩，各主题都压暗背景',
-      [`${desktopUi}/features/palette/CommandPalette.tsx`]: '弹窗遮罩，各主题都压暗背景',
     },
   },
   {

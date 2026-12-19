@@ -471,6 +471,92 @@ describe('终端模型菜单', () => {
   })
 })
 
+describe('目标支持直接切换思考强度', () => {
+  const receipt = (level: string, note = 'saved as your default for new sessions') => [
+    '❯ /effort ' + level, '  ⎿  Set effort level to ' + level + ' (' + note + '): Comprehensive', '     implementation', ...prompt(),
+  ]
+  async function direct(after: (level: string) => string[]) {
+    const f = fixture()
+    f.page.effortCommand = true
+    const write = f.input.getMockImplementation()!
+    let text = ''
+    f.input.mockImplementation(async (params) => {
+      const result = await write(params)
+      if (params.action === 'command') text = params.text!
+      if (params.action === 'submit' && text.startsWith('/effort ')) f.show(after(text.slice('/effort '.length)))
+      return result
+    })
+    // 首次回读早于设置能力，等下一次回读带上。
+    await vi.advanceTimersByTimeAsync(1200)
+    return f
+  }
+
+  it.each([['high', undefined], ['max', 'this session only']])('点选 %s 只提交一条带档位的命令，按回执更新', async (level, note) => {
+    const f = await direct((value) => receipt(value, note))
+    expect(await f.run(f.chat.setModelOption('reported', { effort: level }))).toBe(true)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(f.actions()).toEqual(['command', 'submit'])
+    expect(f.input.mock.calls[0]?.[0].text).toBe('/effort ' + level)
+    expect(f.state()).toMatchObject({ effort: level, error: null, picker: undefined, writable: true, sending: false })
+    f.chat.dispose()
+  })
+
+  it('输入框先清空、回执稍后才画出时继续等待', async () => {
+    const f = await direct((level) => {
+      setTimeout(() => f.show(receipt(level)), 900)
+      return prompt()
+    })
+    const selected = f.chat.setModelOption('reported', { effort: 'low' })
+    await vi.advanceTimersByTimeAsync(600)
+    expect(f.state()).toMatchObject({ sending: true, effort: undefined })
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(await selected).toBe(true)
+    expect(f.state()).toMatchObject({ effort: 'low', error: null })
+    f.chat.dispose()
+  })
+
+  it.each(['环境变量覆盖', '回执档位不同'])('%s时不报成功，也不重发', async (reason) => {
+    const f = await direct(() => reason === '回执档位不同' ? receipt('medium') : ['❯ /effort low',
+      '  ⎿  Not applied: CLAUDE_CODE_EFFORT_LEVEL=high overrides effort this session, and low is session-only', ...prompt()])
+    const selected = f.chat.setModelOption('reported', { effort: 'low' })
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(await selected).toBe(false)
+    expect(f.actions()).toEqual(['command', 'submit'])
+    expect(f.state().effort).not.toBe('low')
+    expect(f.state().error).toBeTruthy()
+    f.chat.dispose()
+  })
+
+  it('CLI 要求重读历史时仍由用户确认', async () => {
+    const f = await direct((level) => confirmation(false, level))
+    expect(await f.run(f.chat.setModelOption('reported', { effort: 'low' }))).toBe(true)
+    expect(f.actions()).toEqual(['command', 'submit'])
+    expect(f.state().picker).toEqual({ kind: 'confirm', setting: 'effort', target: 'low' })
+    const write = f.input.getMockImplementation()!
+    f.input.mockImplementation(async (params) => {
+      const result = await write(params)
+      if (params.action === 'confirmSwitch') f.show(receipt('low'))
+      return result
+    })
+    expect(await f.run(f.chat.pickCommand('confirm'))).toBe(true)
+    expect(f.actions()).toEqual(['command', 'submit', 'confirmSwitch'])
+    expect(f.state()).toMatchObject({ effort: 'low', error: null, picker: undefined })
+    f.chat.dispose()
+  })
+
+  it('打开面板后选择其他档位，先退出面板再直接提交', async () => {
+    const f = await direct((level) => receipt(level))
+    await f.open()
+    expect(f.state().picker).toMatchObject({ kind: 'effort', selected: 'high' })
+    const selected = f.chat.pickCommand('low')
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await selected).toBe(true)
+    expect(f.actions()).toEqual(['command', 'submit', 'cancelPicker', 'command', 'submit'])
+    expect(f.state()).toMatchObject({ effort: 'low', error: null, picker: undefined })
+    f.chat.dispose()
+  })
+})
+
 describe('本次聊天命令的交互归属', () => {
   it('逐步观察档位，仅保存当前会话，二次确认必须再点一次', async () => {
     const f = fixture()

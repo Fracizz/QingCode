@@ -34,8 +34,8 @@ declare global {
       isSmoke: boolean
       platform: string
       pathForFile?: (file: File) => string
-      /** 让主进程把系统窗口按钮（titleBarOverlay）和窗口底色切到对应主题 */
-      setTheme?: (theme: 'dark' | 'gray' | 'light') => void
+      /** 让主进程把系统窗口按钮（titleBarOverlay）和窗口底色切到对应主题；scrim 是当前弹窗遮罩的不透明度（0 到 1），窗口按钮随之压暗 */
+      setTheme?: (theme: 'dark' | 'gray' | 'light', scrim: number) => void
       setLocale?: (locale: 'zh' | 'en') => void
       /**
        * 阻止系统休眠（主进程 powerSaveBlocker 'prevent-app-suspension'）。

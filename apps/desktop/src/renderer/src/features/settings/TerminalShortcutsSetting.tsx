@@ -7,10 +7,10 @@ import {
   terminalShortcutConflict,
   type TerminalShortcutBar,
 } from '../../../../shared/terminalShortcuts'
-import { Checkbox } from '../../components/ui'
 import { Tip } from '../../components/primitives'
 import { cn } from '../../lib/cn'
 import { APP_TERMINAL_SHORTCUTS, saveTerminalShortcutBar, useTerminalShortcutBar } from '../terminal/terminalShortcutBarState'
+import { SwitchField } from './fields'
 import { settingText } from './settingsModel'
 import { openTerminalShortcutManager } from './terminalShortcutManagerState'
 
@@ -38,7 +38,7 @@ export function TerminalShortcutsSetting() {
   const rest = bar.keys.length - preview.length
 
   return (
-    <section aria-labelledby={headingId} className="border-b border-qn-card-divider py-3 last:border-b-0">
+    <section aria-labelledby={headingId} className="qn-setting-row py-3">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 id={headingId} className="text-ui-md font-medium text-qn-text">{settingText('terminalShortcuts').title}</h3>
@@ -49,9 +49,8 @@ export function TerminalShortcutsSetting() {
         </button>
       </div>
       <div className="mt-2">
-        <Checkbox checked={!bar.collapsed} onChange={(shown) => void saveTerminalShortcutBar({ ...bar, collapsed: !shown })}>
-          {t('在终端底部显示快捷键栏')}
-        </Checkbox>
+        <SwitchField label={t('在终端底部显示快捷键栏')} checked={!bar.collapsed}
+          onChange={(shown) => void saveTerminalShortcutBar({ ...bar, collapsed: !shown })} />
       </div>
       {bar.keys.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label={t('终端快捷键预览')} role="group">

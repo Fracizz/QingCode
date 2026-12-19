@@ -49,6 +49,68 @@ it('Markdown 文件默认显示预览，可切到源码再切回', async () => {
   }
 })
 
+it('README 中的居中标题、图标、徽章和导航正常渲染，源码仍保留标签', async () => {
+  const state = viewer('/repo/README.zh-CN.md', 5)
+  const text = [
+    '<p align="center">', '  <img src="./branding/icon.svg" alt="图标" width="96" />', '</p>', '',
+    '<h1 align="center">QingCode</h1>', '',
+    '<p align="center"><a href="./帮助.md"><strong>帮助</strong></a> · <a href="#快速开始">开始</a></p>', '',
+    '<a href="https://example.org"><img src="https://example.org/badge?v=1&amp;l=2" alt="版本"></a>', '',
+    '## 快速开始', '', '混排 <b>加粗 **重点**</b> 和 `<p>`。',
+  ].join('\n')
+  state.file!.content = text
+  useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
+    host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
+  const read = vi.spyOn(client, 'serverRpc').mockResolvedValue({ encoding: 'base64', content: 'PHN2Zy8+' })
+  const { host, root } = await mount(state)
+  try {
+    const preview = host.querySelector('.qn-markdown-file')!
+    expect(preview.querySelector('h1[align="center"][data-qn-source-start="5"]')?.textContent).toBe('QingCode')
+    expect(read).toHaveBeenCalledWith(expect.objectContaining({ id: 'pc' }), {
+      targetId: 't', method: 'fs.read', params: { path: '/repo/branding/icon.svg', encoding: 'base64' },
+    })
+    expect(preview.querySelector('p[align="center"] img[width="96"]')?.getAttribute('src')).toBe('data:image/svg+xml;base64,PHN2Zy8+')
+    expect(preview.querySelector('[role=link] strong')?.textContent).toBe('帮助')
+    const badge = preview.querySelector('a[href="https://example.org"] img')!
+    expect(badge.getAttribute('src')).toBe('https://example.org/badge?v=1&l=2')
+    await act(() => { badge.dispatchEvent(new Event('error')) })
+    expect(preview.querySelector('a[href="https://example.org"]')?.textContent).toBe('版本')
+    const jump = vi.spyOn(preview.querySelector('h2')!, 'scrollIntoView')
+    await act(() => preview.querySelector<HTMLAnchorElement>('a[href^="#"]')!.click())
+    expect(jump).toHaveBeenCalledWith({ block: 'start' })
+    expect(preview.querySelector('b strong')?.textContent).toBe('重点')
+    expect(preview.querySelector('code')?.textContent).toBe('<p>')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
+    expect(host.querySelector('.qn-code')?.textContent).toContain('<h1 align="center">QingCode</h1>')
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
+it('预览只保留安全的排版，脚本、事件和危险地址不生效，围栏里的 HTML 仍是代码', async () => {
+  const state = viewer('/repo/doc.md')
+  state.file!.content = [
+    '<div style="position:fixed" onclick="bad()" id="other"><script>bad()</script><iframe src="bad"></iframe>',
+    '<style>body{display:none}</style><a href="javascript:bad()">文字</a>',
+    '<img src="data:text/html,bad" onerror="bad()"><img src="../private.png" alt="跨目录"></div>', '',
+    '```html', '<h1>示例</h1>', '```', '', '**正文**',
+  ].join('\n')
+  useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
+    host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
+  const read = vi.spyOn(client, 'serverRpc')
+  const { host, root } = await mount(state)
+  try {
+    const preview = host.querySelector('.qn-markdown-file')!
+    expect(preview.querySelector('script, iframe, style, [style], [onclick], [onerror], #other, a, img, h1')).toBeNull()
+    expect(read).not.toHaveBeenCalled()
+    expect(preview.textContent).not.toContain('bad()')
+    expect(preview.querySelector('pre')?.textContent).toContain('<h1>示例</h1>')
+    expect(preview.querySelector('strong')?.textContent).toBe('正文')
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
 it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可切回完整源码', async () => {
   const state = viewer('/repo/preview.html')
   const html = `<style>summary { color: purple }</style><div class="viz-carousel">
@@ -225,6 +287,28 @@ it('下载入口只匹配同一目标上的项目目录', async () => {
     expect(host.textContent).not.toContain('下载')
   } finally {
     await act(() => root.unmount())
+  }
+})
+
+it('从终端打开其他项目的文件时查询该目标的项目，仍可下载', async () => {
+  vi.stubGlobal('QnNative', { postMessage: vi.fn() })
+  useApp.setState({
+    activeId: 'pc',
+    connections: [{ host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token', id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0 }],
+    projects: [],
+  })
+  const rpc = vi.spyOn(client.getGateway(), 'rpc').mockResolvedValue([
+    { id: 'p', targetId: 't', name: 'repo', path: 'D:\\code\\repo', lastOpenedAt: 0 },
+  ])
+  const { host, root } = await mount(viewer('D:/code/repo/release/app.apk'))
+  try {
+    expect(rpc).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'pc' }), 'projects.list', { targetId: 't' })
+    expect(host.textContent).toContain('下载')
+    await act(() => useApp.setState({ viewer: viewer('D:/other/app.apk') }))
+    expect(host.textContent).not.toContain('下载')
+  } finally {
+    await act(() => root.unmount())
+    rpc.mockRestore()
   }
 })
 

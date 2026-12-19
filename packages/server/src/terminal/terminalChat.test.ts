@@ -55,13 +55,34 @@ it('只允许支持快速模式的终端发送明确的开关命令，接管后�
 describe('Claude 会话级思考强度', () => {
   it('只在支持查询且 Hook 确认空闲时接受只读档位命令', () => {
     expect(() => setup('/effort status')).toThrow()
-    expect(() => setup('/effort high', false, false, true)).toThrow()
     const { send, written } = setup('/effort status', false, false, true)
     expect(written).toEqual(['\x1b[200~/effort status\x1b[201~', '\r'])
     expect(() => send('command', { text: '/effort status' }, { source: 'output', state: 'idle' })).toThrow()
     send('command', { text: '/effort status' })
     expect(() => send('submit', {}, { source: 'hook', state: 'blocked' })).toThrow()
     expect(written).toHaveLength(3)
+  })
+
+  it('直接提交档位只接受固定档位和 Hook 确认的空闲，之后只能回应重读历史确认', () => {
+    for (const text of ['/effort auto', '/effort ultracode', '/effort high low', '/effort high\n/logout']) {
+      expect(() => setup(text)).toThrow()
+    }
+    const { chat, send, written } = setup('/effort medium')
+    expect(written).toEqual(['\x1b[200~/effort medium\x1b[201~', '\r'])
+    expect(() => send('confirmSwitch')).toThrow()
+    chat.output(confirm(false))
+    expect(() => send('effortLeft')).toThrow()
+    send('confirmSwitch')
+    expect(written.slice(2)).toEqual(['1'])
+    expect(() => send('command', { text: '/effort low' }, { source: 'output', state: 'idle' })).toThrow()
+  })
+
+  it.each(['', '❯ 1. Yes'])('2.1.353 首次打开面板后顺带重画版本横幅，仍可操作面板 %s', (extra) => {
+    const { chat, send, written } = setup('/effort')
+    chat.output(effort + '\x1b[2;2H▐▛███▛█\x1b[3CClaude\x1b[1CCode\x1b[1Cv2.1.353\r\n▝▜██████▀\x1b[2COpus\x1b[1C5.5 with high effort · Claude Max' + extra)
+    if (extra) expect(() => send('cancelPicker')).toThrow()
+    else send('cancelPicker')
+    expect(written.slice(2)).toEqual(extra ? [] : ['\x1b'])
   })
 
   it('切模型清空旧档位，新模型的 Hook 优先于延迟到达的历史回执', () => {
@@ -546,13 +567,37 @@ describe('聊天提交回执与输入归属', () => {
     expect(chat.ended).toBe(true)
   })
 
-  it('会话切换或用户在终端接管时作废待确认的提交', () => {
+  it.each(['\r', 'x\r', '\x1b', '\x03'])('用户在终端按回车或控制键 %j 时作废待确认的提交', (keys) => {
     const { chat, send } = ready()
     send('paste', { text: '继续' })
     send('submit')
-    chat.takeOver('x')
+    chat.takeOver(keys)
     chat.hook({ name: 'UserPromptSubmit', sessionId })
     expect(chat.submitted).toBeUndefined()
+  })
+
+  it('回车写出后用户紧接着在终端打下一句，仍确认本次提交，打的字按手写草稿保留', () => {
+    vi.useFakeTimers()
+    const chat = new ClaudeTerminalChat(undefined, false, true, false, false, false, true)
+    chat.hook({ name: 'SessionStart', sessionId })
+    const send = (action: TerminalChatInputParams['action'], text?: string) => chat.input(parseChatInput({
+      termId: 'term-1', sessionId, action, sendId: 'mine', revision: chat.revision, text,
+    }), { source: 'hook', state: 'idle' }, () => {})
+    send('paste', '继续')
+    send('submit')
+    chat.takeOver('下')
+    chat.takeOver('\x7f')
+    expect(chat.acceptsNewInput).toBe(false)
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    expect(chat.submitted).toBe('mine')
+    expect(chat.acceptsNewInput).toBe(true)
+    expect(chat.canClearSentPrompt).toBe(false)
+
+    // 打的字随后由用户自己发出，不再算聊天的提交。
+    chat.takeOver('\r')
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    expect(chat.submitted).toBeUndefined()
+    expect(chat.canClearSentPrompt).toBe(true)
   })
 
   it('CLI 没收下回车或粘贴后断线时，待确认的提交和输入归属到期释放', () => {

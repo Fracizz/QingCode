@@ -99,7 +99,7 @@ export function CreateProjectDialog({
         <div className="flex flex-wrap justify-end gap-2">
           <button className="qn-button-subtle" type="button" disabled={saving} onClick={onClose}>{t('取消')}</button>
           <button
-            className="qn-button bg-qn-text text-qn-bg hover:bg-qn-text/90"
+            className="qn-button"
             type="submit"
             form={formId}
             disabled={!canSubmit}

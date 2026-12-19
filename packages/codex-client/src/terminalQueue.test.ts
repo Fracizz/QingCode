@@ -117,7 +117,7 @@ describe('终端聊天双端排队', () => {
     expect(a.state.queued).toEqual([])
   })
 
-  it('重新编辑保持原位置，图片按最终顺序统一编号，正文和图片一起确认', async () => {
+  it('重新编辑保持原位置，图片按最终引用顺序提交且不加编号，正文和图片一起确认', async () => {
     const { a } = pair()
     await a.q.add('第一张 [a.png]', ['/a.png'], 'turn')
     await a.q.add('第二张 [b.png]', ['/b.png'], 'turn')
@@ -129,7 +129,7 @@ describe('终端聊天双端排队', () => {
     await a.q.replace([...a.state.queueItems!].reverse(), a.q.version)
     const send = vi.fn(async () => true)
     await a.q.send(send, 'turn')
-    expect(send).toHaveBeenCalledWith('第二张 [b.png]\n\n修改 [a.png]\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [b.png]\n2. [a.png]',
+    expect(send).toHaveBeenCalledWith('第二张 [b.png]\n\n修改 [a.png]',
       expect.objectContaining({ images: ['/b.png', '/a.png'], turn: 'turn' }))
     expect(a.delivered).toHaveBeenCalledExactlyOnceWith(['/b.png', '/a.png'])
     expect(a.state.queued).toEqual([])

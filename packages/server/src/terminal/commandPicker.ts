@@ -126,6 +126,8 @@ export class CommandPicker {
     if (this.stage === 'effort') {
       text = text.replace(/^(?:max|[xhig\x08])+(?=─*▲|‹)/u, '').replace(/(?<=[\dl])(?:max|[xhig\x08])+$/u, '')
     }
+    // 首次打开面板时，CLI 可能顺带重画屏幕顶部的 Logo 与版本横幅，它们排在完整底栏之后，不属于面板。
+    if (this.stage === 'effort') text = text.replace(/(?<=l)[▐▛█▝▜▘]*ClaudeCodev\d+\.\d+\.\d+[^❯]{0,300}$/u, '')
     const panel = text.split(/▔+|─{8,}(?=Ef|Sw|Ch)/u).at(-1)!
     // 只接受用户关闭本次临时提问。其他面板、历史选择和分支快捷键均不代发。
     if (this.stage === 'sideQuestion') {

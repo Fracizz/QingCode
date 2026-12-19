@@ -1,6 +1,7 @@
 package com.qingcode.next;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -56,6 +57,8 @@ public final class PureLogicTest {
     check(DeviceNameRules.headerValue("小米 14+").equals("%E5%B0%8F%E7%B1%B3%2014%2B"), "device name header");
     verifyHubLogin();
     verifyDownloadInputs();
+    verifyProjectFileTransfer();
+    verifyApkTransfer();
     verifyApkSigners();
     verifyReleaseUrls();
     verifyLanguageRules();
@@ -186,12 +189,84 @@ public final class PureLogicTest {
     check(NativeFileRules.imagePreset("low").keepOriginal && !NativeFileRules.imagePreset("medium").keepOriginal, "low keeps originals");
   }
 
+  private static void verifyProjectFileTransfer() throws Exception {
+    int block = NativeFileRules.DATA_CHUNK_BYTES;
+    for (int size : new int[] { 0, 1, block, block + 1, 2 * block }) {
+      byte[] file = new byte[size];
+      if (size > 0) file[size - 1] = 42;
+      ByteArrayOutputStream saved = new ByteArrayOutputStream();
+      int[] requests = { 0 };
+      ProjectFileTransfer.copy(size, (offset, version) -> {
+        // 模拟最后一个有效分块到达后立即断网，空文件只允许首次读取。
+        if (requests[0] > 0 && offset >= size) throw new IOException("offline after last chunk");
+        check(offset == requests[0]++ * block, "sequential offsets");
+        check(offset == 0 ? version == null : "v1".equals(version), "reuse initial version");
+        byte[] data = Arrays.copyOfRange(file, (int) offset, Math.min((int) offset + block, size));
+        return new ProjectFileTransfer.Chunk(size, "v1", data.length, Base64.getEncoder().encodeToString(data));
+      }, saved, written -> check(written == saved.size(), "report only written bytes"));
+      check(requests[0] == Math.max(1, (size + block - 1) / block), "no end-of-file request");
+      check(Arrays.equals(saved.toByteArray(), file), "complete file after disconnect");
+    }
+
+    String first = Base64.getEncoder().encodeToString(new byte[block]);
+    int size = block + 1;
+    for (ProjectFileTransfer.Chunk invalid : new ProjectFileTransfer.Chunk[] {
+      new ProjectFileTransfer.Chunk(size, "v2", 1, "AQ=="),
+      new ProjectFileTransfer.Chunk(size + 1, "v1", 1, "AQ=="),
+      new ProjectFileTransfer.Chunk(size, "v1", 0, ""),
+      new ProjectFileTransfer.Chunk(size, "v1", 1, "AQI=")
+    }) {
+      ByteArrayOutputStream saved = new ByteArrayOutputStream();
+      try {
+        ProjectFileTransfer.copy(size, (offset, version) ->
+          offset == 0 ? new ProjectFileTransfer.Chunk(size, "v1", block, first) : invalid, saved, written -> {});
+        throw new AssertionError("accepted invalid final chunk");
+      } catch (BridgeException expected) {
+        check(saved.size() == block, "reject invalid final chunk before writing");
+      }
+    }
+  }
+
   private static void rejectsDownloadChunk(String raw) {
     try {
       NativeFileRules.decodeChunk(raw);
       throw new AssertionError("accepted invalid download chunk");
     } catch (BridgeException expected) {
       check("bad_request".equals(expected.code), "invalid download chunk error");
+    }
+  }
+
+  private static void verifyApkTransfer() throws Exception {
+    byte[] bytes = new byte[64 * 1024 + 1];
+    bytes[bytes.length - 1] = 42;
+    InputStream fixed = new ByteArrayInputStream(bytes) {
+      @Override public synchronized int read(byte[] buffer, int offset, int count) {
+        if (available() == 0) throw new AssertionError("waited for EOF after Content-Length");
+        return super.read(buffer, offset, count);
+      }
+    };
+    ByteArrayOutputStream saved = new ByteArrayOutputStream();
+    long length = ApkTransfer.length(bytes.length, bytes.length);
+    ApkTransfer.copy(fixed, saved, length, true, () -> false, count -> check(count == saved.size(), "APK progress"));
+    check(Arrays.equals(bytes, saved.toByteArray()), "fixed length APK without EOF");
+
+    saved.reset();
+    ApkTransfer.copy(new ByteArrayInputStream(bytes), saved, -1, false, () -> false, null);
+    check(Arrays.equals(bytes, saved.toByteArray()), "unknown length APK");
+    try {
+      ApkTransfer.length(3, 4);
+      throw new AssertionError("accepted conflicting Content-Length");
+    } catch (BridgeException error) {
+      check("update_size".equals(error.code), "APK response size mismatch");
+    }
+    for (int size : new int[] { 0, 2, 4 }) {
+      try {
+        ApkTransfer.copy(new ByteArrayInputStream(new byte[size]), new ByteArrayOutputStream(),
+          3, size < 3, () -> false, null);
+        throw new AssertionError("accepted wrong APK size");
+      } catch (BridgeException error) {
+        check("update_size".equals(error.code), "incomplete or oversized APK");
+      }
     }
   }
 

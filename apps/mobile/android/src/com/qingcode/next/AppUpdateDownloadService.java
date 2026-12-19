@@ -20,6 +20,7 @@ public final class AppUpdateDownloadService extends Service {
   private static final int RESULT_ID = 5;
   private static Download current;
 
+  private final DownloadWakeLock wakeLock = new DownloadWakeLock();
   private final Handler main = new Handler(Looper.getMainLooper());
   private Thread worker;
 
@@ -122,6 +123,7 @@ public final class AppUpdateDownloadService extends Service {
       stopForeground(STOP_FOREGROUND_REMOVE);
       stopSelf(startId);
     } else {
+      wakeLock.keepAwake(this);
       worker = new Thread(() -> runDownload(download, startId), "qn-apk-download");
       worker.start();
     }
@@ -143,11 +145,17 @@ public final class AppUpdateDownloadService extends Service {
     final boolean failed = download.error != null;
     final boolean available = download.result != null && download.result.optBoolean("available");
     main.post(() -> {
-      if (stopSelfResult(startId)) stopForeground(STOP_FOREGROUND_REMOVE);
-      if (!failed && !available) return;
-      int title = failed ? R.string.download_failed : R.string.update_download_done;
-      getSystemService(NotificationManager.class).notify(RESULT_ID,
-        notification(format(title, download.version())).setAutoCancel(true).build());
+      try {
+        if (!failed && !available) return;
+        int title = failed ? R.string.download_failed : R.string.update_download_done;
+        getSystemService(NotificationManager.class).notify(RESULT_ID,
+          notification(format(title, download.version())).setAutoCancel(true).build());
+      } catch (SecurityException ignored) {
+        // 系统限制通知时仍可在应用内查询校验结果。
+      } finally {
+        // 结果发出后才退出前台，避免进程在最后一步被挂起。
+        if (stopSelfResult(startId)) stopForeground(STOP_FOREGROUND_REMOVE);
+      }
     });
   }
 
@@ -167,6 +175,7 @@ public final class AppUpdateDownloadService extends Service {
 
   @Override public void onDestroy() {
     if (worker != null) worker.interrupt();
+    wakeLock.release();
     super.onDestroy();
   }
 

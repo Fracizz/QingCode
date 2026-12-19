@@ -1,12 +1,27 @@
+/*
+ * 分类色只标识类别，不借用警告色和危险色。两种输入同为蓝色系，缓存读取更浅。
+ * 相邻两段在色觉障碍下仍可区分，图例同时给出名称和数值。
+ */
 .qn-usage-visual {
+  --qn-usage-input: #3b74ee;
+  --qn-usage-output: #14a394;
+  --qn-usage-cache-read: #6f9fe8;
+  --qn-usage-cache-write: #8b63f0;
   display: grid;
   min-width: 0;
   gap: 8px;
-  padding: 10px;
+  padding: 10px 12px;
   border-radius: var(--radius-lg);
-  background: var(--color-qn-field);
+  background: var(--qn-usage-surface, var(--color-qn-field));
   color: var(--color-qn-muted);
   font-size: 12px;
+}
+
+[data-theme="light"] .qn-usage-visual {
+  --qn-usage-input: #2563eb;
+  --qn-usage-output: #0c9b8a;
+  --qn-usage-cache-read: #5b9bea;
+  --qn-usage-cache-write: #7a5af8;
 }
 
 .qn-usage-visual figcaption {
@@ -79,17 +94,17 @@
 .qn-usage-visual [data-level="1"] { background: color-mix(in srgb, var(--color-qn-accent) 28%, var(--color-qn-field)); }
 .qn-usage-visual [data-level="2"] { background: color-mix(in srgb, var(--color-qn-accent) 52%, var(--color-qn-field)); }
 .qn-usage-visual [data-level="3"] { background: color-mix(in srgb, var(--color-qn-accent) 76%, var(--color-qn-field)); }
-.qn-usage-visual [data-level="4"],
-.qn-usage-visual [data-category="input"] { background: var(--color-qn-accent); }
-.qn-usage-visual [data-category="output"] { background: var(--color-qn-text); }
-.qn-usage-visual [data-category="cacheRead"] { background: var(--color-qn-warn); }
-.qn-usage-visual [data-category="cacheWrite"] { background: var(--color-qn-danger); }
+.qn-usage-visual [data-level="4"] { background: var(--color-qn-accent); }
+.qn-usage-visual [data-category="input"] { background: var(--qn-usage-input); }
+.qn-usage-visual [data-category="output"] { background: var(--qn-usage-output); }
+.qn-usage-visual [data-category="cacheRead"] { background: var(--qn-usage-cache-read); }
+.qn-usage-visual [data-category="cacheWrite"] { background: var(--qn-usage-cache-write); }
 .qn-usage-visual [data-category="other"] { background: var(--color-qn-muted); }
 
 .qn-usage-stack {
   position: relative;
   display: grid;
-  grid-auto-columns: minmax(40px, 1fr);
+  grid-auto-columns: minmax(36px, 1fr);
   grid-auto-flow: column;
   gap: 2px;
   min-width: 0;
@@ -110,6 +125,7 @@
 .qn-usage-stack-col {
   display: flex;
   flex-direction: column-reverse;
+  gap: 1px;
   width: min(66%, 24px);
   border-radius: 2px 2px 0 0;
   overflow: hidden;

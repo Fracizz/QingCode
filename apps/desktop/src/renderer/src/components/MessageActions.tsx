@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Check, Copy, ImageIcon, MoreHorizontal, Split } from 'lucide-react'
 import { claudeModelName, t } from '@qn/codex-client'
 import { copyPng } from '../features/composer/imageClipboard'
@@ -8,18 +8,23 @@ import { markdownToPlainText } from '../lib/markdown'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from './primitives'
 import { IconButton } from './ui'
 
-/** 回复下方的操作条：平时半隐，悬停消息时显出（参考 Codex），避免每条回复都挂一排按钮。 */
+/**
+ * 回复下方的操作条和完成时间：平时隐藏，悬停消息时显出（参考 Codex），避免每条回复都挂一排按钮。
+ * 在消息流中占用条目间距（见 messageSpacing），隐藏时正文与下一条之间不留大片空白。
+ */
 export function MessageActions({
   markdown,
   contentRef,
   model,
   onContinue,
+  time,
 }: {
   markdown: string
   /** 已渲染的正文，复制为图片时按它排版。 */
   contentRef?: RefObject<HTMLElement | null>
   model?: string
   onContinue?: () => void
+  time?: ReactNode
 }) {
   const [feedback, setFeedback] = useState<{ ok?: boolean; label: string } | null>(null)
   const latestCopy = useRef(0)
@@ -56,13 +61,13 @@ export function MessageActions({
 
   return (
     <div data-feedback={Boolean(feedback)}
-      className="mt-1 flex h-7 items-center gap-0.5 text-ui-sm text-qn-muted opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100 data-[feedback=true]:opacity-100">
-      <IconButton label={t('复制 Markdown 原文')} className="h-7 w-7" onClick={() => void copy(markdown, t('已复制'))}>
+      className="mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-0.5 text-ui-sm text-qn-muted opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100 data-[feedback=true]:opacity-100">
+      <IconButton label={t('复制 Markdown 原文')} size="sm" onClick={() => void copy(markdown, t('已复制'))}>
         {feedback?.ok ? <Check size={14} className="text-qn-ok" /> : <Copy size={14} />}
       </IconButton>
       <Menu>
         <MenuTrigger asChild>
-          <IconButton label={t('更多操作')} className="h-7 w-7">
+          <IconButton label={t('更多操作')} size="sm">
             <MoreHorizontal size={15} />
           </IconButton>
         </MenuTrigger>
@@ -83,6 +88,7 @@ export function MessageActions({
           )}
         </MenuContent>
       </Menu>
+      {time}
       <span role="status" className={cn('ml-1', feedback?.ok ? 'text-qn-ok' : feedback?.ok === false && 'text-qn-danger')}>{feedback?.label}</span>
     </div>
   )

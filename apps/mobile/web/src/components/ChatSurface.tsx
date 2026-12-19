@@ -28,12 +28,13 @@ export function ChatHeader({ title, project, agent, status, switchSession, viewS
 }
 
 /** 队列与输入框和消息区是同级区域，输入框的浮层可以越过队列。 */
-export function ChatSurface({ surfaceRef, font, reading, queue, notices, composer, inert, covered, className }: {
+export function ChatSurface({ surfaceRef, font, reading, queue, notices, questions, composer, inert, covered, className }: {
   surfaceRef?: Ref<HTMLDivElement>
   font: number
   reading: ReactNode
   queue: ReactNode
   notices?: ReactNode
+  questions?: ReactNode
   composer: ReactNode
   inert?: boolean
   covered?: boolean
@@ -44,6 +45,7 @@ export function ChatSurface({ surfaceRef, font, reading, queue, notices, compose
     {reading}
     {queue}
     {notices && <div className="qn-chat-notices qn-scroll">{notices}</div>}
+    {questions}
     {composer}
   </div>
 }

@@ -21,7 +21,7 @@ export function ChatMainHeaderFrame({ project, children, terminal }: {
 }
 
 export function ChatHeaderTools({ children }: { children: ReactNode }) {
-  return <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5 rounded-xl bg-qn-panel p-0.5">{children}</div>
+  return <div className="qn-toolbar qn-chat-tools flex shrink-0 items-center gap-0.5">{children}</div>
 }
 
 export function ChatSideHeader({ title, subtitle, tools }: { title: string; subtitle: ReactNode; tools: ReactNode }) {
@@ -36,8 +36,9 @@ export function ChatSideHeader({ title, subtitle, tools }: { title: string; subt
 }
 
 /** 待发队列和提示可滚动，输入框及其向上展开的菜单保留在独立区域。 */
-export function ChatInputArea({ children, composer, inert }: {
+export function ChatInputArea({ children, composer, questions, inert }: {
   children: ReactNode
+  questions?: ReactNode
   composer: ReactNode
   inert?: boolean
 }) {
@@ -45,6 +46,7 @@ export function ChatInputArea({ children, composer, inert }: {
     <div className="qn-scroll min-h-0 max-h-[25cqh] overflow-x-hidden overflow-y-auto overscroll-contain empty:hidden" inert={inert}>
       {children}
     </div>
+    {questions}
     {composer}
   </div>
 }

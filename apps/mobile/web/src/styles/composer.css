@@ -51,6 +51,14 @@
   object-fit: cover;
 }
 
+/* 没有预览时用同尺寸的图标占位，读到图片后不会挤动输入框。 */
+.qn-composer-image-empty {
+  display: grid;
+  place-items: center;
+  background: var(--color-qn-raised);
+  color: var(--color-qn-muted);
+}
+
 /* 触控区 28px，可见圆 20px（背景裁到内容区），压在缩略图右上角。 */
 .qn-composer-image-remove {
   position: absolute;
@@ -217,7 +225,7 @@
   z-index: -1;
   inset: 4px 0;
   border-radius: var(--qn-radius);
-  background: var(--color-qn-control);
+  background: var(--color-qn-control-soft);
   content: '';
 }
 
@@ -241,10 +249,10 @@
 
 .qn-composer-effort {
   flex-shrink: 0;
-  border-inline-start: 1px solid var(--color-qn-divider);
+  /* 通用分隔线色与浅底几乎同色，改用正文色混合，三套主题下都看得见。 */
+  border-inline-start: 1px solid color-mix(in srgb, var(--color-qn-text) 25%, transparent);
   padding-inline-start: 5px;
   color: var(--color-qn-text);
-  font-weight: 600;
 }
 
 .qn-composer-model > .qn-button:disabled {
@@ -252,8 +260,9 @@
   color: var(--color-qn-muted);
 }
 
+/* 终端同步时模型会短暂禁用，保留浅底并减弱填充，让次要文字仍有足够对比度。 */
 .qn-composer-model > .qn-button:disabled::before {
-  background: var(--color-qn-composer);
+  background: color-mix(in srgb, var(--color-qn-control) 70%, var(--color-qn-composer));
 }
 
 .qn-access-chip {

@@ -53,13 +53,13 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
       )}
 
       {showWorkspace && (
-        <nav aria-label={t('工作视图')} className="qn-toolbar ml-2 flex shrink-0 gap-0.5 rounded-lg bg-qn-sidebar p-0.5" data-no-drag>
+        <nav aria-label={t('工作视图')} className="qn-segment ml-2 flex shrink-0 gap-0.5 rounded-lg p-0.5" data-no-drag>
           {(['chat', 'files'] as const).map((mode) => (
             <button
               key={mode}
               type="button"
               aria-pressed={view === mode || (view === 'preview' && mode === 'chat')}
-              className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-qn-muted hover:text-qn-text"
+              className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5"
               onClick={() => transitionLayout('view', () => {
                 if (terminalExpanded) {
                   collapseTerminal()

@@ -17,6 +17,12 @@ export function sampleCpu(): CpuSample {
   return { threads: cores.length, idle, busy }
 }
 
+/** 各核心频率的平均值（MHz）。部分虚拟机和 ARM 设备读不到频率（为 0），全部读不到时为 null。 */
+export function averageCpuMhz(speeds: number[]): number | null {
+  const known = speeds.filter((speed) => speed > 0)
+  return known.length > 0 ? Math.round(known.reduce((sum, speed) => sum + speed, 0) / known.length) : null
+}
+
 export function cpuUsage(before: CpuSample, after: CpuSample): number | null {
   const idle = after.idle - before.idle
   const busy = after.busy - before.busy

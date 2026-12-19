@@ -25,6 +25,20 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="platforms" />
 </p>
 
+## Why we built QingCode
+
+Our projects live on Windows PCs and Linux servers, some reachable only over a private network. We wanted to **leave each project on its own machine and pick up the work wherever we are**. We can ask Claude Code to run tests on a server, check the output and respond to approval requests on our phones, then return to the same session at our desks.
+
+The official Codex app, T3 Code, Orca, and Paseo all inspired us. We built QingCode to manage Codex, Claude Code, and pi across machines over SSH in one place, with the option to host our own remote access service.
+
+### Why does Claude default to terminal chat?
+
+**The official Claude Code CLI drives terminal chat.** QingCode adds a chat view to its terminal user interface (TUI). You can switch back to the original terminal at any time and stay in the same session. You sign in through Claude Code and make your own approval decisions. QingCode never reads or stores your login credentials.
+
+Subscription limits also informed our choice. In [community tests](./docs/claude-usage.md), some Agent SDK apps used up the five-hour allowance faster than the interactive CLI for comparable work. You can already opt into the SDK per host. We'll keep tracking the difference and reconsider the default if the gap closes.
+
+## At a glance
+
 - **Chat first**: Codex, Claude, and pi chats live in one workbench, with streaming replies, approvals, questions, plans, subagents, background tasks, steering, and queued messages.
 - **Every machine works the same way**: local, SSH, and TLS direct targets all run the same server. Windows targets get the same features as Linux targets.
 - **Chats survive disconnects**: a resident daemon on the target machine hosts chats and terminals. If you close the window or lose the network, the agent keeps running, and you reattach when you reconnect.
@@ -49,13 +63,19 @@ Upgrading from the old QingCode? See [Migrating from the old version](#migrating
 
 [![Windows welcome screen with options to choose a local folder, connect to a server, or import projects](./docs/screenshots/windows-welcome.png)](./docs/screenshots/windows-welcome.png)
 
+[![Claude running tests in a project on a remote server, with changed files and checks listed on the right](./docs/screenshots/windows-claude.png)](./docs/screenshots/windows-claude.png)
+
+[![A Codex chat with screenshots attached to the messages](./docs/screenshots/windows-codex.png)](./docs/screenshots/windows-codex.png)
+
 ### Mobile
+
+[![Four mobile screens: Connections, Sessions, Projects and Usage](./docs/screenshots/mobile-overview.png)](./docs/screenshots/mobile-overview.png)
 
 <p align="center">
   <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="A chat open on mobile" width="320" /></a>
 </p>
 
-The desktop screenshot shows the welcome screen on first launch. The mobile screenshot shows a demo chat in the development preview.
+The first desktop screenshot shows the welcome screen on first launch. The other desktop screenshots and the mobile screenshots show demo data in the development preview.
 
 ## Features
 
@@ -99,7 +119,7 @@ Choose an Electron release on [GitHub Releases](https://github.com/Fracizz/QingC
 
 ### In-app updates
 
-Windows and Android enable startup and periodic checks by default. In **Settings → Telemetry**, you can turn off either check and choose a daily (default), three-day, or weekly interval. Combined, automatic checks run at most once every 24 hours. Manual checks remain available in **About** on Windows and **About & updates** on Android. Stable builds receive stable updates. Beta builds can receive newer beta or stable releases.
+Windows and Android enable startup and periodic checks by default. In **Settings → Software update**, you can turn off either check and choose a daily (default), three-day, or weekly interval. Combined, automatic checks run at most once every 24 hours. Manual checks remain available in **About** on Windows and **About & updates** on Android. Stable builds receive stable updates. Beta builds can receive newer beta or stable releases.
 
 When a version is available from both GitHub and Gitee, you can choose the source and switch it during the download. After the download is verified, select **Install and restart** on Windows or confirm installation in the Android system prompt.
 
@@ -134,6 +154,7 @@ Thank you to the maintainers and contributors who share their work as open sourc
 - QingCode's features and interactions draw inspiration from [Orca](https://github.com/stablyai/orca) and [Paseo](https://github.com/getpaseo/paseo).
 - The desktop and mobile interfaces share the same design principles. The mobile interface also draws on Android's [Material Design 3 guidelines](https://developer.android.com/design/ui/mobile/guides/components/material-overview).
 - The usage history view can read daily reports generated on the target machine by [ccusage](https://github.com/ccusage/ccusage).
+- During development, we use [magpie](https://github.com/yetone/magpie) to connect Codex, Claude, and pi to the same test model and verify chat features across all three agents.
 - QingCode connects to pi, an open-source coding agent, through its official RPC mode. [pi source](https://github.com/earendil-works/pi) · [RPC documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
 - Thanks to Anthropic for the public Agent SDK and CLI interfaces that QingCode uses to integrate Claude Code. [Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
 - Thanks to OpenAI for open-sourcing the Codex CLI and publishing the App Server protocol that QingCode uses to connect to Codex chats. [Codex CLI source](https://github.com/openai/codex) · [App Server documentation](https://learn.chatgpt.com/docs/app-server)

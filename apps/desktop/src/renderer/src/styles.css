@@ -24,6 +24,8 @@
   --color-qn-sidebar: #1b1b1b;
   --color-qn-panel: #222222;
   --color-qn-card: #232323;
+  /* 分组页（设置）的页面底。深色和石墨灰与主区同色，浅色用浅灰衬出白卡片。 */
+  --color-qn-grouped: var(--color-qn-bg);
   --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 12%, var(--color-qn-card));
   --color-qn-elevated: #272729;
   --color-qn-float: #29292b;
@@ -40,9 +42,8 @@
   --color-qn-outline-hover: #929292;
   /* 对话输入框靠底色和投影分层，键盘导航时显示聚焦轮廓。 */
   --color-qn-composer: #212226;
+  /* 输入框工具按钮的悬停与展开填充，默认不显示底色。 */
   --color-qn-composer-control: #3e3f43;
-  --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-danger) 48%, var(--color-qn-composer));
-  --color-qn-composer-stop-hover: color-mix(in srgb, var(--color-qn-text) 4%, var(--color-qn-composer-stop));
   --color-qn-text: #f3f3f5;
   /* 对话正文：原 #d0d0d0 在 #181818 上偏灰、发虚，提亮到接近界面文字，只比 qn-text 暗一点避免纯白刺眼。 */
   --color-qn-prose: #e2e2e2;
@@ -66,8 +67,6 @@
   --color-qn-archive: #842536;
   --color-qn-archive-active: #982c3e;
   --color-qn-archive-text: #ffffff;
-  --color-qn-quota-badge: var(--color-qn-hover);
-  --color-qn-quota-badge-active: var(--color-qn-active);
   /* 标题栏额度提醒降低警告色的饱和度，文字对比度仍 ≥ 4.5:1。 */
   --color-qn-quota-warn: #cdb27e;
   --color-qn-quota-danger: #e0928b;
@@ -113,8 +112,12 @@
   --qn-float-active: #383838;
   --qn-float-border: #454545;
   --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.24), 0 4px 14px rgb(0 0 0 / 0.14);
+  /* 用量图表与额度、统计卡片同底。 */
+  --qn-usage-surface: var(--color-qn-inset);
   --qn-float-shadow: 0 3px 8px rgb(0 0 0 / 0.28), 0 10px 28px rgb(0 0 0 / 0.38);
   --qn-chat-float-shadow: 0 2px 6px rgb(0 0 0 / 0.24), 0 8px 24px rgb(0 0 0 / 0.32);
+  /* 分段控件滑块的轻投影。 */
+  --qn-segment-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
   --qn-shadow-dialog: 0 24px 80px rgb(0 0 0 / 0.55);
   --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.24), 0 6px 20px rgb(0 0 0 / 0.28);
   --qn-scrollbar: #3d3d3d;
@@ -201,7 +204,7 @@
 
 /*
  * 灰色主题：在深色基础上整体抬亮一档的中性灰（偏冷一点点），层级关系与深色一致；语法色沿用深色。
- * 浅色主题：白底，层级改为 chrome < sidebar < bg，用填充与轻投影分层；brand/accent 等加深以保证在白底上的对比度。
+ * 浅色主题：白底，标题栏与侧栏同色、连成一整块微冷灰，用填充与轻投影分层；brand/accent 等加深以保证在白底上的对比度。
  * 对比度实测见 docs/design/contrast.md §2.1。
  */
 /* 灰色（护眼）：中性灰低对比底色（去掉 GitHub Dark Dimmed 的蓝色偏色，亮度按原值保持），正文不用纯白、彩色降饱和，长时间看不刺眼。 */
@@ -268,28 +271,29 @@ html[data-theme="gray"] {
 
 html[data-theme="light"] {
   color-scheme: light;
-  --color-qn-chrome: #ebebeb;
+  --color-qn-chrome: #f5f5f7;
   --color-qn-bg: #ffffff;
-  --color-qn-sidebar: #f5f5f5;
+  --color-qn-sidebar: #f5f5f7;
   --color-qn-panel: #fafafa;
-  --color-qn-card: #eeeeee;
+  --color-qn-card: #eeeef1;
+  --color-qn-grouped: #ededf0;
   --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 20%, var(--color-qn-card));
   --color-qn-elevated: #ffffff;
   --color-qn-float: #ffffff;
-  --color-qn-hover: #ececec;
-  --color-qn-active: #e2e2e2;
-  --color-qn-nav-selected: #dbdbdb;
-  --color-qn-segment-track: #dadada;
+  --color-qn-hover: #ebebee;
+  --color-qn-active: #e1e1e5;
+  --color-qn-nav-selected: #e4e4e8;
+  --color-qn-segment-track: #dedee2;
   --color-qn-segment-thumb: var(--color-qn-bg);
-  --color-qn-border: #cfcfcf;
+  --color-qn-border: #d1d1d6;
   --color-qn-border-strong: #b8b8b8;
   --color-qn-outline: #777777;
   --color-qn-outline-hover: #555555;
   --color-qn-composer: #ffffff;
-  --color-qn-composer-control: #dedede;
+  --color-qn-composer-control: #e8e8ec;
   --color-qn-text: #1a1a1a;
   --color-qn-prose: #242424;
-  --color-qn-bubble: #efefef;
+  --color-qn-bubble: #f2f2f5;
   --color-qn-muted: #555555;
   --color-qn-dim: #666666;
   --color-qn-brand: #00584b;
@@ -297,10 +301,7 @@ html[data-theme="light"] {
   --color-qn-ok: #18864b;
   --color-qn-warn: #9a5b00;
   --color-qn-danger: #d1242f;
-  /* 通用悬停色接近浅色标题栏，额度胶囊用更亮的填充。 */
-  --color-qn-quota-badge: var(--color-qn-bg);
-  --color-qn-quota-badge-active: var(--color-qn-sidebar);
-  --color-qn-quota-warn: #8a6420;
+  --color-qn-quota-warn: #7f5c1c;
   --color-qn-quota-danger: #a5443d;
   --color-qn-fg: #000000;
   --color-qn-inset: rgb(0 0 0 / 0.035);
@@ -312,6 +313,12 @@ html[data-theme="light"] {
   --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.04);
   --qn-float-shadow: 0 2px 8px rgb(0 0 0 / 0.09), 0 10px 28px rgb(0 0 0 / 0.14);
   --qn-chat-float-shadow: 0 2px 6px rgb(0 0 0 / 0.08), 0 8px 24px rgb(0 0 0 / 0.12);
+  --qn-segment-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+  /* 浅色下滑块固定为白色，关闭轨道取中灰，保证白滑块与轨道仍有 3:1。 */
+  --qn-switch-off: #8a8a8f;
+  --qn-switch-on: var(--color-qn-accent);
+  --qn-switch-thumb-off: #ffffff;
+  --qn-switch-thumb-on: #ffffff;
   --qn-shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.18);
   --qn-composer-shadow: 0 2px 6px rgb(0 0 0 / 0.08), 0 6px 20px rgb(0 0 0 / 0.12);
   --qn-scrollbar: #c8c8c8;
@@ -411,6 +418,11 @@ button:disabled {
   opacity: 0.55;
 }
 
+/* 输入框工具按钮改用专门的禁用配色。上面的规则不在 layer 内，需在同级还原透明度。 */
+.qn-composer-control:disabled {
+  opacity: 1;
+}
+
 /*
  * 可点元素统一颜色过渡，避免悬停底色硬切。放在 base 层，调用处的 transition-* 工具类仍可覆盖。
  * 键盘逐项移动的列表、菜单和树保持即时高亮，否则方向键连按时高亮会拖尾。
@@ -458,23 +470,42 @@ button:disabled {
     outline-offset: 2px;
   }
 
-  .qn-composer-control {
+  /* 快捷标签和输入框内的选择按钮常驻同一浅底，不悬停也能看出可点。 */
+  .qn-composer-chip {
+    border-radius: var(--radius-md);
     background: var(--color-qn-composer-control);
   }
 
-  .qn-composer-control:focus-visible {
+  .qn-composer-control {
+    background: var(--color-qn-composer-control);
+    color: var(--color-qn-text);
+  }
+
+  /* 终端同步时会短暂禁用：保留减弱的浅底，避免按钮像丢了样式。 */
+  .qn-composer-control:disabled {
+    background: color-mix(in srgb, var(--color-qn-composer-control) 70%, var(--color-qn-composer));
+    color: color-mix(in srgb, var(--color-qn-text) 25%, var(--color-qn-muted));
+  }
+
+  /* 模型名与推理强度之间的竖线，和手机版一致。 */
+  .qn-composer-effort {
+    flex-shrink: 0;
+    border-inline-start: 1px solid color-mix(in srgb, var(--color-qn-text) 25%, transparent);
+    padding-inline-start: 5px;
+  }
+
+  :is(.qn-composer-control, .qn-composer-chip):focus-visible {
     outline-offset: 1px;
   }
 
-  .qn-composer-control:enabled:hover {
-    background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 7%);
+  :is(.qn-composer-control, .qn-composer-chip):enabled:hover {
+    background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 4%);
   }
 
-  .qn-composer-control:enabled:is(:active, [data-state="open"]) {
-    background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 13%);
+  :is(.qn-composer-control, .qn-composer-chip):enabled:is(:active, [data-state="open"]) {
+    background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 6%);
   }
 
-  .qn-composer-control[data-tone="muted"] { color: var(--color-qn-text); }
   .qn-composer-control[data-tone="warn"] { color: color-mix(in srgb, var(--color-qn-warn) 70%, var(--color-qn-text)); }
   .qn-composer-control[data-tone="danger"] { color: color-mix(in srgb, var(--color-qn-danger) 45%, var(--color-qn-text)); }
   .qn-composer-control[data-tone="accent"] { color: color-mix(in srgb, var(--color-qn-accent) 48%, var(--color-qn-text)); }
@@ -494,8 +525,9 @@ button:disabled {
     color: var(--color-qn-text);
   }
 
-  .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
+  .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) {
     background: var(--color-qn-segment-thumb);
+    box-shadow: var(--qn-segment-shadow);
     color: var(--color-qn-segment-text);
     font-weight: 600;
   }
@@ -504,16 +536,31 @@ button:disabled {
     outline-offset: 0;
   }
 
+  /* 分组页浅色用白卡片。分隔线按卡片底重新计算，否则仍取根节点上按灰卡片算出的深线。 */
+  .qn-grouped-page {
+    background: var(--color-qn-grouped);
+  }
+
+  html[data-theme="light"] :is(.qn-grouped-page, .qn-grouped-cards) {
+    --color-qn-card: var(--color-qn-elevated);
+    --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 17%, var(--color-qn-card));
+  }
+
+  /* 只在相邻两行之间画线，分组末行下方不留线。 */
+  .qn-setting-row + .qn-setting-row {
+    border-top: 1px solid var(--color-qn-card-divider);
+  }
+
   .qn-settings-switch {
-    --qn-switch-track: color-mix(in srgb, var(--color-qn-card), var(--color-qn-fg) 16%);
-    --qn-switch-thumb: var(--color-qn-muted);
+    --qn-switch-track: var(--qn-switch-off, color-mix(in srgb, var(--color-qn-card), var(--color-qn-fg) 16%));
+    --qn-switch-thumb: var(--qn-switch-thumb-off, var(--color-qn-muted));
     padding-inline: 3px;
     background-color: var(--qn-switch-track);
   }
 
   .qn-settings-switch[data-state="checked"] {
-    --qn-switch-track: color-mix(in srgb, var(--color-qn-card), var(--color-qn-accent) 72%);
-    --qn-switch-thumb: var(--color-qn-text);
+    --qn-switch-track: var(--qn-switch-on, color-mix(in srgb, var(--color-qn-card), var(--color-qn-accent) 72%));
+    --qn-switch-thumb: var(--qn-switch-thumb-on, var(--color-qn-text));
   }
 
   .qn-settings-switch > span {
@@ -626,7 +673,7 @@ button:disabled {
    * 按钮按下缩到 0.97、松手弹簧回弹（同手机版 .qn-button）。整行可点的列表行只变底色，不缩放。
    * 用独立的 scale 属性，不覆盖 transform 定位，也不和浮层的 transform 动画互相抵消。
    */
-  :where(.qn-press, .qn-button, .qn-button-subtle, .qn-composer-control) {
+  :where(.qn-press, .qn-button, .qn-button-subtle, .qn-composer-control, .qn-composer-chip) {
     transition-property: color, background-color, border-color, box-shadow, opacity, scale;
     transition-duration: var(--qn-tint-duration, var(--qn-motion-short)), var(--qn-tint-duration, var(--qn-motion-short)),
       var(--qn-tint-duration, var(--qn-motion-short)), var(--qn-tint-duration, var(--qn-motion-short)),
@@ -635,7 +682,7 @@ button:disabled {
       var(--qn-ease-out), var(--qn-ease-spring);
   }
 
-  :where(.qn-press, .qn-button, .qn-button-subtle, .qn-composer-control):active:not(:disabled, [aria-disabled="true"]) {
+  :where(.qn-press, .qn-button, .qn-button-subtle, .qn-composer-control, .qn-composer-chip):active:not(:disabled, [aria-disabled="true"]) {
     scale: var(--qn-press-scale);
     transition-duration: var(--qn-motion-short);
     transition-timing-function: var(--qn-ease-emphasized);
@@ -715,13 +762,19 @@ button:disabled {
     box-shadow: var(--qn-chat-float-shadow);
   }
 
-  /* 裁掉朝向轮次栏的投影，避免预览遮住相邻刻度。 */
-  .qn-turn-preview[data-side="right"] {
-    clip-path: inset(-2rem -2rem -2rem 0);
+  /*
+   * 轮次预览紧贴刻度栏：投影向外侧偏移，避免遮住相邻刻度；
+   * 靠刻度一侧没有投影可分层，用 1px 细边勾出完整轮廓。
+   */
+  .qn-turn-preview[data-side] {
+    --qn-turn-shadow-x: 10px;
+    box-shadow:
+      0 0 0 1px var(--color-qn-border-strong),
+      var(--qn-turn-shadow-x) 10px 24px -10px rgb(0 0 0 / 0.28);
   }
 
   .qn-turn-preview[data-side="left"] {
-    clip-path: inset(-2rem 0 -2rem -2rem);
+    --qn-turn-shadow-x: -10px;
   }
 
   @media (forced-colors: active) {
@@ -757,7 +810,7 @@ button:disabled {
       outline: 1px solid ButtonText;
     }
 
-    .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"]) {
+    .qn-segment > button:is([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"]) {
       outline: 1px solid Highlight;
       outline-offset: -1px;
     }
@@ -838,6 +891,45 @@ button:disabled {
 
 .qn-workspace-project-list {
   container-type: size;
+}
+
+/* 列表上下的分隔线只在该方向还有内容时出现。列表不可滚动时时间线不生效，两条线保持隐藏。 */
+.qn-scroll-edges {
+  position: relative;
+  timeline-scope: --qn-scroll-edges;
+}
+
+.qn-scroll-edges > .qn-scroll {
+  scroll-timeline: --qn-scroll-edges block;
+}
+
+.qn-scroll-edges::before,
+.qn-scroll-edges::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 1px;
+  background: var(--color-qn-border);
+  opacity: 0;
+  pointer-events: none;
+  animation: qn-scroll-edge linear both;
+  animation-timeline: --qn-scroll-edges;
+}
+
+.qn-scroll-edges::before {
+  top: 0;
+  animation-range: 0 12px;
+}
+
+.qn-scroll-edges::after {
+  bottom: 0;
+  animation-direction: reverse;
+  animation-range: calc(100% - 12px) 100%;
+}
+
+@keyframes qn-scroll-edge {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* 定位到列表末尾的项目时，临时留出半屏滚动空间供项目行居中。 */

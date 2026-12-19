@@ -142,11 +142,12 @@ it('Claude 模型按钮从首次渲染就隐藏模型名，候选和搜索也遵
   try {
     await act(() => render(false))
     const trigger = host.querySelector('[aria-label="选择模型与推理强度"]')!
-    expect(trigger.textContent).toBe('Opus 5· 中')
+    expect(trigger.textContent).toBe('Opus 5中')
+    expect(trigger.querySelector('.qn-composer-effort')?.textContent).toBe('中')
     expect(trigger.getAttribute('data-qn-tip')).toBe('Opus 5 · 中')
 
     await act(() => render(true))
-    expect(trigger.textContent).toBe('Opus 5· 中')
+    expect(trigger.textContent).toBe('Opus 5中')
     expect(options()).toEqual(['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'])
     expect(overridesFor('local', 'claude', 'thread').model).toBe('claude-opus-5')
 
@@ -227,7 +228,7 @@ it('七档推理强度悬停显示英文档位和说明，选中「持续」后�
     expect(tips[6]).toBe('persistent · 持续处理耗时较长的任务')
     await act(() => buttons[6]!.click())
     expect(buttons[6]!.getAttribute('aria-checked')).toBe('true')
-    expect(host.querySelector('[aria-label="选择模型与推理强度"]')?.textContent).toContain('· 持续')
+    expect(host.querySelector('[aria-label="选择模型与推理强度"] .qn-composer-effort')?.textContent).toBe('持续')
     expect(overridesFor('local', 'codex').effort).toBe('persistent')
   } finally {
     await act(() => root.unmount())

@@ -309,6 +309,42 @@ describe('Claude 终端历史', () => {
     ])
   })
 
+  it('终端里用 ! 执行的命令显示输入和输出，不把标签当成提问', async () => {
+    const at = '2026-12-18T08:00:00.000Z'
+    await writeFile(file, jsonl(
+      user('in', '<bash-input>echo hi</bash-input>'),
+      { ...user('out', '<bash-stdout>\u001b[32mhi\u001b[0m</bash-stdout><bash-stderr></bash-stderr>'), timestamp: at },
+      user('in2', '<bash-input>true</bash-input>'),
+      user('empty', '<bash-stdout></bash-stdout><bash-stderr></bash-stderr>'),
+      user('ask', '<bash-stdout> 是什么标签？'),
+    ))
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([
+      { kind: 'user', id: 'in', text: '!echo hi' },
+      { kind: 'assistant', id: 'out', text: '```\nhi\n```', completedAtMs: Date.parse(at) },
+      { kind: 'user', id: 'in2', text: '!true' },
+      { kind: 'user', id: 'ask', text: '<bash-stdout> 是什么标签？' },
+    ])
+  })
+
+  it('名单之外的 CLI 本地命令不显示成提问，技能和自定义命令照常显示', async () => {
+    await writeFile(file, jsonl(
+      user('local', '<command-name>/new-local</command-name>\n<command-message>new-local</command-message>\n<command-args></command-args>'),
+      user('stdout', '<local-command-stdout>完成</local-command-stdout>'),
+      { ...user('skill', '<command-message>deploy</command-message>\n<command-name>/deploy</command-name>'), origin: { kind: 'human' } },
+    ))
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([{ kind: 'user', id: 'skill', text: '/deploy' }])
+  })
+
+  it('额度用尽、登录失效等没有 API Error 前缀的失败也显示出来', async () => {
+    const synthetic = (uuid: string, text: string, failed?: true) => ({ uuid, type: 'assistant', sessionId: SESSION,
+      ...(failed ? { isApiErrorMessage: true } : {}), message: { model: '<synthetic>', content: [{ type: 'text', text }] } })
+    await writeFile(file, jsonl(synthetic('limit', "You've hit your 5-hour limit", true),
+      synthetic('blank', '', true), synthetic('none', 'No response requested.')))
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([
+      { id: 'limit', kind: 'apiError', text: "You've hit your 5-hour limit" },
+    ])
+  })
+
   it('用量只取最近的主会话请求，压缩后清空，历史页不覆盖读数', async () => {
     const reply = (input: number, model = 'claude-sonnet-5-5') => ({
       ...assistant(String(input), 'ok'), message: { model, content: 'ok', usage: {
@@ -391,6 +427,8 @@ describe('Claude 终端历史', () => {
     await writeFile(file, jsonl(
       result('m', 'Set model to Sonnet 5.5'),
       result('e', 'Set effort level to high (this session only)'),
+      result('saved', 'Set effort level to low (saved as your default for new sessions): Quick'),
+      result('env', 'Not applied: CLAUDE_CODE_EFFORT_LEVEL=high overrides effort this session, and max is session-only (nothing saved)'),
       ...Array.from({ length: 400 }, (_, i) => user(String(i), '正文')),
     ))
     const page = await readTerminalTranscript(SESSION, config)
@@ -400,6 +438,7 @@ describe('Claude 终端历史', () => {
     expect(older.entries).toEqual([
       { id: 'm', kind: 'modelSwitch', model: 'Sonnet 5.5' },
       { id: 'e', kind: 'effortSwitch', effort: 'high' },
+      { id: 'saved', kind: 'effortSwitch', effort: 'low' },
     ])
     await appendFile(file, jsonl(
       user('request', '<command-name>/model</command-name><command-args>opus</command-args>'),
@@ -410,6 +449,22 @@ describe('Claude 终端历史', () => {
     ))
     const next = await readTerminalTranscript(SESSION, config, { after: page.after })
     expect(next.entries).toEqual([{ id: 'done', kind: 'modelSwitch', model: 'Opus 5.5' }])
+  })
+
+  it('多图消息从来源记录带回文件名，不带目录，数量或轮次不符时忽略', async () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }
+    const sources = (uuid: string, promptId: string, ...paths: string[]) => ({
+      ...user(uuid, [{ type: 'text', text: paths.map((item) => `[Image: source: ${item}]`).join('\n') }]), isMeta: true, promptId })
+    const shot = (id: string) => ({ ...user(id, [{ type: 'text', text: '只看 [b.png]' }, image, image]), promptId: id })
+    await writeFile(file, jsonl(
+      shot('p1'), { uuid: 'gap', type: 'attachment', sessionId: SESSION, attachment: { type: 'environment' } },
+      sources('s1', 'p1', 'D:\\private\\a.png, original 1256x2760, displayed at 910x2000. Multiply coordinates by 1.38 to map to original image.', '/private/b [1].png'),
+      shot('p2'), sources('s2', 'p2', '/private/a.png'),
+      shot('p3'), sources('s3', 'other', '/private/a.png', '/private/b.png')))
+    const { entries } = await readTerminalTranscript(SESSION, config, { includeImages: true })
+    expect(entries.map((entry) => [entry.id, entry.kind === 'user' && entry.imageNames]))
+      .toEqual([['p1', ['a.png', 'b [1].png']], ['p2', undefined], ['p3', undefined]])
+    expect(JSON.stringify(entries)).not.toContain('private')
   })
 
   it('只按需返回主会话用户的内嵌图片，图片来源不安全或不完整时整组保留数量', async () => {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
 import { inferAutoCompactWindow } from '../claude/contextWindows'
 import type { StatusLineContext } from '../claude/statusLine'
@@ -80,6 +80,8 @@ export function parseChatRestart(p: Record<string, unknown>): TerminalChatRestar
 /** 方向键、粘贴标记等控制序列，不算打字。 */
 const KEY_SEQUENCES = /\x1b(?:\[[\d;?<>=]*[ -/]*[@-~]|O.)/gu
 const TYPED_TEXT = /[^\x00-\x1f\x7f]/u
+/** 只有文字和退格。没有回车、Esc 或控制键，不会提交、中断或改动已写出的回车。 */
+const PLAIN_TYPING = /^[^\x00-\x1f]+$/u
 
 function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
@@ -91,7 +93,8 @@ function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: 
   if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body)) invalid()
   if (action === 'command') {
     if (!(sideQuestion && isTerminalSideQuestion(body)) &&
-        !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker, effortStatus)) invalid()
+        !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker, effortStatus,
+          AGENT_CAPABILITIES.claude.terminalEffortCommand)) invalid()
   } else if (action === 'image' || action === 'steerImage') {
     if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
   } else if (action !== 'skill' && isTerminalDirective(body, true)) invalid()
@@ -149,7 +152,9 @@ export class ClaudeTerminalChat {
   private lastStashSeq?: number
   /** 上次提交后用户在终端里打过字，输入框内容按手写草稿保留，不能清除。 */
   private typed = false
-  private command?: 'speed' | 'effort' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'compact' | 'other'
+  /** 回车写出后、提交 Hook 到达前打的字，属于下一条草稿。 */
+  private typedAhead = false
+  private command?: 'speed' | 'effort' | 'effortConfirm' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'compact' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
@@ -267,7 +272,12 @@ export class ClaudeTerminalChat {
       this.fastMode = { at: Date.now() }
       this.setEffort()
     }
+    // 回车已先写进同一 PTY，用户紧接着打下一句时 CLI 仍会先收下它。保留待确认的提交，否则聊天会误报未确认送达。
+    // 回车、Esc 和控制键可能改变提交结果，照旧作废。
+    const pending = data && PLAIN_TYPING.test(data) ? this.pending : undefined
     this.invalidate()
+    this.pending = pending
+    if (pending) this.typedAhead = true
   }
 
   // 不把推断出的空闲或暂时停止输出当成主会话正常结束。
@@ -455,7 +465,7 @@ export class ClaudeTerminalChat {
     if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') this.confirmed = event.sessionId
     if (event.name === 'UserPromptSubmit') {
       this.submitted = this.pending ?? this.steerId
-      if (!injected) this.typed = false
+      if (!injected) this.typed = !!this.pending && this.typedAhead
       if (!event.agentId && !injected) this.unconfirmedInput = false
     }
     if (event.name === 'SessionStart' || event.name === 'SessionEnd') this.submitted = undefined
@@ -539,11 +549,13 @@ export class ClaudeTerminalChat {
       const rewind = (p.action === 'command' && p.text === '/rewind') || this.command === 'rewind'
       const side = (p.action === 'command' && p.text?.startsWith('/btw ')) || this.command === 'sideQuestion'
       const effortStatus = (p.action === 'command' && p.text === '/effort status') || this.command === 'effortStatus'
-      if ((speed || rewind || side || effortStatus) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
+      const effortLevel = (p.action === 'command' && terminalEffortCommandLevel(p.text ?? '')) || this.command === 'effortConfirm'
+      if ((speed || rewind || side || effortStatus || effortLevel) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
       bytes = inputBytes(p, this.fastModeCommand, this.sideQuestion, this.effortStatus)
       // 切模型也可能关闭或恢复快速模式，不能沿用上一次回执。
       if (p.action === 'submit' && (speed || this.command === 'modelConfirm')) this.fastMode = { at: Date.now() }
-      this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' || this.command === 'sideQuestion')
+      this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' ||
+        this.command === 'effortConfirm' || this.command === 'sideQuestion')
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
     // 压缩不开始新的一轮，后面的排队消息沿用已结束的原轮，等压缩完成后继续发送。
@@ -573,10 +585,13 @@ export class ClaudeTerminalChat {
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command && !steer) {
       this.pending = p.sendId
+      this.typedAhead = false
       this.pendingExpires = Date.now() + PENDING_HOLD_MS
     }
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
       : p.text === '/effort status' ? 'effortStatus'
+      // 档位由 CLI 直接应用，只可能再弹出重读历史确认。
+      : terminalEffortCommandLevel(p.text ?? '') ? 'effortConfirm'
       : p.text?.startsWith('/btw ') ? 'sideQuestion'
       : p.text === '/rewind' ? 'rewind' : p.text?.startsWith('/model ') ? 'modelConfirm' : p.text?.startsWith('/fast ') ? 'speed' : compact ? 'compact' : 'other'
     const revision = this.revision

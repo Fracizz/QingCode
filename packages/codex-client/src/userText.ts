@@ -1,7 +1,7 @@
 import type { UserInput } from './codex-types'
 import type { ItemView } from './conversationState'
-import { attachmentDraftText, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
-import { basename, isImagePath } from './fileLocations'
+import { appendImageNote, attachmentDraftText, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder, referencedImageNames, terminalImageNames } from './attachmentText'
+import { basename } from './fileLocations'
 import { hasSkillToken, takeSkillTokens } from './skillTokens'
 
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
@@ -89,14 +89,16 @@ function trailingNote<T>(body: string, title: string, parse: (line: string) => T
   return { body: body.slice(0, index).replace(/\s+$/, ''), items: items as T[] }
 }
 
-/** 单图消息不带附图编号：正文里恰好引用了一个图片文件名时，它就是这张图的名字。 */
-function singleImageName(body: string): string | undefined {
-  const names = new Set(Array.from(body.matchAll(/\[([^\[\]\n]+)\]/g), (match) => match[1]!).filter(isImagePath))
-  return names.size === 1 ? [...names][0] : undefined
+/** 终端聊天不用附图编号，重发旧消息时去掉。 */
+export function stripImageNote(text: string): string {
+  return trailingNote(text, IMAGE_NOTE, (line) => IMAGE_LINE.exec(line)?.[2])?.body ?? text
 }
 
-/** imageCount：消息实际附带的图片数，只有一张且没有附图编号时才从正文推断文件名。 */
-function splitNotes(text: string, imageCount = 0): { body: string; fileRefs: FileRef[]; images: string[]; fileNote: string } {
+/**
+ * imageCount：消息实际附带的图片数，没有附图编号时据此从正文的引用顺序还原文件名。
+ * imageNames：终端记录里图片文件的实际名称，有附图编号的旧消息以编号为准。
+ */
+function splitNotes(text: string, imageCount = 0, imageNames?: readonly string[]): { body: string; fileRefs: FileRef[]; images: string[]; fileNote: string } {
   let body = text
   // 附件说明由桥接或 adaptTurnInput 追加在最后，附图说明在它之前。
   const files = trailingNote(body, ATTACHMENT_NOTE, (line) => {
@@ -107,9 +109,8 @@ function splitNotes(text: string, imageCount = 0): { body: string; fileRefs: Fil
   if (files) body = files.body
   const images = trailingNote(body, IMAGE_NOTE, (line) => IMAGE_LINE.exec(line)?.[2])
   if (images) body = images.body
-  const single = !images && imageCount === 1 ? singleImageName(body) : undefined
   return {
-    body, fileRefs: files?.items ?? [], images: images?.items ?? (single ? [single] : []),
+    body, fileRefs: files?.items ?? [], images: images?.items ?? (imageNames?.length ? terminalImageNames(body, imageNames) : imageCount ? referencedImageNames(body, imageCount) : []),
     fileNote: files ? text.slice(files.body.length).trim() : '',
   }
 }
@@ -120,8 +121,8 @@ export function stripUserAttachmentNotes(text: string): string {
 }
 
 /** 桥接历史把附件、附图编号和技能写入正文，先拆开才能只编辑用户输入。 */
-export function splitUserText(text: string, structuredSkills: readonly string[] = [], imageCount = 0) {
-  const notes = splitNotes(text, imageCount)
+export function splitUserText(text: string, structuredSkills: readonly string[] = [], imageCount = 0, imageNames?: readonly string[]) {
+  const notes = splitNotes(text, imageCount, imageNames)
   const attachments = { files: notes.fileRefs.map(({ path }) => path), fileRefs: notes.fileRefs, images: notes.images }
   if (structuredSkills.length) return { text: notes.body, skills: [...structuredSkills], ...attachments }
   let body = notes.body
@@ -140,19 +141,28 @@ export function userMessageDraft({ text, skills }: { text: string; skills: reado
   return formatSkillText(text, skills).replace(/\r\n?/g, '\n')
 }
 
-export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft: string) {
+/** removedImages：已移除附图在原消息图片中的序号。 */
+export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft: string, removedImages: readonly number[] = []) {
   const parsed = splitUserText(item.text, item.skills)
-  const attachments = item.inputExtras ?? []
-  if (draft === userMessageDraft(parsed)) return { text: item.text, attachments }
+  let position = 0
+  const attachments = (item.inputExtras ?? []).filter(({ type }) =>
+    (type !== 'image' && type !== 'localImage') || !removedImages.includes(position++))
+  if (!removedImages.length && draft === userMessageDraft(parsed)) return { text: item.text, attachments }
   // 桥接历史可能有一个未显示的命令前缀，只有正文仍引用该技能时才恢复它。
   const prefix = item.skills?.length ? [] : parsed.skills
     .filter((name) => hasSkillToken(parsed.text, name) && hasSkillToken(draft, name))
     .map((name) => `/${name}`)
   const body = [...prefix, draft].filter(Boolean).join(' ')
   const notes = splitNotes(item.text)
+  const keptAttachments = attachments.filter((entry) => entry.type !== 'skill' || hasSentSkillToken(draft, entry.name))
+  if (removedImages.length) {
+    // 剩余图片重新编号，文件说明保持原样。
+    const names = splitNotes(item.text, item.images?.length, item.imageNames).images.filter((_, index) => !removedImages.includes(index))
+    return { text: [appendImageNote(body, names), notes.fileNote].filter(Boolean).join('\n\n').trim(), attachments: keptAttachments }
+  }
   const suffix = item.text.slice(notes.body.length).trim()
   return {
     text: suffix ? `${body}\n\n${suffix}`.trim() : body,
-    attachments: attachments.filter((entry) => entry.type !== 'skill' || hasSentSkillToken(draft, entry.name)),
+    attachments: keptAttachments,
   }
 }
