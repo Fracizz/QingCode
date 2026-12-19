@@ -148,6 +148,7 @@ Thank you to the maintainers and contributors who share their work as open sourc
 - QingCode's features and interactions draw inspiration from [Orca](https://github.com/stablyai/orca) and [Paseo](https://github.com/getpaseo/paseo).
 - The desktop and mobile interfaces share the same design principles. The mobile interface also draws on Android's [Material Design 3 guidelines](https://developer.android.com/design/ui/mobile/guides/components/material-overview).
 - The usage history view can read daily reports generated on the target machine by [ccusage](https://github.com/ccusage/ccusage).
+- During development, we use [magpie](https://github.com/yetone/magpie) to connect Codex, Claude, and pi to the same test model and verify chat features across all three agents.
 - QingCode connects to pi, an open-source coding agent, through its official RPC mode. [pi source](https://github.com/earendil-works/pi) · [RPC documentation](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
 - Thanks to Anthropic for the public Agent SDK and CLI interfaces that QingCode uses to integrate Claude Code. [Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) · [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)
 - Thanks to OpenAI for open-sourcing the Codex CLI and publishing the App Server protocol that QingCode uses to connect to Codex chats. [Codex CLI source](https://github.com/openai/codex) · [App Server documentation](https://learn.chatgpt.com/docs/app-server)

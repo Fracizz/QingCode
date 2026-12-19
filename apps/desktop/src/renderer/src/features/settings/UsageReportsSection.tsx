@@ -51,13 +51,16 @@ export function UsageReportsSection({ visible }: { visible: (itemId: string) => 
         </SettingRow>
       )}
       {visible('ccusage-reports') && (
-        <section className="qn-setting-row space-y-3 py-3" aria-label={t('ccusage 用量报表')}>
+        <section className="qn-setting-row @container space-y-3 py-3" aria-label={t('ccusage 用量报表')}>
           <div>
             <h3 className="text-ui-md font-medium text-qn-text">{settingText('ccusage-reports').title}</h3>
             <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{settingText('ccusage-reports').description}</p>
           </div>
-          <TargetPicker targets={targets} value={targetId} onChange={select} />
-          {target && <UsageReportPanel key={target.id} targetId={target.id} ready={ready} direct={target.kind === 'direct'} />}
+          {/* 面板的操作按钮与目标机同排，宽度不足时换行。 */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <TargetPicker targets={targets} value={targetId} onChange={select} />
+            {target && <UsageReportPanel key={target.id} targetId={target.id} ready={ready} direct={target.kind === 'direct'} />}
+          </div>
         </section>
       )}
     </div>
@@ -132,8 +135,8 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <>
+      <div className="flex flex-wrap items-center gap-2 @3xl:ms-auto">
         <Select aria-label={t('报表 Agent')} className="w-40" value={agent} disabled={pending} onValueChange={(value) => {
           if (isAgentKind(value)) setAgent(value)
         }} options={USAGE_REPORT_AGENTS.map((value) => ({ value, label: agentLabel(value) }))} />
@@ -152,12 +155,14 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
           if (file) void update(file)
         }} />
       </div>
-      <p className="break-all font-mono text-ui-xs text-qn-muted">{`ccusage ${agent} daily --json --offline --no-cost --timezone ${timeZone} > ${agent}-usage.json`}</p>
-      <ErrorNote message={error} onClose={() => setError(null)} />
-      {(loading || pending || (ready && reading)) && <Spinner label={t('正在处理用量报表…')} />}
-      {showInstallHint && <CcusageInstallHint targetId={targetId} agent={agent} direct={direct}
-        onInstalled={() => setRevision((value) => value + 1)} />}
-      {displayedReport && <div className="border-t border-qn-card-divider pt-3"><TargetUsageSummary key={agent} report={displayedReport} /></div>}
-    </div>
+      <div className="min-w-0 basis-full space-y-3">
+        <p className="break-all font-mono text-ui-xs text-qn-muted">{`ccusage ${agent} daily --json --offline --no-cost --timezone ${timeZone} > ${agent}-usage.json`}</p>
+        <ErrorNote message={error} onClose={() => setError(null)} />
+        {(loading || pending || (ready && reading)) && <Spinner label={t('正在处理用量报表…')} />}
+        {showInstallHint && <CcusageInstallHint targetId={targetId} agent={agent} direct={direct}
+          onInstalled={() => setRevision((value) => value + 1)} />}
+        {displayedReport && <div className="border-t border-qn-card-divider pt-3"><TargetUsageSummary key={agent} report={displayedReport} /></div>}
+      </div>
+    </>
   )
 }
