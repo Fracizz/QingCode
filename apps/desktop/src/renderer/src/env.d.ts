@@ -28,7 +28,8 @@ declare global {
         onProgress?: (progress: FileDownloadProgress) => void): Promise<boolean>
       version(): Promise<string>
       updates?: AppUpdatesApi
-      showChatNotification(body: string): void
+      /** title 为对话标题，缺省时显示应用名。 */
+      showChatNotification(body: string, title?: string): void
       smokeDone(): void
       requestPort(): void
       isSmoke: boolean

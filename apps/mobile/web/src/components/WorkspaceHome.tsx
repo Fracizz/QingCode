@@ -372,7 +372,7 @@ export function WorkspaceHome() {
             </button>}
           </div>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
-            {showSearch && <SearchField label={isSessions ? t('搜索对话或项目') : t('搜索项目、主机或路径')}
+            {showSearch && <SearchField label={isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
               query={query} onChange={setQuery} />}
             {isSessions && desktopId && <Button className="qn-workspace-attention" aria-haspopup="dialog" aria-expanded={attentionOpen}
               aria-label={t('{label}，{count} 个对话', { label: t('待处理'), count: attentionCount })} onClick={() => setAttentionOpen(true)}>

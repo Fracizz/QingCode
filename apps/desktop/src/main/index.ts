@@ -300,11 +300,13 @@ function registerIpc(): void {
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)
   registerConfigFile(() => win)
-  ipcMain.on('chat:notify', (event, body: unknown) => {
+  ipcMain.on('chat:notify', (event, body: unknown, title: unknown) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
       typeof body !== 'string' || !body || body.length > 160 || !Notification.isSupported()) return
     try {
-      const notification = new Notification({ title: 'QingCode', body })
+      const notification = new Notification({
+        title: typeof title === 'string' && title && title.length <= 160 ? title : 'QingCode', body,
+      })
       notification.once('click', showWindow)
       notification.show()
     } catch {

@@ -450,23 +450,39 @@ export function pendingAgentTerminalTitle(
   return entry.fork ? terminalForkTitle(source) : source
 }
 
+function collectTerminalTitles(
+  targetId: string,
+  links: AgentTerminalLinks | undefined,
+  entries: readonly AgentTerminalEntry[] | undefined,
+  names: Readonly<Record<string, string>> | undefined,
+  threadLists: Readonly<Record<string, { threads: readonly ThreadSummary[] }>>,
+): Record<string, string> {
+  const prefix = JSON.stringify([targetId]).slice(0, -1) + ','
+  const threads = Object.entries(threadLists).flatMap(([key, list]) => key.startsWith(prefix) ? list.threads : [])
+  const titles = agentTerminalTitles(links, threads)
+  for (const entry of entries ?? []) {
+    if (entry.termId in titles) continue
+    const title = pendingAgentTerminalTitle(entry, threads, names)
+    if (title) titles[entry.termId] = title
+  }
+  return titles
+}
+
+/** 读取单个终端当前的标题，供系统通知等非界面代码使用。 */
+export function agentTerminalTitle(targetId: string, termId: string): string | undefined {
+  const { links, entries } = useAgentTerminals.getState()
+  const names = useThreadPrefs.getState().byTarget[targetId]?.names
+  return collectTerminalTitles(targetId, links[targetId], entries[targetId], names, useCodex.getState().threadLists)[termId]
+}
+
 /** 目标上各 Agent 终端的标题：已关联会话取会话标题，否则按启动来源起名。 */
 export function useAgentTerminalTitles(targetId: string): Record<string, string> {
   const links = useAgentTerminals((state) => state.links[targetId])
   const entries = useAgentTerminals((state) => state.entries[targetId])
   const names = useThreadPrefs((state) => state.byTarget[targetId]?.names)
   const threadLists = useCodex((state) => state.threadLists)
-  return useMemo(() => {
-    const prefix = JSON.stringify([targetId]).slice(0, -1) + ','
-    const threads = Object.entries(threadLists).flatMap(([key, list]) => key.startsWith(prefix) ? list.threads : [])
-    const titles = agentTerminalTitles(links, threads)
-    for (const entry of entries ?? []) {
-      if (entry.termId in titles) continue
-      const title = pendingAgentTerminalTitle(entry, threads, names)
-      if (title) titles[entry.termId] = title
-    }
-    return titles
-  }, [targetId, links, entries, names, threadLists])
+  return useMemo(() => collectTerminalTitles(targetId, links, entries, names, threadLists),
+    [targetId, links, entries, names, threadLists])
 }
 
 /**

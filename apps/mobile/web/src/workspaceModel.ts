@@ -51,6 +51,18 @@ export function visibleWorkspaceThreads(threads: WorkspaceThread[], desktopId: s
   return desktopId ? threads.filter((thread) => !archived[archivedThreadKey(desktopId, thread.targetId, thread)]) : threads
 }
 
+/** 字符按顺序出现即算命中，可跳字，忽略空白，如「qcnext」能找到 qingcode-next。 */
+function fuzzyIncludes(text: string, needle: string): boolean {
+  const chars = Array.from(needle.replace(/\s+/g, ''))
+  let from = 0
+  return chars.every((char) => {
+    const at = text.indexOf(char, from)
+    from = at + char.length
+    return at >= 0
+  })
+}
+
+/** 项目名模糊匹配；路径和主机较长，跳字容易误中，只按连续文字匹配。 */
 export function filterProjects(projects: Project[], targets: Target[], query: string, targetId: string | null = null): Project[] {
   const scoped = targetId === null ? projects : projects.filter((project) => project.targetId === targetId)
   const needle = query.trim().toLocaleLowerCase()
@@ -60,12 +72,12 @@ export function filterProjects(projects: Project[], targets: Target[], query: st
     const target = byId.get(project.targetId)
     const host = target?.kind === 'direct' ? t('直连 {host}', { host: target.host })
       : target?.kind === 'ssh' ? t('远端 {host}', { host: target.host }) : undefined
-    return [project.name, project.path, target?.name, host]
-      .some((value) => value?.toLocaleLowerCase().includes(needle))
+    return fuzzyIncludes(project.name.toLocaleLowerCase(), needle)
+      || [project.path, target?.name, host].some((value) => value?.toLocaleLowerCase().includes(needle))
   })
 }
 
-/** 会话按更新时间从新到旧排列，与电脑侧栏一致；置顶和手动拖动的顺序优先。 */
+/** 会话按更新时间从新到旧排列，与电脑侧栏一致；置顶和手动拖动的顺序优先。搜索只匹配列表显示的标题。 */
 export function groupWorkspaceThreads(
   threads: WorkspaceThread[], projects: Project[], query: string, preferences?: WorkspacePreferences,
 ): WorkspaceGroup[] {
@@ -78,7 +90,7 @@ export function groupWorkspaceThreads(
     const key = JSON.stringify([thread.targetId, thread.projectId])
     const project = byId.get(key)
     if (!project) continue
-    if (needle && ![thread.title, thread.preview, thread.agent, project.name, project.path].some((value) => value.toLocaleLowerCase().includes(needle))) continue
+    if (needle && !thread.title.toLocaleLowerCase().includes(needle)) continue
     const group = groups.get(key)
     if (group) group.threads.push(thread)
     else groups.set(key, { project, threads: [thread] })

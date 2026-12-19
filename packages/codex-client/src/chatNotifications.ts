@@ -10,7 +10,8 @@ import { asRecord, threadIdFrom, turnIdFrom } from './conversationPayload'
 import { ELICITATION_METHOD } from './elicitation'
 import { USER_INPUT_METHOD } from './userInput'
 
-// 通知可能出现在锁屏上，只使用固定文案和 Agent 名，不带项目路径、消息正文或命令。
+// 通知可能出现在锁屏上，正文只使用固定文案和 Agent 名，不带项目路径、消息正文或命令。
+// 桌面端另外用对话标题作通知标题，由调用方提供。
 function terminalStatusText(state: unknown, kind?: unknown): string | null {
   if (state === 'done') return t('本轮对话已完成')
   if (state === 'error') return t('本轮对话执行失败')

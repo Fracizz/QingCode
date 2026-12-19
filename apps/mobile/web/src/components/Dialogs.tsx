@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { ArrowUp, ChevronRight, Folder } from 'lucide-react'
+import { ArrowUp, ChevronRight, Folder, HardDrive } from 'lucide-react'
 import { useState } from 'react'
 import { joinPath } from '../state'
 import { useApp } from '../store'
@@ -65,6 +65,26 @@ export function DirectoryDialog() {
       <div className="qn-mono mb-2 break-all qn-surface p-2 text-[11px]">
         {directory.path || t('（正在读取主目录…）')}
       </div>
+      {directory.drives.length > 1 && (
+        <div role="group" aria-label={t('切换磁盘')} className="mb-2 flex flex-wrap gap-2">
+          {directory.drives.map((drive) => {
+            const active = directory.path.slice(0, 2).toLowerCase() === drive.slice(0, 2).toLowerCase()
+            return (
+              <button
+                key={drive}
+                type="button"
+                aria-current={active || undefined}
+                disabled={directory.loading || directory.saving}
+                className={`flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-sm ${active ? 'bg-qn-accent/20' : 'bg-qn-fg/5'}`}
+                onClick={() => void browse(drive)}
+              >
+                <HardDrive size={16} aria-hidden />
+                {drive.slice(0, 2)}
+              </button>
+            )
+          })}
+        </div>
+      )}
       {directory.error && <Note message={directory.error} tone="error" />}
       {directory.loading ? (
         <Loading text={t('读取目录…')} />

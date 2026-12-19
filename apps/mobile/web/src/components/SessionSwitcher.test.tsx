@@ -77,7 +77,7 @@ it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终�
     expect(rows()).toHaveLength(0)
     expect(dot()).not.toBeNull()
     expect(collapsed()).toEqual([projectKey])
-    await search('示例项目')
+    await search('对话')
     expect(rows()).toHaveLength(12)
     expect(toggle()).toBeNull()
     expect(dot()).not.toBeNull()

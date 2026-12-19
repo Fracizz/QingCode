@@ -120,7 +120,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   )
   const sessions = (
     <>
-      <SearchField label={t('搜索对话或项目')} query={query} onChange={setQuery} />
+      <SearchField label={t('搜索对话标题')} query={query} onChange={setQuery} />
       <div className="qn-segment qn-switcher-scope" role="group" aria-label={t('对话范围')}>
         <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>{t('全部')}</button>
         <button type="button" aria-pressed={scope === 'project'} disabled={!currentProject} onClick={() => setScope('project')}>{t('本项目')}</button>

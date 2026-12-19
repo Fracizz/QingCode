@@ -577,7 +577,7 @@ export class MockNativePort implements NativePort {
       case 'ping':
         return { serverVersion: '0.0.1', protocol: 1 }
       case 'fs.home':
-        return { path: 'D:\\code' }
+        return { path: 'D:\\code', drives: ['C:\\', 'D:\\'] }
       case 'fs.list':
         return {
           path: str(inner.path, 'D:\\code'),
