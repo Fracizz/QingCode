@@ -823,8 +823,9 @@ export function TerminalDock({ welcome }: { welcome?: WelcomeActions }) {
     <section
       id="qn-terminal-panel"
       aria-label={t('终端面板')}
-      className={cn('qn-vt-terminal group/terminal-dock relative flex min-h-0 min-w-0 flex-col border-t border-qn-border bg-qn-bg',
-        expanded ? 'flex-1' : 'max-h-[65%] shrink-0', !open && 'hidden')}
+      className={cn('qn-vt-terminal group/terminal-dock relative flex min-h-0 min-w-0 flex-col bg-qn-bg',
+        // 最大化时上缘紧贴标题栏，靠底色区分；停靠在下方时才需要与对话区分隔。
+        expanded ? 'flex-1' : 'max-h-[65%] shrink-0 border-t border-qn-border', !open && 'hidden')}
       style={expanded ? undefined : { height }}
     >
       {!expanded && <ResizeHandle
