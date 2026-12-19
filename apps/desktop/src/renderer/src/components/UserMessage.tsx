@@ -76,7 +76,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const currentContext = useMessageFileContext()
   const context = attachmentContext ?? currentContext
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
-  const parsed = splitUserText(item.text, item.skills, item.images?.length)
+  const parsed = splitUserText(item.text, item.skills, item.images?.length, item.imageNames)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
   // 开头的技能命令会从正文拆出，复制时要补回。

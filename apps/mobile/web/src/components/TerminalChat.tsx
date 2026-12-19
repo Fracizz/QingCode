@@ -8,7 +8,7 @@ import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/featu
 import { Composer } from './Composer'
 import {
   isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
-  composeAttachmentText, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
+  composeAttachmentText, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, isTerminalQuestion, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
@@ -107,7 +107,9 @@ export function TerminalChat({
   const [composing, setComposing] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
   const actionPending = useRef(false)
-  const imagePaths = draft.images.map(({ path }) => path)
+  // CLI 把图片依次放在正文前面，并附上各自的文件路径。按引用顺序粘贴，模型直接对应，不追加附图编号。
+  const orderedImages = orderReferencedImages(draft.text, draft.images)
+  const imagePaths = orderedImages.map(({ path }) => path)
   const unsupported = useRef(onUnsupported)
   unsupported.current = onUnsupported
   const view = useRef<HTMLDivElement>(null)
@@ -227,9 +229,9 @@ export function TerminalChat({
     : terminalCompactAction(state, canInput)
   const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
-  // 图片标签还原为完整文件名；附图编号在排队时由队列合并后统一追加。
+  // 图片标签还原为完整文件名。
   const message = separateTerminalSkillArgs(
-    joinDraftQuotes(draft.annotations ?? [], composeAttachmentText(draft.text, draft.images, working ? [] : draft.images), []), state?.skills)
+    joinDraftQuotes(draft.annotations ?? [], composeAttachmentText(draft.text, draft.images, []), []), state?.skills)
   // 以 `/目录/文件` 开头的正文是普通消息，CLI 不会当成命令。
   const directive = isTerminalDirective(message, state?.pathMessages)
   const slashDraft = directive && message.trimStart().startsWith('/') && !draft.images.length
@@ -338,7 +340,7 @@ export function TerminalChat({
       const sending = skill && !shortcut ? current.send(text, undefined, onLateConfirmation)
         : shortcut || command ? current.send(text, undefined)
         : draft.images.some(({ preview }) => preview)
-          ? current.send(text, imagePaths, onLateConfirmation, draft.images.map(({ path, preview }) => preview ?? path))
+          ? current.send(text, imagePaths, onLateConfirmation, orderedImages.map(({ path, preview }) => preview ?? path))
           : current.send(text, imagePaths.length ? imagePaths : undefined, onLateConfirmation)
       sent = await sending
       // 未确认时把原草稿放回空输入框；之后收到延迟回执，onLateConfirmation 仍按同一份草稿清除。

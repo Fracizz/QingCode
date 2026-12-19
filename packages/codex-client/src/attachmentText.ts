@@ -1,16 +1,58 @@
 import type { ItemView } from './conversationState'
-import { basename } from './fileLocations'
+import { basename, isImagePath } from './fileLocations'
 import type { splitUserText } from './userText'
 
 // i18n-ignore: 写进发给模型的正文，也用于解析历史消息
 export const IMAGE_NOTE = '附图编号（按本条消息中图片的先后顺序）：'
 
 /**
- * 图片随消息单独发送，编号让模型能按文件名引用原图。
- * 只有一张图时引用不会有歧义，不再追加，回读历史时由 splitUserText 按正文里唯一的图片引用还原文件名。
+ * 没有附图编号时，按正文引用图片的先后还原文件名。
+ * 引用与图片数量不一致时无法确定是哪一张，不推断。
+ */
+export function referencedImageNames(text: string, imageCount: number): string[] {
+  const names = Array.from(text.matchAll(/\[([^\[\]\n]+)\]/g), (match) => match[1]!).filter(isImagePath)
+  // 合并排队消息时，不同图片可能同名，逐个引用恰好与图片一一对应。
+  if (names.length === imageCount) return names
+  const unique = [...new Set(names)]
+  return unique.length === imageCount ? unique : []
+}
+
+/**
+ * 把图片排成正文引用的先后顺序，模型就能直接按顺序对应。
+ * 只引用了一部分时保持添加顺序：`image-2.png` 这类名称本身就是按添加顺序编的，挪到前面反而误导。
+ */
+export function orderReferencedImages<T extends { name: string }>(text: string, images: readonly T[]): T[] {
+  const placed = images.map((image) => ({
+    image,
+    at: Math.min(...[imagePlaceholder(image.name), attachmentReferenceText(image.name)]
+      .map((token) => text.indexOf(token)).map((index) => index < 0 ? Infinity : index)),
+  }))
+  if (placed.some(({ at }) => at === Infinity)) return [...images]
+  return placed.sort((a, b) => a.at - b.at).map(({ image }) => image)
+}
+
+/**
+ * 终端聊天的图片以文件路径交给 CLI，文件名就是正文里的标签。
+ * 直接引用本机原文件时可能同名，此时按引用顺序还原，仍无法确定就沿用加入草稿时的编号规则。
+ */
+export function terminalImageNames(text: string, paths: readonly string[]): string[] {
+  const names = paths.map((path) => basename(path) || path)
+  if (new Set(names).size === names.length && names.some((name) => text.includes(attachmentReferenceText(name)))) return names
+  const referenced = referencedImageNames(text, names.length)
+  if (referenced.length) return referenced
+  const unique: string[] = []
+  for (const name of names) unique.push(uniqueImageName(name, unique))
+  return unique
+}
+
+/**
+ * 图片随消息单独发送。每张图都被引用且顺序一致时，模型能直接对应，不追加编号，回读历史时也按引用顺序还原文件名。
+ * 只有部分图片被引用、顺序不一致或夹有别的图片名时才追加编号，避免看错图。
  */
 export function appendImageNote(text: string, imageNames: readonly string[]): string {
   if (imageNames.length < 2 || !imageNames.some((name) => text.includes(`[${name}]`))) return text
+  const referenced = referencedImageNames(text, imageNames.length)
+  if (referenced.length && referenced.every((name, index) => name === imageNames[index])) return text
   const lines = imageNames.map((name, index) => `${index + 1}. [${name}]`).join('\n')
   return `${text}\n\n${IMAGE_NOTE}\n${lines}`
 }
@@ -159,7 +201,7 @@ export function attachmentDraftText(value: string, attachments: readonly { name:
   return pattern ? value.replace(new RegExp(pattern, 'g'), (token) => labels.get(token) ?? token) : value
 }
 
-/** 有正文时还原标签全名，并让模型能按编号找到引用的图片。 */
+/** 有正文时还原标签全名。图片顺序与引用顺序不一致时，追加编号供模型对应。 */
 export function composeAttachmentText(
   value: string,
   attachments: readonly { name: string }[],

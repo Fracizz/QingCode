@@ -1,5 +1,4 @@
-import { appendImageNote } from './attachmentText'
-import { basename } from './fileLocations'
+import { orderReferencedImages, terminalImageNames } from './attachmentText'
 import { t } from '../../protocol/src/i18n'
 import { isQueueMessage, isTerminalCompactCommand, isTerminalLiveText, terminalSkillInvocation } from '../../protocol/src/terminalChat'
 import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
@@ -19,9 +18,12 @@ type Submit = (text: string, options: {
 }) => Promise<boolean>
 
 function queueMessage(items: readonly TerminalQueueItem[]) {
-  const images = items.flatMap((row) => row.images)
-  const body = items.map((row) => row.text).filter(Boolean).join('\n\n')
-  return { images, text: appendImageNote(body, images.map((file) => basename(file))) }
+  // 编辑队列可能改变引用顺序，提交前逐条按正文重新排图。
+  const images = items.flatMap((row) => {
+    const names = terminalImageNames(row.text, row.images)
+    return orderReferencedImages(row.text, row.images.map((path, index) => ({ name: names[index]!, path }))).map(({ path }) => path)
+  })
+  return { images, text: items.map((row) => row.text).filter(Boolean).join('\n\n') }
 }
 
 /** steerImages：目标支持带图引导。旧目标只能「插入」含图片的消息。技能须在空闲时单独提交，只能插入。 */

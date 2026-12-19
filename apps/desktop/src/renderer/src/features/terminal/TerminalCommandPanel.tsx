@@ -27,7 +27,7 @@ export function TerminalCommandPanel({ state, controller, disabled }: {
         <button type="button" disabled={busy} onClick={() => choose('cancel')}>{t('取消')}</button>
       </div>
       {picker.kind === 'effort' ? <>
-        <p>{t('选择后仅对当前对话生效。')}{picker.levels.includes('max') && t('极高档会显著增加耗时和用量。')}</p>
+        <p>{state.effortCommand ? t('选择后立即生效，并作为之后新会话的默认档位。') : t('选择后仅对当前对话生效。')}{picker.levels.includes('max') && t('极高档会显著增加耗时和用量。')}</p>
         <div className="qn-command-levels">
           {picker.levels.map((level) => (
             <button key={level} type="button" disabled={busy} aria-pressed={level === picker.selected}

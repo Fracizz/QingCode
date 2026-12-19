@@ -852,6 +852,27 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
   expect(button('移除图片 a.png')).toBeUndefined()
 })
 
+it('多张图片按正文引用顺序发送，预览顺序一致，正文不追加附图编号', async () => {
+  const send = vi.fn().mockResolvedValue(true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  await mount()
+  flushXterm()
+  await terminalAction('上传文件')
+  await act(async () => {
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!
+    Object.defineProperty(input, 'files', { value: [new File(['a'], 'a.png', { type: 'image/png' }), new File(['b'], 'b.png', { type: 'image/png' })] })
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await vi.waitFor(() => expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.upload')).toHaveLength(2))
+  })
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(chatInput(), '先看 [b.png] 再看 [a.png]')
+    chatInput().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(() => button('发送').click())
+  expect(send).toHaveBeenCalledWith('先看 [b.png] 再看 [a.png]', ['/work/pasted files/b.png', '/work/pasted files/a.png'],
+    expect.any(Function), ['data:image/png;base64,Yg==', 'data:image/png;base64,YQ=='])
+})
+
 it('终端回放超出缓冲时只在终端视图提示，聊天仍可翻阅历史', async () => {
   request.mockImplementation(async (_project, method) => {
     if (method === 'mobile.term.list') return { terminals: [terminal] }

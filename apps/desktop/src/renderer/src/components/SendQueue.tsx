@@ -57,7 +57,8 @@ function QueueMessageContent({ text, input, targetId, cwd, compact, compactInstr
     )
   }
   const body = formatQueuedMessageText(text, input)
-  const attachments = attachmentPreviews(input, splitUserText(text).images, targetId, cwd)
+  const imageCount = input.filter(({ type }) => type === 'image' || type === 'localImage').length
+  const attachments = attachmentPreviews(input, splitUserText(text, [], imageCount).images, targetId, cwd)
   return (
     <div className="flex min-w-0 items-center gap-1.5">
       {(body || !attachments.length) && (

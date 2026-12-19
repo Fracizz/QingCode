@@ -83,6 +83,8 @@ export type ItemView =
       answeredQuestions?: AnsweredQuestion[]
       /** 图片：data URL / http URL（可直接显示），或目标机上的本地图片路径（只显示文件名）。 */
       images?: string[]
+      /** 终端聊天中与 images 一一对应的图片文件名，用来还原正文引用。 */
+      imageNames?: string[]
       /** 用户附加的文件（目标机绝对路径）。 */
       files?: string[]
       /** 触发的技能名。 */

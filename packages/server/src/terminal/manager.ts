@@ -584,6 +584,7 @@ export class TerminalManager {
       ...(term.processStartedAt !== undefined ? { processStartedAt: term.processStartedAt } : {}),
       fastModeCommand: chat.fastModeCommand, fastMode: chat.currentFastMode(reportedFastMode),
       effortPicker: AGENT_CAPABILITIES.claude.terminalEffortPicker,
+      effortCommand: AGENT_CAPABILITIES.claude.terminalEffortCommand,
       ...(chat.effortStatus ? { effortStatus: true as const } : {}),
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,

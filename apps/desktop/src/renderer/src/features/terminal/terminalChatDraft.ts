@@ -1,4 +1,4 @@
-import { attachmentTextPattern, composeAttachmentText, isImagePath, loadTerminalDraft, mergeDraftInput, saveTerminalDraft } from '@qn/codex-client'
+import { attachmentTextPattern, composeAttachmentText, isImagePath, loadTerminalDraft, mergeDraftInput, orderReferencedImages, saveTerminalDraft } from '@qn/codex-client'
 import { buildAnnotatedMessage, type Annotation } from '../../lib/annotations'
 import { imagePlaceholder, stripAttachmentPlaceholders, type Attachment } from '../../lib/attachments'
 import { formatMention } from '../composer/mentions'
@@ -111,15 +111,17 @@ export function removeChatAttachments(current: TerminalChatDraft, removed: reado
 }
 
 /** CLI 单独粘贴图片，普通文件按正文中的引用位置展开为目标机路径。 */
-export function terminalChatMessage(value: string, attachments: readonly TerminalChatAttachment[], queued = false) {
-  const images: { name: string; path: string }[] = []
+export function terminalChatMessage(value: string, attachments: readonly TerminalChatAttachment[]) {
+  const pasted: { name: string; path: string }[] = []
   const files = new Map<string, string>()
   for (const { name, targetPath } of attachments) {
     if (!targetPath) return null
-    if (isImagePath(targetPath)) images.push({ name, path: targetPath })
+    if (isImagePath(targetPath)) pasted.push({ name, path: targetPath })
     else files.set(imagePlaceholder(name), formatMention(targetPath))
   }
+  // CLI 把图片依次放在正文前面，并附上各自的文件路径。按引用顺序粘贴，模型直接对应，不追加附图编号。
+  const images = orderReferencedImages(value, pasted)
   const pattern = attachmentTextPattern(files.keys())
   const text = pattern ? value.replace(new RegExp(pattern, 'g'), (token) => files.get(token)!) : value
-  return { text: composeAttachmentText(text, images, queued ? [] : images), images: images.map(({ path }) => path) }
+  return { text: composeAttachmentText(text, images, []), images: images.map(({ path }) => path) }
 }

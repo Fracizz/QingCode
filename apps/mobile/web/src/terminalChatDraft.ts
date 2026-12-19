@@ -1,4 +1,4 @@
-import { attachmentDraftText, formatMention, insertImagePlaceholders, uniqueImageName, type TerminalQueueItem } from '@qn/codex-client'
+import { attachmentDraftText, formatMention, insertImagePlaceholders, safeUploadName, terminalImageNames, uniqueImageName, type TerminalQueueItem } from '@qn/codex-client'
 import { MAX_IMAGES } from './composerLogic'
 import { basename } from './fileLinks'
 import type { Annotation } from './state'
@@ -7,6 +7,22 @@ import type { Annotation } from './state'
 export type TerminalChatImage = { path: string; name: string; preview?: string }
 export type TerminalChatDraft = { text: string; annotations?: Annotation[]; images: TerminalChatImage[] }
 
+function takenNames(text: string, images: readonly TerminalChatImage[]): Set<string> {
+  const taken = new Set(images.map(({ name }) => name))
+  for (const [, name] of text.matchAll(/\[([^\]\n]+)\]/g)) if (name) taken.add(name)
+  return taken
+}
+
+/** 给同一次上传的图片取名。文件按正文里的标签保存，模型才能从路径认出是哪张图。 */
+export function terminalUploadNames(draft: TerminalChatDraft | undefined): (name: string) => string {
+  const taken = takenNames(draft?.text ?? '', draft?.images ?? [])
+  return (original) => {
+    const name = uniqueImageName(safeUploadName(original), taken)
+    taken.add(name)
+    return name
+  }
+}
+
 /** 上传完成后写入草稿：文件用路径引用，图片与普通对话一样在光标处插入文件名标签。 */
 export function addTerminalUploads(
   draft: TerminalChatDraft, files: readonly string[], uploaded: readonly Omit<TerminalChatImage, 'name'>[],
@@ -14,8 +30,7 @@ export function addTerminalUploads(
 ): { draft: TerminalChatDraft; caret: number } {
   // 文件引用可以作为首行，避免 POSIX 绝对路径被当成斜杠命令。
   const text = [draft.text, ...files.map(formatMention)].filter(Boolean).join('\n')
-  const taken = new Set(draft.images.map(({ name }) => name))
-  for (const [, name] of text.matchAll(/\[([^\]\n]+)\]/g)) if (name) taken.add(name)
+  const taken = takenNames(text, draft.images)
   const added = uploaded.map((image) => {
     const name = uniqueImageName(basename(image.path), taken)
     taken.add(name)
@@ -33,10 +48,10 @@ export function addTerminalUploads(
   }
 }
 
-/** 队列只存路径。按加入顺序还原图片名和正文里的短标签，同名图片沿用加入草稿时的编号规则。 */
+/** 队列只存路径，据此还原图片名和正文里的短标签。 */
 export function queuedTerminalImages({ text, images }: TerminalQueueItem): TerminalChatDraft {
-  const named: TerminalChatImage[] = []
-  for (const path of images) named.push({ path, name: uniqueImageName(basename(path), named.map(({ name }) => name)) })
+  const names = terminalImageNames(text, images)
+  const named = images.map((path, index) => ({ path, name: names[index]! }))
   return { text: attachmentDraftText(text, named), images: named }
 }
 

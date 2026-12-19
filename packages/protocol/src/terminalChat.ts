@@ -1,3 +1,4 @@
+import { TERMINAL_EFFORT_LEVELS } from './agentTerminal'
 import type { TerminalTranscriptPage } from './terminalTranscript'
 import type { TermAgentStatus } from './workspace'
 
@@ -89,6 +90,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   processStartedAt?: number
   /** 只打开交互式选择器，带档位参数会修改用户默认值。 */
   effortPicker?: boolean
+  /** 目标服务接受 `/effort <档位>`，由 CLI 直接切换，不再逐格操作面板。 */
+  effortCommand?: boolean
   /** 当前 CLI 与目标服务支持只读的 /effort status。 */
   effortStatus?: true
   fastModeCommand?: boolean
@@ -280,11 +283,19 @@ export function isTerminalModelLabel(value: string): boolean {
   return isTerminalModelId(value) || /^(?:Claude )?(?:Opus|Sonnet|Haiku|Fable) \d+(?:\.\d+)?$/u.test(value)
 }
 
-export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true, fastModeCommand = false, rewindPicker = false, effortStatus = false): boolean {
+/** `/effort <档位>` 中的档位。查询、自动档和其他参数不在此列。 */
+export function terminalEffortCommandLevel(text: string): string | undefined {
+  const level = text.startsWith('/effort ') ? text.slice('/effort '.length) : ''
+  return TERMINAL_EFFORT_LEVELS.includes(level) ? level : undefined
+}
+
+export function isTerminalChatCommand(text: string, modelIds = true, effortPicker = true, fastModeCommand = false, rewindPicker = false, effortStatus = false,
+  effortCommand = false): boolean {
   if (text === '/rewind') return rewindPicker
   if (text === '/fast on' || text === '/fast off') return fastModeCommand
   if (text === '/effort') return effortPicker
   if (text === '/effort status') return effortStatus
+  if (terminalEffortCommandLevel(text)) return effortCommand
   if (text.startsWith('/model ')) {
     const id = text.slice('/model '.length)
     return modelIds ? isTerminalModelId(id) : /^(?:sonnet|opus|haiku|default)$/u.test(id)

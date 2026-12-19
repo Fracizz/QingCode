@@ -43,6 +43,8 @@ describe('终端粘贴路径纯逻辑', () => {
     expect(safeUploadName('')).toBe('file')
     expect(safeUploadName(42)).toBe('file')
     expect(safeUploadName('Screenshot_2026-12-11-23-12-42-75_3ce82ddd3eecf04b949ae4285313c551.jpg')).toBe('Screenshot_2026-12-11-23.jpg')
+    // 重名序号要保留，正文里的标签与保存的文件名才一致。
+    expect(safeUploadName('Screenshot_2026-12-11-23-2.jpg')).toBe('Screenshot_2026-12-11-23-2.jpg')
     expect(safeUploadName('.png')).toBe('png')
     expect(safeUploadName('3ce82ddd3eecf04b949ae4285313c551.png')).toBe('file.png')
     expect(uploadStamp(new Date(2026, 11, 7, 9, 5, 3, 42))).toBe('20261207-090503-042')

@@ -1,5 +1,5 @@
 import {
-  embeddedImageName, isTerminalChatSkill, isTerminalLiveText, separateTerminalSkillArgs, splitUserText, t, translateMessage, type ItemView, type UserInput, type TerminalChatController, type TerminalChatState,
+  embeddedImageName, isTerminalChatSkill, isTerminalLiveText, orderReferencedImages, separateTerminalSkillArgs, splitUserText, stripImageNote, t, translateMessage, type ItemView, type UserInput, type TerminalChatController, type TerminalChatState,
 } from '@qn/codex-client'
 import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { lateRevisionConfirmation } from '../composer/useMessageRevision'
@@ -22,7 +22,7 @@ type UserItem = Extract<ItemView, { kind: 'user' }>
 /** 转录只保存图片内容，原文件可能已被清理，重发前还原成文件。扩展名以实际格式为准。 */
 export function historyImageFiles(item: UserItem): File[] | null {
   const images = item.images ?? []
-  const { images: names } = splitUserText(item.text, item.skills, images.length)
+  const { images: names } = splitUserText(item.text, item.skills, images.length, item.imageNames)
   const files = images.flatMap((src, index) => {
     const match = /^data:image\/(png|jpeg|gif|webp);base64,([a-z\d+/=]+)$/iu.exec(src)
     if (!match) return []
@@ -51,10 +51,10 @@ export function useTerminalHistory(options: HistoryOptions) {
   useLayoutEffect(() => { latest.current = options })
   return useMemo(() => {
     const submit = async (value: string, action: 'edit' | 'continue' | 'rewind', item?: UserItem, removed: readonly number[] = []) => {
-      const text = action === 'edit' ? separateTerminalSkillArgs(value, latest.current.state?.skills) : value
+      const text = action === 'edit' ? separateTerminalSkillArgs(stripImageNote(value), latest.current.state?.skills) : value
       const { controller, pending, onError, uploadImages } = latest.current
       const kept = item?.images?.filter((_, index) => !removed.includes(index))
-      const previews = kept?.length ? kept : undefined
+      let previews = kept?.length ? kept : undefined
       const current = controller.current
       if (!(action === 'edit' ? canEdit : writable) || !current || pending.current || document.hidden) return false
       // 与输入框同一套准入：普通正文，或当前 PTY 已发现的技能加参数。其余命令仍只能从输入框发起。
@@ -70,7 +70,13 @@ export function useTerminalHistory(options: HistoryOptions) {
         let paths: string[] | undefined
         if (item && previews) {
           // 文件名按原消息的顺序对应，先还原全部图片再去掉已移除的。
-          const files = historyImageFiles(item)?.filter((_, index) => !removed.includes(index))
+          let files = historyImageFiles(item)?.filter((_, index) => !removed.includes(index))
+          if (files) {
+            // 改过正文后引用顺序可能变化，与输入框发送一样重新排图。
+            const ordered = orderReferencedImages(text, files.map((file, index) => ({ name: file.name, file, preview: kept![index]! })))
+            files = ordered.map(({ file }) => file)
+            previews = ordered.map(({ preview }) => preview)
+          }
           try {
             paths = files && uploadImages ? await uploadImages(files) : undefined
           } catch (error) {

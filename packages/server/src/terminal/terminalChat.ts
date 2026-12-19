@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { AGENT_CAPABILITIES, isTerminalChatCommand, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
 import { inferAutoCompactWindow } from '../claude/contextWindows'
 import type { StatusLineContext } from '../claude/statusLine'
@@ -91,7 +91,8 @@ function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: 
   if (!body?.trim() || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(body)) invalid()
   if (action === 'command') {
     if (!(sideQuestion && isTerminalSideQuestion(body)) &&
-        !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker, effortStatus)) invalid()
+        !isTerminalChatCommand(body, true, true, fastModeCommand, AGENT_CAPABILITIES.claude.terminalRewindPicker, effortStatus,
+          AGENT_CAPABILITIES.claude.terminalEffortCommand)) invalid()
   } else if (action === 'image' || action === 'steerImage') {
     if (!path.isAbsolute(body) || /[\t\n]/u.test(body) || !/\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|heic)$/iu.test(body)) invalid()
   } else if (action !== 'skill' && isTerminalDirective(body, true)) invalid()
@@ -149,7 +150,7 @@ export class ClaudeTerminalChat {
   private lastStashSeq?: number
   /** 上次提交后用户在终端里打过字，输入框内容按手写草稿保留，不能清除。 */
   private typed = false
-  private command?: 'speed' | 'effort' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'compact' | 'other'
+  private command?: 'speed' | 'effort' | 'effortConfirm' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'compact' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
 
@@ -539,11 +540,13 @@ export class ClaudeTerminalChat {
       const rewind = (p.action === 'command' && p.text === '/rewind') || this.command === 'rewind'
       const side = (p.action === 'command' && p.text?.startsWith('/btw ')) || this.command === 'sideQuestion'
       const effortStatus = (p.action === 'command' && p.text === '/effort status') || this.command === 'effortStatus'
-      if ((speed || rewind || side || effortStatus) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
+      const effortLevel = (p.action === 'command' && terminalEffortCommandLevel(p.text ?? '')) || this.command === 'effortConfirm'
+      if ((speed || rewind || side || effortStatus || effortLevel) && (status.source !== 'hook' || (status.state !== 'idle' && status.state !== 'done'))) invalid()
       bytes = inputBytes(p, this.fastModeCommand, this.sideQuestion, this.effortStatus)
       // 切模型也可能关闭或恢复快速模式，不能沿用上一次回执。
       if (p.action === 'submit' && (speed || this.command === 'modelConfirm')) this.fastMode = { at: Date.now() }
-      this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' || this.command === 'sideQuestion')
+      this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' ||
+        this.command === 'effortConfirm' || this.command === 'sideQuestion')
         ? new CommandPicker(p.sendId, this.command) : undefined
     }
     // 压缩不开始新的一轮，后面的排队消息沿用已结束的原轮，等压缩完成后继续发送。
@@ -577,6 +580,8 @@ export class ClaudeTerminalChat {
     }
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
       : p.text === '/effort status' ? 'effortStatus'
+      // 档位由 CLI 直接应用，只可能再弹出重读历史确认。
+      : terminalEffortCommandLevel(p.text ?? '') ? 'effortConfirm'
       : p.text?.startsWith('/btw ') ? 'sideQuestion'
       : p.text === '/rewind' ? 'rewind' : p.text?.startsWith('/model ') ? 'modelConfirm' : p.text?.startsWith('/fast ') ? 'speed' : compact ? 'compact' : 'other'
     const revision = this.revision

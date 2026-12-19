@@ -391,6 +391,8 @@ describe('Claude 终端历史', () => {
     await writeFile(file, jsonl(
       result('m', 'Set model to Sonnet 5.5'),
       result('e', 'Set effort level to high (this session only)'),
+      result('saved', 'Set effort level to low (saved as your default for new sessions): Quick'),
+      result('env', 'Not applied: CLAUDE_CODE_EFFORT_LEVEL=high overrides effort this session, and max is session-only (nothing saved)'),
       ...Array.from({ length: 400 }, (_, i) => user(String(i), '正文')),
     ))
     const page = await readTerminalTranscript(SESSION, config)
@@ -400,6 +402,7 @@ describe('Claude 终端历史', () => {
     expect(older.entries).toEqual([
       { id: 'm', kind: 'modelSwitch', model: 'Sonnet 5.5' },
       { id: 'e', kind: 'effortSwitch', effort: 'high' },
+      { id: 'saved', kind: 'effortSwitch', effort: 'low' },
     ])
     await appendFile(file, jsonl(
       user('request', '<command-name>/model</command-name><command-args>opus</command-args>'),
@@ -410,6 +413,22 @@ describe('Claude 终端历史', () => {
     ))
     const next = await readTerminalTranscript(SESSION, config, { after: page.after })
     expect(next.entries).toEqual([{ id: 'done', kind: 'modelSwitch', model: 'Opus 5.5' }])
+  })
+
+  it('多图消息从来源记录带回文件名，不带目录，数量或轮次不符时忽略', async () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }
+    const sources = (uuid: string, promptId: string, ...paths: string[]) => ({
+      ...user(uuid, [{ type: 'text', text: paths.map((item) => `[Image: source: ${item}]`).join('\n') }]), isMeta: true, promptId })
+    const shot = (id: string) => ({ ...user(id, [{ type: 'text', text: '只看 [b.png]' }, image, image]), promptId: id })
+    await writeFile(file, jsonl(
+      shot('p1'), { uuid: 'gap', type: 'attachment', sessionId: SESSION, attachment: { type: 'environment' } },
+      sources('s1', 'p1', 'D:\\private\\a.png, original 1256x2760, displayed at 910x2000. Multiply coordinates by 1.38 to map to original image.', '/private/b [1].png'),
+      shot('p2'), sources('s2', 'p2', '/private/a.png'),
+      shot('p3'), sources('s3', 'other', '/private/a.png', '/private/b.png')))
+    const { entries } = await readTerminalTranscript(SESSION, config, { includeImages: true })
+    expect(entries.map((entry) => [entry.id, entry.kind === 'user' && entry.imageNames]))
+      .toEqual([['p1', ['a.png', 'b [1].png']], ['p2', undefined], ['p3', undefined]])
+    expect(JSON.stringify(entries)).not.toContain('private')
   })
 
   it('只按需返回主会话用户的内嵌图片，图片来源不安全或不完整时整组保留数量', async () => {

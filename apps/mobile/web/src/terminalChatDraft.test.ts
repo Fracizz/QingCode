@@ -1,6 +1,6 @@
-import { composeAttachmentText } from '@qn/codex-client'
+import { composeAttachmentText, safeUploadName } from '@qn/codex-client'
 import { expect, it } from 'vitest'
-import { addTerminalUploads, queuedTerminalDraft } from './terminalChatDraft'
+import { addTerminalUploads, queuedTerminalDraft, terminalUploadNames } from './terminalChatDraft'
 
 const long = '/work/.qingcode/terminal-paste/1/Screenshot_2026-12-15-19.jpg'
 
@@ -21,4 +21,11 @@ it('长文件名在输入框缩短，发送时还原，从队列取回后仍可�
   const sent = composeAttachmentText(draft.text, draft.images)
   expect(sent).toBe('看图 [Screenshot_2026-12-15-19.jpg]')
   expect(queuedTerminalDraft({ text: sent, images: [long] })).toEqual(draft)
+})
+
+it('上传前按正文标签取名，保存后文件名与标签一致', () => {
+  const name = terminalUploadNames({ text: '看 [shot.png]', images: [{ path: long, name: 'Screenshot_2026-12-15-19.jpg' }] })
+  const names = ['shot.png', 'Screenshot_2026-12-15-19-42-01-7.jpg', 'Screenshot_2026-12-15-19-43-01-7.jpg'].map(name)
+  expect(names).toEqual(['shot-2.png', 'Screenshot_2026-12-15-19-2.jpg', 'Screenshot_2026-12-15-19-3.jpg'])
+  expect(names.map(safeUploadName)).toEqual(names)
 })

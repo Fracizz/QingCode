@@ -69,6 +69,7 @@ export default {
   '切换到模型 {model}？': 'Switch to {model}?',
   '将思考强度切换为「{effort}」？': 'Switch effort to {effort}?',
   '选择后仅对当前对话生效。': 'Your choice applies to this chat only.',
+  '选择后立即生效，并作为之后新会话的默认档位。': 'Your choice applies now and becomes the default for new sessions.',
   '切换后需要重新读取对话历史，下一次回复会更慢，并消耗更多 token。': 'Switching requires rereading the conversation. The next response will be slower and use more tokens.',
   '确认切换': 'Confirm switch',
   '在终端中调整思考强度': 'Adjust effort in the terminal',

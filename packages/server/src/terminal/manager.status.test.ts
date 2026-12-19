@@ -1178,12 +1178,13 @@ describe('Claude 状态 Hook', () => {
     const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
     handlers[0]!({ name: 'SessionStart', sessionId, model: 'Gateway/Model-V2' })
     handlers[0]!({ name: 'SessionStart', sessionId, agentId: 'child', model: 'child' })
-    const { revision, model, modelIds, effortPicker } = await manager.chatRead({ termId, sessionId })
+    const { revision, model, modelIds, effortPicker, effortCommand } = await manager.chatRead({ termId, sessionId })
     expect(model).toBe('Gateway/Model-V2')
     expect(modelIds).toBe(true)
     expect(effortPicker).toBe(true)
+    expect(effortCommand).toBe(true)
     const command = { termId, sessionId, sendId: 'a', revision, action: 'command', text: '/model' } as const
-    for (const text of ['/effort high', '/login', '/logout', '/model a /login', '/model --help', '/model a;whoami', '/model a\n/login', '/model\n/login', '/model\r', '!whoami', '/compact x\x1b']) {
+    for (const text of ['/effort auto', '/effort high /login', '/login', '/logout', '/model a /login', '/model --help', '/model a;whoami', '/model a\n/login', '/model\n/login', '/model\r', '!whoami', '/compact x\x1b']) {
       expect(() => manager.chatInput({ ...command, text })).toThrow()
     }
     const ack = manager.chatInput({ ...command, text: '/model Gateway/Model-V2[1m]' })

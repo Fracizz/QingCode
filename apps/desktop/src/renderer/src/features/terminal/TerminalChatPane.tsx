@@ -462,7 +462,8 @@ export function TerminalChatPane({
     const chat = controller.current
     setActionError(null)
     try {
-      const result = await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))
+      const result = await prepareTerminalAttachments(targetId, info,
+        files.map((file, index) => ({ kind: 'file', file, name: batch[index]!.name })))
       if (controller.current !== chat) return
       const resolved = new Map<FileAttachment, TerminalChatAttachment>()
       await Promise.all(result.paths.map(async (path, index) => {
@@ -566,7 +567,7 @@ export function TerminalChatPane({
     allowCompact: state?.queueCompact && !attachments.length && !annotations.length,
     pathMessages: !!state?.pathMessages,
   })
-  const queuedDraft = state?.canQueue && terminalChatMessage(text, attachments, true)
+  const queuedDraft = state?.canQueue && terminalChatMessage(text, attachments)
   const canQueue = !!(connected && queuedDraft && !state?.queueUnverified && !state?.queueBusy && !state?.sending && !pending &&
     canQueueBody(annotations.length ? buildAnnotatedMessage(annotations, queuedDraft.text) : queuedDraft.text, queuedDraft.images))
   const liveText = canQueue && writable && !attachments.length && !annotations.length && isTerminalLiveText(text, state?.pathMessages)
@@ -580,7 +581,7 @@ export function TerminalChatPane({
     if (!chat || !canQueue || !state?.working || submitting.current || document.hidden) return false
     if (mode === 'steer' && !canSteer || mode === 'insert' && !canInsert) return false
     const original = draftRef.current
-    const message = terminalChatMessage(value, attachments, mode === 'queue')
+    const message = terminalChatMessage(value, attachments)
     if (!message) return false
     const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
     if (!canQueueBody(body, message.images)) return false

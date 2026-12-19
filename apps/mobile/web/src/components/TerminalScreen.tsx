@@ -15,7 +15,7 @@ import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
 import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath, terminalRelativePath } from '../terminalLaunch'
 import { useApp } from '../store'
-import { addTerminalUploads, type TerminalChatDraft, type TerminalChatImage } from '../terminalChatDraft'
+import { addTerminalUploads, terminalUploadNames, type TerminalChatDraft, type TerminalChatImage } from '../terminalChatDraft'
 import type { MobileTerminalKey } from '../agents'
 import { MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, readTerminalComposer, readTerminalFont, readTerminalQuickKeys, saveTerminalComposer, saveTerminalFont, saveTerminalQuickKeys } from '../terminalPreferences'
 import type { Project } from '../types'
@@ -192,8 +192,10 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     if (!destination) setComposerPreferred(true)
     const paths: string[] = []
     const images: Omit<TerminalChatImage, 'name'>[] = []
+    const imageName = terminalUploadNames(destination?.draft)
     try {
-      for (const { name, data, image, preview } of await read()) {
+      for (const { name: original, data, image, preview } of await read()) {
+        const name = destination && image ? imageName(original) : original
         const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload', { name, data }, desktopId)
         if (destination) {
           // 图片交给共用控制器处理，保留上传返回的绝对路径与原始分隔符。

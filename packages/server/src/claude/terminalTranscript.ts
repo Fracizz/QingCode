@@ -444,6 +444,28 @@ function contextReading(row: JsonRecord): TerminalTranscriptPage['tokenUsage'] {
   return { last, modelContextWindow, ...(autoCompactWindow ? { autoCompactWindow } : {}), estimated: true }
 }
 
+/** 图片与来源记录之间只夹着 CLI 写入的附件行。 */
+const IMAGE_SOURCE_LINES = 24
+
+/** CLI 把多图消息的图片路径写在其后的一条说明记录里。只取文件名供界面还原正文引用，不按路径读取。 */
+async function imageSourceNames(file: FileHandle, line: TranscriptLine, size: number, count: number): Promise<string[] | undefined> {
+  let prompt: unknown
+  try { prompt = record(JSON.parse(line.text))?.promptId } catch { return }
+  if (typeof prompt !== 'string') return
+  let remaining = IMAGE_SOURCE_LINES
+  for await (const next of transcriptLines(file, line.end, size, false)) {
+    if (remaining-- <= 0) return
+    if (!next.text.includes('[Image: source: ')) continue
+    let row: JsonRecord | undefined
+    try { row = record(JSON.parse(next.text)) } catch { continue }
+    if (row?.type !== 'user' || row.isMeta !== true || row.promptId !== prompt) continue
+    const text = blocks(record(row.message)?.content).map((block) => string(record(block)?.text) ?? '').join('\n')
+    // 图片被缩小时，CLI 在路径后附上原尺寸和坐标换算说明。
+    const names = Array.from(text.matchAll(/^\[Image: source: (.+?)(?:, original \d+x\d+, displayed at .*)?\]$/gmu), (match) => match[1]!.split(/[\\/]/u).at(-1)!)
+    return names.length === count && names.every((name) => name && name.length <= 255) ? names : undefined
+  }
+}
+
 function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPage, backwards: boolean, includeImages: boolean): TerminalTranscriptEntry[] {
   if (!line.text) return []
   let row: JsonRecord | undefined
@@ -518,7 +540,7 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
         if (speed && (!backwards || !page.reportedFastMode)) {
           page.reportedFastMode = { enabled: speed === 'ON', at: Date.parse(string(row.timestamp) ?? '') || 0 }
         }
-        const level = /^Set effort level to (low|medium|high|xhigh|max) \(this session only\)(?:$|:)/u.exec(first)?.[1]
+        const level = /^Set effort level to (low|medium|high|xhigh|max)(?: \([^()]{1,160}\))?(?:$|:)/u.exec(first)?.[1]
         // `/effort status` 只报告当前档位，记下读数，不生成切换提示。自动档只采用括号里的实际档位。
         const current = level ?? /^(?:Current effort level|Effort level): (low|medium|high|xhigh|max)(?: \(.+\))?$/u.exec(first)?.[1] ??
           /^Effort level: auto \(currently (low|medium|high|xhigh|max)\)$/u.exec(first)?.[1]
@@ -676,6 +698,11 @@ async function readPage(
     position = undefined
     for await (const line of transcriptLines(file, from, stats.size, backwards)) {
       const entries = lineEntries(line, sessionId, page, backwards, includeImages)
+      for (const entry of entries) {
+        if (entry.kind !== 'user' || entry.steering || !entry.images || entry.images.length < 2) continue
+        const imageNames = await imageSourceNames(file, line, stats.size, entry.images.length)
+        if (imageNames) entry.imageNames = imageNames
+      }
       const row: TerminalTranscriptEntry[] = []
       // 一行可能包含多个内容块。到达分页上限时保留行内位置。
       const first = backwards ? 0 : index ?? 0
