@@ -309,6 +309,42 @@ describe('Claude 终端历史', () => {
     ])
   })
 
+  it('终端里用 ! 执行的命令显示输入和输出，不把标签当成提问', async () => {
+    const at = '2026-12-18T08:00:00.000Z'
+    await writeFile(file, jsonl(
+      user('in', '<bash-input>echo hi</bash-input>'),
+      { ...user('out', '<bash-stdout>\u001b[32mhi\u001b[0m</bash-stdout><bash-stderr></bash-stderr>'), timestamp: at },
+      user('in2', '<bash-input>true</bash-input>'),
+      user('empty', '<bash-stdout></bash-stdout><bash-stderr></bash-stderr>'),
+      user('ask', '<bash-stdout> 是什么标签？'),
+    ))
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([
+      { kind: 'user', id: 'in', text: '!echo hi' },
+      { kind: 'assistant', id: 'out', text: '```\nhi\n```', completedAtMs: Date.parse(at) },
+      { kind: 'user', id: 'in2', text: '!true' },
+      { kind: 'user', id: 'ask', text: '<bash-stdout> 是什么标签？' },
+    ])
+  })
+
+  it('名单之外的 CLI 本地命令不显示成提问，技能和自定义命令照常显示', async () => {
+    await writeFile(file, jsonl(
+      user('local', '<command-name>/new-local</command-name>\n<command-message>new-local</command-message>\n<command-args></command-args>'),
+      user('stdout', '<local-command-stdout>完成</local-command-stdout>'),
+      { ...user('skill', '<command-message>deploy</command-message>\n<command-name>/deploy</command-name>'), origin: { kind: 'human' } },
+    ))
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([{ kind: 'user', id: 'skill', text: '/deploy' }])
+  })
+
+  it('额度用尽、登录失效等没有 API Error 前缀的失败也显示出来', async () => {
+    const synthetic = (uuid: string, text: string, failed?: true) => ({ uuid, type: 'assistant', sessionId: SESSION,
+      ...(failed ? { isApiErrorMessage: true } : {}), message: { model: '<synthetic>', content: [{ type: 'text', text }] } })
+    await writeFile(file, jsonl(synthetic('limit', "You've hit your 5-hour limit", true),
+      synthetic('blank', '', true), synthetic('none', 'No response requested.')))
+    expect((await readTerminalTranscript(SESSION, config)).entries).toEqual([
+      { id: 'limit', kind: 'apiError', text: "You've hit your 5-hour limit" },
+    ])
+  })
+
   it('用量只取最近的主会话请求，压缩后清空，历史页不覆盖读数', async () => {
     const reply = (input: number, model = 'claude-sonnet-5-5') => ({
       ...assistant(String(input), 'ok'), message: { model, content: 'ok', usage: {

@@ -567,13 +567,37 @@ describe('聊天提交回执与输入归属', () => {
     expect(chat.ended).toBe(true)
   })
 
-  it('会话切换或用户在终端接管时作废待确认的提交', () => {
+  it.each(['\r', 'x\r', '\x1b', '\x03'])('用户在终端按回车或控制键 %j 时作废待确认的提交', (keys) => {
     const { chat, send } = ready()
     send('paste', { text: '继续' })
     send('submit')
-    chat.takeOver('x')
+    chat.takeOver(keys)
     chat.hook({ name: 'UserPromptSubmit', sessionId })
     expect(chat.submitted).toBeUndefined()
+  })
+
+  it('回车写出后用户紧接着在终端打下一句，仍确认本次提交，打的字按手写草稿保留', () => {
+    vi.useFakeTimers()
+    const chat = new ClaudeTerminalChat(undefined, false, true, false, false, false, true)
+    chat.hook({ name: 'SessionStart', sessionId })
+    const send = (action: TerminalChatInputParams['action'], text?: string) => chat.input(parseChatInput({
+      termId: 'term-1', sessionId, action, sendId: 'mine', revision: chat.revision, text,
+    }), { source: 'hook', state: 'idle' }, () => {})
+    send('paste', '继续')
+    send('submit')
+    chat.takeOver('下')
+    chat.takeOver('\x7f')
+    expect(chat.acceptsNewInput).toBe(false)
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    expect(chat.submitted).toBe('mine')
+    expect(chat.acceptsNewInput).toBe(true)
+    expect(chat.canClearSentPrompt).toBe(false)
+
+    // 打的字随后由用户自己发出，不再算聊天的提交。
+    chat.takeOver('\r')
+    chat.hook({ name: 'UserPromptSubmit', sessionId })
+    expect(chat.submitted).toBeUndefined()
+    expect(chat.canClearSentPrompt).toBe(true)
   })
 
   it('CLI 没收下回车或粘贴后断线时，待确认的提交和输入归属到期释放', () => {

@@ -44,6 +44,8 @@ export type TerminalChatRpc = {
 type TerminalSubmission = {
   item: Extract<ItemView, { kind: 'user' }>
   echoedId?: string
+  /** 未送达的气泡之后，用户已在终端另起提问：气泡留在原位置，不跟着排到最新消息后面。 */
+  afterId?: string
 }
 type TerminalSteerPreview = { item: TerminalSubmission['item']; afterId?: string }
 export type ConfirmedTerminalSteer = TerminalSteerPreview & { check: TerminalDeliveryCheck }
@@ -360,7 +362,10 @@ export function terminalChatItems(items: ItemView[], submission?: TerminalSubmis
     }
     for (const group of after.values()) for (const steer of group) shown.push(steer.item)
   }
-  if (submission && !submission.echoedId) shown = [...shown, submission.item]
+  if (submission && !submission.echoedId) {
+    const at = submission.afterId === undefined ? -1 : shown.findIndex(({ id }) => id === submission.afterId)
+    shown = at < 0 ? [...shown, submission.item] : [...shown.slice(0, at + 1), submission.item, ...shown.slice(at + 1)]
+  }
   return liveReply ? [...shown, { kind: 'agent', id: 'live-' + liveReply.id, text: liveReply.text, streaming: true }] : shown
 }
 
@@ -701,6 +706,10 @@ export function createTerminalChat(
   let stopped = false
   let latest: TerminalChatReadResult | undefined
   let actionError: string | null = null
+  // 错误出现时已有的提问。之后用户在终端另起提问，说明他已看过终端，旧提示随之撤下。
+  let errorUsers: ReadonlySet<string> | undefined
+  // 提示所指的问题（停止、审批、输入框残留）已在终端处理完时返回 true。
+  let errorResolved: ((page: TerminalChatReadResult, prompt: string | null) => boolean) | undefined
   let unconfirmed: PendingSubmission | undefined
   // 之后又发起了别的操作时，之前回车已写出、仍无结论的发送移到这里继续对账，迟到确认照样清除原稿或通知队列。
   let lateChecks: PendingSubmission[] = []
@@ -819,9 +828,25 @@ export function createTerminalChat(
   let livePrompt: { value: string; at: number } | undefined
   function update(patch: Partial<TerminalChatState>) {
     if (disposed) return
+    if (patch.error === null) errorUsers = errorResolved = undefined
+    else if (patch.error && patch.error !== state.error) errorUsers = userIds(entries)
     if ((Object.keys(patch) as (keyof TerminalChatState)[]).every((key) => state[key] === patch[key])) return
     state = { ...state, ...patch }
     onState(state)
+  }
+
+  /** 输入框里的残留或菜单已由用户在终端处理：CLI 空闲、输入框为空，且本端之后又有其他输入。 */
+  function inputCleared(revision: string | undefined) {
+    // 出错时已读到的新版本（如正是接管导致失败）不算之后的处理。
+    const seen = latest?.revision
+    return (page: TerminalChatReadResult, prompt: string | null) => prompt === '' && page.writable &&
+      page.status?.source === 'hook' && (page.status.state === 'idle' || page.status.state === 'done') &&
+      page.revision !== revision && page.revision !== seen
+  }
+
+  function decisionFailed() {
+    actionError = t('未确认本次操作，请核对最新面板。')
+    errorResolved = (page) => page.status?.state !== 'blocked' && !state.panel
   }
 
   function liveInput(page: TerminalChatReadResult, prompt: string | null) {
@@ -927,7 +952,7 @@ export function createTerminalChat(
     const status = latest?.status
     let gate = latest?.decision
     if (!gate || latest?.revision !== view.revision) {
-      actionError = t('未确认本次操作，请核对最新面板。')
+      decisionFailed()
       await refresh()
       return
     }
@@ -940,7 +965,7 @@ export function createTerminalChat(
       return !!original && !!panel && panelIdentity(panel.text) === panelIdentity(original.text)
     }
     if (!original || !samePanel() || rpc.screenSeq?.() !== gate.seq) {
-      actionError = t('未确认本次操作，请核对最新面板。')
+      decisionFailed()
       await refresh()
       return
     }
@@ -983,7 +1008,7 @@ export function createTerminalChat(
       // 等待 CLI 重绘，防止双击落在同一位置的下一项上。
       await delay(200)
     } catch {
-      if (valid()) actionError = t('未确认本次操作，请核对最新面板。')
+      if (valid()) decisionFailed()
     } finally {
       update({ sending: false, error: actionError })
       if (valid()) await refresh()
@@ -1004,6 +1029,7 @@ export function createTerminalChat(
     } catch {
       // 用户可以直接回原终端处理，不重复发送 Esc。
       actionError = t('请在终端中关闭临时提问。')
+      errorResolved = (_, prompt) => prompt === '' && !state.panel
     } finally {
       update({ sending: false, error: actionError })
       if (!disposed && visible) void refresh()
@@ -1063,6 +1089,7 @@ export function createTerminalChat(
     // 投递核对依赖连续的增量游标，等当前发送有结论后再重读。
     if (reloadHistory && !earlier && !state.sending && !unconfirmed) after = undefined
     const priorSteers = confirmedSteers
+    const full = !after
     try {
       const queueVersion = queue.version
       const page = await rpc.read({ ...binding, includeImages: true, ...(rpc.queue ? { queueVersion } : {}),
@@ -1101,6 +1128,7 @@ export function createTerminalChat(
       if (liveCommand && liveCommand.revision !== page.revision) liveCommand = undefined
       let submission = state.submission
       const observed = unconfirmed
+      let mismatched = false
       if (submissionCheck && submissionCheck !== observed && !lateChecks.includes(submissionCheck)) {
         submissionCheck.check.observe(page, after, entries, earlier, submissionCheck.revision)
       }
@@ -1129,6 +1157,8 @@ export function createTerminalChat(
             submission = { ...submission, item: { ...submission.item, sendError: 'unconfirmed' } }
           }
           actionError = deliveryError(result)
+          errorResolved = undefined
+          mismatched = result === 'mismatch'
           update({ delivery: result })
         }
       }
@@ -1254,6 +1284,18 @@ export function createTerminalChat(
       readFailures = 0
       const lines = screen()
       const prompt = claudePrompt(lines)
+      if (actionError && !state.sending && !earlier && !page.unavailable) {
+        if (page.reset || full) errorUsers = userIds(entries)
+        // 与本次发送同文的是它自己的回显，正文不符的是它被改动后的记录，都不算另起提问。
+        const own = [submissionCheck?.check, unconfirmed?.check, failedSend?.echo?.check]
+        const next = mismatched ? undefined : page.entries.find((entry) => entry.kind === 'user' && !entry.steering &&
+          !errorUsers?.has(entry.id) && !own.some((check) => check?.matchesUser(entry)))
+        if (next && submission?.item.sendError && submission.afterId === undefined) {
+          const at = items.findIndex(({ id }) => id === next.id)
+          if (at > 0) submission = { ...submission, afterId: items[at - 1]!.id }
+        }
+        if (next || errorResolved?.(page, prompt)) actionError = null
+      }
       if (page.processStartedAt !== state.processStartedAt) {
         // 任一端重启了 CLI：重新给启动宽限，上一个进程的档位与面板读数作废。
         if (hookSeen) {
@@ -1714,6 +1756,7 @@ export function createTerminalChat(
     } catch {
       pickerSession = undefined
       actionError = t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
+      errorResolved = inputCleared(active.revision)
       return false
     } finally {
       // 从模型菜单直接切档时，外层 submit 负责解除发送锁并回读最终结果。
@@ -1816,6 +1859,8 @@ export function createTerminalChat(
     unconfirmed = undefined
     actionError = null
     let attempted: PendingSubmission | undefined
+    // 本端最后一次写入后的输入版本，之后再变说明有其他输入。
+    let lastRevision = latest?.revision
     let wrote = false
     let entered = false
     let resume: FailedSend['resume']
@@ -1870,7 +1915,7 @@ export function createTerminalChat(
         !!start.rewindPicker && !!state.rewindPicker, effortStatus && !!start.effortStatus && state.commandPicker,
         !!start.effortCommand && state.commandPicker)) throw new Error()
       let bodyDigest: string | undefined
-      let revision = start.revision
+      let revision = lastRevision = start.revision
       const writeInput = async (action: TerminalChatInputParams['action'], body?: string, screenSeq?: number) => {
         // 请求一旦发出，目标可能已写入终端。此后失败须让用户核对输入框，只能用同一版本和发送 ID 重发原请求。
         wrote = true
@@ -1879,7 +1924,7 @@ export function createTerminalChat(
         // 暂存和清除草稿只认当时那一帧画面，不重发。
         const result = await (patient && action !== 'stashPrompt' && action !== 'clearSentPrompt' ? sendInput(params, cancelled) : rpc.input(params))
         if (action === 'paste' || action === 'steer' || action === 'skill') bodyDigest = result.bodyDigest
-        revision = result.revision
+        revision = lastRevision = result.revision
       }
       const writeKey = async (action: 'cyclePermission' | 'stop') => {
         if (cancelled() || !(await settledScreen(cancelled)) || cancelled() || state.blocked) throw new Error()
@@ -1948,6 +1993,7 @@ export function createTerminalChat(
             }
             if (message && state.submission?.item.id === message.id) update({ submission: undefined })
             actionError = t('终端输入框已有内容，未插入。聊天草稿已保留，请先处理终端输入。')
+            errorResolved = inputCleared(lastRevision)
             return false
           }
           if ((clearedAt !== undefined || (interrupted && !lateOriginal)) && latest.after && !latest.incompleteTail && prompt === '') {
@@ -2165,6 +2211,9 @@ export function createTerminalChat(
         : patient && !wrote && (!latest || !connected) ? t('连接不稳定，消息尚未发出，草稿已保留。请稍后重试。')
         : !attempted ? t('终端输入未能核对，草稿已保留。请检查终端输入框。')
         : deliveryError(result)
+      errorResolved = stop ? (page) => page.status?.source === 'hook' && (page.status.state === 'idle' || page.status.state === 'done')
+        // 回车可能已写出的消息不看输入框：是否送达仍未知，提示留到用户另起提问或重新操作。
+        : attempted || (message && entered) ? undefined : inputCleared(lastRevision)
       return false
     } finally {
       update({ sending: false, delivery: state.delivery === 'sending' ? undefined : state.delivery,
@@ -2264,6 +2313,7 @@ export function createTerminalChat(
       else failedSend = { ...failed, item }
       actionError = attempted && skill ? t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
         : attempted ? deliveryError(outcome) : t('终端输入未能核对，草稿已保留。请检查终端输入框。')
+      errorResolved = attempted ? undefined : inputCleared(resume.revision)
       return false
     } finally {
       update({ sending: false, delivery: state.delivery === 'sending' ? undefined : state.delivery, error: actionError ?? state.error })

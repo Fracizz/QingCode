@@ -194,6 +194,7 @@ async function* transcriptLines(
 const INJECTED_TAGS = /<(system-reminder|local-command-(?:caveat|stdout|stderr)|command-(?:name|message|args)|task-notification|user-prompt-submit-hook|available-deferred-tools|ide_opened_file|ide_selection)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi
 const INTERRUPTED = /^\[Request interrupted by user(?: for tool use)?\]$/
 const BASH_INPUT = /^\s*<bash-input>([\s\S]*)<\/bash-input>\s*$/
+const BASH_OUTPUT = /^\s*<bash-std(?:out|err)>[\s\S]*<\/bash-std(?:out|err)>\s*$/
 
 function visibleText(text: string): string {
   return withoutProjectToolGuide(withoutAgentToolGuide(text)).replace(INJECTED_TAGS, '')
@@ -557,6 +558,14 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
       if (row.type === 'user') return [{ id, kind: 'modelSwitch', model }]
     }
   }
+  // 终端里用 `!` 直接执行的命令，输出也以用户记录保存。与 SDK 历史一致，按回复显示，不能把标签原样当成提问。
+  const shellOutput = row.type === 'user' && content.length === 1 ? string(content[0]?.text) : undefined
+  if (shellOutput && BASH_OUTPUT.test(shellOutput)) {
+    const output = row.isMeta === true || row.isSynthetic === true ? undefined : parseLocalCommand(shellOutput)
+    const completedAtMs = Date.parse(string(row.timestamp) ?? '')
+    return output?.kind === 'output' ? [{ id, kind: 'assistant', text: clip(output.text),
+      ...(Number.isFinite(completedAtMs) ? { completedAtMs } : {}) }] : []
+  }
   if (row.type === 'user') {
     const entries: TerminalTranscriptEntry[] = []
     const resultBlocks = content.filter((block) => block.type === 'tool_result')
@@ -577,7 +586,10 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
       // 技能调用以 command-* 保存，展开后的提示是另一条 isMeta 记录，不作为用户正文展示。
       if (block.text.trimStart().startsWith('<command-')) {
         const command = parseLocalCommand(block.text)
-        if (command?.kind === 'command' && command.text.startsWith('/') && !isLocalSlashCommand(command.text) &&
+        // CLI 写本地命令时以 command-name 开头，技能和自定义命令以 command-message 开头。
+        // 据此略过名单之外的新本地命令，用户在终端执行后聊天里不会多出一条没有回复的提问。
+        const local = block.text.trimStart().startsWith('<command-name>') && origin?.kind !== 'human'
+        if (command?.kind === 'command' && command.text.startsWith('/') && !local && !isLocalSlashCommand(command.text) &&
           isTerminalSkillName(command.text.slice(1).split(/\s/u, 1)[0]!)) return [command.text]
       }
       const shell = BASH_INPUT.exec(block.text)?.[1]
@@ -599,9 +611,9 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
     return entries
   }
   if (row.type === 'assistant' && message?.model === '<synthetic>' && row.isMeta !== true) {
-    // 与 SDK 历史一致：API 失败只以合成回复记录，正文以 API Error 开头。
+    // API 失败只以合成回复记录，正文多以 API Error 开头。额度用尽、登录失效等另有文案，以 CLI 的错误标记为准。
     const text = content.map((block) => block.type === 'text' ? string(block.text) ?? '' : '').join('').trim()
-    return text.startsWith('API Error') ? [{ id, kind: 'apiError', text: clip(text, 2000) }] : []
+    return text && (row.isApiErrorMessage === true || text.startsWith('API Error')) ? [{ id, kind: 'apiError', text: clip(text, 2000) }] : []
   }
   if (row.type !== 'assistant' || row.isMeta === true || row.isSynthetic === true || message?.model === '<synthetic>') return []
   const messageId = identifier(message?.id)

@@ -80,6 +80,8 @@ export function parseChatRestart(p: Record<string, unknown>): TerminalChatRestar
 /** 方向键、粘贴标记等控制序列，不算打字。 */
 const KEY_SEQUENCES = /\x1b(?:\[[\d;?<>=]*[ -/]*[@-~]|O.)/gu
 const TYPED_TEXT = /[^\x00-\x1f\x7f]/u
+/** 只有文字和退格。没有回车、Esc 或控制键，不会提交、中断或改动已写出的回车。 */
+const PLAIN_TYPING = /^[^\x00-\x1f]+$/u
 
 function inputBytes({ action, text }: TerminalChatInputParams, fastModeCommand: boolean, sideQuestion: boolean, effortStatus: boolean): Buffer {
   if (action === 'cyclePermission') return Buffer.from('\x1b[Z')
@@ -150,6 +152,8 @@ export class ClaudeTerminalChat {
   private lastStashSeq?: number
   /** 上次提交后用户在终端里打过字，输入框内容按手写草稿保留，不能清除。 */
   private typed = false
+  /** 回车写出后、提交 Hook 到达前打的字，属于下一条草稿。 */
+  private typedAhead = false
   private command?: 'speed' | 'effort' | 'effortConfirm' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'skill' | 'compact' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
@@ -268,7 +272,12 @@ export class ClaudeTerminalChat {
       this.fastMode = { at: Date.now() }
       this.setEffort()
     }
+    // 回车已先写进同一 PTY，用户紧接着打下一句时 CLI 仍会先收下它。保留待确认的提交，否则聊天会误报未确认送达。
+    // 回车、Esc 和控制键可能改变提交结果，照旧作废。
+    const pending = data && PLAIN_TYPING.test(data) ? this.pending : undefined
     this.invalidate()
+    this.pending = pending
+    if (pending) this.typedAhead = true
   }
 
   // 不把推断出的空闲或暂时停止输出当成主会话正常结束。
@@ -456,7 +465,7 @@ export class ClaudeTerminalChat {
     if (event.name === 'SessionStart' || event.name === 'UserPromptSubmit') this.confirmed = event.sessionId
     if (event.name === 'UserPromptSubmit') {
       this.submitted = this.pending ?? this.steerId
-      if (!injected) this.typed = false
+      if (!injected) this.typed = !!this.pending && this.typedAhead
       if (!event.agentId && !injected) this.unconfirmedInput = false
     }
     if (event.name === 'SessionStart' || event.name === 'SessionEnd') this.submitted = undefined
@@ -576,6 +585,7 @@ export class ClaudeTerminalChat {
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command && !steer) {
       this.pending = p.sendId
+      this.typedAhead = false
       this.pendingExpires = Date.now() + PENDING_HOLD_MS
     }
     this.command = p.action === 'skill' ? 'skill' : p.action !== 'command' ? undefined : p.text === '/effort' ? 'effort'
