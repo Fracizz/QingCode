@@ -68,10 +68,12 @@
   --color-qn-bg: #ffffff;
   --color-qn-panel: #fafafa;
   --color-qn-card: #f4f4f4;
+  --color-qn-grouped: #ededf0;
   --color-qn-raised: #efefef;
-  --color-qn-control: #dcdcdc;
+  --color-qn-control: #e2e2e6;
+  --color-qn-control-soft: #e8e8ec;
   /* 浅色底上与白混合会变得更浅，按下态单独取深一档。 */
-  --color-qn-control-active: #cfcfcf;
+  --color-qn-control-active: #d2d2d7;
   --color-qn-control-danger: var(--color-qn-danger);
   --color-qn-nav-selected: color-mix(in srgb, var(--color-qn-accent) 11%, var(--color-qn-panel));
   --color-qn-status-dock: #e3ebe9;
@@ -135,6 +137,28 @@ body,
 }
 
 html { touch-action: pan-x pan-y; }
+
+/*
+ * 分组页（对话列表、项目、用量、连接、设置等）：浅色用浅灰底、白卡片，与电脑版设置页一致。
+ * 只改页面这一层，对话页保持白底；底部弹层有自己的底色，不受影响。
+ */
+:root[data-theme="light"] .qn-grouped {
+  --color-qn-bg: var(--color-qn-grouped);
+  --color-qn-card: #ffffff;
+  --color-qn-divider: #dedee2;
+  --color-qn-search: #dfdfe3;
+  --color-qn-segment-track: #dcdce0;
+  --color-qn-segment-thumb: #ffffff;
+  --qn-usage-surface: #f4f4f6;
+}
+/* 直接放在灰底上的筛选、收件箱和次要操作用白底，与卡片同一层级。 */
+:root[data-theme="light"] .qn-grouped :is(.qn-workspace-attention, .qn-project-filter, .qn-workspace-sort-chip, .qn-empty-action, .qn-connection-add) {
+  background: var(--color-qn-card);
+}
+:root[data-theme="light"] .qn-grouped :is(.qn-workspace-attention, .qn-project-filter, .qn-empty-action, .qn-connection-add):is(:active, [aria-expanded="true"]),
+:root[data-theme="light"] .qn-grouped .qn-workspace-sort:active > .qn-workspace-sort-chip {
+  background: var(--color-qn-control);
+}
 
 /* 在 React 挂载前绘制，复用电脑版标志的三段入场和淡出节奏。 */
 .qn-splash {
@@ -263,6 +287,9 @@ input[type="radio"] {
     env(safe-area-inset-left);
   background: var(--color-qn-bg);
 }
+
+/* 状态栏后面露出的是这一层，分组页要与页面同色。 */
+.qn-app[data-grouped] { background: var(--color-qn-grouped); }
 
 .qn-header {
   display: flex;

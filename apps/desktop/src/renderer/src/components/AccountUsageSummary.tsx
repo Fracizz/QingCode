@@ -22,7 +22,7 @@ import {
   type UsageChart,
   type UsageChartDay,
   usageReportSource,
-  usageReportTime,
+  usageReportDetails,
   type AccountUsageDay,
   type UsageReport,
   type UsageReportRange,
@@ -167,7 +167,7 @@ export function TargetUsageSummary({ report, now = Date.now() }: { report: Usage
             </div>
           ))}
         </dl>
-        {summary.daily.length > 0 && <DailyUsageChart days={summary.daily} now={now} />}
+        {/* 分类图的柱高就是每日总量，不再单独画一张总量图。 */}
         <UsageCharts chart={summary.chart} stacked />
         {summary.daily.length > 0 ? <>
           <h4 className="text-ui-sm text-qn-muted">{breakdownTitle}</h4>
@@ -178,7 +178,13 @@ export function TargetUsageSummary({ report, now = Date.now() }: { report: Usage
           </dl>
         </> : <p className="text-ui-sm text-qn-muted">{t('所选范围暂无用量记录')}</p>}
       </>}
-      <p className="text-ui-xs text-qn-muted">{[summary.first && t('记录范围 {range}', { range: `${summary.first} – ${summary.last}` }), usageReportTime(report)].filter(Boolean).join(' · ')}</p>
+      <dl className="space-y-1 border-t border-qn-border pt-2 text-ui-xs text-qn-muted" aria-label={t('报表信息')}>
+        {usageReportDetails(report, summary).map(({ label, value }) => (
+          <div key={label} className="flex items-baseline justify-between gap-x-3">
+            <dt className="shrink-0">{label}</dt><dd className="min-w-0 text-end tabular-nums wrap-anywhere">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   )
 }

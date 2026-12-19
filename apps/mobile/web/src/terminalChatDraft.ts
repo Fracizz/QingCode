@@ -33,13 +33,19 @@ export function addTerminalUploads(
   }
 }
 
+/** 队列只存路径。按加入顺序还原图片名和正文里的短标签，同名图片沿用加入草稿时的编号规则。 */
+export function queuedTerminalImages({ text, images }: TerminalQueueItem): TerminalChatDraft {
+  const named: TerminalChatImage[] = []
+  for (const path of images) named.push({ path, name: uniqueImageName(basename(path), named.map(({ name }) => name)) })
+  return { text: attachmentDraftText(text, named), images: named }
+}
+
 /** 等待新对话就绪后自动发送的草稿。编辑会产生新的草稿对象，自然改由用户确认。 */
 const autoSendDrafts = new WeakSet<TerminalChatDraft>()
 
 /** 排队消息转入新对话时恢复为可编辑的草稿，就绪后自动发送。 */
-export function queuedTerminalDraft({ text, images }: TerminalQueueItem): TerminalChatDraft {
-  const named = images.map((path) => ({ path, name: basename(path) }))
-  const draft = { text: attachmentDraftText(text, named), images: named }
+export function queuedTerminalDraft(item: TerminalQueueItem): TerminalChatDraft {
+  const draft = queuedTerminalImages(item)
   autoSendDrafts.add(draft)
   return draft
 }

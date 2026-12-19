@@ -19,11 +19,10 @@ export const statusTone = (status: string): 'muted' | 'accent' | 'danger' | 'ok'
 
 export const isRunning = (status: string) => /progress|running|started/i.test(status)
 
-export function ActivityDetails({ summary, summaryClassName, inline, afterChevron, children }: {
+export function ActivityDetails({ summary, summaryClassName, inline, children }: {
   summary: ReactNode
   summaryClassName?: string
   inline?: boolean
-  afterChevron?: ReactNode
   children: ReactNode
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -50,7 +49,6 @@ export function ActivityDetails({ summary, summaryClassName, inline, afterChevro
       )}>
         {summary}
         <Chevron size={14} aria-hidden className={cn('shrink-0 text-qn-dim transition-transform', expanded && (inline ? 'rotate-180' : 'rotate-90'))} />
-        {afterChevron}
       </summary>
       {mounted && children}
     </details>

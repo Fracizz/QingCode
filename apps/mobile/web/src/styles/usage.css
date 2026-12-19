@@ -177,7 +177,7 @@
   gap: 8px;
   padding: 12px;
   border-radius: var(--radius-md);
-  background: var(--color-qn-field);
+  background: var(--qn-usage-surface, var(--color-qn-field));
 }
 
 .qn-usage-window-top {
@@ -211,7 +211,6 @@
 
 .qn-usage-bar {
   height: 8px;
-  background: var(--color-qn-raised);
 }
 
 .qn-usage-window-foot {
@@ -237,7 +236,7 @@
   min-width: 0;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  background: var(--color-qn-field);
+  background: var(--qn-usage-surface, var(--color-qn-field));
 }
 
 .qn-usage-stat dt {
@@ -296,6 +295,21 @@
   gap: 8px;
   color: var(--color-qn-muted);
   font-size: 12px;
+}
+
+/* 手机以品牌青为主色，分类色与同一张卡片里的用量日历协调。 */
+:root .qn-app .qn-usage-visual {
+  --qn-usage-input: #0a8f78;
+  --qn-usage-output: #4f86f0;
+  --qn-usage-cache-read: #38b39d;
+  --qn-usage-cache-write: #8b63f0;
+}
+
+:root[data-theme="light"] .qn-app .qn-usage-visual {
+  --qn-usage-input: #00856e;
+  --qn-usage-output: #2f6fe4;
+  --qn-usage-cache-read: #2fae98;
+  --qn-usage-cache-write: #8b5cf6;
 }
 
 /* 单系列柱状图：细柱、顶部 4px 圆角贴基线，柱间留缝；点按的柱子保持实色，其余变淡。 */

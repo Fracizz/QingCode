@@ -36,7 +36,7 @@ export function UsageReportsSection({ visible }: { visible: (itemId: string) => 
   const update = useSettings((state) => state.update)
 
   return (
-    <div className="space-y-4">
+    <div>
       {visible('codexQuotaRefreshMinutes') && (
         <SettingRow {...settingText('codexQuotaRefreshMinutes')}>
           <Select
@@ -50,10 +50,16 @@ export function UsageReportsSection({ visible }: { visible: (itemId: string) => 
           />
         </SettingRow>
       )}
-      {visible('ccusage-reports') && <>
-        <TargetPicker targets={targets} value={targetId} onChange={select} />
-        {target && <UsageReportPanel key={target.id} targetId={target.id} ready={ready} direct={target.kind === 'direct'} />}
-      </>}
+      {visible('ccusage-reports') && (
+        <section className="qn-setting-row space-y-3 py-3" aria-label={t('ccusage 用量报表')}>
+          <div>
+            <h3 className="text-ui-md font-medium text-qn-text">{settingText('ccusage-reports').title}</h3>
+            <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{settingText('ccusage-reports').description}</p>
+          </div>
+          <TargetPicker targets={targets} value={targetId} onChange={select} />
+          {target && <UsageReportPanel key={target.id} targetId={target.id} ready={ready} direct={target.kind === 'direct'} />}
+        </section>
+      )}
     </div>
   )
 }
@@ -126,13 +132,9 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
   }
 
   return (
-    <section className="space-y-3 rounded-lg bg-qn-inset p-4" aria-label={t('ccusage 用量报表')}>
-      <div>
-        <h3 className="font-medium">{settingText('ccusage-reports').title}</h3>
-        <p className="text-ui-sm text-qn-muted">{settingText('ccusage-reports').description}</p>
-      </div>
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Select aria-label={t('报表 Agent')} value={agent} disabled={pending} onValueChange={(value) => {
+        <Select aria-label={t('报表 Agent')} className="w-40" value={agent} disabled={pending} onValueChange={(value) => {
           if (isAgentKind(value)) setAgent(value)
         }} options={USAGE_REPORT_AGENTS.map((value) => ({ value, label: agentLabel(value) }))} />
         <button type="button" className="qn-button-subtle" disabled={!ready || reading} onClick={() => setRevision((value) => value + 1)}>
@@ -155,7 +157,7 @@ function UsageReportPanel({ targetId, ready, direct }: { targetId: string; ready
       {(loading || pending || (ready && reading)) && <Spinner label={t('正在处理用量报表…')} />}
       {showInstallHint && <CcusageInstallHint targetId={targetId} agent={agent} direct={direct}
         onInstalled={() => setRevision((value) => value + 1)} />}
-      {displayedReport && <div className="rounded-lg bg-qn-panel p-3"><TargetUsageSummary key={agent} report={displayedReport} /></div>}
-    </section>
+      {displayedReport && <div className="border-t border-qn-card-divider pt-3"><TargetUsageSummary key={agent} report={displayedReport} /></div>}
+    </div>
   )
 }

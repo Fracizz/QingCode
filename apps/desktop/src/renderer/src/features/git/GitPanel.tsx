@@ -30,10 +30,10 @@ import {
   PopoverContent,
   PopoverRoot,
   PopoverTrigger,
+  SegmentTabsList,
+  SegmentTabsTrigger,
   TabsContent,
-  TabsList,
   TabsRoot,
-  TabsTrigger,
   Tip,
 } from '../../components/primitives'
 import { copyText } from '../../lib/clipboard'
@@ -204,7 +204,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   return (
     <div
       ref={rootRef}
-      className="relative flex h-full min-h-0 flex-col bg-qn-panel text-qn-text"
+      className="relative flex h-full min-h-0 flex-col text-qn-text"
     >
       <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-qn-border px-2 py-2">
         <PopoverRoot
@@ -335,15 +335,15 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
         </div>
       ) : (
         <TabsRoot defaultValue="changes" className="flex min-h-0 flex-1 flex-col">
-          <TabsList className="shrink-0 border-b border-qn-border px-2 py-1">
-            <TabsTrigger value="changes" className="flex items-center gap-1.5">
+          <SegmentTabsList aria-label={t('源代码管理')} className="mx-2 mb-2 shrink-0">
+            <SegmentTabsTrigger value="changes">
               <Diff size={13} /> {t('变更')}
               {total > 0 && <Badge tone="accent">{total}</Badge>}
-            </TabsTrigger>
-            <TabsTrigger value="history" className="flex items-center gap-1.5">
+            </SegmentTabsTrigger>
+            <SegmentTabsTrigger value="history">
               <History size={13} /> {t('历史')}
-            </TabsTrigger>
-          </TabsList>
+            </SegmentTabsTrigger>
+          </SegmentTabsList>
 
           <TabsContent value="changes" className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <CommitBox
@@ -496,21 +496,23 @@ function CommitBox({
         <Checkbox checked={amend} onChange={setAmend} disabled={busy}>
           {t('修改上次提交')}
         </Checkbox>
-        <button
-          type="button"
-          className="qn-button ml-auto flex items-center gap-1 px-3 py-1 text-ui-sm"
-          disabled={!check.ok || busy}
-          onClick={() => void submit()}
-        >
-          {committing ? (
-            <LoadingIcon size={13} />
-          ) : (
-            <GitCommitHorizontal size={13} />
-          )}
-          {t('提交')}
-        </button>
+        {/* 未填写时按钮已禁用，原因放进悬停提示，避免刚打开面板就显示红色错误。 */}
+        <span className="ml-auto inline-flex" data-qn-tip={check.error}>
+          <button
+            type="button"
+            className="qn-button flex items-center gap-1 px-3 py-1 text-ui-sm"
+            disabled={!check.ok || busy}
+            onClick={() => void submit()}
+          >
+            {committing ? (
+              <LoadingIcon size={13} />
+            ) : (
+              <GitCommitHorizontal size={13} />
+            )}
+            {t('提交')}
+          </button>
+        </span>
       </div>
-      {check.error && <div className="mt-1 text-ui-xs text-qn-danger">{check.error}</div>}
       {check.warning && <div className="mt-1 text-ui-xs text-qn-warn">{check.warning}</div>}
     </div>
   )

@@ -30,6 +30,17 @@ it('编辑桥接历史时保留原有的技能位置、参数和附件说明', (
   expect(editUserMessage(item, '继续检查').text).toBe(`继续检查\n\n${notes}`)
 })
 
+it('编辑已发消息时移除图片会重新编号，并保留其余图片和文件说明', () => {
+  const file = '附件文件（请按需读取）：\n- notes.txt: /work/notes.txt'
+  const names = ['a.png', 'b.png', 'c.png']
+  const thirdImage = { type: 'localImage', path: '/tmp/c.png' } as const
+  const text = `${appendImageNote('看 [a.png] [b.png] [c.png]', names)}\n\n${file}`
+  const item = { kind: 'user' as const, id: 'm', text, images: ['1', '2', '3'], inputExtras: [firstImage, secondImage, thirdImage] }
+  expect(editUserMessage(item, '看 [a.png] [c.png]', [1])).toEqual({
+    text: `${appendImageNote('看 [a.png] [c.png]', ['a.png', 'c.png'])}\n\n${file}`, attachments: [firstImage, thirdImage] })
+  expect(editUserMessage(item, '看 [b.png]', [0, 2])).toEqual({ text: `看 [b.png]\n\n${file}`, attachments: [secondImage] })
+})
+
 it('恢复排队图片的文件名和短标签，移除图片时更新编号并保留文件附件', () => {
   const longName = 'a-long-filename-for-a-screenshot.png'
   const file = { type: 'mention', name: 'notes.txt', path: '/work/notes.txt' } as const

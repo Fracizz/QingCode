@@ -13,7 +13,7 @@ import { AgentIcon } from '../../components/AgentIcon'
 import { RefreshIcon } from '../../components/LoadingIcon'
 import { Select } from '../../components/primitives'
 import { StatusDot } from '../../components/StatusDot'
-import { Checkbox, ErrorNote, Modal } from '../../components/ui'
+import { ErrorNote, Modal } from '../../components/ui'
 import { useTargets } from '../../store/targets'
 import { useModels } from '../../store/models'
 import { sessionKey } from '../../lib/agents'
@@ -36,7 +36,7 @@ import {
 import { useSettings } from './settingsStore'
 import { AgentPresetsSection } from './AgentPresetsSection'
 import { targetDisplayName } from '../../components/targetName'
-import { DeferredInput, FieldLabel, Segmented, SettingRow, TargetPicker, useSettingsTarget } from './fields'
+import { DeferredInput, FieldLabel, Segmented, SettingRow, SwitchField, TargetPicker, useSettingsTarget } from './fields'
 import { DefaultPermissionsSetting } from './DefaultPermissionsSetting'
 import { AgentInstallDialog } from './AgentInstallDialog'
 import { agentUpdatesParams, runKey, UPDATE_CHECK_ON_OPEN_MS, useAgentCliUpdates } from '../updates/agentCliUpdates'
@@ -226,9 +226,7 @@ function AgentRow({
         </span>
       </summary>
       <div className="space-y-3 border-t border-qn-card-divider p-3">
-        <Checkbox checked={prefs.enabled} onChange={(value) => onPatch({ enabled: value })}>
-          {t('在新建对话里显示')}
-        </Checkbox>
+        <SwitchField label={t('在新建对话里显示')} checked={prefs.enabled} onChange={(value) => onPatch({ enabled: value })} />
 
         <div className="grid gap-3 @min-[32rem]:grid-cols-2">
           <div>
@@ -272,14 +270,10 @@ function AgentRow({
         )}
         {info.id === 'codex' && (
           <>
-            <Checkbox checked={prefs.promptSuggestions === true} disabled={!restartAllowed || !settingsLoaded}
-              onChange={(value) => onPatch({ promptSuggestions: value })}>
-              {t('启用 Codex 提示词建议（实验性）')}
-            </Checkbox>
-            <Checkbox checked={prefs.backgroundTasks === true} disabled={!restartAllowed || !settingsLoaded}
-              onChange={(value) => onPatch({ backgroundTasks: value })}>
-              {t('启用 Codex 后台任务（实验性，重启后生效）')}
-            </Checkbox>
+            <SwitchField label={t('启用 Codex 提示词建议（实验性）')} checked={prefs.promptSuggestions === true}
+              disabled={!restartAllowed || !settingsLoaded} onChange={(value) => onPatch({ promptSuggestions: value })} />
+            <SwitchField label={t('启用 Codex 后台任务（实验性，重启后生效）')} checked={prefs.backgroundTasks === true}
+              disabled={!restartAllowed || !settingsLoaded} onChange={(value) => onPatch({ backgroundTasks: value })} />
           </>
         )}
         <div className="flex flex-wrap items-center gap-2">
@@ -552,28 +546,30 @@ function TargetCard({
           <StatusDot className={targetDotClass[state]} />{disabled ? t('已禁用') : targetStateLabel[state]}
         </span>
       </header>
-      {showDefault && (
-        <SettingRow
-          title={t('新对话默认 Agent')}
-          description={chosenDisabled && chosenInfo
-            ? t('{agent} 已停用，新对话会自动选择其他已启用的 Agent。', { agent: chosenInfo.label })
-            : undefined}
-        >
-          <Select
-            aria-label={t('{target}的新对话默认 Agent', { target: name })}
-            disabled={!settingsLoaded}
-            value={chosen ?? 'auto'}
-            options={DEFAULT_AGENT_OPTIONS.map((option) => ({
-              ...option,
-              disabled: option.value !== 'auto' && !agentPrefs(settings, target.id, option.value).enabled,
-            }))}
-            onValueChange={(value) => {
-              if (value === 'auto' || isSettingsAgent(value)) onUpdateDefault(value === 'auto' ? null : value)
-            }}
-          />
-        </SettingRow>
-      )}
-      {showPresets && <AgentPresetsSection targetId={target.id} />}
+      <div className="empty:hidden">
+        {showDefault && (
+          <SettingRow
+            title={t('新对话默认 Agent')}
+            description={chosenDisabled && chosenInfo
+              ? t('{agent} 已停用，新对话会自动选择其他已启用的 Agent。', { agent: chosenInfo.label })
+              : undefined}
+          >
+            <Select
+              aria-label={t('{target}的新对话默认 Agent', { target: name })}
+              disabled={!settingsLoaded}
+              value={chosen ?? 'auto'}
+              options={DEFAULT_AGENT_OPTIONS.map((option) => ({
+                ...option,
+                disabled: option.value !== 'auto' && !agentPrefs(settings, target.id, option.value).enabled,
+              }))}
+              onValueChange={(value) => {
+                if (value === 'auto' || isSettingsAgent(value)) onUpdateDefault(value === 'auto' ? null : value)
+              }}
+            />
+          </SettingRow>
+        )}
+        {showPresets && <AgentPresetsSection targetId={target.id} />}
+      </div>
       {showAgents && (
         // 目标级设置与逐个 Agent 设置分组，用分隔线和小标题区分层级。
         <section aria-label={t('{target} 的 Agent', { target: name })}

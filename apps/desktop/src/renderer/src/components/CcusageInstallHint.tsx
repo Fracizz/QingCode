@@ -27,7 +27,7 @@ export function CcusageInstallHint({ targetId, agent, direct, onInstalled, class
   }
 
   return (
-    <p className={`rounded-lg bg-qn-panel p-3 text-ui-sm text-qn-muted ${className}`} role="status">
+    <p className={`rounded-lg bg-qn-inset px-3 py-2.5 text-ui-sm text-qn-muted ${className}`} role="status">
       {t('未检测到可用的 ccusage。建议优先安装 ccusage，查看 {agent} 的历史用量。', { agent: agentLabel(agent) })}{' '}
       {direct ? t('请让目标机管理员安装 ccusage。') : t('可一键安装，也可在「设置 → 插件」导入离线包。')}
       {!direct && (installing

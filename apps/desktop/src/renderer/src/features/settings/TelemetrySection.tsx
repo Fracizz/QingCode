@@ -26,7 +26,7 @@ export function TelemetrySection({ visible }: { visible: (id: string) => boolean
         if (!visible(kind)) return null
         const item = settingText(kind)
         return (
-          <SettingRow key={kind} title={item.title} description={item.description} controlClassName="flex sm:w-auto">
+          <SettingRow key={kind} title={item.title} description={item.description} controlClassName="sm:w-auto">
             <Switch label={item.title} checked={checks[kind]} onChange={(value) => change(kind, value)} />
           </SettingRow>
         )

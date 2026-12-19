@@ -19,7 +19,7 @@ export function DefaultPermissionsSetting() {
   return (
     <>
       <SettingRow {...settingText('globalAccessModes')}>
-        <div className="space-y-2">
+        <div className="w-full space-y-2">
           {GLOBAL_ACCESS_AGENTS.map((agent) => (
             <div key={agent} className="grid grid-cols-[3.75rem_minmax(0,1fr)] items-center gap-2">
               <span className="text-qn-muted">{agentLabel(agent)}</span>

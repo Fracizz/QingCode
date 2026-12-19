@@ -564,7 +564,10 @@ it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起�
     return {}
   })
   useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.cwd, currentThreadId: null, openingThread: null })
-  useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  useTargets.setState({
+    targets: [{ id: 'host', kind: 'ssh', name: '主机', host: 'example', port: 22, username: 'dev', auth: { kind: 'agent' } }],
+    states: { host: { id: 'host', state: 'ready' } },
+  })
   const configure = (collapsed: boolean, showResourceMetrics = true) => useSettings.setState({ settings: {
     ...settings, agents: { host: { claude: { enabled: true, terminalView: 'chat' } } },
     general: { ...settings.general, showResourceMetrics },
@@ -573,7 +576,7 @@ it('终端聊天在输入框底栏显示当前目标的 CPU 和内存，收起�
   configure(true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const metrics = () => host.querySelectorAll('[aria-label="查看资源占用"]')
+  const metrics = () => host.querySelectorAll('[aria-label$="查看资源占用"]')
   subscribe.mockClear()
   try {
     await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))

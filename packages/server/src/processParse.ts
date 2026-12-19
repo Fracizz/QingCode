@@ -18,6 +18,12 @@ export function parseWindowsProcesses(output: string): ProcSample[] {
   return samples
 }
 
+/** Windows：`QN_MHZ <频率>` 一行，缺失或无效时为 null。 */
+export function parseWindowsCpuMhz(output: string): number | null {
+  const mhz = Number(/^QN_MHZ (\d+)\s*$/m.exec(output)?.[1])
+  return mhz > 0 ? mhz : null
+}
+
 /**
  * Linux：/proc/[pid]/stat 一行。comm 可以含空格和括号，所以从最后一个 `)` 之后切字段。
  * 返回 pid 以外的字段；utime/stime/starttime 的单位是时钟节拍，rss 是页数。

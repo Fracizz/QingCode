@@ -11,7 +11,7 @@ import { useAgentTerminalTitles } from '../../features/terminal/agentTerminals'
 import { serverCall } from '../../features/workspace/serverCall'
 import { AgentIcon } from '../AgentIcon'
 import { IconButton } from '../ui'
-import { buildResourceView, formatCpu, formatMemory, type ResourceGroup, type ResourceRow } from './resourceModel'
+import { buildResourceView, formatCpu, formatFrequency, formatMemory, type ResourceGroup, type ResourceRow } from './resourceModel'
 
 type Snapshot = { processes: SystemProcessesResult; app: AppMetrics | null; terminals: TermInfo[] }
 
@@ -227,6 +227,14 @@ export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAU
         <p className="px-4 pb-4 text-qn-muted">{error ?? t('正在读取…')}</p>
       ) : (
         <>
+          <section aria-label="CPU" className="flex shrink-0 items-baseline justify-between px-4 pb-2 tabular-nums">
+            <span className="font-medium text-qn-text" data-qn-tip={t('{count} 个逻辑核心', { count: processes.cpuThreads })}>CPU</span>
+            <span className="text-qn-muted">
+              <span className="text-qn-text">{formatCpu(processes.cpuUsage)}</span>
+              {/* 旧目标服务或读不到频率的平台只显示占用率。 */}
+              {processes.cpuFrequencyMhz ? <> · <span data-qn-tip={t('各核心当前频率的平均值')}>{formatFrequency(processes.cpuFrequencyMhz)}</span></> : null}
+            </span>
+          </section>
           <section aria-label={t('内存')} className="shrink-0 space-y-2 border-b border-qn-card-divider px-4 pb-3 tabular-nums">
             <div className="flex items-baseline justify-between">
               <span className="font-medium text-qn-text">{t('内存')}</span>

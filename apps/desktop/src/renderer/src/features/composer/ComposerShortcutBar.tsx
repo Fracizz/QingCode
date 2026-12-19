@@ -6,7 +6,7 @@ import { cn } from '../../lib/cn'
 import type { ComposerShortcut } from './shortcuts'
 
 export type ShortcutAction = 'fill' | 'send' | 'queue'
-const chipClass = 'qn-composer-control inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-ui-sm font-medium'
+const chipClass = 'qn-composer-chip inline-flex h-7 max-w-48 shrink-0 items-center gap-1.5 px-2.5 text-ui-sm font-medium'
 const buttonClass = 'min-w-0 text-qn-text disabled:opacity-50'
 const previewClass = 'qn-scroll max-h-[min(16rem,50vh)] overflow-y-auto'
 

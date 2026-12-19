@@ -1,6 +1,6 @@
 import type { UserInput } from './codex-types'
 import type { ItemView } from './conversationState'
-import { attachmentDraftText, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
+import { appendImageNote, attachmentDraftText, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder } from './attachmentText'
 import { basename, isImagePath } from './fileLocations'
 import { hasSkillToken, takeSkillTokens } from './skillTokens'
 
@@ -140,19 +140,28 @@ export function userMessageDraft({ text, skills }: { text: string; skills: reado
   return formatSkillText(text, skills).replace(/\r\n?/g, '\n')
 }
 
-export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft: string) {
+/** removedImages：已移除附图在原消息图片中的序号。 */
+export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft: string, removedImages: readonly number[] = []) {
   const parsed = splitUserText(item.text, item.skills)
-  const attachments = item.inputExtras ?? []
-  if (draft === userMessageDraft(parsed)) return { text: item.text, attachments }
+  let position = 0
+  const attachments = (item.inputExtras ?? []).filter(({ type }) =>
+    (type !== 'image' && type !== 'localImage') || !removedImages.includes(position++))
+  if (!removedImages.length && draft === userMessageDraft(parsed)) return { text: item.text, attachments }
   // 桥接历史可能有一个未显示的命令前缀，只有正文仍引用该技能时才恢复它。
   const prefix = item.skills?.length ? [] : parsed.skills
     .filter((name) => hasSkillToken(parsed.text, name) && hasSkillToken(draft, name))
     .map((name) => `/${name}`)
   const body = [...prefix, draft].filter(Boolean).join(' ')
   const notes = splitNotes(item.text)
+  const keptAttachments = attachments.filter((entry) => entry.type !== 'skill' || hasSentSkillToken(draft, entry.name))
+  if (removedImages.length) {
+    // 剩余图片重新编号，文件说明保持原样。
+    const names = splitNotes(item.text, item.images?.length).images.filter((_, index) => !removedImages.includes(index))
+    return { text: [appendImageNote(body, names), notes.fileNote].filter(Boolean).join('\n\n').trim(), attachments: keptAttachments }
+  }
   const suffix = item.text.slice(notes.body.length).trim()
   return {
     text: suffix ? `${body}\n\n${suffix}`.trim() : body,
-    attachments: attachments.filter((entry) => entry.type !== 'skill' || hasSentSkillToken(draft, entry.name)),
+    attachments: keptAttachments,
   }
 }

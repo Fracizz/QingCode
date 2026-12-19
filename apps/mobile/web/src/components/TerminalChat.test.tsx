@@ -1233,6 +1233,40 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
   }
 })
 
+it('编辑带图的已发消息时显示缩略图和图片标签，移除后只重新上传剩余图片', async () => {
+  const long = '12345678901234567890abcdefg.png'
+  const urls = ['YQ==', 'Yg==', 'Yw=='].map((data) => `data:image/png;base64,${data}`)
+  const note = (names: string[]) => '\n\n附图编号（按本条消息中图片的先后顺序）：\n' + names.map((name, index) => `${index + 1}. [${name}]`).join('\n')
+  const send = vi.fn().mockResolvedValue(true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, history: { hasUser: true, editable: new Set(['u']) },
+      items: [{ kind: 'user', id: 'u', text: `看 [a.png] [${long}] [c.png]${note(['a.png', long, 'c.png'])}`, images: urls }] }),
+    send, dispose() {},
+  }))
+  await mount('chat')
+  flushXterm()
+  await act(() => button('编辑消息').click())
+  const dialog = host.querySelector('dialog[aria-label="编辑并重发"]')!
+  const field = dialog.querySelector<HTMLTextAreaElement>('.qn-revision-editor textarea')!
+  const labels = () => [...dialog.querySelectorAll<HTMLElement>('.qn-composer-image-reference [data-label]')].map((item) => item.dataset.label)
+  expect(field.value).toBe(`看 [a.png] [${long}] [c.png]`)
+  expect(labels()).toEqual(['a.png', '12345678…abcdefg.png', 'c.png'])
+  expect([...dialog.querySelectorAll('.qn-composer-image img')].map((image) => image.getAttribute('src'))).toEqual(urls)
+  await act(() => dialog.querySelector<HTMLElement>('[data-inline-code="[c.png]"]')!.click())
+  expect(host.querySelector('[aria-label="图片位置"]')?.textContent).toBe('3 / 3')
+  await act(() => host.querySelector<HTMLButtonElement>('dialog[aria-label="c.png"] button[aria-label="关闭"]')!.click())
+  await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="移除图片 a.png"]')!.click())
+  expect(field.value).toBe(`看 [${long}] [c.png]`)
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, `只看 [${long}]`)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(dialog.querySelectorAll('.qn-composer-image')).toHaveLength(1)
+  await act(() => button('重新发送').click())
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(send).toHaveBeenCalledWith(`只看 [${long}]`, [`/work/pasted files/${long}`], expect.any(Function), [urls[1]])
+})
+
 it('手机发送途中切到其他终端，之后收到送达确认时清除原终端的草稿', async () => {
   const other = { ...terminal, termId: 'other-pty', agent: { kind: 'claude', sessionId: 'session-b' } }
   const previous = request.getMockImplementation()!
@@ -1462,6 +1496,47 @@ it('手机发送键排队并保留停止按钮，在独立编辑区保存修改�
     expect(chatInput().value).toBe('')
   } finally {
     for (const method of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, method)
+  }
+})
+
+it('重新编辑带图排队消息时显示短标签和缩略图，读不到的图片保留占位，标签与图片一起移除', async () => {
+  const long = '12345678901234567890abcdefg.png'
+  const images = ['/work/a/shot.png', '/work/b/shot.png', `/work/${long}`]
+  const queued = { ...state, working: true, canQueue: true, queueItems: [{ text: `看 [shot.png] [shot-2.png] [${long}]`, images }], queueVersion: 'v1' }
+  const finishQueueEdit = vi.fn().mockResolvedValue(true)
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push(queued), beginQueueEdit: async () => 'v1', finishQueueEdit, dispose() {},
+  }))
+  const read = vi.spyOn(client.getGateway(), 'rpc').mockImplementation(async (_connection, _method, raw) => {
+    const { path } = (raw as { params: { path: string } }).params
+    if (path === images[1]) throw new Error('forbidden')
+    return { path, content: 'YQ==', encoding: 'base64', size: 1, offset: 0, length: 1, truncated: false } as never
+  })
+  try {
+    useApp.setState({ connections: [{ id: 'desktop' }] as never })
+    await mount('chat')
+    flushXterm()
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送队列"] [aria-label="更多操作"]')!.click())
+    await act(() => button('重新编辑').click())
+    const field = host.querySelector<HTMLTextAreaElement>('[aria-label="排队消息正文"]')!
+    const editor = field.closest('.qn-composer')!
+    expect(field.value).toBe('看 [shot.png] [shot-2.png] [12345678…abcdefg.png]')
+    expect(editor.querySelectorAll('.qn-composer-image-reference')).toHaveLength(3)
+    expect(read).toHaveBeenCalledWith(expect.anything(), 'server.req',
+      { targetId: 'local', method: 'fs.read', params: { path: images[0], encoding: 'base64' } })
+    expect(editor.querySelectorAll('img.qn-composer-image-img')).toHaveLength(2)
+    expect(editor.querySelector('[role="img"][aria-label="shot-2.png"]')).not.toBeNull()
+    await act(() => button('移除图片 shot.png').click())
+    expect(field.value).toBe('看 [shot-2.png] [12345678…abcdefg.png]')
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '改看 [12345678…abcdefg.png]')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(button('移除图片 shot-2.png')).toBeUndefined()
+    await act(() => button('保存').click())
+    expect(finishQueueEdit).toHaveBeenCalledWith([{ text: `改看 [${long}]`, images: [images[2]] }], 'v1')
+  } finally {
+    read.mockRestore()
   }
 })
 

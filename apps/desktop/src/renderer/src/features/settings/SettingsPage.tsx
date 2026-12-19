@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity,
   ArrowLeft,
   Bot,
   ChartColumn,
+  CircleArrowUp,
   FolderSync,
   Info,
   Network,
@@ -74,7 +74,7 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
     case 'transfer':
       return <FolderSync size={15} />
     case 'telemetry':
-      return <Activity size={15} />
+      return <CircleArrowUp size={15} />
     case 'about':
       return <Info size={15} />
   }
@@ -164,27 +164,21 @@ export function SettingsPage({
         else closeSettings()
       }}
     >
-      <header className="flex shrink-0 items-center gap-4 border-y border-qn-border bg-qn-sidebar px-5 py-3">
-        <button
-          type="button"
-          className="qn-button-subtle flex shrink-0 items-center gap-2"
-          onClick={closeSettings}
-        >
-          <ArrowLeft size={15} aria-hidden="true" />
-          {t('返回工作区')}
-        </button>
-        <h1 id="settings-title" ref={titleRef} tabIndex={-1} className="text-lg font-semibold outline-none">
-          {t('设置')}
-        </h1>
-        <div className="ml-auto text-qn-muted" role="status">
-          {loading ? <Spinner label={t('加载设置…')} /> : saving ? <Spinner label={t('保存中…')} /> : null}
-        </div>
-      </header>
+      {/* 左侧的返回入口和分类已说明所在页面，标题只留给读屏和打开时的初始焦点。 */}
+      <h1 id="settings-title" ref={titleRef} tabIndex={-1} className="sr-only">{t('设置')}</h1>
 
       <div className="flex min-h-0 flex-1">
-        {/* 搜索放在分类上方，与分类导航同列，跨分类结果显示在右侧内容区。 */}
-        <div className="flex w-52 shrink-0 flex-col border-r border-qn-border bg-qn-sidebar">
-          <div className="shrink-0 px-3 pt-4 pb-2">
+        {/* 返回、搜索与分类同列，靠底色与内容区分层，不画竖线。跨分类搜索结果显示在右侧内容区。 */}
+        <div className="flex w-52 shrink-0 flex-col bg-qn-sidebar">
+          <div className="shrink-0 space-y-2 px-3 pt-1 pb-2">
+            <button
+              type="button"
+              className="qn-press flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-qn-muted hover:bg-qn-hover hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
+              onClick={closeSettings}
+            >
+              <ArrowLeft size={15} className="shrink-0" aria-hidden="true" />
+              {t('返回工作区')}
+            </button>
             <SearchField
               ref={searchRef}
               boxed
@@ -226,9 +220,12 @@ export function SettingsPage({
               )
             })}
           </nav>
+          <div className="shrink-0 px-6 pb-4 text-ui-sm text-qn-muted empty:hidden" role="status">
+            {loading ? <Spinner label={t('加载设置…')} /> : saving ? <Spinner label={t('保存中…')} /> : null}
+          </div>
         </div>
 
-        <div ref={scrollRef} className="qn-scroll min-w-0 flex-1 overflow-y-auto">
+        <div ref={scrollRef} className="qn-scroll qn-grouped-page min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-5xl px-8 py-6">
             <ErrorNote message={error} onClose={dismissError} />
             {searching && (

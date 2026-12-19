@@ -454,7 +454,8 @@ export function Composer({
               </div>
             </div>
           ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
-            <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
+            {/* 工具按钮默认无底色，左移一个按钮内边距，让首个图标与占位文字、环境行对齐。 */}
+            <div className="-ml-2 flex min-w-0 grow basis-48 items-center gap-1 empty:hidden">
               {leading}
               {inPlanMode && (terminalScope || (accessAddress && !untrusted && !noApprovals)) && (
                 // 窄终端窗保留权限菜单的计划图标，给模型名留出空间。
@@ -517,8 +518,11 @@ export function Composer({
                   label={interrupting ? t('正在中断') : t('停止运行')}
                   tooltipAlign="end"
                   className={cn(
-                    'rounded-full bg-qn-composer-stop text-qn-text',
-                    'hover:bg-qn-composer-stop-hover disabled:hover:bg-qn-composer-stop',
+                    'rounded-full',
+                    // 独占发送位时与发送键同为实心主按钮；旁边还有发送键时退为浅底，只留一个主操作。
+                    stopInPrimarySlot
+                      ? 'bg-qn-text text-qn-bg hover:bg-qn-text/90 hover:text-qn-bg disabled:hover:bg-qn-text'
+                      : 'bg-qn-fg/12 text-qn-text hover:bg-qn-fg/18 disabled:hover:bg-qn-fg/12',
                     'focus-visible:ring-offset-2 focus-visible:ring-offset-qn-composer',
                   )}
                   aria-busy={interrupting}

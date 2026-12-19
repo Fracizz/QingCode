@@ -419,7 +419,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
   { id: 'mobile', label: t('移动端访问'), description: t('直连、QingCode Hub 与设备配对'), keywords: ['手机连接', 'hub', '直连', '网页', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、移动端访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'telemetry', label: t('遥测'), description: t('自动检查软件更新'), keywords: ['遥测', 'telemetry'] }, // i18n-ignore: 双语分类关键词
+  { id: 'telemetry', label: t('软件更新'), description: t('自动检查软件更新'), keywords: ['软件更新', 'software update', '遥测', 'telemetry'] }, // i18n-ignore: 双语分类关键词
   { id: 'about', label: t('关于'), description: t('版本与第三方声明'), keywords: ['关于', 'about'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ]
 
@@ -518,7 +518,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showResourceMetrics',
     section: 'appearance',
     title: t('底栏资源占用'),
-    description: t('在底栏显示目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。关闭后不再采样。'),
+    description: t('悬停底栏的主机名可查看目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。占用偏高时底栏直接显示数值。关闭后不再采样。'),
     keywords: ['资源', 'CPU', '内存', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {

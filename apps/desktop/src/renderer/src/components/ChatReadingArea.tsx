@@ -62,7 +62,7 @@ export function ChatHistoryWindow({ history, disabled, children, latest }: {
   latest: ReactNode
 }) {
   return (
-    <div className="space-y-4 pt-4">
+    <div className="space-y-6 pt-4">
       {history.hasEarlier && <button type="button" className={pageClass} disabled={history.historyLoading || disabled}
         onClick={() => void history.showEarlier()}>
         {history.historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}

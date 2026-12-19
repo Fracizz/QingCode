@@ -129,7 +129,7 @@ export function App() {
   }
 
   return (
-    <div className="qn-app">
+    <div className="qn-app" data-grouped={page !== 'chat' || undefined}>
       {/* 背景挂在页面外层，页面切换动画不会带着它一起滑动。 */}
       {showConnections && <InkBloom />}
       {connectionWarning && page !== 'form' && (
@@ -138,7 +138,7 @@ export function App() {
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>
       )}
-      <div key={pageKey} ref={pageRef} className="qn-page" data-motion={nav.key === pageKey ? nav.motion : 'none'}>
+      <div key={pageKey} ref={pageRef} className={page === 'chat' ? 'qn-page' : 'qn-page qn-grouped'} data-motion={nav.key === pageKey ? nav.motion : 'none'}>
         <Suspense fallback={<div className="qn-body"><Loading /></div>}>
           {showConnections && <ConnectionsPage />}
           {workspace && !showConnections && (tab === 'usage' ? <UsageHome /> : <WorkspaceHome />)}

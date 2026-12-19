@@ -66,6 +66,13 @@ describe('createProcessSampler', () => {
     expect(onError).toHaveBeenCalled()
   })
 
+  it('带回扫描得到的 CPU 频率，读不到时为 null', async () => {
+    const deps = makeDeps([[]])
+    expect((await createProcessSampler(deps).read(() => roots)).cpuFrequencyMhz).toBeNull()
+    const result = await createProcessSampler({ ...deps, scan: async () => ({ samples: [], cpuMhz: 3_400 }) }).read(() => roots)
+    expect(result.cpuFrequencyMhz).toBe(3_400)
+  })
+
   it('Windows 报告工作集', async () => {
     const result = await createProcessSampler({ ...makeDeps([[]]), platform: 'win32' }).read(() => roots)
     expect(result.memoryMetric).toBe('working-set')
@@ -74,7 +81,12 @@ describe('createProcessSampler', () => {
 
 describe('scanProcesses（本机真实扫描）', () => {
   it('能读到当前进程及其内存', async () => {
-    const { samples } = await scanProcesses()
+    const { samples, cpuMhz } = await scanProcesses()
+    // 部分环境读不到频率，读到时必须是合理的 MHz 数值。
+    if (cpuMhz) {
+      expect(cpuMhz).toBeGreaterThan(100)
+      expect(cpuMhz).toBeLessThan(10_000)
+    }
     const self = samples.find((sample) => sample.pid === process.pid)
     expect(self).toBeDefined()
     expect(self!.memory).toBeGreaterThan(0)

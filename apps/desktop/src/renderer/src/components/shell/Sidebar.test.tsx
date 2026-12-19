@@ -23,10 +23,23 @@ import { ProjectTree } from './ProjectTree'
 import { Sidebar } from './Sidebar'
 import { TargetConnectError } from './TargetSwitcher'
 
-/** 通过工作区“筛选”菜单切换显示方式或排序。 */
-async function pickFilter(host: HTMLElement, label: string) {
-  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="筛选"]')!
+/** 打开工作区标题栏的「更多工作区操作」菜单。 */
+async function openWorkspaceMenu(host: HTMLElement) {
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="更多工作区操作"]')!
   await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+}
+
+const workspaceMenuItem = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((element) => element.textContent === label)
+
+async function pickWorkspaceAction(host: HTMLElement, label: string) {
+  await openWorkspaceMenu(host)
+  await act(() => workspaceMenuItem(label)!.click())
+}
+
+/** 通过工作区菜单切换显示方式或排序。 */
+async function pickFilter(host: HTMLElement, label: string) {
+  await openWorkspaceMenu(host)
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((element) => element.textContent === label)!
   await act(() => item.click())
 }
@@ -279,15 +292,8 @@ it('工作区新增项目按钮打开模态框入口', async () => {
   }
 })
 
-it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮', async () => {
+it('工作区工具栏只保留搜索、排序和新增，其余操作在菜单里', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const observers: Array<() => void> = []
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(measure: () => void) { observers.push(measure) }
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  })
   const layoutKey = 'qn-sidebar-workspace-layout'
   const originalLayout = localStorage.getItem(layoutKey)
   const originalTargets = useTargets.getState()
@@ -308,36 +314,23 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
       onAdd={noop} onAddProject={onAddProject} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const search = button('搜索对话或项目')
     const header = search.parentElement!
-    const title = header.querySelector('span[aria-hidden="true"]')!
     const add = button('新增项目')
     expect(host.querySelector('section[aria-label="空项目主机"]')?.childElementCount).toBe(0)
     expect(host.querySelector('section[aria-label="本机"]')?.childElementCount).toBe(0)
     const labels = () => [...header.querySelectorAll('button')].map((element) => element.getAttribute('aria-label'))
-    let width = 260
-    let titleWidth = 50
-    vi.spyOn(header, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, width, 28))
-    vi.spyOn(title, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, titleWidth, 20))
-    vi.spyOn(search, 'offsetWidth', 'get').mockReturnValue(28)
-    const measure = () => act(observers[0]!)
     const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    const openMenu = () => act(() => button('更多工作区操作').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
 
-    await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '按最近更新排序', '展开全部对话', '筛选', '项目管理', '新增项目'])
-    const toggle = button('展开全部对话')
-    expect(toggle.disabled).toBe(true)
+    expect(labels()).toEqual(['搜索对话或项目', '按最近更新排序', '更多工作区操作', '新增项目'])
     await act(() => search.click())
-    width = 196
-    await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '按最近更新排序', '展开全部对话', '更多工作区操作', '新增项目'])
-    expect(button('展开全部对话')).toBe(toggle)
     expect(search.getAttribute('aria-expanded')).toBe('true')
     expect(header.lastElementChild).toBe(add)
     await act(() => add.click())
     expect(onAddProject).toHaveBeenCalledExactlyOnceWith(add)
 
-    await openMenu()
-    expect(menuItems().map((item) => item.textContent)).toEqual(['项目管理'])
+    await openWorkspaceMenu(host)
+    expect(menuItems().map((item) => [item.textContent, item.getAttribute('aria-disabled')])).toEqual([
+      ['展开全部对话', 'true'], ['项目管理', null],
+    ])
     const radios = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
     expect(radios.map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
       ['按项目显示', 'true'], ['按主机分组', 'false'], ['手动排序', 'true'], ['最近更新', 'false'],
@@ -345,16 +338,10 @@ it('工作区工具栏按实际空间收起管理入口，并保留快捷按钮'
     await act(() => radios[1]!.click())
     expect(localStorage.getItem(layoutKey)).toBe('grouped')
 
-    width = 260
-    titleWidth = 110
-    await measure()
-    await openMenu()
+    await openWorkspaceMenu(host)
     expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe('按主机分组')
-    await act(() => menuItems()[0]!.click())
+    await act(() => menuItems()[1]!.click())
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('项目管理')
-    titleWidth = 50
-    await measure()
-    expect(labels()).toEqual(['搜索对话或项目', '按最近更新排序', '展开全部对话', '筛选', '项目管理', '新增项目'])
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -401,18 +388,16 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
   try {
     await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="收起全部对话"]')!
 
     expect(branchState(local)).toBe('true')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
     expect(Boolean(blueDot())).toBe(layout === 'mixed')
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.querySelector('.lucide-chevrons-down-up')).toBeTruthy()
-    await act(() => toggle.click())
+    await openWorkspaceMenu(host)
+    expect(workspaceMenuItem('展开全部对话')).toBeUndefined()
+    const collapse = workspaceMenuItem('收起全部对话')!
+    expect(collapse.querySelector('.lucide-chevrons-down-up')).toBeTruthy()
+    await act(() => collapse.click())
     expect(document.querySelector('[role="menu"]')).toBeNull()
-    expect(toggle.getAttribute('aria-label')).toBe('展开全部对话')
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(toggle.querySelector('.lucide-chevrons-up-down')).toBeTruthy()
     expect(branchState(local)).toBe('false')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'false' : undefined)
     expect(blueDot()).toBeTruthy()
@@ -426,11 +411,11 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
     expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id, local.id] })
 
     await act(() => useProjects.getState().setExpanded(local, true))
-    expect(toggle.getAttribute('aria-label')).toBe('收起全部对话')
-    expect(toggle.querySelector('.lucide-chevrons-down-up')).toBeTruthy()
-    await act(() => toggle.click())
-    await act(() => toggle.click())
-    expect(toggle.getAttribute('aria-label')).toBe('收起全部对话')
+    await pickWorkspaceAction(host, '收起全部对话')
+    await openWorkspaceMenu(host)
+    const expand = workspaceMenuItem('展开全部对话')!
+    expect(expand.querySelector('.lucide-chevrons-up-down')).toBeTruthy()
+    await act(() => expand.click())
     expect(branchState(local)).toBe('true')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
     expect(Boolean(blueDot())).toBe(layout === 'mixed')
@@ -638,7 +623,7 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
     await pointer(window, 'pointerup', 112)
     expect(visible()).toEqual(['R2', 'L1', 'L2', 'R1'])
 
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="项目管理"]')!.click())
+    await pickWorkspaceAction(host, '项目管理')
     const dialog = document.querySelector('[role="dialog"]')!
     const layout = (label: string) => [...dialog.querySelectorAll('button')].find((button) => button.textContent === label)!
     expect(layout('按项目显示').getAttribute('aria-pressed')).toBe('true')

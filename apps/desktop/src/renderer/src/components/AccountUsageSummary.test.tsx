@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { TargetUsageSummary } from './AccountUsageSummary'
 
-it('桌面保留每日总量图，选择日历日期会同步更新分类堆叠明细', async () => {
+it('有分类图时不重复画每日总量图，选择日历日期会同步更新分类堆叠明细', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const now = new Date(2026, 11, 2, 12).getTime()
   const report = { importedAt: now, daily: [
@@ -15,8 +15,10 @@ it('桌面保留每日总量图，选择日历日期会同步更新分类堆叠�
   const root = createRoot(host)
   try {
     await act(() => root.render(<TargetUsageSummary report={report} now={now} />))
-    expect(host.textContent).toContain('每日用量')
+    expect(host.textContent).not.toContain('每日用量')
     expect(host.textContent).toContain('近 7 天明细')
+    expect([...host.querySelectorAll('[aria-label="报表信息"] > div')].map((row) => row.textContent))
+      .toEqual(['记录范围2026-11-30 – 2026-12-02', '导入时间2026/12/02 12:00'])
     const calendar = host.querySelector('figure[aria-label="用量日历"]')!
     const stack = host.querySelector('figure[aria-label="每日分类用量"]')!
     expect(calendar.querySelectorAll('button')).toHaveLength(7)

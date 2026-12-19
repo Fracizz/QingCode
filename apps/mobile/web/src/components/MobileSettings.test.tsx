@@ -207,7 +207,7 @@ function stubSettingsDialog() {
   }
 }
 
-it('Android 遥测可选每三天，关闭定期检查后保留频率', async () => {
+it('Android 软件更新可选每三天，关闭定期检查后保留频率', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previousCallback = window.__qnNativeCallback
   vi.stubGlobal('QnNative', {
@@ -224,7 +224,7 @@ it('Android 遥测可选每三天，关闭定期检查后保留频率', async ()
   const restoreDialog = stubSettingsDialog()
   try {
     await act(() => root.render(<MobileSettings onClose={() => {}} />))
-    const section = host.querySelector('[aria-label="遥测"]')!
+    const section = host.querySelector('[aria-label="软件更新"]')!
     const frequency = section.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!
     expect(frequency.textContent).toContain('每天')
     await act(() => frequency.click())

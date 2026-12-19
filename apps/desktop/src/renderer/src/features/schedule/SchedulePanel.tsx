@@ -27,7 +27,7 @@ export function SchedulePanel({ targetId, cwd }: { targetId?: string; cwd?: stri
   const tasks = current ? schedules?.tasks?.filter((task) => isProjectTask(task, current)) : undefined
   const busy = !!schedules?.tasks?.some((task) => task.activeRun)
 
-  return <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={t('定时任务')}>
+  return <section className="qn-grouped-cards flex min-h-0 min-w-0 flex-1 flex-col" aria-label={t('定时任务')}>
     <div className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-1">
       <p className="min-w-0 flex-1 truncate text-ui font-medium text-qn-text" data-qn-tip={current?.path}>
         {current ? current.name : t('未选择项目')}

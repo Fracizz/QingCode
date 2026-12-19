@@ -3,6 +3,7 @@ import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection }
 import { Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, Maximize2, Minimize2, X } from 'lucide-react'
 import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { copyImage } from '../features/composer/imageClipboard'
+import { useWindowScrim } from '../lib/theme'
 import { ResizeHandle } from './ResizeHandle'
 import { IconButton } from './ui'
 import { ZoomableImage } from './ZoomableImage'
@@ -56,6 +57,8 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
   onClose: () => void
   onStep: (direction: -1 | 1) => void
 }) {
+  // 与 styles.css 的 --color-qn-image-scrim 不透明度一致。
+  useWindowScrim(true, 0.6)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)

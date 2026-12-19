@@ -28,6 +28,8 @@ export type SystemProcessesResult = {
   memoryTotal: number
   cpuUsage: number | null
   cpuThreads: number
+  /** 各核心当前频率的平均值（MHz）；平台读不到时为 null，旧目标服务没有此字段 */
+  cpuFrequencyMhz?: number | null
   /** QingCode 服务自身：daemon 进程及未归属到终端/对话 Agent 的子孙进程（ConPTY 宿主、桥接等） */
   server: ProcessUsage
   /** 存活的终端，每个终端合计其 shell 进程整棵子树 */
