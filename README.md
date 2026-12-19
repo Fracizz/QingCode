@@ -61,8 +61,6 @@ Upgrading from the old QingCode? See [Migrating from the old version](#migrating
 
 ### Windows desktop
 
-[![Windows welcome screen with options to choose a local folder, connect to a server, or import projects](./docs/screenshots/windows-welcome.png)](./docs/screenshots/windows-welcome.png)
-
 [![Claude running tests in a project on a remote server, with changed files and checks listed on the right](./docs/screenshots/windows-claude.png)](./docs/screenshots/windows-claude.png)
 
 [![A Codex chat with screenshots attached to the messages](./docs/screenshots/windows-codex.png)](./docs/screenshots/windows-codex.png)
@@ -71,11 +69,7 @@ Upgrading from the old QingCode? See [Migrating from the old version](#migrating
 
 [![Four mobile screens: Connections, Sessions, Projects and Usage](./docs/screenshots/mobile-overview.png)](./docs/screenshots/mobile-overview.png)
 
-<p align="center">
-  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="A chat open on mobile" width="320" /></a>
-</p>
-
-The first desktop screenshot shows the welcome screen on first launch. The other desktop screenshots and the mobile screenshots show demo data in the development preview.
+All screenshots show demo data in the development preview.
 
 ## Features
 

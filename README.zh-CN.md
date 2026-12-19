@@ -61,8 +61,6 @@ Codex 官方客户端、T3 Code、Orca 和 Paseo 都给了我们启发。我们�
 
 ### Windows 桌面端
 
-[![Windows 首次启动的欢迎页，可选择本机文件夹、连接服务器或导入项目](./docs/screenshots/windows-welcome.zh-CN.png)](./docs/screenshots/windows-welcome.zh-CN.png)
-
 [![Claude 正在远程服务器的项目里运行测试，右侧列出本轮改动的文件和验证结果](./docs/screenshots/windows-claude.zh-CN.png)](./docs/screenshots/windows-claude.zh-CN.png)
 
 [![在 Codex 对话中附上截图提出修改](./docs/screenshots/windows-codex.zh-CN.png)](./docs/screenshots/windows-codex.zh-CN.png)
@@ -71,11 +69,7 @@ Codex 官方客户端、T3 Code、Orca 和 Paseo 都给了我们启发。我们�
 
 [![手机端的连接、对话、项目和用量四个页面](./docs/screenshots/mobile-overview.zh-CN.png)](./docs/screenshots/mobile-overview.zh-CN.png)
 
-<p align="center">
-  <a href="./docs/screenshots/mobile-chat.png"><img src="./docs/screenshots/mobile-chat.png" alt="手机端打开的一条对话" width="320" /></a>
-</p>
-
-第一张桌面图为首次启动时的欢迎页，其余桌面图和手机图均为开发预览中的演示数据。
+截图均为开发预览中的演示数据。
 
 ## 核心能力
 
