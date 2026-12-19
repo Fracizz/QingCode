@@ -355,7 +355,7 @@ export default {
   '清空搜索': 'Clear search',
   '批注': 'Annotate',
   '在侧边聊天中提问': 'Ask in side chat',
-  '添加可选评论…': 'Add an optional comment…',
+  '写下批注，或直接回车引用': 'Add a note or hit Enter to quote',
   '确认批注（Enter）': 'Confirm annotation (Enter)',
   '取消（Esc）': 'Cancel (Esc)',
   '查看技能': 'View skill',

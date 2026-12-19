@@ -104,6 +104,16 @@ it('点击对话区外的空白会关闭评论工具条', async () => {
   expect(toolbar()).toBeNull()
 })
 
+it('批注框提示可直接回车引用，留空按 Enter 只添加原文', async () => {
+  await selectMessage()
+  await act(() => toolbar()!.querySelector('button')!.click())
+  const input = toolbar()!.querySelector('input')!
+  expect(input.placeholder).toBe('写下批注，或直接回车引用')
+  await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(onAdd).toHaveBeenCalledExactlyOnceWith('要引用的一行文字', '')
+  expect(toolbar()).toBeNull()
+})
+
 it('输入评论时标出原文，引用完成后取消标记和选区', async () => {
   const registry = new Map<string, Set<Range>>()
   vi.stubGlobal('Highlight', Set)

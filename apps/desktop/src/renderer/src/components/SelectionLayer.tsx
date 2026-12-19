@@ -231,7 +231,8 @@ export function SelectionLayer({
               <input
                 autoFocus
                 className="qn-input h-7 w-52 select-text px-2.5 py-0 text-ui-sm"
-                placeholder={t('添加可选评论…')}
+                aria-label={t('批注')}
+                placeholder={t('写下批注，或直接回车引用')}
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
                 onKeyDown={commentKeyDown}
