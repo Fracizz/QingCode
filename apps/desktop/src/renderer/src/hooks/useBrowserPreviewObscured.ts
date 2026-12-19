@@ -1,8 +1,9 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
-const dialogs = '[role="dialog"][data-state], [role="alertdialog"][data-state]'
-const menus = '[role="menu"][data-state="open"], [role="listbox"][data-state="open"]'
-const overlays = `${dialogs}, ${menus}`
+// Radix 的 Popover 也使用 dialog 角色，但只遮挡浮层自身所在的区域。
+const dialogs = '[role="dialog"][data-state]:not([data-qn-popover]), [role="alertdialog"][data-state]'
+const floatingPanels = '[data-qn-popover][data-state], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]'
+const overlays = `${dialogs}, ${floatingPanels}`
 
 export function useBrowserPreviewObscured(enabled: boolean, pane: RefObject<HTMLDivElement | null>): boolean {
   const [obscured, setObscured] = useState(false)
@@ -14,11 +15,11 @@ export function useBrowserPreviewObscured(enabled: boolean, pane: RefObject<HTML
       cancelAnimationFrame(frame)
       // 原生预览位于渲染内容上方，窗口级对话框和布局转场需要暂时隐藏整块网页。
       const windowCovered = document.documentElement.hasAttribute('data-qn-vt') || !!document.querySelector(dialogs)
-      const openMenus = windowCovered ? [] : [...document.querySelectorAll(menus)]
+      const panels = windowCovered ? [] : [...document.querySelectorAll(floatingPanels)]
       const measure = () => {
-        const page = openMenus.length ? pane.current?.getBoundingClientRect() : undefined
-        const covered = windowCovered || !!(page && page.width > 0 && page.height > 0 && openMenus.some((menu) => {
-          const rect = menu.getBoundingClientRect()
+        const page = panels.length ? pane.current?.getBoundingClientRect() : undefined
+        const covered = windowCovered || !!(page && page.width > 0 && page.height > 0 && panels.some((panel) => {
+          const rect = panel.getBoundingClientRect()
           return rect.width > 0 && rect.height > 0 && rect.left < page.right && rect.right > page.left &&
             rect.top < page.bottom && rect.bottom > page.top
         }))
@@ -26,7 +27,7 @@ export function useBrowserPreviewObscured(enabled: boolean, pane: RefObject<HTML
           previous = covered
           setObscured(covered)
         }
-        // 菜单挂载后才完成定位，且可能随窗口、滚动或动画移动。
+        // 浮层挂载后才完成定位，且可能随窗口、滚动或动画移动。
         if (page) frame = requestAnimationFrame(measure)
       }
       measure()

@@ -164,6 +164,7 @@ export function PopoverContent({
   return (
     <Popover.Portal>
       <Popover.Content
+        data-qn-popover=""
         sideOffset={sideOffset}
         align={align}
         collisionPadding={8}
