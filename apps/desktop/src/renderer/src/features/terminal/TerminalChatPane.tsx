@@ -35,7 +35,7 @@ import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { MessageFileContext } from '../../components/useMessageFileContext'
 import { useRevisionSlashDraft } from '../composer/useMessageRevision'
 import { call, on } from '../../lib/backend'
-import { TerminalHistoryLoading, TerminalLive } from './TerminalLive'
+import { TerminalHistoryLoading, TerminalLive, useTerminalQuestion } from './TerminalLive'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { sessionKey } from '../../lib/agents'
@@ -691,10 +691,15 @@ export function TerminalChatPane({
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
     renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />
   const pendingCard = decision && { key: decision.revision, label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
-  const live = ready && <TerminalLive state={state}
+  const question = useTerminalQuestion({
+    scope: JSON.stringify([targetId, info.termId, info.startedAt, sessionId]), decision, state, width,
+    latest: scrollToBottom, onTerminal: onShowTerminal,
+    respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },
+  })
+  const live = question?.record ?? (ready && <TerminalLive state={state}
     onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
-    onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>
+    onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>)
   const tools = visible && <>
     {/* 与主聊一致：默认不占顶栏，从「对话操作」开启；侧聊已收起时才显示展开按钮，可见时由侧聊顶栏收起。 */}
     {canSide && sideExists && !sideOpen && <IconButton size="sm" label={t('展开侧边对话')} tooltipSide="bottom" aria-expanded={false}
@@ -762,14 +767,14 @@ export function TerminalChatPane({
               {pendingCard ? <div data-chat-attention={pendingCard.key} tabIndex={-1}>{live}</div> : live}
             </>}>
               <MessageFileContext.Provider value={context}>
-                {state && <ChatTranscript entries={reading.visibleFlow} items={items} messageKeyPrefix={sessionId}
+                {state && <ChatTranscript entries={reading.visibleFlow} messageKeyPrefix={sessionId}
                   streamingId={state.liveReply && items.at(-1)?.id} anchoredUsers onFork={forkFromMessage} messageOptions={messageOptions} />}
               </MessageFileContext.Provider>
             </ChatHistoryWindow>
           )}
         </ChatReadingArea>
       </ChatFind>
-      <ChatInputArea composer={<Composer
+      <ChatInputArea questions={question?.panel} composer={<Composer
           agent={agent} terminalScope={{ targetId, cwd, canStop: writable, canQueue, canSteer, canInsert, inputRef: textarea,
             inPlanMode: state?.permissionMode === 'plan' }}
           contentWidthClassName={width} suggestionBoundaryRef={scroll}

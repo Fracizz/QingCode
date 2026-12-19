@@ -1,3 +1,4 @@
+import { useQuestionDraft, type QuestionDraftKey } from '../../components/questionDraft'
 import { t, type TerminalDecisionView } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
@@ -5,6 +6,7 @@ import { ChatAnswerField, ChatApprovalDetail, ChatQuestionOption, ChatRequestBut
 import { twoColumnOptions } from '../../components/userInputLayout'
 
 type Props = {
+  draftKey?: QuestionDraftKey
   decision: TerminalDecisionView
   busy: boolean
   mobile?: boolean
@@ -76,9 +78,8 @@ function NumberedTerminalApproval({ decision, busy, mobile, onRespond, onTermina
   )
 }
 
-function DecisionPanel({ decision, busy, mobile, onRespond, onTerminal }: Props) {
-  const [text, setText] = useState('')
-  const [selected, setSelected] = useState<string>()
+function DecisionPanel({ decision, busy, mobile, onRespond, onTerminal, draftKey }: Props) {
+  const [{ text, selected }, update] = useQuestionDraft<{ text: string; selected?: string }>(draftKey, { text: '' })
   const menu = decision.kind === 'menu'
   const question = decision.kind === 'question' || menu
   const textReady = !!text.trim() && text.length <= 256
@@ -120,11 +121,11 @@ function DecisionPanel({ decision, busy, mobile, onRespond, onTerminal }: Props)
           : <ChatQuestionOption key={option.value} mobile={mobile} role={option.other && decision.singleChoice ? undefined : optionRole} disabled={busy}
             selected={decision.singleChoice ? selected === option.value : binary ? option.selected : option.checked}
             label={option.label} description={option.description}
-            onClick={() => decision.singleChoice && !option.other ? setSelected(option.value) : onRespond(option.value)} />)}
+            onClick={() => decision.singleChoice && !option.other ? update({ text, selected: option.value }) : onRespond(option.value)} />)}
       </div>}
       {decision.custom && <ChatAnswerField mobile={mobile} type="text" className="mb-2 w-full" aria-label={t('输入你的回答')}
         placeholder={t('输入你的回答')} maxLength={256} autoComplete="off" enterKeyHint="done"
-        value={text} disabled={busy} onChange={(event) => setText(event.target.value)}
+        value={text} disabled={busy} onChange={(event) => update({ text: event.target.value, selected })}
         onKeyDown={(event) => {
           if (event.key !== 'Enter') return
           event.stopPropagation()

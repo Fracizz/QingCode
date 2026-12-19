@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { act, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { parseAsyncQuestions, type ApprovalView, type ItemView } from '@qn/codex-client'
+import { useQuestionPanel } from './QuestionPanel'
+
+const host = document.createElement('div')
+let root: ReturnType<typeof createRoot>
+const send = vi.fn(async () => true)
+const jump = vi.fn()
+const respond = vi.fn()
+const reply = vi.fn()
+const ask = (id: string): ItemView => ({
+  kind: 'agent', id, streaming: false, text: '', asyncQuestions: parseAsyncQuestions(id, [
+    { title: '选择' + id, options: ['甲', '乙'] }, { title: '说明' + id },
+  ]),
+})
+const first = ask('一')
+const second = ask('二')
+const button = (text: string) => [...host.querySelectorAll('button')].find((node) => node.textContent === text)!
+const click = (text: string) => act(() => button(text).click())
+const toggle = () => host.querySelector<HTMLButtonElement>('[data-question-panel] [aria-expanded]')!
+const field = () => host.querySelector<HTMLInputElement>('[data-question-panel] input')!
+const type = (text: string) => act(() => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text)
+  field().dispatchEvent(new Event('input', { bubbles: true }))
+})
+
+function Chat({ scope = 'one', items = [first], approvals = [], mobile }: {
+  scope?: string; items?: ItemView[]; approvals?: ApprovalView[]; mobile?: boolean
+}) {
+  const questions = useQuestionPanel({
+    scope, mobile, items, approvals, asyncEnabled: true, reported: 0, cursor: null, loadEarlier: vi.fn(),
+    offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
+  })
+  return <>
+    <div id="history">{questions.record('一')}</div>
+    {questions.panel}
+    <button onClick={() => void questions.guard(send)}>发送</button>
+  </>
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+})
+
+it.each([false, true])('滚动区只留入口，翻题、切会话、折叠不会丢答案，手机 %s', async (mobile) => {
+  const render = (scope: string, items = [first]) => act(() => root.render(<Chat scope={scope} items={items} mobile={mobile} />))
+  await render('a')
+  expect(host.querySelector('#history input')).toBeNull()
+  await click('甲')
+  await click('下一题')
+  await type('回答草稿')
+  await act(() => toggle().click())
+  expect(toggle().ariaExpanded).toBe('false')
+  await act(() => host.querySelector<HTMLButtonElement>('#history button')!.click())
+  expect(toggle().ariaExpanded).toBe('true')
+  expect(field().value).toBe('回答草稿')
+  await click('查看上下文')
+  expect(jump).toHaveBeenCalledWith('一')
+  await render('b')
+  expect(host.querySelector('[aria-checked="true"]')).toBeNull()
+  await render('a', [first, second])
+  expect(field().value).toBe('回答草稿')
+  await click('第 1 题')
+  expect(host.querySelector('[aria-checked="true"]')?.textContent).toBe('甲')
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="下一组问题"]')!.click())
+  expect(host.querySelector('legend')?.textContent).toContain('选择二')
+  await render('a', [])
+  expect(host.querySelector('[data-question-panel]')).toBeNull()
+  await render('a')
+  expect(host.querySelector('[aria-checked="true"]')).toBeNull()
+})
+
+it('直接发消息需要明确跳过，取消和切换对话都不发送', async () => {
+  await act(() => root.render(<Chat />))
+  await act(() => toggle().click())
+  await click('发送')
+  await click('先回答')
+  expect(toggle().ariaExpanded).toBe('true')
+  await click('发送')
+  await act(() => root.render(<Chat scope="other" />))
+  expect(host.querySelector('dialog')).toBeNull()
+  expect(send).not.toHaveBeenCalled()
+  await click('发送')
+  await click('跳过并发送')
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('同步请求继续用原请求作答，不缓存秘密表单，不触发跳过确认', async () => {
+  const request: ApprovalView = {
+    requestId: 0, threadId: 't', kind: 'other', method: 'item/tool/requestUserInput', title: '提问', detail: '', raw: {},
+    questions: [{ id: 'a', header: '', question: '输入', multiSelect: false, isSecret: true, isOther: true, options: [] }],
+  }
+  const render = (scope: string) => act(() => root.render(<Chat scope={scope} items={[]} approvals={[request]} />))
+  await render('form')
+  await type('test')
+  await render('another')
+  await render('form')
+  expect(field().value).toBe('')
+  await type('test2')
+  await click('提交回答')
+  expect(respond).toHaveBeenCalledExactlyOnceWith(0, { a: ['test2'] })
+  await click('发送')
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('按服务端待答数量补读历史，找到后立即停止', async () => {
+  vi.useFakeTimers()
+  const load = vi.fn(async (before: () => void) => { before() })
+  function History() {
+    const [page, setPage] = useState(0)
+    return useQuestionPanel({
+      scope: 'history', items: page >= 2 ? [first] : [], approvals: [], asyncEnabled: true, reported: 2,
+      cursor: { turns: String(page) }, loadEarlier: async (before) => { await load(before); setPage(page + 1) },
+      offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
+    }).panel
+  }
+  await act(() => root.render(<History />))
+  for (let i = 0; i < 4; i++) await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('legend')?.textContent).toBe('选择一')
+})
+
+it('服务端待答数过期时限制自动补读，允许手动继续', async () => {
+  vi.useFakeTimers()
+  const load = vi.fn(async (before: () => void) => { before() })
+  function History() {
+    const [page, setPage] = useState(0)
+    return useQuestionPanel({
+      scope: 'earlier', items: [], approvals: [], asyncEnabled: true, reported: 1,
+      cursor: { turns: String(page) }, loadEarlier: async (before) => { await load(before); setPage(page + 1) },
+      offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
+    }).panel
+  }
+  await act(() => root.render(<History />))
+  for (let i = 0; i < 6; i++) await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(load).toHaveBeenCalledTimes(3)
+  await click('继续查找')
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(load).toHaveBeenCalledTimes(4)
+})

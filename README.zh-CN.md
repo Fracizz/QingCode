@@ -25,6 +25,20 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="支持平台" />
 </p>
 
+## 为什么开发 QingCode？
+
+我们的项目分散在 Windows 电脑和 Linux 服务器上，有些只能从内网访问。我们希望**项目留在原来的机器上，人走到哪儿都能接着做**。比如，出门前让 Claude Code 在服务器上跑测试，路上用手机查看输出、处理审批，回到电脑前继续同一个会话。
+
+Codex 官方客户端、T3 Code、Orca 和 Paseo 都给了我们启发。我们开发 QingCode，是为了在一个工作台里通过 SSH 管理多台机器上的 Codex、Claude Code 和 pi，也能按需自建远程访问服务。
+
+### 为什么 Claude 默认用终端聊天？
+
+**终端聊天由官方 Claude Code CLI 直接驱动。** QingCode 为它的交互式终端界面（TUI）提供聊天视图。你可以随时切回原终端，继续同一个会话。登录在官方程序中完成，审批由你决定，QingCode 不读取或保存登录凭据。
+
+选择交互式 CLI 也有额度方面的考虑。[社区测试](./docs/claude-usage.md)发现，完成相近的工作时，部分 Agent SDK 应用比交互式 CLI 更快用完 5 小时订阅额度。你现在就可以按主机选用 SDK。我们会持续跟踪这项差异，待差异消失后再评估默认模式。
+
+## 功能概览
+
 - **对话优先**：Codex、Claude、pi 的对话放在同一个工作台里，支持流式回复、审批、提问、计划、子代理、后台任务、引导与排队。
 - **哪台机器都一样**：本机、SSH 主机和 TLS 直连目标运行同一份 server。Windows 目标和 Linux 目标使用同一套功能。
 - **断线不丢对话**：对话和终端由目标机上的常驻 daemon 托管。关闭窗口或网络中断后，Agent 继续运行，重连时接回原对话。

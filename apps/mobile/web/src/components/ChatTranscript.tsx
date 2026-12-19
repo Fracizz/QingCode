@@ -1,14 +1,13 @@
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, interruptedContinueUserId, parseAsyncQuestionReply, planApproval, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry, type UserInput } from '@qn/codex-client'
+import { type ApprovalView, interruptedContinueUserId, planApproval, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry, type UserInput } from '@qn/codex-client'
 import { useId, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
 import { copyWithFeedback } from '../clipboard'
 import { formatTurnError } from '../state'
-import { selectedQueuedSends, useApp } from '../store'
+import { useApp } from '../store'
 import type { AgentKind } from '../types'
 import { ApprovalCard } from './ApprovalCard'
 import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions } from './MessageItem'
-import { UserInputCard } from './UserInputCard'
 import { NoteClose, ReplyProgress, useNoticeDismissal } from './ui'
 
 type TimelineEntry = ReturnType<typeof chatTimeline>[number]
@@ -20,7 +19,8 @@ type ChatTranscriptProps = {
   lastVisible: number
   enterFrom: number
   view: ThreadView | undefined
-  items: ItemView[]
+  questionRecord: (id: string) => ReactNode
+  requestRecord: (id: ApprovalView['requestId']) => ReactNode
   selectedAgent: AgentKind
   activeItemIds: readonly string[] | undefined
   fileActions: FileActions
@@ -34,28 +34,18 @@ type ChatTranscriptProps = {
   turnError: string | undefined
   retry?: TurnRetry
   requestsOffline: boolean
-  replyOffline: boolean
   onQuote: (text: string) => void
   revisionFor: (itemId: string) => { onResend?: (text: string, attachments: UserInput[], removedImages?: readonly number[]) => Promise<boolean>; resendNote?: string; revisionScope?: string }
   forkAction: (itemId: string) => (() => void) | undefined
 }
 
 export function ChatTranscript({
-  chatKey, timeline, firstVisible, lastVisible, enterFrom, view, items, selectedAgent, activeItemIds, fileActions,
+  chatKey, timeline, firstVisible, lastVisible, enterFrom, view, questionRecord, requestRecord, selectedAgent, activeItemIds, fileActions,
   currentStopKey, canContinue, continueTurn, interrupted, progress, submittingId, onCancelSubmit, turnError, retry, requestsOffline,
-  replyOffline, onQuote, revisionFor, forkAction,
+  onQuote, revisionFor, forkAction,
 }: ChatTranscriptProps) {
-  const queuedSends = useApp(selectedQueuedSends)
-  const send = useApp((s) => s.send)
   const respondApproval = useApp((s) => s.respondApproval)
-  const respondUserInput = useApp((s) => s.respondUserInput)
   const approvalSubmitting = useApp((s) => s.approvalSubmitting)
-  const supportsAsyncQuestions = AGENT_CAPABILITIES[selectedAgent].asyncQuestions
-  const answerState = useMemo(() => supportsAsyncQuestions ? asyncQuestionAnswerState(items, queuedSends) : null,
-    [supportsAsyncQuestions, items, queuedSends])
-  const retainedAnswers = useMemo(() => new Set(supportsAsyncQuestions ? queuedSends?.flatMap((item) => item.error
-    ? parseAsyncQuestionReply(item.text)?.map(({ questionItemId }) => questionItemId) ?? [] : []) : undefined),
-  [supportsAsyncQuestions, queuedSends])
   const streamingId = streamingReplyId(view)
   const approvals = view?.pendingApprovals ?? []
   const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
@@ -73,37 +63,23 @@ export function ChatTranscript({
         continueAction: item.id === continueUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined,
         onFork: finalReply ? forkAction(item.id) : undefined,
       })}
-      renderQuestion={(item) => {
-        const questions = answerState && item.asyncQuestions?.filter(({ id }) => !answerState.answered.has(id))
-        if (!answerState || !questions?.length) return null
-        return <UserInputCard key={questions.map(({ id }) => id).join('\n')}
-          approval={{ title: t('Agent 需要你的回答'), questions }}
-          submitting={questions.some(({ id }) => answerState.pending.has(id))}
-          retained={questions.some(({ id }) => retainedAnswers.has(id))}
-          offline={replyOffline}
-          allowSkip={false}
-          onSubmit={(answers) => {
-            const reply = asyncQuestionReply(questions, answers)
-            if (reply) void send(reply, [], false, 'steer', { keepDraft: true })
-          }} />
-      }} />
+      renderQuestion={(item) => item.asyncQuestions?.length ? questionRecord(item.id) : null} />
     {progress && <ReplyProgress text={progress} />}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
     {interrupted && !currentStopKey && <TurnInterrupted current />}
     {(turnError || retry) && <TurnErrorCard key={`error:${chatKey}`} message={turnError} retrying={view?.status === 'running'} retry={retry} />}
     {approvals.length > 0 && (
-      <div data-pending-card="" className="space-y-3">
+      <div className="space-y-3">
         {approvals.map((approval) => approval.questions?.length ? (
-          <UserInputCard key={String(approval.requestId)} approval={approval}
-            submitting={Boolean(approvalSubmitting[String(approval.requestId)])}
-            offline={requestsOffline}
-            onSubmit={(answers) => void respondUserInput(approval.requestId, answers)} />
+          <div key={String(approval.requestId)}>{requestRecord(approval.requestId)}</div>
         ) : (
-          <ApprovalCard key={String(approval.requestId)} approval={approval}
-            agent={selectedAgent} plan={planApproval(view, approval)?.plan}
-            submitting={Boolean(approvalSubmitting[String(approval.requestId)])}
-            offline={requestsOffline}
-            onDecide={(decision) => void respondApproval(approval.requestId, decision)} />
+          <div key={String(approval.requestId)} data-pending-card="">
+            <ApprovalCard approval={approval}
+              agent={selectedAgent} plan={planApproval(view, approval)?.plan}
+              submitting={Boolean(approvalSubmitting[String(approval.requestId)])}
+              offline={requestsOffline}
+              onDecide={(decision) => void respondApproval(approval.requestId, decision)} />
+          </div>
         ))}
       </div>
     )}
@@ -138,7 +114,7 @@ export function TranscriptRows({
         const question = block.kind === 'item' && block.item.kind === 'agent' && renderQuestion?.(block.item)
         const previous = offset > 0 ? timeline[index - 1] : undefined
         return (
-          <div key={entry.key} data-chat-entry={entry.key} data-pending-card={question ? '' : undefined}
+          <div key={entry.key} data-chat-entry={entry.key}
             className={!user && index >= enterFrom ? 'qn-message-enter' : undefined}>
             {question || (block.kind === 'item'
               ? <MessageItem item={block.item} onQuote={onQuote} agentName={agentName}

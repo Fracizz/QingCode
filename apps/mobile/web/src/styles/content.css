@@ -119,6 +119,8 @@
 
 /* 文件预览按文档排版：标题分级、引用与分隔线；对话消息里保持紧凑，不受影响。 */
 .qn-markdown-file { padding: 2px 2px 16px; }
+.qn-markdown-file img { display: inline-block; max-width: 100%; height: auto; vertical-align: middle; }
+.qn-markdown-file .qn-image-thumbnail { min-height: 0; }
 .qn-markdown-file h1 { margin: 16px 0 8px; font-size: 1.45em; line-height: 1.3; }
 .qn-markdown-file h2 {
   margin: 16px 0 8px;

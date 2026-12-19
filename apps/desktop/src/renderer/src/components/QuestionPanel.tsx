@@ -1,0 +1,209 @@
+import {
+  asyncQuestionReply, chatQuestions, t, type ApprovalView, type ItemView, type QuestionGroup, type ThreadView,
+} from '@qn/codex-client'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LocateFixed, MessageCircleQuestion } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ChatRequestButton } from './ChatRequestCard'
+import { discardResolvedDrafts } from './questionDraft'
+import { UserInputCard } from './UserInputCard'
+import './questionPanel.css'
+
+type RequestId = ApprovalView['requestId']
+type Options = {
+  scope: string
+  mobile?: boolean
+  width?: string
+  items: readonly ItemView[]
+  approvals: readonly ApprovalView[]
+  queue?: readonly { text: string; error?: unknown }[]
+  asyncEnabled: boolean
+  reported: number
+  cursor: ThreadView['historyCursor']
+  loadEarlier: (beforeApply: () => void) => Promise<void>
+  offline: boolean
+  sending: boolean
+  submitting: (id: RequestId) => boolean
+  respond: (id: RequestId, answers: Record<string, string[]>) => void
+  reply: (text: string) => void
+  jump: (id: string) => void
+  latest: () => void
+}
+
+export function QuestionPanel({ mobile, width, title, summary, collapsed, toggle, controls, children }: {
+  mobile?: boolean
+  width?: string
+  title: string
+  summary: string
+  collapsed: boolean
+  toggle: () => void
+  controls?: ReactNode
+  children: ReactNode
+}) {
+  const Chevron = collapsed ? ChevronUp : ChevronDown
+  return <section data-question-panel="" aria-label={t('待回答')}
+    className={`mx-auto flex max-h-[40cqh] min-h-0 w-full flex-col px-3 pb-1 ${width ?? ''} ${mobile ? 'text-sm' : 'text-ui-sm'}`}>
+    <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-qn-warn/40 bg-qn-warn/5">
+      <div className="flex shrink-0 items-center gap-2 bg-qn-warn/10 px-3 text-qn-warn">
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left" aria-expanded={!collapsed}
+          onClick={toggle}>
+          <MessageCircleQuestion size={16} className="shrink-0" aria-hidden />
+          <span className="max-w-full truncate font-medium" aria-live="polite">{title}</span>
+          {collapsed && <span className="min-w-0 flex-1 truncate text-qn-text">{summary}</span>}
+          <Chevron size={15} className="ml-auto shrink-0" aria-hidden />
+        </button>
+        {!collapsed && controls}
+      </div>
+      <div hidden={collapsed} className="qn-scroll min-h-0 overflow-y-auto overscroll-contain p-3" data-question-body="">
+        {children}
+      </div>
+    </div>
+  </section>
+}
+
+export function QuestionRecord({ text, open }: { text: string; open: () => void }) {
+  return <button type="button" onClick={open}
+    className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-qn-warn/10 px-3 py-2 text-left text-sm text-qn-warn hover:bg-qn-warn/15">
+    <MessageCircleQuestion size={15} className="shrink-0" aria-hidden />
+    <span className="shrink-0">{t('待回答')}</span>
+    <span className="min-w-0 flex-1 truncate text-qn-text">{text}</span>
+    <span className="shrink-0">{t('去回答')}</span>
+  </button>
+}
+
+// 服务端只返回待答数。分页读到对应请求就停，避免旧状态导致整段历史一次性加载。
+function EarlierQuestions({ cursor, loadEarlier, mobile }: Pick<Options, 'cursor' | 'loadEarlier' | 'mobile'>) {
+  const [remaining, setRemaining] = useState(3)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!remaining || !cursor) return
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      let applied = false
+      try {
+        await loadEarlier(() => {
+          applied = true
+          if (!cancelled) setRemaining(remaining - 1)
+        })
+      } catch {
+        if (!cancelled) setFailed(true)
+      }
+      if (!cancelled && !applied) setRemaining(0)
+    }, 100)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [cursor, remaining, loadEarlier])
+  return <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-1 text-sm text-qn-warn" role="status">
+    {remaining ? t('正在查找更早的提问…') : failed ? t('加载提问失败') : t('更早的消息中还有待回答的问题')}
+    {!remaining && <ChatRequestButton mobile={mobile} onClick={() => { setFailed(false); setRemaining(5) }}>
+      {failed ? t('重试') : t('继续查找')}
+    </ChatRequestButton>}
+  </div>
+}
+
+function SkipConfirmation({ mobile, finish }: { mobile?: boolean; finish: (skip: boolean) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    if (node.showModal) node.showModal()
+    else node.open = true
+    return () => node.close?.()
+  }, [])
+  return <dialog ref={dialog} aria-label={t('跳过未回答的问题？')} onCancel={() => finish(false)}
+    className="m-auto max-w-[min(24rem,90vw)] rounded-xl bg-qn-panel p-4 text-sm text-qn-text shadow-lg backdrop:bg-qn-text/20">
+    <p>{t('发送普通消息会跳过此前未回答的问题。')}</p>
+    <div className="mt-4 flex justify-end gap-2">
+      <ChatRequestButton mobile={mobile} onClick={() => finish(false)}>{t('先回答')}</ChatRequestButton>
+      <ChatRequestButton mobile={mobile} variant="primary" onClick={() => finish(true)}>{t('跳过并发送')}</ChatRequestButton>
+    </div>
+  </dialog>
+}
+
+const noItems: ItemView[] = []
+
+export function useQuestionPanel(options: Options) {
+  const { scope, mobile, items, approvals, queue, asyncEnabled, reported, cursor, offline, sending } = options
+  const { groups, outstanding, tracked } = useMemo(() =>
+    chatQuestions(approvals, asyncEnabled ? items : noItems, queue), [approvals, items, asyncEnabled, queue])
+  const missing = asyncEnabled && !!cursor && reported > tracked
+  const keys = useMemo(() => groups.map((group) => JSON.stringify([
+    scope, group.key, group.questions.map((q) => [q.id, q.question]),
+  ])), [scope, groups])
+  const version = JSON.stringify([scope, keys])
+  const needsConfirmation = !!outstanding || missing
+  const [selected, setSelected] = useState<string>()
+  const [collapsedAt, collapse] = useState<string>()
+  const collapsed = collapsedAt === version
+  // 先确认再调用原发送函数，取消或切换会话时不触碰编辑器草稿。
+  const [confirmation, setConfirmation] = useState<{ resolve: (skip: boolean) => void }>()
+  const index = Math.max(0, keys.indexOf(selected ?? ''))
+  const group = groups[index]
+  const currentKey = keys[index]!
+  useEffect(() => {
+    if (!offline && !missing && !sending) discardResolvedDrafts(scope, keys)
+  }, [scope, keys, offline, missing, sending])
+  useLayoutEffect(() => {
+    setConfirmation(undefined)
+  }, [version, offline, needsConfirmation])
+  useLayoutEffect(() => () => confirmation?.resolve(false), [confirmation])
+
+  const guard = useCallback((send: () => Promise<boolean>) => {
+    if (!needsConfirmation) return send()
+    if (confirmation) return Promise.resolve(false)
+    return new Promise<boolean>((resolve) => setConfirmation({ resolve })).then((skip) => skip ? send() : false)
+  }, [needsConfirmation, confirmation])
+
+  function open(target: QuestionGroup) {
+    setSelected(keys[groups.indexOf(target)])
+    collapse(undefined)
+  }
+  const record = (target: QuestionGroup | undefined) => target
+    ? <QuestionRecord key={target.key} text={target.questions[0]!.question} open={() => open(target)} /> : null
+  const request = group?.request
+  const busy = request ? options.submitting(request.requestId) : group?.submitting
+  const total = groups.reduce((sum, entry) => sum + entry.questions.length, 0)
+  const status = group?.retained ? t('回答已保留')
+    : busy ? mobile ? t('正在提交') : t('提交中…')
+      : collapsed ? total > 1 ? t('{count} 项待回答', { count: total }) : t('待回答')
+        : request ? t('等待回答') : t('待回答 · 可继续工作')
+  const adjacent = (delta: number) => open(groups[(index + delta + groups.length) % groups.length]!)
+  const panel = <>
+    {missing && !offline && <EarlierQuestions key={scope} cursor={cursor} loadEarlier={options.loadEarlier} mobile={mobile} />}
+    {group && <QuestionPanel key={currentKey} mobile={mobile} width={options.width}
+      title={status}
+      summary={group.questions[0]!.question} collapsed={collapsed} toggle={() => collapse(collapsed ? undefined : version)}
+      controls={<>
+        {groups.length > 1 && <div className="flex items-center">
+          <button className="px-1.5 py-2" type="button" aria-label={t('上一组问题')} onClick={() => adjacent(-1)}><ChevronLeft size={16} /></button>
+          {index + 1}/{groups.length}
+          <button className="px-1.5 py-2" type="button" aria-label={t('下一组问题')} onClick={() => adjacent(1)}><ChevronRight size={16} /></button>
+        </div>}
+        <button type="button" className="shrink-0 py-2" aria-label={t('查看上下文')}
+          onClick={() => group.itemId ? options.jump(group.itemId) : options.latest()}>
+          <LocateFixed size={16} className="mx-1 hidden @max-[24rem]:block" aria-hidden />
+          <span className="@max-[24rem]:hidden">{t('查看上下文')}</span>
+        </button>
+      </>}>
+      <UserInputCard draftKey={{ scope, key: currentKey }} embedded mobile={mobile}
+        approval={request ?? { title: t('Agent 需要你的回答'), questions: group.questions }}
+        submitting={busy} offline={offline || (!request && sending)} retained={group.retained} allowSkip={!!request}
+        onSubmit={(answers) => {
+          if (request) return options.respond(request.requestId, answers)
+          const reply = asyncQuestionReply(group.questions, answers)
+          if (reply) options.reply(reply)
+        }} />
+    </QuestionPanel>}
+    {confirmation && <SkipConfirmation mobile={mobile} finish={(skip) => {
+      confirmation.resolve(skip)
+      setConfirmation(undefined)
+      if (!skip) {
+        const unanswered = groups.find((entry) => !entry.request && !entry.submitting)
+        if (unanswered) open(unanswered)
+      }
+    }} />}
+  </>
+  return {
+    panel,
+    record: (id: string) => record(groups.find((g) => g.itemId === id)),
+    request: (id: RequestId) => record(groups.find((g) => g.request?.requestId === id)),
+    guard,
+  }
+}

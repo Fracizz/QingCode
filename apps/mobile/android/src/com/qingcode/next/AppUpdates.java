@@ -31,7 +31,6 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.LongConsumer;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -149,8 +148,9 @@ final class AppUpdates {
           throw new BridgeException("update", "系统未返回有效的 APK 文件");
         }
         archive = File.createTempFile("local-update-", ".apk", activity.getCacheDir());
-        try (InputStream input = activity.getContentResolver().openInputStream(selected)) {
-          writeArchive(input, archive, -1, Long.MAX_VALUE, null);
+        try (InputStream input = activity.getContentResolver().openInputStream(selected);
+             OutputStream output = new FileOutputStream(archive)) {
+          ApkTransfer.copy(input, output, -1, false, () -> false, null);
         }
       } else {
         archive = stagedArchive(id);
@@ -244,10 +244,13 @@ final class AppUpdates {
         if (Thread.currentThread().isInterrupted()) throw new BridgeException("update_timeout", "读取更新超时或已取消");
         int status = connection.getResponseCode();
         if (status == HttpsURLConnection.HTTP_OK) {
-          long length = expectedSize > 0 ? expectedSize : connection.getContentLengthLong();
+          long responseLength = connection.getHeaderField("Transfer-Encoding") == null
+            ? connection.getContentLengthLong() : -1;
+          long length = ApkTransfer.length(expectedSize, responseLength);
           total = length;
-          try (InputStream input = connection.getInputStream()) {
-            writeArchive(input, archive, length, deadline, count -> received = count);
+          try (InputStream input = connection.getInputStream(); OutputStream output = new FileOutputStream(archive)) {
+            ApkTransfer.copy(input, output, length, responseLength >= 0,
+              () -> SystemClock.elapsedRealtime() >= deadline, count -> received = count);
           }
           return;
         }
@@ -272,30 +275,6 @@ final class AppUpdates {
       while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
     }
     return expected.equalsIgnoreCase(Fingerprints.toHex(digest.digest()));
-  }
-
-  private static void writeArchive(InputStream input, File archive, long length, long deadline, LongConsumer progress)
-    throws IOException, BridgeException {
-    if (input == null) throw new IOException("missing APK stream");
-    if (length > NativeFileRules.MAX_DOWNLOAD_BYTES) throw new BridgeException("file_size", "APK 大小超过 512 MiB");
-    try (OutputStream output = new FileOutputStream(archive)) {
-      byte[] buffer = new byte[64 * 1024];
-      int read;
-      long total = 0;
-      while ((read = input.read(buffer)) != -1) {
-        if (Thread.currentThread().isInterrupted() || SystemClock.elapsedRealtime() >= deadline) {
-          throw new BridgeException("update_timeout", "读取更新超时或已取消");
-        }
-        total += read;
-        if (total > NativeFileRules.MAX_DOWNLOAD_BYTES) throw new BridgeException("file_size", "APK 大小超过 512 MiB");
-        if (length >= 0 && total > length) throw new BridgeException("update_size", "安装包为空或下载不完整");
-        output.write(buffer, 0, read);
-        if (progress != null) progress.accept(total);
-      }
-      if (total == 0 || (length >= 0 && total != length)) {
-        throw new BridgeException("update_size", "安装包为空或下载不完整");
-      }
-    }
   }
 
   @SuppressWarnings("deprecation")

@@ -1,3 +1,5 @@
+import { useQuestionPanel } from './QuestionPanel'
+import { useAttention } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -234,6 +236,19 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
+  const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
+  const reported = useAttention((snapshot) => messageChat ? snapshot[messageChat.targetId]
+    ?.find((entry) => entry.agent === messageChat.agent && entry.threadId === messageChat.threadId)?.questions ?? 0 : 0)
+  const questions = useQuestionPanel({
+    scope: chatKey ?? '', width: contentWidthClassName, items, approvals, queue: questionQueue, reported,
+    asyncEnabled: !!messageChat && AGENT_CAPABILITIES[messageChat.agent].asyncQuestions,
+    submitting: (id) => !!approvalSubmissions?.has(id),
+    respond: (id, answers) => messageChat && respondUserInput(messageChat, id, answers),
+    jump: jumpToEntry, latest: scrollToBottom,
+    cursor: visible ? view?.historyCursor : null, loadEarlier: loadEarlierHistory,
+    offline: !visible || !view || targetState !== 'ready' || !opened || !!openError || !!openingThread, sending,
+    reply: (text) => messageChat && void send(text, { ...messageChat, mode: 'steer' }),
+  })
   const sendAndFollow = useCallback<typeof send>((text, options) => {
     scrollToBottom()
     return send(text, options)
@@ -241,8 +256,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const canContinue = canSendAfterInterruption(view, queueHead)
   const continueAction = useMemo(() => interrupted && messageChat ? {
     disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || !canContinue || compacting || approvals.length > 0,
-    onClick: () => void sendAndFollow(t('继续'), messageChat),
-  } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, canContinue, compacting, approvals.length, sendAndFollow])
+    onClick: () => void questions.guard(() => sendAndFollow(t('继续'), messageChat)),
+  } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, canContinue, compacting, approvals.length, sendAndFollow, questions.guard])
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   const { draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation,
@@ -385,10 +400,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
               backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
-              submissions={approvalSubmissions} respondApproval={respondApproval} respondUserInput={respondUserInput} anchored />}
+              submissions={approvalSubmissions} respondApproval={respondApproval} questionRecord={questions.request} anchored />}
           </>}>
-            <ChatTranscript entries={visibleFlow} items={items} chat={messageChat} streamingId={streamingId} enterSince={chatShownAt}
-              replyDisabled={targetState !== 'ready' || !opened || !!openError || !!openingThread || sending}
+            <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId} enterSince={chatShownAt}
               messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
               messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
           </ChatHistoryWindow>
@@ -399,14 +413,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       </ChatReadingArea>
       </ChatFind>
 
-      <ChatInputArea inert={confirmingCurrentThread} composer={<Composer
+      <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={<Composer
         key={draftKey}
         queuedEdit={queueEdit.actions}
         piExtensionUi={view?.piExtensionUi}
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
         suggestionBoundaryRef={scrollRef}
         contentWidthClassName={contentWidthClassName}
-        onSend={submit}
+        onSend={(text, mode) => questions.guard(() => submit(text, mode))}
         onInterrupt={interrupt}
         continueAction={editing || terminalLock ? undefined : continueAction}
         running={running}

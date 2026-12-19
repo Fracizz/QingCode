@@ -1,3 +1,5 @@
+import { useQuestionPanel } from './QuestionPanel'
+import { useAttention } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
 import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
@@ -157,15 +159,28 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const offline = targetState !== 'ready' || !opened || !!openError || !!side?.expired
   const sendPending = sending || !!side?.busy
   const queued = (queueLength ?? 0) > 0
+  const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
+  const reported = useAttention((snapshot) => chat ? snapshot[chat.targetId]
+    ?.find((entry) => entry.agent === chat.agent && entry.threadId === chat.threadId)?.questions ?? 0 : 0)
+  const questions = useQuestionPanel({
+    scope: chatKey ?? '', width: contentWidthClassName, items, approvals, queue: questionQueue, reported,
+    asyncEnabled: !!chat && AGENT_CAPABILITIES[chat.agent].asyncQuestions,
+    submitting: (id) => !!approvalSubmissions?.has(id),
+    respond: (id, answers) => chat && respondUserInput(chat, id, answers),
+    jump: jumpToEntry, latest: scrollToBottom,
+    cursor: visible && sideOpen ? historyCursor : null, loadEarlier: loadSideHistory,
+    offline: !visible || !view || offline || !!side?.ending || !!side?.restoring, sending: sendPending,
+    reply: (text) => chat && void send(text, { ...chat, sideKey: ownerKey, mode: 'steer' }),
+  })
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
   const canContinue = canSendAfterInterruption(view, queueHead)
   const continueAction = useMemo(() => interrupted && chat ? {
     disabled: offline || sendPending || !!side?.ending || !canContinue || compacting || approvals.length > 0,
-    onClick: () => {
+    onClick: () => void questions.guard(() => {
       scrollToBottom()
-      void send(t('继续'), { ...chat, sideKey: ownerKey })
-    },
-  } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey])
+      return send(t('继续'), { ...chat, sideKey: ownerKey })
+    }),
+  } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey, questions.guard])
   const revisions = useMemo(() => messageRevisionModes(view, capabilities, !side?.forked), [view, capabilities, side?.forked])
   const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
     const mode = interrupted && item.id === continueUserId && !side?.ending && !side?.restoring ? revisions.get(item.id) : undefined
@@ -330,13 +345,12 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
               backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled} />}
             {chat && chatKey && <ChatApprovals chat={chat}
               chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
-              respondApproval={respondApproval} respondUserInput={respondUserInput} />}
+              respondApproval={respondApproval} questionRecord={questions.request} />}
           </>}>
             <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
               <SubagentAvatarsContext.Provider value={avatars}>
                 <MessageFileContext.Provider value={attachmentContext}>
-                  <ChatTranscript entries={visibleFlow} items={items} chat={chat} sideKey={ownerKey} streamingId={streamingId}
-                    replyDisabled={targetState !== 'ready' || !opened || !!openError || sending || side.busy || side.expired || side.ending}
+                  <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId}
                     messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
                 </MessageFileContext.Provider>
               </SubagentAvatarsContext.Provider>
@@ -346,7 +360,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} retrying={running} retry={view?.retry} />}
       </ChatReadingArea>
       </ChatFind>
-      <ChatInputArea composer={<Composer
+      <ChatInputArea questions={questions.panel} composer={<Composer
           key={ownerKey}
           queuedEdit={queueEdit.actions}
           piExtensionUi={view?.piExtensionUi}
@@ -372,7 +386,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             </ul>
           )}
           toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}
-          onSend={submit}
+          onSend={(text, mode) => questions.guard(() => submit(text, mode))}
           continueAction={editing ? undefined : continueAction}
           onInterrupt={interruptSide}
           running={running}

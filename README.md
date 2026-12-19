@@ -25,6 +25,20 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="platforms" />
 </p>
 
+## Why we built QingCode
+
+Our projects live on Windows PCs and Linux servers, some reachable only over a private network. We wanted to **leave each project on its own machine and pick up the work wherever we are**. We can ask Claude Code to run tests on a server, check the output and respond to approval requests on our phones, then return to the same session at our desks.
+
+The official Codex app, T3 Code, Orca, and Paseo all inspired us. We built QingCode to manage Codex, Claude Code, and pi across machines over SSH in one place, with the option to host our own remote access service.
+
+### Why does Claude default to terminal chat?
+
+**The official Claude Code CLI drives terminal chat.** QingCode adds a chat view to its terminal user interface (TUI). You can switch back to the original terminal at any time and stay in the same session. You sign in through Claude Code and make your own approval decisions. QingCode never reads or stores your login credentials.
+
+Subscription limits also informed our choice. In [community tests](./docs/claude-usage.md), some Agent SDK apps used up the five-hour allowance faster than the interactive CLI for comparable work. You can already opt into the SDK per host. We'll keep tracking the difference and reconsider the default if the gap closes.
+
+## At a glance
+
 - **Chat first**: Codex, Claude, and pi chats live in one workbench, with streaming replies, approvals, questions, plans, subagents, background tasks, steering, and queued messages.
 - **Every machine works the same way**: local, SSH, and TLS direct targets all run the same server. Windows targets get the same features as Linux targets.
 - **Chats survive disconnects**: a resident daemon on the target machine hosts chats and terminals. If you close the window or lose the network, the agent keeps running, and you reattach when you reconnect.

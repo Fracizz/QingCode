@@ -49,8 +49,9 @@ export function ImagePreviewGroup({ children }: { children: ReactNode }) {
   )
 }
 
-export function ImageThumbnail({ src, alt, className, loading, externalHref, buttonRef, onImageError, children, sandbox }: PreviewImage & {
+export function ImageThumbnail({ src, alt, width, className, loading, externalHref, buttonRef, onImageError, children, sandbox }: PreviewImage & {
   className?: string
+  width?: number
   loading?: 'lazy'
   buttonRef?: (button: HTMLButtonElement | null) => void
   onImageError?: () => void
@@ -66,7 +67,7 @@ export function ImageThumbnail({ src, alt, className, loading, externalHref, but
   })
   const style = children == null ? 'qn-image-thumbnail' : 'qn-path-link qn-message-link'
   const label = children == null ? t('查看图片：{alt}', { alt }) : undefined
-  const content = children ?? <img src={src} alt={alt} className={className} loading={loading} decoding="async" onError={onImageError} />
+  const content = children ?? <img src={src} alt={alt} width={width} className={className} loading={loading} decoding="async" onError={onImageError} />
   const open = () => { if (button.current) group.open(button.current) }
   if (sandbox) return <MessageLink link={{ kind: 'file', ...sandbox, open }}
     imageButton={{ ref, className: style, label }}>{content}</MessageLink>

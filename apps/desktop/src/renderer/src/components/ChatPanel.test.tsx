@@ -1330,6 +1330,18 @@ it.each(['主对话', '侧边对话'])('%s可以在轮次结束后回答 Codex �
     useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
     await act(() => root.render(<TooltipProvider>{side ? <SideChat /> : <ChatPanel onConnect={() => {}} onAddTarget={() => {}} />}</TooltipProvider>))
 
+    const dock = host.querySelector('[data-chat-input-area] [data-question-panel]')!
+    expect(dock.textContent).toContain(question)
+    expect(host.querySelector('[data-chat-entry="question"]')?.textContent).toContain('去回答')
+    const area = host.querySelector<HTMLTextAreaElement>('[data-chat-input-area] textarea')!
+    if (!side) await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '未发送的草稿')
+      area.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(() => area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(send).not.toHaveBeenCalled()
+    await act(() => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '先回答')!.click())
+    expect(area.value).toBe('未发送的草稿')
     const options = [...host.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
     expect(options.map((option) => option.textContent)).toEqual(choices)
     const submit = [...host.querySelectorAll('button')].find((button) => button.textContent === '提交回答')!

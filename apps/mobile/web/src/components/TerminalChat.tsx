@@ -1,4 +1,4 @@
-import { TerminalHistoryLoading, TerminalLive } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
+import { TerminalHistoryLoading, TerminalLive, useTerminalQuestion } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { useTerminalHistoryFill } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalHistoryFill'
@@ -203,7 +203,11 @@ export function TerminalChat({
     jumpToLatest()
   }, [visible, submissionId, submittingId, jumpToLatest])
   const decision = visible && ready && terminalWritable ? state?.decision : undefined
-  const attention = usePendingAttention(scrollRef, jumpToLatest, decision ? 1 : 0, isTerminalQuestion(decision))
+  const question = useTerminalQuestion({
+    scope: historyKey, decision, state, mobile: true, latest: jumpToLatest, onTerminal,
+    respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },
+  })
+  const attention = usePendingAttention(scrollRef, jumpToLatest, decision && !question ? 1 : 0, isTerminalQuestion(decision))
   const canInput = visible && ready && terminalWritable && !blocked
   const queueDisabled = !canInput || uploading || composing || !!action
   // 与点开图片查看走同一个只读接口，项目外的文件由电脑端网关按原规则拒绝。
@@ -436,12 +440,12 @@ export function TerminalChat({
             }
           }}>
           {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
-          {ready && lastVisible === timeline.length && <TerminalLive mobile state={state}
+          {ready && lastVisible === timeline.length && (question?.record ?? <TerminalLive mobile state={state}
             onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
             onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
             onTerminal={onTerminal}>
             {progress && <ReplyProgress text={progress} />}
-          </TerminalLive>}
+          </TerminalLive>)}
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
           )}
@@ -465,6 +469,7 @@ export function TerminalChat({
         {!blocked && <TerminalCommandPanel state={state} controller={controller}
           disabled={!canInput || uploading || composing || !!action} />}
       </>}
+      questions={question?.panel}
       composer={<Composer draftKey={sessionId} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
           onChangeText={(text) => setDraft((current) => ({
             ...current, text, images: retainDraftAttachments(current.text, text, current.images),

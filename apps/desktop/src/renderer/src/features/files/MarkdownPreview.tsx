@@ -9,7 +9,7 @@ import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../..
 import { MermaidBlock } from '../../components/MermaidBlock'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
-import { addHeadingIds } from '../../lib/markdownHeadings'
+import { addHeadingIds } from '@qn/codex-client/browser/markdownHeadings'
 import { openFile } from '../workspace/openers'
 import { parseFileHref } from './fileLinks'
 import { createMarkdownLink, qnUrlTransform } from './integrations'
