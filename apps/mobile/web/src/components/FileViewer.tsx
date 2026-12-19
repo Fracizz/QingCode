@@ -1,7 +1,7 @@
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from './MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
-import { isHtmlPath, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, t } from '@qn/codex-client'
+import { isHtmlPath, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye, Link2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -11,12 +11,12 @@ import { startProjectDownload } from '../downloads'
 import { basename, imageDataUrl, isImagePath } from '../fileLinks'
 import { getWindowNativePort } from '../native'
 import { projectConnection, projectFileLocation } from '../projectApi'
-import { getGateway } from '../client'
+import { getGateway, serverRpc } from '../client'
 import { friendlyError, parseProjects } from '../state'
 import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
-import { diffRows, formatBytes, numberLines, parentDir, viewKind, type DiffRow } from '../viewer'
+import { diffRows, formatBytes, numberLines, parentDir, parseFsRead, viewKind, type DiffRow } from '../viewer'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
 import { Badge, Button, Dialog, Header, Loading, LoadingIcon, Note } from './ui'
@@ -149,9 +149,19 @@ export function FileViewer() {
   const viewKey = viewer ? `${viewer.path}:${viewer.line ?? ''}` : ''
   const markdownActions = useMemo<FileActions | null>(() => viewer?.mode === 'file' ? {
     cwd: parentDir(viewer.path),
+    loadImage: async (path) => {
+      // 仅自动加载文档目录下的图片，跨目录链接仍需手动打开。网关继续校验项目边界和符号链接。
+      const directory = projectPathKey(parentDir(viewer.path))
+      const connection = projectConnection(desktopId)
+      if (!connection || !directory || !projectPathKey(path).startsWith(directory.replace(/\/$/, '') + '/')) return null
+      const image = parseFsRead(await serverRpc(connection, {
+        targetId: viewer.targetId, method: 'fs.read', params: { path, encoding: 'base64' },
+      }), path)
+      return image && !image.truncated && viewKind(image) === 'image' ? imageDataUrl(image.content, path) : null
+    },
     openFile: (location) => void openFile(location, terminal),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }, terminal),
-  } : null, [viewer?.mode, viewer?.path, openFile, openDiff, terminal])
+  } : null, [desktopId, viewer?.mode, viewer?.path, viewer?.targetId, openFile, openDiff, terminal])
 
   const file = viewer?.file
   const pdfRef = useMemo(() => file && pdfFrameRef(file.path, file.content, file.encoding, file.truncated), [file])
@@ -257,8 +267,7 @@ export function FileViewer() {
             {preview && markdown && (
               <FileActionsContext.Provider value={markdownActions}>
                 <div ref={markdownRef} className="qn-markdown qn-markdown-file break-words text-sm">
-                  <Markdown text={file.content} streaming={false} interactiveTables={false}
-                    sourceLocation={viewer.line ? { line: viewer.line, container: markdownRef } : undefined} />
+                  <Markdown text={file.content} streaming={false} filePreview={{ line: viewer.line, container: markdownRef }} />
                 </div>
               </FileActionsContext.Provider>
             )}

@@ -1986,11 +1986,22 @@ it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时保留
   })
   await act(() => publish({ ...state, blocked: true, writable: false, decision }))
   expect(scroll.scrollTop).toBe(100)
-  const card = scroll.querySelector<HTMLElement>('.qn-card.qn-approval[data-pending-card]')!
-  expect(card.textContent).toContain('请选择')
-  card.scrollIntoView = vi.fn()
-  await act(() => button(kind === 'question' ? '1 项待回答' : '1 项待审批').click())
-  expect(card.scrollIntoView).toHaveBeenCalledOnce()
+  if (kind === 'question') {
+    const panel = host.querySelector('[data-question-panel]')!
+    expect(panel.textContent).toContain('请选择')
+    expect(scroll.contains(panel)).toBe(false)
+    expect(scroll.querySelector('[role="radio"]')).toBeNull()
+    await act(() => panel.querySelector('button')!.click())
+    await act(() => [...scroll.querySelectorAll('button')].find((node) => node.textContent?.includes('去回答'))!.click())
+    expect(panel.querySelector('button')!.getAttribute('aria-expanded')).toBe('true')
+    expect(scroll.scrollTop).toBe(100)
+  } else {
+    const card = scroll.querySelector<HTMLElement>('.qn-card.qn-approval[data-pending-card]')!
+    expect(card.textContent).toContain('请选择')
+    card.scrollIntoView = vi.fn()
+    await act(() => button('1 项待审批').click())
+    expect(card.scrollIntoView).toHaveBeenCalledOnce()
+  }
   expect(respond).not.toHaveBeenCalled()
   await act(() => button('选项二').click())
   if (kind === 'question') {

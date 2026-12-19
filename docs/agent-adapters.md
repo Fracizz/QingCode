@@ -172,6 +172,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 6. 日志是否经 `redact()`；单测覆盖映射纯函数；用真实 Agent 录制的样例回放（t3code 同要求）。
 7. 不支持的方法：返回 JSON-RPC `-32601`，并在适配器文档中写明"不支持"的决定（t3code："Every provider adapter needs a decision, even if the decision is 'not supported here'"）。
 8. 界面文案过一遍 §5。
+9. 升级 Claude Agent SDK 或调整 Claude 对话入口时，复核[终端聊天与 SDK 额度跟踪](claude-usage.md)，记录上游结论和适用版本。
 
 当前固定版本：codex-cli 0.172.0（vendor schema）、`@anthropic-ai/claude-agent-sdk@0.3.332`、验收用 Claude Code 2.1.331。
 

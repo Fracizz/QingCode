@@ -20,6 +20,7 @@ public final class ProjectDownloadService extends Service implements BackgroundD
   private static final int PROGRESS_ID = 2;
   private static final int RESULT_ID = 3;
 
+  private final DownloadWakeLock wakeLock = new DownloadWakeLock();
   private final Handler main = new Handler(Looper.getMainLooper());
   private BackgroundDownloads downloads;
   private boolean foreground;
@@ -45,6 +46,7 @@ public final class ProjectDownloadService extends Service implements BackgroundD
       return START_NOT_STICKY;
     }
     enterForeground(progress(task));
+    wakeLock.keepAwake(this);
     return START_NOT_STICKY;
   }
 
@@ -56,7 +58,10 @@ public final class ProjectDownloadService extends Service implements BackgroundD
   private void update(BackgroundDownloads.Task task) {
     if (downloads.current() != task) return;
     if (task.running()) {
-      if (foreground) notifications().notify(PROGRESS_ID, progress(task));
+      if (foreground) {
+        wakeLock.keepAwake(this);
+        notifications().notify(PROGRESS_ID, progress(task));
+      }
     } else {
       finish(task);
     }
@@ -64,6 +69,8 @@ public final class ProjectDownloadService extends Service implements BackgroundD
 
   @Override public void onDestroy() {
     downloads.setListener(null);
+    // 主线程发完结果通知再随服务释放，避免新下载接手时提前解锁。
+    wakeLock.release();
     super.onDestroy();
   }
 
@@ -81,19 +88,24 @@ public final class ProjectDownloadService extends Service implements BackgroundD
   }
 
   private void finish(BackgroundDownloads.Task task) {
-    // 新任务已请求启动时，旧任务的完成回调不能停掉它的服务。
-    if (stopSelfResult(latestStartId) && foreground) {
-      stopForeground(STOP_FOREGROUND_REMOVE);
-      foreground = false;
-    }
-    if (task != null && !task.running() && !"cancelled".equals(task.state)) {
-      notifications().notify(RESULT_ID, result(task));
+    try {
+      if (task != null && !task.running() && !"cancelled".equals(task.state)) {
+        notifications().notify(RESULT_ID, result(task));
+      }
+    } catch (SecurityException ignored) {
+      // 系统限制通知时仍保留已保存的文件和应用内状态。
+    } finally {
+      // 先发结果再退出前台。旧任务的完成回调不能停掉新任务的服务。
+      if (stopSelfResult(latestStartId) && foreground) {
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        foreground = false;
+      }
     }
   }
 
   private Notification progress(BackgroundDownloads.Task task) {
     long size = task.request.size;
-    int percent = size <= 0 ? 0 : (int) Math.min(100, task.written * 100 / size);
+    int percent = size <= 0 ? 0 : (int) Math.min(99, task.written * 100 / size);
     PendingIntent cancel = PendingIntent.getService(this, 1,
       new Intent(this, ProjectDownloadService.class).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE);
     return baseBuilder()

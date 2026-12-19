@@ -5,16 +5,19 @@ import remarkGfm from 'remark-gfm'
 import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPreview, previewSandboxFile, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { addMarkdownSourceLines, markdownSourceStart, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
+import { addHeadingIds } from '@qn/codex-client/browser/markdownHeadings'
+import { markdownFileHtml } from '../markdownFileHtml'
 import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { MessageLink } from './MessageLink'
 import { MermaidBlock } from './MermaidBlock'
 import { MessageTable } from './MessageTable'
-import { Badge, Button } from './ui'
+import { Badge, Button, Loading } from './ui'
 
 /** 消息里的路径按会话 cwd 解析，点击后在只读查看页打开；没有提供时路径只是普通文本。 */
 export type FileActions = {
   cwd: string
+  loadImage?: (path: string) => Promise<string | null>
   downloadSandbox?: (path: string) => void
   skillPath?: (name: string) => string | undefined
   openFile: (location: FileLocation) => void
@@ -143,7 +146,40 @@ const MarkdownPre: NonNullable<Components['pre']> = ({ children, node, ...props 
   return <pre {...props} className="qn-pre">{children}</pre>
 }
 
-function markdownComponents(actions: FileActions | null, interactiveTables: boolean): Components {
+function FileImage({ src, path, load, alt, width }: {
+  src: string; path?: string; load: NonNullable<FileActions['loadImage']>; alt: string; width?: number
+}) {
+  const linked = useContext(LinkedContentContext)
+  const ref = useRef<HTMLSpanElement>(null)
+  const [url, setUrl] = useState<string | null | undefined>(path ? undefined : src)
+  useEffect(() => {
+    if (!path) return
+    let active = true
+    const read = () => void load(path).catch(() => null).then((value) => {
+      if (active) setUrl(value)
+    })
+    // 长文档只读取即将进入视口的图片，避免打开文件时一次发出大量远程请求。
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer?.disconnect()
+        read()
+      }
+    }, { rootMargin: '200px' })
+    if (observer && ref.current) observer.observe(ref.current)
+    else read()
+    return () => { active = false; observer?.disconnect() }
+  }, [load, path])
+  if (url === null) return path && !linked ? <MessageImage src={src} alt={alt} /> : <span>{alt}</span>
+  if (!url) return <span ref={ref}>{alt}</span>
+  const onError = () => setUrl(null)
+  return linked ? <img src={url} width={width} alt={alt} loading="lazy" onError={onError} />
+    : <ImageThumbnail src={url} alt={alt} width={width} loading="lazy" onImageError={onError}
+        externalHref={WEB_IMAGE_URL.test(url) ? url : undefined} />
+}
+
+type FileContainer = RefObject<HTMLDivElement | null>
+
+function markdownComponents(actions: FileActions | null, fileContainer?: FileContainer): Components {
   return {
     // 空 href 会让 WebView 重新加载对话，因此只有能处理的地址才保留点击动作。
     a: ({ href, children }) => {
@@ -154,7 +190,14 @@ function markdownComponents(actions: FileActions | null, interactiveTables: bool
       if (/^(?:mailto|tel):/i.test(href)) {
         return <a href={href} target="_blank" rel="noreferrer" className="text-qn-accent underline">{linked}</a>
       }
-      if (href.startsWith('#')) return <a href={href} className="text-qn-accent underline">{linked}</a>
+      if (href.startsWith('#')) return <a href={href} className="text-qn-accent underline" onClick={fileContainer ? (event) => {
+        event.preventDefault()
+        let id = href.slice(1)
+        try { id = decodeURIComponent(id) } catch { /* 保留原锚点 */ }
+        const target = id ? Array.from(fileContainer.current?.querySelectorAll('[id]') ?? []).find((item) => item.id === id)
+          : fileContainer.current
+        target?.scrollIntoView({ block: 'start' })
+      } : undefined}>{linked}</a>
       const location = actions ? parseFileHref(href, actions.cwd) : null
       const download = actions?.downloadSandbox && location && SANDBOX_SCHEME.test(href)
         ? () => actions.downloadSandbox?.(location.path) : undefined
@@ -171,9 +214,19 @@ function markdownComponents(actions: FileActions | null, interactiveTables: bool
         {Children.count(children) ? linked : label}
       </SandboxMarkdownImage>
     },
-    img: ({ src, alt }) => src && SANDBOX_SCHEME.test(src)
-      ? <SandboxMarkdownImage key={src} url={src} alt={alt || t('图片')} />
-      : <MessageImage src={src ?? ''} alt={alt || t('图片')} />,
+    img: ({ src, alt, width }) => {
+      const label = alt || t('图片')
+      if (src && SANDBOX_SCHEME.test(src)) return <SandboxMarkdownImage key={src} url={src} alt={label} />
+      if (src && actions?.loadImage) {
+        const direct = canPreviewMessageImage(src)
+        const path = direct ? undefined : parseFileHref(src, actions.cwd)?.path
+        if (direct || (path && isImagePath(path))) {
+          return <FileImage key={path ?? src} src={src} path={path} load={actions.loadImage} alt={label}
+            width={width ? Number(width) : undefined} />
+        }
+      }
+      return <MessageImage src={src ?? ''} alt={label} />
+    },
     pre: MarkdownPre,
     code: ({ className, children }) => (
       <code className={`qn-inline-code ${className ?? ''}`}>
@@ -181,7 +234,7 @@ function markdownComponents(actions: FileActions | null, interactiveTables: bool
         {actions && typeof children === 'string' ? <InlineCodeText text={children} actions={actions} /> : children}
       </code>
     ),
-    ...(interactiveTables ? {
+    ...(!fileContainer ? {
       table: ({ children }) => <MessageTable>{children}</MessageTable>,
     } : {
       table: ({ children, node: _node, ...props }) => (
@@ -199,13 +252,14 @@ const remarkPlugins = [remarkGfm]
 const parseLongMarkdown = createMarkdownParser(() => new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' }))
 
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
-const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, tree, preview, showSourceLines }: {
+const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, tree, preview, showSourceLines, file }: {
   text: string
   components: Components
   actions: FileActions | null
   tree?: MarkdownTree | null
   preview?: boolean
   showSourceLines?: boolean
+  file?: boolean
 }) {
   const blockComponents = useMemo<Components>(() => {
     if (!text.includes(VISUALIZE_REFERENCE_PREFIX)) return components
@@ -224,7 +278,8 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, t
   if (preview && text.length > STREAM_MARKDOWN_BLOCK_LIMIT) return <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
   return (
     <ReactMarkdown remarkPlugins={tree ? undefined : remarkPlugins} components={blockComponents} urlTransform={urlTransform}
-      rehypePlugins={[...(tree ? [markdownTreePlugin(tree)] : []), ...(showSourceLines ? [addMarkdownSourceLines] : [])]}>
+      rehypePlugins={[...(tree ? [markdownTreePlugin(tree)] : []), ...(file ? [markdownFileHtml, addHeadingIds] : []),
+        ...(showSourceLines ? [addMarkdownSourceLines] : [])]}>
       {tree ? '' : text}
     </ReactMarkdown>
   )
@@ -240,11 +295,10 @@ function StreamingMarkdown({ blocks: { settled, tail }, components, actions }: {
 }
 
 /** 流式只格式化短块，长回复完成时在 Worker 中恢复整篇 Markdown 的语义。 */
-export const Markdown = memo(function Markdown({ text, streaming, interactiveTables = true, sourceLocation }: {
+export const Markdown = memo(function Markdown({ text, streaming, filePreview }: {
   text: string
   streaming: boolean
-  interactiveTables?: boolean
-  sourceLocation?: { line: number; container: RefObject<HTMLDivElement | null> }
+  filePreview?: { line: number | null; container: FileContainer }
 }): ReactNode {
   const actions = useContext(FileActionsContext)
   const previous = useRef<MarkdownPreview>(undefined)
@@ -257,7 +311,7 @@ export const Markdown = memo(function Markdown({ text, streaming, interactiveTab
   const needsWorker = !streaming && long && !keepBlocks
   const preview = streaming || (needsWorker && parsed?.text !== text)
   const useBlocks = blocks && (preview || keepBlocks)
-  const { line, container } = sourceLocation ?? {}
+  const { line, container } = filePreview ?? {}
   const locatedText = line && !preview ? text : null
   useEffect(() => {
     if (!needsWorker) return
@@ -270,14 +324,15 @@ export const Markdown = memo(function Markdown({ text, streaming, interactiveTab
   useEffect(() => {
     if (locatedText !== null && line && container) scrollToMarkdownLine(container.current, line)
   }, [container, line, locatedText])
-  const components = useMemo(() => markdownComponents(actions, interactiveTables), [actions, interactiveTables])
+  const components = useMemo(() => markdownComponents(actions, container), [actions, container])
+  if (preview && filePreview) return <Loading text={t('正在读取文件…')} />
   return (
     <ImagePreviewGroup>
       <MarkdownPreviewContext.Provider value={preview}>
         {useBlocks ? <StreamingMarkdown blocks={blocks} components={components} actions={actions} />
           : preview ? <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
           : <MarkdownBlock text={text} components={components} actions={actions} tree={needsWorker ? parsed?.tree : undefined}
-              showSourceLines={line !== undefined} />}
+              file={!!filePreview} showSourceLines={!!line} />}
       </MarkdownPreviewContext.Provider>
     </ImagePreviewGroup>
   )

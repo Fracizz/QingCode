@@ -1,6 +1,6 @@
 import { ASYNC_QUESTION_REPLY_END, ASYNC_QUESTION_REPLY_START, asyncQuestionId, parseAsyncQuestionReply, type AnsweredQuestion } from '../../protocol/src/asyncQuestions'
 import { parseUserInputQuestions, type UserInputQuestion } from './userInput'
-import type { ItemView } from './conversationState'
+import type { ApprovalView, ItemView } from './conversationState'
 
 export { parseAsyncQuestionReply }
 
@@ -63,6 +63,7 @@ export function asyncQuestionAnswerState(items: readonly ItemView[], queue?: rea
     if (item.kind !== 'user' || item.sendError) continue
     // 用户改发普通消息即跳过了此前未答的题，与目标机的待处理记录一致，不再显示答题卡。
     if (!item.answeredQuestions) {
+      if (item.pending) continue
       for (const id of asked) answered.add(id)
       asked = []
       continue
@@ -74,4 +75,43 @@ export function asyncQuestionAnswerState(items: readonly ItemView[], queue?: rea
     for (const reply of parseAsyncQuestionReply(text) ?? []) pending.add(reply.questionItemId)
   }
   return { answered, pending }
+}
+
+/** 同步请求按请求提交，异步题按原消息成组提交。计数口径与 thread.attention 一致。 */
+export function chatQuestions(
+  requests: readonly ApprovalView[], items: readonly ItemView[], queue?: readonly { text: string; error?: unknown }[],
+) {
+  const groups: QuestionGroup[] = []
+  for (const request of requests) {
+    if (request.questions?.length) groups.push({
+      key: JSON.stringify(['request', request.requestId, request.itemId]), request, questions: request.questions,
+    })
+  }
+  let outstanding = 0
+  if (items.some((item) => item.kind === 'agent' && item.asyncQuestions?.length)) {
+    const { answered, pending } = asyncQuestionAnswerState(items, queue)
+    const retained = new Set(queue?.flatMap((item) => item.error
+      ? parseAsyncQuestionReply(item.text)?.map(({ questionItemId }) => questionItemId) ?? [] : []))
+    for (const item of items) {
+      if (item.kind !== 'agent') continue
+      const questions = item.asyncQuestions?.filter(({ id }) => !answered.has(id))
+      if (!questions?.length) continue
+      const submitting = questions.some(({ id }) => pending.has(id))
+      outstanding += questions.filter(({ id }) => !pending.has(id)).length
+      groups.push({
+        key: JSON.stringify(['message', item.id]), itemId: item.id, questions, submitting,
+        retained: questions.some(({ id }) => retained.has(id)),
+      })
+    }
+  }
+  return { groups, outstanding, tracked: groups.reduce((count, group) => count + (group.request ? 1 : group.questions.length), 0) }
+}
+
+export type QuestionGroup = {
+  key: string
+  request?: ApprovalView
+  itemId?: string
+  questions: UserInputQuestion[]
+  submitting?: boolean
+  retained?: boolean
 }

@@ -1,7 +1,9 @@
+import { useQuestionPanel } from '../../../../desktop/src/renderer/src/components/QuestionPanel'
+import { useAttention, attentionScope } from '../threadAttention'
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
@@ -245,12 +247,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const subagents = useMemo(() => collectSubagents(items, selectedThreadId ?? undefined, relatedThreads),
     [items, selectedThreadId, relatedThreads])
   const approvals = view?.pendingApprovals ?? []
-  // 消息流里还没答的异步提问卡片数，与 ChatTranscript 的显示条件一致。
-  const asyncQuestionCards = useMemo(() => {
-    if (!AGENT_CAPABILITIES[selectedAgent].asyncQuestions) return 0
-    const { answered } = asyncQuestionAnswerState(items, queuedSends)
-    return items.filter((item) => item.kind === 'agent' && item.asyncQuestions?.some(({ id }) => !answered.has(id))).length
-  }, [selectedAgent, items, queuedSends])
+  const reported = useAttention((snapshot) => activeId && selectedTargetId
+    ? snapshot[attentionScope(activeId, selectedTargetId)]?.find((entry) =>
+      entry.threadId === selectedThreadId && entry.agent === selectedAgent)?.questions ?? 0 : 0)
+  const respondUserInput = useApp((s) => s.respondUserInput)
+  const approvalSubmitting = useApp((s) => s.approvalSubmitting)
   const running = view?.status === 'running'
   const interrupted = !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
@@ -320,8 +321,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       : undefined,
   })
   const { scrollRef, firstVisible, lastVisible, enterFrom, jumpToLatest } = scroll
-  const attention = usePendingAttention(scrollRef, jumpToLatest, approvals.length + asyncQuestionCards,
-    approvals.every((item) => !!item.questions?.length))
+  const attention = usePendingAttention(scrollRef, jumpToLatest, approvals.filter((item) => !item.questions?.length).length, false)
   const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
 
   const project = projects.find((item) => item.id === selectedProjectId)
@@ -466,7 +466,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   async function continueTurn() {
     if (!canContinue || useApp.getState().sending) return
-    if (await send(t('继续'), [], false, 'queue', { keepDraft: true })) jumpToLatest()
+    if (await questions.guard(() => send(t('继续'), [], false, 'queue', { keepDraft: true }))) jumpToLatest()
   }
 
   const changeDockSheet = useCallback((sheet: DockSheet | null) => setDockSheet(sheet ? { key: chatKey, sheet } : null), [chatKey])
@@ -507,6 +507,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     : !selectedThreadId || !view ? t('请先打开对话')
     : sending || compacting ? t('请先等待当前操作结束') : null
   const threadActionOffline = syncing || !eventsConnected || !session?.opened
+  const questions = useQuestionPanel({
+    mobile: true, scope: chatKey, items, approvals, queue: queuedSends, reported,
+    asyncEnabled: AGENT_CAPABILITIES[selectedAgent].asyncQuestions, cursor: liveHistoryCursor, loadEarlier: loadEarlierHistory,
+    offline: !view || openingCurrent || threadActionOffline || !!terminalLink, sending, submitting: (id) => !!approvalSubmitting[String(id)],
+    respond: respondUserInput, reply: (text) => void send(text, [], false, 'steer', { keepDraft: true }),
+    jump: scroll.jumpToEntry, latest: jumpToLatest,
+  })
   const threadActionBlocked = threadActionOffline ? t('请先连接当前 Agent') : !view ? t('请先打开对话') : null
   const commandReason = (id: ChatCommandId) => {
     if (id === 'model' && !session?.opened) return t('请先连接当前 Agent')
@@ -694,12 +701,12 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
           </FileActionsContext.Provider>}>
           <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
-            view={view} items={items} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
+            view={view} questionRecord={questions.record} requestRecord={questions.request} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
             currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
             interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={currentError} retry={retry}
             submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
               ? () => void cancelLocalDraftSend() : undefined}
-            requestsOffline={threadActionOffline} replyOffline={threadActionOffline || sending}
+            requestsOffline={threadActionOffline}
             onQuote={(text) => setQuote({ key: chatKey, text })}
             revisionFor={revisionFor} forkAction={forkAction} />
         </ChatReadingArea>}
@@ -720,6 +727,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           </div>
         )}
         </>}
+        questions={questions.panel}
         composer={<ChatComposer
           key={chatKey}
           piExtensionUi={view?.piExtensionUi}
@@ -728,11 +736,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           historyScope={historyScope}
           historyDialog={historyDialogKey === chatKey ? { onClose: () => setHistoryDialogKey(null) } : undefined}
           onChangeText={setDraftText}
-          onSend={(text, images, mode) => {
+          onSend={(text, images, mode) => questions.guard(() => {
             const sent = send(text, images, false, mode)
             jumpToLatest()
             return sent
-          }}
+          })}
           onInterrupt={() => void stopTurn()}
           continueAction={interrupted ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
           interrupting={stopping}

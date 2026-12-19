@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { asyncQuestionAnswerState, asyncQuestionReply } from './asyncQuestions'
+import { asyncQuestionAnswerState, asyncQuestionReply, chatQuestions } from './asyncQuestions'
 import { itemViewFromRaw } from './conversationItems'
 import type { ItemView } from './conversationState'
 
@@ -25,4 +25,14 @@ it('答题回复只关闭对应的题', () => {
   const reply = asyncQuestionReply(questionsOf(two), { [questionsOf(two)[0]!.id]: ['是'] })
   const state = asyncQuestionAnswerState([one, two, user(reply)])
   expect([...state.answered]).toEqual([questionsOf(two)[0]!.id])
+})
+
+it('待回答面板区分受理中的普通消息、保留的答案和已回显的回答', () => {
+  const question = ask('one')
+  const reply = asyncQuestionReply(questionsOf(question), { [questionsOf(question)[0]!.id]: ['是'] })
+  expect(chatQuestions([], [question, user('新消息', { pending: true })]).outstanding).toBe(1)
+  const pending = chatQuestions([], [question], [{ text: reply, error: '未知' }])
+  expect(pending).toMatchObject({ tracked: 1, outstanding: 0, groups: [{ submitting: true, retained: true }] })
+  expect(chatQuestions([], [question, user(reply)]).groups).toEqual([])
+  expect(chatQuestions([], [question, user('新消息')]).groups).toEqual([])
 })

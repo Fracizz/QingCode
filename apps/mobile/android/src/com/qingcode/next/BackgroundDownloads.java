@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 
 import org.json.JSONException;
@@ -14,7 +15,6 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URL;
-import java.util.Base64;
 import java.util.UUID;
 
 /**
@@ -44,6 +44,7 @@ final class BackgroundDownloads {
     final String id = UUID.randomUUID().toString();
     final Request request;
     volatile long written;
+    long lastNotify;
     volatile String state = "running";
     volatile String error;
     volatile int failureHint;
@@ -59,7 +60,6 @@ final class BackgroundDownloads {
     }
   }
 
-  private static final int CHUNK_BYTES = 256 * 1024;
   private static final int MAX_ATTEMPTS = 4;
   private static BackgroundDownloads instance;
 
@@ -183,61 +183,34 @@ final class BackgroundDownloads {
   }
 
   private void download(Task task, OutputStream output) throws Exception {
-    Request request = task.request;
-    JSONObject chunk = read(task, 0, null, CHUNK_BYTES);
-    long size = chunk.optLong("size", -1);
-    String version = chunk.optString("version", "");
-    if (size < 0 || version.isEmpty()) throw new BridgeException("protocol", "电脑返回了无效的文件信息");
-    if (size != request.size) throw new BridgeException("conflict", "文件大小已变化，请刷新文件列表后重试");
-    long offset = 0;
-    long lastNotify = 0;
-    while (true) {
-      long expected = Math.min(CHUNK_BYTES, size - offset);
-      if (!version.equals(chunk.optString("version")) || chunk.optLong("size", -1) != size
-        || chunk.optLong("length", -1) != expected) {
-        throw new BridgeException("conflict", "文件已变化，请重新下载");
-      }
-      if (expected > 0) {
-        byte[] data;
-        try {
-          data = Base64.getDecoder().decode(chunk.optString("content", ""));
-        } catch (IllegalArgumentException invalid) {
-          throw new BridgeException("protocol", "电脑返回的数据格式不正确");
-        }
-        if (data.length != expected) throw new BridgeException("protocol", "保存内容长度不一致");
-        output.write(data);
-      }
-      offset += expected;
-      task.written = offset;
-      long now = System.currentTimeMillis();
-      if (now - lastNotify >= 500) {
-        lastNotify = now;
+    ProjectFileTransfer.copy(task.request.size, (offset, version) -> read(task, offset, version), output, written -> {
+      task.written = written;
+      long now = SystemClock.elapsedRealtime();
+      if (written < task.request.size && now - task.lastNotify >= 500) {
+        task.lastNotify = now;
         notifyChanged(task);
       }
-      if (offset >= size) break;
-      chunk = read(task, offset, version, CHUNK_BYTES);
-    }
-    // 写完后再核对一次版本，确保下载期间文件未被改动。
-    read(task, size, version, 1);
+    });
   }
 
   /** 读取一个分块；网络抖动时重试，文件冲突等业务错误直接失败。 */
-  private JSONObject read(Task task, long offset, String version, int length) throws Exception {
+  private ProjectFileTransfer.Chunk read(Task task, long offset, String version) throws Exception {
     Request request = task.request;
     JSONObject params = new JSONObject()
       .put("projectId", request.projectId)
       .put("targetId", request.targetId)
       .put("path", request.path)
       .put("offset", offset)
-      .put("length", length);
+      .put("length", NativeFileRules.DATA_CHUNK_BYTES);
     if (version != null) params.put("version", version);
     JSONObject body = new JSONObject().put("method", "mobile.files.read").put("params", params);
     for (int attempt = 1; ; attempt++) {
       if (task.cancelled) throw new Cancelled();
       try {
         Object result = PinnedHttps.exchangeJson(request.rpc, request.fingerprint, request.token, body);
-        if (!(result instanceof JSONObject)) throw new BridgeException("protocol", "电脑返回了无效的文件信息");
-        return (JSONObject) result;
+        if (!(result instanceof JSONObject chunk)) throw new BridgeException("protocol", "电脑返回了无效的文件信息");
+        return new ProjectFileTransfer.Chunk(chunk.optLong("size", -1), chunk.optString("version", ""),
+          chunk.optLong("length", -1), chunk.optString("content", ""));
       } catch (IOException | BridgeException error) {
         if (error instanceof BridgeException bridge && !("timeout".equals(bridge.code) ||
           "network".equals(bridge.code) || "not_connected".equals(bridge.code))) throw error;
@@ -252,12 +225,12 @@ final class BackgroundDownloads {
     }
   }
 
-  private String finalizeDestination(Request request) {
+  private String finalizeDestination(Request request) throws IOException {
     ContentResolver resolver = context.getContentResolver();
     if (request.mediaStore && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       ContentValues values = new ContentValues();
       values.put(MediaStore.MediaColumns.IS_PENDING, 0);
-      resolver.update(request.destination, values, null, null);
+      if (resolver.update(request.destination, values, null, null) <= 0) throw new IOException("download not published");
       String actual = ProjectDownloads.displayName(resolver, request.destination, request.name);
       // 个别系统仍会追加 .bin，这里改回原文件名。
       if (!actual.equals(request.name) && actual.toLowerCase(java.util.Locale.ROOT).endsWith(".bin")

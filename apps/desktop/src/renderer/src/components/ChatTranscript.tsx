@@ -1,13 +1,11 @@
-import { memo, useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react'
-import { AGENT_CAPABILITIES, asyncQuestionAnswerState, asyncQuestionReply, isEmptyReasoning, planApproval, t, type ApprovalView, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
+import { memo, useLayoutEffect, type ReactNode, useRef, type ComponentProps } from 'react'
+import { isEmptyReasoning, planApproval, type ApprovalView, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 import { approvalAttentionKey } from '../features/turnDelivery/turnDeliveryModel'
 import { playEnter } from '../lib/motion'
-import { pendingSendKey, useCodex } from '../store/codex'
-import type { ChatAddress } from '../store/codexState'
+import type { useCodex } from '../store/codex'
 import { ApprovalCard } from './ApprovalCard'
 import { MessageItem, messageSpacing, ToolGroup, TurnStopped, WorkGroup } from './MessageItem'
 import { TurnErrorNote } from './TurnErrorNote'
-import { UserInputCard } from './UserInputCard'
 
 type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item' | 'showStreamingDots'>
 
@@ -36,13 +34,10 @@ const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, stre
 
 export function ChatTranscript({
   entries, streamingId, messageKeyPrefix, groupKeyPrefix = '', anchoredUsers = false, onFork, messageOptions,
-  enterSince, items, chat, sideKey, replyDisabled, attentionErrorKey,
+  enterSince, questionRecord, attentionErrorKey,
 }: {
   entries: readonly TurnEntry[]
-  items: readonly ItemView[]
-  chat?: ChatAddress | null
-  sideKey?: string
-  replyDisabled?: boolean
+  questionRecord?: (id: string) => ReactNode
   attentionErrorKey?: string
   streamingId?: string
   messageKeyPrefix: string
@@ -53,11 +48,6 @@ export function ChatTranscript({
   /** 进入当前对话的时刻（performance.now）；传入后新发出的用户消息播放入场动画。 */
   enterSince?: number
 }) {
-  const replyKey = chat && AGENT_CAPABILITIES[chat.agent].asyncQuestions ? pendingSendKey(chat) : null
-  const queue = useCodex((state) => replyKey ? state.pendingSends[replyKey] : undefined)
-  const send = useCodex((state) => state.send)
-  // 回显可能在可见消息范围之外，按整段已加载的历史判断问题是否已经回答。
-  const answerState = useMemo(() => replyKey ? asyncQuestionAnswerState(items, queue) : null, [replyKey, items, queue])
   return entries.map((entry) => {
     const groupKey = groupKeyPrefix + entry.key
     switch (entry.kind) {
@@ -68,14 +58,9 @@ export function ChatTranscript({
         attention={entry.key === attentionErrorKey} error={entry.error} interrupted={entry.interrupted} />
       case 'item': {
         const key = messageKeyPrefix + entry.key
-        if (chat && answerState && entry.item.kind === 'agent') {
-          const questions = entry.item.asyncQuestions?.filter(({ id }) => !answerState.answered.has(id))
-          if (questions?.length) return <div key={key} data-chat-entry={entry.key} tabIndex={anchoredUsers ? -1 : undefined}><UserInputCard
-            approval={{ title: t('Agent 需要你的回答'), questions }} submitting={questions.some(({ id }) => answerState.pending.has(id))}
-            offline={replyDisabled} allowSkip={false} onSubmit={(answers) => {
-              const reply = asyncQuestionReply(questions, answers)
-              if (reply) void send(reply, { ...chat, sideKey, mode: 'steer' })
-            }} /></div>
+        if (entry.item.kind === 'agent' && entry.item.asyncQuestions?.length) {
+          const record = questionRecord?.(entry.item.id)
+          if (record) return <div key={key} data-chat-entry={entry.key} tabIndex={-1}>{record}</div>
         }
         return <TranscriptMessage key={key} item={entry.item} anchored={anchoredUsers && entry.item.kind === 'user'}
           streaming={entry.item.id === streamingId} enterSince={enterSince}
@@ -87,22 +72,21 @@ export function ChatTranscript({
 
 type ChatActions = ReturnType<typeof useCodex.getState>
 
-export function ChatApprovals({ chat, chatKey, approvals, view, submissions, respondApproval, respondUserInput, anchored }: {
+export function ChatApprovals({ chat, chatKey, approvals, view, submissions, respondApproval, questionRecord, anchored }: {
   chat: Parameters<ChatActions['respondApproval']>[0]
   chatKey: string
   approvals: readonly ApprovalView[]
   view?: ThreadView
   submissions?: ReadonlyMap<ApprovalView['requestId'], unknown>
   respondApproval: ChatActions['respondApproval']
-  respondUserInput: ChatActions['respondUserInput']
+  questionRecord: (id: ApprovalView['requestId']) => ReactNode
   anchored?: boolean
 }) {
   return approvals.map((approval) => {
     const key = JSON.stringify([chatKey, approval.requestId])
-    const card = <ApprovalCard key={key} approval={approval} plan={planApproval(view, approval)?.plan}
+    const card = questionRecord(approval.requestId) ?? <ApprovalCard key={key} approval={approval} plan={planApproval(view, approval)?.plan}
       submitting={submissions?.has(approval.requestId)}
-      onDecide={(decision) => respondApproval(chat, approval.requestId, decision)}
-      onAnswer={(answers) => respondUserInput(chat, approval.requestId, answers)} />
+      onDecide={(decision) => respondApproval(chat, approval.requestId, decision)} />
     return anchored ? <div key={key} data-chat-attention={approvalAttentionKey(approval.requestId)} tabIndex={-1}>{card}</div> : card
   })
 }

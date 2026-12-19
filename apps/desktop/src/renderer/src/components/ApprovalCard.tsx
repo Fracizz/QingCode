@@ -3,7 +3,6 @@ import type { ApprovalDecision, ApprovalView } from '@qn/codex-client'
 import { t } from '@qn/codex-client'
 import { ReplyMarkdown } from './MessageItem'
 import { Badge } from './ui'
-import { UserInputCard } from './UserInputCard'
 import { ChatApprovalDetail, ChatRequestButton, ChatRequestCard } from './ChatRequestCard'
 
 export function ApprovalCard({
@@ -11,19 +10,13 @@ export function ApprovalCard({
   plan,
   submitting,
   onDecide,
-  onAnswer,
 }: {
   approval: ApprovalView
   /** 有值表示这是退出计划模式的审批，内容为完整计划（取不到时为空串）。 */
   plan?: string
   submitting?: boolean
   onDecide: (decision: ApprovalDecision) => void
-  /** Agent 提问（item/tool/requestUserInput）的回答；提供时按问答卡片渲染。 */
-  onAnswer?: (answers: Record<string, string[]>) => void
 }) {
-  if (approval.questions && approval.questions.length > 0 && onAnswer) {
-    return <UserInputCard approval={approval} submitting={submitting} onSubmit={onAnswer} />
-  }
   if (plan !== undefined) {
     return (
       <div className="rounded-lg bg-qn-panel p-3">
