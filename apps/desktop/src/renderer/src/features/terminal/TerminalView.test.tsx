@@ -718,14 +718,14 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(modelAction('高').getAttribute('aria-checked')).toBe('true')
     expect(modelAction('确认切换')).toBeUndefined()
     expect(input().value).toBe('检查改动')
-    expect(button('切换模型').textContent).toContain('· 高')
+    expect(button('切换模型').querySelector('.qn-composer-effort')?.textContent).toBe('高')
     await act(() => chat.state?.({ ...opus, effort: undefined }))
-    expect(button('切换模型').textContent).toBe('Opus 5.5· 档位待确认')
+    expect(button('切换模型').querySelector('.qn-composer-effort')?.textContent).toBe('档位待确认')
     expect(modelAction('高').getAttribute('aria-checked')).toBe('false')
     await act(() => modelAction('查看当前思考强度').click())
     expect(chat.send).toHaveBeenLastCalledWith('/effort')
     await act(() => chat.state?.({ ...opus, effort: 'medium' }))
-    expect(button('切换模型').textContent).toContain('· 中')
+    expect(button('切换模型').querySelector('.qn-composer-effort')?.textContent).toBe('中')
     // 模型回执到达后，菜单显示新模型支持的档位，可继续直接选取。
     await act(() => {
       useModels.setState({ lists: {

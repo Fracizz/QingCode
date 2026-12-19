@@ -24,7 +24,7 @@ import { SearchField } from './SearchField'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 const MODEL_LIST_RETRY_MS = 3_000
-const modelTriggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui text-qn-text'
+const modelTriggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16rem] items-center gap-1 rounded-lg px-2 text-ui'
 
 /**
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
@@ -293,7 +293,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
             </span>
           )}
           <span className="truncate">{name}</span>
-          {effort && <span className="shrink-0">· {effort}</span>}
+          {effort && <span className="qn-composer-effort">{effort}</span>}
           <ChevronDown size={14} className="shrink-0" aria-hidden />
         </button>
       </PopoverTrigger>

@@ -249,7 +249,8 @@
 
 .qn-composer-effort {
   flex-shrink: 0;
-  border-inline-start: 1px solid var(--color-qn-divider);
+  /* 通用分隔线色与浅底几乎同色，改用正文色混合，三套主题下都看得见。 */
+  border-inline-start: 1px solid color-mix(in srgb, var(--color-qn-text) 25%, transparent);
   padding-inline-start: 5px;
   color: var(--color-qn-text);
   font-weight: 600;

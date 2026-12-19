@@ -418,6 +418,11 @@ button:disabled {
   opacity: 0.55;
 }
 
+/* 输入框工具按钮改用专门的禁用配色。上面的规则不在 layer 内，需在同级还原透明度。 */
+.qn-composer-control:disabled {
+  opacity: 1;
+}
+
 /*
  * 可点元素统一颜色过渡，避免悬停底色硬切。放在 base 层，调用处的 transition-* 工具类仍可覆盖。
  * 键盘逐项移动的列表、菜单和树保持即时高亮，否则方向键连按时高亮会拖尾。
@@ -465,21 +470,36 @@ button:disabled {
     outline-offset: 2px;
   }
 
-  /* 快捷标签常驻浅底，和输入框内默认无底色的选择按钮区分开。 */
+  /* 快捷标签和输入框内的选择按钮常驻同一浅底，不悬停也能看出可点。 */
   .qn-composer-chip {
     border-radius: var(--radius-md);
     background: var(--color-qn-composer-control);
+  }
+
+  .qn-composer-control {
+    background: var(--color-qn-composer-control);
+    color: var(--color-qn-text);
+  }
+
+  /* 终端同步时会短暂禁用：保留减弱的浅底，避免按钮像丢了样式。 */
+  .qn-composer-control:disabled {
+    background: color-mix(in srgb, var(--color-qn-composer-control) 70%, var(--color-qn-composer));
+    color: color-mix(in srgb, var(--color-qn-text) 25%, var(--color-qn-muted));
+  }
+
+  /* 模型名与推理强度之间的竖线，和手机版一致。 */
+  .qn-composer-effort {
+    flex-shrink: 0;
+    border-inline-start: 1px solid color-mix(in srgb, var(--color-qn-text) 25%, transparent);
+    padding-inline-start: 5px;
+    font-weight: 600;
   }
 
   :is(.qn-composer-control, .qn-composer-chip):focus-visible {
     outline-offset: 1px;
   }
 
-  .qn-composer-control:enabled:hover {
-    background: var(--color-qn-composer-control);
-  }
-
-  .qn-composer-chip:enabled:hover {
+  :is(.qn-composer-control, .qn-composer-chip):enabled:hover {
     background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 4%);
   }
 
@@ -487,7 +507,6 @@ button:disabled {
     background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 6%);
   }
 
-  .qn-composer-control[data-tone="muted"] { color: var(--color-qn-text); }
   .qn-composer-control[data-tone="warn"] { color: color-mix(in srgb, var(--color-qn-warn) 70%, var(--color-qn-text)); }
   .qn-composer-control[data-tone="danger"] { color: color-mix(in srgb, var(--color-qn-danger) 45%, var(--color-qn-text)); }
   .qn-composer-control[data-tone="accent"] { color: color-mix(in srgb, var(--color-qn-accent) 48%, var(--color-qn-text)); }

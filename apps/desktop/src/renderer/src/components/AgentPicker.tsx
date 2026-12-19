@@ -24,7 +24,7 @@ import { Badge, Modal } from './ui'
 export function AgentPicker({ targetId, agent, locked }: { targetId: string | null; agent: AgentKind; locked: boolean }) {
   if (locked) {
     return (
-      <span className="inline-flex h-8 items-center gap-1.5 px-2 text-ui text-qn-muted">
+      <span className="inline-flex h-8 items-center gap-1.5 pr-2 text-ui text-qn-muted">
         <AgentIcon agent={agent} size={14} />
         {agentLabel(agent)}
       </span>
@@ -146,7 +146,7 @@ function DraftAgentPicker({ targetId, agent }: { targetId: string | null; agent:
         <button
           ref={trigger}
           type="button"
-          className="qn-composer-control inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-ui text-qn-text"
+          className="qn-composer-control inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-ui"
           aria-label={t('选择 Agent')}
         >
           <AgentIcon agent={agent} size={14} />
