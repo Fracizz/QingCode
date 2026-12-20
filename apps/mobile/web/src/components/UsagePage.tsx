@@ -45,7 +45,7 @@ import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone
 import type { AgentKind, Target } from '../types'
 import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
-import { quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary } from './RateLimitView'
+import { quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary } from './RateLimitView'
 import { useCcusageInstallHint } from './ccusageInstall'
 import { DailyChart, UsageCharts, UsageHistorySection } from './UsageHistorySection'
 import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
@@ -256,7 +256,7 @@ function HostWindow({ label, window, readAt, now }: { label: string; window: Rat
       <span>{label}</span>
       <span className="qn-bar-scale" aria-hidden>
         <span className="qn-bar block">
-          <span className="qn-bar-fill block" style={{ width: `${remaining}%`, background: barColor[level] }} />
+          <span className="qn-bar-fill block" style={quotaFillStyle(remaining, barColor[level])} />
         </span>
         <QuotaTimeTick pace={quotaPace(window, readAt, now)} />
       </span>
@@ -415,7 +415,7 @@ function QuotaWindow({ label, window, readAt, blocked, now }: {
       <div className="qn-bar-scale">
         <div className="qn-bar qn-usage-bar" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(remaining)}
           aria-label={t('{label}剩余 {percent}%', { label, percent: Math.round(remaining) })}>
-          <div className="qn-bar-fill" style={{ width: `${remaining}%`, background: barColor[level] }} />
+          <div className="qn-bar-fill" style={quotaFillStyle(remaining, barColor[level])} />
         </div>
         <QuotaTimeTick pace={pace} />
       </div>

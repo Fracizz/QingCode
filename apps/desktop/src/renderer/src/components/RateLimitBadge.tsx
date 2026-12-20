@@ -71,6 +71,9 @@ function useQuotaEntry(targetId: string | null, agent: AgentKind): DisplayQuotaE
   }
 }
 
+/** 剩余时间刻度与图例共用的小三角。 */
+const TIME_TICK_CLASS = 'h-1 w-1.75 bg-qn-muted [clip-path:polygon(50%_0,100%_100%,0_100%)]'
+
 function WindowRow({
   label,
   value,
@@ -101,22 +104,22 @@ function WindowRow({
           {t('剩余 {percent}%', { percent: Math.round(remaining) })}
         </span>
       </div>
-      <div className="relative mt-1.5">
+      <div className={`relative mt-1.5 ${pace ? 'mb-2.5' : ''}`}>
         <div className="h-1.5 overflow-hidden rounded-full bg-qn-fg/10">
           <div
-            className={`h-full ${severityBarClass(severityForPercent(value.usedPercent))}`}
-            style={{ width: `${remaining}%` }}
+            className={`h-full rounded-full ${severityBarClass(severityForPercent(value.usedPercent))}`}
+            style={{ width: `${remaining}%`, minWidth: remaining > 0 ? 6 : undefined }}
           />
         </div>
-        {/* 刻度高出进度条，落在填充内外都看得见；填充短于刻度表示用得偏快。 */}
-        {pace && <span data-quota-time className="absolute -inset-y-0.75 w-0.5 -translate-x-1/2 rounded-full bg-qn-text ring-1 ring-qn-bg"
+        {/* 刻度从下方指向进度条，不压住填充；填充短于刻度表示用得偏快。 */}
+        {pace && <span data-quota-time className={`absolute top-full mt-0.5 -translate-x-1/2 ${TIME_TICK_CLASS}`}
           style={{ left: `${pace.timeRemainingPercent}%` }} aria-hidden />}
       </div>
       {value.resetsAt !== null && (
         <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 text-ui-sm leading-4 text-qn-muted">
           <span>{formatReset(value.resetsAt, now)}</span>
-          {pace && <span className="flex items-center gap-1.5">
-            <span className="h-3 w-0.5 rounded-full bg-qn-text" aria-hidden />
+          {pace && <span className="flex items-baseline gap-1.5">
+            <span className={`self-center ${TIME_TICK_CLASS}`} aria-hidden />
             {t('剩余时间 {percent}%', { percent: Math.round(pace.timeRemainingPercent) })}
           </span>}
         </div>

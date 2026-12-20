@@ -39,7 +39,7 @@ import {
   t,
 } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, type CSSProperties } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { getGateway } from '../client'
 import { useApp } from '../store'
@@ -257,7 +257,12 @@ export function quotaReached(snapshot: RateLimitSnapshot | null | undefined): bo
   return Boolean(snapshot?.rateLimitReachedType || snapshot?.spendControlReached)
 }
 
-/** 进度条上的剩余时间刻度；高出进度条，落在填充内外都看得见。 */
+/** 额度条填充；所剩不多时至少画成一个圆点，避免只剩一丝看不清，用尽时留空。 */
+export function quotaFillStyle(remaining: number, background: string): CSSProperties {
+  return { minWidth: remaining > 0 ? 6 : undefined, width: `${remaining}%`, background }
+}
+
+/** 进度条下方的剩余时间刻度；填充短于刻度表示用得偏快。 */
 export function QuotaTimeTick({ pace }: { pace: QuotaPace | null }) {
   return pace && <span className="qn-bar-time" style={{ left: `${pace.timeRemainingPercent}%` }} aria-hidden />
 }
@@ -292,7 +297,7 @@ function WindowRow({ label, window, readAt, blocked, now }: {
         <div className="qn-bar">
           <div
             className="qn-bar-fill"
-            style={{ width: `${remaining}%`, background: barColor(level) }}
+            style={quotaFillStyle(remaining, barColor(level))}
           />
         </div>
         <QuotaTimeTick pace={pace} />

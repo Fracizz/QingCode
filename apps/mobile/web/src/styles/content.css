@@ -157,27 +157,28 @@
   transition: width 0.2s ease;
 }
 
-/* 刻度要高出进度条，不能放进裁切溢出的轨道里。 */
+/* 刻度在轨道下方，不能放进裁切溢出的轨道里。 */
 .qn-bar-scale { position: relative; min-width: 0; }
+/* 上下排列的详情里给刻度留出位置，避免贴住下一行文字。 */
+:is(.qn-usage-window, .qn-quota-window) > .qn-bar-scale { margin-bottom: 4px; }
+
+/* 小三角从下方指向进度条，不压住填充，也不会被看成可拖动的滑块。 */
+.qn-bar-time,
+.qn-bar-time-label::before {
+  width: 7px;
+  height: 4px;
+  background: var(--color-qn-muted);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
 
 .qn-bar-time {
   position: absolute;
-  inset-block: -3px;
-  width: 2px;
-  border-radius: 999px;
-  background: var(--color-qn-text);
-  box-shadow: 0 0 0 1px var(--color-qn-bg);
+  top: calc(100% + 2px);
   transform: translateX(-50%);
 }
 
-.qn-bar-time-label { display: inline-flex; align-items: center; gap: 6px; }
-.qn-bar-time-label::before {
-  content: "";
-  width: 2px;
-  height: 12px;
-  border-radius: 999px;
-  background: var(--color-qn-text);
-}
+.qn-bar-time-label { display: inline-flex; align-items: center; gap: 5px; }
+.qn-bar-time-label::before { content: ""; }
 
 .qn-scroll::-webkit-scrollbar {
   width: 4px;
