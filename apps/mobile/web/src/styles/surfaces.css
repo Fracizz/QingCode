@@ -17,8 +17,9 @@
 }
 
 .qn-connection-card[data-current="true"] {
-  background: linear-gradient(112deg, color-mix(in srgb, var(--color-qn-accent) 9%, var(--color-qn-card)),
-    var(--color-qn-card) 74%);
+  /* 光从左上角照进来，到对侧边缘前消散。 */
+  background: radial-gradient(85% 160% at 0 0,
+    color-mix(in srgb, var(--color-qn-accent) var(--qn-current-card-glow), var(--color-qn-card)), var(--color-qn-card));
 }
 
 .qn-connection-card > .qn-dot[data-tone="ok"] {
@@ -125,7 +126,7 @@
 
 /*
  * 连接页背景「青墨晕」：右上角像一滴青墨落进水里慢慢化开。
- * 墨形是一张噪声位移后的 SVG，作为遮罩只算一次；遮罩下面四层色调（青、天青、雾紫、藕粉）
+ * 墨形是一张噪声位移后的 SVG，作为遮罩只算一次；遮罩下面四层色调（玉青、浅青、玉绿、湖蓝）
  * 轮流淡入，每层停留约 4 秒，每层内部再从本色渐变到下一种颜色，换色时像墨色在水里流转。
  * 整块墨形还在缓慢漂移、胀缩。动画只改 opacity 和 transform，不触发重绘。
  *

@@ -63,7 +63,8 @@ public final class NativeBridge {
     void refreshLanguage();
     boolean keepScreenOn();
     void setKeepScreenOn(boolean enabled);
-    void setLightSystemBars(boolean light);
+    /** background 为页面底色；旧页面不传时为 null，按明暗取默认底色。 */
+    void setSystemBars(boolean light, Integer background);
     /** 已交给 WebView 但页面尚未执行完的回调字符长度，用于发现页面跟不上事件流。 */
     long pendingDeliveryChars();
   }
@@ -338,7 +339,10 @@ public final class NativeBridge {
     if ("appearance.systemBars".equals(method)) {
       Object light = params.opt("light");
       if (!(light instanceof Boolean)) throw new BridgeException("bad_request", "系统栏外观设置无效");
-      callback.setLightSystemBars((Boolean) light);
+      Object background = params.opt("background");
+      boolean hasBackground = background instanceof String && ((String) background).matches("#[0-9a-fA-F]{6}");
+      callback.setSystemBars((Boolean) light,
+        hasBackground ? 0xFF000000 | Integer.parseInt(((String) background).substring(1), 16) : null);
       return light;
     }
     if ("clipboard.read".equals(method)) return readClipboard();

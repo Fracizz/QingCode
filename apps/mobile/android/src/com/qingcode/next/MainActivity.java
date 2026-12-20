@@ -51,7 +51,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private static final String ASSET_PREFIX = ORIGIN + "/assets/web/";
   private static final String ASSET_ROOT = "web/";
   private static final String START_URL = ASSET_PREFIX + "index.html";
-  private static final int BACKGROUND = 0xFF181918;
+  private static final int BACKGROUND = 0xFF0E1110;
   private static final String CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
     + "connect-src 'none'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
@@ -242,7 +242,8 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   }
 
-  @Override public void setLightSystemBars(boolean light) {
+  @Override public void setSystemBars(boolean light, Integer background) {
+    int color = background != null ? background : light ? Color.WHITE : BACKGROUND;
     runOnUiThread(() -> {
       if (destroyed) return;
       Window window = getWindow();
@@ -251,15 +252,15 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
         if (controller == null) return;
         int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         controller.setSystemBarsAppearance(light ? mask : 0, mask);
-        // 沉浸式窗口由 WebView 绘制顶部，侧边和底部的原生留白跟随系统栏图标。
+        // 沉浸式窗口由 WebView 绘制顶部，侧边和底部的原生留白与页面同色。
         if (webView != null && webView.getParent() instanceof View) {
-          ((View) webView.getParent()).setBackgroundColor(light ? Color.WHITE : BACKGROUND);
+          ((View) webView.getParent()).setBackgroundColor(color);
         }
       } else {
         int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         window.getDecorView().setSystemUiVisibility(light ? flags : 0);
-        window.setStatusBarColor(light ? Color.WHITE : BACKGROUND);
-        window.setNavigationBarColor(light ? Color.WHITE : BACKGROUND);
+        window.setStatusBarColor(color);
+        window.setNavigationBarColor(color);
       }
     });
   }

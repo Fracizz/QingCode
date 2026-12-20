@@ -159,10 +159,10 @@ export function ConnectionsPage() {
               <li><span>2</span>{t('打开「启用手机直连」，设一个配对密码并保存')}</li>
               <li><span>3</span>{canScan ? t('在「Android 配对」里点「二维码」，再用手机扫它') : t('点「复制连接信息」，再回到这里粘贴')}</li>
             </ol>}
-            {canScan && <Button variant="primary" className="w-full" disabled={scanning} onClick={() => void addFromScan()}>
+            {canScan && <Button variant="primary" className="qn-button-cta w-full" disabled={scanning} onClick={() => void addFromScan()}>
               <ScanLine size={17} aria-hidden />{scanning ? t('正在扫码…') : t('扫码连接')}
             </Button>}
-            <Button variant={canScan ? 'default' : 'primary'} className="w-full" onClick={addFromClipboard}>{t('从剪贴板导入')}</Button>
+            <Button variant={canScan ? 'default' : 'primary'} className={canScan ? 'w-full' : 'qn-button-cta w-full'} onClick={addFromClipboard}>{t('从剪贴板导入')}</Button>
             <button type="button" className="qn-empty-action qn-pressable" onClick={openAddForm}>
               <Plus size={17} aria-hidden />{t('手动添加')}
             </button>
@@ -387,7 +387,7 @@ export function ConnectionFormPage() {
           <Button className="flex-1" disabled={form.testing || form.saving} onClick={() => void testConnection()}>
             {form.testing ? t('测试中…') : t('测试连接')}
           </Button>
-          <Button className="flex-1" variant="primary" disabled={form.testing || form.saving || Boolean(form.fpMismatch)}
+          <Button className="qn-button-cta flex-1" variant="primary" disabled={form.testing || form.saving || Boolean(form.fpMismatch)}
             onClick={() => void (isEdit ? saveEdit() : pairAndSave())}>
             {form.saving ? t('保存中…') : isEdit ? t('保存修改') : t('配对并保存')}
           </Button>

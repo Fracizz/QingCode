@@ -16,6 +16,8 @@
   --qn-elev-3: 0 -8px 32px rgb(0 0 0 / 45%);
   --qn-float-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 32%);
   --qn-float-radius: var(--radius-xl);
+  /* 当前电脑卡片左上角光晕的浓度，按卡片上次要文字的对比度取值。 */
+  --qn-current-card-glow: 20%;
   --qn-composer-shadow: rgb(0 0 0 / 40%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 52%);
   /* 动效：时长与曲线同旧版手机规范（mobile/android/design.md「动效」）。 */
@@ -61,51 +63,56 @@
   --color-qn-segment-sheet-track: #3d3e41;
   --color-qn-segment-sheet-thumb: #535458;
   --color-qn-segment-text: #ffffff;
+  --color-qn-user-bubble: #2d4441;
+  --color-qn-splash-tile: #0e0f11;
+  --qn-current-card-glow: 12%;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
   --color-qn-bg: #ffffff;
-  --color-qn-panel: #fafafa;
-  --color-qn-card: #f4f4f4;
-  --color-qn-grouped: #ededf0;
-  --color-qn-raised: #efefef;
-  --color-qn-control: #e2e2e6;
-  --color-qn-control-soft: #e8e8ec;
+  --color-qn-panel: #f8faf9;
+  --color-qn-card: #f1f4f3;
+  --color-qn-grouped: #e9eeec;
+  --color-qn-raised: #eaeeed;
+  --color-qn-control: #dde3e1;
+  --color-qn-control-soft: #e5eae8;
   /* 浅色底上与白混合会变得更浅，按下态单独取深一档。 */
-  --color-qn-control-active: #d2d2d7;
+  --color-qn-control-active: #cdd5d2;
   --color-qn-control-danger: var(--color-qn-danger);
-  --color-qn-nav-selected: color-mix(in srgb, var(--color-qn-accent) 11%, var(--color-qn-panel));
+  --color-qn-nav-selected: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-grouped));
   --color-qn-status-dock: #e3ebe9;
   --color-qn-status-dock-warn: #654517;
   --color-qn-status-dock-danger: #6a2221;
   --color-qn-card-highlight: color-mix(in srgb, var(--color-qn-text) 5%, var(--color-qn-card));
   --color-qn-field: #ffffff;
   /* 只做分组的细线，按 1.4:1 下限取淡一档（对白底 1.48、对弹层底 1.42）。 */
-  --color-qn-border: #d4d4d4;
-  --color-qn-border-strong: #a0a0a0;
-  --color-qn-divider: #e6e6e6;
-  --color-qn-outline: #777777;
-  --color-qn-outline-hover: #555555;
+  --color-qn-border: #cfd6d4;
+  --color-qn-border-strong: #9aa5a2;
+  --color-qn-divider: #e1e7e5;
+  --color-qn-outline: #6f7a77;
+  --color-qn-outline-hover: #4f5956;
   --color-qn-composer: #ffffff;
   --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-accent) 46%, var(--color-qn-composer));
-  --color-qn-composer-outline: #8f8f8f;
-  --color-qn-composer-focus: #555555;
-  --color-qn-text: #1a1a1a;
-  --color-qn-muted: #555555;
-  --color-qn-dim: #666666;
+  --color-qn-composer-outline: #87918e;
+  --color-qn-composer-focus: #4f5956;
+  --color-qn-text: #151a19;
+  --color-qn-muted: #4f5956;
+  --color-qn-dim: #616b68;
   --color-qn-accent: #00584b;
-  --color-qn-search: #ededed;
-  --color-qn-choice: #e6e6e6;
-  --color-qn-segment-track: #ececec;
+  --color-qn-user-bubble: #d8ebe6;
+  --color-qn-search: #e8eceb;
+  --color-qn-choice: #e1e6e4;
+  --color-qn-segment-track: #e8eceb;
   --color-qn-segment-thumb: var(--color-qn-bg);
-  --color-qn-segment-sheet-track: #e8e8e8;
+  --color-qn-segment-sheet-track: #e3e8e6;
   --color-qn-segment-sheet-thumb: var(--color-qn-bg);
-  /* 白底吃色，青墨晕换成更亮更饱和的一组，才不会压成灰；色相略偏暖（青偏玉、紫偏藕荷、粉偏珊瑚）。 */
+  /* 白底吃色，青墨晕换成更饱和的一组，才不会压成灰；色相顺序与深色一致。 */
   --color-qn-ink-1: #34b894;
-  --color-qn-ink-2: #4fa3e3;
-  --color-qn-ink-3: #9c80ea;
-  --color-qn-ink-4: #ee8f9e;
+  --color-qn-ink-2: #4fb8a0;
+  --color-qn-ink-3: #62bd86;
+  --color-qn-ink-4: #45b0c4;
+  --color-qn-splash-tile: #0e0f11;
   --color-qn-danger: #a02725;
   --color-qn-ok: #20633a;
   --color-qn-status-dot-ok: #149644;
@@ -122,6 +129,7 @@
   --qn-edge: color-mix(in srgb, var(--color-qn-text) 14%, transparent);
   /* 白色浮层叠在白底上：只靠大半径淡投影会糊成一片，补一圈发丝描边和贴边阴影勾出轮廓。 */
   --qn-float-shadow: 0 1px 3px rgb(0 0 0 / 7%), 0 6px 20px rgb(0 0 0 / 11%);
+  --qn-current-card-glow: 13%;
   --qn-composer-shadow: rgb(0 0 0 / 10%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 16%);
 }
@@ -145,11 +153,11 @@ html { touch-action: pan-x pan-y; }
 :root[data-theme="light"] .qn-grouped {
   --color-qn-bg: var(--color-qn-grouped);
   --color-qn-card: #ffffff;
-  --color-qn-divider: #dedee2;
-  --color-qn-search: #dfdfe3;
-  --color-qn-segment-track: #dcdce0;
+  --color-qn-divider: #dbe2df;
+  --color-qn-search: #d9e0dd;
+  --color-qn-segment-track: #d6dedb;
   --color-qn-segment-thumb: #ffffff;
-  --qn-usage-surface: #f4f4f6;
+  --qn-usage-surface: #f2f5f4;
 }
 /* 直接放在灰底上的筛选、收件箱和次要操作用白底，与卡片同一层级。 */
 :root[data-theme="light"] .qn-grouped :is(.qn-workspace-attention, .qn-project-filter, .qn-workspace-sort-chip, .qn-empty-action, .qn-connection-add) {
@@ -519,6 +527,11 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   background: var(--color-qn-accent);
   color: var(--color-qn-primary-text);
   font-weight: 600;
+}
+
+/* 配对、登录页唯一的主操作用淡青投影突出；对话里的发送等常用按钮不加。 */
+.qn-button-cta:enabled {
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--color-qn-accent) 25%, transparent);
 }
 
 .qn-button-danger {

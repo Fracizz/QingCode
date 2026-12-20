@@ -83,6 +83,9 @@
   padding-left: 20px;
   margin: 4px 0 12px;
 }
+/* Tailwind 会清掉列表符号。带类名的列表（任务清单、图表图例）自带标记，不补圆点。 */
+.qn-markdown ul:not([class]) { list-style: disc; }
+.qn-markdown ol:not([class]) { padding-left: 1.6em; list-style: decimal; }
 .qn-markdown li + li { margin-top: 4px; }
 .qn-markdown > :last-child { margin-bottom: 0; }
 

@@ -6,12 +6,17 @@
   gap: 4px;
   flex-shrink: 0;
   padding: 6px max(16px, calc((100% - 450px) / 2)) var(--qn-bottom-control-padding);
-  /* 1px 实线在高分屏上显得粗钝：改为半像素发丝线 + 极淡的上投影，把导航轻轻托起。 */
+  /* 与页面同底，不画分隔线和投影；列表滚到导航上方时渐隐，避免卡片被硬切。 */
   border-top: 0;
-  background: var(--color-qn-panel);
-  box-shadow:
-    inset 0 0.5px 0 color-mix(in srgb, var(--color-qn-text) 12%, transparent),
-    0 -6px 18px color-mix(in srgb, var(--qn-composer-shadow) 35%, transparent);
+  background: var(--color-qn-grouped);
+}
+
+.qn-nav::before {
+  position: absolute;
+  inset: -16px 0 100%;
+  background: linear-gradient(transparent, var(--color-qn-grouped));
+  content: "";
+  pointer-events: none;
 }
 
 .qn-nav-button {

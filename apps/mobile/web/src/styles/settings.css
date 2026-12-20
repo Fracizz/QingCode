@@ -158,7 +158,7 @@
 }
 
 /* 浅色的滑块固定为白色，关闭轨道取中灰。 */
-:root[data-theme="light"] .qn-switch { background: #8a8a8f; }
+:root[data-theme="light"] .qn-switch { background: #7f8a87; }
 :root[data-theme="light"] .qn-switch::after { background: #ffffff; }
 :root[data-theme="light"] [aria-checked="true"] > .qn-switch { background: var(--color-qn-accent); }
 

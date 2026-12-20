@@ -72,8 +72,6 @@
   --qn-island-bg: #ffffff;
   --qn-island-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 8px 28px rgb(0 0 0 / 7%);
 }
-:root[data-theme="light"] .qn-chat-header .qn-title { color: #111114; }
-:root[data-theme="light"] .qn-chat-header .qn-header-icon { color: #18181b; }
 :root[data-theme="light"] .qn-chat-header .qn-header-icon:active { background: rgb(0 0 0 / 4%); }
 :root[data-theme="light"] .qn-chat-header:has(+ .qn-chat-surface)::before {
   position: absolute;
@@ -159,7 +157,7 @@
 .qn-status-dock-item[data-tone="danger"] { color: var(--color-qn-status-dock-danger); }
 
 /* ===== 对话 ===== */
-/* 用户消息：右侧灰色气泡，回复无边框（同电脑版）。 */
+/* 用户消息：右侧青色调气泡，回复无边框。 */
 /* 长消息折叠开关：气泡内的强调色小字，命中区补到 32px。 */
 .qn-fold-toggle {
   display: block;
@@ -174,7 +172,7 @@
   max-width: 86%;
   padding: 9px 13px;
   border-radius: var(--qn-radius);
-  background: var(--color-qn-raised);
+  background: var(--color-qn-user-bubble);
   font-size: 14px;
   line-height: 1.6;
 }
