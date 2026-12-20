@@ -183,6 +183,22 @@ function persistWorkspace(onError?: () => void) {
   }).catch(() => onError?.())
 }
 
+/** 只改未读标记，不动排序时间。 */
+export function patchUnread(desktopId: string, unreadOf: (thread: WorkspaceThread) => boolean | undefined): void {
+  const threads = useWorkspace.getState().threads[desktopId]
+  if (!threads) return
+  let changed = false
+  const next = threads.map((thread) => {
+    const unread = unreadOf(thread)
+    if (unread === undefined || !!thread.unread === unread) return thread
+    changed = true
+    return { ...thread, unread }
+  })
+  if (!changed) return
+  useWorkspace.setState((current) => ({ threads: { ...current.threads, [desktopId]: next } }))
+  persistWorkspace()
+}
+
 function groupByTarget(items: Project[]) {
   const targets = new Map<string, Project[]>()
   for (const project of items) {
@@ -583,21 +599,6 @@ export function startWorkspaceObserver(): () => void {
     const seen = failedAt ?? (desktopId ? observedFailureAt(desktopId, targetId, agent, threadId) : undefined)
     void unreadReq(targetId, { method: 'thread.unread.set', params: { agent, threadId, unread: false,
       ...(seen !== undefined ? { failedAt: seen } : {}) } }).catch(() => undefined)
-  }
-  /** 只改未读标记，不动排序时间。 */
-  const patchUnread = (desktopId: string, unreadOf: (thread: WorkspaceThread) => boolean | undefined) => {
-    const threads = useWorkspace.getState().threads[desktopId]
-    if (!threads) return
-    let changed = false
-    const next = threads.map((thread) => {
-      const unread = unreadOf(thread)
-      if (unread === undefined || !!thread.unread === unread) return thread
-      changed = true
-      return { ...thread, unread }
-    })
-    if (!changed) return
-    useWorkspace.setState((current) => ({ threads: { ...current.threads, [desktopId]: next } }))
-    persistWorkspace()
   }
   const readUnread = async (desktopId: string, targetId: string) => {
     let keys: Set<string> | null

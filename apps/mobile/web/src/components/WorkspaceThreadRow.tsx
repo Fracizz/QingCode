@@ -1,5 +1,5 @@
 import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
-import { Archive, CircleCheck, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
+import { Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { archivePendingTerminal, useSeenTerminals, useTerminalThreadLink } from '../agentTerminals'
 import { sessionKey } from '../agents'
@@ -7,6 +7,7 @@ import { copyWithFeedback } from '../clipboard'
 import { formatTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
+import { setThreadUnread } from '../threadRead'
 import { canContinueInTerminal, launchTerminal } from '../terminalLaunch'
 import { toast } from '../toast'
 import type { Project } from '../types'
@@ -131,6 +132,10 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   const status: SessionStatus = terminal
     ? terminalThreadStatus(terminal.status, terminalSeen?.[terminal.termId] === true) ?? (isTerminalRunning(terminal.status, terminal.busy) ? 'running' : 'idle')
     : chatStatus
+  const isUnread = status === 'unread' || (unread ?? thread.unread) === true
+  // 运行中、待处理等状态会盖住未读标记，标了也看不出来，只在空闲时提供「标记为未读」。
+  const canMarkUnread = terminal ? terminal.status?.state === 'done' && status === 'idle' : status === 'idle' || status === 'completed'
+  const targetReady = useApp((s) => s.eventsConnected && s.targetStates[thread.targetId]?.state === 'ready')
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
   const actions = useRef<HTMLDivElement>(null)
@@ -275,6 +280,14 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}
             </SheetAction>
+            {!selected && (isUnread || canMarkUnread) && (
+              <SheetAction icon={isUnread ? Eye : EyeOff} disabled={!targetReady} onClick={() => {
+                setMenu(null)
+                void setThreadUnread(desktopId, { ...thread, unread: unread ?? thread.unread }, !isUnread)
+              }}>
+                {isUnread ? t('标记为已读') : t('标记为未读')}
+              </SheetAction>
+            )}
             {project && canBranchInTerminal && (
               <SheetAction icon={GitBranch} disabled={!eventsConnected} onClick={() => {
                 setMenu(null)

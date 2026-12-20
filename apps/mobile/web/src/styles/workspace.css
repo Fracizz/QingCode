@@ -415,6 +415,9 @@
 
 .qn-workspace-sort:active > .qn-workspace-sort-chip { background: var(--color-qn-control-active); }
 
+/* 一键已读靠右，与下方待处理按钮同侧。 */
+.qn-workspace-read { margin-inline-start: auto; color: var(--color-qn-accent); }
+
 .qn-workspace-sort-dot {
   position: absolute;
   inset-block-start: -1px;

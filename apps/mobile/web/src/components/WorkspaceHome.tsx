@@ -34,6 +34,7 @@ import {
   toggleProjectCollapse,
 } from '../workspace'
 import { Button, Dialog, Empty, Loading, Note } from './ui'
+import { MarkReadButton } from './MarkReadButton'
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools } from './ProjectTools'
 import { PullToRefresh, waitForListRefresh } from './PullToRefresh'
@@ -329,7 +330,8 @@ export function WorkspaceHome() {
   const showSearch = !isSessions || threadListExpanded
   const canSortGroups = !searching && !!desktopId && !sortByRecentUpdate
   const pinnedGroupCount = groups.filter((group) => preferences?.pinnedProjects?.includes(workspaceGroupKey(group))).length
-  const threadCount = groups.reduce((sum, group) => sum + group.threads.length, 0)
+  const listedThreads = useMemo(() => groups.flatMap((group) => group.threads), [groups])
+  const threadCount = listedThreads.length
   const projectCount = projectGroups.reduce((sum, group) => sum + group.rows.length, 0)
   const toggleThreadList = () => {
     setThreadListExpanded(!threadListExpanded)
@@ -370,6 +372,8 @@ export function WorkspaceHome() {
                 {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
               </span>
             </button>}
+            {/* 搜索时隐藏，避免分不清是清全部还是只清搜索结果。 */}
+            {desktopId && !searching && <MarkReadButton desktopId={desktopId} threads={listedThreads} />}
           </div>}
           {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
             {showSearch && <SearchField label={isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
