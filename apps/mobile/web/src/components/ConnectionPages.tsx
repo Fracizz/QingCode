@@ -210,9 +210,6 @@ export function ConnectionsPage() {
           </>
         )}
         {!browserBuild && !booting && (nativeHub || connections.length > 0) && <div className="qn-connection-actions">
-          {connections.length > 0 && <Button variant="ghost" className="qn-connection-add" onClick={openAddForm}>
-            <Plus size={17} aria-hidden />{t('添加连接')}
-          </Button>}
           {nativeHub && <div className="qn-connection-card qn-hub-entry">
             <button type="button" className="qn-row-trigger" aria-haspopup="dialog" aria-label={t('管理 Hub 设备')}
               aria-describedby="qn-hub-entry-hint" onClick={() => setShowHub(true)}>
@@ -224,6 +221,9 @@ export function ConnectionsPage() {
               <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
             </button>
           </div>}
+          {connections.length > 0 && <Button variant="ghost" className="qn-connection-add" onClick={openAddForm}>
+            <Plus size={17} aria-hidden />{t('添加连接')}
+          </Button>}
         </div>}
         {browserBuild && !booting && <BrowserDesktops />}
       </PullToRefresh>

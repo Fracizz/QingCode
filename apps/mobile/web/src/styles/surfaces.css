@@ -11,16 +11,24 @@
 .qn-connection-card {
   display: flex;
   align-items: center;
+  /* 透明边框给当前卡片的亮边留位，各卡片的图标和文字保持对齐。 */
+  border: 1px solid transparent;
   border-radius: var(--qn-radius);
   background: var(--color-qn-card);
   box-shadow: 0 5px 20px color-mix(in srgb, var(--qn-composer-shadow) 70%, transparent);
 }
 
 .qn-connection-card[data-current="true"] {
-  /* 光从左上角照进来，到对侧边缘前消散。 */
-  background: radial-gradient(85% 160% at 0 0,
-    color-mix(in srgb, var(--color-qn-accent) var(--qn-current-card-glow), var(--color-qn-card)), var(--color-qn-card));
+  /* 光从左上角照进来，到对侧边缘前消散。边缘比卡面深一档，随光一起变淡，避免浅色下左上角融进页面底。 */
+  background:
+    radial-gradient(85% 160% at 0 0,
+      color-mix(in srgb, var(--color-qn-accent) var(--qn-current-card-glow), var(--color-qn-card)), var(--color-qn-card)) padding-box,
+    radial-gradient(85% 160% at 0 0,
+      color-mix(in srgb, var(--color-qn-accent) var(--qn-current-card-edge), var(--color-qn-card)), var(--color-qn-card)) border-box;
 }
+
+/* 浅色下图标底与光晕起点几乎同色，改用卡片白底。 */
+:root[data-theme="light"] .qn-connection-card[data-current="true"] .qn-connection-icon { background: var(--color-qn-card); }
 
 .qn-connection-card > .qn-dot[data-tone="ok"] {
   background: var(--color-qn-status-dot-ok);
@@ -92,18 +100,18 @@
   font-weight: 600;
 }
 
-/* 添加连接靠右，Hub 管理入口在下方独占一行，图标和文字与电脑卡片对齐。 */
+/* Hub 管理入口独占一行，紧接电脑卡片并与其对齐；添加连接在最下方靠右。 */
 .qn-connection-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 14px;
+  margin-top: 10px;
 }
 
 .qn-connection-actions > .qn-connection-add { margin: 0; }
 
-.qn-hub-entry { width: 100%; margin-top: 6px; }
+.qn-hub-entry { width: 100%; }
 
 .qn-connection-card.qn-hub-entry .qn-row-trigger {
   align-items: center;
