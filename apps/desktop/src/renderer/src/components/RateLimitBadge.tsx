@@ -3,6 +3,7 @@ import {
   AGENT_CAPABILITIES,
   t,
   accountReadErrorText,
+  cachedQuotaReadAt,
   claudeQuotaReportedAt,
   claudeQuotaBlocked,
   claudeQuotaResetAt,
@@ -147,8 +148,10 @@ function Body({
   const singleReset = claudeQuotaResetAt(snapshot)
   const reportedAt = claudeQuotaReportedAt(snapshot)
   const updatedAt = entry?.updatedAt
-  // 缓存读数的用量已过时，不与当前时间比较。
-  const readAt = entry?.cached ? null : updatedAt ?? null
+  // 缓存读数同样按产生时间判断，过久时由 quotaPace 停止比较。
+  const readAt = entry?.cached && snapshot && updatedAt != null
+    ? cachedQuotaReadAt(agent, { snapshot, updatedAt })
+    : updatedAt ?? null
   const blocked = Boolean(snapshot?.rateLimitReachedType || snapshot?.spendControlReached)
   const time = entry?.cached && updatedAt != null
     ? formatCachedQuotaTime(updatedAt)

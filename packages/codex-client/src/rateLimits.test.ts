@@ -15,6 +15,7 @@ import {
   formatReset,
   formatResetShort,
   mergeSnapshot,
+  cachedQuotaReadAt,
   nextQuotaReading,
   parseQuotaReadings,
   pickAccount,
@@ -429,6 +430,13 @@ describe('Claude 额度窗口', () => {
     expect(claudeHasWindows(snap({ limitId: 'claude', primary: makeWindow(90) }))).toBe(false)
     expect(claudeHasWindows(snap({ limitId: 'claude-sdk-windows' }))).toBe(false)
   })
+})
+
+it('缓存读数按产生时间比较，Claude 未上报时间时不比较', () => {
+  const snapshot = pickSnapshot({ primary: { usedPercent: 30 } })!
+  expect(cachedQuotaReadAt('codex', { snapshot, updatedAt: 2 })).toBe(2)
+  expect(cachedQuotaReadAt('claude', { snapshot: { ...snapshot, observedAt: 1 }, updatedAt: 2 })).toBe(1)
+  expect(cachedQuotaReadAt('claude', { snapshot, updatedAt: 2 })).toBeNull()
 })
 
 it('重置卡随额度缓存，额度推送不覆盖已读到的卡，旧缓存视为没有读过', () => {

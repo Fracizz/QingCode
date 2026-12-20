@@ -164,7 +164,7 @@ describe('手机目标额度展示', () => {
     expect(details).not.toContain('5 小时')
   })
 
-  it('实时读数标出剩余时间和用量预测，缓存、触顶或没有重置时间时不预测', () => {
+  it('较新的读数标出剩余时间和用量预测，缓存过久、触顶或没有重置时间时不预测', () => {
     const now = Date.now()
     const window = { usedPercent: 60, windowDurationMins: 300, resetsAt: now / 1000 + 3 * 3600 }
     const render = () => renderToStaticMarkup(<RateLimitDetails targetId="local" available />)
@@ -184,7 +184,13 @@ describe('手机目标额度展示', () => {
     live({ ...window, resetsAt: null })
     expect(render()).not.toMatch(/剩余时间|按目前用量/)
     delete state.rateLimits.local
-    state.quotaReadings = { 'codex:local': { snapshot: pickSnapshot({ primary: window })!, updatedAt: now } }
+    const cache = (minutesAgo: number) => {
+      state.quotaReadings = { 'codex:local': { snapshot: pickSnapshot({ primary: window })!, updatedAt: now - minutesAgo * 60_000 } }
+    }
+    cache(5)
+    expect(render()).toContain('剩余时间 60%')
+    expect(render()).toContain('按目前用量约')
+    cache(31)
     expect(render()).toContain('最低剩余 40%')
     expect(render()).not.toMatch(/剩余时间|按目前用量/)
   })

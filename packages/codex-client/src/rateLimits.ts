@@ -52,6 +52,14 @@ export function nextQuotaReading(
   return changes.resetCredits !== undefined && previous ? { ...previous, ...credits } : null
 }
 
+/**
+ * 缓存读数产生的时间，供 quotaPace 判断是否过久。
+ * Claude 只认目标机上报的时间：旧 daemon 不上报时 updatedAt 是收到的时间，读数可能更早。
+ */
+export function cachedQuotaReadAt(agent: string, { snapshot, updatedAt }: Pick<QuotaReading, 'snapshot' | 'updatedAt'>): number | null {
+  return agent === 'claude' ? snapshot.observedAt ?? null : updatedAt
+}
+
 export function formatCachedQuotaTime(updatedAt: number): string {
   return t('上次读取：{time}', { time: new Date(updatedAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN') })
 }

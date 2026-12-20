@@ -6,7 +6,8 @@ import { expect, it, vi } from 'vitest'
 import { sessionKey } from '../lib/agents'
 import { call } from '../lib/backend'
 import { useCodex } from '../store/codex'
-import { useRateLimits } from '../store/rateLimits'
+import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
+import { useSettings } from '../features/settings/settingsStore'
 import { useTargets } from '../store/targets'
 import { RateLimitDetails } from './RateLimitBadge'
 
@@ -104,6 +105,7 @@ it('Claude 额度条标出剩余时间并预测用完时间，目标机未上报
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previousTargets = useTargets.getState()
   const previousLimits = useRateLimits.getState()
+  const previousSettings = useSettings.getState()
   const host = document.createElement('div')
   const root = createRoot(host)
   vi.mocked(call).mockResolvedValue({})
@@ -129,8 +131,24 @@ it('Claude 额度条标出剩余时间并预测用完时间，目标机未上报
     expect(host.textContent).toContain('剩余 40%')
     expect(host.querySelector('[data-quota-time]')).toBeNull()
     expect(host.textContent).not.toContain('按目前用量')
+    // 没有实时读数时用缓存：5 小时窗口 30 分钟内、每周窗口 2 小时内仍标出剩余时间。
+    const showCached = (minutesAgo: number) => act(() => {
+      const observedAt = now - minutesAgo * 60_000
+      useSettings.setState({ loaded: true })
+      useRateLimits.setState({ byTarget: {}, byAgent: {}, quotaReadings: {
+        [quotaReadingKey('local', 'claude', undefined)]: { snapshot: { ...snapshot!, observedAt }, updatedAt: observedAt },
+      } })
+    })
+    await showCached(5)
+    expect(host.textContent).toContain('上次读取')
+    expect(host.querySelectorAll('[data-quota-time]')).toHaveLength(2)
+    await showCached(31)
+    expect(host.querySelectorAll('[data-quota-time]')).toHaveLength(1)
+    await showCached(121)
+    expect(host.querySelector('[data-quota-time]')).toBeNull()
   } finally {
     await act(() => root.unmount())
+    useSettings.setState(previousSettings, true)
     useTargets.setState(previousTargets, true)
     useRateLimits.setState(previousLimits, true)
     vi.mocked(call).mockReset()

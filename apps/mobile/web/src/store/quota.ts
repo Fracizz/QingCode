@@ -1,6 +1,7 @@
 import {
   ACCOUNT_USAGE_MIN_INTERVAL_MS,
   applyRateLimitsUpdate,
+  cachedQuotaReadAt,
   claudeQuotaBlocked,
   codexQuotaBlocked,
   createResetCreditRedeemer,
@@ -75,9 +76,10 @@ export function displayedQuota(state: AppState, targetId: string, agent: 'codex'
   return cachedQuotaReading(state, targetId, agent)?.snapshot ?? currentQuota(state, targetId, agent) ?? undefined
 }
 
-/** 当前读数产生的时间。缓存读数返回 null，它的用量已过时，不能与当前时间比较。 */
+/** 所显示读数产生的时间，实时与缓存读数都由 quotaPace 判断是否过久。 */
 export function quotaReadAt(state: AppState, targetId: string, agent: 'codex' | 'claude'): number | null {
-  if (cachedQuotaReading(state, targetId, agent)) return null
+  const cached = cachedQuotaReading(state, targetId, agent)
+  if (cached) return cachedQuotaReadAt(agent, cached)
   return (agent === 'codex' ? state.rateLimits[targetId]?.updatedAt : state.claudeRateLimits[targetId]?.observedAt) ?? null
 }
 
