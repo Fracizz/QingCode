@@ -4,12 +4,13 @@ import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from '
 import { useTerminalHistoryFill } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalHistoryFill'
 import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
 import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
+import { terminalDelivery } from '../../../../desktop/src/renderer/src/features/terminal/terminalDelivery'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
 import { Composer } from './Composer'
 import {
   isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
-  isQueueMessage, isTerminalQuestion, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
+  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
@@ -36,10 +37,11 @@ import { toast } from '../toast'
 import type { Project } from '../types'
 import { TranscriptRows } from './ChatTranscript'
 import { canPreviewMessageImage } from './MessageMarkdown'
-import { StatusButtons } from './StatusDock'
-import { usePendingAttention } from './pendingCards'
+import { ApprovalDock } from './PendingApprovals'
+import { RunStrip } from './RunStrip'
+import { TurnSummary } from './TurnSummary'
 import type { FileActions } from './MessageItem'
-import { Loading, Note, ReplyProgress } from './ui'
+import { Loading, Note } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const emptyDraft: TerminalChatDraft = { text: '', images: [] }
@@ -207,7 +209,7 @@ export function TerminalChat({
     scope: historyKey, decision, state, mobile: true, latest: jumpToLatest, onTerminal,
     respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },
   })
-  const attention = usePendingAttention(scrollRef, jumpToLatest, decision && !question ? 1 : 0, isTerminalQuestion(decision))
+  const delivery = useMemo(() => active ? undefined : terminalDelivery(state).view, [active, state])
   const canInput = visible && ready && terminalWritable && !blocked
   const queueDisabled = !canInput || uploading || composing || !!action
   // 与点开图片查看走同一个只读接口，项目外的文件由电脑端网关按原规则拒绝。
@@ -425,7 +427,7 @@ export function TerminalChat({
     <ChatSurface surfaceRef={view} className="qn-terminal-chat" font={chatFont} inert={!visible} covered={!visible && !inline}
       reading={<ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
         cursor={state?.historyBefore} hasEarlier={hasEarlier && !filling} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
-        label={t('终端聊天')} onQuote={quote} status={<StatusButtons scrollRef={scrollRef} attention={attention} />}
+        label={t('终端聊天')} onQuote={quote}
         empty={ready && !waitingForNewChat && !!state && !state.loading && !items.length && !hasEarlier && !working && !blocked && !state.error &&
           !state.notice && !state.picker && !state.panel}>
         <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
@@ -440,17 +442,16 @@ export function TerminalChat({
             }
           }}>
           {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
-          {ready && lastVisible === timeline.length && (question?.record ?? <TerminalLive mobile state={state}
+          {ready && lastVisible === timeline.length && (question?.record ?? (!decision && <TerminalLive mobile state={state}
             onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
-            onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
-            onTerminal={onTerminal}>
-            {progress && <ReplyProgress text={progress} />}
-          </TerminalLive>)}
+            onTerminal={onTerminal} />))}
+          {delivery && ready && lastVisible === timeline.length && <TurnSummary view={delivery} actions={fileActions} />}
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
           )}
         </TranscriptRows>
       </ChatReadingArea>}
+      status={progress && <RunStrip text={progress} />}
       queue={<QueueImageLoader value={loadQueueImage}><TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls} newChat={queueNewChat}
           hasAttachments={!!draft.images.length} editor={queueEdit}
           disabled={queueDisabled}
@@ -469,7 +470,10 @@ export function TerminalChat({
         {!blocked && <TerminalCommandPanel state={state} controller={controller}
           disabled={!canInput || uploading || composing || !!action} />}
       </>}
-      questions={question?.panel}
+      questions={question ? question.panel : decision && <ApprovalDock>
+        <TerminalLive mobile state={state} onTerminal={onTerminal}
+          onRespond={(value) => void controller.current?.respond?.(decision, value)} />
+      </ApprovalDock>}
       composer={<Composer draftKey={sessionId} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
           onChangeText={(text) => setDraft((current) => ({
             ...current, text, images: retainDraftAttachments(current.text, text, current.images),
@@ -490,7 +494,7 @@ export function TerminalChat({
             ...current, annotations: current.annotations?.filter((item) => item.id !== id),
           }))}
           historyScope={historyScope} historyDialog={closeHistory ? { onClose: closeHistory } : undefined}
-          running={working && !blocked} sending={!!sendingMessage && !submittingId} interrupting={action === 'stop'} onInterrupt={() => void stop()}
+          compact={!!decision && !question} running={working && !blocked} sending={!!sendingMessage && !submittingId} interrupting={action === 'stop'} onInterrupt={() => void stop()}
           continueAction={!hasDraft && !quoteDraft ? history.continueAction : undefined}
           canSteer={canSteer}
           planMode={state?.permissionMode === 'plan' ? {

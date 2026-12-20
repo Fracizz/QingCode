@@ -4,6 +4,10 @@
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-xl: 12px;
+  /* 手机对话页专用的大圆角：消息气泡、浮在输入框上方的卡片、输入框。 */
+  --radius-card: 14px;
+  --radius-dock: 20px;
+  --radius-input: 24px;
   /* 小号文字做成变量，对话区按所选字号整体平移。 */
   --text-3xs: 10px;
   --text-2xs: 11px;

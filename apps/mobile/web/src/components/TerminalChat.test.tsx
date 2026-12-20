@@ -148,7 +148,7 @@ const editMessage = (text: string) => {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览、审批和结束时收起', async () => {
+it('运行中的终端聊天沿用普通聊天的状态条和阶段文案，预览、审批和结束时收起', async () => {
   let publish!: (value: TerminalChatState) => void
   const busy = { ...state, working: true, hasEarlier: false }
   const user = { kind: 'user', id: 'u', text: '检查项目' } as const
@@ -158,12 +158,11 @@ it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览�
     return { start: () => push({ ...busy, items: [command] }), dispose() {} }
   })
   await mount('chat')
-  const progress = () => host.querySelector('.qn-thinking.qn-replying[role="status"]')
+  const progress = () => host.querySelector('.qn-run-strip')
   expect(progress()).toBeNull()
   await act(() => publish({ ...busy, items: [user] }))
   expect(progress()?.textContent).toBe('Claude 正在思考…')
-  expect(progress()?.querySelector('.qn-thinking-indicator')).not.toBeNull()
-  expect(progress()?.querySelector('.qn-spin')).toBeNull()
+  expect(host.querySelector('.qn-body .qn-run-strip')).toBeNull()
   await act(() => publish({ ...busy, items: [user, command] }))
   expect(progress()?.textContent).toBe('Claude 正在执行命令…')
   await act(() => publish({ ...busy, items: [user, { ...command, status: 'completed' }] }))
@@ -1965,7 +1964,7 @@ it('终端聊天使用主聊编辑器和运行中发送偏好，长按菜单可�
   }
 })
 
-it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时保留阅读位置，点待处理入口只定位', async (kind) => {
+it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时固定在输入框上方，保留阅读位置', async (kind) => {
   const respond = vi.fn()
   const decision = {
     revision: 'rev', kind, title: '请选择', detail: '等待操作', singleChoice: kind === 'question',
@@ -1996,11 +1995,8 @@ it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时保留
     expect(panel.querySelector('button')!.getAttribute('aria-expanded')).toBe('true')
     expect(scroll.scrollTop).toBe(100)
   } else {
-    const card = scroll.querySelector<HTMLElement>('.qn-card.qn-approval[data-pending-card]')!
-    expect(card.textContent).toContain('请选择')
-    card.scrollIntoView = vi.fn()
-    await act(() => button('1 项待审批').click())
-    expect(card.scrollIntoView).toHaveBeenCalledOnce()
+    expect(host.querySelector('.qn-approval-dock .qn-approval')!.textContent).toContain('请选择')
+    expect(scroll.querySelector('.qn-approval')).toBeNull()
   }
   expect(respond).not.toHaveBeenCalled()
   await act(() => button('选项二').click())

@@ -66,7 +66,7 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
   }
   const bubble = () => host.querySelector('.qn-user-bubble')
   const spinner = () => host.querySelector('.qn-user-actions [role="status"][aria-label="发送中"] svg')
-  const progress = () => host.querySelector('.qn-replying')
+  const progress = () => host.querySelector('.qn-run-strip')
   try {
     await act(() => {
       useApp.setState({ page: 'chat', connections: [conn], activeId: conn.id, eventsConnected: true,
@@ -1087,11 +1087,11 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       setTurn(thread)
       root.render(<ChatPage />)
     })
-    const progress = () => host.querySelector('.qn-thinking[role="status"]')?.textContent
+    const progress = () => host.querySelector('.qn-run-strip [role="status"]')?.textContent
     expect(progress()).toContain('Codex 正在思考…')
-    const progressIcon = host.querySelector('.qn-thinking[role="status"] .qn-thinking-indicator')
-    expect(progressIcon?.querySelectorAll('path.qn-thinking-star')).toHaveLength(1)
-    expect(progressIcon?.querySelectorAll('circle.qn-thinking-spark')).toHaveLength(2)
+    // 固定在消息区之外，翻看历史时仍能看到。
+    expect(host.querySelector('.qn-body .qn-run-strip')).toBeNull()
+    expect(host.querySelector('.qn-run-strip .qn-caret')).not.toBeNull()
     expect(continueButton()).toBeNull()
     await act(() => {
       useApp.setState({ targetStates: { local: { id: 'local', state: 'ready' } } })
@@ -1379,7 +1379,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: stopped } } }))
     expect(host.querySelector('header')?.textContent).toContain('运行中')
     expect(host.querySelector('.qn-body')?.textContent).toContain('本轮已中断')
-    expect(host.querySelector('.qn-replying')?.textContent).toBe('子代理仍在处理…')
+    expect(host.querySelector('.qn-run-strip')?.textContent).toBe('子代理仍在处理…')
     const dockButton = '.qn-status-dock[data-state="open"] button[aria-label="子代理"]'
     expect(host.querySelector(`${dockButton} svg.lucide-bot`)).toBeTruthy()
     expect(host.querySelector('header button[aria-label="子代理"]')).toBeNull()
@@ -1432,7 +1432,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
       child: { ...child, status: 'idle', activity: 'completed',
         items: [{ id: 'live', kind: 'agent', text: '实时检查完成', streaming: false }] },
     } } } } }))
-    expect(host.querySelector('.qn-replying')).toBeNull()
+    expect(host.querySelector('.qn-run-strip')).toBeNull()
     expect(host.querySelector('header')?.textContent).toContain('已中断')
     expect(dialog()?.textContent).toContain('实时检查完成')
     expect(dialog()?.textContent).toContain('已开始检查')
@@ -1464,7 +1464,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
         ...current.state.threads, [late.id]: late,
       } } } } }
     }))
-    expect(host.querySelector('.qn-body')?.textContent).toContain('子代理仍在处理…')
+    expect(host.querySelector('.qn-run-strip')?.textContent).toContain('子代理仍在处理…')
     expect(host.querySelector(dockButton)?.getAttribute('data-tone')).toBe('accent')
   } finally {
     await act(() => root.unmount())

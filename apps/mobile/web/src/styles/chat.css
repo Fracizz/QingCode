@@ -22,7 +22,9 @@
   position: absolute;
   z-index: -1;
   inset: 0 0 -20px;
+  /* 顶端混入少量强调色，到标题下缘回到页面底色；正文区不受影响。 */
   background: linear-gradient(
+    color-mix(in srgb, var(--color-qn-accent) 10%, var(--color-qn-bg)),
     var(--color-qn-bg) calc(100% - 26px),
     color-mix(in srgb, var(--color-qn-bg) 82%, transparent) calc(100% - 17px),
     color-mix(in srgb, var(--color-qn-bg) 42%, transparent) calc(100% - 8px),
@@ -170,8 +172,8 @@
 
 .qn-user-bubble {
   max-width: 86%;
-  padding: 9px 13px;
-  border-radius: var(--qn-radius);
+  padding: 9px 15px;
+  border-radius: var(--radius-dock) var(--radius-dock) var(--radius-md) var(--radius-dock);
   background: var(--color-qn-user-bubble);
   font-size: 14px;
   line-height: 1.6;
@@ -249,15 +251,10 @@
   background: var(--color-qn-card);
 }
 
-/* 工具摘要和回复进度共用图标缩进和文字间距。 */
-.qn-tool-row,
-.qn-thinking.qn-replying {
-  gap: 8px;
-  padding-inline: 10px;
-}
-
 .qn-tool-row {
   display: flex;
+  gap: 8px;
+  padding-inline: 10px;
   align-items: center;
   min-height: 44px;
   border-radius: var(--qn-radius);
@@ -265,19 +262,6 @@
   list-style: none;
   transition: background-color var(--qn-motion-short) ease;
 }
-
-.qn-thinking.qn-replying {
-  width: fit-content;
-  max-width: 100%;
-  min-height: 30px;
-  padding-block: 5px;
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--color-qn-accent) 10%, transparent);
-  color: var(--color-qn-text);
-  line-height: 1.4;
-}
-
-.qn-thinking.qn-replying > svg { color: var(--color-qn-accent); }
 
 .qn-tool-row::-webkit-details-marker { display: none; }
 .qn-tool-row:active { background: var(--qn-press); }
@@ -426,3 +410,92 @@
 .qn-turn-continue::before { position: absolute; inset: -6px 0; content: ''; }
 
 .qn-chat-surface .qn-body dialog .qn-button { font-size: 14px; }
+
+/*
+ * 用户消息紧跟工作过程时合成一行：左边是工作过程，右边是复制和编辑，比分两行少占一行高度。
+ * 操作按钮浮动到右侧并伸进下一个条目，摘要行自动让出它的宽度；放不下时先省去完成时间。
+ */
+[data-joined] > .qn-user-message > .qn-user-actions {
+  float: right;
+  min-height: 44px;
+  margin-top: 0;
+}
+[data-joined] > .qn-user-message .qn-user-action { min-height: 44px; }
+[data-joined] > .qn-work-group > .qn-tool-row {
+  display: flex;
+  height: 44px;
+  flex-wrap: wrap;
+  overflow: hidden;
+}
+[data-joined] > .qn-work-group > .qn-tool-row > * { flex-shrink: 0; }
+/* 每个换行的子项都占满行高，放不下的完成时间整个落到看不见的第二行。 */
+[data-joined] > .qn-work-group > .qn-tool-row > :is(span, time) { line-height: 44px; }
+
+/* 本轮改动与验证：平时一行，点开列出文件和验证命令。 */
+.qn-turn-summary {
+  border-radius: var(--radius-card);
+  background: var(--color-qn-card);
+  font-size: 14px;
+}
+.qn-turn-summary > summary {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 9px;
+  padding-inline: 14px;
+  border-radius: inherit;
+  list-style: none;
+}
+.qn-turn-summary > summary::-webkit-details-marker { display: none; }
+.qn-turn-summary > summary:active { background: var(--qn-press); }
+.qn-turn-summary[open] > summary .qn-tool-chevron { transform: rotate(90deg); }
+.qn-turn-summary-body { padding: 0 4px 6px; }
+.qn-turn-summary-file {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 10px;
+  border-radius: var(--qn-radius);
+  font-size: 13px;
+  text-align: start;
+}
+.qn-turn-summary-file:enabled:active { background: var(--qn-press); }
+
+/* 运行状态条：固定在输入框上方。闪烁的短横取自标志里的光标，表示 Agent 正在工作。 */
+.qn-run-strip {
+  display: flex;
+  max-width: calc(100% - 24px);
+  min-height: 44px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  margin: 0 12px 6px;
+  padding: 4px 16px;
+  border-radius: var(--radius-dock);
+  background: var(--color-qn-raised);
+  line-height: 1.4;
+  color: var(--color-qn-text);
+  font-size: 14px;
+  text-align: start;
+}
+button.qn-run-strip:active { background: var(--color-qn-control); }
+.qn-run-strip .qn-mono { font-size: 12.5px; }
+.qn-run-strip-time {
+  flex-shrink: 0;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.qn-caret {
+  width: 11px;
+  height: 4px;
+  flex-shrink: 0;
+  border-radius: 1px;
+  background: var(--color-qn-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qn-caret { animation: qn-caret 1.1s steps(1) infinite; }
+}
+@keyframes qn-caret { 50% { opacity: 0.2; } }

@@ -1,6 +1,7 @@
 import { t, translateMessage } from '@qn/codex-client'
 import type { ApprovalView } from '@qn/codex-client'
 import { ListTodo } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { ChatApprovalDetail, ChatRequestButton, ChatRequestCard } from '../../../../desktop/src/renderer/src/components/ChatRequestCard'
 import { availableApprovalDecisions, type MobileApprovalDecision } from '../state'
 import type { AgentKind } from '../types'
@@ -19,13 +20,14 @@ const labels: Record<MobileApprovalDecision, string> = {
 // 计划审批只有两个选择，没有“本会话允许”和中断。
 const PLAN_DECISIONS: MobileApprovalDecision[] = ['accept', 'decline']
 
-export function ApprovalCard({ approval, agent, plan, submitting, offline, onDecide }: {
+export function ApprovalCard({ approval, agent, plan, submitting, offline, headingAction, onDecide }: {
   approval: ApprovalView
   agent: AgentKind
   /** 有值表示这是退出计划模式的审批，内容为完整计划（取不到时为空串）。 */
   plan?: string
   submitting: boolean
   offline: boolean
+  headingAction?: ReactNode
   onDecide: (decision: MobileApprovalDecision) => void
 }) {
   const decisions = availableApprovalDecisions(approval, agent)
@@ -36,9 +38,10 @@ export function ApprovalCard({ approval, agent, plan, submitting, offline, onDec
         <div className="mb-2 flex items-center gap-2">
           <ListTodo size={16} className="shrink-0 text-qn-accent" aria-hidden />
           <span className="min-w-0 flex-1 text-sm font-medium break-words">{t('计划待批准')}</span>
-          <Badge tone="warn">{submitting ? t('正在提交') : t('待审批')}</Badge>
+          {submitting && <Badge tone="warn">{t('正在提交')}</Badge>}
+          {headingAction}
         </div>
-        <div className="qn-scroll mb-2 max-h-[50dvh] overflow-auto qn-surface px-3 py-2">
+        <div className="qn-scroll mb-2 min-h-12 overflow-auto qn-surface px-3 py-2">
           {plan.trim()
             ? <div className="qn-markdown min-w-0 wrap-anywhere"><Markdown text={plan} streaming={false} /></div>
             : <pre className="qn-pre whitespace-pre-wrap text-xs">{approval.detail}</pre>}
@@ -62,7 +65,7 @@ export function ApprovalCard({ approval, agent, plan, submitting, offline, onDec
     )
   }
   return (
-    <ChatRequestCard mobile kind="approval" title={translateMessage(approval.title)} status={submitting ? t('正在提交') : t('待审批')} busy={submitting}>
+    <ChatRequestCard mobile kind="approval" title={translateMessage(approval.title)} status={submitting ? t('正在提交') : undefined} busy={submitting} headingAction={headingAction}>
       <ChatApprovalDetail mobile>{approval.detail}</ChatApprovalDetail>
       {decisions.length === 0 ? (
         <p className="text-sm text-qn-muted">{t('请在电脑上处理这个请求。')}</p>

@@ -307,10 +307,6 @@ export function ThinkingIndicator({ size = 14, className = '' }: { size?: number
   )
 }
 
-export function ReplyProgress({ text }: { text: string }) {
-  return <div className="qn-thinking qn-replying" role="status"><ThinkingIndicator />{text}</div>
-}
-
 /**
  * 新建终端对话从点击到可以输入只显示这一处等待：加载页面、创建终端、等 CLI 就绪各阶段共用同一位置，
  * 转圈按点击时刻续上相位，换层接管时不会看起来像又开始了一次等待。
