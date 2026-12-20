@@ -3,7 +3,7 @@ import { useAttention, attentionScope } from '../threadAttention'
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
@@ -41,7 +41,8 @@ import { FileActionsContext, MessageItem, type FileActions } from './MessageItem
 import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
-import { usePendingAttention } from './pendingCards'
+import { PendingApprovals } from './PendingApprovals'
+import { RunStrip } from './RunStrip'
 import { DownloadConfirm, ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
@@ -265,7 +266,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   // 中断失败回来时本轮可能已结束或已切走，只对仍在运行的同一轮提示失败。
   const liveTurn = useRef<string | null>(null)
   liveTurn.current = running ? JSON.stringify([chatKey, interruptTurnIdOf(view)]) : null
-  const activeItemIds = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
+  const activeTurn = running ? view.turns?.find((turn) => turn.id === view.activeTurnId) : undefined
+  const activeItemIds = activeTurn?.itemIds
   const submitting = localDraft ? eventsConnected && !pendingDraft?.error
     : sending || queuedSends?.some((item) => item.sending)
   const pendingUser = submitting ? items.findLast((item) =>
@@ -321,7 +323,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       : undefined,
   })
   const { scrollRef, firstVisible, lastVisible, enterFrom, jumpToLatest } = scroll
-  const attention = usePendingAttention(scrollRef, jumpToLatest, approvals.filter((item) => !item.questions?.length).length, false)
   const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
 
   const project = projects.find((item) => item.id === selectedProjectId)
@@ -697,19 +698,21 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           status={<FileActionsContext.Provider value={fileActions}>
             <StatusDock key={`dock:${chatKey}`} sheet={dockSheet?.key === chatKey ? dockSheet.sheet : null} onSheetChange={changeDockSheet}
               scrollRef={scrollRef} plan={view?.plan} running={running} subagents={subagents} threads={relatedThreads}
-              rpc={eventsConnected && session?.opened ? session.rpc : null} attention={attention}
+              rpc={eventsConnected && session?.opened ? session.rpc : null}
               renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
           </FileActionsContext.Provider>}>
           <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
             view={view} questionRecord={questions.record} requestRecord={questions.request} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
             currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
-            interrupted={interrupted} progress={lastVisible === timeline.length ? progress : null} turnError={currentError} retry={retry}
+            interrupted={interrupted} turnError={currentError} retry={retry}
             submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
               ? () => void cancelLocalDraftSend() : undefined}
-            requestsOffline={threadActionOffline}
             onQuote={(text) => setQuote({ key: chatKey, text })}
             revisionFor={revisionFor} forkAction={forkAction} />
         </ChatReadingArea>}
+        status={progress && <RunStrip key={`run:${chatKey}:${view?.activeTurnId}`} text={progress} command={runningCommand(items, activeItemIds)}
+          since={turnStartMs(activeTurn)}
+          onOpen={running && view.plan?.steps.length ? () => changeDockSheet('plan') : undefined} />}
         queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />}
         notices={<>
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
@@ -727,7 +730,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           </div>
         )}
         </>}
-        questions={questions.panel}
+        questions={<>
+          <PendingApprovals key={`approvals:${chatKey}`} view={view} agent={selectedAgent} offline={threadActionOffline} />
+          {questions.panel}
+        </>}
         composer={<ChatComposer
           key={chatKey}
           piExtensionUi={view?.piExtensionUi}
@@ -747,6 +753,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           running={running}
           sending={sending}
           compacting={compacting}
+          compact={approvals.some((approval) => !approval.questions?.length)}
           disabled={!selectedTargetId || !!localDraft?.pending || !!needsRepair || !!terminalLink}
           imageUnavailable={imageUnavailable}
           project={project}

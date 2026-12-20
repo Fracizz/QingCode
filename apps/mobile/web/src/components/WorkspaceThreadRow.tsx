@@ -1,12 +1,13 @@
 import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
-import { Archive, CircleCheck, Ellipsis, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
+import { Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { archivePendingTerminal, useSeenTerminals, useTerminalThreadLink } from '../agentTerminals'
-import { sessionKey } from '../agents'
+import { archivePendingTerminal, useSeenTerminals, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
+import { mobileChatEnabled, sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
-import { formatTime, friendlyError } from '../state'
+import { formatListTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
+import { setThreadUnread } from '../threadRead'
 import { canContinueInTerminal, launchTerminal } from '../terminalLaunch'
 import { toast } from '../toast'
 import type { Project } from '../types'
@@ -96,9 +97,11 @@ export function WorkspaceThreadRow({ thread, onOpen, selected, project }: Worksp
     <div className="qn-thread-row">
       <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined} onClick={onOpen}>
         <span className="qn-row-copy">
-          <span className="qn-list-primary truncate">{thread.title}</span>
-          {thread.preview && <span className="qn-subtitle qn-thread-preview block">{thread.preview}</span>}
-          <span className="mt-0.5 flex"><AgentTag agent={thread.agent} /></span>
+          <span className="qn-thread-line"><span className="qn-list-primary qn-thread-title"><span className="truncate">{thread.title}</span></span></span>
+          <span className="qn-thread-line qn-thread-meta">
+            <AgentTag agent={thread.agent} />
+            {thread.preview && <span className="qn-thread-preview">{thread.preview}</span>}
+          </span>
         </span>
       </button>
     </div>
@@ -111,6 +114,10 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     && agentSettings?.agents[thread.targetId]?.[thread.agent]?.enabled !== false)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const terminal = useTerminalThreadLink(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
+  const hibernated = useTerminalThreadHibernated(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
+  // 与 openWorkspaceThread 的去向一致：没有对话入口的会话点开后在终端续接，CLI 未运行时也要标出。
+  const opensInTerminal = useApp(({ agentSettings }) => !mobileChatEnabled(agentSettings, thread.targetId, thread.agent)
+    && canContinueInTerminal(agentSettings, thread.agent, false))
   const terminalSeen = useSeenTerminals(desktopId, project?.targetId, project?.id)
   const opening = useApp(({ openingThread }) => openingThread?.desktopId === desktopId
     && openingThread.targetId === thread.targetId && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
@@ -131,6 +138,10 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   const status: SessionStatus = terminal
     ? terminalThreadStatus(terminal.status, terminalSeen?.[terminal.termId] === true) ?? (isTerminalRunning(terminal.status, terminal.busy) ? 'running' : 'idle')
     : chatStatus
+  const isUnread = status === 'unread' || (unread ?? thread.unread) === true
+  // 运行中、待处理等状态会盖住未读标记，标了也看不出来，只在空闲时提供「标记为未读」。
+  const canMarkUnread = terminal ? terminal.status?.state === 'done' && status === 'idle' : status === 'idle' || status === 'completed'
+  const targetReady = useApp((s) => s.eventsConnected && s.targetStates[thread.targetId]?.state === 'ready')
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
   const actions = useRef<HTMLDivElement>(null)
@@ -220,31 +231,39 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
           <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined}
             aria-busy={opening} {...swipe.contentProps}>
             <span className="qn-row-copy">
-              <span className="qn-list-primary qn-thread-title">
-                <span ref={titleLine} className="truncate">{thread.title}</span>
-                {preference?.pinned && <Pin size={13} className="inline shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+              <span className="qn-thread-line">
+                <span className="qn-list-primary qn-thread-title" data-unread={isUnread || undefined}>
+                  <span ref={titleLine} className="truncate">{thread.title}</span>
+                  {preference?.pinned && <Pin size={13} className="inline shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+                </span>
+                <span className="qn-thread-time">{formatListTime(thread.updatedAt)}</span>
               </span>
-              {preview && <span ref={previewLine} className="qn-subtitle qn-thread-preview block"
-                data-redundant={hidePreview} aria-hidden={hidePreview || undefined}>{preview}</span>}
-              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="qn-thread-line qn-thread-meta">
                 <AgentTag agent={thread.agent} />
-                <span className="qn-subtitle qn-thread-time">{formatTime(thread.updatedAt)}</span>
-                {terminal && <span className="inline-flex text-qn-ok" role="img" aria-label={t('在终端中运行，点按转到终端')}>
-                  <TerminalIcon /></span>}
+                {/* 与电脑侧栏一致：绿色表示 CLI 正在运行，灰色表示已退出或休眠。 */}
+                {terminal ? <span className="inline-flex text-qn-ok" role="img" aria-label={t('在终端中运行，点按转到终端')}>
+                  <TerminalIcon /></span>
+                  : (opensInTerminal || hibernated) && <span className="inline-flex text-qn-muted" role="img"
+                    aria-label={opensInTerminal ? t('终端对话，点按在终端中续接') : t('终端已休眠，点按查看记录')}>
+                    <TerminalIcon /></span>}
                 {(thread.forkedFrom || preference?.forked) && (
                   <GitBranch size={12} className="shrink-0 text-qn-muted" role="img" aria-hidden={false} aria-label={t('聊天分支')} />
                 )}
+                {preview && <span ref={previewLine} className="qn-thread-preview"
+                  data-redundant={hidePreview} aria-hidden={hidePreview || undefined}>{preview}</span>}
+                {/* 空闲、已完成、已中断是常态，不再逐行挂徽标；只标出需要注意的状态。 */}
+                <span className="qn-thread-status">
+                  {opening ? (
+                    <span className="qn-row-status text-qn-accent" role="status"><LoadingIcon />{t('打开中…')}</span>
+                  ) : status === 'running' ? (
+                    // 与完成对勾一致只留图标，文字交给读屏。
+                    <LoadingIcon className="text-qn-accent" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
+                  ) : status === 'unread' ? (
+                    <CircleCheck size={16} className="shrink-0 text-qn-ok" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
+                  ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
+                </span>
               </span>
             </span>
-            {/* 空闲、已完成、已中断是常态，不再逐行挂徽标；只标出需要注意的状态。 */}
-            {opening ? (
-              <span className="qn-row-status text-qn-accent" role="status"><LoadingIcon />{t('打开中…')}</span>
-            ) : status === 'running' ? (
-              // 与完成对勾一致只留图标，文字交给读屏。
-              <LoadingIcon className="text-qn-accent" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
-            ) : status === 'unread' ? (
-              <CircleCheck size={16} className="shrink-0 text-qn-ok" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
-            ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
           </button>
           <button type="button" className="qn-thread-archive qn-archive-action"
             aria-label={t('归档 {title}', { title: thread.title })}
@@ -275,6 +294,14 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}
             </SheetAction>
+            {!selected && (isUnread || canMarkUnread) && (
+              <SheetAction icon={isUnread ? Eye : EyeOff} disabled={!targetReady} onClick={() => {
+                setMenu(null)
+                void setThreadUnread(desktopId, { ...thread, unread: unread ?? thread.unread }, !isUnread)
+              }}>
+                {isUnread ? t('标记为已读') : t('标记为未读')}
+              </SheetAction>
+            )}
             {project && canBranchInTerminal && (
               <SheetAction icon={GitBranch} disabled={!eventsConnected} onClick={() => {
                 setMenu(null)

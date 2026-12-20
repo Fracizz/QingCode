@@ -92,7 +92,7 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
             onChange={(event) => { setCode(event.target.value); setError(null) }} />
         </Field>
         {pairingError && <div role="alert"><Note tone="error" message={pairingError} /></div>}
-        <Button type="submit" variant="primary" className="w-full" disabled={busy || retryAfter > 0 || !code}>
+        <Button type="submit" variant="primary" className="qn-button-cta w-full" disabled={busy || retryAfter > 0 || !code}>
           {saving ? t('正在登录…') : t('登录')}
         </Button>
       </form>

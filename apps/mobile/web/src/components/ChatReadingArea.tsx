@@ -17,7 +17,7 @@ type ReadingProps = Pick<ComponentProps<typeof ChatFind>, 'openRef' | 'visible' 
   offline?: boolean
   refresh?: { refreshing: boolean; indicator: ReactNode }
   notice?: ReactNode
-  status: ReactNode
+  status?: ReactNode
 }
 
 /** 对话和终端共用滚动窗口。保留内容容器的直接子节点，翻页及查找都依赖这些锚点。 */

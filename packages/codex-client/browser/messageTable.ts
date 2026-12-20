@@ -1,7 +1,6 @@
 import { getLocale, t } from '../../protocol/src/i18n'
 import {
-  createMessageTableChartData, MESSAGE_TABLE_CHART_MAX_ROWS,
-  type MessageTableChartType, type MessageTableChartView,
+  createMessageTableChartData, MESSAGE_TABLE_CHART_MAX_ROWS, type MessageTableChartView,
 } from '../src/messageTableChart'
 
 function cellText(node: Node): string {
@@ -38,7 +37,7 @@ export function readMessageTableChart(table: HTMLTableElement | null) {
   return createMessageTableChartData(rowText(header), rows)
 }
 
-export function formatMessageTableChart(headers: string[], view: MessageTableChartView, type: MessageTableChartType) {
+export function formatMessageTableChart(headers: string[], view: MessageTableChartView) {
   if (view.status !== 'ready') {
     return { status: 'note', text: view.status === 'tooManyRows'
       ? t('图表最多支持 {limit} 行。', { limit: MESSAGE_TABLE_CHART_MAX_ROWS })
@@ -46,17 +45,23 @@ export function formatMessageTableChart(headers: string[], view: MessageTableCha
   }
   const chartLabels = { bar: t('柱状图'), line: t('折线图'), pie: t('饼图') }
   const columnName = (index: number) => headers[index]?.trim() || t('第 {number} 列', { number: index + 1 })
-  const options = (indices: readonly number[]) => indices.map((index) => ({ value: String(index), label: columnName(index) }))
+  const values = view.measures.map((measure) => ({ ...measure, label: columnName(measure.index) }))
+  const selected = values.filter((value) => value.selected)
+  const valueSummary = selected.map((value) => value.label).join(', ')
+  const { missing } = view
   return {
-    status: 'ready', chartLabels, label: view.label, value: view.value, measures: view.measures,
-    labelOptions: options(view.labels), valueOptions: options(view.measures),
-    title: `${chartLabels[type]} · ${columnName(view.label)} / ${columnName(view.value)}`,
-    plot: formatMessageTablePlot(view.plot),
-    missing: view.missing > 0 && t('有 {count} 行的值无法绘制。', { count: view.missing }),
+    status: 'ready', chartLabels, view, values, valueSummary,
+    labelOptions: view.labels.map((index) => ({ value: String(index), label: columnName(index) })),
+    title: `${chartLabels[view.type]} · ${columnName(view.label)} / ${valueSummary}`,
+    plot: formatMessageTablePlot(view.plot, columnName),
+    missing: missing.rows > 0 && (selected.length === 1 ? t('有 {count} 行的值无法绘制。', { count: missing.rows })
+      : t('有 {rows} 行共 {count} 个值无法绘制。', { rows: missing.rows, count: missing.values })),
   } as const
 }
 
-function formatMessageTablePlot(plot: Extract<MessageTableChartView, { status: 'ready' }>['plot']) {
+function formatMessageTablePlot(
+  plot: Extract<MessageTableChartView, { status: 'ready' }>['plot'], columnName: (index: number) => string,
+) {
   const locale = getLocale() === 'zh' ? 'zh-CN' : 'en'
   const rowName = (point: { label: string; row: number }) => point.label || t('第 {number} 行', { number: point.row })
   if (plot.kind === 'pie') {
@@ -79,15 +84,17 @@ function formatMessageTablePlot(plot: Extract<MessageTableChartView, { status: '
   return {
     ...plot,
     ticks: plot.ticks.map((tick) => ({ ...tick, text: tickText(tick.value) })),
-    marks: plot.marks.map((mark) => {
-      const label = rowName(mark)
+    series: plot.series.map((series) => ({ ...series, label: columnName(series.column), color: `var(--qn-chart-${series.slot + 1})` })),
+    categories: plot.categories.map((category) => {
+      const label = rowName(category)
       const chars = [...label]
       const tail = Math.floor((plot.labelLength - 1) / 2)
       return {
-        ...mark,
+        ...category, label,
         shortLabel: chars.length > plot.labelLength
           ? `${chars.slice(0, plot.labelLength - tail - 1).join('')}…${chars.slice(-tail).join('')}` : label,
-        tooltip: mark.value === null ? label : `${label}: ${mark.text}`,
+        // 提示逐列一行，缺值的列也列出来，避免看起来像漏了一列。
+        tooltip: [label, ...category.marks.map((mark) => `${columnName(mark.column)}: ${mark.text || '—'}`)].join('\n'),
       }
     }),
   }

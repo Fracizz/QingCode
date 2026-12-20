@@ -7,7 +7,9 @@ import {
   arrayOf, asRecord, commandText, idValue, optionalNumber, positive, safeStringify, scalarText, userMessageClientId,
 } from './conversationPayload'
 import type { ItemView, ThreadView } from './conversationState'
+import { wholeFileDiff } from './fileDiff'
 import { planExitText } from './planMode'
+import { withStepTiming } from './stepTiming'
 import { describeSubagentItem } from './subagents'
 import { splitUserText } from './userText'
 
@@ -188,7 +190,7 @@ export function fileChanges(value: unknown): FileChange[] {
       path: scalarText(record?.path),
       kind: changeKind(record?.kind),
     }
-    if (typeof record?.diff === 'string') change.diff = record.diff
+    if (typeof record?.diff === 'string') change.diff = wholeFileDiff(change.kind, record.diff)
     if (record?.authoritativeDiff === true) change.authoritativeDiff = true
     return change
   })
@@ -199,6 +201,10 @@ function isOutputMarker(change: FileChange): boolean {
 }
 
 export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?: number | null, completionTime?: number | null): ItemView {
+  return withStepTiming(viewFromRaw(raw, index, streaming, timestamp, completionTime), asRecord(raw))
+}
+
+function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?: number | null, completionTime?: number | null): ItemView {
   const item = asRecord(raw)
   if (!item) return { kind: 'other', id: `unknown-${index}`, type: 'unknown', summary: '' }
 
@@ -259,6 +265,7 @@ export function itemViewFromRaw(raw: unknown, index: number, streaming: boolean,
       }
       if (cwd) view.cwd = cwd
       if (item.outputSnapshot === true) view.outputSnapshot = true
+      if (item.background === true) view.background = true
       return view
     }
     case 'fileChange':
@@ -333,7 +340,10 @@ function mergeFileChanges(existing: FileChange[], candidate: FileChange[]): File
 }
 
 export function mergeItemView(existing: ItemView, candidate: ItemView): ItemView {
-  if (existing.id !== candidate.id) return candidate
+  return existing.id === candidate.id ? withStepTiming(mergeViews(existing, candidate), existing) : candidate
+}
+
+function mergeViews(existing: ItemView, candidate: ItemView): ItemView {
   if (existing.kind === 'agent' && candidate.kind === 'agent') {
     return {
       ...existing,

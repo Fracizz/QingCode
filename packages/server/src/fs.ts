@@ -1,12 +1,45 @@
-import { readdir } from 'node:fs/promises'
+import fsp, { readdir } from 'node:fs/promises'
 import os from 'node:os'
 import type { FsEntry } from '@qn/protocol'
 import { nativeAgentCwd } from './workspace/paths'
 
 const MAX_ENTRIES = 2000
 
-export function fsHome(): { path: string } {
-  return { path: os.homedir() }
+const DRIVE_PROBE_TIMEOUT_MS = 500
+// A、B 是软驱盘符，探测可能很慢，直接跳过。
+const DRIVE_LETTERS = 'CDEFGHIJKLMNOPQRSTUVWXYZ'
+
+async function availableBlocks(root: string): Promise<number> {
+  return (await fsp.statfs(root)).bavail
+}
+
+/** 列出可写的 Windows 盘符。光盘和挂载的 ISO 可用空间为 0，不能放项目，一并排除。 */
+export async function listDrives(
+  available: (root: string) => Promise<number> = availableBlocks,
+  timeoutMs = DRIVE_PROBE_TIMEOUT_MS,
+): Promise<string[]> {
+  const found = await Promise.all([...DRIVE_LETTERS].map(async (letter) => {
+    const root = `${letter}:\\`
+    let timer: NodeJS.Timeout | undefined
+    try {
+      // 断开的网络盘可能长时间无响应，超时按不可用处理。
+      const blocks = await Promise.race([
+        available(root),
+        new Promise<number>((resolve) => { timer = setTimeout(() => resolve(0), timeoutMs) }),
+      ])
+      return blocks > 0 ? root : null
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }))
+  return found.filter((root) => root !== null)
+}
+
+export async function fsHome(platform: string = process.platform): Promise<{ path: string; drives?: string[] }> {
+  const path = os.homedir()
+  return platform === 'win32' ? { path, drives: await listDrives() } : { path }
 }
 
 export interface FsListOptions {

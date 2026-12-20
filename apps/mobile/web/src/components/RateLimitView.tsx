@@ -15,6 +15,8 @@ import {
   formatReset,
   claudeHasWindows,
   parseUsageReports,
+  quotaForecastText,
+  quotaPace,
   remainingQuotaPercent,
   severity,
   severityForPercent,
@@ -28,6 +30,8 @@ import {
   unlistedResetCredits,
   type AccountUsage,
   type ClaudeRateLimitSnapshot,
+  type QuotaPace,
+  type RateLimitSnapshot,
   type RateLimitWindow,
   type ResetCredit,
   type UsageReport,
@@ -35,11 +39,11 @@ import {
   t,
 } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, type CSSProperties } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { getGateway } from '../client'
 import { useApp } from '../store'
-import { cachedQuotaReading, displayedQuota } from '../store/quota'
+import { cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
 import { gatewayAvailable } from '../targetConnection'
 import type { AgentKind } from '../types'
 import { useCcusageInstallHint } from './ccusageInstall'
@@ -88,6 +92,8 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, sh
 }) {
   const refreshQuota = useApp((s) => s.refreshClaudeRateLimits)
   const cached = useApp((s) => cachedQuotaReading(s, targetId, 'claude'))
+  const readAt = useApp((s) => quotaReadAt(s, targetId, 'claude'))
+  const blocked = quotaReached(snapshot)
   const [loading, setLoading] = useState(false)
   const [readFailed, setReadFailed] = useState(false)
   const [now, setNow] = useState(() => Date.now())
@@ -130,8 +136,8 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, sh
       <div className="qn-surface qn-quota-card">
         {live ? (
           <>
-            <WindowRow label={t('5 小时')} window={snapshot?.primary ?? null} now={now} />
-            <WindowRow label={t('每周')} window={snapshot?.secondary ?? null} now={now} />
+            <WindowRow label={t('5 小时')} window={snapshot?.primary ?? null} readAt={readAt} blocked={blocked} now={now} />
+            <WindowRow label={t('每周')} window={snapshot?.secondary ?? null} readAt={readAt} blocked={blocked} now={now} />
           </>
         ) : (
           <div>
@@ -247,7 +253,28 @@ export function AgentQuota({ targetId, agent, showUsage }: { targetId: string; a
   )
 }
 
-function WindowRow({ label, window, now }: { label: string; window: RateLimitWindow | null; now: number }) {
+export function quotaReached(snapshot: RateLimitSnapshot | null | undefined): boolean {
+  return Boolean(snapshot?.rateLimitReachedType || snapshot?.spendControlReached)
+}
+
+/** 额度条填充；所剩不多时至少画成一个圆点，避免只剩一丝看不清，用尽时留空。 */
+export function quotaFillStyle(remaining: number, background: string): CSSProperties {
+  return { minWidth: remaining > 0 ? 6 : undefined, width: `${remaining}%`, background }
+}
+
+/** 进度条下方的剩余时间刻度；填充短于刻度表示用得偏快。 */
+export function QuotaTimeTick({ pace }: { pace: QuotaPace | null }) {
+  return pace && <span className="qn-bar-time" style={{ left: `${pace.timeRemainingPercent}%` }} aria-hidden />
+}
+
+/** 刻度的图例，同时给出数值。 */
+export function QuotaTimeLabel({ pace }: { pace: QuotaPace | null }) {
+  return pace && <span className="qn-bar-time-label">{t('剩余时间 {percent}%', { percent: Math.round(pace.timeRemainingPercent) })}</span>
+}
+
+function WindowRow({ label, window, readAt, blocked, now }: {
+  label: string; window: RateLimitWindow | null; readAt: number | null; blocked: boolean; now: number
+}) {
   if (!window) return (
     <div className="qn-quota-window">
       <div className="qn-quota-window-head">
@@ -258,21 +285,30 @@ function WindowRow({ label, window, now }: { label: string; window: RateLimitWin
   )
   const level = severityForPercent(window.usedPercent)
   const remaining = remainingQuotaPercent(window.usedPercent)
+  const pace = quotaPace(window, readAt, now)
+  const forecast = blocked ? null : quotaForecastText(pace, now)
   return (
     <div className="qn-quota-window">
       <div className="qn-quota-window-head">
         <span>{label}</span>
         <span className={`tabular-nums ${toneText(level)}`}>{t('剩余 {percent}%', { percent: Math.round(remaining) })}</span>
       </div>
-      <div className="qn-bar">
-        <div
-          className="qn-bar-fill"
-          style={{ width: `${remaining}%`, background: barColor(level) }}
-        />
+      <div className="qn-bar-scale">
+        <div className="qn-bar">
+          <div
+            className="qn-bar-fill"
+            style={quotaFillStyle(remaining, barColor(level))}
+          />
+        </div>
+        <QuotaTimeTick pace={pace} />
       </div>
       {window.resetsAt !== null && (
-        <div className="qn-quota-sub">{formatReset(window.resetsAt, now)}</div>
+        <div className="qn-quota-sub flex flex-wrap justify-between gap-x-3">
+          <span>{formatReset(window.resetsAt, now)}</span>
+          <QuotaTimeLabel pace={pace} />
+        </div>
       )}
+      {forecast && <div className="qn-quota-sub" data-pace={pace?.pace}>{forecast}</div>}
     </div>
   )
 }
@@ -287,6 +323,7 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
   const entry = useApp((s) => s.rateLimits[targetId])
   const snapshot = useApp((s) => displayedQuota(s, targetId, 'codex'))
   const cached = useApp((s) => cachedQuotaReading(s, targetId, 'codex'))
+  const readAt = useApp((s) => quotaReadAt(s, targetId, 'codex'))
   const session = useApp((s) => s.sessions[sessionKey(targetId, 'codex')])
   const [now, setNow] = useState(() => Date.now())
   const usage = useUsageReport(targetId, 'codex', reportAvailable, showUsage === true)
@@ -302,7 +339,7 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
   const loading = entry?.loading || session?.opening
   const error = session?.openError ?? entry?.error
   const windows = Boolean(snapshot?.primary || snapshot?.secondary)
-  const reached = Boolean(snapshot?.rateLimitReachedType || snapshot?.spendControlReached === true)
+  const reached = quotaReached(snapshot)
   const empty = !windows && !reached && !loading && !error
 
   async function refresh() {
@@ -333,10 +370,12 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
       {(windows || empty || reached) && (
         <div className="qn-surface qn-quota-card">
           {snapshot?.primary && (
-            <WindowRow label={windowLabel(snapshot.primary.windowDurationMins ?? 300)} window={snapshot.primary} now={now} />
+            <WindowRow label={windowLabel(snapshot.primary.windowDurationMins ?? 300)} window={snapshot.primary}
+              readAt={readAt} blocked={reached} now={now} />
           )}
           {snapshot?.secondary && (
-            <WindowRow label={windowLabel(snapshot.secondary.windowDurationMins ?? 10080)} window={snapshot.secondary} now={now} />
+            <WindowRow label={windowLabel(snapshot.secondary.windowDurationMins ?? 10080)} window={snapshot.secondary}
+              readAt={readAt} blocked={reached} now={now} />
           )}
           {empty && <p className="text-sm text-qn-muted">{t('暂无额度数据')}</p>}
           {reached && (

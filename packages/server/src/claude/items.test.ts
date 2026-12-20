@@ -3,6 +3,7 @@ import {
   emptyMapState,
   finishPendingItems,
   mapSdkMessage,
+  markToolApproved,
 } from './items'
 import { fileChangesFromTool, toolResultText, toolUseItem } from './toolItems'
 import { unifiedDiff } from '../agentToolDiff'
@@ -322,6 +323,100 @@ describe('文件改动 diff', () => {
     expect(unifiedDiff('x', '', '')).toContain('--- a/x')
     expect(toolResultText('ok')).toBe('ok')
     expect(toolResultText([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }])).toBe('a\nb')
+  })
+})
+
+describe('编辑结果的真实补丁', () => {
+  const structuredPatch = [{ oldStart: 40, oldLines: 1, newStart: 40, newLines: 1, lines: ['-a', '+b'] }]
+  const run = (name: string, input: Json, extra: Json, block: Json = {}) => {
+    const { state } = mapSdkMessage({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'e', name, input }] } },
+      ctx, emptyMapState())
+    const done = notes({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'e', content: 'ok', ...block }] }, ...extra }, state)
+    return { before: state.toolItems.e!.changes, after: (done.at(-1)!.params.item as Json).changes }
+  }
+
+  it('用真实行号的补丁和类型替换预览', () => {
+    expect(run('Edit', { file_path: 'f', old_string: 'a', new_string: 'b' }, { tool_use_result: { filePath: '/work/f', structuredPatch } }).after)
+      .toEqual([{ path: 'f', kind: { type: 'update', move_path: null }, authoritativeDiff: true,
+        diff: expect.stringContaining('@@ -40,1 +40,1 @@') }])
+    expect(run('Write', { file_path: 'f', content: 'b' }, { tool_use_result: { type: 'update', filePath: 'f', structuredPatch } }).after)
+      .toMatchObject([{ kind: { type: 'update' }, authoritativeDiff: true }])
+  })
+
+  it('新建文件保留全文预览', () => {
+    const { before, after } = run('Write', { file_path: 'f', content: 'b' }, { tool_use_result: { type: 'create', filePath: 'f', structuredPatch: [] } })
+    expect(after).toEqual(before)
+  })
+
+  it('结果缺失、形状不符、报错或无法确定归属时保持预览', () => {
+    const input = { file_path: 'f', old_string: 'a', new_string: 'b' }
+    for (const extra of [{}, { tool_use_result: 'ok' }, { tool_use_result: { filePath: 'f', structuredPatch: [{}] } }]) {
+      const { before, after } = run('Edit', input, extra)
+      expect(after).toEqual(before)
+    }
+    const result = { filePath: 'f', structuredPatch }
+    const failed = run('Edit', input, { tool_use_result: result }, { is_error: true })
+    expect(failed.after).toEqual(failed.before)
+    const several = run('Edit', input, { tool_use_result: result, message: { content: [
+      { type: 'tool_result', tool_use_id: 'x', content: 'ok' }, { type: 'tool_result', tool_use_id: 'e', content: 'ok' }] } })
+    expect(several.after).toEqual(several.before)
+  })
+
+  it('覆盖写入没有真实补丁时不给预览，避免把整份新内容当成新增', () => {
+    for (const structuredPatch of [[], undefined]) {
+      expect(run('Write', { file_path: 'f', content: 'b' }, { tool_use_result: { type: 'update', filePath: 'f', structuredPatch } }).after)
+        .toEqual([{ path: 'f', kind: { type: 'update', move_path: null }, diff: '' }])
+    }
+  })
+})
+
+describe('转入后台的工具', () => {
+  const launch = (name: string, details: unknown, results = ['a']) => {
+    const { state } = mapSdkMessage({ type: 'assistant', message: { id: 'm', content: [{ type: 'tool_use', id: 'a', name, input: {} }] } },
+      ctx, emptyMapState())
+    return mapSdkMessage({ type: 'user', tool_use_result: details, message: { content:
+      results.map((id) => ({ type: 'tool_result', tool_use_id: id, content: 'ok' })) } }, ctx, state).state
+  }
+
+  it('命令和子代理的启动回执带标记，子代理之后的活动更新仍保留', () => {
+    expect(launch('Bash', { backgroundTaskId: 'task' }).toolItems.a).toMatchObject({ status: 'completed', background: true })
+    const agent = launch('Agent', { status: 'async_launched' })
+    expect(agent.toolItems.a).toMatchObject({ status: 'completed', background: true })
+    expect(notes({ type: 'assistant', parent_tool_use_id: 'a', message: { content: [{ type: 'tool_use', id: 'inner', name: 'Read', input: {} }] } }, agent)
+      .at(-1)!.params.item).toMatchObject({ background: true, activity: [{ id: 'inner' }] })
+  })
+
+  it('普通结果、其他工具或一条消息里有多个结果时不标记', () => {
+    for (const [name, details, results] of [
+      ['Bash', undefined], ['Bash', 'ok'], ['Bash', { stdout: '' }], ['Agent', { status: 'completed' }],
+      ['Read', { backgroundTaskId: 'task', status: 'async_launched' }],
+      ['Bash', { backgroundTaskId: 'task' }, ['a', 'x']], ['Agent', { status: 'async_launched' }, ['x', 'a']],
+    ] as [string, unknown, string[]?][]) expect(launch(name, details, results).toolItems.a).not.toHaveProperty('background')
+  })
+})
+
+describe('markToolApproved', () => {
+  const started = (name: string) => mapSdkMessage({ type: 'assistant', message: { id: 'm', content: [
+    { type: 'tool_use', id: 'a', name, input: {} }] } }, ctx, emptyMapState()).state
+  const result = { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }] } }
+
+  it('完成时带上答复时间，未经审批的工具没有', () => {
+    const completed = (state: ReturnType<typeof started>) => notes(result, state).at(-1)!.params.item
+    expect(completed(markToolApproved(started('Bash'), 'a', 5000))).toMatchObject({ status: 'completed', startedAtMs: 5000 })
+    expect(completed(started('Bash'))).not.toHaveProperty('startedAtMs')
+  })
+
+  it('子代理卡片收到内部活动后仍保留答复时间', () => {
+    const state = mapSdkMessage({ type: 'assistant', parent_tool_use_id: 'a', message: { content: [
+      { type: 'tool_use', id: 'inner', name: 'Read', input: {} }] } }, ctx, markToolApproved(started('Agent'), 'a', 5000)).state
+    expect(state.toolItems.a).toMatchObject({ startedAtMs: 5000, activity: [{ id: 'inner' }] })
+  })
+
+  it('没有对应条目或条目已结束时原样返回', () => {
+    const state = started('Bash')
+    expect(markToolApproved(state, 'missing', 5000)).toBe(state)
+    const done = mapSdkMessage(result, ctx, state).state
+    expect(markToolApproved(done, 'a', 5000)).toBe(done)
   })
 })
 

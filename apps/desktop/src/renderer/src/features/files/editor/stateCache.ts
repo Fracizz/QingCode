@@ -8,9 +8,10 @@ import type { EditorView } from '@codemirror/view'
 export type EditorHooks = {
   onChange: (text: string) => void
   onSave: () => void
+  onShowChanges: () => void
 }
 
-let activeHooks: EditorHooks = { onChange: () => {}, onSave: () => {} }
+let activeHooks: EditorHooks = { onChange: () => {}, onSave: () => {}, onShowChanges: () => {} }
 
 export function setEditorHooks(hooks: EditorHooks): void {
   activeHooks = hooks

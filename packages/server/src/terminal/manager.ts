@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, TERMINAL_EFFORT_LEVELS, isAgentSessionId, type AgentKind } from '@qn/protocol'
+import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, TERMINAL_EFFORT_LEVELS, isAgentSessionId, isTerminalTaskAction, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmParams, TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -305,7 +305,7 @@ async function defaultCheckCwd(cwd: string): Promise<void> {
 
 /** 状态的比较键；无状态为空串。 */
 function statusKey(status: TermAgentStatus | undefined): string {
-  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0]) : ''
+  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0, !!status.repeat]) : ''
 }
 
 function confirmedIdle(status: TermAgentStatus | undefined): boolean {
@@ -588,6 +588,7 @@ export class TerminalManager {
       ...(chat.effortStatus ? { effortStatus: true as const } : {}),
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
+      ...(chat.stopTask ? { stopTask: true as const } : {}),
       decision: current.answerable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
       ...(liveReply ? { liveReply } : {}),
@@ -701,7 +702,8 @@ export class TerminalManager {
     if (term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
-    if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt') this.flush(term)
+    if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt' ||
+      isTerminalTaskAction(params.action)) this.flush(term)
     const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
     // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
     this.notifyChat(term)
@@ -761,6 +763,8 @@ export class TerminalManager {
     term.cols = cols
     term.rows = rows
     term.passiveAt = this.now()
+    // 连续拖动面板会让 CLI 不停重绘，不能当成在工作，否则停手后会误报完成。
+    term.activity.input(this.now())
     const evt: TermResizedEvt = { termId, cols, rows, by: ctx.clientId }
     this.broadcast(term, 'term.resized', evt)
     return { applied: true, cols, rows }
@@ -860,6 +864,7 @@ export class TerminalManager {
     const version = namedFork || (agent?.kind === 'claude' && this.claudeHooks)
       ? await versionProbe(executable).catch(() => undefined) : undefined
     const effortStatusSince = AGENT_CAPABILITIES.claude.terminalEffortStatusSince
+    const stopTaskSince = AGENT_CAPABILITIES.claude.terminalStopTaskSince
     // 启动快时 SessionStart 可能先于 spawn 返回，聊天输入仍需这次会话确认。
     let startup: ClaudeHookEvent | undefined
     let hookTarget: Terminal | null = null
@@ -964,6 +969,7 @@ export class TerminalManager {
         AGENT_CAPABILITIES.claude.terminalPromptStash && claudeVersionReaches(version, '2.1.331') === true,
         // 续接或分支沿用原会话配置，只有新建会话才知道本次启动用的模型。
         agent.from ? undefined : agent.model ?? CLAUDE_DEFAULT_MODEL,
+        !!stopTaskSince && claudeVersionReaches(version, stopTaskSince) === true,
       ) } : {}),
       forkTranscript,
       hookLease,

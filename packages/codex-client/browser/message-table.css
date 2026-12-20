@@ -4,7 +4,7 @@
   margin-block: 0.75em;
   overflow: hidden;
   border: 1px solid var(--color-qn-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--qn-block-radius, var(--radius-lg));
 }
 
 .qn-message-table-toolbar {
@@ -90,7 +90,15 @@
   min-height: min(6rem, 35dvh);
 }
 
+/*
+ * 多列图的配色：首列沿用强调色，其余取头像色板里彼此最易分辨的三种。
+ * 在深色、灰色、浅色的页面底上对比度均 ≥ 3:1，另用形状标识，不只靠颜色。
+ */
 .qn-table-chart {
+  --qn-chart-1: var(--color-qn-accent);
+  --qn-chart-2: var(--color-qn-avatar-3);
+  --qn-chart-3: color-mix(in srgb, var(--color-qn-avatar-11) 85%, var(--color-qn-text));
+  --qn-chart-4: var(--color-qn-avatar-2);
   flex: none;
   padding: 12px clamp(8px, 2vw, 12px);
 }
@@ -179,7 +187,6 @@
   width: 100%;
   height: auto;
   margin-inline: auto;
-  fill: var(--color-qn-accent);
 }
 
 .qn-table-chart-axes line {
@@ -197,8 +204,127 @@
 
 .qn-table-chart-line {
   fill: none;
-  stroke: var(--color-qn-accent);
   stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+/* 折线交叉处用底色描边把标记和线分开。 */
+.qn-table-chart-point {
+  stroke: var(--color-qn-bg);
+  stroke-width: 1.5;
+  paint-order: stroke;
+}
+
+.qn-table-chart-hit {
+  fill: transparent;
+}
+
+.qn-table-chart-category[data-active] > .qn-table-chart-hit {
+  fill: color-mix(in srgb, var(--color-qn-text) 10%, transparent);
+}
+
+@media (hover: hover) {
+  .qn-table-chart-category:hover > .qn-table-chart-hit {
+    fill: color-mix(in srgb, var(--color-qn-text) 7%, transparent);
+  }
+}
+
+.qn-table-chart-marker {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.qn-table-chart .qn-table-chart-series,
+.qn-table-chart-readout {
+  max-width: 510px;
+  margin: 0 auto 8px;
+  color: var(--color-qn-text);
+  font-size: 0.875em;
+}
+
+.qn-table-chart .qn-table-chart-series {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.qn-table-chart .qn-table-chart-series > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.qn-table-chart-readout > div {
+  min-height: 1.5em;
+  color: var(--color-qn-muted);
+  overflow-wrap: anywhere;
+}
+
+.qn-table-chart .qn-table-chart-readout > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qn-table-chart .qn-table-chart-readout li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.qn-table-chart-readout li > :last-child {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.qn-table-chart-values {
+  grid-column: 1 / -1;
+}
+
+.qn-table-chart-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qn-table-chart-options > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 44px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-qn-text) 7%, transparent);
+  color: var(--color-qn-muted);
+  cursor: default;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.qn-table-chart-options > button[aria-pressed="true"] {
+  background: var(--color-qn-control-active, var(--color-qn-active));
+  color: var(--color-qn-text);
+}
+
+.qn-table-chart-options > button:disabled {
+  opacity: 0.5;
+}
+
+.qn-table-chart-options > button:focus-visible {
+  outline: 2px solid var(--color-qn-outline-hover);
+  outline-offset: 1px;
 }
 
 .qn-table-chart-pie {

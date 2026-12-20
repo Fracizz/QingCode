@@ -151,3 +151,16 @@ it('服务端待答数过期时限制自动补读，允许手动继续', async (
   await act(() => vi.advanceTimersByTimeAsync(150))
   expect(load).toHaveBeenCalledTimes(4)
 })
+
+it('标题只出现一次，MCP 表单用来源作标题', async () => {
+  const request = (method: string, title: string): ApprovalView => ({
+    requestId: 0, threadId: 't', kind: 'other', method, title, detail: '', raw: {},
+    questions: [{ id: 'a', header: '', question: '输入', multiSelect: false, isSecret: false, isOther: true, options: [] }],
+  })
+  const render = (approval: ApprovalView) => act(() => root.render(<Chat items={[]} approvals={[approval]} />))
+  await render(request('item/tool/requestUserInput', 'Agent 需要你的回答'))
+  expect(toggle().textContent).toBe('等待回答')
+  expect(host.textContent).not.toContain('Agent 需要你的回答')
+  await render(request('mcpServer/elicitation/request', 'MCP 服务请求'))
+  expect(toggle().textContent).toBe('MCP 服务请求')
+})

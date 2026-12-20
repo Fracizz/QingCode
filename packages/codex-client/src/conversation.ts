@@ -16,6 +16,7 @@ import {
   type ConversationState, type ItemView, type ThreadView, type TurnRetry,
 } from './conversationState'
 import { parsePlan } from './plan'
+import { withStepTiming } from './stepTiming'
 import { subagentThreadMetadata } from './subagents'
 import { isThreadOutcome, threadActivityFromStatus } from './threadStatus'
 import { turnRetryLabel } from './turnDiagnostics'
@@ -26,7 +27,7 @@ export { mergeSubagentHistory, userItemFromInput } from './conversationItems'
 export {
   addOptimisticUser, applyBackgroundTaskList, applyEarlierPlan, availablePromptSuggestion, backgroundTaskLabel,
   clearDraftThread, DRAFT_THREAD_ID, dropOptimisticUsers, emptyState, failActiveThreads, interruptTurnIdOf, linkOptimisticUserToTurn,
-  markOptimisticUserFailed, moveOptimisticUsers, noteTurnConfig,
+  markOptimisticUserFailed, moveOptimisticUsers, noteTurnConfig, turnStartMs,
   type ApprovalDecision, type ApprovalView, type ConversationState, type ItemView, type LoadableThread,
   type ThreadView, type TurnMeta, type TurnRetry,
 } from './conversationState'
@@ -73,7 +74,7 @@ function withItem(
   })
 }
 
-function mergeTurnItems(thread: ThreadView, turn: unknown, streaming: boolean): ThreadView {
+function mergeTurnItems(thread: ThreadView, turn: unknown, streaming: boolean, startObserved = false): ThreadView {
   const record = asRecord(turn)
   if (!record) return thread
   const ids: string[] = []
@@ -89,7 +90,7 @@ function mergeTurnItems(thread: ThreadView, turn: unknown, streaming: boolean): 
   }
   const updated = items === thread.items ? thread : { ...thread, items }
   const plan = parsePlan(record.plan, idValue(record.id))
-  return upsertTurnMeta(plan ? { ...updated, plan } : updated, idValue(record.id), { record, itemIds: ids })
+  return upsertTurnMeta(plan ? { ...updated, plan } : updated, idValue(record.id), { record, itemIds: ids, startObserved })
 }
 
 /** 清掉回退边界之后的条目，避免等待历史重读时还显示旧回复。 */
@@ -264,7 +265,7 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
           activeTurnId: turnId || current.activeTurnId,
         }
         delete next.promptSuggestion
-        return mergeTurnItems(next, params.turn, true)
+        return mergeTurnItems(next, params.turn, true, true)
       })
     }
     case 'turn/completed': {
@@ -305,15 +306,19 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       return withItem(
         s,
         params,
-        () => started,
-        (existing) => started.kind === 'user' ? mergeItemView(existing, started) : started,
+        () => withStepTiming(started, { startedAtMs: params.startedAtMs }),
+        (existing) => {
+          if (started.kind === 'user') return mergeItemView(existing, started)
+          // Claude、pi 更新进度时会重发开始通知，只认第一次的时间。中途打开的对话没收到第一次，重发的时刻不是开始时间。
+          return withStepTiming(started, 'startedAtMs' in existing ? { startedAtMs: existing.startedAtMs } : undefined)
+        },
         true,
       )
     }
     case 'item/completed': {
       const rawItem = params.item
       const completedAtMs = positive(params.completedAtMs)
-      const completed = itemViewFromRaw(rawItem, 0, false, completedAtMs, completedAtMs)
+      const completed = withStepTiming(itemViewFromRaw(rawItem, 0, false, completedAtMs, completedAtMs), { completedAtMs })
       return withItem(
         s,
         params,

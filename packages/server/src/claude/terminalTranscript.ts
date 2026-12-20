@@ -15,6 +15,7 @@ import { ClaudeTranscriptPaths, isClaudeSessionId } from './transcriptPath'
 import { defaultAutoCompactWindow, defaultModelWindow } from './contextWindows'
 import { tokenBreakdown } from './tokenUsage'
 import { readSubagents } from './terminalSubagentFiles'
+import { DIFF_CHARS, structuredDiff, toolResultChange } from './toolResultChange'
 
 const transcripts = new ClaudeTranscriptPaths()
 const cursorKey = randomBytes(32)
@@ -32,7 +33,6 @@ const MODEL_SCAN_BYTES = 16 * 1024 * 1024
 /** 首次查找后台任务结束通知时回看的范围 */
 const TASK_END_SCAN_BYTES = 2 * 1024 * 1024
 const ANCHOR_BYTES = 4096
-const DIFF_CHARS = 32_768
 const MAX_COMMAND_FILES = 200
 
 type Direction = 'before' | 'after'
@@ -227,7 +227,8 @@ function toolEntry(id: string, block: JsonRecord, row: JsonRecord): Tool | undef
   const toolId = identifier(block.id)
   const name = identifier(block.name)
   if (!toolId || !name) return
-  const tool: Tool = { kind: 'tool', id, toolId, name }
+  const at = Date.parse(string(row.timestamp) ?? '')
+  const tool: Tool = { kind: 'tool', id, toolId, name, ...(Number.isFinite(at) ? { at } : {}) }
   const input = record(block.input)
   if (name === 'Bash' || name === 'PowerShell') {
     tool.command = clip(string(input?.command) ?? name)
@@ -255,31 +256,6 @@ function toolEntry(id: string, block: JsonRecord, row: JsonRecord): Tool | undef
     })
   }
   return tool
-}
-
-function structuredDiff(hunks: unknown, filePath: string): string | undefined {
-  if (!Array.isArray(hunks) || !hunks.length || hunks.length > 40) return
-  const diff = [`--- a/${filePath}`, `+++ b/${filePath}`]
-  let length = diff.join('\n').length
-  for (const value of hunks) {
-    const hunk = record(value)
-    if (!hunk) return
-    const { oldStart, oldLines, newStart, newLines, lines } = hunk
-    if (![oldStart, oldLines, newStart, newLines].every((n) =>
-      typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) || !Array.isArray(lines)) return
-    const header = `@@ -${oldStart},${oldLines} +${newStart},${newLines} @@`
-    diff.push(header)
-    length += header.length + 1
-    for (const value of lines) {
-      if (typeof value !== 'string') return
-      const line = value.replace(/\r$/, '')
-      if (!/^[ +\-\\]/.test(line) || /[\r\n]/.test(line)) return
-      length += line.length + 1
-      if (length > DIFF_CHARS) return
-      diff.push(line)
-    }
-  }
-  if (length <= DIFF_CHARS) return diff.join('\n')
 }
 
 function questionAnswers(details?: JsonRecord): ToolResult['answers'] {
@@ -366,7 +342,8 @@ function toolResult(id: string, block: JsonRecord, details?: JsonRecord, timesta
       return visible.trim() ? [clip(visible)] : []
     }).join('\n')
   const text = blockText(block.content)
-  const result: ToolResult = { kind: 'toolResult', id, toolId, text: clip(output || text) }
+  const at = Date.parse(string(timestamp) ?? '')
+  const result: ToolResult = { kind: 'toolResult', id, toolId, text: clip(output || text), ...(Number.isFinite(at) ? { at } : {}) }
   const answers = questionAnswers(details)
   if (answers) result.answers = answers
   if (details?.status === 'async_launched') result.background = true
@@ -384,19 +361,12 @@ function toolResult(id: string, block: JsonRecord, details?: JsonRecord, timesta
   }
   const taskId = identifier(details?.backgroundTaskId)
   if (taskId) {
-    const startedAt = Date.parse(string(timestamp) ?? '')
-    result.backgroundTask = { id: taskId, ...(Number.isFinite(startedAt) ? { startedAt } : {}) }
+    result.backgroundTask = { id: taskId, ...(Number.isFinite(at) ? { startedAt: at } : {}) }
   }
   const fileChanges = commandFileChanges(details?.bashEditDiff)
   if (fileChanges) result.fileChanges = fileChanges
-  const file = string(details?.filePath)
-  if (file && file.length <= 4096) {
-    const kind = details?.type
-    const diff = structuredDiff(details?.structuredPatch, file)
-    if (diff || kind === 'create' || kind === 'update') {
-      result.change = { path: file, kind: kind === 'create' ? 'add' : 'update', ...(diff ? { diff, authoritativeDiff: true } : {}) }
-    }
-  }
+  const change = toolResultChange(details)
+  if (change) result.change = change
   return result
 }
 

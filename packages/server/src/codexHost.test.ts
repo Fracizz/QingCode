@@ -57,6 +57,7 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
     }
     if (method === 'thread/backgroundTerminals/terminate') {
       terminalStops.push(params);
+      if (terminals.some((terminal) => terminal.processId === params.processId && terminal.command === 'stubborn')) return send({ id, result: { terminated: false } });
       const remaining = terminals.filter((terminal) => terminal.threadId !== params.threadId || terminal.processId !== params.processId);
       const terminated = remaining.length !== terminals.length;
       terminals = remaining;
@@ -196,6 +197,10 @@ it('协商后台终端后按会话同步分页快照与原始条目，并用官�
     await expect(request('stops', 'test/terminalStops')).resolves.toMatchObject({ result: [{ threadId: 'thread', processId: '1' }] })
     await expect(request('other', 'qingcode/backgroundTasks/list', { threadId: 'other' }))
       .resolves.toMatchObject({ result: { tasks: [task('1', 'git status')] } })
+    // 官方接口回报未终止时，仍在列表中的任务按失败处理，已自行结束的不报错。
+    await request('seed-stubborn', 'test/terminals', { terminals: [terminal('thread', '9', 'stubborn')] })
+    await expect(request('stubborn', 'qingcode/backgroundTasks/stop', { threadId: 'thread', taskId: '9' })).resolves.toMatchObject({ error: { code: -32000 } })
+    await expect(request('gone', 'qingcode/backgroundTasks/stop', { threadId: 'thread', taskId: '8' })).resolves.toMatchObject({ result: {} })
   } finally {
     host.shutdown()
   }

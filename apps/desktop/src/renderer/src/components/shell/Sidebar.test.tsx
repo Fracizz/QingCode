@@ -239,7 +239,7 @@ it.each([
   }
 })
 
-it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async () => {
+it('点击 Windows 侧栏品牌标识会打开软件更新并重新检查', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const check = vi.fn().mockResolvedValue(null)
   vi.stubGlobal('qn', { platform: 'win32', version: async () => '0.0.5-beta.2', requestPort: vi.fn(), updates: { check } })
@@ -256,11 +256,12 @@ it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async (
     expect(check).toHaveBeenCalledOnce()
     expect(document.querySelector('[role="dialog"]')).toBeNull()
 
-    const version = host.querySelector<HTMLButtonElement>('button[aria-label="v0.0.5-beta.2 · 检查更新"]')!
-    expect(version.textContent).toBe('v0.0.5-beta.2')
-    await act(() => version.focus())
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('检查更新')
-    await act(() => version.click())
+    const brand = host.querySelector<HTMLButtonElement>('button[aria-label="QingCode v0.0.5-beta.2 · 检查更新"]')!
+    expect(brand.textContent).toBe('QingCode')
+    expect(brand.querySelector('svg')).not.toBeNull()
+    await act(() => brand.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('v0.0.5-beta.2 · 检查更新')
+    await act(() => brand.click())
     expect(check).toHaveBeenCalledTimes(2)
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前已是最新版本。')
   } finally {

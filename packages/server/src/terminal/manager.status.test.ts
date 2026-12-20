@@ -1721,6 +1721,43 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('完成后切换思考强度引起的短暂运行不算新一轮完成，真正的下一轮照常上报', async () => {
+    const { manager, handlers } = hookManager()
+    const c = makeCtx(1)
+    await manager.open(req({ agent: { kind: 'claude' } }), c.ctx)
+    const pty = ptys[0]!
+    handlers[0]!({ name: 'UserPromptSubmit' })
+    pty.emitData('\x1b]0;◐ hi\x07')
+    handlers[0]!({ name: 'Stop' })
+    pty.emitData('\x1b]0;✳ hi\x07')
+    expect(c.activity().at(-1)?.status).toEqual({ state: 'done', source: 'hook' })
+    pty.emitData('\x1b]0;◐ hi\x07')
+    pty.emitData('\x1b]0;✳ hi\x07')
+    expect(c.activity().at(-1)?.status).toEqual({ state: 'done', repeat: true, source: 'hook' })
+    handlers[0]!({ name: 'UserPromptSubmit' })
+    handlers[0]!({ name: 'Stop' })
+    expect(c.activity().at(-1)?.status).toEqual({ state: 'done', source: 'hook' })
+    manager.shutdown()
+  })
+
+  it('连续改尺寸引起的重绘不算 Codex 在工作', async () => {
+    const manager = makeManager()
+    const c = makeCtx(1)
+    const { termId } = await manager.open(req({ agent: { kind: 'codex' } }), c.ctx)
+    manager.write(termId, Buffer.from('hi\r'))
+    clock += 10_000
+    for (let step = 0; step < 40; step++) {
+      manager.resize(termId, 80 + step, 24, c.ctx)
+      clock += 50
+      ptys[0]!.emitData('redraw')
+      clock += 50
+    }
+    clock += 5000
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(c.activity().map((event) => event.status?.state)).not.toContain('done')
+    manager.shutdown()
+  })
+
   it('运行中按 Esc、标题转为空闲后回到空闲', async () => {
     const { manager, handlers } = hookManager()
     const c = makeCtx(1)

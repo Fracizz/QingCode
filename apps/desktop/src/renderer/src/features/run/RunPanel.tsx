@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownToLine,
   Copy,
@@ -23,12 +23,11 @@ import { Tip } from '../../components/primitives'
 import { StatusDot } from '../../components/StatusDot'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
-import { WebLink } from '../files/LinkMenu'
 import { openFile } from '../workspace/openers'
 import { useProjects } from '../../store/projects'
 import { openBrowserPreview } from '../../store/browserPreview'
 import { isPathUntrusted, useCwdUntrusted } from '../../store/projectTrust'
-import { styleToCss } from './ansi'
+import { OutputLine, outputUrl, outputUrlPattern } from './OutputLine'
 import { outputText, type OutputSegment } from './outputModel'
 import { RunConfigEditor } from './RunConfigEditor'
 import { discoverProject, type DiscoveryResult } from './runConfigIo'
@@ -693,29 +692,18 @@ function RunOutputArea({
         <div className="whitespace-pre-wrap break-all text-qn-prose">
           {output?.lines.map((line) => (
             <div key={line.id}>
-              <Segments segments={line.segments} targetId={targetId} cwd={active.cwd} />
+              {line.segments.length ? <OutputLine segments={line.segments} targetId={targetId} cwd={active.cwd} /> : ' '}
             </div>
           ))}
           {output && output.current.length > 0 && (
             <div>
-              <Segments segments={output.current} targetId={targetId} cwd={active.cwd} />
+              <OutputLine segments={output.current} targetId={targetId} cwd={active.cwd} />
             </div>
           )}
         </div>
       </div>
     </div>
   )
-}
-
-const outputUrlPattern = /(?<![\w/])https?:\/\/[^\s<>"'`\\，。；！？、（）【】]+/gi
-
-function outputUrl(candidate: string): string {
-  const href = candidate.replace(/[.,;!?]+$/, '')
-  // 日志常用括号包住链接，保留网址本身成对的括号。
-  return href.replace(/\)+$/, (closing) => {
-    const extra = href.split(')').length - href.split('(').length
-    return closing.slice(Math.max(0, extra))
-  })
 }
 
 function findRunPreviewUrl(lines: readonly { segments: OutputSegment[] }[], current: OutputSegment[]): string | undefined {
@@ -732,50 +720,3 @@ function findRunPreviewUrl(lines: readonly { segments: OutputSegment[] }[], curr
     }
   }
 }
-
-const Segments = memo(function Segments({ segments, targetId, cwd }: { segments: OutputSegment[]; targetId: string; cwd: string }) {
-  if (segments.length === 0) return <>{' '}</>
-
-  // ANSI 切色可能发生在网址中间。按整行找链接，再按同一偏移取带样式的文字。
-  const text = segments.map((segment) => segment.text).join('')
-  let segmentIndex = 0
-  let segmentOffset = 0
-  let offset = 0
-  const takeUntil = (end: number): ReactNode[] => {
-    const parts: ReactNode[] = []
-    while (offset < end) {
-      const segment = segments[segmentIndex]!
-      const length = Math.min(end - offset, segment.text.length - segmentOffset)
-      parts.push(
-        <span
-          key={offset}
-          style={styleToCss(segment.style) as CSSProperties}
-          className={segment.err && !segment.style.fg ? 'text-qn-danger/90' : undefined}
-        >
-          {segment.text.slice(segmentOffset, segmentOffset + length)}
-        </span>,
-      )
-      offset += length
-      segmentOffset += length
-      if (segmentOffset === segment.text.length) {
-        segmentIndex++
-        segmentOffset = 0
-      }
-    }
-    return parts
-  }
-
-  const parts: ReactNode[] = []
-  for (const match of text.matchAll(outputUrlPattern)) {
-    const href = outputUrl(match[0])
-    if (!isWebLink(href)) continue
-    parts.push(takeUntil(match.index))
-    parts.push(
-      <WebLink key={match.index} href={href} previewContext={{ targetId, cwd }} className="text-qn-accent underline underline-offset-2">
-        {takeUntil(match.index + href.length)}
-      </WebLink>,
-    )
-  }
-  parts.push(takeUntil(text.length))
-  return <>{parts}</>
-})

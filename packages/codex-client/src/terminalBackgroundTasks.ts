@@ -1,8 +1,8 @@
 import type { TerminalTaskEnd, TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import type { BackgroundTaskView } from './agentControls'
 
-/** startedAt 取自目标机的会话记录，用来排除上一个 CLI 进程留下的任务。 */
-export type TerminalBackgroundTask = BackgroundTaskView & { startedAt?: number }
+/** startedAt 取自目标机的会话记录，用来排除上一个 CLI 进程留下的任务。command 用来在 CLI 的任务面板里核对是哪一项。 */
+export type TerminalBackgroundTask = BackgroundTaskView & { startedAt?: number; command?: string }
 
 /** 合并新收到的结束通知，同一任务以先收到的为准。没有新内容时返回原数组。 */
 export function mergeTaskEnds(current: readonly TerminalTaskEnd[], incoming: readonly TerminalTaskEnd[] | undefined): readonly TerminalTaskEnd[] {
@@ -26,7 +26,7 @@ export function terminalBackgroundTasks(
     const tool = tools.get(entry.toolId)
     tasks.set(id, {
       id, type: 'local_bash', description: tool?.description || tool?.command || '',
-      ...(tool ? { itemId: tool.id } : {}), ...(startedAt !== undefined ? { startedAt } : {}),
+      ...(tool ? { itemId: tool.id } : {}), ...(tool?.command ? { command: tool.command } : {}), ...(startedAt !== undefined ? { startedAt } : {}),
     })
   }
   return tasks.size ? [...tasks.values()] : undefined

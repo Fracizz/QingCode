@@ -406,6 +406,14 @@ export function formatTime(ms: number): string {
   return date.toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
+/** 列表里的时间：今天只写时刻，昨天写「昨天」，更早沿用日期加时刻。 */
+export function formatListTime(ms: number, now = Date.now()): string {
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000)
+  if (!(ms > 0) || (days !== 0 && days !== 1)) return formatTime(ms)
+  const clock = new Date(ms).toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN', { hour: '2-digit', minute: '2-digit' })
+  return days === 0 ? clock : t('昨天 {clock}', { clock })
+}
+
 /** §12 的引用格式：多行逐行加 "> "，评论可空，注释块与正文之间空一行。 */
 export function quoteText(value: string): string {
   return value

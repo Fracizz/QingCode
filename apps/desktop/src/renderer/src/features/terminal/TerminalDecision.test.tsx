@@ -191,3 +191,28 @@ it.each([false, true])('恢复方式和计划审批的选项直接发送所选�
   click('继续规划')
   expect(respond).toHaveBeenLastCalledWith('cancel')
 })
+
+it.each([false, true])('固定面板内不再套卡片，保留题签和笔形入口，手机 %s', (mobile) => {
+  const decision: TerminalDecisionView = {
+    kind: 'question', title: '通知方式', detail: '怎么通知？', singleChoice: true, revision: 'a',
+    options: [{ value: '1', label: '发到群里' }, { value: '2', label: '自定义回答', other: true }],
+  }
+  act(() => root.render(<TerminalDecision embedded decision={decision} busy={false} mobile={mobile} onRespond={respond} onTerminal={terminal} />))
+  expect(document.querySelector('section, [data-pending-card]')).toBeNull()
+  expect(document.body.textContent).toContain('通知方式怎么通知？')
+  expect(document.body.textContent).not.toContain('等待回答')
+  expect(document.querySelectorAll('[role="radio"]')).toHaveLength(1)
+  expect(document.querySelector('.qn-question-actions')?.textContent).toBe('前往终端提交回答')
+  click('自定义回答')
+  expect(respond).toHaveBeenCalledExactlyOnceWith('2')
+})
+
+it('审批原文里带行号的增删行加底色，文字和空白不变', () => {
+  const detail = 'src/a.ts\n 11  const a = 1\n 12 -const b = 2\n 12 +const b = 3\n - 普通列表\n3 * 1 = 2'
+  for (const mobile of [false, true]) {
+    render({ detail, revision: String(mobile) }, false, mobile)
+    expect(document.querySelector('pre')?.textContent).toBe(detail)
+    expect(Array.from(document.querySelectorAll('pre span'), (line) => [line.textContent, line.className])).toEqual([
+      [' 12 -const b = 2\n', 'bg-qn-danger/15'], [' 12 +const b = 3\n', 'bg-qn-ok/15']])
+  }
+})

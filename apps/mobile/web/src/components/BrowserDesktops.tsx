@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { Monitor, Plus, QrCode, Trash2 } from 'lucide-react'
+import { ChevronRight, Monitor, Plus, QrCode, Trash2 } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
 import { browserDesktopLink, MAX_BROWSER_DESKTOPS, readBrowserDesktops, saveBrowserDesktops } from '../browserDesktops'
 import { Button, Dialog, Field, Note } from './ui'
@@ -81,9 +81,13 @@ export function BrowserDesktops() {
         </section>
       )}
       {!open && error && <Note message={error} tone="error" onClose={() => setError(null)} />}
-      <Button variant="ghost" className="qn-connection-add" onClick={() => { setAddress(''); setError(null); setOpen(true) }}>
-        <Plus size={17} aria-hidden />{t('添加其他电脑')}
-      </Button>
+      <div className="qn-list-group qn-connection-actions">
+        <button type="button" className="qn-row-trigger" aria-haspopup="dialog" onClick={() => { setAddress(''); setError(null); setOpen(true) }}>
+          <span className="qn-connection-icon" aria-hidden><Plus size={20} strokeWidth={1.75} /></span>
+          <span className="qn-row-copy qn-list-primary">{t('添加其他电脑')}</span>
+          <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
+        </button>
+      </div>
       {open && (
         <Dialog title={t('添加其他电脑')} onClose={() => { if (!scanning) { setOpen(false); setError(null) } }}>
           <form onSubmit={add}>

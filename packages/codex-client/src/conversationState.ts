@@ -7,6 +7,7 @@ import type { BackgroundTaskView } from './agentControls'
 import { finalizeItems } from './conversationItems'
 import { errorText, positive, type JsonRecord } from './conversationPayload'
 import type { PlanView } from './plan'
+import type { StepTiming } from './stepTiming'
 import type { SubagentItemView, SubagentThreadMetadata } from './subagents'
 import type { UserInputQuestion } from './userInput'
 import { isActiveThread, isThreadOutcome, threadActivityFromStatus, type ThreadActivity, type ThreadOutcome } from './threadStatus'
@@ -56,6 +57,8 @@ export type TurnMeta = {
   error?: string
   /** 客户端首次确认轮次开始的时间，不受 SSH 目标的时钟偏差影响。 */
   observedStartAtMs?: number
+  /** 实时收到了开始通知，observedStartAtMs 就是开始时间。中途打开的轮次没有此标记。 */
+  startObserved?: true
   startedAtMs: number | null
   durationMs: number | null
   itemIds: string[]
@@ -101,14 +104,16 @@ export type ItemView =
   | { kind: 'agent'; id: string; text: string; streaming: boolean; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
+    /** 已转入后台。结果只是启动回执，计时不代表命令的运行时长。 */
+    background?: true
     /** 命令执行期间改动的文件，仅 Claude 终端记录提供。 */
-    fileChanges?: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[] }
+    fileChanges?: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[] } & StepTiming
   | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[]; status: string }
   | SubagentItemView
   | { kind: 'backgroundTask'; id: string; taskId?: string; runId?: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }
   /** plan 仅退出计划模式的工具条目带有：待批准的完整计划。 */
   | { kind: 'other'; id: string; type: string; summary: string; status?: string; plan?: string;
-    toolDetails?: { name: string; result: string } }
+    toolDetails?: { name: string; result: string } } & StepTiming
   /** 本机提示的 anchor 为对应用户消息 ID；带 tone 的通知来自 Agent。 */
   | { kind: 'notice'; id: string; text: string; anchor?: string; tone?: 'info' | 'warning' | 'error'; images?: string[]; persistent?: true }
 
@@ -385,7 +390,7 @@ export function withStatus(s: ConversationState, id: string, value: unknown): Co
 export function turnMeta(
   existing: TurnMeta | undefined,
   turnId: string,
-  patch: { record?: JsonRecord | null; itemIds?: string[]; error?: string },
+  patch: { record?: JsonRecord | null; itemIds?: string[]; error?: string; startObserved?: boolean },
 ): TurnMeta {
   const record = patch.record ?? null
   const promptSuggestionTurnId = typeof record?.promptSuggestionTurnId === 'string'
@@ -394,9 +399,13 @@ export function turnMeta(
   const error = outcome === 'completed' ? undefined : patch.error ?? errorText(record?.error) ?? existing?.error
   const observedStartAtMs = outcome ? undefined
     : existing?.observedStartAtMs ?? (record?.status === 'inProgress' ? Date.now() : undefined)
+  const startObserved = observedStartAtMs !== undefined &&
+    (existing?.startObserved || (patch.startObserved === true && existing?.observedStartAtMs === undefined))
   const startedSec = positive(record?.startedAt)
   const completedSec = positive(record?.completedAt)
-  const startedAtMs = startedSec === null ? existing?.startedAtMs ?? null : startedSec * 1000
+  // 旧版 daemon 在运行中的快照里把读取时刻当作开始时间，已有记录时不覆盖。
+  const startedAtMs = startedSec === null || (!outcome && existing?.startedAtMs != null)
+    ? existing?.startedAtMs ?? null : startedSec * 1000
 
   let durationMs = existing?.durationMs ?? null
   const explicit = record?.durationMs
@@ -414,6 +423,7 @@ export function turnMeta(
     existing.outcome === outcome &&
     existing.error === error &&
     existing.observedStartAtMs === observedStartAtMs &&
+    !!existing.startObserved === startObserved &&
     existing.startedAtMs === startedAtMs &&
     existing.durationMs === durationMs &&
     existing.itemIds.length === itemIds.size
@@ -422,7 +432,13 @@ export function turnMeta(
   }
   return { id: turnId, ...(promptSuggestionTurnId ? { promptSuggestionTurnId } : {}),
     ...(error ? { error } : {}), ...(observedStartAtMs !== undefined ? { observedStartAtMs } : {}),
+    ...(startObserved ? { startObserved } : {}),
     ...(outcome ? { outcome } : {}), startedAtMs, durationMs, itemIds: [...itemIds] }
+}
+
+/** 本轮用时的起点。中途打开的轮次只能用目标机记录的开始时间。 */
+export function turnStartMs(turn: TurnMeta | undefined): number | undefined {
+  return (turn?.startObserved ? turn.observedStartAtMs : undefined) ?? turn?.startedAtMs ?? turn?.observedStartAtMs
 }
 
 /** 条目所属轮次已有结果：优先按 turnId 判断，缺 turnId 时按条目归属判断。 */

@@ -58,8 +58,8 @@ export function TerminalShortcutsSetting() {
             <Tip key={item.id} label={terminalKeyDetail(item)}>
               <button
                 type="button"
-                className={cn('qn-press inline-flex h-6 max-w-40 items-center rounded-md bg-qn-hover px-2.5 text-ui-xs text-qn-text hover:bg-qn-active',
-                  bar.hidden.includes(item.id) && 'text-qn-muted')}
+                className={cn('qn-button-subtle inline-flex h-6 max-w-40 items-center rounded-md px-2.5 py-0 text-ui-xs',
+                  bar.hidden.includes(item.id) && 'bg-qn-active text-qn-muted hover:text-qn-text')}
                 aria-label={t('编辑终端快捷键 {name}', { name: terminalKeyLabel(item) })}
                 onClick={() => openTerminalShortcutManager(item.id)}
               >

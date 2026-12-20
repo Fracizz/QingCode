@@ -39,6 +39,8 @@ export type TerminalTranscriptEntry = { id: string } & (
   | { kind: 'assistant' | 'thinking'; text: string; messageId?: string; model?: string; completedAtMs?: number }
   | {
       kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange
+      /** 发起调用的时间（目标机毫秒时间戳）。旧 daemon 不返回。 */
+      at?: number
       /** 模型给命令写的简短说明。 */
       description?: string
       /** ExitPlanMode 提交或写入计划文件的完整计划（Markdown），供审批卡片展示。 */
@@ -50,6 +52,8 @@ export type TerminalTranscriptEntry = { id: string } & (
       kind: 'toolResult'
       toolId: string
       text: string
+      /** 收到结果的时间（目标机毫秒时间戳）。旧 daemon 不返回。 */
+      at?: number
       failed?: true
       interrupted?: true
       background?: true

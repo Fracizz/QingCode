@@ -6,6 +6,24 @@ import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { Collapse } from './Collapse'
 import { LoadingIcon } from './LoadingIcon'
 
+/** 每步一格放得下的步骤数，再多就改成连续的进度条。 */
+const MAX_SEGMENTS = 12
+
+/** 数字已写在旁边，这里只让人一眼看出做到哪一步。 */
+function PlanSegments({ steps }: { steps: PlanView['steps'] }) {
+  const share = (status: PlanView['steps'][number]['status']) => ({ width: `${steps.filter((item) => item.status === status).length / steps.length * 100}%` })
+  if (steps.length > MAX_SEGMENTS) {
+    return <span className="flex h-1 w-20 shrink-0 overflow-hidden rounded-full bg-qn-fg/15" aria-hidden>
+      <span className="bg-qn-ok" style={share('completed')} />
+      <span className="bg-qn-accent" style={share('inProgress')} />
+    </span>
+  }
+  return <span className="flex w-20 shrink-0 gap-0.5" aria-hidden>
+    {steps.map((item, index) => <span key={index} className={cn('h-1 min-w-0 flex-1 rounded-full',
+      item.status === 'completed' ? 'bg-qn-ok' : item.status === 'inProgress' ? 'bg-qn-accent' : 'bg-qn-fg/15')} />)}
+  </span>
+}
+
 /** 当前会话最新的计划 / TODO 清单，默认收起只显示进度与当前步骤。 */
 export function PlanPanel({ plan, running, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default }: {
   plan: PlanView | undefined
@@ -30,6 +48,7 @@ export function PlanPanel({ plan, running, contentWidthClassName = CHAT_CONTENT_
         >
           <ListChecks size={14} className="shrink-0" aria-hidden />
           <span className="shrink-0">{t('任务清单 {done}/{total}', { done, total })}</span>
+          <PlanSegments steps={plan.steps} />
           <span className="min-w-0 flex-1 truncate text-qn-text">{!expanded && (current?.step ?? t('全部完成'))}</span>
           <ChevronRight size={14} className="shrink-0 transition-transform group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-90" aria-hidden />
         </button>

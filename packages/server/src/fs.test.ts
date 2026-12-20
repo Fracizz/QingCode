@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { fsHome, fsList } from './fs'
+import { fsHome, fsList, listDrives } from './fs'
 
 const dirs: string[] = []
 const tempDir = (): string => {
@@ -19,8 +19,19 @@ afterEach(() => {
 })
 
 describe('fsHome / fsList', () => {
-  it('fs.home 返回用户目录', () => {
-    expect(fsHome().path).toBe(os.homedir())
+  it('fs.home 返回用户目录，非 Windows 不含盘符', async () => {
+    expect((await fsHome()).path).toBe(os.homedir())
+    expect(await fsHome('linux')).toEqual({ path: os.homedir() })
+  })
+
+  it('盘符列表排除光盘、不存在和无响应的盘', async () => {
+    const drives = await listDrives((root) => {
+      if (root === 'C:\\' || root === 'F:\\') return Promise.resolve(100)
+      if (root === 'D:\\') return Promise.resolve(0)
+      if (root === 'Z:\\') return new Promise(() => {})
+      return Promise.reject(new Error('ENOENT'))
+    }, 10)
+    expect(drives).toEqual(['C:\\', 'F:\\'])
   })
 
   it('按名称排序并区分目录与文件', async () => {

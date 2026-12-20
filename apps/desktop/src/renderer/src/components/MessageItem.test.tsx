@@ -840,11 +840,12 @@ it('只在展开桌面文件改动时读取差异和行数', async () => {
     expect(readDiff).not.toHaveBeenCalled()
     const summary = host.querySelector('summary')!
     await toggle(summary)
-    expect(host.querySelector('pre')?.textContent).toContain('+新内容')
+    const lines = () => Array.from(host.querySelectorAll('[data-diff-line]'), (line) => line.textContent)
+    expect(lines()).toEqual(['-旧内容', '+新内容'])
     expect(host.textContent).toContain('test.txt')
     expect(host.textContent).toContain('−1')
     await toggle(summary)
-    expect(host.querySelector('pre')).toBeNull()
+    expect(lines()).toEqual([])
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

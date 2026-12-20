@@ -103,7 +103,8 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   }
   /** 全机进程树的 CPU/内存按终端、对话 Agent、服务自身归集；不含进程名与命令行。 */
   'system.processes': { params: Record<string, never> | undefined; result: SystemProcessesResult }
-  'fs.home': { params: void; result: { path: string } }
+  /** drives 仅 Windows 目标返回，形如 `D:\\`，按盘符排序；旧版 server 没有该字段。 */
+  'fs.home': { params: void; result: { path: string; drives?: string[] } }
   'fs.list': {
     params: { path: string; dirsOnly?: boolean }
     result: { path: string; entries: FsEntry[] }

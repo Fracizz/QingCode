@@ -52,12 +52,24 @@ describe('移动工作台', () => {
     expect(filterProjects(projects, targets, '', 'missing')).toEqual([])
   })
 
+  it('项目名可跳字模糊搜索，路径只匹配连续文字', () => {
+    const project = { ...laptop, name: 'QingCode-Next', path: '/work/repo' }
+    for (const query of ['qcnext', 'qing next', 'CODE']) expect(filterProjects([project], targets, query)).toEqual([project])
+    for (const query of ['nextqing', 'wkrp']) expect(filterProjects([project], targets, query)).toEqual([])
+  })
+
+  it('对话搜索只匹配标题，不匹配摘要、Agent、项目名和路径', () => {
+    const rows = [thread(laptop, { id: 'a', title: '修复 Login 页面' }), thread(laptop, { id: 'b', title: '其他', preview: 'login', agent: 'claude' })]
+    const ids = (query: string) => groupWorkspaceThreads(rows, [laptop], query).flatMap(({ threads }) => threads.map(({ id }) => id))
+    expect(ids(' login ')).toEqual(['a'])
+    for (const query of ['claude', laptop.name, laptop.path]) expect(ids(query)).toEqual([])
+  })
+
   it('按项目和目标分组，同名项目和同 id 会话互不覆盖', () => {
     const status = [thread(laptop), thread(remote, { updatedAt: 4 }), thread(remote, { agent: 'claude', updatedAt: 2 })]
     expect(groupWorkspaceThreads(status, [laptop, remote], '').map(({ project, threads }) => (
       [project.id, threads.map((item) => item.agent)]
     ))).toEqual([['remote', ['codex', 'claude']], ['laptop', ['codex']]])
-    expect(groupWorkspaceThreads(status, [laptop, remote], 'Claude')[0]?.threads).toEqual([status[2]])
   })
 
   it('归档只隐藏当前电脑、目标和 Agent 的对应会话', () => {

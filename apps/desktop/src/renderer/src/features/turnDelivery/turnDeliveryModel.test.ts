@@ -1,6 +1,6 @@
 import { asyncQuestionReply, parseAsyncQuestions, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
 import { expect, it } from 'vitest'
-import { approvalAttentionKey, turnDelivery, unansweredDeliveryQuestions } from './turnDeliveryModel'
+import { approvalAttentionKey, deliveryTurnKey, turnDelivery, unansweredDeliveryQuestions } from './turnDeliveryModel'
 
 function turn(id: string, itemIds: string[]): TurnMeta {
   return { id, itemIds, startedAtMs: null, durationMs: null }
@@ -10,8 +10,12 @@ function thread(items: ItemView[], turns: TurnMeta[]): ThreadView {
   return { id: 'test-thread', status: 'idle', activeTurnId: null, pendingApprovals: [], items, turns }
 }
 
-function change(id: string, path: string, status = 'completed', diff = id): ItemView {
-  return { id, kind: 'fileChange', status, changes: [{ path, diff, kind: 'update' }] }
+function change(id: string, path: string, status = 'completed', diff: string | undefined = id, kind = 'update', authoritativeDiff?: true): ItemView {
+  return { id, kind: 'fileChange', status, changes: [{ path, kind, ...(diff ? { diff } : {}), ...(authoritativeDiff ? { authoritativeDiff } : {}) }] }
+}
+
+function files(...items: ItemView[]) {
+  return turnDelivery(thread(items, [turn('round', items.map(({ id }) => id))]), '/repo').files
 }
 
 function command(id: string, text: string, status = 'completed', exitCode: number | null = 0, cwd?: string): ItemView {
@@ -22,14 +26,14 @@ it('优先显示活动轮次，服务端尚未给出轮次时不沿用上一轮'
   const view = thread([change('active-edit', 'active.ts'), change('latest-edit', 'latest.ts')], [
     turn('active', ['active-edit']), turn('latest', ['latest-edit']),
   ])
-  expect(turnDelivery(view, '/repo').files).toEqual([{ path: '/repo/latest.ts', diff: 'latest-edit' }])
+  expect(turnDelivery(view, '/repo').files).toEqual([{ path: '/repo/latest.ts', kind: 'update', diff: 'latest-edit' }])
   expect(turnDelivery({ ...view, status: 'running', activeTurnId: 'active' }, '/repo').files)
-    .toEqual([{ path: '/repo/active.ts', diff: 'active-edit' }])
+    .toEqual([{ path: '/repo/active.ts', kind: 'update', diff: 'active-edit' }])
   expect(turnDelivery({ ...view, status: 'running' }, '/repo')).toEqual({ files: [], checks: [] })
   expect(turnDelivery({ ...view, status: 'running', activeTurnId: 'new' }, '/repo')).toEqual({ files: [], checks: [] })
 })
 
-it('按目标文件去重并保留最新已完成的差异，跳过失败和待完成的修改', () => {
+it('按目标文件合并已完成的改动，跳过失败和待完成的修改', () => {
   const items = [
     change('first-edit', 'src/Main.ts'),
     change('second-edit', 'c:/repo/src/main.ts'),
@@ -39,9 +43,39 @@ it('按目标文件去重并保留最新已完成的差异，跳过失败和待�
   ]
   const view = thread(items, [turn('round', [...items.map(({ id }) => id), 'unavailable-item'])])
   expect(turnDelivery(view, 'C:/repo').files).toEqual([
-    { path: 'C:/repo/helper.ts', diff: 'other-edit' },
-    { path: 'c:/repo/src/main.ts', diff: 'second-edit' },
+    { path: 'C:/repo/helper.ts', kind: 'update', diff: 'other-edit' },
+    { path: 'c:/repo/src/main.ts', kind: 'update', diff: 'first-edit\nsecond-edit' },
   ])
+})
+
+it('区分新增和删除，本轮新建又删掉的文件不列出', () => {
+  expect(files(change('create', 'new.ts', 'completed', 'a', 'add'), change('edit', 'new.ts', 'completed', 'b')))
+    .toEqual([{ path: '/repo/new.ts', kind: 'add', diff: 'a\nb' }])
+  expect(files(change('edit', 'old.ts'), change('remove', 'old.ts', 'completed', 'gone', 'delete')))
+    .toEqual([{ path: '/repo/old.ts', kind: 'delete', diff: 'edit\ngone' }])
+  expect(files(change('create', 'temp.ts', 'completed', 'a', 'add'), change('remove', 'temp.ts', 'completed', 'a', 'delete'))).toEqual([])
+  // 用命令删掉的同样处理，原有文件标为删除并改看与 HEAD 的差异。
+  expect(files(change('create', 'temp.ts', 'completed', 'a', 'add'), command('rm', 'rm temp.ts'))).toEqual([])
+  expect(files(change('edit', 'old.ts'), command('rm', 'rm old.ts')))
+    .toEqual([{ path: '/repo/old.ts', kind: 'delete', changes: 2, partialDiff: 'edit' }])
+  expect(files(command('rm', 'rm old.ts'), change('rewrite', 'old.ts', 'completed', 'a', 'add')))
+    .toEqual([{ path: '/repo/old.ts', kind: 'add', diff: 'a', numbered: true }])
+})
+
+it('有一处改动没记录到内容时不给出不完整的差异，行号只在全部来自真实文件时可用', () => {
+  expect(files(change('edit', 'a.ts'), command('write', 'echo x >> a.ts'))).toEqual([{ path: '/repo/a.ts', changes: 2, partialDiff: 'edit' }])
+  expect(files(command('write', 'echo x > b.ts'))).toEqual([{ path: '/repo/b.ts', changes: 1 }])
+  expect(files(change('one', 'c.ts', 'completed', 'x', 'update', true), change('two', 'c.ts', 'completed', 'y', 'update', true)))
+    .toEqual([{ path: '/repo/c.ts', kind: 'update', diff: 'x\ny', numbered: true }])
+  expect(files(change('one', 'c.ts', 'completed', 'x', 'update', true), change('two', 'c.ts', 'completed', 'y'))[0]).not.toHaveProperty('numbered')
+})
+
+it('用开启本轮的消息标识轮次', () => {
+  const view = thread([], [turn('previous', ['ask-1', 'edit']), turn('latest', ['ask-2'])])
+  expect(deliveryTurnKey(view)).toBe('ask-2')
+  expect(deliveryTurnKey({ ...view, status: 'running', activeTurnId: 'previous' })).toBe('ask-1')
+  expect(deliveryTurnKey({ ...view, status: 'running' })).toBeUndefined()
+  expect(deliveryTurnKey(undefined)).toBeUndefined()
 })
 
 it('只展示可识别的验证，区分目录并保留同一命令重跑后的状态', () => {

@@ -77,7 +77,7 @@
   gap: 2px;
   margin: 0 0 10px;
   padding: 6px 14px;
-  border-radius: var(--qn-radius);
+  border-radius: var(--qn-card-radius);
   background: var(--color-qn-card);
   list-style: none;
   font-size: 13.5px;

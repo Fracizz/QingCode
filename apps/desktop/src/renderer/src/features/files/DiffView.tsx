@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ContextMenu } from 'radix-ui'
+import { useEffect, useMemo, useState } from 'react'
 import { Columns2, FileText, MessageSquarePlus, Rows3 } from 'lucide-react'
-import { diffTextSelectionQuote, t, translateMessage } from '@qn/codex-client'
-import { ContextMenuContent, ContextMenuItem } from '../../components/primitives'
-import { ErrorNote, Modal, Spinner, EmptyState } from '../../components/ui'
+import { t, translateMessage } from '@qn/codex-client'
+import { PatchView } from '../../components/PatchView'
+import { ErrorNote, Spinner, EmptyState } from '../../components/ui'
 import { cn } from '../../lib/cn'
-import { parseUnifiedDiff } from './diffModel'
+import { DiffAnnotator, type BeginAnnotation } from './DiffAnnotator'
 import { loadDiffSides, type DiffSides } from './diffSides'
 import { MergeEditor } from './editor/MergeEditor'
 import type { DiffMode, TabStatus } from './filesModel'
@@ -27,45 +26,17 @@ type Props = {
   onOpenFile?: () => void
   referencePath?: string
   annotationScopeKey?: string
-  beginAnnotation?: (quote: string) => ((comment: string) => boolean) | null
+  beginAnnotation?: BeginAnnotation
   className?: string
 }
 
-const ROW_TONE: Record<string, string> = {
-  add: 'bg-qn-ok/10 text-qn-ok',
-  remove: 'bg-qn-danger/10 text-qn-danger',
-  meta: 'text-qn-dim',
-  context: 'text-qn-text/85',
-}
+/** 差异正文的字体和行高跟随编辑器设置。 */
+export const DIFF_TEXT_CLASS = 'bg-qn-code font-[family-name:var(--qn-editor-font-family,var(--font-mono))] text-[length:var(--qn-editor-font-size,13px)] leading-[1.6]'
 
-function selectedDiffText(container: HTMLElement) {
-  const selection = container.ownerDocument.getSelection()
-  if (!selection || selection.isCollapsed || !selection.rangeCount) return null
-  const range = selection.getRangeAt(0)
-  if (!container.contains(range.commonAncestorContainer)) return null
+/** 批注时要能选到任意一行，比对话里多显示一些再折叠。 */
+const DIFF_ROWS = 2_000
 
-  const ancestor = range.commonAncestorContainer
-  const element = ancestor instanceof Element ? ancestor : ancestor.parentElement
-  const line = element?.closest<HTMLElement>('[data-diff-line]')
-  if (line) {
-    const index = Number(line.dataset.diffLine)
-    return { start: index, end: index, text: range.toString() }
-  }
-
-  // 只提取源码 span，避免把跨行选区中的两列行号带入引用。
-  const lines = Array.from(range.cloneContents().querySelectorAll<HTMLElement>('[data-diff-line]'))
-    .filter((item) => item.textContent)
-  const first = lines[0]
-  const last = lines.at(-1)
-  if (!first || !last) return null
-  return {
-    start: Number(first.dataset.diffLine),
-    end: Number(last.dataset.diffLine),
-    text: lines.map((item) => item.textContent).join('\n'),
-  }
-}
-
-/** text 模式、旧 server / 非仓库、数据加载失败时退回统一 diff 文本渲染。 */
+/** 批注、旧 server / 非仓库、数据加载失败时用统一 diff 文本渲染。 */
 function UnifiedDiffBody({
   diff,
   status,
@@ -78,21 +49,6 @@ function UnifiedDiffBody({
   beginAnnotation,
   numbered,
 }: Pick<Props, 'diff' | 'status' | 'path' | 'error' | 'errorCode' | 'onRetry' | 'onOpenFile' | 'referencePath' | 'beginAnnotation'> & { numbered: boolean }) {
-  const rows = useMemo(() => parseUnifiedDiff(diff), [diff])
-  const [menuQuote, setMenuQuote] = useState('')
-  const [annotation, setAnnotation] = useState<{ quote: string; submit: (comment: string) => boolean } | null>(null)
-  const [comment, setComment] = useState('')
-  const [annotationError, setAnnotationError] = useState('')
-  const diffPane = useRef<HTMLDivElement>(null)
-  const commentInput = useRef<HTMLTextAreaElement>(null)
-  const canAnnotate = !!beginAnnotation && !!referencePath
-  const startAnnotation = (quote: string) => {
-    const submit = beginAnnotation?.(quote)
-    if (!submit) return setAnnotationError(t('请先打开当前项目的对话'))
-    setAnnotationError('')
-    setComment('')
-    setAnnotation({ quote, submit })
-  }
   const canOpenInstead = errorCode === 'not_repo' || errorCode === 'git_missing'
   if (status === 'loading') {
     return (
@@ -118,69 +74,13 @@ function UnifiedDiffBody({
       </div>
     )
   }
-  return <>
-    {annotationError && !annotation && <p role="status" className="shrink-0 px-3 py-1 text-ui-xs text-qn-warn">{annotationError}</p>}
-    <ContextMenu.Root onOpenChange={(open) => { if (!open) setMenuQuote('') }}>
-      <ContextMenu.Trigger asChild disabled={!canAnnotate}>
-        <div
-          ref={diffPane}
-          tabIndex={canAnnotate ? 0 : undefined}
-          onContextMenuCapture={(event) => {
-            if (!canAnnotate) return
-            const selection = selectedDiffText(event.currentTarget)
-            const quote = selection ? diffTextSelectionQuote(referencePath, rows.slice(selection.start, selection.end + 1), selection.text, numbered) : ''
-            setMenuQuote(quote)
-            if (!quote) event.preventDefault()
-          }}
-          className="qn-scroll min-h-0 flex-1 overflow-auto bg-qn-code font-[family-name:var(--qn-editor-font-family,var(--font-mono))] text-[length:var(--qn-editor-font-size,13px)] leading-[1.6]"
-        >
-          {rows.length === 0 ? (
-            <EmptyState>{t('没有改动 · {path}', { path })}</EmptyState>
-          ) : (
-            <div className="min-w-max py-1">
-              {rows.map((row, index) => (
-                <div key={index} className={cn('flex min-h-5 px-1', ROW_TONE[row.kind])}>
-                  <span className="w-11 shrink-0 select-none pr-2 text-right text-qn-muted">{row.oldLine}</span>
-                  <span className="w-11 shrink-0 select-none border-r border-qn-border pr-2 text-right text-qn-muted">{row.newLine}</span>
-                  <span data-diff-line={index} className="whitespace-pre pl-2 pr-4">{row.text || ' '}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </ContextMenu.Trigger>
-      <ContextMenuContent aria-label={t('差异操作')} onCloseAutoFocus={(event) => { if (annotation) event.preventDefault() }}>
-        <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!menuQuote} onSelect={() => startAnnotation(menuQuote)}>
-          {t('添加批注')}
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu.Root>
-    {annotation && <Modal title={t('差异批注')} onClose={() => setAnnotation(null)}
-      onOpenAutoFocus={(event) => {
-        event.preventDefault()
-        commentInput.current?.focus()
-      }}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault()
-        diffPane.current?.focus({ preventScroll: true })
-      }}>
-      <form onSubmit={(event) => {
-        event.preventDefault()
-        if (!comment.trim()) return
-        if (!annotation.submit(comment.trim())) return setAnnotationError(t('对话已切换，请返回原对话后添加批注'))
-        setAnnotation(null)
-      }}>
-        <pre className="qn-scroll max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-code p-2 text-ui-sm">{annotation.quote}</pre>
-        <textarea ref={commentInput} rows={3} className="qn-input mt-2 w-full" aria-label={t('批注内容')} value={comment}
-          onChange={(event) => setComment(event.target.value)} />
-        {annotationError && <p role="alert" className="mt-2 text-ui-sm text-qn-warn">{annotationError}</p>}
-        <div className="mt-3 flex justify-end gap-2">
-          <button type="button" className="qn-button-subtle" onClick={() => setAnnotation(null)}>{t('取消')}</button>
-          <button type="submit" className="qn-button" disabled={!comment.trim()}>{t('添加到对话草稿')}</button>
-        </div>
-      </form>
-    </Modal>}
-  </>
+  return (
+    <DiffAnnotator diff={diff} referencePath={referencePath} numbered={numbered} beginAnnotation={beginAnnotation}
+      className={cn('qn-scroll min-h-0 flex-1 overflow-auto', DIFF_TEXT_CLASS)}>
+      {diff.trim() ? <PatchView diff={diff} path={path} numbered={numbered} limit={DIFF_ROWS} />
+        : <EmptyState>{t('没有改动 · {path}', { path })}</EmptyState>}
+    </DiffAnnotator>
+  )
 }
 
 function MergeDiffBody({
@@ -241,7 +141,7 @@ function MergeDiffBody({
 
 /**
  * worktree / staged / commit 用 MergeView 对比两侧（并排 / unifiedMergeView 可切换）；
- * text 模式与非仓库等错误仍用统一 diff 文本。
+ * 非仓库等错误仍用统一 diff 文本。
  */
 export function DiffView({
   diff,
@@ -267,7 +167,7 @@ export function DiffView({
   const mergeKey = `${targetId}\u0000${cwd ?? ''}\u0000${path}\u0000${mode}\u0000${commit ?? ''}\u0000${diff}`
   useEffect(() => setMergeError(null), [mergeKey])
 
-  const canMerge = mode !== 'text' && !!cwd && status === 'ready'
+  const canMerge = !!cwd && status === 'ready'
   const request = useMemo(
     () => ({ targetId, path, cwd: cwd ?? '', mode, commit, diff, diffTruncated: truncated }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -334,7 +234,7 @@ export function DiffView({
           onOpenFile={onOpenFile}
           referencePath={referencePath}
           beginAnnotation={beginAnnotation}
-          numbered={mode !== 'text' && errorCode !== 'not_repo' && errorCode !== 'git_missing'}
+          numbered={errorCode !== 'not_repo' && errorCode !== 'git_missing'}
         />
       )}
     </div>

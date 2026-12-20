@@ -1,4 +1,4 @@
-import type { GitBranch, GitBranchStatus, GitCommit, GitFileStatus, GitStatusResult } from '@qn/protocol'
+import type { GitBranch, GitBranchStatus, GitCommit, GitCommitRef, GitDiffStat, GitFileStatus, GitStatusResult } from '@qn/protocol'
 import { getLocale, t, translateMessage } from '@qn/codex-client'
 
 // Git 面板的展示语义与路径换算全部收在这里，避免组件里散落 porcelain 字母判断。
@@ -300,6 +300,33 @@ export function sameStatus(a: GitStatusResult | null, b: GitStatusResult | null)
   return true
 }
 
+export type DiffStats = { staged: GitDiffStat[]; unstaged: GitDiffStat[] }
+
+function sameStatList(a: GitDiffStat[], b: GitDiffStat[]): boolean {
+  return a.length === b.length && a.every((x, i) => {
+    const y = b[i]!
+    return x.path === y.path && x.added === y.added && x.removed === y.removed
+  })
+}
+
+export function sameDiffStats(a: DiffStats | null, b: DiffStats | null): boolean {
+  return a === b || (!!a && !!b && sameStatList(a.staged, b.staged) && sameStatList(a.unstaged, b.unstaged))
+}
+
+/** 分组合计。二进制文件没有行数，missing 只计服务端因数量或大小限制未统计的文件。 */
+export function sumDiffStats(
+  files: GitFileStatus[], stats: ReadonlyMap<string, GitDiffStat>,
+): { added: number; removed: number; missing: number } {
+  const total = { added: 0, removed: 0, missing: 0 }
+  for (const file of files) {
+    const stat = stats.get(file.path)
+    if (!stat) total.missing += 1
+    total.added += stat?.added ?? 0
+    total.removed += stat?.removed ?? 0
+  }
+  return total
+}
+
 function sameBranchList(a: GitBranch[], b: GitBranch[]): boolean {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i += 1) {
@@ -338,4 +365,38 @@ export function mergeLogFirstPage(prev: GitCommit[], page: GitCommit[], fullPage
     if (!sameCommitTopology(prev[i]!, page[i]!)) return page
   }
   return null
+}
+
+function sameRefs(a: GitCommitRef[] = [], b: GitCommitRef[] = []): boolean {
+  return a.length === b.length && a.every((x, i) => {
+    const y = b[i]!
+    return x.kind === y.kind && x.name === y.name && x.current === y.current
+  })
+}
+
+/** 提交拓扑没变时单独更新引用标记：移动分支或新建标签不会产生新提交。没有变化时返回原列表。 */
+export function mergeCommitRefs(prev: GitCommit[], page: GitCommit[]): GitCommit[] {
+  let changed = false
+  const next = prev.map((commit, index) => {
+    const fresh = page[index]
+    if (!fresh || sameRefs(commit.refs, fresh.refs)) return commit
+    changed = true
+    return fresh
+  })
+  return changed ? next : prev
+}
+
+const refRank: Record<GitCommitRef['kind'], number> = { head: 0, branch: 1, remote: 2, tag: 3 }
+
+/** 当前分支在最前，其余依次为本地分支、远端分支、标签。 */
+export function sortCommitRefs(refs: GitCommitRef[]): GitCommitRef[] {
+  const rank = (ref: GitCommitRef): number => ref.current ? 0 : refRank[ref.kind]
+  return [...refs].sort((a, b) => rank(a) - rank(b))
+}
+
+export function commitRefLabel(ref: GitCommitRef): string {
+  if (ref.kind === 'head') return t('分离 HEAD')
+  if (ref.kind === 'tag') return t('标签 {name}', { name: ref.name })
+  if (ref.kind === 'remote') return t('远端分支 {name}', { name: ref.name })
+  return ref.current ? t('当前分支 {name}', { name: ref.name }) : t('本地分支 {name}', { name: ref.name })
 }

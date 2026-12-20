@@ -11,8 +11,8 @@ const run = (id: string, command: string, description?: string): TerminalTranscr
 it('列出未结束的后台命令，收到通知后移除', () => {
   const entries = [...run('a', 'pnpm dev', '启动开发服务'), ...run('b', 'pnpm test')]
   expect(terminalBackgroundTasks(entries, [])).toEqual([
-    { id: 'task-a', type: 'local_bash', description: '启动开发服务', itemId: 'a-call', startedAt: 5 },
-    { id: 'task-b', type: 'local_bash', description: 'pnpm test', itemId: 'b-call', startedAt: 5 },
+    { id: 'task-a', type: 'local_bash', description: '启动开发服务', itemId: 'a-call', command: 'pnpm dev', startedAt: 5 },
+    { id: 'task-b', type: 'local_bash', description: 'pnpm test', itemId: 'b-call', command: 'pnpm test', startedAt: 5 },
   ])
   expect(terminalBackgroundTasks(entries, [{ id: 'task-a', status: 'stopped' }])?.map(({ id }) => id)).toEqual(['task-b'])
   expect(terminalBackgroundTasks(entries.slice(0, 2), [{ id: 'task-a', status: 'completed', exitCode: 0 }])).toBeUndefined()

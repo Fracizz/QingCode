@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { dropIndex, edgeScrollDelta, LONG_PRESS_MS, LONG_PRESS_SLOP, shiftFor } from '../sortable'
+import { DetachedDialogs } from './ui'
 
 type Drag = { from: number; to: number; offset: number; height: number }
 
@@ -193,7 +194,7 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
         return (
           <div key={itemKey(item)} data-sort-index={index} className="qn-sortable-item" data-dragging={dragging || undefined}
             style={dragging ? { transform: `translateY(${drag.offset}px)` } : shift ? { transform: `translateY(${shift}px)` } : undefined}>
-            {children(item)}
+            <DetachedDialogs value>{children(item)}</DetachedDialogs>
           </div>
         )
       })}

@@ -1,13 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { useShallow } from 'zustand/react/shallow'
-import type { GitFileStatus } from '@qn/protocol'
+import type { GitDiffStat, GitFileStatus } from '@qn/protocol'
 import {
   ArrowDown,
   ArrowUp,
   Check,
   CircleAlert,
   ChevronDown,
+  ChevronRight,
   Copy,
   Diff,
   Download,
@@ -15,6 +16,8 @@ import {
   GitBranch,
   GitCommitHorizontal,
   History,
+  List,
+  ListTree,
   Minus,
   Plus,
   RotateCcw,
@@ -41,6 +44,7 @@ import { cn } from '../../lib/cn'
 import { openDiff, openFile } from '../workspace/openers'
 import { CopyGitRemoteButton } from './CopyGitRemoteButton'
 import { GitHistory } from './GitHistory'
+import { LineStats } from './LineStats'
 import {
   aheadBehindText,
   branchLabel,
@@ -57,11 +61,22 @@ import {
   repoKey,
   statusInfo,
   statusLetter,
+  sumDiffStats,
   validateCommitMessage,
   type GitGroupKey,
   type StatusTone,
 } from './gitModel'
 import { startGitPolling, useGit } from './gitStore'
+import {
+  buildGitTree,
+  fileLabel,
+  flatRows,
+  readListView,
+  remainingFiles,
+  saveListView,
+  treeRows,
+  type GitListView,
+} from './gitTree'
 
 const toneClass: Record<StatusTone, string> = {
   muted: 'text-qn-muted',
@@ -76,6 +91,9 @@ type FileMenuTarget = { file: GitFileStatus; group: GitGroupKey }
 // 大量改动（如未忽略的构建产物）时分批渲染，避免一次挂上万行 DOM 卡死面板。
 const GROUP_PAGE = 200
 
+const statsByPath = (list: GitDiffStat[] | undefined): ReadonlyMap<string, GitDiffStat> | null =>
+  list ? new Map(list.map((stat) => [stat.path, stat])) : null
+
 export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   const key = repoKey(targetId, cwd)
   // 只订阅面板用到的字段：历史分页/提交文件变化不再触发变更列表重渲染。
@@ -85,6 +103,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
       return {
         status: repo?.status ?? null,
         branches: repo?.branches ?? null,
+        diffStats: repo?.diffStats ?? null,
         loading: repo?.loading ?? false,
         operation: repo?.operation ?? null,
         operationError: repo?.operationError ?? null,
@@ -112,6 +131,10 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   // 列表共用一个菜单。行先记录文件，事件冒泡到触发器后再打开菜单。
   const menuTarget = useRef<FileMenuTarget | null>(null)
   const [visible, setVisible] = useState(true)
+  const [tab, setTab] = useState('changes')
+  const [view, setView] = useState(readListView)
+  // 折叠状态放在面板上，切到历史再回来时保留。键含仓库与分组，互不影响。
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const rootRef = useRef<HTMLDivElement>(null)
 
   const status = state.status
@@ -122,6 +145,8 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   const ahead = status?.ahead ?? 0
   const behind = status?.behind ?? 0
   const groups = useMemo(() => groupStatusFiles(status?.files ?? []), [status?.files])
+  const stagedStats = useMemo(() => statsByPath(state.diffStats?.staged), [state.diffStats?.staged])
+  const unstagedStats = useMemo(() => statsByPath(state.diffStats?.unstaged), [state.diffStats?.unstaged])
   const supportsDiscardUnstaged = status?.supportsDiscardUnstaged === true
   // 切仓或状态刷新后，旧确认框不能沿用在新的修改上。
   const discardFiles = discardFile && groups.unstaged.includes(discardFile) ? [discardFile] : null
@@ -167,6 +192,19 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
   const selectMenuTarget = useCallback((file: GitFileStatus, group: GitGroupKey) => {
     menuTarget.current = { file, group }
   }, [])
+
+  const toggleDir = useCallback((id: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }, [])
+  const toggleView = (): void => {
+    const next: GitListView = view === 'tree' ? 'flat' : 'tree'
+    setView(next)
+    saveListView(next)
+  }
 
   const selectBranch = async (name: string, remote: boolean): Promise<void> => {
     const branch = remote ? remoteCheckoutName(name) : name
@@ -334,16 +372,27 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
           </EmptyState>
         </div>
       ) : (
-        <TabsRoot defaultValue="changes" className="flex min-h-0 flex-1 flex-col">
-          <SegmentTabsList aria-label={t('源代码管理')} className="mx-2 mb-2 shrink-0">
-            <SegmentTabsTrigger value="changes">
-              <Diff size={13} /> {t('变更')}
-              {total > 0 && <Badge tone="accent">{total}</Badge>}
-            </SegmentTabsTrigger>
-            <SegmentTabsTrigger value="history">
-              <History size={13} /> {t('历史')}
-            </SegmentTabsTrigger>
-          </SegmentTabsList>
+        <TabsRoot value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
+          <div className="mx-2 mb-2 flex shrink-0 items-center gap-1">
+            {/* 面板拖到最窄时让出图标的位置，文字不换行。 */}
+            <SegmentTabsList aria-label={t('源代码管理')} className="@container min-w-0 flex-1">
+              <SegmentTabsTrigger value="changes" className="whitespace-nowrap @max-[13rem]:gap-1 @max-[13rem]:px-0.5">
+                <Diff size={13} className="@max-[13rem]:hidden" /> {t('变更')}
+                {total > 0 && <Badge tone="accent">{total}</Badge>}
+              </SegmentTabsTrigger>
+              <SegmentTabsTrigger value="history" className="whitespace-nowrap @max-[13rem]:px-0.5">
+                <History size={13} className="@max-[13rem]:hidden" /> {t('历史')}
+              </SegmentTabsTrigger>
+            </SegmentTabsList>
+            {/* 历史页没有排布可切换，保留占位，避免标签宽度随切换跳动。 */}
+            <IconButton
+              label={view === 'tree' ? t('平铺显示') : t('按目录分组')}
+              className={cn('h-7 w-7', tab !== 'changes' && 'invisible')}
+              onClick={toggleView}
+            >
+              {view === 'tree' ? <List size={14} /> : <ListTree size={14} />}
+            </IconButton>
+          </div>
 
           <TabsContent value="changes" className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <CommitBox
@@ -374,6 +423,11 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
                         groupKey={group.key}
                         label={group.label}
                         files={files}
+                        stats={group.key === 'staged' ? stagedStats : unstagedStats}
+                        view={view}
+                        collapsed={collapsed}
+                        collapseScope={`${key}\n${group.key}\n`}
+                        onToggleDir={toggleDir}
                         busy={busy}
                         onStageAll={() => void stage(targetId, cwd, pathsFor(files, group.key))}
                         onUnstageAll={() => void unstage(targetId, cwd, pathsFor(files))}
@@ -531,6 +585,11 @@ function FileGroup({
   groupKey,
   label,
   files,
+  stats,
+  view,
+  collapsed,
+  collapseScope,
+  onToggleDir,
   busy,
   onStageAll,
   onUnstageAll,
@@ -539,19 +598,33 @@ function FileGroup({
   groupKey: GitGroupKey
   label: string
   files: GitFileStatus[]
+  stats: ReadonlyMap<string, GitDiffStat> | null
+  view: GitListView
+  collapsed: ReadonlySet<string>
+  collapseScope: string
+  onToggleDir: (id: string) => void
   busy: boolean
   onStageAll: () => void
   onUnstageAll: () => void
 } & RowHandlers) {
   const [limit, setLimit] = useState(GROUP_PAGE)
-  const shown = files.length > limit ? files.slice(0, limit) : files
-  const rest = files.length - shown.length
+  const tree = useMemo(() => (view === 'tree' ? buildGitTree(files) : null), [view, files])
+  const rows = useMemo(
+    () => (tree ? treeRows(tree, (path) => collapsed.has(collapseScope + path)) : flatRows(files)),
+    [tree, files, collapsed, collapseScope],
+  )
+  const total = useMemo(() => (stats ? sumDiffStats(files, stats) : null), [files, stats])
   return (
     <section className="mb-1.5">
       <div className="flex items-center gap-1.5 px-2 py-1">
         <span className="text-ui-sm font-medium">{label}</span>
         <Badge>{files.length}</Badge>
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className="ml-auto flex items-center gap-1.5">
+          <LineStats
+            added={total?.added}
+            removed={total?.removed}
+            tip={total?.missing ? t('{count} 个文件未统计行数', { count: total.missing }) : undefined}
+          />
           {groupKey !== 'staged' && (
             <IconButton label={t('全部暂存{group}', { group: label })} className="h-6 w-6" disabled={busy} onClick={onStageAll}>
               <Plus size={13} />
@@ -564,24 +637,88 @@ function FileGroup({
           )}
         </div>
       </div>
-      {shown.map((file) => (
-        <FileRow key={file.path} file={file} group={groupKey} busy={busy} {...handlers} />
-      ))}
-      {rest > 0 && (
+      {rows.slice(0, limit).map((row) => {
+        if (row.kind === 'dir') {
+          const id = collapseScope + row.path
+          return (
+            <DirRow
+              key={`dir:${row.path}`}
+              id={id}
+              path={row.path}
+              name={row.name}
+              depth={row.depth}
+              collapsed={row.collapsed}
+              onToggle={onToggleDir}
+            />
+          )
+        }
+        const stat = stats?.get(row.file.path)
+        return (
+          <FileRow
+            key={row.file.path}
+            file={row.file}
+            name={row.name}
+            depth={row.depth}
+            added={stat?.added}
+            removed={stat?.removed}
+            group={groupKey}
+            busy={busy}
+            {...handlers}
+          />
+        )
+      })}
+      {rows.length > limit && (
         <button
           type="button"
           className="mx-2 my-1 flex w-[calc(100%-1rem)] items-center justify-center rounded-lg px-2 py-1 text-ui-sm text-qn-muted hover:bg-qn-hover"
           onClick={() => setLimit((value) => value + GROUP_PAGE * 5)}
         >
-          {t('还有 {count} 个文件，继续显示', { count: rest })}
+          {t('还有 {count} 个文件，继续显示', { count: remainingFiles(rows, limit) })}
         </button>
       )}
     </section>
   )
 }
 
+const rowIndent = (depth: number): { paddingLeft: number } => ({ paddingLeft: 8 + depth * 12 })
+
+const DirRow = memo(function DirRow({
+  id,
+  path,
+  name,
+  depth,
+  collapsed,
+  onToggle,
+}: {
+  id: string
+  path: string
+  name: string
+  depth: number
+  collapsed: boolean
+  onToggle: (id: string) => void
+}) {
+  const Chevron = collapsed ? ChevronRight : ChevronDown
+  return (
+    <button
+      type="button"
+      className="flex min-h-7 w-full items-center gap-2 rounded-lg py-0.5 pr-2 text-left text-ui-sm text-qn-muted outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
+      style={rowIndent(depth)}
+      aria-expanded={!collapsed}
+      data-qn-tip={path}
+      onClick={() => onToggle(id)}
+    >
+      <span className="flex w-4 shrink-0 justify-center"><Chevron size={13} /></span>
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+    </button>
+  )
+})
+
 const FileRow = memo(function FileRow({
   file,
+  name,
+  depth,
+  added,
+  removed,
   group,
   supportsDiscardUnstaged,
   busy,
@@ -590,13 +727,21 @@ const FileRow = memo(function FileRow({
   onUnstage,
   onDiscard,
   onMenu,
-}: { file: GitFileStatus; group: GitGroupKey; busy: boolean } & RowHandlers) {
+}: {
+  file: GitFileStatus
+  name: string
+  depth: number
+  added: number | null | undefined
+  removed: number | null | undefined
+  group: GitGroupKey
+  busy: boolean
+} & RowHandlers) {
   const letter = statusLetter(file, group)
   const info = statusInfo(letter)
-  const label = file.origPath ? `${file.origPath} → ${file.path}` : file.path
   return (
     <div
-      className="group flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-qn-hover"
+      className="group flex min-h-7 items-center gap-1 rounded-lg py-0.5 pr-2 hover:bg-qn-hover"
+      style={rowIndent(depth)}
       onContextMenu={() => onMenu(file, group)}
       onPointerDown={(event) => {
         if (event.pointerType !== 'mouse') onMenu(file, group)
@@ -606,7 +751,7 @@ const FileRow = memo(function FileRow({
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
         onClick={() => onOpen(file, group)}
-        data-qn-tip={t('查看差异')}
+        data-qn-tip={`${fileLabel(file)}\n${t('查看差异')}`}
       >
         <span
           className={cn('w-4 shrink-0 text-center font-mono text-ui-sm', toneClass[info.tone])}
@@ -614,24 +759,28 @@ const FileRow = memo(function FileRow({
         >
           {letter.trim() === '.' ? '·' : letter.trim()}
         </span>
-        <span className="min-w-0 flex-1 truncate text-ui-sm">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-ui-sm">{name}</span>
       </button>
-      <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
-        {group !== 'staged' && (
-          <IconButton label={t('暂存')} className="h-6 w-6" disabled={busy} onClick={() => onStage(file)}>
-            <Plus size={12} />
-          </IconButton>
-        )}
-        {group === 'staged' && (
-          <IconButton label={t('取消暂存')} className="h-6 w-6" disabled={busy} onClick={() => onUnstage(file)}>
-            <Minus size={12} />
-          </IconButton>
-        )}
-        {canDiscard(file, group, supportsDiscardUnstaged) && (
-          <IconButton label={t('放弃更改')} danger className="h-6 w-6" disabled={busy} onClick={() => onDiscard(file)}>
-            <RotateCcw size={12} />
-          </IconButton>
-        )}
+      {/* 行数与操作叠在同一格，悬停时互换，行宽和行高都不变。 */}
+      <span className="grid shrink-0 items-center justify-items-end">
+        <LineStats added={added} removed={removed} className="col-start-1 row-start-1 group-hover:opacity-0 group-has-focus-visible:opacity-0" />
+        <span className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100">
+          {group !== 'staged' && (
+            <IconButton label={t('暂存')} className="h-6 w-6" disabled={busy} onClick={() => onStage(file)}>
+              <Plus size={12} />
+            </IconButton>
+          )}
+          {group === 'staged' && (
+            <IconButton label={t('取消暂存')} className="h-6 w-6" disabled={busy} onClick={() => onUnstage(file)}>
+              <Minus size={12} />
+            </IconButton>
+          )}
+          {canDiscard(file, group, supportsDiscardUnstaged) && (
+            <IconButton label={t('放弃更改')} danger className="h-6 w-6" disabled={busy} onClick={() => onDiscard(file)}>
+              <RotateCcw size={12} />
+            </IconButton>
+          )}
+        </span>
       </span>
     </div>
   )

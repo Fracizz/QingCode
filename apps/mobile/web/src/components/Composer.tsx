@@ -74,6 +74,8 @@ export type ComposerProps = ({
   running: boolean
   sending: boolean
   compacting?: boolean
+  /** 有待审批请求时收成一行，把高度让给审批卡片；开始输入后恢复。 */
+  compact?: boolean
   disabled?: boolean
   imageUnavailable?: string
   project?: Project
@@ -131,7 +133,7 @@ function fitTextarea(input: HTMLTextAreaElement) {
 }
 
 export function Composer({
-  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, disabled, imageUnavailable,
+  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, compact, disabled, imageUnavailable,
   project, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog, terminal,
@@ -539,7 +541,7 @@ export function Composer({
         </div>
       )}
       {annotations.length > 0 && (
-        <div className="mb-2 rounded-lg bg-qn-card text-sm">
+        <div className="mb-2 rounded-card bg-qn-card text-sm">
           <Button variant="ghost" className="group min-h-[44px] w-full justify-between px-3 text-left" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
             <span className="inline-flex items-center gap-1 font-medium">
               <MessageSquareText size={14} className="shrink-0 text-qn-muted" aria-hidden />
@@ -606,7 +608,7 @@ export function Composer({
       {images.length > 0 && imageUnavailable && <div className="mb-2 text-xs text-qn-warn">{imageUnavailable}</div>}
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
-      <div className="qn-composer">
+      <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}>
         {planMode && (
           <div className="qn-plan-mode" role="status">
             <ListTodo size={15} aria-hidden />
@@ -691,7 +693,7 @@ export function Composer({
             </div>
           )}
           {suggestedText && (
-            <div className="pointer-events-none absolute inset-x-4 top-1.5 flex">
+            <div className="pointer-events-none absolute inset-x-[18px] top-0 flex">
               <button type="button" onClick={acceptPromptSuggestion}
                 aria-label={t('填入建议：{text}', { text: suggestedText })}
                 className="pointer-events-auto flex min-h-11 min-w-0 items-center gap-2 rounded-sm text-left text-[length:var(--chat-font,16px)] leading-5 text-qn-muted focus-visible:outline focus-visible:outline-qn-outline-hover"

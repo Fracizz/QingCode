@@ -5,7 +5,7 @@ import { mobileChatEnabled, AGENTS, agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
 import { launchTerminal, newConversationRoute } from '../terminalLaunch'
-import { workspaceProject } from '../workspace'
+import { filterProjects, workspaceProject } from '../workspace'
 import { SearchField } from './SearchField'
 import { Button, Dialog, Loading, Note } from './ui'
 
@@ -52,9 +52,7 @@ export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plu
 function ProjectChoices({ projects, onPick }: { projects: readonly Project[]; onPick: (project: Project) => void }) {
   const targets = useApp((s) => s.targets)
   const [query, setQuery] = useState('')
-  const needle = query.trim().toLowerCase()
-  const shown = projects.filter((project) => [project.name, project.path, targets.find((target) => target.id === project.targetId)?.name]
-    .some((text) => text?.toLowerCase().includes(needle)))
+  const shown = filterProjects([...projects], targets, query)
   return (
     <>
       <SearchField className="mb-2" label={t('搜索项目')} query={query} onChange={setQuery} />

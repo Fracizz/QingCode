@@ -1,8 +1,8 @@
 import {
   AGENT_CAPABILITIES, backgroundTaskDetails, backgroundTaskKey, backgroundTaskOutputPreview, backgroundTaskRows, backgroundTaskStatus,
-  backgroundTaskTypeLabel, t, type BackgroundTaskView,
+  backgroundTaskTypeLabel, t, type AgentKind, type BackgroundTaskView, type ItemView,
 } from '@qn/codex-client'
-import { ChevronLeft, ChevronRight, Square } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Layers, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { useApp } from '../store'
@@ -10,8 +10,28 @@ import { Badge, Button, Dialog, LoadingIcon } from './ui'
 
 const NO_TASKS: readonly BackgroundTaskView[] = []
 
+export type BackgroundTasksSheetState = {
+  tasks: readonly BackgroundTaskView[]
+  items: ItemView[] | undefined
+  agent: AgentKind
+  ready: boolean
+  stopping: ReadonlySet<string>
+  /** 当前不能在这里停止时留空，改为提供 onTerminal 入口。 */
+  stop?: (task: BackgroundTaskView) => Promise<void>
+  onTerminal?: () => void
+}
+
+/** 终端聊天输入框上方的后台任务入口。 */
+export function BackgroundTasksStrip({ count, onOpen }: { count: number; onOpen: () => void }) {
+  return <button type="button" className="qn-run-strip" aria-haspopup="dialog" onClick={onOpen}>
+    <Layers size={16} className="shrink-0 text-qn-accent" aria-hidden />
+    <span className="min-w-0 flex-1">{t('后台任务（{count}）', { count })}</span>
+    <ChevronRight size={15} className="shrink-0 text-qn-muted" aria-hidden />
+  </button>
+}
+
 /** 当前会话里轮次外仍在运行的后台任务。弹层关着时也要保持读取，所以与列表分开。 */
-export function useBackgroundTasks() {
+export function useBackgroundTasks(): BackgroundTasksSheetState {
   const desktopId = useApp((s) => s.activeId)
   const targetId = useApp((s) => s.selectedTargetId)
   const threadId = useApp((s) => s.selectedThreadId)
@@ -55,7 +75,7 @@ export function useBackgroundTasks() {
 
 /** 在同一个底部弹层内从列表进入详情，已打开的任务结束后保留最后状态。 */
 export function BackgroundTasksSheet({ state, onClose }: {
-  state: ReturnType<typeof useBackgroundTasks>
+  state: BackgroundTasksSheetState
   onClose: () => void
 }) {
   const { tasks, agent } = state
@@ -97,7 +117,7 @@ export function BackgroundTasksSheet({ state, onClose }: {
 }
 
 function BackgroundTaskDetails({ state, task, active }: {
-  state: ReturnType<typeof useBackgroundTasks>
+  state: BackgroundTasksSheetState
   task: BackgroundTaskView
   active: boolean
 }) {
@@ -106,7 +126,9 @@ function BackgroundTaskDetails({ state, task, active }: {
   const { label, tone, progress, output, finished } = backgroundTaskDetails(task, state.items, state.agent, {
     active, connected: state.ready, stopping,
   })
-  const canStop = state.ready && active && !finished && !stopping
+  const { stop, onTerminal } = state
+  // 终端聊天一次只能停止一项，停止期间其他任务的按钮先不可用。
+  const canStop = state.ready && active && !finished && !stopping && !(onTerminal && state.stopping.size)
   const showConfirmation = confirming && canStop
   return <div className="space-y-3 py-1 text-sm">
     <p className="whitespace-pre-wrap wrap-anywhere font-medium" dir="auto">{task.description || task.id}</p>
@@ -124,14 +146,18 @@ function BackgroundTaskDetails({ state, task, active }: {
       </summary>
       <pre className="qn-pre qn-scroll max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere">{backgroundTaskOutputPreview(output)}</pre>
     </details>}
-    {active && !finished && <div className="space-y-2 border-t border-qn-divider pt-2">
+    {active && !finished && !stop && onTerminal && <div className="space-y-2 border-t border-qn-divider pt-2">
+      <p className="text-qn-muted">{t('在终端输入 /tasks 可查看输出或停止任务。')}</p>
+      <div className="flex justify-end"><Button variant="ghost" onClick={onTerminal}>{t('前往终端')}</Button></div>
+    </div>}
+    {active && !finished && stop && <div className="space-y-2 border-t border-qn-divider pt-2">
       {showConfirmation && <p>{t('停止这项后台任务？')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {showConfirmation ? <>
           <Button autoFocus onClick={() => setConfirming(false)}>{t('取消')}</Button>
           <Button variant="danger" onClick={() => {
             setConfirming(false)
-            void state.stop(task)
+            void stop(task)
           }}>{t('确认停止')}</Button>
         </> : <Button variant="ghost" disabled={!canStop} className="text-qn-danger" onClick={() => setConfirming(true)}>
           <Square size={14} aria-hidden />{stopping ? t('正在停止…') : t('停止任务')}

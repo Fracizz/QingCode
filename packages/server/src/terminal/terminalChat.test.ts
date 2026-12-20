@@ -653,3 +653,64 @@ describe('聊天提交回执与输入归属', () => {
     expect(chat.currentEffort()).toBeUndefined()
   })
 })
+
+describe('经 /tasks 面板停止后台任务', () => {
+  const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+  const idle: TermAgentStatus = { source: 'hook', state: 'idle' }
+  function panel(stopTask = true) {
+    const chat = new ClaudeTerminalChat(undefined, false, false, false, false, false, false, undefined, stopTask)
+    chat.hook({ name: 'SessionStart', sessionId })
+    const written: string[] = []
+    const send = (action: TerminalChatInputParams['action'], patch: Partial<TerminalChatInputParams> = {}, seq = 5, status = idle) =>
+      chat.input(parseChatInput({ termId: 'term-1', sessionId, action, sendId: 'owner', revision: chat.revision, ...patch }),
+        status, (bytes) => written.push(bytes.toString()), seq)
+    return { chat, send, written }
+  }
+  const open = (stopTask?: boolean) => {
+    const view = panel(stopTask)
+    view.send('command', { text: '/tasks' })
+    view.send('submit')
+    view.written.length = 0
+    return view
+  }
+
+  it('旧版 CLI、未核对画面和附带正文都不能进入面板', () => {
+    expect(() => open(false)).toThrow()
+    const { send, written } = open()
+    // 回车刚写出，面板边框还没出现。
+    expect(() => send('taskStop', { screenSeq: 5 })).toThrow()
+    expect(() => send('taskStop')).toThrow()
+    expect(() => send('taskStop', { screenSeq: 5, text: 'x' })).toThrow()
+    expect(written).toEqual([])
+    expect(() => panel().send('taskStop', { screenSeq: 5 })).toThrow()
+  })
+
+  it('只有发起方能按最新画面操作，边框分块输出也能识别，最多停止一次', () => {
+    const { chat, send, written } = open()
+    chat.output('▔▔▔▔▔')
+    chat.output('▔▔▔▔▔\r\n  Background')
+    expect(() => send('taskDown', { screenSeq: 4 })).toThrow()
+    expect(() => send('taskDown', { screenSeq: 5, sendId: 'other' })).toThrow()
+    expect(() => send('taskDown', { screenSeq: 5 }, 5, { source: 'hook', state: 'working' })).toThrow()
+    send('taskDown', { screenSeq: 5 })
+    send('taskOpen', { screenSeq: 5 })
+    send('taskStop', { screenSeq: 5 })
+    expect(() => send('taskStop', { screenSeq: 5 })).toThrow()
+    expect(() => send('taskOpen', { screenSeq: 5 })).toThrow()
+    send('taskClose')
+    expect(written).toEqual(['\x1b[B', '\r', 'x', '\x1b'])
+  })
+
+  it('用户在终端接管或超时后不再接受按键', () => {
+    vi.useFakeTimers()
+    const taken = open()
+    taken.chat.output('▔'.repeat(20))
+    taken.chat.takeOver()
+    expect(() => taken.send('taskStop', { screenSeq: 5 })).toThrow()
+    const late = open()
+    late.chat.output('▔'.repeat(20))
+    vi.advanceTimersByTime(30_000)
+    expect(() => late.send('taskStop', { screenSeq: 5 })).toThrow()
+    expect([...taken.written, ...late.written]).toEqual([])
+  })
+})

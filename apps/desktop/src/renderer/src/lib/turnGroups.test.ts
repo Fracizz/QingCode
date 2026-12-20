@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { includeWorkSummary, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
-import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, hasPendingSubmission, isGroupRunning, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
+import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, hasPendingSubmission, isGroupRunning, showsRunningCommand, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
 
 const user = (id: string) => ({ kind: 'user', id, text: 'hi' }) as unknown as ItemView
 const agent = (id: string) => ({ kind: 'agent', id, text: 'ok', streaming: false }) as unknown as ItemView
@@ -185,6 +185,17 @@ describe('formatDuration', () => {
     expect(formatStoppedDuration(61_500)).toBe('1分1秒')
     expect(formatStoppedDuration(3_720_000)).toBe('1小时2分0秒')
   })
+})
+
+it('最新一条运行中的命令单独成行时才算已经显示，收在工具组里或已结束的不算', () => {
+  const active = cmd('run', null, 'inProgress')
+  const shows = (...items: ItemView[]) => showsRunningCommand(groupFlow(items))
+  expect(shows(user('u'), active)).toBe(true)
+  expect(shows(active, agent('a'), cmd('done'))).toBe(true)
+  expect(shows(cmd('done'), active)).toBe(false)
+  expect(shows(cmd('done'))).toBe(false)
+  // 中断的旧轮次可能留下未结束的命令，不影响当前命令。
+  expect(shows(cmd('old', null, 'inProgress'), user('u'), cmd('done'), active)).toBe(false)
 })
 
 describe('isGroupRunning', () => {

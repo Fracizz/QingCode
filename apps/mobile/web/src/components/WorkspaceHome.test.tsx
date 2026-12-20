@@ -61,7 +61,7 @@ it('离线冷开时可从缓存项目打开新建对话入口', async () => {
     expect(host.textContent).toContain('示例项目')
     expect(newChat()?.disabled).toBe(false)
     await act(() => newChat()?.click())
-    expect(host.textContent).toContain('新对话将在本机保存')
+    expect(document.body.textContent).toContain('新对话将在本机保存')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -275,7 +275,7 @@ it.each([['工作台', WorkspaceHome], ['项目对话页', ThreadsPage]] as cons
     const list = host.querySelector<HTMLElement>('.qn-sortable[aria-label="示例项目 的对话"]')!
     const more = list.querySelector<HTMLButtonElement>('button[aria-label="第一条 的对话操作"]')!
     await act(() => more.click())
-    const rename = [...list.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '重命名')!
+    const rename = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '重命名')!
     await act(() => {
       touch(rename, 'touchstart', 100)
       vi.advanceTimersByTime(LONG_PRESS_MS)
@@ -285,8 +285,8 @@ it.each([['工作台', WorkspaceHome], ['项目对话页', ThreadsPage]] as cons
       touch(rename, 'touchend', 100)
       rename.click()
     })
-    expect(list.querySelector<HTMLInputElement>('input[aria-label="对话名称"]')?.value).toBe('第一条')
-    await act(() => list.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click())
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="对话名称"]')?.value).toBe('第一条')
+    await act(() => document.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click())
 
     const rows = list.querySelectorAll<HTMLElement>(':scope > [data-sort-index]')
     rows.forEach((row, index) => { row.getBoundingClientRect = () => new DOMRect(0, 48 * index, 200, 48) })

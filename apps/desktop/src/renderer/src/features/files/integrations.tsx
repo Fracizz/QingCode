@@ -1,13 +1,15 @@
 import { Fragment, useMemo, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { defaultUrlTransform } from 'react-markdown'
 import { FileText, GitCompareArrows } from 'lucide-react'
+import type { AgentKind } from '@qn/protocol'
 import { isHtmlPath, isWebLink, t, type FileLocation } from '@qn/codex-client'
 import { openDiff, openFile } from '../workspace/openers'
 import { cn } from '../../lib/cn'
 import { findPathsInText, parseFileHref } from './fileLinks'
 import { LinkMenu, WebLink } from './LinkMenu'
 
-export type LinkContext = { targetId: string; cwd: string }
+/** agent 用来判断补丁里的行号是否可靠：Codex 报告的都来自真实文件。 */
+export type LinkContext = { targetId: string; cwd: string; agent?: AgentKind }
 
 /**
  * react-markdown 默认会清空 file: 与盘符路径的 href；只放行这两种本地形式，

@@ -78,7 +78,8 @@ describe('后台任务', () => {
     expect(t.resolve('working')).toEqual({ state: 'working' })
     expect(t.endTasks(new Set(['b1']))).toBe(false)
     expect(t.endTasks(new Set(['b2']))).toBe(true)
-    expect(t.resolve('idle')).toEqual({ state: 'done', backgroundTasks: 1 })
+    // 任务结束唤醒 CLI 但还没有新的 Stop
+    expect(t.resolve('idle')).toEqual({ state: 'done', backgroundTasks: 1, repeat: true })
     expect(t.event(ev('Stop', { backgroundTasks: [] }))).toBe(true)
     expect(t.resolve('idle')).toEqual({ state: 'done' })
     t.event(ev('Stop', { backgroundTasks: ['b4'] }))
@@ -251,6 +252,19 @@ describe('Hook 状态', () => {
     hooks.event(ev('UserPromptSubmit'))
     hooks.event(ev('Stop'))
     expect(hooks.resolve('working')).toEqual({ state: 'working' })
+    expect(hooks.resolve('idle')).toEqual({ state: 'done' })
+  })
+
+  it('完成并停下后执行 /effort 等本地命令：回到完成时标为重复，下一次 Stop 才是新结果', () => {
+    const hooks = new ClaudeHookTracker()
+    hooks.event(ev('UserPromptSubmit'))
+    hooks.event(ev('Stop'))
+    expect(hooks.resolve('working')).toEqual({ state: 'working' })
+    expect(hooks.resolve('idle')).toEqual({ state: 'done' })
+    expect(hooks.resolve('working')).toEqual({ state: 'working' })
+    expect(hooks.resolve('idle')).toEqual({ state: 'done', repeat: true })
+    // 后台任务唤醒的一轮没有工具调用，标题先停下、Stop 后到，也要当成新结果。
+    expect(hooks.event(ev('Stop'))).toBe(true)
     expect(hooks.resolve('idle')).toEqual({ state: 'done' })
   })
 

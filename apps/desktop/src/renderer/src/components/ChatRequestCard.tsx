@@ -1,4 +1,4 @@
-import { Check, Circle, MessageCircleQuestion, PenLine, ShieldAlert, Square } from 'lucide-react'
+import { Check, MessageCircleQuestion, PenLine, ShieldAlert } from 'lucide-react'
 import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react'
 
 type Appearance = { mobile?: boolean }
@@ -51,36 +51,45 @@ export function ChatRequestButton({ mobile, variant, className = '', ...props }:
 export function ChatAnswerField({ mobile, choice, className = '', value, ...props }: Appearance &
   InputHTMLAttributes<HTMLInputElement> & { choice?: boolean }) {
   if (mobile) return <input className={`qn-input qn-answer-field ${className}`} value={value} {...props} />
-  return <label className={`qn-input qn-answer-field flex items-center gap-2 px-3 py-2 ${className}`}>
+  return <label className={`qn-input qn-answer-field flex items-center gap-2.5 px-3 py-1.5 ${className}`}>
+    {choice && (String(value ?? '').trim() ? <ChoiceMark selected /> : <PenMark />)}
     <input className="min-w-0 flex-1 bg-transparent text-ui-md outline-none placeholder:text-qn-muted" value={value} {...props} />
-    {choice && (String(value ?? '').trim()
-      ? <Check size={14} strokeWidth={2.75} className="shrink-0 text-qn-ok" aria-hidden />
-      : <PenLine size={14} className="shrink-0 text-qn-muted" aria-hidden />)}
   </label>
 }
 
-export function ChatQuestionOption({ mobile, role, selected, label, description, disabled, onClick }: Appearance & {
+/** 标记放在文字左侧，选中时用强调色实心填充，和主按钮同色。 */
+function ChoiceMark({ selected, square }: { selected?: boolean; square?: boolean }) {
+  return <span aria-hidden className={`inline-flex size-4 shrink-0 items-center justify-center border ${square ? 'rounded-sm' : 'rounded-full'} ${
+    selected ? 'border-qn-accent bg-qn-accent text-qn-bg' : 'border-qn-outline-hover'}`}>
+    {selected && <Check size={11} strokeWidth={3.5} />}
+  </span>
+}
+
+const PenMark = () => <span className="inline-flex size-4 shrink-0 items-center justify-center text-qn-muted" aria-hidden><PenLine size={14} /></span>
+
+export function ChatQuestionOption({ mobile, role, selected, custom, label, description, disabled, onClick }: Appearance & {
   role?: 'radio' | 'checkbox'
+  /** 点击后改为自行输入，用笔形代替选择标记。 */
+  custom?: boolean
   selected?: boolean
   label: string
   description?: string
   disabled?: boolean
   onClick: () => void
 }) {
-  const Unchecked = role === 'checkbox' ? Square : Circle
   return (
     // 选项整行保持稳定，勾选只改变底色与标记。
     <button type="button" role={role} aria-checked={role ? !!selected : undefined} disabled={disabled}
-      className={mobile ? 'qn-choice w-full' : 'qn-button-subtle flex w-full [--qn-press-scale:1] items-start gap-2 px-3 py-2 text-left aria-checked:bg-qn-nav-selected'}
+      className={mobile ? 'qn-choice w-full'
+        : 'flex w-full items-start gap-2.5 rounded-lg bg-qn-fg/6 px-3 py-1.5 text-left transition-colors enabled:hover:bg-qn-fg/10 disabled:opacity-60 aria-checked:bg-qn-accent/16 enabled:hover:aria-checked:bg-qn-accent/20'}
       onClick={onClick}>
-      {mobile && role && selected && <Check size={14} strokeWidth={2.75} className="qn-choice-check" aria-hidden />}
+      {(role || custom) && <span className={`flex shrink-0 items-center ${mobile ? 'h-5' : 'h-6'}`}>
+        {role ? <ChoiceMark selected={selected} square={role === 'checkbox'} /> : <PenMark />}
+      </span>}
       <span className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">
-        <span className={mobile ? 'block text-compact' : 'block text-ui-md'}>{label}</span>
-        {description && <span className={mobile ? 'block text-xs text-qn-muted' : 'mt-0.5 block text-ui-sm text-qn-muted'}>{description}</span>}
+        <span className={mobile ? 'block text-compact leading-5' : 'block text-ui-md leading-6'}>{label}</span>
+        {description && <span className={mobile ? 'block text-xs text-qn-muted' : 'block text-ui-sm leading-5 text-qn-text/80'}>{description}</span>}
       </span>
-      {!mobile && role && (selected
-        ? <Check size={14} strokeWidth={2.75} className="mt-0.5 shrink-0 text-qn-ok" aria-hidden />
-        : <Unchecked size={14} className="mt-0.5 shrink-0 text-qn-muted" aria-hidden />)}
     </button>
   )
 }

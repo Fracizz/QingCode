@@ -517,7 +517,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showResourceMetrics',
     section: 'appearance',
     title: t('底栏资源占用'),
-    description: t('悬停底栏的主机名可查看目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。占用偏高时底栏直接显示数值。关闭后不再采样。'),
+    description: t('在底栏显示目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。关闭后不再采样。'),
     keywords: ['资源', 'CPU', '内存', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {

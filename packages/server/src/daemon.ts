@@ -477,7 +477,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await host.listInstalledPlugins(p?.codexHome))
         }
         case 'fs.home':
-          return sendOk(session, id, fsHome())
+          return sendOk(session, id, await fsHome())
         case 'fs.list': {
           if (typeof p?.path !== 'string' || p.path.length === 0) {
             return sendErr(session, id, 'params', 'fs.list 需要 path')

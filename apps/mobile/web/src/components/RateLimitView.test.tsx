@@ -164,6 +164,37 @@ describe('手机目标额度展示', () => {
     expect(details).not.toContain('5 小时')
   })
 
+  it('较新的读数标出剩余时间和用量预测，缓存过久、触顶或没有重置时间时不预测', () => {
+    const now = Date.now()
+    const window = { usedPercent: 60, windowDurationMins: 300, resetsAt: now / 1000 + 3 * 3600 }
+    const render = () => renderToStaticMarkup(<RateLimitDetails targetId="local" available />)
+    const live = (primary: object, extra: object = {}) => {
+      state.rateLimits.local = {
+        snapshot: pickSnapshot({ rateLimits: { primary, ...extra } }), account: null, loading: false, error: null, updatedAt: now,
+      }
+    }
+    live(window)
+    expect(render()).toContain('剩余时间 60%')
+    expect(render()).toMatch(/class="qn-bar-time" style="left:(?:60|59\.9)/)
+    expect(render()).toMatch(/data-pace="fast">按目前用量约 1 小时 (?:20|19) 分后用完/)
+    live({ ...window, usedPercent: 10 })
+    expect(render()).toContain('按目前用量可用到重置')
+    live(window, { rateLimitReachedType: 'rate_limit_reached' })
+    expect(render()).not.toContain('按目前用量')
+    live({ ...window, resetsAt: null })
+    expect(render()).not.toMatch(/剩余时间|按目前用量/)
+    delete state.rateLimits.local
+    const cache = (minutesAgo: number) => {
+      state.quotaReadings = { 'codex:local': { snapshot: pickSnapshot({ primary: window })!, updatedAt: now - minutesAgo * 60_000 } }
+    }
+    cache(5)
+    expect(render()).toContain('剩余时间 60%')
+    expect(render()).toContain('按目前用量约')
+    cache(31)
+    expect(render()).toContain('最低剩余 40%')
+    expect(render()).not.toMatch(/剩余时间|按目前用量/)
+  })
+
   it('无额度数据时已连接目标仍可打开 Codex 额度详情并刷新', () => {
     state.rateLimits.local = {
       snapshot: null, account: null, loading: false, error: '读取额度失败', updatedAt: null,

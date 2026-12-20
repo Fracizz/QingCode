@@ -13,7 +13,8 @@ import { Logo } from './Logo'
 import { RightPanelControls } from './RightPanelControls'
 
 /**
- * 工作区标题栏左侧是品牌、侧栏开关、视图分段和终端，右侧是 Agent 额度和右侧面板开关。
+ * 工作区标题栏左侧是侧栏开关、视图分段和终端，右侧是 Agent 额度和右侧面板开关。
+ * 品牌在工作区放侧栏底部，把标题栏留给工具；设置页没有这些工具，品牌仍显示在标题栏左侧。
  * 会话标题不放这里，放主区顶栏，这样侧栏收起/展开时标题位置不跳。
  * 目标名不进胶囊：额度属于 Agent 账号，目标已在侧栏和输入框环境行显示。
  */
@@ -37,14 +38,17 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
       style={{ ['--qn-enter-order' as string]: 0 }}
     >
       {side === 'left' && <div className="qn-traffic-spacer" />}
-      <div className="ml-1.5 flex shrink-0 items-center gap-2">
-        <Logo size={16} />
-        <span className="font-semibold tracking-wide text-qn-text">QingCode</span>
-      </div>
+      {!showWorkspace && (
+        <div className="ml-1.5 flex shrink-0 items-center gap-2">
+          <Logo size={16} />
+          <span className="font-semibold tracking-wide text-qn-text">QingCode</span>
+        </div>
+      )}
       {showWorkspace && (
         <IconButton
           label={collapsed ? t('展开侧栏 (Ctrl+B)') : t('收起侧栏 (Ctrl+B)')}
-          className="h-7 w-7"
+          // 稍微右移，让图标与侧栏「新对话」等入口的图标左缘大致对齐。
+          className="ml-1 h-7 w-7"
           // 侧栏展开是常态，不用 aria-pressed，避免按钮长期高亮；状态由标签文案说明。
           onClick={toggleSidebar}
         >

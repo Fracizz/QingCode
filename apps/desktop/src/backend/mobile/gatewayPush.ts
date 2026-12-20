@@ -76,11 +76,13 @@ function parseWatch(value: unknown): PushWatch | null {
 }
 
 function notificationEvent(name: string, value: unknown): PushEvent | null {
-  if (name !== 'codex.recv' || !isRecord(value) || !isRecord(value.msg) || !isRecord(value.msg.params)) return null
+  // 重连时的回放不是新进展。
+  if (name !== 'codex.recv' || !isRecord(value) || value.replay || !isRecord(value.msg) || !isRecord(value.msg.params)) return null
   const { method, params, id } = value.msg
   const watch = parseWatch({ targetId: value.targetId, agent: value.agent ?? 'codex', threadId: params.threadId ?? params.conversationId })
   if (!watch || typeof method !== 'string') return null
-  if (method === 'turn/completed' && isRecord(params.turn) && identifier(params.turn.id)) {
+  // 用户主动停止的一轮不提醒，与电脑和 Android 通知一致。
+  if (method === 'turn/completed' && isRecord(params.turn) && identifier(params.turn.id) && params.turn.status !== 'interrupted') {
     return { watch, kind: 'turn-completed', id: params.turn.id }
   }
   if (APPROVAL_METHODS.has(method) && (identifier(id) || typeof id === 'number' && Number.isFinite(id))) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { GitFileStatus, GitStatusResult } from '@qn/protocol'
+import type { GitCommit, GitCommitRef, GitFileStatus, GitStatusResult } from '@qn/protocol'
 import {
   aheadBehindBadge,
   aheadBehindText,
@@ -22,7 +22,11 @@ import {
   sameStatus,
   sameBranches,
   branchesStale,
+  mergeCommitRefs,
   mergeLogFirstPage,
+  sameDiffStats,
+  sortCommitRefs,
+  sumDiffStats,
   statusInfo,
   statusLetter,
   stderrSummary,
@@ -317,4 +321,34 @@ describe('轮询比对', () => {
     const withParent = { ...c('1'), parents: ['2'] }
     expect(mergeLogFirstPage(prev, [withParent, c('2')], true)).toEqual([withParent, c('2')])
   })
+
+  it('mergeCommitRefs 只替换标记变化的提交，没有变化时沿用原列表', () => {
+    const c = (hash: string, refs?: GitCommitRef[]): GitCommit =>
+      ({ hash, parents: [], author: 'a', email: 'e', date: 0, subject: 's', ...(refs ? { refs } : {}) })
+    const main: GitCommitRef = { kind: 'branch', name: 'main', current: true }
+    const prev = [c('1', [main]), c('2'), c('3')]
+    expect(mergeCommitRefs(prev, [c('1', [{ ...main }]), c('2')])).toBe(prev)
+    const next = mergeCommitRefs(prev, [c('1'), c('2', [main])])
+    expect(next.map(({ refs }) => refs)).toEqual([undefined, [main], undefined])
+    expect(next[2]).toBe(prev[2])
+  })
+
+  it('sameDiffStats 按内容比较，sumDiffStats 不计二进制并单列未统计的文件', () => {
+    const stat = (path: string, added: number | null, removed: number | null) => ({ path, added, removed })
+    const stats = () => ({ staged: [], unstaged: [stat('a', 3, 1), stat('b.png', null, null)] })
+    expect(sameDiffStats(stats(), stats())).toBe(true)
+    expect(sameDiffStats(stats(), { staged: [], unstaged: [stat('a', 4, 1), stat('b.png', null, null)] })).toBe(false)
+    expect(sameDiffStats(null, stats())).toBe(false)
+    const map = new Map(stats().unstaged.map((item) => [item.path, item]))
+    expect(sumDiffStats([f('a'), f('b.png'), f('huge.log')], map)).toEqual({ added: 3, removed: 1, missing: 1 })
+  })
+})
+
+it('sortCommitRefs 把当前分支放在最前，其余按本地、远端、标签排列', () => {
+  expect(sortCommitRefs([
+    { kind: 'tag', name: 'v1' },
+    { kind: 'remote', name: 'origin/main' },
+    { kind: 'branch', name: 'dev' },
+    { kind: 'branch', name: 'main', current: true },
+  ]).map(({ name }) => name)).toEqual(['main', 'dev', 'origin/main', 'v1'])
 })

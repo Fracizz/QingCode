@@ -83,6 +83,9 @@
   padding-left: 20px;
   margin: 4px 0 12px;
 }
+/* Tailwind 会清掉列表符号。带类名的列表（任务清单、图表图例）自带标记，不补圆点。 */
+.qn-markdown ul:not([class]) { list-style: disc; }
+.qn-markdown ol:not([class]) { padding-left: 1.6em; list-style: decimal; }
 .qn-markdown li + li { margin-top: 4px; }
 .qn-markdown > :last-child { margin-bottom: 0; }
 
@@ -153,6 +156,29 @@
   border-radius: 999px;
   transition: width 0.2s ease;
 }
+
+/* 刻度在轨道下方，不能放进裁切溢出的轨道里。 */
+.qn-bar-scale { position: relative; min-width: 0; }
+/* 上下排列的详情里给刻度留出位置，避免贴住下一行文字。 */
+:is(.qn-usage-window, .qn-quota-window) > .qn-bar-scale { margin-bottom: 4px; }
+
+/* 小三角从下方指向进度条，不压住填充，也不会被看成可拖动的滑块。 */
+.qn-bar-time,
+.qn-bar-time-label::before {
+  width: 7px;
+  height: 4px;
+  background: var(--color-qn-muted);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.qn-bar-time {
+  position: absolute;
+  top: calc(100% + 2px);
+  transform: translateX(-50%);
+}
+
+.qn-bar-time-label { display: inline-flex; align-items: center; gap: 5px; }
+.qn-bar-time-label::before { content: ""; }
 
 .qn-scroll::-webkit-scrollbar {
   width: 4px;

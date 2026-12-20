@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { TerminalSubagent, TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
-import { terminalSubagentEntries, terminalTaskTree } from './terminalTaskTree'
+import { terminalSubagentEntries, terminalTaskCards, terminalTaskTree } from './terminalTaskTree'
 import { terminalTranscriptItems } from './terminalTranscript'
 
 const agent: TerminalSubagent = {
@@ -41,6 +41,17 @@ it('缺少子会话时后台启动回执不显示为已完成，也不展示原�
   ])
   expect(items).toMatchObject([{ kind: 'subagent', status: '状态未知' }])
   expect(JSON.stringify(items)).not.toContain('private-id')
+})
+
+it('子代理卡片带起止时间，运行中没有结束时间，旧数据不写字段', () => {
+  const card = (task: Partial<TerminalSubagent>) => terminalTaskCards([{ ...agent, ...task }]).get('call')!
+  expect(card({ status: 'completed', startedAt: 1000, updatedAt: 3000 })).toMatchObject({ startedAtMs: 1000, completedAtMs: 3000 })
+  const working = card({ startedAt: 1000, updatedAt: 3000 })
+  expect(working).toMatchObject({ startedAtMs: 1000 })
+  expect(working).not.toHaveProperty('completedAtMs')
+  const old = card({ status: 'completed' })
+  expect(old).not.toHaveProperty('startedAtMs')
+  expect(old).not.toHaveProperty('completedAtMs')
 })
 
 it('子代理面板按先序列出全部可达任务，嵌套任务紧跟父任务', () => {

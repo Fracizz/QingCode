@@ -6,6 +6,18 @@ export {
   normalizePath, parseFileHref, pathStyle, splitLocation, type FileLocation, type PathMatch, type PathStyle,
 } from '@qn/codex-client'
 
+/** CSV / TSV 的分隔符，其他文件返回 null。 */
+export function csvDelimiter(path: string): ',' | '\t' | null {
+  const ext = extname(path).toLowerCase()
+  return ext === '.csv' ? ',' : ext === '.tsv' ? '\t' : null
+}
+
+/** lines 表示每行一条记录的 JSON Lines。 */
+export function jsonFormat(path: string): 'json' | 'lines' | null {
+  const ext = extname(path).toLowerCase()
+  return ext === '.json' ? 'json' : ext === '.jsonl' || ext === '.ndjson' ? 'lines' : null
+}
+
 export type FileKind = 'image' | 'markdown' | 'text'
 
 export function fileKind(path: string): FileKind {

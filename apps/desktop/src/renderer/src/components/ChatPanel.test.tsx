@@ -424,7 +424,10 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
     await act(() => cardButton('是否实测？').click())
     expect(document.activeElement).toBe(host.querySelector('[data-chat-entry="question"]'))
     await act(() => cardButton('chat.ts').click())
-    expect(open).toHaveBeenCalledExactlyOnceWith({ kind: 'diff', targetId, cwd: '/repo', path: '/repo/src/chat.ts', mode: 'text', diff: '@@ -1 +1 @@\n-old\n+new' })
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      kind: 'review', targetId, cwd: '/repo', turn: JSON.stringify([targetId, 'codex', threadId, 'file']), path: '/repo/src/chat.ts',
+      files: [{ path: '/repo/src/chat.ts', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new', numbered: true }],
+    })
     await act(() => cardButton('pnpm check').click())
     expect(document.body.querySelector('[aria-label="命令输出"]')?.textContent).toContain('验证命令输出')
 
@@ -1702,8 +1705,8 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
   const expectProgress = (...messages: string[]) => {
     for (const selector of ['main', 'aside[aria-label="侧边对话"]']) {
       const rows = host.querySelector(selector)!.querySelectorAll('.qn-message-activity')
-      // 进度行末尾会接本轮已用时（「正在处理… · 3s」），比对文案时去掉这段。
-      const progress = Array.from(rows, (row) => row.textContent?.replace(/ · \d+[hms].*$/u, ''))
+      // 进度行末尾会接本轮已用时（「正在处理…3s」），比对文案时去掉这段。
+      const progress = Array.from(rows, (row) => row.textContent?.replace(/\d+[hms].*$/u, ''))
         .filter((text) => text?.endsWith('…'))
       expect(progress, selector).toEqual(messages)
     }
@@ -1745,6 +1748,26 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
       item: { type: 'reasoning', id: 'reasoning', summary: ['分析请求'], content: [] },
     } }))
     expectProgress('正在处理…')
+
+    const { sessions } = useCodex.getState()
+    const expectRunning = async (text: string, ...ids: string[]) => {
+      await act(() => useCodex.setState((state) => {
+        const session = state.sessions[key]!
+        const items = ids.map((id): ItemView => id === 'reply' ? { kind: 'agent', id, text: '先检查。', streaming: false }
+          : { kind: 'command', id, command: `pnpm ${id}`, output: '', status: id === 'test' ? 'inProgress' : 'completed' })
+        const threads = Object.fromEntries(Object.entries(session.state.threads).map(([id, view]) => (
+          [id, { ...view, items, turns: view.turns!.map((turn) => ({ ...turn, itemIds: ids })) }])))
+        return { sessions: { ...state.sessions, [key]: { ...session, state: { threads } } } }
+      }))
+      for (const selector of ['main', 'aside[aria-label="侧边对话"]']) {
+        const row = [...host.querySelector(selector)!.querySelectorAll('.qn-message-activity')].at(-1)
+        expect(row?.textContent?.replace(/\d+[hms].*$/u, ''), selector).toBe(text)
+      }
+    }
+    // 命令单独成行时运行状态不再重复，收进工具组后才由它显示。
+    await expectRunning('正在处理…', 'reply', 'test')
+    await expectRunning('正在运行pnpm test', 'reply', 'lint', 'test')
+    await act(() => useCodex.setState({ sessions }))
 
     await update((threadId) => ({ method: 'error', params: {
       threadId, turnId: 'turn', willRetry: true,

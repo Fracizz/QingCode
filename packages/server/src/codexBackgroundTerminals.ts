@@ -60,6 +60,9 @@ export class CodexBackgroundTerminals {
     if (this.sessions.get(threadId) !== session) return
     if (result?.terminated === true) {
       this.setTasks(threadId, session, session.tasks.filter(({ id }) => id !== processId))
+    } else if ((await this.refresh(threadId, session)).some(({ id }) => id === processId)) {
+      // 未终止且仍在列表中才算失败，任务已自行结束时照常返回。
+      throw new Error('Background terminal is still running')
     }
     void this.refresh(threadId, session).catch(() => {})
   }

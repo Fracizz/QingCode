@@ -10,12 +10,14 @@ import {
   FileText,
   Globe,
   Link2,
+  ListTree,
   LockKeyhole,
   MessageSquarePlus,
   PanelRightClose,
   RotateCw,
   Save,
   Search,
+  Table2,
   X,
 } from 'lucide-react'
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
@@ -31,13 +33,19 @@ import { copyText } from '../../lib/clipboard'
 import { composerDraftKey, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { addProjectFileReference, addProjectMention, prepareProjectDiffAnnotation } from '../composer/projectMention'
-import { isWithinPath, relativePath, toWorkspaceRoot } from '../explorer/treeModel'
+import { isSamePath, isWithinPath, relativePath, toWorkspaceRoot } from '../explorer/treeModel'
 import { downloadProjectFile } from '../workspace/download'
-import { openFile } from '../workspace/openers'
+import { openDiff, openFile } from '../workspace/openers'
+import { TurnReview } from '../turnDelivery/TurnReview'
+import { useGit } from '../git/gitStore'
+import { joinRepoPath, repoKey } from '../git/gitModel'
 import { CodeEditor } from './editor/CodeEditor'
+import { CsvPreview } from './CsvPreview'
+import type { BeginAnnotation } from './DiffAnnotator'
 import { DiffView } from './DiffView'
 import { BinaryNotice, ImageView } from './ImageView'
-import { basename, dirname, fileKind, imageDataUrl } from './fileLinks'
+import { basename, csvDelimiter, dirname, fileKind, imageDataUrl, jsonFormat } from './fileLinks'
+import { JsonPreview } from './JsonPreview'
 import { MarkdownPreview } from './MarkdownPreview'
 import { useFiles } from './filesStore'
 import { canOpenInBrowser, canPreviewHtml, openInBrowser, runInWebPreview } from './htmlRun'
@@ -50,6 +58,34 @@ type ProjectScope = { targetId: string; cwd: string }
 
 function canPreviewMermaid(tab: Tab): boolean {
   return tab.kind === 'file' && isMermaidPath(tab.path) && tab.status === 'ready' && !tab.binary && !tab.truncated
+}
+
+/** 读取失败且没有内容时仍走源码视图，避免把错误显示成空表格。 */
+function hasText(tab: Tab): boolean {
+  return tab.kind === 'file' && !tab.binary && (tab.status === 'ready' || tab.content !== '')
+}
+
+function canPreviewCsv(tab: Tab): boolean {
+  return hasText(tab) && csvDelimiter(tab.path) !== null
+}
+
+function canPreviewJson(tab: Tab): boolean {
+  return hasText(tab) && jsonFormat(tab.path) !== null
+}
+
+/** 从改动标记打开与 HEAD 的差异。标签已打开时重新读取，显示最近保存的内容。 */
+function showChanges(tab: Tab, project?: ProjectScope): void {
+  // 项目目录就是仓库时沿用它，差异页才能添加批注；否则按文件所在目录查找仓库。
+  const status = project && useGit.getState().repos[repoKey(project.targetId, project.cwd)]?.status
+  // 状态里列出的是文件的上级目录，说明它属于子模块或嵌套仓库，外层仓库读不到它的旧版本。
+  const path = toWorkspaceRoot(tab.path)
+  const nested = status?.files.some((file) => {
+    const changed = joinRepoPath(status.root, file.path)
+    return isWithinPath(path, changed) && !isSamePath(path, changed)
+  })
+  openDiff({ targetId: tab.targetId, path: tab.path, cwd: status && !nested ? project.cwd : dirname(tab.path), mode: 'worktree' })
+  const { activeId, refresh } = useFiles.getState()
+  if (activeId) refresh(activeId)
 }
 
 function HtmlPreview({ content, title, onOpenInBrowser, onRun }: {
@@ -104,6 +140,24 @@ function TabBody({
 
   if (tab.kind === 'diff') {
     const scope = project && tab.cwd && projectPathKey(tab.cwd) === projectPathKey(project.cwd) ? project : undefined
+    const beginAnnotation: BeginAnnotation | undefined = scope && ((quote) => {
+      const chat = useCodex.getState()
+      if (chat.currentTargetId !== scope.targetId || !chat.currentCwd ||
+        projectPathKey(chat.currentCwd) !== projectPathKey(scope.cwd) || chat.openingThread) return null
+      const key = composerDraftKey(chat)
+      const submit = prepareProjectDiffAnnotation(scope.targetId, scope.cwd, key, quote)
+      return submit && ((comment) => {
+        const current = useCodex.getState()
+        return !current.openingThread && composerDraftKey(current) === key && submit(comment)
+      })
+    })
+    const referencePathOf = (path: string) => scope && relativePath(scope.cwd, toWorkspaceRoot(path)).replaceAll('\\', '/')
+    if (tab.review) {
+      return <TurnReview key={tab.id} targetId={tab.targetId} cwd={tab.path} files={tab.review.files} revision={tab.revision}
+        focusPath={tab.review.focusPath} focusRequest={tab.locationRequestId} annotationScopeKey={annotationScopeKey}
+        beginAnnotation={beginAnnotation}
+        referencePathOf={(path) => scope && isWithinPath(toWorkspaceRoot(path), scope.cwd) ? referencePathOf(path) : undefined} />
+    }
     return (
       <DiffView
         diff={tab.diff}
@@ -119,19 +173,9 @@ function TabBody({
         truncated={tab.diffTruncated}
         onRetry={onRefresh}
         onOpenFile={onOpenFile}
-        referencePath={scope && relativePath(scope.cwd, toWorkspaceRoot(tab.path)).replaceAll('\\', '/')}
+        referencePath={referencePathOf(tab.path)}
         annotationScopeKey={annotationScopeKey}
-        beginAnnotation={scope && ((quote) => {
-          const chat = useCodex.getState()
-          if (chat.currentTargetId !== scope.targetId || !chat.currentCwd ||
-            projectPathKey(chat.currentCwd) !== projectPathKey(scope.cwd) || chat.openingThread) return null
-          const key = composerDraftKey(chat)
-          const submit = prepareProjectDiffAnnotation(scope.targetId, scope.cwd, key, quote)
-          return submit && ((comment) => {
-            const current = useCodex.getState()
-            return !current.openingThread && composerDraftKey(current) === key && submit(comment)
-          })
-        })}
+        beginAnnotation={beginAnnotation}
       />
     )
   }
@@ -178,13 +222,20 @@ function TabBody({
   } else if (kind === 'markdown' && tab.view === 'preview') {
     body = <>
       <MarkdownPreview key={tab.id} content={tab.content} targetId={tab.targetId} cwd={tab.cwd ?? dirname(tab.path)}
-        line={tab.line} locationRequestId={tab.locationRequestId}
+        revision={tab.revision} line={tab.line} locationRequestId={tab.locationRequestId}
         referencePath={referencePath} onAddReference={addReference}
         onViewSource={() => useFiles.getState().setView(tab.id, 'source')} />
       {tab.truncated && <button type="button" className="qn-button-subtle" disabled={tab.busy} onClick={onLoadMore}>
         {tab.busy ? t('加载中…') : t('加载更多')}
       </button>}
     </>
+  } else if (tab.view === 'preview' && canPreviewCsv(tab)) {
+    body = <CsvPreview key={tab.id} content={tab.content} delimiter={csvDelimiter(tab.path) ?? ','}
+      truncated={tab.truncated} loadedBytes={tab.loadedBytes} busy={tab.busy} onLoadMore={onLoadMore} />
+  } else if (tab.view === 'preview' && canPreviewJson(tab)) {
+    body = <JsonPreview key={tab.id} content={tab.content} format={jsonFormat(tab.path) ?? 'json'}
+      truncated={tab.truncated} loadedBytes={tab.loadedBytes} busy={tab.busy} onLoadMore={onLoadMore}
+      onViewSource={() => useFiles.getState().setView(tab.id, 'source')} />
   } else {
     body = (
       <CodeEditor
@@ -193,6 +244,7 @@ function TabBody({
         onChange={(text) => edit(tab.id, text)}
         onSave={() => void save(tab.id)}
         onLoadMore={onLoadMore}
+        onShowChanges={() => showChanges(tab, project)}
         referencePath={referencePath}
         onAddReference={addReference}
         onCopyReference={(reference) => {
@@ -230,13 +282,16 @@ export function FilePane({ className, scope, primary = false }: {
     useFiles()
   const editorRef = useRef<EditorView>(null)
   if (!open && !primary) return null
-  const inProject = (tab: Tab) => scope && tab.targetId === scope.targetId && isWithinPath(toWorkspaceRoot(tab.path), scope.cwd)
+  const inProject = (tab: Tab) => scope && tab.targetId === scope.targetId &&
+    (tab.review ? isSamePath(tab.path, scope.cwd) : isWithinPath(toWorkspaceRoot(tab.path), scope.cwd))
   const tabs = primary ? allTabs.filter(inProject) : allTabs
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null
   const markdown = active?.kind === 'file' && fileKind(active.path) === 'markdown'
   const html = active !== null && canPreviewHtml(active)
   const mermaid = active !== null && canPreviewMermaid(active)
-  const hasPreview = markdown || html || mermaid
+  const csv = active !== null && canPreviewCsv(active)
+  const json = active !== null && canPreviewJson(active)
+  const hasPreview = markdown || html || mermaid || csv || json
   const reason = active ? readOnlyReason(active) : null
   const textReady = active?.kind === 'file' && active.status === 'ready' && !active.binary &&
     !isPdfPath(active.path) && fileKind(active.path) !== 'image'
@@ -316,9 +371,9 @@ export function FilePane({ className, scope, primary = false }: {
                   <Download size={13} />
                 </IconButton>
               </>}
-              <IconButton label={t('复制路径')} size="sm" onClick={() => copyPath(active.path)}>
+              {!active.review && <IconButton label={t('复制路径')} size="sm" onClick={() => copyPath(active.path)}>
                 <Link2 size={13} />
-              </IconButton>
+              </IconButton>}
               <IconButton label={t('刷新（有未保存改动时会先确认）')} size="sm" onClick={() => refresh(active.id)}>
                 <RotateCw size={13} />
               </IconButton>
@@ -332,13 +387,14 @@ export function FilePane({ className, scope, primary = false }: {
                   <Save size={13} />
                 </IconButton>
               )}
-              {(markdown || mermaid) && (
+              {(markdown || mermaid || csv || json) && (
                 <IconButton
-                  label={active.view === 'preview' ? t('查看源码') : mermaid ? t('Mermaid 预览') : t('Markdown 预览')}
+                  label={active.view === 'preview' ? t('查看源码') : mermaid ? t('Mermaid 预览')
+                    : csv ? t('表格视图') : json ? t('树形视图') : t('Markdown 预览')}
                   size="sm"
                   onClick={() => setView(active.id, active.view === 'preview' ? 'source' : 'preview')}
                 >
-                  {active.view === 'preview' ? <Code size={13} /> : <Eye size={13} />}
+                  {active.view === 'preview' ? <Code size={13} /> : csv ? <Table2 size={13} /> : json ? <ListTree size={13} /> : <Eye size={13} />}
                 </IconButton>
               )}
               <IconButton label={t('关闭全部标签')} size="sm" onClick={() => requestCloseAll(tabs.map((tab) => tab.id))}>

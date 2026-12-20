@@ -97,12 +97,12 @@
   margin-top: 0;
 }
 
-/* 项目名与下方对话标题左对齐，来源标签的负边距也不会被列表裁掉。 */
+/* 项目名与下方对话标题左对齐。 */
 .qn-switcher-list .qn-group-heading {
   padding-inline-start: 10px;
 }
 
-:is(.qn-session-sidebar, .qn-session-drawer) .qn-list-row {
+:is(.qn-session-sidebar, .qn-session-drawer) .qn-list-row.qn-thread-content {
   padding-inline: 10px 4px;
 }
 

@@ -7,7 +7,7 @@
 /* 主机卡片：与列表卡片同一层级，整卡可点。 */
 .qn-usage-host,
 .qn-usage-card {
-  border-radius: var(--qn-radius);
+  border-radius: var(--qn-card-radius);
   background: var(--color-qn-card);
 }
 
@@ -15,9 +15,9 @@
   position: relative;
   isolation: isolate;
   display: grid;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  padding: 14px 14px 16px;
+  padding: 12px 14px 14px;
   overflow: hidden;
   text-align: left;
 }
@@ -42,7 +42,7 @@
 .qn-usage-host-open::before {
   position: absolute;
   inset: 0;
-  border-radius: var(--qn-radius);
+  border-radius: var(--qn-card-radius);
   content: "";
 }
 
@@ -75,36 +75,51 @@
 .qn-usage-host-meters {
   display: grid;
   gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-qn-divider);
 }
 
 .qn-usage-host-empty {
-  padding-top: 12px;
-  border-top: 1px solid var(--color-qn-divider);
   color: var(--color-qn-muted);
   font-size: 13px;
 }
 
 .qn-usage-meter {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  display: grid;
+  gap: 4px;
   font-size: 13px;
+}
+
+.qn-usage-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .qn-usage-meter-name {
   flex-shrink: 0;
-  width: 52px;
-  color: var(--color-qn-muted);
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .qn-usage-meter-value {
-  flex-shrink: 0;
-  min-width: 76px;
-  text-align: right;
+  min-width: 0;
+  font-size: 12px;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
+
+/* 窗口名、进度条、剩余比例、重置时间四列，各行上下对齐。 */
+.qn-usage-meter-window {
+  display: grid;
+  grid-template-columns: minmax(48px, auto) minmax(40px, 1fr) 40px minmax(92px, auto);
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  color: var(--color-qn-muted);
+  font-variant-numeric: tabular-nums;
+}
+.qn-usage-meter-percent { color: var(--color-qn-text); font-weight: 600; text-align: end; }
+.qn-usage-meter-reset { font-size: 12px; text-align: end; white-space: nowrap; }
 
 /* 详情页 */
 .qn-usage-detail {
@@ -176,7 +191,7 @@
   display: grid;
   gap: 8px;
   padding: 12px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--qn-usage-surface, var(--color-qn-field));
 }
 
@@ -235,7 +250,7 @@
   gap: 4px;
   min-width: 0;
   padding: 10px 12px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--qn-usage-surface, var(--color-qn-field));
 }
 
@@ -434,7 +449,7 @@
 
     .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel {
       max-height: 80%;
-      border-radius: var(--qn-float-radius);
+      border-radius: var(--qn-sheet-radius);
       padding-bottom: 16px;
     }
 

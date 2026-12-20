@@ -281,6 +281,10 @@ export class ClaudeHookTracker {
   private pending: 'answer' | 'interrupt' | null = null
   /** 仍在后台运行的任务。Stop 带来完整列表；中断没有 Stop，靠 PostToolUse 补记；结束由会话记录告知（见 endTasks）。 */
   private tasks: ReadonlySet<string> = new Set()
+  /** 完成后另一路也已停下：此后再显示运行中就不是这一轮的收尾 */
+  private settled = false
+  /** 完成并停下后 CLI 又忙过一阵，但没有新的 Hook 事件，回到完成时不算新结果 */
+  private repeat = false
 
   get active(): boolean {
     return this.state !== null
@@ -367,9 +371,10 @@ export class ClaudeHookTracker {
    * 合并另一路活动判断：
    * - 按 Esc/Ctrl+C 中断时 Claude 不发 Stop，另一路转为空闲即视为中断，回到空闲；
    * - 审批通过后工具运行期间没有 Hook，另一路转为工作即视为已回答；
-   * - Hook 认为空闲或完成、另一路却在工作（如手动 /compact、后台任务唤醒），显示运行中。
+   * - Hook 认为空闲或完成、另一路却在工作（如手动 /compact、切换思考强度、后台任务唤醒），显示运行中。
+   *   真正的一轮会以 Stop 收尾；没有 Stop 就回到完成时带 repeat，避免客户端把旧结果再提醒一次。
    */
-  resolve(secondary: SecondaryActivity): { state: TermAgentState; kind?: TermAgentBlockKind; backgroundTasks?: number } | null {
+  resolve(secondary: SecondaryActivity): { state: TermAgentState; kind?: TermAgentBlockKind; backgroundTasks?: number; repeat?: true } | null {
     if (this.state === null) return null
     if (this.pending === 'interrupt' && (this.state === 'working' || this.state === 'blocked') && secondary === 'idle') {
       this.set('idle')
@@ -378,9 +383,15 @@ export class ClaudeHookTracker {
       this.set('working')
       this.pending = null
     }
-    if ((this.state === 'idle' || this.state === 'done') && secondary === 'working') return { state: 'working' }
-    if (this.awaitingTasks) return { state: this.state, backgroundTasks: this.tasks.size }
-    return this.state === 'blocked' && this.kind ? { state: 'blocked', kind: this.kind } : { state: this.state }
+    if ((this.state === 'idle' || this.state === 'done') && secondary === 'working') {
+      // Stop 常早于标题转为空闲，停下之前的运行中仍属于刚结束的这一轮。
+      if (this.settled) this.repeat = true
+      return { state: 'working' }
+    }
+    if (this.state === 'done') this.settled = true
+    const repeat = this.repeat ? { repeat: true as const } : {}
+    if (this.awaitingTasks) return { state: this.state, backgroundTasks: this.tasks.size, ...repeat }
+    return this.state === 'blocked' && this.kind ? { state: 'blocked', kind: this.kind } : { state: this.state, ...repeat }
   }
 
   /** CLI 退出：清空，之后若用户在同一 Shell 里手动再开 Claude 则退回推断。 */
@@ -389,14 +400,16 @@ export class ClaudeHookTracker {
     this.kind = undefined
     this.pending = null
     this.tasks = new Set()
+    this.settled = this.repeat = false
   }
 
   private set(state: TermAgentState, kind?: TermAgentBlockKind): void {
     this.state = state
     this.kind = state === 'blocked' ? kind : undefined
+    this.settled = this.repeat = false
   }
 
   private key(): string {
-    return `${this.state ?? ''}:${this.kind ?? ''}:${this.tasks.size}`
+    return `${this.state ?? ''}:${this.kind ?? ''}:${this.tasks.size}:${this.repeat}`
   }
 }

@@ -24,6 +24,7 @@ import {
 import { rateLimitSnapshot } from './rateLimits'
 import { tokenBreakdown, tokenUsage } from './tokenUsage'
 import { toolResultText, toolUseItem } from './toolItems'
+import { toolResultChange } from './toolResultChange'
 import { imageBlockToEcho } from './userInput'
 import { peerMessage, unwrapPasted } from './injected'
 import { applyPlanResult, emptyPlan, trackPlanCall, type PlanStep, type PlanTracker } from './plan'
@@ -270,6 +271,19 @@ function saveCard(state: MapState, item: V2Item): V2Item {
   return saved.item
 }
 
+/** 用户答复后工具才真正开始执行，以此为开始时间，步骤耗时不含等待审批。没有对应条目或条目已结束时原样返回。 */
+export function markToolApproved(inputState: MapState, toolUseId: string, now: number): MapState {
+  const existing = inputState.toolItems[toolUseId]
+  if (existing?.status !== 'inProgress') return inputState
+  const state = cloneState(inputState)
+  let item: V2Item = { ...existing, startedAtMs: now }
+  // 子代理卡片另存一份，后续活动会用那一份覆盖条目。
+  if (isSubagentItem(item) && item.toolUseId) item = saveCard(state, item)
+  state.toolItems[toolUseId] = item
+  recordItem(state, item)
+  return state
+}
+
 /** 卡片变化：仍在当前轮次时同步写入本轮条目，按卡片所属轮次发通知。 */
 function emitCard(card: SubagentCard, ctx: MapContext, state: MapState, out: V2Notification[]): void {
   const id = scalarText(card.item.id)
@@ -465,6 +479,20 @@ function mapAssistant(message: Json, ctx: MapContext, state: MapState, out: V2No
   }
 }
 
+/** 用工具结果里的真实类型和补丁替换按参数推算的预览；没有补丁时保留预览。路径沿用原条目，客户端据此合并。 */
+function resolvedChanges(changes: unknown, result: unknown): unknown {
+  const resolved = toolResultChange(result)
+  const change = Array.isArray(changes) && changes.length === 1 ? asRecord(changes[0]) : null
+  if (!resolved || !change) return changes
+  // 覆盖写入的预览是整份新内容。没有真实补丁时宁可不给，客户端会改看与 HEAD 的差异。
+  const preview = asRecord(change.kind)?.type === resolved.kind ? change.diff : ''
+  return [{
+    ...change,
+    kind: resolved.kind === 'add' ? { type: 'add' } : { type: 'update', move_path: null },
+    ...(resolved.diff ? { diff: resolved.diff, authoritativeDiff: true } : { diff: preview }),
+  }]
+}
+
 function mapUser(
   message: Json,
   ctx: MapContext,
@@ -512,8 +540,14 @@ function mapUser(
     } else if (item.type === 'dynamicToolCall' || item.type === 'mcpToolCall') {
       item.contentItems = [{ type: 'text', text: output }]
       item.success = !errored
+    } else if (item.type === 'fileChange' && !errored && results === 1) {
+      item.changes = resolvedChanges(item.changes, message.tool_use_result)
     }
     item.status = errored ? 'failed' : 'completed'
+    // 转入后台的命令和子代理立即返回启动回执，这里的起止时间不是它们的运行时长。
+    const details = results === 1 ? asRecord(message.tool_use_result) : null
+    if (item.type === 'commandExecution' ? scalarText(details?.backgroundTaskId)
+      : isSubagentItem(item) && details?.status === 'async_launched') item.background = true
     if (isSubagentItem(item) && item.toolUseId) item = saveCard(state, item)
     state.toolItems[toolId] = item
     recordItem(state, item)
