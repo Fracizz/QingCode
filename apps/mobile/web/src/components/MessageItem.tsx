@@ -138,12 +138,12 @@ export function MessageItem({
     case 'fileChange':
       return <FileChangeItem item={item} onQuote={onQuote} />
     case 'notice':
-      if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-panel px-3 py-2 text-sm ${
+      if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-xl bg-qn-panel px-3 py-2 text-sm ${
         item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>
         {item.text}
         {!!item.images?.length && <div className="mt-1 flex flex-wrap gap-2"><ImagePreviewGroup>
           {item.images.map((src, index) => <ImageThumbnail key={index} src={src} alt={t('图片')}
-            className="h-16 w-16 rounded-md object-cover" />)}
+            className="h-16 w-16 rounded-xl object-cover" />)}
         </ImagePreviewGroup></div>}
       </div>
       // 本机提示（如中途切换模型）：居中细线分隔，不当作消息或工具步骤。

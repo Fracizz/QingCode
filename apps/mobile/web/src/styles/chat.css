@@ -299,8 +299,10 @@
 .qn-tool-body {
   margin: 2px 0 4px;
   padding: 8px 10px;
-  border-radius: var(--qn-radius);
+  border-radius: var(--radius-xl);
   background: var(--color-qn-panel);
+  /* 展开内容里的代码再小一档，与外层圆角保持同心。 */
+  --qn-radius: var(--radius-md);
   animation: qn-rise var(--qn-motion-medium) var(--qn-ease-emphasized) backwards;
 }
 
@@ -320,16 +322,9 @@
 }
 .qn-chat-notices:empty { display: none; }
 
-/* 对话区（气泡、工具步骤、审批与提问卡片、提示条、排队区、输入框、弹出列表）统一用进度胶囊的小圆角档。
-   只改作用域内的圆角变量；顶部状态浮层和对话里打开的弹窗仍用全局圆角。 */
-.qn-chat-surface {
-  --qn-radius: var(--radius-md);
-  --qn-float-radius: var(--radius-md);
-}
-.qn-chat-surface :is(.qn-status-dock, .qn-dialog) {
-  --qn-radius: var(--radius-lg);
-  --qn-float-radius: var(--radius-xl);
-}
+/* 消息里的内容块与代码块、表格同一档圆角，对话里打开的弹层仍用卡片圆角。 */
+.qn-chat-surface { --qn-surface-radius: var(--radius-xl); }
+.qn-chat-surface .qn-dialog { --qn-surface-radius: var(--radius-card); }
 
 .qn-chat-surface .qn-markdown,
 .qn-chat-surface .qn-user-bubble,
@@ -389,7 +384,7 @@
   gap: 4px;
   min-height: 32px;
   padding: 0 8px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--qn-radius);
   font-size: 12px;
   color: var(--color-qn-text);
 }
@@ -400,7 +395,7 @@
   min-width: 44px;
   min-height: 32px;
   padding: 0 6px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--qn-radius);
   font-size: 12px;
   font-weight: 400;
   white-space: nowrap;

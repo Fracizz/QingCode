@@ -541,7 +541,7 @@ export function Composer({
         </div>
       )}
       {annotations.length > 0 && (
-        <div className="mb-2 rounded-lg bg-qn-card text-sm">
+        <div className="mb-2 rounded-card bg-qn-card text-sm">
           <Button variant="ghost" className="group min-h-[44px] w-full justify-between px-3 text-left" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
             <span className="inline-flex items-center gap-1 font-medium">
               <MessageSquareText size={14} className="shrink-0 text-qn-muted" aria-hidden />

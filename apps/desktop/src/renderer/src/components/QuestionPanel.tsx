@@ -43,8 +43,8 @@ export function QuestionPanel({ mobile, width, title, summary, collapsed, toggle
   return <section data-question-panel="" aria-label={t('待回答')}
     className={`flex max-h-[40cqh] min-h-0 w-full flex-col pb-1 ${mobile ? 'px-3 text-sm' : 'px-6 text-ui-sm @max-[28rem]:px-4'}`}>
     {/* 与输入框同宽同底，琥珀色只留给状态图标和文字。 */}
-    <div className={`mx-auto flex min-h-0 w-full flex-col overflow-hidden rounded-xl bg-qn-composer forced-colors:border ${width ?? ''} ${
-      mobile ? 'shadow-[0_4px_16px_var(--qn-composer-shadow)]' : 'shadow-(--qn-composer-shadow)'}`}>
+    <div className={`mx-auto flex min-h-0 w-full flex-col overflow-hidden bg-qn-composer forced-colors:border ${width ?? ''} ${
+      mobile ? 'rounded-dock shadow-[0_4px_16px_var(--qn-composer-shadow)]' : 'rounded-xl shadow-(--qn-composer-shadow)'}`}>
       <div className="flex shrink-0 items-center gap-2 px-3.5 text-qn-muted">
         <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left" aria-expanded={!collapsed}
           onClick={toggle}>
@@ -71,7 +71,7 @@ export function QuestionContextButton({ onClick }: { onClick: () => void }) {
 
 export function QuestionRecord({ text, open }: { text: string; open: () => void }) {
   return <button type="button" onClick={open}
-    className="flex w-full min-w-0 items-center gap-2 rounded-lg bg-qn-card px-3 py-2 text-left text-sm text-qn-muted hover:text-qn-text">
+    className="flex w-full min-w-0 items-center gap-2 rounded-[var(--qn-block-radius,var(--radius-lg))] bg-qn-card px-3 py-2 text-left text-sm text-qn-muted hover:text-qn-text">
     <MessageCircleQuestion size={15} className="shrink-0 text-qn-warn" aria-hidden />
     <span className="shrink-0 text-qn-warn">{t('待回答')}</span>
     <span className="min-w-0 flex-1 truncate">{text}</span>

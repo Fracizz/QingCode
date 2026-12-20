@@ -174,7 +174,7 @@
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: calc(var(--qn-radius) - 2px);
   background: transparent;
   color: var(--color-qn-text);
 }

@@ -75,7 +75,7 @@ export function DirectoryDialog() {
                 type="button"
                 aria-current={active || undefined}
                 disabled={directory.loading || directory.saving}
-                className={`flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 text-sm ${active ? 'bg-qn-accent/20' : 'bg-qn-fg/5'}`}
+                className={`flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-sm ${active ? 'bg-qn-accent/20' : 'bg-qn-fg/5'}`}
                 onClick={() => void browse(drive)}
               >
                 <HardDrive size={16} aria-hidden />

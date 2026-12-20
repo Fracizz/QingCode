@@ -449,7 +449,7 @@
 
     .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel {
       max-height: 80%;
-      border-radius: var(--qn-float-radius);
+      border-radius: var(--qn-sheet-radius);
       padding-bottom: 16px;
     }
 

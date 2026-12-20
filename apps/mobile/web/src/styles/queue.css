@@ -169,8 +169,8 @@
 .qn-queue-steer {
   min-width: 0;
   min-height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-md);
+  padding: 0 12px;
+  border-radius: 999px;
   background: var(--qn-accent-surface);
   color: var(--color-qn-accent);
   font-size: 12.5px;

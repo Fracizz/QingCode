@@ -233,7 +233,7 @@
   height: 32px;
   flex-shrink: 0;
   place-items: center;
-  border-radius: var(--qn-radius);
+  border-radius: var(--radius-lg);
   background: var(--color-qn-card);
   color: var(--color-qn-muted);
 }

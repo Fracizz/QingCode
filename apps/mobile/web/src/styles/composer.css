@@ -216,7 +216,7 @@
   max-width: 14rem;
 }
 
-/* 权限和模型共用 36px 高的浅底，按钮本身保留 44px 的触控高度。 */
+/* 权限和模型共用 36px 高的圆形、胶囊浅底，与同一排的发送按钮一致，按钮本身保留 44px 的触控高度。 */
 .qn-composer-tools :is(.qn-access-chip, .qn-composer-model > .qn-button) {
   position: relative;
   isolation: isolate;
@@ -229,7 +229,7 @@
   position: absolute;
   z-index: -1;
   inset: 4px 0;
-  border-radius: var(--qn-radius);
+  border-radius: 999px;
   background: var(--color-qn-control-soft);
   content: '';
 }
@@ -247,9 +247,14 @@
   min-width: 0;
   justify-content: flex-start;
   gap: 4px;
-  padding: 0 8px;
+  padding: 0 11px 0 13px;
   color: var(--color-qn-text);
   font-size: 13px;
+}
+
+/* 最窄的屏幕把留白让给模型名。 */
+@media (max-width: 359px) {
+  .qn-composer-model > .qn-button { gap: 3px; padding-inline: 9px 7px; }
 }
 
 .qn-composer-effort {
@@ -298,8 +303,8 @@
   align-items: center;
   gap: 8px;
   margin: 6px 6px 0;
-  padding: 0 0 0 10px;
-  border-radius: var(--radius-md);
+  padding: 0 0 0 12px;
+  border-radius: 999px;
   background: var(--qn-accent-surface);
   color: var(--color-qn-text);
   font-size: 12.5px;

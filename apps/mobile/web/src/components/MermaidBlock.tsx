@@ -14,7 +14,7 @@ export function MermaidBlock({ code, file = false }: { code: string; file?: bool
     return observeMermaid(container.current!, code, setSrc)
   }, [code])
 
-  return <div ref={container} className="my-3 overflow-hidden rounded-lg border border-qn-border bg-qn-panel">
+  return <div ref={container} className="my-3 overflow-hidden rounded-xl border border-qn-border bg-qn-panel">
     <div className="flex min-h-11 items-center justify-between px-3 text-sm text-qn-muted">
       <span>Mermaid</span>
       {src === undefined && <span>{t('加载中…')}</span>}

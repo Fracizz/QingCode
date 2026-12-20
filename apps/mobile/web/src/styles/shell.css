@@ -7,9 +7,13 @@
   /* 浮层不在 .qn-app 的安全区内，自行避开浏览器的底部系统区域。 */
   --qn-overlay-bottom-padding: max(var(--qn-bottom-control-padding), env(safe-area-inset-bottom, 0px));
   --qn-chat-header-height: 56px;
-  --qn-radius: var(--radius-lg);
+  /* 按钮、输入框、选项，以及消息里的代码块、表格和图片。 */
+  --qn-radius: var(--radius-xl);
+  /* 与电脑版共用的消息内容块读这个值，电脑版保持自己的档位。 */
+  --qn-block-radius: var(--radius-xl);
   /* 分组页（对话列表、项目、用量、连接、设置）里的大卡片。 */
   --qn-card-radius: var(--radius-card);
+  --qn-surface-radius: var(--radius-card);
   --qn-accent-surface: var(--color-qn-accent-surface);
   --qn-mist: radial-gradient(130% 300px at 12% -60px, color-mix(in srgb, var(--color-qn-ink-1) var(--qn-mist-tint), transparent), transparent 72%);
   /* 卡片角上的淡色占比，石墨灰底色较亮，取低一档以保证次要文字对比度。 */
@@ -22,7 +26,8 @@
   --qn-elev-1: 0 1px 2px rgb(0 0 0 / 35%), 0 6px 18px rgb(0 0 0 / 18%);
   --qn-elev-3: 0 -8px 32px rgb(0 0 0 / 45%);
   --qn-float-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 32%);
-  --qn-float-radius: var(--radius-xl);
+  --qn-float-radius: var(--radius-card);
+  --qn-sheet-radius: var(--radius-dock);
   --qn-composer-shadow: rgb(0 0 0 / 40%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 52%);
   /* 动效：时长与曲线同旧版手机规范（mobile/android/design.md「动效」）。 */
@@ -434,14 +439,14 @@ input[type="radio"] {
 }
 
 .qn-card {
-  border-radius: var(--qn-radius);
+  border-radius: var(--qn-card-radius);
   background: var(--color-qn-card);
   padding: 12px;
 }
 
 /* 内容块表面（工具输出、文件列表、引用框）：与 .qn-card 同一套，不带内边距；子项之间用 divider 细线。 */
 .qn-surface {
-  border-radius: var(--qn-radius);
+  border-radius: var(--qn-surface-radius);
   background: var(--color-qn-card);
 }
 
@@ -455,7 +460,7 @@ input[type="radio"] {
 }
 
 .qn-popover-row {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding-inline: 10px;
 }
 
@@ -719,7 +724,7 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   max-height: 90%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-radius: var(--qn-float-radius) var(--qn-float-radius) 0 0;
+  border-radius: var(--qn-sheet-radius) var(--qn-sheet-radius) 0 0;
   background: var(--color-qn-panel);
   --qn-segment-track: var(--color-qn-segment-sheet-track);
   --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
