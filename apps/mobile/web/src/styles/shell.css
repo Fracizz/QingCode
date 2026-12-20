@@ -16,10 +16,6 @@
   --qn-elev-3: 0 -8px 32px rgb(0 0 0 / 45%);
   --qn-float-shadow: 0 1px 3px rgb(0 0 0 / 30%), 0 4px 16px rgb(0 0 0 / 32%);
   --qn-float-radius: var(--radius-xl);
-  /* 当前电脑卡片左上角光晕的浓度，按卡片上次要文字的对比度取值。 */
-  --qn-current-card-glow: 20%;
-  /* 同一张卡片左上角边缘的浓度，与页面底至少 1.4:1。 */
-  --qn-current-card-edge: 36%;
   --qn-composer-shadow: rgb(0 0 0 / 40%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 52%);
   /* 动效：时长与曲线同旧版手机规范（mobile/android/design.md「动效」）。 */
@@ -67,8 +63,6 @@
   --color-qn-segment-text: #ffffff;
   --color-qn-user-bubble: #2d4441;
   --color-qn-splash-tile: #0e0f11;
-  --qn-current-card-glow: 12%;
-  --qn-current-card-edge: 28%;
 }
 
 :root[data-theme="light"] {
@@ -132,8 +126,6 @@
   --qn-edge: color-mix(in srgb, var(--color-qn-text) 14%, transparent);
   /* 白色浮层叠在白底上：只靠大半径淡投影会糊成一片，补一圈发丝描边和贴边阴影勾出轮廓。 */
   --qn-float-shadow: 0 1px 3px rgb(0 0 0 / 7%), 0 6px 20px rgb(0 0 0 / 11%);
-  --qn-current-card-glow: 13%;
-  --qn-current-card-edge: 36%;
   --qn-composer-shadow: rgb(0 0 0 / 10%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 16%);
 }

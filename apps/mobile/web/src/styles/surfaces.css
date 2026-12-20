@@ -1,5 +1,5 @@
 /* 底色接近相邻表面时，用短投影分开卡片和内容块。 */
-:is(.qn-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-usage-host, .qn-usage-card, .qn-code, .qn-terminal-surface) {
+:is(.qn-card, .qn-connection-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-usage-host, .qn-usage-card, .qn-code, .qn-terminal-surface) {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--qn-composer-shadow) 65%, transparent);
 }
 
@@ -11,24 +11,15 @@
 .qn-connection-card {
   display: flex;
   align-items: center;
-  /* 透明边框给当前卡片的亮边留位，各卡片的图标和文字保持对齐。 */
-  border: 1px solid transparent;
   border-radius: var(--qn-radius);
   background: var(--color-qn-card);
-  box-shadow: 0 5px 20px color-mix(in srgb, var(--qn-composer-shadow) 70%, transparent);
 }
 
-.qn-connection-card[data-current="true"] {
-  /* 光从左上角照进来，到对侧边缘前消散。边缘比卡面深一档，随光一起变淡，避免浅色下左上角融进页面底。 */
-  background:
-    radial-gradient(85% 160% at 0 0,
-      color-mix(in srgb, var(--color-qn-accent) var(--qn-current-card-glow), var(--color-qn-card)), var(--color-qn-card)) padding-box,
-    radial-gradient(85% 160% at 0 0,
-      color-mix(in srgb, var(--color-qn-accent) var(--qn-current-card-edge), var(--color-qn-card)), var(--color-qn-card)) border-box;
+/* 当前电脑只点亮图标底，与底部导航的选中胶囊一致；卡片底色不变，四边与页面底的层次相同。 */
+.qn-connection-card[data-current="true"] .qn-connection-icon {
+  background: var(--color-qn-nav-selected);
+  color: var(--color-qn-accent);
 }
-
-/* 浅色下图标底与光晕起点几乎同色，改用卡片白底。 */
-:root[data-theme="light"] .qn-connection-card[data-current="true"] .qn-connection-icon { background: var(--color-qn-card); }
 
 .qn-connection-card > .qn-dot[data-tone="ok"] {
   background: var(--color-qn-status-dot-ok);
