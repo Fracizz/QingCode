@@ -55,12 +55,22 @@ it('Claude 行显示终端状态，打开时交给终端页核对当前会话', 
 
     await act(() => publishProjectTerminals('desktop', project, []))
     expect(host.querySelector('[aria-label="在终端中运行，点按转到终端"]')).toBeNull()
+    // CLI 未运行时仍以灰色图标标明点开后进入终端。
+    expect(host.querySelector('[aria-label="终端对话，点按在终端中续接"]')?.classList).toContain('text-qn-muted')
     closeTerminalLaunch()
     await act(() => host.querySelector<HTMLButtonElement>('.qn-thread-content')!.click())
     expect(useTerminalLaunch.getState().request).toMatchObject({ desktopId: 'desktop', project, launch: { kind: 'claude', from: 'session' } })
     expect(openThread).not.toHaveBeenCalled()
 
     closeTerminalLaunch()
+    // 改用 SDK 后点开的是对话，只有终端休眠的会话保留灰色图标。
+    const settings = useApp.getState().agentSettings!
+    await act(() => useApp.setState({ agentSettings: { ...settings, agents: { remote: { claude: { enabled: true, terminalView: 'sdk' } } } } }))
+    expect(host.querySelector('.qn-thread-meta .text-qn-muted[role="img"]')).toBeNull()
+    await act(() => publishProjectTerminals('desktop', project, [{
+      termId: 'term-1', cwd: '/project', startedAt: 0, alive: false, agent: { kind: 'claude', sessionId: 'session' }, exit: { code: 0, signal: null, reason: 'hibernated' },
+    }]))
+    expect(host.querySelector('[aria-label="终端已休眠，点按查看记录"]')).not.toBeNull()
     await act(() => useApp.setState({ agentSettings: null }))
     await act(() => host.querySelector<HTMLButtonElement>('.qn-thread-content')!.click())
     expect(useTerminalLaunch.getState().request).toBeNull()

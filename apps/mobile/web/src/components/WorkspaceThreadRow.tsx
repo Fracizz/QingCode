@@ -1,8 +1,8 @@
 import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
 import { Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { archivePendingTerminal, useSeenTerminals, useTerminalThreadLink } from '../agentTerminals'
-import { sessionKey } from '../agents'
+import { archivePendingTerminal, useSeenTerminals, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
+import { mobileChatEnabled, sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { formatListTime, friendlyError } from '../state'
 import { useApp } from '../store'
@@ -114,6 +114,10 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     && agentSettings?.agents[thread.targetId]?.[thread.agent]?.enabled !== false)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const terminal = useTerminalThreadLink(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
+  const hibernated = useTerminalThreadHibernated(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
+  // 与 openWorkspaceThread 的去向一致：没有对话入口的会话点开后在终端续接，CLI 未运行时也要标出。
+  const opensInTerminal = useApp(({ agentSettings }) => !mobileChatEnabled(agentSettings, thread.targetId, thread.agent)
+    && canContinueInTerminal(agentSettings, thread.agent, false))
   const terminalSeen = useSeenTerminals(desktopId, project?.targetId, project?.id)
   const opening = useApp(({ openingThread }) => openingThread?.desktopId === desktopId
     && openingThread.targetId === thread.targetId && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
@@ -236,8 +240,12 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
               </span>
               <span className="qn-thread-line qn-thread-meta">
                 <AgentTag agent={thread.agent} />
-                {terminal && <span className="inline-flex text-qn-ok" role="img" aria-label={t('在终端中运行，点按转到终端')}>
-                  <TerminalIcon /></span>}
+                {/* 与电脑侧栏一致：绿色表示 CLI 正在运行，灰色表示已退出或休眠。 */}
+                {terminal ? <span className="inline-flex text-qn-ok" role="img" aria-label={t('在终端中运行，点按转到终端')}>
+                  <TerminalIcon /></span>
+                  : (opensInTerminal || hibernated) && <span className="inline-flex text-qn-muted" role="img"
+                    aria-label={opensInTerminal ? t('终端对话，点按在终端中续接') : t('终端已休眠，点按查看记录')}>
+                    <TerminalIcon /></span>}
                 {(thread.forkedFrom || preference?.forked) && (
                   <GitBranch size={12} className="shrink-0 text-qn-muted" role="img" aria-hidden={false} aria-label={t('聊天分支')} />
                 )}

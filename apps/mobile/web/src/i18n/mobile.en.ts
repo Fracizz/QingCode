@@ -1155,6 +1155,8 @@ export default {
   '电脑终端快捷键': 'Computer terminal keys',
   '转到终端': 'Go to terminal',
   '在终端中运行，点按转到终端': 'Running in a terminal. Tap to go to the terminal',
+  '终端对话，点按在终端中续接': 'Terminal chat. Tap to resume in the terminal',
+  '终端已休眠，点按查看记录': 'Terminal hibernated. Tap to view the history',
   '该对话正在终端中运行，请在终端里继续输入。': 'This conversation is running in a terminal. Continue typing there.',
   '这个 Agent 只在终端中运行，请在电脑上开启手机终端后再打开。': 'This agent runs only in a terminal. Turn on phone terminals on the computer, then open it again.',
   '只在终端中运行，需连接电脑并开启手机终端': 'Terminal only; needs a computer connection with phone terminals turned on',
