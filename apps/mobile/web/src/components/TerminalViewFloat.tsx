@@ -9,6 +9,10 @@ import { useTuckedWhileScrolling } from './useTuckedWhileScrolling'
 
 /** 首次出现时带文字的时长，之后只留图标。 */
 const HINT_MS = 4000
+/** 点出后没有再点的停留时长，之后回到贴边。 */
+const EXPAND_MS = 3000
+/** 贴边时退到屏幕外的宽度，露出 26px 供点按。 */
+const DOCK_HIDDEN = 18
 const NARROW = '(max-width: 460px)'
 
 /** 窄屏顶栏放不下分段切换，改用悬浮按钮；宽度与 terminal.css 的窄屏断点一致。 */
@@ -28,7 +32,8 @@ export function useNarrowTerminal(): boolean {
 type Layout = FloatBounds & { inset: number }
 type Press = { id: number; x: number; y: number; origin: FloatPosition; last: FloatPosition; dragging: boolean }
 
-/** 悬浮的「聊天 / 终端」切换：图标表示点按后进入的视图，按住可在右上区域拖动，靠近右边缘时吸附。 */
+/** 悬浮的「聊天 / 终端」切换：图标表示点按后进入的视图，按住可在右上区域拖动，靠近右边缘时吸附。
+ * 贴边后一直半隐藏，点一下才滑出，再点切换。 */
 export function TerminalViewFloat({ panel, view, onChange }: {
   panel: RefObject<HTMLElement | null>
   view: TerminalView
@@ -39,6 +44,7 @@ export function TerminalViewFloat({ panel, view, onChange }: {
   const [layout, setLayout] = useState<Layout | null>(null)
   const [dragging, setDragging] = useState(false)
   const [hint, setHint] = useState(!saved)
+  const [expanded, setExpanded] = useState(false)
   const press = useRef<Press | null>(null)
   const suppressClick = useRef(false)
   const tucked = useTuckedWhileScrolling(panel, undefined, '.qn-view-float')
@@ -75,7 +81,19 @@ export function TerminalViewFloat({ panel, view, onChange }: {
     return () => clearTimeout(timer)
   }, [hint])
 
-  const shown = layout ? clampFloat(position, layout) : position
+  useEffect(() => {
+    if (!expanded) return
+    // 转去滑动内容时立即收回，不等计时。
+    if (tucked) { setExpanded(false); return }
+    const timer = setTimeout(() => setExpanded(false), EXPAND_MS)
+    return () => clearTimeout(timer)
+  }, [expanded, tucked])
+
+  // 吸附后 right 记为 0，两种视图都紧贴边缘：终端的滚动条间隙若在滑出时生效，第二下会点空。
+  const snapped = position.right === 0 && !dragging
+  const docked = snapped && !expanded && !hint
+  const clamped = layout ? clampFloat(position, layout) : position
+  const shown = snapped ? { ...clamped, right: 0 } : clamped
 
   function onPointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (!event.isPrimary || event.button !== 0 || press.current) return
@@ -96,6 +114,7 @@ export function TerminalViewFloat({ panel, view, onChange }: {
       suppressClick.current = true
       setDragging(true)
       setHint(false)
+      setExpanded(false)
     }
     start.last = clampFloat({ top: start.origin.top + dy, right: start.origin.right - dx }, layout)
     setPosition(start.last)
@@ -107,16 +126,16 @@ export function TerminalViewFloat({ panel, view, onChange }: {
     press.current = null
     if (!start.dragging) return
     setDragging(false)
-    const next = cancelled || !layout ? start.origin : snapFloat(start.last, layout)
+    const next = layout ? snapFloat(cancelled ? start.origin : start.last, layout) : start.origin
     setPosition(next)
     saveTerminalFloat(next)
   }
 
   const Icon = terminal ? MessagesSquare : TerminalIcon
   return <button type="button" className="qn-view-float" aria-label={terminal ? t('切换到聊天') : t('切换到终端')}
-    style={{ top: shown.top, right: shown.right - (layout?.inset ?? 0) }}
+    style={{ top: shown.top, right: shown.right - (layout?.inset ?? 0), transform: docked ? `translateX(${DOCK_HIDDEN}px)` : undefined }}
     data-dragging={dragging || undefined} data-tucked={(tucked && !dragging) || undefined}
-    data-edge={shown.right === 0 || undefined}
+    data-docked={docked || undefined}
     onPointerDown={onPointerDown} onPointerMove={onPointerMove}
     onPointerUp={(event) => finish(event, false)} onPointerCancel={(event) => finish(event, true)}
     onLostPointerCapture={(event) => finish(event, true)}
@@ -124,7 +143,9 @@ export function TerminalViewFloat({ panel, view, onChange }: {
     onClick={(event) => {
       // 拖动松手可能合成一次点击；键盘触发的点击 detail 为 0，照常切换。
       if (suppressClick.current && event.detail !== 0) { suppressClick.current = false; return }
+      if (docked && event.detail !== 0) { setExpanded(true); return }
       setHint(false)
+      setExpanded(false)
       onChange(terminal ? 'chat' : 'terminal')
     }}>
     <Icon size={20} strokeWidth={1.75} aria-hidden />
