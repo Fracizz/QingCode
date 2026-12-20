@@ -872,6 +872,57 @@ it('多张图片按正文引用顺序发送，预览顺序一致，正文不追�
     expect.any(Function), ['data:image/png;base64,Yg==', 'data:image/png;base64,YQ=='])
 })
 
+it('窄屏用悬浮按钮切换视图，拖动只移动并记住落点，不触发切换', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 460px)', addEventListener() {}, removeEventListener() {},
+  }))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(360)
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue({ top: 0, right: 360, height: 800 } as DOMRect)
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), dispose() {}, setVisible() {}, setConnection() {} }))
+  try {
+    await mount('chat')
+    const float = () => host.querySelector<HTMLButtonElement>('.qn-view-float')!
+    expect(host.querySelector('[aria-label="终端视图"]')).toBeNull()
+    expect(float().getAttribute('aria-label')).toBe('切换到终端')
+    expect([float().style.top, float().style.right]).toEqual(['60px', '0px'])
+
+    const pointer = (type: string, clientX: number, clientY: number) => act(() => {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY })
+      Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } })
+      float().dispatchEvent(event)
+    })
+    const click = () => act(() => { float().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+    await pointer('pointerdown', 340, 80)
+    await pointer('pointermove', 280, 180)
+    await pointer('pointerup', 280, 180)
+    await click()
+    expect(float().getAttribute('aria-label')).toBe('切换到终端')
+    expect([float().style.top, float().style.right]).toEqual(['160px', '60px'])
+
+    // 手指轻微抖动仍算点按，切换后落点不变。
+    await pointer('pointerdown', 280, 180)
+    await pointer('pointermove', 283, 182)
+    await pointer('pointerup', 283, 182)
+    await click()
+    expect(float().getAttribute('aria-label')).toBe('切换到聊天')
+    expect([float().style.top, float().style.right]).toEqual(['160px', '60px'])
+
+    await pointer('pointerdown', 280, 180)
+    await pointer('pointermove', 350, 180)
+    await pointer('pointerup', 350, 180)
+    expect(float().style.right).toBe('28px')
+    expect(JSON.parse(localStorage.getItem('qn.mobile.terminalViewFloat')!)).toEqual({ top: 160, right: 0 })
+    await click()
+    await click()
+    expect(float().getAttribute('aria-label')).toBe('切换到终端')
+    expect(float().style.right).toBe('0px')
+  } finally {
+    rect.mockRestore()
+    vi.restoreAllMocks()
+  }
+})
+
 it('终端回放超出缓冲时只在终端视图提示，聊天仍可翻阅历史', async () => {
   request.mockImplementation(async (_project, method) => {
     if (method === 'mobile.term.list') return { terminals: [terminal] }
@@ -2112,4 +2163,35 @@ it('移到新对话的排队消息在就绪前改动过时不自动发送', asyn
   await act(() => publish({ ...booting, writable: true, starting: undefined }))
   expect(chatInput().value).toBe('原文，再补充')
   expect(send).not.toHaveBeenCalled()
+})
+
+it('终端聊天列出后台任务，空闲时确认后停止，不可停止时转到终端', async () => {
+  let finish!: (stopped: boolean) => void
+  const stopTask = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+  const task = { id: 'dev', type: 'local_bash', description: '启动开发服务', startedAt: 2 }
+  const view: TerminalChatState = { ...state, canStopTask: true, backgroundTasks: [task, { ...task, id: 'stale', description: '上个进程的任务', startedAt: 0 }] }
+  let publish!: (next: TerminalChatState) => void
+  createChat.mockImplementation((_rpc, _screen, receive) => {
+    publish = receive
+    return { start: () => receive(view), setVisible: vi.fn(), dispose: vi.fn(), stopTask }
+  })
+  await mount('chat')
+  const find = (text: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === text)
+  await act(() => find('后台任务（1）')!.click())
+  expect(document.body.textContent).not.toContain('上个进程的任务')
+  await act(() => document.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
+  await act(() => find('停止任务')!.click())
+  expect(stopTask).not.toHaveBeenCalled()
+  await act(() => find('确认停止')!.click())
+  expect(stopTask).toHaveBeenCalledExactlyOnceWith('dev')
+  // CLI 面板打开期间聊天不可写，仍显示正在停止。
+  await act(() => publish({ ...view, canStopTask: false, sending: true }))
+  expect(find('正在停止…')?.disabled).toBe(true)
+  await act(async () => { finish(false); await Promise.resolve() })
+  await act(() => publish({ ...view, canStopTask: false, working: true }))
+  expect(find('停止任务')).toBeUndefined()
+  expect(find('前往终端')).toBeDefined()
+  await act(() => publish({ ...view, backgroundTasks: undefined }))
+  expect(find('后台任务（1）')).toBeUndefined()
+  expect(find('停止任务')).toBeUndefined()
 })

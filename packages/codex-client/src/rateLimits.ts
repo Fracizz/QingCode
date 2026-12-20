@@ -455,6 +455,63 @@ export function formatResetShort(resetsAt: number | null | undefined, now: numbe
   return `${dayText(date, new Date(current * 1000))} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
 }
 
+export interface QuotaPace {
+  /** 窗口剩余时间占整个窗口的百分比，与剩余额度画在同一条上比较 */
+  timeRemainingPercent: number
+  /** 平均用量与时间进度的快慢，样本不足或额度已用尽时为 null */
+  pace: 'fast' | 'normal' | 'slow' | null
+  /** 按平均用量推算的用完时间（秒），只在早于重置时给出 */
+  exhaustsAt: number | null
+}
+
+const PACE_MIN_ELAPSED = 0.05
+const PACE_MARGIN = 0.1
+const PACE_STALE_RATIO = 0.1
+const PACE_STALE_SECONDS = 2 * 3600
+
+/**
+ * 比较额度用量与窗口时间进度。readAt 是读数产生的时间，缺失或过久时返回 null：
+ * 旧用量配上新时间会显得比实际宽裕。readAt、now 允许毫秒或秒。
+ */
+export function quotaPace(
+  window: RateLimitWindow | null | undefined, readAt: number | null | undefined, now: number,
+): QuotaPace | null {
+  const used = finite(window?.usedPercent)
+  const reset = toSeconds(window?.resetsAt)
+  const mins = finite(window?.windowDurationMins)
+  const read = toSeconds(readAt)
+  const current = toSeconds(now)
+  if (used === null || reset === null || mins === null || mins <= 0 || read === null || current === null) return null
+  const duration = mins * 60
+  const left = reset - current
+  // 目标机与本机时钟可能差几秒，留 1% 余量，再多说明窗口时长与重置时间对不上。
+  if (left <= 0 || left > duration * 1.01) return null
+  if (current - read > Math.min(duration * PACE_STALE_RATIO, PACE_STALE_SECONDS)) return null
+  const timeRemainingPercent = Math.min(100, left / duration * 100)
+  const observed = Math.min(read, current)
+  const elapsed = observed - (reset - duration)
+  if (used >= 100 || used < 0 || elapsed < duration * PACE_MIN_ELAPSED) {
+    return { timeRemainingPercent, pace: null, exhaustsAt: null }
+  }
+  // 以读数时刻为准计算平均速度，避免停留在页面上时速度随时间变慢。
+  const ratio = used / 100 / (elapsed / duration)
+  const exhaustsAt = used > 0 ? observed + (100 - used) * elapsed / used : Infinity
+  return {
+    timeRemainingPercent,
+    pace: ratio > 1 + PACE_MARGIN ? 'fast' : ratio < 1 - PACE_MARGIN ? 'slow' : 'normal',
+    exhaustsAt: exhaustsAt < reset && exhaustsAt > current ? exhaustsAt : null,
+  }
+}
+
+/** 快慢接近时误差会改变结论，只在有把握时给出一句预测。 */
+export function quotaForecastText(pace: QuotaPace | null, now: number): string | null {
+  if (pace?.pace === 'slow') return t('按目前用量可用到重置')
+  const current = toSeconds(now)
+  if (pace?.pace !== 'fast' || pace.exhaustsAt === null || current === null) return null
+  const minutes = Math.max(1, Math.round((pace.exhaustsAt - current) / 60))
+  return t('按目前用量约 {duration}后用完', { duration: countdownText(minutes * 60) })
+}
+
 export function compactText(
   snapshot: RateLimitSnapshot | null | undefined,
   mode: 'used' | 'remaining' = 'used',

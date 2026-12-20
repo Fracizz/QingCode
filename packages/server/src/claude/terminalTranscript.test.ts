@@ -799,6 +799,20 @@ describe('Claude 终端历史', () => {
     expect(entries[1]).not.toHaveProperty('fileChanges')
   })
 
+  it('工具调用与结果带记录时间，缺失或无法解析时不写', async () => {
+    const at = '2026-12-20T01:02:03.456Z'
+    const call = (id: string) => assistant(id, [{ type: 'tool_use', name: 'Read', id, input: {} }])
+    const result = (id: string) => user(`${id}-result`, [{ type: 'tool_result', tool_use_id: id, content: 'ok' }])
+    await writeFile(file, jsonl(
+      { ...call('a'), timestamp: at }, { ...result('a'), timestamp: at }, call('b'), result('b'),
+      { ...call('c'), timestamp: '昨天' }, { ...result('c'), timestamp: 123 },
+    ))
+    const { entries } = await readTerminalTranscript(SESSION, config)
+    expect(entries).toHaveLength(6)
+    expect(entries.slice(0, 2)).toMatchObject([{ kind: 'tool', at: Date.parse(at) }, { kind: 'toolResult', at: Date.parse(at) }])
+    for (const entry of entries.slice(2)) expect(entry).not.toHaveProperty('at')
+  })
+
   it('只投影聊天字段，保留混合记录中的真实文本、工具结果和可用补丁', async () => {
     const data = jsonl(
       user('u', [

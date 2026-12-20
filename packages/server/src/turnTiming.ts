@@ -16,7 +16,7 @@ function durationFromTimestamps(turn: Record<string, unknown>): number | undefin
 }
 
 export class TurnTiming {
-  private readonly started = new Map<string, number>()
+  private readonly started = new Map<string, { at: number; startedAt: unknown }>()
   private readonly completed = new Map<string, number>()
 
   notification(message: Record<string, unknown>): Record<string, unknown> {
@@ -26,11 +26,11 @@ export class TurnTiming {
     const turn = params.turn
     const key = JSON.stringify([params.threadId, turn.id])
     if (method === 'turn/started') {
-      if (!this.started.has(key) && !this.completed.has(key)) this.started.set(key, performance.now())
+      if (!this.started.has(key) && !this.completed.has(key)) this.started.set(key, { at: performance.now(), startedAt: turn.startedAt })
       return message
     }
 
-    const start = this.started.get(key)
+    const start = this.started.get(key)?.at
     this.started.delete(key)
     // 中继计时使用目标机的单调时钟，避免各客户端的时钟、网络和回放速度影响用时。
     const duration = validDuration(turn.durationMs) ? turn.durationMs
@@ -42,9 +42,15 @@ export class TurnTiming {
   }
 
   history(result: unknown, pageThreadId?: string): unknown {
-    if (!this.completed.size || !isRecord(result)) return result
+    if ((!this.completed.size && !this.started.size) || !isRecord(result)) return result
     const fill = (turns: unknown[], threadId: string) => turns.map((turn: unknown) => {
-      if (!isRecord(turn) || typeof turn.id !== 'string' || turn.status === 'inProgress' || validDuration(turn.durationMs)) return turn
+      if (!isRecord(turn) || typeof turn.id !== 'string') return turn
+      if (turn.status === 'inProgress') {
+        // Claude、pi 的运行中快照是读取时现拼的，开始时间要用轮次真正开始时记下的。
+        const startedAt = this.started.get(JSON.stringify([threadId, turn.id]))?.startedAt
+        return typeof startedAt === 'number' ? { ...turn, startedAt } : turn
+      }
+      if (validDuration(turn.durationMs)) return turn
       const durationMs = this.completed.get(JSON.stringify([threadId, turn.id]))
       return durationMs === undefined ? turn : { ...turn, durationMs }
     })

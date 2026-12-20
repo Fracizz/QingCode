@@ -3267,3 +3267,123 @@ describe('窄屏折行的图文粘贴', () => {
     chat.dispose()
   })
 })
+
+describe('停止终端聊天里的后台任务', () => {
+  const top = '▔'.repeat(60)
+  const footer = '  x to stop · enter to view · esc to close'
+  /** 按 CLI 的实际表现模拟面板：新任务在前，只有一项时直接进入详情，停止后写入结束通知。 */
+  function tasks(commands: string[], { shown = (command: string) => command, rejectStop = 0 } = {}) {
+    const entries = commands.flatMap((command, index): TerminalChatReadResult['entries'] => [
+      { id: `call-${index}`, kind: 'tool', toolId: `tool-${index}`, name: 'Bash', command },
+      { id: `result-${index}`, kind: 'toolResult', toolId: `tool-${index}`, text: '已启动', backgroundTask: { id: `task-${index}`, startedAt: index + 1 } },
+    ])
+    const page: TerminalChatReadResult = { entries, after: 'end', before: 'first', writable: true, revision: '0', stopTask: true,
+      status: { state: 'idle', source: 'hook' } }
+    const running = commands.map((command, index) => ({ id: `task-${index}`, command })).reverse()
+    let view: 'prompt' | 'typed' | 'list' | 'detail' = 'prompt'
+    let cursor = 0
+    let seq = 1
+    const keys: string[] = []
+    const stopped: string[] = []
+    let draft = ''
+    const draw = () => view === 'prompt' ? lines(draft) : view === 'typed' ? lines('/tasks')
+      : view === 'list' ? [top, '  Background', `  ${running.length} shells`, '',
+        ...running.map(({ command }, index) => `  ${index === cursor ? '❯' : ' '} ● ${command.slice(0, 20)}${command.length > 20 ? '…' : ''}   running`),
+        `  ${cursor === running.length ? '❯' : ' '}   Earlier in this session (0)`, '', footer]
+      : [top, '  Run', '  shell', '', '  Status:   running', '  Runtime:  2s', `  Command:  ${shown(running[cursor]!.command)}`, '', '  Output', '', footer]
+    const input = vi.fn(async (params: TerminalChatInputParams) => {
+      const { action } = params
+      if (action.startsWith('task')) {
+        if (action === 'taskStop' && rejectStop-- > 0) { seq += 1; throw Object.assign(new Error('旧画面'), { code: 'term_chat_rejected' }) }
+        expect(params.screenSeq).toBe(seq)
+        keys.push(action)
+      }
+      if (action === 'command') view = 'typed'
+      if (action === 'submit') { page.submitted = params.sendId; view = running.length === 1 ? 'detail' : 'list'; cursor = 0 }
+      if (action === 'taskDown') cursor += 1
+      if (action === 'taskOpen') view = 'detail'
+      if (action === 'taskClose') view = 'prompt'
+      if (action === 'taskStop') {
+        const [task] = running.splice(cursor, 1)
+        stopped.push(task!.id)
+        page.taskEnds = [...page.taskEnds ?? [], { id: task!.id, status: 'stopped' }]
+        view = running.length ? 'list' : 'prompt'
+      }
+      seq += 1
+      page.revision += '1'
+      return { revision: page.revision }
+    })
+    let state!: TerminalChatState
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, draw, (next) => { state = next },
+      { termId: 't', sessionId: 's' })
+    chat.start()
+    return { chat, page, keys, stopped, state: () => state, type: (text: string) => { draft = text } }
+  }
+  const finish = async (result: Promise<boolean>) => {
+    let value: boolean | undefined
+    void result.then((next) => { value = next })
+    for (let i = 0; i < 400 && value === undefined; i++) await vi.advanceTimersByTimeAsync(50)
+    return value
+  }
+
+  it('只有一项时在详情核对后停止，旧帧被拒绝后重新核对', async () => {
+    vi.useFakeTimers()
+    const { chat, keys, stopped, state } = tasks(['pnpm dev'], { rejectStop: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state()).toMatchObject({ canStopTask: true, backgroundTasks: [{ id: 'task-0' }] })
+    expect(await finish(chat.stopTask!('task-0'))).toBe(true)
+    expect(keys).toEqual(['taskStop'])
+    expect(stopped).toEqual(['task-0'])
+    expect(state()).toMatchObject({ error: null })
+    expect(state().backgroundTasks).toBeUndefined()
+    chat.dispose()
+  })
+
+  it('命令相同或截断后相同时按启动顺序找到用户选中的一项，停止后收起面板', async () => {
+    vi.useFakeTimers()
+    const long = 'pnpm --filter @qn/desktop'
+    const { chat, keys, stopped, state } = tasks([`${long} dev`, `${long} test`, 'pnpm dev', `${long} dev`])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(chat.stopTask!('task-0'))).toBe(true)
+    expect(stopped).toEqual(['task-0'])
+    expect(keys).toEqual(['taskDown', 'taskDown', 'taskDown', 'taskOpen', 'taskStop', 'taskClose'])
+    expect(state().backgroundTasks?.map(({ id }) => id)).toEqual(['task-1', 'task-2', 'task-3'])
+    chat.dispose()
+  })
+
+  it.each([
+    ['命令不符', () => 'rm other'],
+    ['截断后无法区分', () => 'pnpm --filter…'],
+  ])('详情%s时不停止任何任务，收起面板并提示', async (_, shown) => {
+    vi.useFakeTimers()
+    const { chat, keys, stopped, state } = tasks(['pnpm --filter a dev', 'pnpm --filter b dev'], { shown })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(chat.stopTask!('task-1'))).toBe(false)
+    expect(stopped).toEqual([])
+    expect(keys).toEqual(['taskOpen', 'taskClose'])
+    expect(state().error).toContain('/tasks')
+    chat.dispose()
+  })
+
+  it('工作中、输入框有内容或旧版目标不开放停止', async () => {
+    vi.useFakeTimers()
+    const { chat, page, keys, state, type } = tasks(['pnpm dev'])
+    await vi.advanceTimersByTimeAsync(0)
+    for (const change of [() => { page.status = { state: 'working', source: 'hook' } }, () => type('别动我的草稿')]) {
+      expect(state().canStopTask).toBe(true)
+      change()
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(state().canStopTask).toBeFalsy()
+      expect(await finish(chat.stopTask!('task-0'))).toBe(false)
+      page.status = { state: 'idle', source: 'hook' }
+      type('')
+      await vi.advanceTimersByTimeAsync(4000)
+    }
+    page.status = { state: 'idle', source: 'hook' }
+    delete page.stopTask
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(state().canStopTask).toBeFalsy()
+    expect(keys).toEqual([])
+    chat.dispose()
+  })
+})

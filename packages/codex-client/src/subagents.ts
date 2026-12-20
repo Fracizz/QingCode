@@ -1,6 +1,7 @@
 import { t } from '../../protocol/src/i18n'
 import type { UserInput } from './codex-types'
 import type { ItemView, ThreadView } from './conversation'
+import type { StepTiming } from './stepTiming'
 import { sessionStatus, sessionStatusLabels } from './threadStatus'
 
 // i18n-ignore: 发给模型的委派请求
@@ -37,7 +38,9 @@ export type SubagentItemView = {
   agents?: { threadId: string; label: string; status: string; result: string }[]
   /** Agent 在委派条目里直接给出的内部调用记录（没有独立子会话时，如 Claude）。 */
   activity?: SubagentEntry['activity']
-}
+  /** 已转入后台。结果只是启动回执，计时不代表子代理的运行时长。 */
+  background?: true
+} & StepTiming
 
 export type SubagentThreadMetadata = {
   parentThreadId: string
@@ -299,6 +302,7 @@ export function describeSubagentItem(
     })
     return {
       kind: 'subagent', id, toolCall: true, title: t('委派给子代理'), status: label(callStatuses, item.status), detail,
+      ...(item.background === true ? { background: true } : {}),
       ...(string(args.description) ? { name: string(args.description) } : {}),
       ...(string(args.subagent_type) ? { role: string(args.subagent_type) } : {}),
       ...(result ? { result } : {}),

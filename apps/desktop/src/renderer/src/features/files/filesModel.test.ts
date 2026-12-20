@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FsReadResult } from '@qn/protocol'
-import type { OpenRequest } from '../workspace/openers'
+import type { OpenRequest, ReviewFile } from '../workspace/openers'
 import {
   changedPaths,
   closeTab,
@@ -12,7 +12,9 @@ import {
   loadedLabel,
   mergeRead,
   pathWatchKey,
+  sameReviewFiles,
   tabKeyOf,
+  tabLabel,
   upsertTab,
   watchKey,
   watchPaths,
@@ -26,15 +28,17 @@ const fileReq = (path = '/repo/src/a.ts', targetId = 'local'): OpenRequest => ({
   line: 12,
 })
 
-const diffReq = (mode: 'worktree' | 'staged' | 'commit' | 'text' = 'worktree'): OpenRequest => ({
+const diffReq = (mode: 'worktree' | 'staged' | 'commit' = 'worktree'): OpenRequest => ({
   kind: 'diff',
   targetId: 'local',
   path: '/repo/src/a.ts',
   cwd: '/repo',
   mode,
   ...(mode === 'commit' ? { commit: 'abcdef1234567890' } : {}),
-  ...(mode === 'text' ? { diff: '@@ -1 +1 @@\n-a\n+b' } : {}),
 })
+
+const reviewReq = (turn: string, files: ReviewFile[], path?: string): OpenRequest =>
+  ({ kind: 'review', targetId: 'local', cwd: '/repo', turn, files, path })
 
 const readResult = (overrides: Partial<FsReadResult> = {}): FsReadResult => ({
   path: '/repo/src/a.ts',
@@ -49,22 +53,38 @@ const readResult = (overrides: Partial<FsReadResult> = {}): FsReadResult => ({
   ...overrides,
 })
 
-it('重新打开同一文件的本轮差异时，复用标签并显示新差异', () => {
-  const previous = createTab(diffReq('text'), 'existing')
-  const diff = '@@ -1 +1 @@\n-b\n+c'
-  const incoming = createTab({ kind: 'diff', targetId: 'local', path: '/repo/src/a.ts', cwd: '/repo', mode: 'text', diff }, 'new')
-  expect(upsertTab([previous], incoming)).toMatchObject({
-    id: 'existing', created: false, tabs: [{ diff, sourceDiff: diff }],
+it('同一目录只保留一个审阅标签，再次打开时换成新的内容并重新定位', () => {
+  const previous = createTab(reviewReq('turn-1', [{ path: '/repo/a.ts', diff: 'old' }]), 'existing')
+  const files: ReviewFile[] = [{ path: '/repo/b.ts', kind: 'add', diff: 'new' }]
+  const result = upsertTab([previous], createTab(reviewReq('turn-2', files, '/repo/b.ts'), 'new'))
+  expect(result).toMatchObject({
+    id: 'existing', created: false,
+    tabs: [{ review: { turn: 'turn-2', files, focusPath: '/repo/b.ts' }, locationRequestId: 'new' }],
   })
+  // 读取自 HEAD 的差异跟着刷新。
+  expect(result.tabs[0]!.revision).toBeGreaterThan(previous.revision)
+  // 与同目录的普通差异、其他目录的审阅互不影响。
+  expect(upsertTab([previous], createTab(diffReq(), 'diff')).created).toBe(true)
+  expect(upsertTab([previous], createTab({ ...reviewReq('turn-1', files), cwd: '/other' } as OpenRequest, 'other')).created).toBe(true)
+})
+
+it('审阅内容没变时不算更新', () => {
+  const files: ReviewFile[] = [{ path: '/repo/a.ts', kind: 'update', diff: 'x', numbered: true }]
+  expect(sameReviewFiles(files, [{ ...files[0]! }])).toBe(true)
+  for (const patch of [{ path: '/repo/b.ts' }, { kind: 'delete' }, { diff: 'y' }, { diff: undefined, partialDiff: 'x' }, { changes: 2 }, { numbered: undefined }] as Partial<ReviewFile>[]) {
+    expect(sameReviewFiles(files, [{ ...files[0]!, ...patch }])).toBe(false)
+  }
+  expect(sameReviewFiles(files, [])).toBe(false)
 })
 
 describe('标签工厂与去重', () => {
-  it('文件标签带行号、父目录 cwd；text 差异直接就绪', () => {
+  it('文件标签带行号、父目录 cwd；审阅标签直接就绪，以项目目录为路径', () => {
     const file = createTab(fileReq(), 'f1')
     expect(file).toMatchObject({ id: 'f1', kind: 'file', title: 'a.ts', cwd: '/repo/src', line: 12, status: 'loading' })
-    const text = createTab(diffReq('text'), 'f2')
-    expect(text).toMatchObject({ status: 'ready', mode: 'text', diff: '@@ -1 +1 @@\n-a\n+b' })
-    expect(text.title).toContain('本轮改动')
+    const review = createTab(reviewReq('turn', []), 'f2')
+    expect(review).toMatchObject({ kind: 'diff', status: 'ready', path: '/repo', cwd: '/repo', title: '本轮改动' })
+    expect(tabLabel(review)).toEqual({ name: '本轮改动', directory: 'repo' })
+    expect(tabLabel(file)).toEqual({ name: 'a.ts', directory: 'src' })
   })
 
   it.each(['/repo/index.HTML', '/repo/index.htm'])('%s 默认预览，跳转行号进入源码，重复打开保留视图', (path) => {
@@ -75,6 +95,17 @@ describe('标签工厂与去重', () => {
     expect(source.view).toBe('source')
     expect(upsertTab([preview], source).tabs[0]).toMatchObject({ view: 'source', line: 8 })
     expect(upsertTab([source], preview).tabs[0]?.view).toBe('source')
+  })
+
+  it.each([
+    ['/repo/data.csv', 'preview'], ['C:\\repo\\DATA.TSV', 'preview'], ['/repo/package.json', 'source'], ['/repo/log.jsonl', 'source'],
+  ] as const)('%s 默认打开 %s 视图，带行号时进入源码，重复打开保留手动切换', (path, view) => {
+    const doc = { kind: 'file', targetId: 'ssh', path } as const
+    const opened = createTab(doc, '1')
+    expect(opened.view).toBe(view)
+    const other = { ...opened, view: view === 'preview' ? 'source' as const : 'preview' as const }
+    expect(upsertTab([other], createTab(doc, '2')).tabs[0]?.view).toBe(other.view)
+    expect(upsertTab([{ ...opened, view: 'preview' }], createTab({ ...doc, line: 8 }, '3')).tabs[0]).toMatchObject({ view: 'source', line: 8 })
   })
 
   it('Markdown 在重新打开或跳转行号时恢复预览，保留未保存的编辑', () => {

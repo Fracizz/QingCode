@@ -1,22 +1,29 @@
 import { useMemo, type ReactNode } from 'react'
 import { ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, FileDiff, MessageCircleMore, ShieldAlert } from 'lucide-react'
-import { AGENT_CAPABILITIES, basename, isAbsolutePath, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, basename, changeKindLabel, countDiffLines, t, translateMessage } from '@qn/codex-client'
 import { CommandDetails } from '../../components/MessageToolDetails'
+import { ChangeKindBadge } from '../../components/PatchView'
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/primitives'
 import { Badge } from '../../components/ui'
+import { MessageFileContext } from '../../components/useMessageFileContext'
 import { cn } from '../../lib/cn'
 import { pendingSendKey, useCodex } from '../../store/codex'
 import type { ChatAddress } from '../../store/codexState'
 import { useUi } from '../../store/ui'
-import { openDiff, openFile } from '../workspace/openers'
+import { LineStats } from '../git/LineStats'
+import { openReview } from '../workspace/openers'
 import { turnDelivery, unansweredDeliveryQuestions, type DeliveryAttention, type DeliveryView } from './turnDeliveryModel'
+import { reviewFiles, reviewTurn } from './useReviewSync'
 
 const rowClass = 'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-start text-ui-sm hover:bg-qn-hover'
 const checkTones = { running: 'accent', passed: 'ok', failed: 'danger' } as const
 
-function DeliverySection({ label, children }: { label: string; children: ReactNode }) {
+function DeliverySection({ label, trailing, children }: { label: string; trailing?: ReactNode; children: ReactNode }) {
   return <section>
-    <h3 className="mb-0.5 px-1.5 text-ui-xs font-medium text-qn-muted">{label}</h3>
+    <div className="mb-0.5 flex items-center gap-1.5 px-1.5 text-ui-xs text-qn-muted">
+      <h3 className="font-medium">{label}</h3>
+      {trailing}
+    </div>
     {children}
   </section>
 }
@@ -39,25 +46,29 @@ export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAtte
   const questions = useMemo(() => asyncQuestions && view?.items ? unansweredDeliveryQuestions(view.items, queue) : [],
     [asyncQuestions, view?.items, queue])
   const { files, checks } = useMemo(() => turnDelivery(view, cwd), [view, cwd])
+  const stats = useMemo(() => files.map(({ diff }) => diff === undefined ? null : countDiffLines(diff)), [files])
+  // 有文件没有记录到内容时，合计会偏小，不显示。
+  const total = stats.every((stat) => stat !== null)
+    ? stats.reduce((sum, { added, removed }) => ({ added: sum.added + added, removed: sum.removed + removed }), { added: 0, removed: 0 }) : null
+  const fileContext = useMemo(() => ({ targetId: chat.targetId, cwd }), [chat.targetId, cwd])
   const attentionCount = attention.length + questions.length + (turnError ? 1 : 0)
   const hasAttention = attentionCount > 0
   const failedChecks = checks.filter(({ status }) => status === 'failed').length
   if (!hasAttention && files.length === 0 && checks.length === 0 && !subagents && !backgroundTasks) return null
 
-  function renderFile({ path, diff }: (typeof files)[number]) {
-    const label = basename(path) || path
-    const absolute = isAbsolutePath(path)
-    const action = diff ? t('打开本轮差异') : cwd ? t('与 HEAD 对比') : t('打开文件')
+  const review = (path?: string) => openReview({
+    targetId: chat.targetId, cwd, turn: reviewTurn(chat, view) ?? '', path, files: reviewFiles(chat, files),
+  })
+
+  function renderFile({ path, kind }: (typeof files)[number]) {
+    const stat = stats[files.findIndex((file) => file.path === path)]
     return <li key={path}>
-      <button type="button" disabled={!absolute} className={`${rowClass} disabled:text-qn-muted disabled:hover:bg-transparent`}
-        data-qn-tip={path} aria-label={`${action} · ${path}`} onClick={() => {
-          if (diff) openDiff({ targetId: chat.targetId, cwd, path, diff, mode: 'text' })
-          else if (cwd) openDiff({ targetId: chat.targetId, cwd, path, mode: 'worktree' })
-          else openFile({ targetId: chat.targetId, path })
-        }}>
+      <button type="button" className={rowClass} data-qn-tip={path} onClick={() => review(path)}
+        aria-label={[t('审阅 {path}', { path }), changeKindLabel(kind), stat?.added && `+${stat.added}`, stat?.removed && `−${stat.removed}`].filter(Boolean).join(' ')}>
         <FileDiff size={13} className="shrink-0 text-qn-muted" aria-hidden />
-        <span className="flex-1 truncate" dir="auto">{label}</span>
-        {absolute && <ArrowUpRight size={12} className="shrink-0 text-qn-muted" aria-hidden />}
+        <span className="flex-1 truncate" dir="auto">{basename(path) || path}</span>
+        <ChangeKindBadge kind={kind} />
+        <LineStats added={stat?.added} removed={stat?.removed} />
       </button>
     </li>
   }
@@ -99,7 +110,12 @@ export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAtte
       </DeliverySection>}
       {subagents}
       {backgroundTasks}
-      {files.length > 0 && <DeliverySection label={t('文件改动 · {count}', { count: files.length })}>
+      {files.length > 0 && <DeliverySection label={t('文件改动 · {count}', { count: files.length })} trailing={<>
+        {total && <LineStats {...total} />}
+        <button type="button" className="ml-auto inline-flex items-center gap-0.5 rounded-md px-1 text-qn-accent hover:bg-qn-hover" onClick={() => review()}>
+          {t('审阅')}<ArrowUpRight size={12} aria-hidden />
+        </button>
+      </>}>
         <ul>{files.slice(0, 3).map(renderFile)}</ul>
         {files.length > 3 && <details className="qn-details">
           <summary className={`${rowClass} list-none text-qn-muted [&::-webkit-details-marker]:hidden`}>
@@ -120,7 +136,7 @@ export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAtte
           </PopoverTrigger>
           <PopoverContent side="left" hideWhenDetached aria-label={t('命令输出')}
             className="qn-chat-float qn-scroll max-h-[min(28rem,var(--radix-popover-content-available-height))] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto p-3">
-            <CommandDetails item={command} running={status === 'running'} />
+            <MessageFileContext.Provider value={fileContext}><CommandDetails item={command} running={status === 'running'} /></MessageFileContext.Provider>
           </PopoverContent>
         </PopoverRoot>)}
       </DeliverySection>}

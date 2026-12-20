@@ -8,7 +8,7 @@ import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type Agent
 import {
   basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
-  accessOptions, agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
+  accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
@@ -24,6 +24,7 @@ import { Composer } from '../../components/Composer'
 import { ChatTranscript } from '../../components/ChatTranscript'
 import { ChatFindButton } from '../../components/ChatFindButton'
 import { MessageItem, ReplyMarkdown, TurnProgress } from '../../components/MessageItem'
+import { showsRunningCommand } from '../../lib/turnGroups'
 import { BackgroundTasksPanel } from '../../components/BackgroundTasksPanel'
 import { SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
@@ -45,7 +46,9 @@ import { useModels } from '../../store/models'
 import { AccessOptionsMenu } from '../access/AccessMenu'
 import { useSetting } from '../settings/settingsStore'
 import { TurnDeliveryCard } from '../turnDelivery/TurnDeliveryCard'
+import { useFiles } from '../files/filesStore'
 import { useDeliveryFits } from '../turnDelivery/useDeliveryFits'
+import { useReviewSync } from '../turnDelivery/useReviewSync'
 import { terminalDelivery } from './terminalDelivery'
 import { useTerminalBackgroundTasks } from './useTerminalBackgroundTasks'
 import { buildAnnotatedMessage } from '../../lib/annotations'
@@ -225,6 +228,11 @@ export function TerminalChatPane({
     [state?.items, state?.submission, state?.confirmedSteers, state?.liveReply])
   const timeline = useMemo(() => terminalChatTimeline(items, !!(state?.working || state?.blocked)),
     [items, state?.working, state?.blocked])
+  const progress = useMemo(() => {
+    if (!state?.working) return undefined
+    const { startMs, itemIds } = terminalActiveTurn(items)
+    return { since: startMs, command: runningCommand(items, itemIds) }
+  }, [items, state?.working])
   const submittingId = terminalSubmittingId(state)
   const reading = useChatHistory({
     chatKey: sessionId, flow: timeline, visible: visible && !showWelcome, hasEarlier: state?.hasEarlier,
@@ -681,15 +689,19 @@ export function TerminalChatPane({
   }, [])
 
   const subagents = useMemo(() => terminalSubagentEntries(state?.subagents ?? []), [state?.subagents])
-  const delivery = useMemo(() => deliveryFits ? terminalDelivery(state) : null, [deliveryFits, state])
-  const showDeliveryCard = !!delivery && !!state && !showWelcome
+  // 打开审阅会让对话变窄、卡片隐藏，这时仍要继续汇总本轮改动。
+  const reviewing = useFiles((files) => files.tabs.some((tab) => tab.review))
+  const delivery = useMemo(() => deliveryFits || reviewing ? terminalDelivery(state) : null, [deliveryFits, reviewing, state])
+  useReviewSync({ targetId, agent, threadId: sessionId }, delivery?.view, cwd)
+  const showDeliveryCard = deliveryFits && !!delivery && !!state && !showWelcome
   const backgroundTasks = useTerminalBackgroundTasks({
     tasks: state?.backgroundTasks, items: state?.items, sessionId,
     processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, onTerminal: onShowTerminal,
+    onStop: visible && ptyWritable && state?.canStopTask ? async (id) => await controller.current?.stopTask?.(id) ?? false : undefined,
   })
-  const subagentLauncher = !!subagents.length && <SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
+  const subagentLauncher = !!subagents.length && <MessageFileContext.Provider value={context}><SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
-    renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />
+    renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} /></MessageFileContext.Provider>
   const pendingCard = decision && { key: decision.revision, label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
   const question = useTerminalQuestion({
     scope: JSON.stringify([targetId, info.termId, info.startedAt, sessionId]), decision, state, width,
@@ -699,7 +711,8 @@ export function TerminalChatPane({
   const live = question?.record ?? (ready && <TerminalLive state={state}
     onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
-    onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>)
+    onTerminal={onShowTerminal}><TurnProgress
+      command={showsRunningCommand(reading.visibleFlow) ? undefined : progress?.command} since={visible ? progress?.since : undefined} /></TerminalLive>)
   const tools = visible && <>
     {/* 与主聊一致：默认不占顶栏，从「对话操作」开启；侧聊已收起时才显示展开按钮，可见时由侧聊顶栏收起。 */}
     {canSide && sideExists && !sideOpen && <IconButton size="sm" label={t('展开侧边对话')} tooltipSide="bottom" aria-expanded={false}

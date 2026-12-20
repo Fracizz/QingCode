@@ -5,10 +5,19 @@ import { effortLabel } from './modelText'
 import { stripUserAttachmentNotes } from './userText'
 import type { ItemView } from './conversationState'
 import type { PlanView } from './plan'
+import { USER_PACED_TOOLS, type StepTiming } from './stepTiming'
 
 type Tool = Extract<TerminalTranscriptEntry, { kind: 'tool' }>
 type ToolResult = Extract<TerminalTranscriptEntry, { kind: 'toolResult' }>
 type ToolItem = Extract<ItemView, { kind: 'command' | 'fileChange' | 'other' }>
+
+function toolTiming(tool: Tool, result: ToolResult | undefined): StepTiming {
+  if (USER_PACED_TOOLS.has(tool.name)) return {}
+  return {
+    ...(tool.at !== undefined ? { startedAtMs: tool.at } : {}),
+    ...(result?.at !== undefined ? { completedAtMs: result.at, includesApproval: true } : {}),
+  }
+}
 
 function toolItem(tool: Tool, result: ToolResult | undefined, end?: TerminalTaskEnd): ToolItem {
   const status = result?.interrupted ? 'interrupted' : result?.failed ? 'failed' : result ? 'completed' : 'inProgress'
@@ -18,7 +27,9 @@ function toolItem(tool: Tool, result: ToolResult | undefined, end?: TerminalTask
       output: result?.text ?? '',
       // 后台命令的回执只说明已启动，退出码以结束通知为准。
       exitCode: result?.exitCode ?? end?.exitCode,
+      ...(result?.backgroundTask ? { background: true } : {}),
       ...(result?.fileChanges ? { fileChanges: result.fileChanges } : {}),
+      ...toolTiming(tool, result),
     }
   }
   const resolved = result?.change
@@ -34,6 +45,7 @@ function toolItem(tool: Tool, result: ToolResult | undefined, end?: TerminalTask
   return {
     kind: 'other', id: tool.id, type: 'dynamicToolCall', summary: tool.name, status,
     toolDetails: { name: tool.name, result: result?.text ?? '' },
+    ...toolTiming(tool, result),
   }
 }
 

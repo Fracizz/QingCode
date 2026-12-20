@@ -75,6 +75,12 @@ export function displayedQuota(state: AppState, targetId: string, agent: 'codex'
   return cachedQuotaReading(state, targetId, agent)?.snapshot ?? currentQuota(state, targetId, agent) ?? undefined
 }
 
+/** 当前读数产生的时间。缓存读数返回 null，它的用量已过时，不能与当前时间比较。 */
+export function quotaReadAt(state: AppState, targetId: string, agent: 'codex' | 'claude'): number | null {
+  if (cachedQuotaReading(state, targetId, agent)) return null
+  return (agent === 'codex' ? state.rateLimits[targetId]?.updatedAt : state.claudeRateLimits[targetId]?.observedAt) ?? null
+}
+
 export type QuotaActions = {
   refreshRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
   refreshClaudeRateLimits: (targetId: string, reason?: ClaudeQuotaRefreshReason) => Promise<boolean>

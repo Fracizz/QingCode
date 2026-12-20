@@ -13,7 +13,7 @@ vi.mock('../lib/backend', async (importOriginal) => ({
 const request = vi.mocked(call)
 const GiB = 1024 ** 3
 const snapshot = { cpuThreads: 8, cpuUsage: 23.4, memoryUsed: 12.5 * GiB, memoryTotal: 32 * GiB }
-const metrics = (targetId: string) => <TargetMetrics key={targetId} targetId={targetId} name="主机" tip="主机"><span>主机</span></TargetMetrics>
+const metrics = (targetId: string) => <TargetMetrics key={targetId} targetId={targetId} />
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 
@@ -42,8 +42,8 @@ it('刷新目标机指标，窗口隐藏时暂停并在恢复可见后立即刷�
   // 占用不高时数值也常驻底栏。
   expect(host.textContent).toContain('CPU 23.4%')
   expect(host.textContent).toContain('内存 12.5/32 GiB')
-  expect(host.querySelector('button')?.getAttribute('data-qn-tip'))
-    .toBe('主机\nCPU 占用率 · 8 个逻辑核心 · 23.4%\n内存已用 12.5/32 GiB · 39.1%')
+  expect([...host.querySelectorAll('[data-qn-tip]')].map((item) => item.getAttribute('data-qn-tip')))
+    .toEqual(['CPU 占用率 · 8 个逻辑核心', '内存已用 12.5/32 GiB · 39.1%'])
 
   request.mockResolvedValue({ ...snapshot, cpuUsage: 95 })
   // 默认每 5 秒采样一次。
@@ -73,6 +73,6 @@ it('切换到较旧的目标机后丢弃前一台的响应并停止轮询', asyn
 
   expect(request).toHaveBeenCalledTimes(2)
   expect(request).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'system.metrics' })
-  expect(host.textContent).toBe('主机')
+  expect(host.textContent).toBe('')
   expect(host.querySelector('button')).toBeNull()
 })

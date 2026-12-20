@@ -70,6 +70,7 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
       'git.status',
       'git.branchStatus',
       'git.diff',
+      'git.diffStat',
       'git.show',
       'git.stage',
       'git.unstage',
@@ -300,6 +301,85 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
       commits: [{ hash: commits[2]!.hash }, { hash: base }],
     })
   })
+
+  it('git.log 标出当前分支、其他本地分支、远端分支、标签和分离 HEAD', async () => {
+    const cwd = makeRepo()
+    write(cwd, 'a.txt', 'a')
+    const first = commitAll(cwd, 'first')
+    git(cwd, ['tag', '-a', 'v1', '-m', 'v1'])
+    git(cwd, ['branch', 'feat/旧'])
+    write(cwd, 'a.txt', 'b')
+    const second = commitAll(cwd, 'second')
+    git(cwd, ['update-ref', 'refs/remotes/origin/main', second])
+    git(cwd, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'])
+    write(cwd, 'a.txt', 'c')
+    git(cwd, ['stash', '-q'])
+
+    type Result = WorkspaceMethods['git.log']['result']
+    const byHash = async () => new Map((await call<Result>('git.log', { cwd })).commits.map(({ hash, refs }) => [hash, refs]))
+    const refs = await byHash()
+    expect(refs.get(second)).toEqual([
+      { kind: 'branch', name: 'main', current: true },
+      { kind: 'remote', name: 'origin/main' },
+    ])
+    expect(refs.get(first)).toHaveLength(2)
+    expect(refs.get(first)).toEqual(expect.arrayContaining([
+      { kind: 'tag', name: 'v1' },
+      { kind: 'branch', name: 'feat/旧' },
+    ]))
+
+    git(cwd, ['switch', '-q', '--detach'])
+    expect((await byHash()).get(second)).toEqual(expect.arrayContaining([
+      { kind: 'head', name: 'HEAD', current: true },
+      { kind: 'branch', name: 'main' },
+    ]))
+  }, 30_000)
+
+  it('git.diffStat 分别统计暂存与未暂存，覆盖重命名、二进制和未跟踪文件', async () => {
+    const cwd = makeRepo()
+    type Stats = WorkspaceMethods['git.diffStat']['result']
+    const sorted = ({ staged, unstaged }: Stats): Stats => {
+      const by = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : 1)
+      return { staged: [...staged].sort(by), unstaged: [...unstaged].sort(by) }
+    }
+    write(cwd, 'new.txt', '1\n2\n')
+    git(cwd, ['add', '.'])
+    // 空仓库没有 HEAD，暂存的内容仍应计为新增。
+    expect(await call<Stats>('git.diffStat', { cwd })).toEqual({
+      staged: [{ path: 'new.txt', added: 2, removed: 0 }], unstaged: [],
+    })
+
+    write(cwd, '.gitignore', 'ignored.log\n')
+    write(cwd, 'both.txt', 'a\nb\nc\n')
+    write(cwd, 'old.txt', '1\n2\n3\n4\n5\n6\n')
+    write(cwd, 'logo.bin', Buffer.from([0, 1, 2]))
+    commitAll(cwd, 'init')
+
+    write(cwd, 'both.txt', 'a\nB\nc\n')
+    git(cwd, ['mv', 'old.txt', '重命名 后.txt'])
+    fs.appendFileSync(path.join(cwd, '重命名 后.txt'), '7\n')
+    write(cwd, 'logo.bin', Buffer.from([0, 9, 9, 9]))
+    git(cwd, ['add', '.'])
+    write(cwd, 'both.txt', 'a\nB\nc\nd\ne\n')
+    fs.mkdirSync(path.join(cwd, 'sub dir'))
+    write(cwd, 'sub dir/未跟踪.txt', 'x\ny')
+    write(cwd, 'raw.bin', Buffer.from([1, 0, 1]))
+    write(cwd, 'huge.txt', 'x\n'.repeat(600 * 1024))
+    write(cwd, 'ignored.log', 'x\n')
+
+    expect(sorted(await call<Stats>('git.diffStat', { cwd: path.join(cwd, 'sub dir') }))).toEqual({
+      staged: [
+        { path: 'both.txt', added: 1, removed: 1 },
+        { path: 'logo.bin', added: null, removed: null },
+        { path: '重命名 后.txt', added: 1, removed: 0 },
+      ],
+      unstaged: [
+        { path: 'both.txt', added: 2, removed: 0 },
+        { path: 'raw.bin', added: null, removed: null },
+        { path: 'sub dir/未跟踪.txt', added: 2, removed: 0 },
+      ],
+    })
+  }, 30_000)
 
   it('git.diff：工作区、暂存、commit、未跟踪文件', async () => {
     const dir = makeRepo()

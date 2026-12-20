@@ -8,7 +8,7 @@ import { shouldHighlight } from '../lib/highlight'
 import { highlightTokens } from '../lib/shiki'
 
 // shiki FontStyle 位标记：1 斜体、2 粗体、4 下划线。颜色交给 .qn-tk 按主题从两个变量里取。
-function tokenStyle(token: ThemedTokenWithVariants): CSSProperties {
+export function tokenStyle(token: ThemedTokenWithVariants): CSSProperties {
   const { dark, light } = token.variants
   const flags = dark?.fontStyle ?? 0
   return {

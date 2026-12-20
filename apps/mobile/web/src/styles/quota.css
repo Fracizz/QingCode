@@ -81,6 +81,10 @@
   overflow-wrap: anywhere;
 }
 
+/* 预计会提前用完时用正文色，比「可用到重置」更醒目。 */
+.qn-quota-sub[data-pace="fast"],
+.qn-usage-window-foot > [data-pace="fast"] { color: var(--color-qn-text); }
+
 .qn-quota-foot {
   display: grid;
   gap: 2px;

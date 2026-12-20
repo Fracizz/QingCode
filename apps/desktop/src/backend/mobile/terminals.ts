@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, isTerminalModelId, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
+import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, isTerminalModelId, isTerminalTaskAction, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import { readTerminalPrewarm, terminalPrewarmEnabled } from '../../shared/terminalPrewarm'
 import { RouterError } from '../router'
@@ -286,7 +286,7 @@ export class MobileTerminals {
             includeImages: includeImages === true || undefined, includeSkills: includeSkills === true || undefined,
             quick: project.params.quick === true || undefined })
           : await req('term.chatInput', { ...binding, action, text, revision: inputRevision, sendId, decisionSeq: project.params.decisionSeq,
-            ...(action === 'clearRestoredPrompt' || action === 'stashPrompt' || action === 'clearSentPrompt' ? { screenSeq: project.params.screenSeq } : {}) })
+            ...(action === 'clearRestoredPrompt' || action === 'stashPrompt' || action === 'clearSentPrompt' || isTerminalTaskAction(action) ? { screenSeq: project.params.screenSeq } : {}) })
         if (revision !== this.revision) throw new RouterError('terminal_disabled', '手机终端授权已变化，请重试')
         return result
       }

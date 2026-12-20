@@ -41,6 +41,12 @@ export function isGroupRunning(items: ItemView[]): boolean {
   )
 }
 
+/** 最新一条运行中的命令是否单独成行。收在工具组里的看不到具体命令，要由运行状态行补上。 */
+export function showsRunningCommand(entries: readonly TurnEntry[]): boolean {
+  const runs = (item: ItemView) => item.kind === 'command' && running(item.status)
+  return entries.findLast((entry) => entry.kind === 'item' ? runs(entry.item) : entry.kind === 'tools' && entry.items.some(runs))?.kind === 'item'
+}
+
 export function summarizeTools(items: ItemView[]): string {
   let commands = 0
   let failed = 0

@@ -114,5 +114,5 @@ it('删除的临时文件不出现在整轮结果里，CLI 已记录改动时以
     run('echo x > guessed.ts', 0, { fileChanges: [{ path: '/repo/recorded.ts', kind: 'update' }] })]
   expect(turnDelivery({ items, status: 'idle', activeTurnId: null,
     turns: [{ id: 'turn', startedAtMs: null, durationMs: null, itemIds: items.map(({ id }) => id) }] }, '/repo').files)
-    .toEqual([{ path: '/repo/recorded.ts', diff: undefined }])
+    .toEqual([{ path: '/repo/recorded.ts', kind: 'update', changes: 1 }])
 })

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { t } from '@qn/codex-client'
 import type { ServerResult } from '@qn/protocol'
 import { BackendCallError, call } from '../lib/backend'
@@ -26,15 +26,8 @@ function usageClass(percent: number | null): string {
   return 'text-qn-text'
 }
 
-const memoryPercentOf = ({ memoryUsed, memoryTotal }: Metrics) => 100 * memoryUsed / memoryTotal
-
-/** 底栏主机名与资源占用：名称后常驻显示 CPU 与内存，偏高时变色，点开资源面板。 */
-export function TargetMetrics({ targetId, name, tip, children }: {
-  targetId: string
-  name: string
-  tip: string
-  children: ReactNode
-}) {
+/** 底栏资源占用：常驻显示 CPU 与内存，偏高时变色，点开资源面板。 */
+export function TargetMetrics({ targetId }: { targetId: string }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [open, setOpen] = useState(false)
   const titleId = useId()
@@ -80,9 +73,9 @@ export function TargetMetrics({ targetId, name, tip, children }: {
     }
   }, [targetId])
 
-  if (!metrics) return <span className="flex min-w-0" data-qn-tip={tip}>{children}</span>
+  if (!metrics) return null
   const { cpuThreads, cpuUsage, memoryUsed, memoryTotal } = metrics
-  const memoryPercent = memoryPercentOf(metrics)
+  const memoryPercent = 100 * memoryUsed / memoryTotal
   // 已用和总量统一使用同一个单位，便于直接比较。
   const unit = memoryTotal >= 1024 ** 3 ? 'GiB' : 'MiB'
   const scale = unit === 'GiB' ? 1024 ** 3 : 1024 ** 2
@@ -99,17 +92,16 @@ export function TargetMetrics({ targetId, name, tip, children }: {
   const memoryLabel = t('内存已用 {capacity} · {percent}', { capacity, percent: memoryPercentLabel })
 
   return (
-    <span className="flex min-w-0 items-baseline">
+    <span className="flex shrink-0 items-baseline @min-[30rem]:border-l @min-[30rem]:border-qn-border @min-[30rem]:pl-1">
       <PopoverRoot open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          {/* 主机名即资源面板入口：点开查看各终端、Agent 与 QingCode 自身的占用。 */}
-          <button type="button" aria-label={`${name} · ${t('查看资源占用')}`} data-qn-tip={`${tip}\n${cpuLabel} · ${cpuPercent}\n${memoryLabel}`}
-            className="-mx-1 -my-0.5 flex min-w-0 items-baseline gap-2 whitespace-nowrap rounded-md px-1 py-0.5 text-ui-xs text-qn-muted tabular-nums hover:bg-qn-hover data-[state=open]:bg-qn-hover">
-            {children}
-            <span className="inline-flex shrink-0 items-baseline gap-1">
+          {/* 数值即资源面板入口：点开查看各终端、Agent 与 QingCode 自身的占用。 */}
+          <button type="button" aria-label={t('查看资源占用')}
+            className="-my-0.5 flex items-baseline gap-2 whitespace-nowrap rounded-md px-1 py-0.5 text-ui-xs text-qn-muted tabular-nums hover:bg-qn-hover data-[state=open]:bg-qn-hover">
+            <span className="inline-flex items-baseline gap-1" data-qn-tip={cpuLabel}>
               CPU <span className={`min-w-[6ch] ${usageClass(cpuUsage)}`}>{cpuPercent}</span>
             </span>
-            <span className="shrink-0">
+            <span data-qn-tip={memoryLabel}>
               {t('内存')}{' '}
               <span className={usageClass(memoryPercent)}>
                 <span className="@max-[26rem]:hidden">
@@ -121,7 +113,7 @@ export function TargetMetrics({ targetId, name, tip, children }: {
             </span>
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" side="top" aria-labelledby={titleId}
+        <PopoverContent align="end" side="top" aria-labelledby={titleId}
           className="flex max-h-[min(560px,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden">
           {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} refreshSeconds={refreshSeconds} />}
         </PopoverContent>

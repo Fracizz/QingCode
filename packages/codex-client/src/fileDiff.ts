@@ -1,4 +1,4 @@
-import { t } from '../../protocol/src/i18n'
+import { getLocale, t } from '../../protocol/src/i18n'
 
 export type DiffSide = 'old' | 'new'
 export type DiffRow = {
@@ -47,7 +47,8 @@ function visitDiffLines(text: string, visit: (
       oldRemaining--
       return visit('remove', line, oldLine++, null, hunk)
     }
-    if (hunk !== null && marker === ' ' && oldRemaining > 0 && newRemaining > 0) {
+    // 空的上下文行常被去掉行首的空格，仍占一行。
+    if (hunk !== null && (marker === ' ' || line === '') && oldRemaining > 0 && newRemaining > 0) {
       oldRemaining--
       newRemaining--
       return visit('context', line, oldLine++, newLine++, hunk)
@@ -90,10 +91,11 @@ export function diffSelectionQuote(path: string, rows: readonly DiffRow[], selec
   return formatDiffQuote(path, lines.join('\n'), side, numbered ? startLine : null, endLine)
 }
 
-/** 划词引用保留原样。跨版本或跨 hunk 的选区无法用一段源码行号表示。 */
-export function diffTextSelectionQuote(path: string, rows: readonly DiffRow[], text: string, numbered: boolean): string {
+/** 划词引用保留原样。跨版本或跨 hunk 的选区无法用一段源码行号表示。side 指并排时划选的那一栏。 */
+export function diffTextSelectionQuote(path: string, selected: readonly DiffRow[], text: string, numbered: boolean, only?: DiffSide): string {
+  const rows = only ? selected.filter((row) => row.kind !== (only === 'old' ? 'add' : 'remove')) : selected
   if (!path || !text.trim() || !rows.some((row) => row.hunk !== null)) return ''
-  const side = rows.some((row) => row.kind === 'remove') ? 'old' : 'new'
+  const side = only ?? (rows.some((row) => row.kind === 'remove') ? 'old' : 'new')
   const hunk = rows[0]?.hunk
   if (hunk === null || !rows.every((row) => row.hunk === hunk && diffLineNumber(row, side) !== null)) {
     return formatDiffQuote(path, text, null)
@@ -105,6 +107,35 @@ function formatDiffQuote(path: string, text: string, side: DiffSide | null, star
   const version = side === 'old' ? t('差异中的旧版本') : side === 'new' ? t('差异中的新版本') : t('差异片段')
   const range = startLine ? `#L${startLine}${endLine && endLine !== startLine ? `-L${endLine}` : ''}` : ''
   return `${path.replace(/[\r\n]/g, ' ')}${range} (${version})\n${text}`
+}
+
+/** 新建和删除的文件可能只带全文、没有增删标记（Codex 就是这样），补成 diff 后才能统计行数和标色。 */
+export function wholeFileDiff(kind: string, text: string): string {
+  const mark = /^(?:add|create)$/i.test(kind) ? '+' : /^(?:delete|remove)$/i.test(kind) ? '-' : ''
+  if (!mark || !text) return text
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  const body = lines.filter((line) => !/^(?:diff |index |new file |deleted file |--- |\+\+\+ )/.test(line))
+  if (HUNK.test(body[0] ?? '') || body.every((line) => line.startsWith(mark))) return text
+  return [mark === '+' ? `@@ -0,0 +1,${lines.length} @@` : `@@ -1,${lines.length} +0,0 @@`, ...lines.map((line) => mark + line)].join('\n')
+}
+
+/** 改动类型的显示名，不认识的类型返回空串。 */
+export function changeKindLabel(kind: string | undefined): string {
+  const english = getLocale() === 'en'
+  switch (kind?.toLowerCase()) {
+    case 'add':
+    case 'create': return t('新增')
+    case 'update':
+    case 'modify': return t('修改')
+    case 'overwrite': return t('覆盖')
+    case 'move': return t('移动')
+    // i18n-ignore: 改动类型用过去式，同一原文在按钮上译作 Delete
+    case 'delete': case 'remove': return english ? 'Deleted' : '删除'
+    // i18n-ignore: 改动类型用过去式，同一原文在按钮上译作 Rename
+    case 'rename': return english ? 'Renamed' : '重命名'
+    default: return ''
+  }
 }
 
 /** 统计消息和差异查看器中的 unified diff，文件头不计入。 */

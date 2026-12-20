@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { ArrowDownToLine, MessageSquarePlus } from 'lucide-react'
 import ReactMarkdown, { type Components } from 'react-markdown'
@@ -14,7 +14,12 @@ import { openFile } from '../workspace/openers'
 import { parseFileHref } from './fileLinks'
 import { createMarkdownLink, qnUrlTransform } from './integrations'
 import { CopyLinkTextItem, LinkMenuItems } from './LinkMenu'
+import { MarkdownFileImage } from './MarkdownFileImage'
+import { MarkdownOutline } from './MarkdownOutline'
 import { markdownSelectionLines } from './markdownSourceLines'
+
+/** 单独传递读取版本：放进 components 的依赖会让整篇预览重新挂载。 */
+const RevisionContext = createContext<number | undefined>(undefined)
 
 function jumpToHeading(preview: HTMLDivElement | null, href: string): void {
   let id = href.slice(1)
@@ -23,16 +28,21 @@ function jumpToHeading(preview: HTMLDivElement | null, href: string): void {
     preview?.scrollTo({ top: 0 })
     return
   }
+  focusHeading(preview, id)
+}
+
+function focusHeading(preview: HTMLDivElement | null, id: string): void {
   const destination = Array.from(preview?.querySelectorAll<HTMLElement>('[id]') ?? [])
     .find((element) => element.id === id)
   destination?.scrollIntoView({ block: 'start' })
   destination?.focus({ preventScroll: true })
 }
 
-export function MarkdownPreview({ content, targetId, cwd, line, locationRequestId, referencePath, onAddReference, onViewSource }: {
+export function MarkdownPreview({ content, targetId, cwd, revision, line, locationRequestId, referencePath, onAddReference, onViewSource }: {
   content: string
   targetId: string
   cwd: string
+  revision?: number
   line?: number
   locationRequestId?: string
   referencePath?: string
@@ -73,12 +83,13 @@ export function MarkdownPreview({ content, targetId, cwd, line, locationRequestI
           }}
         />
       },
-      img: ({ node: _node, title, ...props }) => <img {...props} data-qn-tip={title} />,
+      img: ({ node: _node, ...props }) => <MarkdownFileImage {...props} targetId={targetId} cwd={cwd} revision={useContext(RevisionContext)} />,
     }
   }, [targetId, cwd])
   const web = isWebLink(menu.href)
   const location = parseFileHref(menu.href, cwd)
   return (
+    <div className="@container group/markdown relative flex min-h-0 flex-1">
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
         <div ref={preview} tabIndex={0}
@@ -99,11 +110,13 @@ export function MarkdownPreview({ content, targetId, cwd, line, locationRequestI
               reference,
             })
           }}
-          className="qn-scroll qn-markdown qn-file-preview min-h-0 flex-1 overflow-auto px-4 py-3 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
+          className="qn-scroll qn-markdown qn-file-preview min-w-0 flex-1 overflow-auto px-4 py-3 group-has-[[data-qn-outline]]/markdown:pr-11 @2xl:group-has-[[data-qn-outline-open]]/markdown:pr-4 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
+          <RevisionContext.Provider value={revision}>
           <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[addHeadingIds, [addMarkdownSourceLines, { wrapText: true }]]}
             urlTransform={qnUrlTransform} components={components}>
             {content}
           </ReactMarkdown>
+          </RevisionContext.Provider>
         </div>
       </ContextMenu.Trigger>
       <ContextMenuContent aria-label={t('Markdown 预览操作')} onCloseAutoFocus={(event) => {
@@ -127,5 +140,7 @@ export function MarkdownPreview({ content, targetId, cwd, line, locationRequestI
         <ContextMenuItem onSelect={onViewSource}>{t('查看源码')}</ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu.Root>
+    <MarkdownOutline preview={preview} content={content} onSelect={(id) => focusHeading(preview.current, id)} />
+    </div>
   )
 }

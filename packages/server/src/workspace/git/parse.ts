@@ -1,12 +1,14 @@
 import type {
   GitBranch,
   GitCommit,
+  GitCommitRef,
+  GitDiffStat,
   GitFileStatus,
   GitRemoteAddress,
   GitStatusResult,
 } from '@qn/protocol'
 
-export const LOG_FORMAT = '%H%x00%P%x00%an%x00%ae%x00%at%x00%s%x1e'
+export const LOG_FORMAT = '%H%x00%P%x00%an%x00%ae%x00%at%x00%s%x00%D%x1e'
 export const BRANCH_FORMAT =
   '%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)%00%(HEAD)'
 
@@ -120,16 +122,38 @@ export function parseStatus(output: string): Omit<GitStatusResult, 'root'> {
   return { branch, head, upstream, ahead, behind, files }
 }
 
+/** 解析 `%D`（须配合 --decorate=full）。引用名不含空格，可以按「, 」切分；暂存、远端 HEAD 和嫁接标记不展示。 */
+export function parseCommitRefs(decoration: string): GitCommitRef[] {
+  const refs: GitCommitRef[] = []
+  for (const entry of decoration.split(', ')) {
+    if (entry === 'HEAD') {
+      refs.push({ kind: 'head', name: 'HEAD', current: true })
+      continue
+    }
+    const current = entry.startsWith('HEAD -> ')
+    const name = entry.replace(/^(?:HEAD -> |tag: )/, '')
+    if (name.startsWith('refs/heads/')) {
+      refs.push({ kind: 'branch', name: name.slice(11), ...(current ? { current } : {}) })
+    } else if (name.startsWith('refs/tags/')) {
+      refs.push({ kind: 'tag', name: name.slice(10) })
+    } else if (name.startsWith('refs/remotes/') && !name.endsWith('/HEAD')) {
+      refs.push({ kind: 'remote', name: name.slice(13) })
+    }
+  }
+  return refs
+}
+
 /** 解析 log 的 %x00 字段 + %x1e 记录分隔；git 会在每条 format 后补一个换行。 */
 export function parseLog(output: string): GitCommit[] {
   const commits: GitCommit[] = []
   for (const raw of output.split('\x1e')) {
     const record = raw.replace(/^\r?\n/, '')
     if (!record.includes('\0')) continue
-    const [hash, parents = '', author = '', email = '', at = '', subject = ''] =
+    const [hash, parents = '', author = '', email = '', at = '', subject = '', decoration = ''] =
       record.split('\0')
     if (!hash) continue
     const seconds = Number(at)
+    const refs = parseCommitRefs(decoration)
     commits.push({
       hash,
       parents: parents.split(' ').filter(Boolean),
@@ -137,6 +161,7 @@ export function parseLog(output: string): GitCommit[] {
       email,
       date: Number.isFinite(seconds) ? seconds * 1000 : 0,
       subject,
+      ...(refs.length ? { refs } : {}),
     })
   }
   return commits
@@ -190,4 +215,36 @@ export function parseNameStatus(
     }
   }
   return files
+}
+
+/** 解析 `diff --numstat -z`。重命名时第三列为空，原路径和新路径是随后的两个独立字段；二进制文件的行数为 `-`。 */
+export function parseNumstat(output: string): GitDiffStat[] {
+  const tokens = splitNul(output)
+  const stats = new Map<string, GitDiffStat>()
+  for (let i = 0; i < tokens.length; i++) {
+    // 文件名可以含制表符，只切开前两列。
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(tokens[i] ?? '')
+    if (!match) continue
+    let path = match[3]
+    if (!path) {
+      path = tokens[i + 2]
+      i += 2
+    }
+    if (!path) break
+    // 冲突文件会先输出一条 0/0，再输出与当前分支版本的差异，以后者为准。
+    stats.set(path, { path, added: lineCount(match[1]), removed: lineCount(match[2]) })
+  }
+  return [...stats.values()]
+}
+
+function lineCount(value: string | undefined): number | null {
+  return value === undefined || value === '-' ? null : Number(value)
+}
+
+/** 与 Git 相同：前 8000 字节含 NUL 即为二进制，末尾没有换行的内容也算一行。 */
+export function countAddedLines(content: Uint8Array): number | null {
+  if (content.subarray(0, 8000).includes(0)) return null
+  let lines = 0
+  for (const byte of content) if (byte === 10) lines++
+  return content.length > 0 && content[content.length - 1] !== 10 ? lines + 1 : lines
 }

@@ -47,6 +47,8 @@ export function terminalTaskCards(tasks: readonly TerminalSubagent[]): Map<strin
       activity: task.activity.map((event) => ({
         id: event.id, title: event.tool, status: terminalTaskStatus(event.status), detail: event.summary,
       })),
+      ...(task.startedAt !== undefined ? { startedAtMs: task.startedAt } : {}),
+      ...(task.status !== 'working' && task.updatedAt !== undefined ? { completedAtMs: task.updatedAt } : {}),
     })
   }
   return cards

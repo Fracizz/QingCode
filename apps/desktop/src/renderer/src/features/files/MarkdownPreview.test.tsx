@@ -3,11 +3,14 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { MarkdownPreview } from './MarkdownPreview'
+import { markdownImagePath } from './MarkdownFileImage'
+import { serverCall } from '../workspace/serverCall'
 import { copyText } from '../../lib/clipboard'
 import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
 
 vi.mock('../../lib/cn', () => ({ cn: (...classes: string[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../../lib/clipboard', () => ({ copyText: vi.fn() }))
+vi.mock('../workspace/serverCall', () => ({ onServerEvt: vi.fn(), serverCall: vi.fn() }))
 vi.mock('radix-ui', () => {
   const childrenOnly = ({ children }: { children: ReactNode }) => children
   return { ContextMenu: { Root: childrenOnly, Trigger: childrenOnly } }
@@ -113,4 +116,43 @@ it('右键操作使用预览内的选区、链接和当前文档', async () => {
     host.remove()
     vi.unstubAllGlobals()
   }
+})
+
+it('相对路径图片从文档所在目标机读取，刷新后更新，读取失败显示替代文字', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const render = (revision: number) => act(() => root.render(<MarkdownPreview
+    content={'[![截图](./docs/a%20b.png)](./docs/a%20b.png)\n\n![缺失](../none.png)'} targetId="ssh" cwd="/project" revision={revision}
+    onAddReference={vi.fn()} onViewSource={vi.fn()} />))
+  let content = 'AAAA'
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.mocked(serverCall).mockImplementation((async (_target: string, _method: string, params: { path: string }) => {
+    if (params.path !== '/project/docs/a b.png') throw new Error('not found')
+    return { path: params.path, content, encoding: 'base64', size: 3, truncated: false }
+  }) as unknown as typeof serverCall)
+  try {
+    await render(1)
+    expect(serverCall).toHaveBeenCalledWith('ssh', 'fs.read', { path: '/project/docs/a b.png', encoding: 'base64' })
+    const image = host.querySelector('a img')!
+    expect(image.getAttribute('src')).toBe('data:image/png;base64,AAAA')
+    expect(host.textContent).toContain('缺失（图片加载失败）')
+    content = 'BBBB'
+    await render(2)
+    expect(host.querySelector('a img')).toBe(image)
+    expect(image.getAttribute('src')).toBe('data:image/png;base64,BBBB')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('只自动读取图片文件，不访问文档指定的其他网络主机', () => {
+  expect(markdownImagePath('./docs/a.png', 'D:\\code\\app')).toBe('D:\\code\\app\\docs\\a.png')
+  expect(markdownImagePath('../a.svg?raw=true', '/project/docs')).toBe('/project/a.svg')
+  expect(markdownImagePath('.env', '/project')).toBeNull()
+  expect(markdownImagePath('https://example.com/a.png', '/project')).toBeNull()
+  for (const src of ['\\\\evil\\share\\a.png', '%5C%5Cevil%5Cshare%5Ca.png', 'file://evil/share/a.png']) {
+    expect(markdownImagePath(src, 'D:\\code') ?? '').not.toMatch(/^[\\/]{2}/)
+  }
+  expect(markdownImagePath('a.png', '\\\\nas\\share\\docs')).toBe('\\\\nas\\share\\docs\\a.png')
 })

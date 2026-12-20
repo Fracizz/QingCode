@@ -5,8 +5,8 @@ import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, us
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
-  currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, sessionAccessOptions, t,
-  canSendAfterInterruption, messageRevisionModes, messageRevisionNote, turnOpeningMessages, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+  currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, runningCommand, sessionAccessOptions, t,
+  canSendAfterInterruption, messageRevisionModes, messageRevisionNote, turnOpeningMessages, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { useTurnStall } from '../lib/useTurnStall'
@@ -18,11 +18,12 @@ import { useSetting } from '../features/settings/settingsStore'
 import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { approvalAttention } from '../features/turnDelivery/turnDeliveryModel'
 import { useDeliveryFits } from '../features/turnDelivery/useDeliveryFits'
+import { useReviewSync } from '../features/turnDelivery/useReviewSync'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { cn } from '../lib/cn'
 import { resolveSshPreviewUrl } from '../lib/browserPreview'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
-import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
+import { hasPendingSubmission, needsTurnProgress, showsRunningCommand, streamingReplyId } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
 import { threadCwd } from '../store/codexState'
 import { browserPreviewScope, closeBrowserPreview, rememberBrowserPreviewUrl, type BrowserPreviewRequest } from '../store/browserPreview'
@@ -55,6 +56,7 @@ import { RightPanelTabs } from './shell/RightPanelTabs'
 import { WelcomePane } from './shell/WelcomePane'
 import { SubagentLauncher } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
+import { TurnStartContext } from './TurnElapsed'
 import { EmptyState, ErrorNote, Spinner } from './ui'
 import { useChatDraft } from './useChatDraft'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
@@ -199,13 +201,17 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
   // 卡片与输入框上方共用任务状态，切换显示位置时保留正在提交的停止请求。
   const backgroundTasks = useBackgroundTasks(messageChat, view)
+  useReviewSync(messageChat, view, currentCwd ?? '')
   // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
   const revisions = useMemo(() => messageRevisionModes(view, revisionCaps), [view, revisionCaps])
   const [rewinding,setRewinding] = useState<{ key: string | null; turnId: string } | null>(null)
   const approvals = useCodex(currentThreadApprovals)
-  const activeItems = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
+  const activeTurn = running ? view.turns?.find((turn) => turn.id === view.activeTurnId) : undefined
+  const activeItems = activeTurn?.itemIds
+  const command = useMemo(() => runningCommand(items, activeItems), [items, activeItems])
+  const turnStart = visible ? turnStartMs(activeTurn) : undefined
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItems?.includes(item.id))
   const streamingId = streamingReplyId(view)
@@ -398,13 +404,16 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           <ChatHistoryWindow history={history} disabled={confirmingCurrentThread} latest={<>
             {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled} />}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled}
+              command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} questionRecord={questions.request} anchored />}
           </>}>
-            <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId} enterSince={chatShownAt}
-              messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
-              messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
+            <TurnStartContext.Provider value={turnStart}>
+              <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId} enterSince={chatShownAt}
+                messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
+                messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
+            </TurnStartContext.Provider>
           </ChatHistoryWindow>
         )}
         {showCurrentError && (

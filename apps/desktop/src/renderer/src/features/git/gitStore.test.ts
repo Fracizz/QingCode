@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GitStatusResult } from '@qn/protocol'
+import type { GitCommitRef, GitStatusResult } from '@qn/protocol'
 import { repoKey } from './gitModel'
 import { refreshGit, startGitPolling, useGit } from './gitStore'
 
 const { callMock, listeners } = vi.hoisted(() => ({
   callMock: vi.fn(),
   listeners: new Map<string, (targetId: string, payload: unknown) => void>(),
+}))
+vi.mock('../../lib/backend', () => ({
+  on: (name: string, listener: (payload: unknown) => void) =>
+    listeners.set(name, (_targetId, payload) => listener(payload)),
 }))
 vi.mock('../workspace/serverCall', () => ({
   serverCall: callMock,
@@ -305,6 +309,33 @@ describe('历史分页与提交文件', () => {
     })
   })
 
+  it('提交没变、只移动引用时更新已加载各页的标记，保留分页状态', async () => {
+    const main: GitCommitRef = { kind: 'branch', name: 'main', current: true }
+    const tag: GitCommitRef = { kind: 'tag', name: 'v1' }
+    const history = Array.from({ length: 31 }, (_, index) => ({ ...commit, hash: `h${index}` }))
+    const withRefs = (marks: Record<number, GitCommitRef[]>) =>
+      history.map((item, index) => marks[index] ? { ...item, refs: marks[index] } : item)
+    let current = withRefs({ 0: [main] })
+    hook = (method, params) => method === 'git.log'
+      ? Promise.resolve({ commits: current.slice(Number(params.skip), Number(params.skip) + Number(params.limit)) })
+      : null
+    const state = () => useGit.getState().repos[repoKey('local', '/repo')]!
+    await useGit.getState().refresh('local', '/repo')
+    await useGit.getState().loadMore('local', '/repo')
+    expect(state()).toMatchObject({ commits: current, hasMore: false })
+
+    const before = state().commits
+    current = withRefs({ 0: [main] })
+    await useGit.getState().refresh('local', '/repo')
+    expect(state().commits).toBe(before)
+
+    current = withRefs({ 0: [main], 30: [tag] })
+    await useGit.getState().refresh('local', '/repo')
+    expect(state().commits[30]?.refs).toEqual([tag])
+    expect(state().commits[0]).toBe(before[0])
+    expect(state().hasMore).toBe(false)
+  })
+
   it('提交文件按 hash 缓存，不重复请求', async () => {
     const files = await useGit.getState().loadCommitFiles('local', '/repo', 'abcdef1')
     expect(files).toEqual([{ path: 'src/a.ts', status: 'M' }])
@@ -462,6 +493,152 @@ describe('文件变化', () => {
     } finally {
       stop()
       vi.useRealTimers()
+    }
+  })
+})
+
+describe('增删行数', () => {
+  const key = repoKey('local', '/repo')
+  const stats = (added: number) => ({ staged: [], unstaged: [{ path: 'a.ts', added, removed: 0 }] })
+  const statCalls = () => calls().filter(([, method]) => method === 'git.diffStat').length
+  const dirty = () => ({ ...status(), files: [{ path: 'a.ts', index: '.', worktree: 'M', conflict: false }] })
+  const diffStats = () => useGit.getState().repos[key]?.diffStats
+  const settle = () => new Promise((resolve) => setTimeout(resolve))
+
+  it('面板可见且有改动时才读取，内容不变沿用旧引用', async () => {
+    let reply = stats(1)
+    let files = dirty()
+    hook = (method) => method === 'git.status' ? Promise.resolve(files)
+      : method === 'git.diffStat' ? Promise.resolve(reply) : null
+    const stopTree = startGitPolling('local', '/repo', 'tree')
+    let stopPanel: (() => void) | undefined
+    try {
+      await useGit.getState().refresh('local', '/repo')
+      expect(statCalls()).toBe(0)
+
+      stopPanel = startGitPolling('local', '/repo')
+      await useGit.getState().refresh('local', '/repo')
+      await settle()
+      const first = diffStats()
+      expect(first).toEqual(stats(1))
+
+      reply = stats(1)
+      await useGit.getState().refresh('local', '/repo', false)
+      await settle()
+      expect(statCalls()).toBe(2)
+      expect(diffStats()).toBe(first)
+
+      reply = stats(2)
+      await useGit.getState().refresh('local', '/repo', false)
+      await settle()
+      expect(diffStats()).toEqual(stats(2))
+
+      files = status()
+      await useGit.getState().refresh('local', '/repo', false)
+      await settle()
+      expect(statCalls()).toBe(3)
+      expect(diffStats()).toBeNull()
+    } finally {
+      stopPanel?.()
+      stopTree()
+    }
+  })
+
+  it('文件列表不等待行数，在途读取不重叠，操作后补读一次', async () => {
+    const pending: Array<(value: unknown) => void> = []
+    hook = (method) => method === 'git.status' ? Promise.resolve(dirty())
+      : method === 'git.diffStat' ? new Promise((resolve) => pending.push(resolve)) : null
+    const stop = startGitPolling('local', '/repo')
+    try {
+      await useGit.getState().refresh('local', '/repo')
+      expect(useGit.getState().repos[key]?.status?.files).toHaveLength(1)
+      expect(diffStats()).toBeNull()
+
+      await useGit.getState().refresh('local', '/repo', false)
+      expect(statCalls()).toBe(1)
+      await useGit.getState().stage('local', '/repo', ['a.ts'])
+      expect(statCalls()).toBe(1)
+
+      pending[0]!(stats(1))
+      await settle()
+      expect(statCalls()).toBe(2)
+      pending[1]!(stats(2))
+      await settle()
+      expect(diffStats()).toEqual(stats(2))
+      expect(statCalls()).toBe(2)
+    } finally {
+      stop()
+    }
+  })
+
+  it('统计很慢时轮询按耗时错开，手动刷新立即读取', async () => {
+    let now = 0
+    let took = 1_000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    hook = (method) => method === 'git.status' ? Promise.resolve(dirty())
+      : method === 'git.diffStat' ? Promise.resolve(stats(1)).finally(() => { now += took }) : null
+    const stop = startGitPolling('local', '/repo')
+    const read = async (at: number, manual = false) => {
+      now = at
+      await useGit.getState().refresh('local', '/repo', manual)
+      await settle()
+      return statCalls()
+    }
+    try {
+      expect(await read(0)).toBe(1)
+      expect(await read(10_000)).toBe(1)
+      expect(await read(10_000, true)).toBe(2)
+      expect(await read(20_000)).toBe(2)
+      took = 400
+      expect(await read(21_000)).toBe(3)
+      expect(await read(21_500)).toBe(4)
+    } finally {
+      stop()
+      clock.mockRestore()
+    }
+  })
+
+  it.each(['method', 'unknown_method'])('旧目标返回 %s 时不再请求也不提示，重新连接后再试', async (code) => {
+    hook = (method) => method === 'git.status' ? Promise.resolve(dirty())
+      : method === 'git.diffStat' ? Promise.reject({ code, message: '未知方法' }) : null
+    const stop = startGitPolling('local', '/repo')
+    try {
+      await useGit.getState().refresh('local', '/repo')
+      await settle()
+      await useGit.getState().refresh('local', '/repo')
+      await useGit.getState().refresh('local', '/repo', false)
+      await settle()
+      expect(statCalls()).toBe(1)
+      expect(useGit.getState().repos[key]).toMatchObject({ error: null, operationError: null, diffStats: null })
+
+      listeners.get('target.state')!('', { id: 'local', state: 'ready' })
+      await useGit.getState().refresh('local', '/repo')
+      await settle()
+      expect(statCalls()).toBe(2)
+      listeners.get('target.state')!('', { id: 'local', state: 'ready' })
+    } finally {
+      stop()
+    }
+  })
+
+  it('临时失败保留已有数字，下次刷新重试', async () => {
+    let fail = false
+    hook = (method) => method === 'git.status' ? Promise.resolve(dirty())
+      : method === 'git.diffStat' ? (fail ? Promise.reject({ code: 'git_failed', message: 'x' }) : Promise.resolve(stats(1))) : null
+    const stop = startGitPolling('local', '/repo')
+    try {
+      await useGit.getState().refresh('local', '/repo')
+      await settle()
+      fail = true
+      await useGit.getState().refresh('local', '/repo')
+      await settle()
+      expect(diffStats()).toEqual(stats(1))
+      expect(useGit.getState().repos[key]?.error).toBeNull()
+      await useGit.getState().refresh('local', '/repo')
+      await settle()
+      expect(statCalls()).toBe(3)
+    } finally {
+      stop()
     }
   })
 })

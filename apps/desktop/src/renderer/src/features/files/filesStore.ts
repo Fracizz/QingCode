@@ -5,7 +5,7 @@ import { useDock } from '../../store/dock'
 import type { FsReadParams, FsWriteParams, WorkspaceMethods } from '@qn/protocol'
 import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, t } from '@qn/codex-client'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
-import { subscribeOpen, type OpenRequest } from '../workspace/openers'
+import { subscribeOpen, type OpenRequest, type ReviewFile } from '../workspace/openers'
 import { dirname, fileKind } from './fileLinks'
 import {
   changedPaths,
@@ -16,6 +16,7 @@ import {
   failedTab,
   mergeRead,
   pathWatchKey,
+  sameReviewFiles,
   upsertTab,
   watchKey,
   watchPaths,
@@ -63,6 +64,8 @@ export type FilesState = {
   loadMore: (id: string) => void
   /** 仅供打开请求总线回调使用。 */
   handleOpen: (req: OpenRequest) => void
+  /** 同一轮又有新改动时更新已打开的审阅，不切换标签。 */
+  updateReview: (turn: string, files: readonly ReviewFile[]) => void
   edit: (id: string, text: string) => void
   save: (id: string, options?: SaveOptions) => Promise<boolean>
   requestClose: (id: string) => void
@@ -117,6 +120,8 @@ export const useFiles = create<FilesState>((set, get) => ({
       return
     }
     if (tab.kind === 'file') startRead(id, false)
+    // 审阅里读取 HEAD 差异的文件按 revision 重新读取。
+    else if (tab.review) patchTab(id, { revision: tab.revision + 1 })
     else startDiff(id)
   },
 
@@ -151,6 +156,13 @@ export const useFiles = create<FilesState>((set, get) => ({
     if (view === null || (view === 'preview' && previewFile)) transitionLayout('view', openTab)
     else updateFileDock(!get().open, openTab)
   },
+
+  updateReview: (turn, files) => set((state) => {
+    const current = state.tabs.find((tab) => tab.review?.turn === turn)
+    if (!current?.review || sameReviewFiles(current.review.files, files)) return state
+    const review = { ...current.review, files }
+    return { tabs: state.tabs.map((tab) => tab === current ? { ...tab, review } : tab) }
+  }),
 
   edit: (id, text) =>
     set((state) => ({
@@ -241,7 +253,7 @@ function startRead(id: string, append: boolean, onReady?: () => void): void {
 
 function startDiff(id: string): void {
   const tab = useFiles.getState().tabs.find((item) => item.id === id)
-  if (!tab || tab.kind !== 'diff' || tab.mode === 'text' || tab.busy) return
+  if (!tab || tab.kind !== 'diff' || tab.review || tab.busy) return
   const revision = tab.revision + 1
   const cwd = tab.cwd ?? dirname(tab.path)
   const params: WorkspaceMethods['git.diff']['params'] = { cwd, path: tab.path }

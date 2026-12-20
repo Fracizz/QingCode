@@ -10,6 +10,7 @@ import { PlanSteps } from './PlanPanel'
 import { SubagentDialog } from './SubagentDetails'
 import { Dialog } from './ui'
 import { useStatusDockDrag } from './useStatusDockDrag'
+import { useTuckedWhileScrolling } from './useTuckedWhileScrolling'
 
 export type DockSheet = 'subagents' | 'plan' | 'tasks'
 
@@ -18,32 +19,8 @@ export function planLabel(plan: PlanView): string {
   return t('任务清单 {done}/{total}', { done, total })
 }
 
-/** 松手后保留收起状态的时间，让惯性滚动走完再滑回。 */
-const TUCK_RELEASE_MS = 700
 /** 展开后无操作多久收回成单个图标。 */
 export const DOCK_COLLAPSE_MS = 4000
-
-/** 手指滑动消息时让胶囊让位；只认触摸，流式输出的自动滚动不会让它来回躲。 */
-function useTuckedWhileScrolling(ref: RefObject<HTMLElement | null>, onScroll: () => void): boolean {
-  const [tucked, setTucked] = useState(false)
-  useEffect(() => {
-    const node = ref.current
-    if (!node) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const move = () => { clearTimeout(timer); setTucked(true); onScroll() }
-    const release = () => { clearTimeout(timer); timer = setTimeout(() => setTucked(false), TUCK_RELEASE_MS) }
-    node.addEventListener('touchmove', move, { passive: true })
-    node.addEventListener('touchend', release, { passive: true })
-    node.addEventListener('touchcancel', release, { passive: true })
-    return () => {
-      clearTimeout(timer)
-      node.removeEventListener('touchmove', move)
-      node.removeEventListener('touchend', release)
-      node.removeEventListener('touchcancel', release)
-    }
-  }, [ref, onScroll])
-  return tucked
-}
 
 type DockEntry = {
   sheet: DockSheet

@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, type ReactNode, useRef, type ComponentProps } from 'react'
-import { isEmptyReasoning, planApproval, type ApprovalView, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
+import { approvalChanges, isEmptyReasoning, planApproval, type ApprovalView, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 import { approvalAttentionKey } from '../features/turnDelivery/turnDeliveryModel'
 import { playEnter } from '../lib/motion'
 import type { useCodex } from '../store/codex'
@@ -52,7 +52,7 @@ export function ChatTranscript({
     const groupKey = groupKeyPrefix + entry.key
     switch (entry.kind) {
       case 'tools': return <div key={groupKey} data-chat-entry={entry.key}><ToolGroup items={entry.items} /></div>
-      case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} entries={entry.entries} onFork={onFork} /></div>
+      case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} time={entry.time} entries={entry.entries} onFork={onFork} /></div>
       case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs} /></div>
       case 'turnError': return <TurnErrorNote key={messageKeyPrefix + entry.key} entryKey={entry.key}
         attention={entry.key === attentionErrorKey} error={entry.error} interrupted={entry.interrupted} />
@@ -85,7 +85,7 @@ export function ChatApprovals({ chat, chatKey, approvals, view, submissions, res
   return approvals.map((approval) => {
     const key = JSON.stringify([chatKey, approval.requestId])
     const card = questionRecord(approval.requestId) ?? <ApprovalCard key={key} approval={approval} plan={planApproval(view, approval)?.plan}
-      submitting={submissions?.has(approval.requestId)}
+      changes={approvalChanges(view, approval)} submitting={submissions?.has(approval.requestId)}
       onDecide={(decision) => respondApproval(chat, approval.requestId, decision)} />
     return anchored ? <div key={key} data-chat-attention={approvalAttentionKey(approval.requestId)} tabIndex={-1}>{card}</div> : card
   })

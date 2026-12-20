@@ -6,9 +6,10 @@ import { useTerminalHistory } from '../../../../desktop/src/renderer/src/feature
 import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { terminalDelivery } from '../../../../desktop/src/renderer/src/features/terminal/terminalDelivery'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
+import { useTerminalBackgroundTasks } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalBackgroundTasks'
 import { Composer } from './Composer'
 import {
-  isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
+  backgroundTaskKey, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
@@ -37,6 +38,7 @@ import { toast } from '../toast'
 import type { Project } from '../types'
 import { TranscriptRows } from './ChatTranscript'
 import { canPreviewMessageImage } from './MessageMarkdown'
+import { BackgroundTasksSheet, BackgroundTasksStrip } from './BackgroundTasks'
 import { ApprovalDock } from './PendingApprovals'
 import { RunStrip } from './RunStrip'
 import { TurnSummary } from './TurnSummary'
@@ -422,6 +424,12 @@ export function TerminalChat({
 
   const terminalMessage = terminalStatusLabel(info.status)
   const blockedMessage = info.status?.state === 'blocked' ? terminalMessage : state?.notice
+  const [tasksOpen, setTasksOpen] = useState(false)
+  const background = useTerminalBackgroundTasks({
+    tasks: state?.backgroundTasks, items, sessionId, processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, onTerminal,
+    onStop: visible && terminalWritable && state?.canStopTask ? async (id) => await controller.current?.stopTask?.(id) ?? false : undefined,
+  })
+  const stopTask = background?.stopTask
 
   return (
     <ChatSurface surfaceRef={view} className="qn-terminal-chat" font={chatFont} inert={!visible} covered={!visible && !inline}
@@ -451,7 +459,16 @@ export function TerminalChat({
           )}
         </TranscriptRows>
       </ChatReadingArea>}
-      status={progress && <RunStrip text={progress} />}
+      status={<>
+        {progress && <RunStrip text={progress} />}
+        {background && !blocked && <BackgroundTasksStrip count={background.tasks.length} onOpen={() => setTasksOpen(true)} />}
+        {visible && tasksOpen && <BackgroundTasksSheet onClose={() => setTasksOpen(false)} state={{
+          tasks: background?.tasks ?? [], items, agent: 'claude', ready,
+          stopping: new Set(background?.tasks.filter((task) => background.stopping(task)).map(backgroundTaskKey)),
+          stop: stopTask && (async (task) => { await stopTask(task) }),
+          onTerminal: () => { setTasksOpen(false); onTerminal() },
+        }} />}
+      </>}
       queue={<QueueImageLoader value={loadQueueImage}><TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls} newChat={queueNewChat}
           hasAttachments={!!draft.images.length} editor={queueEdit}
           disabled={queueDisabled}

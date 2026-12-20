@@ -7,8 +7,8 @@ import { StatusDot } from '../../components/StatusDot'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 import { cn } from '../../lib/cn'
-import { basename, dirname, fileKind } from './fileLinks'
-import type { Tab } from './filesModel'
+import { fileKind } from './fileLinks'
+import { tabLabel, type Tab } from './filesModel'
 import { useFiles } from './filesStore'
 
 export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | undefined }) {
@@ -25,8 +25,9 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
   return (
     <div className="min-w-0 flex-1 self-stretch overflow-x-auto overflow-y-hidden [&::-webkit-scrollbar]:h-[3px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-qn-border-strong">
       <div role="tablist" aria-label={t('文件标签')} className="flex h-[calc(var(--spacing)*9-1px)] w-max items-center gap-1">
-        {tabs.map((tab, index) => (
-          <ContextMenu.Root key={tab.id}>
+        {tabs.map((tab, index) => {
+          const { name, directory } = tabLabel(tab)
+          return <ContextMenu.Root key={tab.id}>
             <ContextMenu.Trigger asChild>
               <div
                 ref={tab.id === activeId ? activeTab : undefined}
@@ -64,10 +65,10 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
                     <TriangleAlert size={11} className="text-qn-danger" />
                   </span>
                 )}
-                <span className="truncate">{basename(tab.path) || tab.path}</span>
-                <span className="truncate text-ui-xs text-qn-dim">{basename(dirname(tab.path))}</span>
+                <span className="truncate">{name}</span>
+                <span className="truncate text-ui-xs text-qn-dim">{directory}</span>
                 <IconButton
-                  label={t('关闭 {name}', { name: basename(tab.path) })}
+                  label={t('关闭 {name}', { name })}
                   size="sm"
                   tooltip={false}
                   className="ml-auto size-4 text-qn-dim"
@@ -97,7 +98,7 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
               <ContextMenuItem onSelect={() => closeTabs(tabs)}>{t('关闭全部标签')}</ContextMenuItem>
             </ContextMenuContent>
           </ContextMenu.Root>
-        ))}
+        })}
       </div>
     </div>
   )

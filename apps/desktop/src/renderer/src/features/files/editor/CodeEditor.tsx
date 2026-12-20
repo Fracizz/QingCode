@@ -12,8 +12,11 @@ import { useTargets } from '../../../store/targets'
 import { readOnlyLabel, readOnlyReason } from '../editModel'
 import { loadedLabel } from '../filesModel'
 import type { Tab } from '../filesModel'
+import { useHeadText } from '../useHeadText'
+import { showLineChanges } from './changeGutter'
 import { createEditorState, readOnlyExtension } from './extensions'
 import { loadLanguageForPath } from './languages'
+import { lineChanges } from './lineChanges'
 import {
   getEditorState,
   languageCompartment,
@@ -23,12 +26,16 @@ import {
   syncDocument,
 } from './stateCache'
 
+/** 停止输入这么久后再重算改动标记，期间标记随编辑移动。 */
+const CHANGES_DELAY_MS = 250
+
 type Props = {
   viewRef: RefObject<EditorView | null>
   tab: Tab
   onChange: (text: string) => void
   onSave: () => void
   onLoadMore: () => void
+  onShowChanges: () => void
   referencePath?: string
   onAddReference: (reference: string) => boolean
   onCopyReference: (reference: string) => void
@@ -39,7 +46,7 @@ type Props = {
  * 受控文档但保留每个标签自己的 EditorState：切换标签时销毁 DOM、缓存 state，
  * 回来时连同撤销栈、选区一起恢复；外部重载用整篇替换，滚动位置不动。
  */
-export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referencePath, onAddReference, onCopyReference, className }: Props) {
+export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, onShowChanges, referencePath, onAddReference, onCopyReference, className }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ tabId: string; selection: string; reference: string | null } | null>(null)
   const addedToChat = useRef(false)
@@ -49,9 +56,10 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referen
   const jumped = useRef<string | null>(null)
   const reason = readOnlyReason(tab)
   const readOnly = reason !== null
+  const headText = useHeadText(tab)
 
   // 缓存 state 里的扩展只能动态取 hooks，否则切回旧标签会调到创建时那个标签的回调。
-  setEditorHooks({ onChange, onSave })
+  setEditorHooks({ onChange, onSave, onShowChanges })
 
   useEffect(() => {
     const host = hostRef.current
@@ -87,6 +95,23 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, referen
     const view = viewRef.current
     if (view) syncDocument(view, tab.content)
   }, [tab.content, tab.id])
+
+  useEffect(() => {
+    // 读取基准期间保留原有标记，切换标签和刷新时不闪。
+    if (headText === undefined) return
+    const update = () => {
+      const view = viewRef.current
+      if (!view) return
+      const { state } = view
+      showLineChanges(view, headText === null ? [] : lineChanges(state.toText(headText), state.doc))
+    }
+    if (!tab.dirty) {
+      update()
+      return
+    }
+    const timer = setTimeout(update, CHANGES_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [viewRef, headText, tab.content, tab.dirty, tab.id])
 
   useEffect(() => {
     const line = tab.line

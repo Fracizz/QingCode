@@ -4,6 +4,7 @@ import { itemViewFromRaw, mergeItemView, mergeSubagentHistory } from './conversa
 import { arrayOf, asRecord, idValue, optionalNumber, parsePiExtensionUi, scalarText } from './conversationPayload'
 import { emptyState, ownThread, statusFromActivity, turnMeta, withThread, type ConversationState, type ItemView, type LoadableThread, type ThreadView } from './conversationState'
 import { parsePlan, type PlanView } from './plan'
+import { isTimedItem, withStepTiming } from './stepTiming'
 import { subagentThreadMetadata } from './subagents'
 import { isThreadOutcome, threadActivityFromStatus, type ThreadOutcome } from './threadStatus'
 
@@ -29,6 +30,13 @@ function restoreNotices(previous: readonly ItemView[] | undefined, items: ItemVi
   return out
 }
 
+/** 历史里的改动按工具参数推算，覆盖写入也显示成新建。实时收到过真实补丁时，类型和内容都以它为准。 */
+function withRecordedChanges(item: ItemView, seen: ItemView | undefined): ItemView {
+  if (item.kind !== 'fileChange' || seen?.kind !== 'fileChange') return item
+  const changes = new Map(seen.changes.flatMap((change) => change.authoritativeDiff ? [[change.path, change]] : []))
+  return changes.size ? { ...item, changes: item.changes.map((change) => changes.get(change.path) ?? change) } : item
+}
+
 export function loadThread(s: ConversationState, thread: LoadableThread): ConversationState {
   const wrapper = asRecord(thread as unknown)
   const raw = (wrapper && asRecord(wrapper.thread)) ?? wrapper
@@ -43,8 +51,11 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   // 历史一次性构建索引，避免每条条目都扫描并复制已加载的消息。
   const items = new Map<string, ItemView>()
   const replyTimes = new Map<string, number>()
+  // Claude 和 pi 的历史不带步骤计时和真实补丁，沿用本次打开期间收到的。
+  const recorded = new Map<string, ItemView>()
   for (const item of previous?.items ?? []) {
     if (item.kind === 'agent' && item.completedAtMs) replyTimes.set(item.id, item.completedAtMs)
+    else if (isTimedItem(item) || item.kind === 'fileChange') recorded.set(item.id, item)
   }
   // 沿用实时记下的计时：历史里的时间戳可能缺失或只有秒级。
   const turns = new Map(previous?.turns?.map((turn) => [turn.id, turn]))
@@ -52,7 +63,9 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
     rawItems.map((rawItem, index) => {
       const timestamp = index === 0 && startedAt ? startedAt * 1000 : undefined
       // 历史里进行中的轮次只有最后一条可能还在输出，否则已完成的回复会一直挂着流式光标。
-      const candidate = itemViewFromRaw(rawItem, index, streaming && index === rawItems.length - 1, timestamp)
+      const read = itemViewFromRaw(rawItem, index, streaming && index === rawItems.length - 1, timestamp)
+      const seen = recorded.get(read.id)
+      const candidate = withRecordedChanges(withStepTiming(read, seen), seen)
       if (candidate.kind === 'agent' && candidate.completedAtMs === undefined) {
         const recorded = replyTimes.get(candidate.id)
         if (recorded !== undefined) {

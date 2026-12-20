@@ -11,6 +11,8 @@ import {
   formatReset,
   claudeHasWindows,
   hasQuotaReading,
+  quotaForecastText,
+  quotaPace,
   remainingQuotaPercent,
   remainingWindowParts,
   severity,
@@ -72,10 +74,14 @@ function useQuotaEntry(targetId: string | null, agent: AgentKind): DisplayQuotaE
 function WindowRow({
   label,
   value,
+  readAt,
+  blocked,
   now,
 }: {
   label: string
   value: RateLimitWindow | null
+  readAt: number | null
+  blocked: boolean
   now: number
 }) {
   if (!value) return (
@@ -85,6 +91,8 @@ function WindowRow({
     </div>
   )
   const remaining = remainingQuotaPercent(value.usedPercent)
+  const pace = quotaPace(value, readAt, now)
+  const forecast = blocked ? null : quotaForecastText(pace, now)
   return (
     <div className="rounded-lg bg-qn-inset px-3 py-2">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -93,17 +101,27 @@ function WindowRow({
           {t('剩余 {percent}%', { percent: Math.round(remaining) })}
         </span>
       </div>
-      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-qn-fg/10">
-        <div
-          className={`h-full ${severityBarClass(severityForPercent(value.usedPercent))}`}
-          style={{ width: `${remaining}%` }}
-        />
+      <div className="relative mt-1.5">
+        <div className="h-1.5 overflow-hidden rounded-full bg-qn-fg/10">
+          <div
+            className={`h-full ${severityBarClass(severityForPercent(value.usedPercent))}`}
+            style={{ width: `${remaining}%` }}
+          />
+        </div>
+        {/* 刻度高出进度条，落在填充内外都看得见；填充短于刻度表示用得偏快。 */}
+        {pace && <span data-quota-time className="absolute -inset-y-0.75 w-0.5 -translate-x-1/2 rounded-full bg-qn-text ring-1 ring-qn-bg"
+          style={{ left: `${pace.timeRemainingPercent}%` }} aria-hidden />}
       </div>
       {value.resetsAt !== null && (
-        <div className="mt-1.5 text-ui-sm leading-4 text-qn-muted">
-          {formatReset(value.resetsAt, now)}
+        <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 text-ui-sm leading-4 text-qn-muted">
+          <span>{formatReset(value.resetsAt, now)}</span>
+          {pace && <span className="flex items-center gap-1.5">
+            <span className="h-3 w-0.5 rounded-full bg-qn-text" aria-hidden />
+            {t('剩余时间 {percent}%', { percent: Math.round(pace.timeRemainingPercent) })}
+          </span>}
         </div>
       )}
+      {forecast && <div className={`mt-1 text-ui-sm leading-4 ${pace?.pace === 'fast' ? 'text-qn-text' : 'text-qn-muted'}`}>{forecast}</div>}
     </div>
   )
 }
@@ -126,6 +144,9 @@ function Body({
   const singleReset = claudeQuotaResetAt(snapshot)
   const reportedAt = claudeQuotaReportedAt(snapshot)
   const updatedAt = entry?.updatedAt
+  // 缓存读数的用量已过时，不与当前时间比较。
+  const readAt = entry?.cached ? null : updatedAt ?? null
+  const blocked = Boolean(snapshot?.rateLimitReachedType || snapshot?.spendControlReached)
   const time = entry?.cached && updatedAt != null
     ? formatCachedQuotaTime(updatedAt)
     : reportedAt ?? (agent === 'claude' ? t('暂无上报时间') : updatedAtText(updatedAt, now))
@@ -195,8 +216,8 @@ function Body({
           <div className="space-y-2">
             {liveClaude ? (
               <>
-                <WindowRow label={t('5 小时')} value={snapshot?.primary ?? null} now={now} />
-                <WindowRow label={t('每周')} value={snapshot?.secondary ?? null} now={now} />
+                <WindowRow label={t('5 小时')} value={snapshot?.primary ?? null} readAt={readAt} blocked={blocked} now={now} />
+                <WindowRow label={t('每周')} value={snapshot?.secondary ?? null} readAt={readAt} blocked={blocked} now={now} />
               </>
             ) : (
               <div className="rounded-lg bg-qn-inset px-3 py-2">
@@ -230,6 +251,8 @@ function Body({
                     <WindowRow
                       label={windowLabel(snapshot.primary.windowDurationMins ?? 300)}
                       value={snapshot.primary}
+                      readAt={readAt}
+                      blocked={blocked}
                       now={now}
                     />
                   )}
@@ -237,6 +260,8 @@ function Body({
                     <WindowRow
                       label={windowLabel(snapshot.secondary.windowDurationMins ?? 10080)}
                       value={snapshot.secondary}
+                      readAt={readAt}
+                      blocked={blocked}
                       now={now}
                     />
                   )}

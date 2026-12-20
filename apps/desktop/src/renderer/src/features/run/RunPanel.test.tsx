@@ -29,7 +29,7 @@ it('运行输出中的 HTTP(S) 地址可单击打开，保留跨片段样式与�
     init: vi.fn(async () => {}),
     loadConfigs: vi.fn(async () => {}),
     targets: { linux: { platform: 'linux', runs: { vite: run }, loading: false, loaded: true, error: null } },
-    outputs: { vite: appendOutput(output, `\u001b[1m10.93:7883/\u001b[0m\nsee (${urls[2]}), file:///tmp/log and http://`, 'stdout', 2) },
+    outputs: { vite: appendOutput(output, `\u001b[1m10.93:7883/\u001b[0m\nsrc/a.ts:12:5 error\nsee (${urls[2]}), file:///tmp/log and http://`, 'stdout', 2) },
   })
 
   try {
@@ -40,6 +40,8 @@ it('运行输出中的 HTTP(S) 地址可单击打开，保留跨片段样式与�
     expect(links[1]?.querySelectorAll('span')).toHaveLength(2)
     expect(links[1]?.querySelectorAll('span')[1]?.style.fontWeight).toBe('600')
     expect(links[2]?.parentElement?.textContent).toBe(`see (${urls[2]}), file:///tmp/log and http://`)
+    // 文件位置只在对话的命令输出里可点。
+    expect([...host.querySelectorAll('button')].some((button) => button.textContent?.includes('a.ts'))).toBe(false)
     expect(openExternalLink).not.toHaveBeenCalled()
     for (const [index, link] of links.entries()) {
       await act(() => link.click())

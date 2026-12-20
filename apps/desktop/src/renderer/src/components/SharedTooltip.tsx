@@ -6,11 +6,12 @@ const selector = '[data-qn-tip], [data-qn-tip-trigger]'
 const leaveDelay = 120
 const offset = 6
 
-type ActiveTip = { anchor: HTMLElement; label: string; focus?: HTMLElement }
+type TipAnchor = HTMLElement | SVGElement
+type ActiveTip = { anchor: TipAnchor; label: string; focus?: HTMLElement }
 
-function findAnchor(target: EventTarget | null): HTMLElement | null {
+function findAnchor(target: EventTarget | null): TipAnchor | null {
   const anchor = target instanceof Element ? target.closest(selector) : null
-  return anchor instanceof HTMLElement && !anchor.hasAttribute('data-qn-tip-trigger') ? anchor : null
+  return (anchor instanceof HTMLElement || anchor instanceof SVGElement) && !anchor.hasAttribute('data-qn-tip-trigger') ? anchor : null
 }
 
 /** 密集列表用 data-qn-tip 声明提示，渲染进程只为当前项挂载浮层。 */
@@ -20,7 +21,7 @@ export function SharedTooltip() {
   const [active, setActive] = useState<ActiveTip | null>(null)
 
   useEffect(() => {
-    let current: HTMLElement | null = null
+    let current: TipAnchor | null = null
     let focused: HTMLElement | undefined
     let shown = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -34,7 +35,7 @@ export function SharedTooltip() {
       setActive(null)
     }
 
-    const show = (anchor: HTMLElement, focus?: HTMLElement) => {
+    const show = (anchor: TipAnchor, focus?: HTMLElement) => {
       const label = anchor.dataset.qnTip
       if (!anchor.isConnected || !label) {
         close()
@@ -45,7 +46,7 @@ export function SharedTooltip() {
       setActive({ anchor, label, focus })
     }
 
-    const open = (anchor: HTMLElement, focus?: HTMLElement) => {
+    const open = (anchor: TipAnchor, focus?: HTMLElement) => {
       close()
       current = anchor
       focused = focus

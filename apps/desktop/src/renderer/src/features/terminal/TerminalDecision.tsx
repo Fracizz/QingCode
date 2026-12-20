@@ -16,6 +16,18 @@ type Props = {
   onTerminal: () => void
 }
 
+/** 终端里的文件改动带行号和增删标记，例如「12 -旧内容」。只给这些行加底色，文字保持终端原样。 */
+const DIFF_LINE = /^\s*\d+ ([+-])/
+
+function PermissionDetail({ text }: { text: string }) {
+  const lines = text.split('\n')
+  return lines.map((line, index) => {
+    const sign = DIFF_LINE.exec(line)?.[1]
+    const end = index < lines.length - 1 ? '\n' : ''
+    return sign ? <span key={index} className={sign === '+' ? 'bg-qn-ok/15' : 'bg-qn-danger/15'}>{line}{end}</span> : line + end
+  })
+}
+
 export function TerminalDecision(props: Props) {
   // 新面板不能沿用上次的草稿和按键焦点。
   const key = `${props.decision.revision}:${props.decision.screenSeq}`
@@ -58,8 +70,8 @@ function NumberedTerminalApproval({ decision, busy, mobile, onRespond, onTermina
       </ChatRequestButton>}>
       {decision.detail && (mobile ? <div className="qn-pre qn-compact-approval-body">
         <pre id={detailId} ref={detail} className="qn-scroll qn-compact-approval-detail"
-          data-expanded={showDetail}>{decision.detail}</pre>
-      </div> : <ChatApprovalDetail>{decision.detail}</ChatApprovalDetail>)}
+          data-expanded={showDetail}><PermissionDetail text={decision.detail} /></pre>
+      </div> : <ChatApprovalDetail><PermissionDetail text={decision.detail} /></ChatApprovalDetail>)}
       <div className={mobile ? 'grid grid-cols-2 gap-1.5' : 'mb-2 flex flex-wrap gap-2'}>
         {renderOption(decision.options[0]!, 'primary')}
         {renderOption(decision.options.at(-1)!, 'danger')}

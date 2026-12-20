@@ -132,14 +132,6 @@ export function replyPhase(items: readonly ItemView[], activeIds: readonly strin
   return t('正在思考')
 }
 
-/** 最新一步正在运行的命令，供状态条显示。压成一行，长命令由界面省略。 */
-export function runningCommand(items: readonly ItemView[], activeIds: readonly string[] | undefined): string | undefined {
-  if (!activeIds?.length) return undefined
-  const ids = new Set(activeIds)
-  const step = items.findLast((item) => ids.has(item.id) && item.kind !== 'user' && item.kind !== 'backgroundTask')
-  return step?.kind === 'command' && toolStatus(step) === 'running' ? step.command.replace(/\s+/g, ' ').trim() || undefined : undefined
-}
-
 export function replyProgressLabel(agent: string, items: readonly ItemView[], activeIds?: readonly string[]): string {
   return t('{agent} {phase}…', { agent, phase: replyPhase(items, activeIds) })
 }

@@ -20,15 +20,42 @@ export type OpenDiffRequest = {
   cwd: string
   /**
    * worktree：HEAD ↔ 工作区（默认）；unstaged：暂存区 ↔ 工作区；staged：HEAD ↔ 暂存区；
-   * commit：该提交相对父提交（需 commit）；text：直接展示给定 diff 文本
+   * commit：该提交相对父提交（需 commit）
    */
-  mode?: 'worktree' | 'unstaged' | 'staged' | 'commit' | 'text'
+  mode?: 'worktree' | 'unstaged' | 'staged' | 'commit'
   commit?: string
   diff?: string
   title?: string
 }
 
-export type OpenRequest = ({ kind: 'file' } & OpenFileRequest) | ({ kind: 'diff' } & OpenDiffRequest)
+/** 一轮里改动过的一个文件。 */
+export type ReviewFile = {
+  /** 绝对路径 */
+  path: string
+  /** 只有命令写入、没有记录的文件不知道类型。 */
+  kind?: 'add' | 'update' | 'delete'
+  /** 本轮对它的全部改动，按先后排列。有一处没记录到内容时不提供，改为读取与 HEAD 的差异。 */
+  diff?: string
+  /** 只记录到一部分时的内容，读不到 HEAD 差异时显示。 */
+  partialDiff?: string
+  /** 没有 diff 时给出本轮改动它的次数，变化后重新读取与 HEAD 的差异。 */
+  changes?: number
+  /** diff 里的行号来自真实文件。 */
+  numbered?: boolean
+}
+
+/** 在一个标签里连续查看一轮的全部改动。同一目录只保留一个审阅标签。 */
+export type OpenReviewRequest = {
+  targetId: string
+  cwd: string
+  /** 对话与轮次的标识。审阅打开期间，同一轮的新改动会补进来。 */
+  turn: string
+  files: readonly ReviewFile[]
+  /** 先定位到这个文件 */
+  path?: string
+}
+
+export type OpenRequest = ({ kind: 'file' } & OpenFileRequest) | ({ kind: 'diff' } & OpenDiffRequest) | ({ kind: 'review' } & OpenReviewRequest)
 
 type Listener = (req: OpenRequest) => void
 const listeners = new Set<Listener>()
@@ -44,4 +71,8 @@ export function openFile(req: OpenFileRequest): void {
 
 export function openDiff(req: OpenDiffRequest): void {
   for (const listener of listeners) listener({ kind: 'diff', ...req })
+}
+
+export function openReview(req: OpenReviewRequest): void {
+  for (const listener of listeners) listener({ kind: 'review', ...req })
 }

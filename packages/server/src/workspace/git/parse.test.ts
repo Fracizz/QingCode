@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  countAddedLines,
   parseBranchRefs,
+  parseCommitRefs,
   parseLog,
   parseNameStatus,
+  parseNumstat,
   parseStatus,
   splitNul,
 } from './parse'
@@ -121,6 +124,65 @@ describe('parseLog', () => {
     expect(parseLog('')).toEqual([])
     expect(parseLog('\n')).toEqual([])
     expect(parseLog('garbage\x1e\n')).toEqual([])
+  })
+})
+
+describe('parseCommitRefs', () => {
+  it('区分当前分支、本地分支、远端分支和标签，忽略远端 HEAD、暂存和嫁接标记', () => {
+    expect(parseCommitRefs(
+      'HEAD -> refs/heads/feat/界面, tag: refs/tags/v1.0, refs/heads/main, refs/remotes/origin/feat/x, refs/remotes/origin/HEAD, refs/stash, grafted',
+    )).toEqual([
+      { kind: 'branch', name: 'feat/界面', current: true },
+      { kind: 'tag', name: 'v1.0' },
+      { kind: 'branch', name: 'main' },
+      { kind: 'remote', name: 'origin/feat/x' },
+    ])
+  })
+
+  it('分离 HEAD 时同一提交上的分支不算当前分支', () => {
+    expect(parseCommitRefs('HEAD, refs/heads/main')).toEqual([
+      { kind: 'head', name: 'HEAD', current: true },
+      { kind: 'branch', name: 'main' },
+    ])
+  })
+
+  it('没有引用的提交省略 refs', () => {
+    expect(parseCommitRefs('')).toEqual([])
+    const [tagged, plain] = parseLog(
+      'aaa\x00bbb\x00A\x00a@x\x001\x00s\x00tag: refs/tags/v1\x1e\nbbb\x00\x00A\x00a@x\x001\x00s\x00\x1e\n',
+    )
+    expect(tagged?.refs).toEqual([{ kind: 'tag', name: 'v1' }])
+    expect(plain).not.toHaveProperty('refs')
+  })
+})
+
+describe('parseNumstat', () => {
+  it('解析重命名、二进制和含空格、中文、制表符的路径', () => {
+    expect(parseNumstat(
+      '1\t2\ta b/中文 文件.ts\x00-\t-\tlogo.png\x003\t0\t\x00src/旧 名.ts\x00src/新 名.ts\x00-\t-\t\x00old.bin\x00new.bin\x000\t4\ttab\there.txt\x00',
+    )).toEqual([
+      { path: 'a b/中文 文件.ts', added: 1, removed: 2 },
+      { path: 'logo.png', added: null, removed: null },
+      { path: 'src/新 名.ts', added: 3, removed: 0 },
+      { path: 'new.bin', added: null, removed: null },
+      { path: 'tab\there.txt', added: 0, removed: 4 },
+    ])
+  })
+
+  it('冲突文件重复出现时取后一条，空输出与残缺记录不出错', () => {
+    expect(parseNumstat('0\t0\tf\x005\t1\tf\x00')).toEqual([{ path: 'f', added: 5, removed: 1 }])
+    expect(parseNumstat('')).toEqual([])
+    expect(parseNumstat('1\t1\t\x00old.ts\x00')).toEqual([])
+  })
+})
+
+describe('countAddedLines', () => {
+  it('末尾没有换行的内容算一行，含 NUL 视为二进制', () => {
+    const count = (text: string) => countAddedLines(Buffer.from(text))
+    expect(count('')).toBe(0)
+    expect(count('a\nb\n')).toBe(2)
+    expect(count('a\r\n中文')).toBe(2)
+    expect(count('a\0b')).toBeNull()
   })
 })
 

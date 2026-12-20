@@ -1,4 +1,4 @@
-import { planApproval, t, type ApprovalView, type ThreadView } from '@qn/codex-client'
+import { approvalChanges, planApproval, t, type ApprovalView, type ThreadView } from '@qn/codex-client'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useApp } from '../store'
@@ -25,7 +25,7 @@ export function PendingApprovals({ view, agent, offline }: { view: ThreadView | 
   const collapsed = collapsedId === approval.requestId
   const move = (delta: number) => setSelected(approvals[(index + delta + approvals.length) % approvals.length]!.requestId)
   return <ApprovalDock collapsed={collapsed}>
-    <ApprovalCard key={String(approval.requestId)} approval={approval} agent={agent} plan={planApproval(view, approval)?.plan}
+    <ApprovalCard key={String(approval.requestId)} approval={approval} changes={approvalChanges(view, approval)} agent={agent} plan={planApproval(view, approval)?.plan}
       submitting={Boolean(submitting[String(approval.requestId)])} offline={offline}
       onDecide={(decision) => void respondApproval(approval.requestId, decision)}
       headingAction={<div className="qn-approval-nav">

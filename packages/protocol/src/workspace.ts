@@ -168,6 +168,14 @@ export type GitBranch = { name: string; upstream?: string; head: string }
 
 export type GitRemoteAddress = { name: string; url: string }
 
+/** 指向某个提交的引用。head 仅表示分离的 HEAD；名称不含 refs/heads/ 等前缀。 */
+export type GitCommitRef = {
+  kind: 'branch' | 'remote' | 'tag' | 'head'
+  name: string
+  /** HEAD 所在的分支，或分离的 HEAD */
+  current?: true
+}
+
 export type GitCommit = {
   hash: string
   parents: string[]
@@ -176,7 +184,12 @@ export type GitCommit = {
   /** 毫秒时间戳 */
   date: number
   subject: string
+  /** 没有引用或旧服务未提供时省略 */
+  refs?: GitCommitRef[]
 }
+
+/** 增删行数，二进制文件为 null */
+export type GitDiffStat = { path: string; added: number | null; removed: number | null }
 
 export type ManagedGitWorktree = { id: string; root: string; cwd: string; branch: string; projectCwd?: string }
 
@@ -210,6 +223,8 @@ export interface WorkspaceMethods {
     params: { cwd: string; path?: string; staged?: boolean; fromHead?: boolean; contextLines?: number; commit?: string }
     result: { diff: string; truncated: boolean }
   }
+  /** 暂存区相对 HEAD、工作区相对暂存区的逐文件增删行数。未暂存组含未跟踪文件，过大或过多时省略其中一部分 */
+  'git.diffStat': { params: { cwd: string }; result: { staged: GitDiffStat[]; unstaged: GitDiffStat[] } }
   'git.show': {
     params: { cwd: string; path: string; ref?: string }
     result: { content: string; binary: boolean; exists: boolean }

@@ -206,3 +206,13 @@ it.each([false, true])('固定面板内不再套卡片，保留题签和笔形�
   click('自定义回答')
   expect(respond).toHaveBeenCalledExactlyOnceWith('2')
 })
+
+it('审批原文里带行号的增删行加底色，文字和空白不变', () => {
+  const detail = 'src/a.ts\n 11  const a = 1\n 12 -const b = 2\n 12 +const b = 3\n - 普通列表\n3 * 1 = 2'
+  for (const mobile of [false, true]) {
+    render({ detail, revision: String(mobile) }, false, mobile)
+    expect(document.querySelector('pre')?.textContent).toBe(detail)
+    expect(Array.from(document.querySelectorAll('pre span'), (line) => [line.textContent, line.className])).toEqual([
+      [' 12 -const b = 2\n', 'bg-qn-danger/15'], [' 12 +const b = 3\n', 'bg-qn-ok/15']])
+  }
+})
