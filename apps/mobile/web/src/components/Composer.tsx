@@ -196,12 +196,15 @@ export function Composer({
   const suggestions = useFileSuggestions(project, mention?.query, selectFile, () => setCaret(null), terminal?.desktopId)
   const slashOpen = suggestionsEnabled && caret === text.length
   const commandQuery = commands && slashOpen ? chatCommandQuery(text) : undefined
-  const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
+  // 技能可插在正文中间：只看光标前的片段；光标后紧跟文字时不弹，避免把后文当成技能名。
+  const caretBefore = suggestionsEnabled && caret !== null && (caret === text.length || /^\s/u.test(text.slice(caret)))
+    ? text.slice(0, caret) : undefined
+  const skillQuery = skills?.length && caretBefore !== undefined ? SKILL_QUERY.exec(caretBefore)?.[1] : undefined
   const terminalQuery = terminal && slashOpen && !terminal.images.length && !annotations.length
     ? /^\s*\/(\S*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
   // 正文中段只补全技能名，内置命令仅在草稿开头有效。
-  const terminalSkillQuery = terminal && slashOpen && canCompleteTerminalSkill(text, terminal.state?.pathMessages)
-    ? /\S\s+\/([^\s/]*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
+  const terminalSkillQuery = terminal && caretBefore !== undefined && canCompleteTerminalSkill(text, terminal.state?.pathMessages)
+    ? /\S\s+\/([^\s/]*)$/u.exec(caretBefore)?.[1]?.toLowerCase() : undefined
   const slashQuery = terminalQuery ?? terminalSkillQuery ?? commandQuery ?? skillQuery
   const commandMatches: SlashEntry[] = [
     ...(terminalQuery === undefined || !terminal ? [] : matchingTerminalCommands(terminal.state, terminalQuery)
@@ -403,8 +406,10 @@ export function Composer({
     // 原生命令与技能都以 /名字 留在输入框里，命令可接着写参数；只有技能随消息拆成 skill 输入。
     const name = entry.kind === 'native' ? entry.command.name : entry.skill.name
     if (entry.kind === 'skill' && !pickedSkills.some((item) => item.name === name)) updateSkills([...pickedSkills, entry.skill])
-    // 查询词里没有 /，最后一个 / 就是正在输入的片段开头。
-    const next = insertSkillToken(text, terminalQuery !== undefined ? 0 : text.lastIndexOf('/'), text.length, name)
+    // 查询词里没有 /，光标前最后一个 / 就是正在输入的片段开头；整段命令只在光标位于末尾时出现。
+    const before = caretBefore ?? text
+    const next = terminalQuery !== undefined ? insertSkillToken(text, 0, text.length, name)
+      : insertSkillToken(text, before.lastIndexOf('/'), before.length, name)
     onChangeText(next.text)
     setCaret(next.caret)
     requestAnimationFrame(() => {

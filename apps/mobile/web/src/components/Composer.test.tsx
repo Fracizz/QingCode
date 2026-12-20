@@ -223,10 +223,10 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
       commands={{ run: () => {}, unavailable: () => null }} skills={[skill]} onOpenSkill={onOpenSkill} />
   }
   const textarea = () => host.querySelector('textarea')!
-  const type = async (value: string) => {
+  const type = async (value: string, caret = value.length) => {
     const input = textarea()
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value)
-    input.setSelectionRange(value.length, value.length)
+    input.setSelectionRange(caret, caret)
     await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })) })
   }
   const button = (name: string) => [...host.querySelectorAll('button')].find((item) =>
@@ -289,6 +289,16 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
 
     await type('/pdfx')
     expect(host.querySelector('.qn-composer-mirror')).toBeNull()
+
+    // 光标停在正文中间也能用 / 调出技能，选中后只替换光标前的片段。
+    await type('先读 /p 再总结', '先读 /p'.length)
+    await act(() => button('处理 PDF')!.click())
+    expect(textarea().value).toBe('先读 /pdf 再总结')
+    await act(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+    expect(textarea().selectionStart).toBe('先读 /pdf '.length)
+    // 光标后紧贴文字时不弹出，避免把后文当成技能名。
+    await type('先读 /p再总结', '先读 /p'.length)
+    expect(button('处理 PDF')).toBeUndefined()
   } finally {
     await act(() => root.unmount())
     host.remove()
