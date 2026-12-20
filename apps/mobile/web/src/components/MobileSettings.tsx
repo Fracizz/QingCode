@@ -3,7 +3,7 @@ import {
   readUpdateChecks, saveUpdateCheck, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
-  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, ExternalLink, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -510,7 +510,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             </a>
           ))}
           <a className="qn-setting-row qn-setting-link" href={githubRepositoryUrl} target={native ? undefined : '_blank'} rel="noreferrer">
-            <RowIcon icon={ExternalLink} />
+            <RowIcon icon={Globe} />
             <RowText title={t('访问 GitHub')} />
             <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
           </a>
