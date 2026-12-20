@@ -537,7 +537,10 @@ function BrandMark() {
   return (
     <>
       <span className="flex h-6 shrink-0 items-center"><Logo size={14} /></span>
-      <span className="flex h-6 shrink-0 items-center">QingCode</span>
+      <span className="flex h-6 shrink-0 items-center">
+        {/* 按大写字高居中：行框含上下伸部留白，直接居中会让文字比图标低约 1px。 */}
+        <span className="[text-box:trim-both_cap_alphabetic]">QingCode</span>
+      </span>
     </>
   )
 }
