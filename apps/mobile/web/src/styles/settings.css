@@ -9,19 +9,7 @@
 }
 
 .qn-settings-section + .qn-settings-section {
-  margin-top: 4px;
-}
-
-/* 分组标题：13px 常规字重的次要文字，左边距对齐卡片内图标。 */
-.qn-settings-group-title {
-  margin: 18px 16px 8px;
-  color: var(--color-qn-muted);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.qn-settings-section:first-of-type .qn-settings-group-title {
-  margin-top: 4px;
+  margin-top: 18px;
 }
 
 .qn-settings-group {

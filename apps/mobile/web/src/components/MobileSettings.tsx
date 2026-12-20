@@ -68,11 +68,10 @@ function changeLanguage(preference: LocalePreference) {
   window.location.reload()
 }
 
-/** 设置分组：小标题 + 一个圆角容器，同组各行共用背景，不逐行描边。 */
+/** 设置分组：一个圆角容器，同组各行共用背景，不逐行描边。title 不显示，只供读屏。 */
 function SettingGroup({ title, footnote, children }: { title: string; footnote?: string; children: ReactNode }) {
   return (
     <section className="qn-settings-section" aria-label={title}>
-      <h3 className="qn-settings-group-title">{title}</h3>
       <div className="qn-settings-group">{children}</div>
       {footnote && <p className="qn-settings-footnote">{footnote}</p>}
     </section>
