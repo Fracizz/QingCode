@@ -103,6 +103,8 @@
   flex-shrink: 0;
   margin: 6px 12px 4px;
   padding: 0 4px 0 12px;
+  /* 与上方的运行状态条、审批卡片同圆角。 */
+  border-radius: var(--radius-dock);
 }
 /*
  * 队列与输入框各有自己的边界。短投影避免压住输入框顶部。
