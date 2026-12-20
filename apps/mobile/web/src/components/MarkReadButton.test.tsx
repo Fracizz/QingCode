@@ -69,7 +69,7 @@ it('断线时不显示', async () => {
 it('对话菜单可标记已读与未读', async () => {
   const toggle = async (label: string) => {
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="甲 的对话操作"]')!.click())
-    const item = [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find(({ textContent }) => textContent === label)!
+    const item = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find(({ textContent }) => textContent === label)!
     await act(async () => item.click())
   }
   await toggle('标记为已读')

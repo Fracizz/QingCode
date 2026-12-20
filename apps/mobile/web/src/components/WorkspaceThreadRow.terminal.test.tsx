@@ -369,10 +369,10 @@ it.each(['idle', 'working', 'blocked', 'rebound', 'retry'] as const)('左滑归�
     }
     if (scenario === 'working' || scenario === 'blocked') {
       // 网关回包很快时，Chromium 会把原本的归档点击补发给刚弹出的确认框。
-      const dialog = host.querySelector('dialog')!
+      const dialog = document.querySelector('dialog')!
       await act(() => { dialog.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
-      expect(host.querySelector('dialog')).toBe(dialog)
-      const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === label)!
+      expect(document.querySelector('dialog')).toBe(dialog)
+      const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === label)!
       await act(() => button('取消').click())
       expect(closed()).toEqual([])
       await act(() => archive.click())
