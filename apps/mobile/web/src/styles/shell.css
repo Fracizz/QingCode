@@ -70,7 +70,7 @@
   --color-qn-bg: #ffffff;
   --color-qn-panel: #f8faf9;
   --color-qn-card: #f1f4f3;
-  --color-qn-grouped: #e9eeec;
+  --color-qn-grouped: #e1e8e5;
   --color-qn-raised: #eaeeed;
   --color-qn-control: #dde3e1;
   --color-qn-control-soft: #e5eae8;
@@ -150,16 +150,20 @@ html { touch-action: pan-x pan-y; }
   --color-qn-bg: var(--color-qn-grouped);
   --color-qn-card: #ffffff;
   --color-qn-divider: #dbe2df;
-  --color-qn-search: #d9e0dd;
-  --color-qn-segment-track: #d6dedb;
+  --color-qn-search: #d1dad6;
+  --color-qn-segment-track: #ced8d4;
   --color-qn-segment-thumb: #ffffff;
+  /* 页面底比白底深，弱文字加深一档，直接放在页面底上仍有 4.5:1。 */
+  --color-qn-dim: #5d6764;
   --qn-usage-surface: #f2f5f4;
 }
 /* 直接放在灰底上的筛选、收件箱和次要操作用白底，与卡片同一层级。 */
-:root[data-theme="light"] .qn-grouped :is(.qn-workspace-attention, .qn-project-filter, .qn-workspace-sort-chip, .qn-empty-action, .qn-connection-add) {
+:root[data-theme="light"] .qn-grouped :is(.qn-workspace-attention, .qn-project-filter, .qn-workspace-sort-chip, .qn-empty-action, .qn-connection-add),
+:root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary) {
   background: var(--color-qn-card);
 }
 :root[data-theme="light"] .qn-grouped :is(.qn-workspace-attention, .qn-project-filter, .qn-empty-action, .qn-connection-add):is(:active, [aria-expanded="true"]),
+:root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary):enabled:active,
 :root[data-theme="light"] .qn-grouped .qn-workspace-sort:active > .qn-workspace-sort-chip {
   background: var(--color-qn-control);
 }

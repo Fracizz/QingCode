@@ -27,7 +27,7 @@ it('切换页面时把当前底色交给 Android 系统导航区，读不到有�
   useMobilePreferences.setState({ theme: 'light', followSystemDark: false })
   const style = document.documentElement.style
   style.setProperty('--color-qn-bg', '#fff')
-  style.setProperty('--color-qn-grouped', '#e9eeec')
+  style.setProperty('--color-qn-grouped', '#e1e8e5')
   const root = createRoot(document.createElement('div'))
   function Harness({ grouped }: { grouped: boolean }) {
     useMobileAppearance(grouped)
@@ -36,7 +36,7 @@ it('切换页面时把当前底色交给 Android 系统导航区，读不到有�
 
   try {
     await act(async () => root.render(<Harness grouped />))
-    expect(bars).toHaveBeenLastCalledWith({ light: true, background: '#e9eeec' })
+    expect(bars).toHaveBeenLastCalledWith({ light: true, background: '#e1e8e5' })
     await act(async () => root.render(<Harness grouped={false} />))
     expect(bars).toHaveBeenLastCalledWith({ light: true, background: '#ffffff' })
     style.setProperty('--color-qn-grouped', 'rgb(1 2 3)')
