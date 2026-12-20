@@ -442,6 +442,19 @@ export function formatReset(resetsAt: number | null | undefined, now: number): s
   return t('{countdown}后重置（{when}）', { countdown: countdownText(diff), when })
 }
 
+/** 窄行里的重置时间：一天内写倒计时，更久写日期和时刻。 */
+export function formatResetShort(resetsAt: number | null | undefined, now: number): string {
+  const target = toSeconds(resetsAt)
+  const current = toSeconds(now)
+  if (target === null || current === null) return ''
+  const date = new Date(target * 1000)
+  const diff = Math.round(target - current)
+  if (Number.isNaN(date.getTime())) return ''
+  if (diff <= 0) return t('待刷新')
+  if (diff < 86400) return t('{countdown}后', { countdown: countdownText(diff) })
+  return `${dayText(date, new Date(current * 1000))} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+}
+
 export function compactText(
   snapshot: RateLimitSnapshot | null | undefined,
   mode: 'used' | 'remaining' = 'used',

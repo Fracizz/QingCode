@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { archivePendingTerminal, useSeenTerminals, useTerminalThreadLink } from '../agentTerminals'
 import { sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
-import { formatTime, friendlyError } from '../state'
+import { formatListTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
 import { setThreadUnread } from '../threadRead'
@@ -97,9 +97,11 @@ export function WorkspaceThreadRow({ thread, onOpen, selected, project }: Worksp
     <div className="qn-thread-row">
       <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined} onClick={onOpen}>
         <span className="qn-row-copy">
-          <span className="qn-list-primary truncate">{thread.title}</span>
-          {thread.preview && <span className="qn-subtitle qn-thread-preview block">{thread.preview}</span>}
-          <span className="mt-0.5 flex"><AgentTag agent={thread.agent} /></span>
+          <span className="qn-thread-line"><span className="qn-list-primary qn-thread-title"><span className="truncate">{thread.title}</span></span></span>
+          <span className="qn-thread-line qn-thread-meta">
+            <AgentTag agent={thread.agent} />
+            {thread.preview && <span className="qn-thread-preview">{thread.preview}</span>}
+          </span>
         </span>
       </button>
     </div>
@@ -225,31 +227,35 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
           <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined}
             aria-busy={opening} {...swipe.contentProps}>
             <span className="qn-row-copy">
-              <span className="qn-list-primary qn-thread-title">
-                <span ref={titleLine} className="truncate">{thread.title}</span>
-                {preference?.pinned && <Pin size={13} className="inline shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+              <span className="qn-thread-line">
+                <span className="qn-list-primary qn-thread-title" data-unread={isUnread || undefined}>
+                  <span ref={titleLine} className="truncate">{thread.title}</span>
+                  {preference?.pinned && <Pin size={13} className="inline shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+                </span>
+                <span className="qn-thread-time">{formatListTime(thread.updatedAt)}</span>
               </span>
-              {preview && <span ref={previewLine} className="qn-subtitle qn-thread-preview block"
-                data-redundant={hidePreview} aria-hidden={hidePreview || undefined}>{preview}</span>}
-              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="qn-thread-line qn-thread-meta">
                 <AgentTag agent={thread.agent} />
-                <span className="qn-subtitle qn-thread-time">{formatTime(thread.updatedAt)}</span>
                 {terminal && <span className="inline-flex text-qn-ok" role="img" aria-label={t('在终端中运行，点按转到终端')}>
                   <TerminalIcon /></span>}
                 {(thread.forkedFrom || preference?.forked) && (
                   <GitBranch size={12} className="shrink-0 text-qn-muted" role="img" aria-hidden={false} aria-label={t('聊天分支')} />
                 )}
+                {preview && <span ref={previewLine} className="qn-thread-preview"
+                  data-redundant={hidePreview} aria-hidden={hidePreview || undefined}>{preview}</span>}
+                {/* 空闲、已完成、已中断是常态，不再逐行挂徽标；只标出需要注意的状态。 */}
+                <span className="qn-thread-status">
+                  {opening ? (
+                    <span className="qn-row-status text-qn-accent" role="status"><LoadingIcon />{t('打开中…')}</span>
+                  ) : status === 'running' ? (
+                    // 与完成对勾一致只留图标，文字交给读屏。
+                    <LoadingIcon className="text-qn-accent" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
+                  ) : status === 'unread' ? (
+                    <CircleCheck size={16} className="shrink-0 text-qn-ok" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
+                  ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
+                </span>
               </span>
             </span>
-            {/* 空闲、已完成、已中断是常态，不再逐行挂徽标；只标出需要注意的状态。 */}
-            {opening ? (
-              <span className="qn-row-status text-qn-accent" role="status"><LoadingIcon />{t('打开中…')}</span>
-            ) : status === 'running' ? (
-              // 与完成对勾一致只留图标，文字交给读屏。
-              <LoadingIcon className="text-qn-accent" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
-            ) : status === 'unread' ? (
-              <CircleCheck size={16} className="shrink-0 text-qn-ok" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
-            ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}
           </button>
           <button type="button" className="qn-thread-archive qn-archive-action"
             aria-label={t('归档 {title}', { title: thread.title })}

@@ -10,6 +10,7 @@ import {
   claudeQuotaSummary,
   formatCachedQuotaTime,
   formatReset,
+  formatResetShort,
   getLocale,
   isTargetDisabled,
   parseUsageReports,
@@ -183,6 +184,7 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
   const claude = useApp((s) => displayedQuota(s, target.id, 'claude'))
   const { canConnect, state, progress, error, disabled } = useUsageConnection(target)
   const agents = useUsageAgents(target.id)
+  const now = useNow()
   return (
     <div className="qn-usage-host">
       <div className="qn-usage-host-head">
@@ -202,37 +204,61 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
         {(disabled || progress) && <span className="qn-usage-note shrink-0" role="status">{disabled ? t('已禁用') : progress}</span>}
       </div>
       {agents.length > 0 ? (
-        <span className="qn-usage-host-meters">
+        <div className="qn-usage-host-meters">
           {agents.map((agent) => agent === 'pi' ? (
-            <span key={agent} className="qn-usage-meter">
-              <span className="qn-usage-meter-name">{agentLabel(agent)}</span>
-              <span className="qn-usage-meter-value ms-auto text-qn-muted">{t('不提供额度数据')}</span>
-            </span>
-          ) : <HostMeter key={agent} agent={agent} snapshot={agent === 'codex' ? codex : claude} />)}
-        </span>
+            <div key={agent} className="qn-usage-meter">
+              <div className="qn-usage-meter-head">
+                <span className="qn-usage-meter-name">{agentLabel(agent)}</span>
+                <span className="qn-usage-meter-value text-qn-muted">{t('不提供额度数据')}</span>
+              </div>
+            </div>
+          ) : <HostMeter key={agent} targetId={target.id} agent={agent} snapshot={agent === 'codex' ? codex : claude} now={now} />)}
+        </div>
       ) : <span className="qn-usage-host-empty">{t('未启用 Agent')}</span>}
       {!disabled && error && <p className="qn-usage-error wrap-anywhere" role="status">{translateMessage(error)}</p>}
     </div>
   )
 }
 
-/** 主机卡片里的一行迷你额度条：显示最紧张窗口的剩余比例。 */
-function HostMeter({ agent, snapshot }: { agent: QuotaAgent; snapshot?: RateLimitSnapshot | null }) {
-  const tightest = agent === 'claude' && !claudeHasWindows(snapshot) ? null : tightestPercent(snapshot)
-  const level = severity(snapshot)
+/** 主机卡片里一个 Agent 的额度：每个窗口一行，直接写明剩余比例和重置时间。 */
+function HostMeter({ targetId, agent, snapshot, now }: {
+  targetId: string; agent: QuotaAgent; snapshot?: RateLimitSnapshot | null; now: number
+}) {
+  const cached = useApp((s) => cachedQuotaReading(s, targetId, agent))
   const reached = Boolean(snapshot?.rateLimitReachedType || snapshot?.spendControlReached)
-  const remaining = tightest === null ? null : remainingQuotaPercent(tightest)
-  const text = reached ? t('已达额度上限')
-    : remaining !== null ? t('剩余 {percent}%', { percent: Math.round(remaining) })
-      : agent === 'claude' ? claudeQuotaSummary(snapshot) ?? t('暂无数据') : t('暂无数据')
+  const hasWindows = agent === 'claude' ? claudeHasWindows(snapshot) : Boolean(snapshot?.primary || snapshot?.secondary)
+  const windows = hasWindows ? [[snapshot?.primary, 300], [snapshot?.secondary, 10_080]] as const : []
+  const note = reached ? t('已达额度上限')
+    : !hasWindows ? (agent === 'claude' && claudeQuotaSummary(snapshot)) || t('暂无数据')
+      : cached ? formatCachedQuotaTime(cached.updatedAt) : null
   return (
-    <span className="qn-usage-meter">
-      <span className="qn-usage-meter-name">{agentLabel(agent)}</span>
-      <span className="qn-bar flex-1" aria-hidden>
-        <span className="qn-bar-fill block" style={{ width: `${reached ? 0 : remaining ?? 0}%`, background: barColor[level] }} />
+    <div className="qn-usage-meter">
+      <div className="qn-usage-meter-head">
+        <span className="qn-usage-meter-name">{agentLabel(agent)}</span>
+        {note && <span className={`qn-usage-meter-value ${hasWindows && !reached ? 'text-qn-muted' : toneText[severity(snapshot)]}`}>{note}</span>}
+      </div>
+      {windows.map(([window, minutes]) => window && (
+        <HostWindow key={minutes} label={windowLabel(window.windowDurationMins ?? minutes)} window={window} now={now} />
+      ))}
+    </div>
+  )
+}
+
+function HostWindow({ label, window, now }: { label: string; window: RateLimitWindow; now: number }) {
+  const level = severityForPercent(window.usedPercent)
+  const remaining = remainingQuotaPercent(window.usedPercent)
+  const percent = Math.round(remaining)
+  return (
+    <div className="qn-usage-meter-window">
+      <span>{label}</span>
+      <span className="qn-bar" aria-hidden>
+        <span className="qn-bar-fill block" style={{ width: `${remaining}%`, background: barColor[level] }} />
       </span>
-      <span className={`qn-usage-meter-value ${remaining === null && !reached ? 'text-qn-muted' : toneText[level]}`}>{text}</span>
-    </span>
+      <span className={`qn-usage-meter-percent ${level === 'ok' ? '' : toneText[level]}`}>
+        <span className="sr-only">{t('剩余 {percent}%', { percent })}</span><span aria-hidden>{percent}%</span>
+      </span>
+      <span className="qn-usage-meter-reset">{window.resetsAt === null ? '' : formatResetShort(window.resetsAt, now)}</span>
+    </div>
   )
 }
 

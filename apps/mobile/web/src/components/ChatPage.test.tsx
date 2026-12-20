@@ -1091,7 +1091,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     expect(progress()).toContain('Codex 正在思考…')
     // 固定在消息区之外，翻看历史时仍能看到。
     expect(host.querySelector('.qn-body .qn-run-strip')).toBeNull()
-    expect(host.querySelector('.qn-run-strip .qn-caret')).not.toBeNull()
+    expect(host.querySelector('.qn-run-strip .qn-thinking-indicator')).not.toBeNull()
     expect(continueButton()).toBeNull()
     await act(() => {
       useApp.setState({ targetStates: { local: { id: 'local', state: 'ready' } } })

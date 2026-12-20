@@ -17,7 +17,7 @@
   display: grid;
   overflow: hidden;
   isolation: isolate;
-  border-radius: var(--qn-radius);
+  border-radius: var(--qn-card-radius);
   background: var(--color-qn-card);
 }
 

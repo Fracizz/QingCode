@@ -293,7 +293,7 @@
 }
 
 .qn-command-output { max-height: min(24rem, 48dvh); }
-/* 展开的长通知与后台任务结果限高滚动，避免一条内容占满几屏。 */
+/* 展开的长通知、后台任务结果与本轮改动汇总限高滚动，避免一条内容占满几屏。 */
 .qn-limit-body { max-height: min(18rem, 36dvh); overflow-y: auto; }
 
 .qn-tool-body {
@@ -463,7 +463,7 @@
 }
 .qn-turn-summary-file:enabled:active { background: var(--qn-press); }
 
-/* 运行状态条：固定在输入框上方。闪烁的短横取自标志里的光标，表示 Agent 正在工作。 */
+/* 运行状态条：固定在输入框上方，图标与原来消息末尾的思考星芒相同。 */
 .qn-run-strip {
   display: flex;
   max-width: calc(100% - 24px);
@@ -488,14 +488,3 @@ button.qn-run-strip:active { background: var(--color-qn-control); }
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.qn-caret {
-  width: 11px;
-  height: 4px;
-  flex-shrink: 0;
-  border-radius: 1px;
-  background: var(--color-qn-accent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .qn-caret { animation: qn-caret 1.1s steps(1) infinite; }
-}
-@keyframes qn-caret { 50% { opacity: 0.2; } }

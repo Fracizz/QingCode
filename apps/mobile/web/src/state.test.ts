@@ -10,6 +10,7 @@ import {
   draftKey,
   errorCode,
   formatQuotedMessage,
+  formatListTime,
   formatTime,
   friendlyError,
   HOST_KEY_HINT,
@@ -145,6 +146,14 @@ describe('toThreadSummaries / formatTime', () => {
     expect(created[0]?.createdAt).toBe(1_600_000_000_000)
     expect(formatTime(0)).toBe('—')
     expect(formatTime(1_700_000_000_000)).not.toBe('—')
+  })
+
+  it('列表时间：今天只写时刻，昨天加「昨天」，更早写日期', () => {
+    const now = new Date(2026, 0, 2, 0, 30).getTime()
+    expect(formatListTime(new Date(2026, 0, 2, 0, 5).getTime(), now)).toBe('00:05')
+    expect(formatListTime(new Date(2026, 0, 1, 23, 50).getTime(), now)).toBe('昨天 23:50')
+    expect(formatListTime(new Date(2025, 11, 31, 9, 0).getTime(), now)).toBe('12/31 09:00')
+    expect(formatListTime(0, now)).toBe('—')
   })
 })
 

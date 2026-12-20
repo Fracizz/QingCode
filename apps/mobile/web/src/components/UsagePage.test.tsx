@@ -164,6 +164,11 @@ it.each([
     await act(() => root.render(<UsageHome />))
     expect([...host.querySelectorAll('.qn-usage-meter-name')].map((node) => node.textContent)).toEqual(['Codex', 'Claude', 'Pi'])
     expect(host.querySelector('.qn-usage-meter:last-child .qn-usage-meter-value')?.textContent).toBe(t('不提供额度数据'))
+    // 主机卡片直接列出每个额度窗口的剩余比例。
+    const windows = host.querySelectorAll('.qn-usage-meter-window')
+    expect(windows).toHaveLength(1)
+    expect(windows[0]!.firstElementChild?.textContent).toBe(t('每周'))
+    expect(windows[0]!.querySelector('.qn-usage-meter-percent')?.textContent).toContain('97%')
     await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
     const cards = [...host.querySelectorAll('.qn-usage-card')]
     expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'Pi'])

@@ -13,6 +13,7 @@ import {
   remainingWindowParts,
   emptySnapshot,
   formatReset,
+  formatResetShort,
   mergeSnapshot,
   nextQuotaReading,
   parseQuotaReadings,
@@ -294,6 +295,18 @@ describe('formatReset', () => {
     expect(formatReset(null, now)).toBe('重置时间未知')
     expect(formatReset(Number.NaN, now)).toBe('重置时间未知')
     expect(formatReset(at(2, 18, 40), Number.NaN)).toBe('重置时间未知')
+  })
+})
+
+describe('formatResetShort', () => {
+  const at = (day: number, hour: number, minute: number) => new Date(2026, 0, day, hour, minute).getTime() / 1000
+  it('一天内写倒计时，更久写日期，已过或未知时不误报', () => {
+    const now = at(2, 16, 27)
+    expect(formatResetShort(at(2, 18, 40), now * 1000)).toBe('2 小时 13 分后')
+    expect(formatResetShort(at(3, 20, 0), now)).toBe('明天 20:00')
+    expect(formatResetShort(at(6, 9, 5), now)).toBe('1月6日 09:05')
+    expect(formatResetShort(at(2, 15, 40), now)).toBe('待刷新')
+    expect(formatResetShort(null, now)).toBe('')
   })
 })
 

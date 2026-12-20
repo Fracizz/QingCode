@@ -8,7 +8,14 @@
   --qn-overlay-bottom-padding: max(var(--qn-bottom-control-padding), env(safe-area-inset-bottom, 0px));
   --qn-chat-header-height: 56px;
   --qn-radius: var(--radius-lg);
+  /* 分组页（对话列表、项目、用量、连接、设置）里的大卡片。 */
+  --qn-card-radius: var(--radius-card);
   --qn-accent-surface: var(--color-qn-accent-surface);
+  --qn-mist: radial-gradient(130% 300px at 12% -60px, color-mix(in srgb, var(--color-qn-ink-1) var(--qn-mist-tint), transparent), transparent 72%);
+  /* 卡片角上的淡色占比，石墨灰底色较亮，取低一档以保证次要文字对比度。 */
+  --qn-mist-tint: 28%;
+  --qn-glow-warn: 18%;
+  --qn-glow-ink: 20%;
   --qn-press: rgb(255 255 255 / 5%);
   /* 边缘色留给分隔线，悬浮表面靠底色和投影区分。 */
   --qn-edge: rgb(255 255 255 / 6%);
@@ -35,6 +42,9 @@
 
 /* 灰色：沿用电脑版的中性底色，手机卡片更贴近页面底。 */
 :root[data-theme="gray"] {
+  --qn-mist-tint: 20%;
+  --qn-glow-warn: 10%;
+  --qn-glow-ink: 16%;
   --color-qn-bg: #28292c;
   --color-qn-panel: #2f3033;
   --color-qn-card: #313235;
@@ -122,6 +132,7 @@
   --color-qn-claude: #8a4527;
   --color-qn-source-ssh: #3f6b46;
   --qn-accent-surface: color-mix(in srgb, var(--color-qn-accent) 9%, transparent);
+  --qn-mist: linear-gradient(color-mix(in srgb, var(--color-qn-ink-1) 26%, transparent), transparent 290px);
   --qn-press: color-mix(in srgb, var(--color-qn-text) 5%, transparent);
   --qn-edge: color-mix(in srgb, var(--color-qn-text) 14%, transparent);
   /* 白色浮层叠在白底上：只靠大半径淡投影会糊成一片，补一圈发丝描边和贴边阴影勾出轮廓。 */
@@ -150,7 +161,7 @@ html { touch-action: pan-x pan-y; }
   --color-qn-bg: var(--color-qn-grouped);
   --color-qn-card: #ffffff;
   --color-qn-divider: #dbe2df;
-  --color-qn-search: #d1dad6;
+  --color-qn-search: #ffffff;
   --color-qn-segment-track: #ced8d4;
   --color-qn-segment-thumb: #ffffff;
   /* 页面底比白底深，弱文字加深一档，直接放在页面底上仍有 4.5:1。 */
@@ -158,11 +169,11 @@ html { touch-action: pan-x pan-y; }
   --qn-usage-surface: #f2f5f4;
 }
 /* 直接放在灰底上的筛选、收件箱和次要操作用白底，与卡片同一层级。 */
-:root[data-theme="light"] .qn-grouped :is(.qn-workspace-attention, .qn-project-filter, .qn-workspace-sort-chip, .qn-empty-action, .qn-connection-add),
+:root[data-theme="light"] .qn-grouped :is(.qn-project-filter, .qn-workspace-sort-chip, .qn-empty-action),
 :root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary) {
   background: var(--color-qn-card);
 }
-:root[data-theme="light"] .qn-grouped :is(.qn-workspace-attention, .qn-project-filter, .qn-empty-action, .qn-connection-add):is(:active, [aria-expanded="true"]),
+:root[data-theme="light"] .qn-grouped :is(.qn-project-filter, .qn-empty-action):is(:active, [aria-expanded="true"]),
 :root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary):enabled:active,
 :root[data-theme="light"] .qn-grouped .qn-workspace-sort:active > .qn-workspace-sort-chip {
   background: var(--color-qn-control);
@@ -298,6 +309,10 @@ input[type="radio"] {
 
 /* 状态栏后面露出的是这一层，分组页要与页面同色。 */
 .qn-app[data-grouped] { background: var(--color-qn-grouped); }
+/* 工作台顶部一层淡青，连接页已有墨晕，不再叠加。 */
+.qn-app[data-grouped]:has(> .qn-nav):not(:has(> .qn-ink)) { background: var(--qn-mist), var(--color-qn-grouped); }
+/* 工作台内的二级页顶栏透出同一层淡青，不另起一条色带。 */
+.qn-app[data-grouped]:has(> .qn-nav) .qn-header { border-bottom-color: transparent; background: none; backdrop-filter: none; }
 
 .qn-header {
   display: flex;

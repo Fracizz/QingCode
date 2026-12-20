@@ -36,7 +36,7 @@ export function TurnSummary({ view, actions }: { view: DeliveryView | undefined;
         <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
       </summary>
     }>
-      <div className="qn-turn-summary-body">
+      <div className="qn-turn-summary-body qn-limit-body qn-scroll">
         {files.map(({ path, diff }, index) => {
           const name = basename(path) || path
           return <button key={path} type="button" className="qn-turn-summary-file" disabled={!isAbsolutePath(path)} title={path}

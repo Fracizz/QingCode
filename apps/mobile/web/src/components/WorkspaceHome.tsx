@@ -1,10 +1,9 @@
 import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
-import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Inbox, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
+import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
 import { useApp } from '../store'
-import { attentionScope, useAttention } from '../threadAttention'
 import { toast } from '../toast'
 import type { Project, Target } from '../types'
 import {
@@ -33,7 +32,7 @@ import {
   type WorkspaceThread,
   toggleProjectCollapse,
 } from '../workspace'
-import { Button, Dialog, Empty, Loading, Note } from './ui'
+import { Dialog, Empty, Loading, Note } from './ui'
 import { MarkReadButton } from './MarkReadButton'
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools } from './ProjectTools'
@@ -41,7 +40,7 @@ import { PullToRefresh, waitForListRefresh } from './PullToRefresh'
 import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
-import { ThreadAttentionDialog } from './ThreadAttentionDialog'
+import { AttentionCard } from './ThreadAttentionDialog'
 import { ProjectRunningDot, ProjectThreadCount, useProjectRunning, WorkspaceThreadList } from './WorkspaceThreadList'
 
 export { WorkspaceThreadRow } from './WorkspaceThreadRow'
@@ -106,7 +105,11 @@ export function WorkspaceNav({ onScrollTop }: { onScrollTop: () => void }) {
 function ProjectOrigin({ target }: { target?: Target }) {
   const name = target?.kind === 'ssh' ? t('远端 · {name}', { name: target.name })
     : target?.kind === 'direct' ? t('直连 · {name}', { name: target.name }) : target?.name ?? t('离线主机')
-  return <span className="qn-origin" title={target?.kind === 'local' ? undefined : target?.host}>{name}</span>
+  const host = target && target.kind !== 'local' && target.host !== target.name ? target.host : undefined
+  return <>
+    <span className="qn-origin">{name}</span>
+    {host && <span className="qn-origin-host">{host}</span>}
+  </>
 }
 
 /** 会话分组标题里的来源小标签（rust 版样式）：远端与直连带上主机地址，同名项目也能分清在哪台机器。远端靠颜色区分，只显示地址。 */
@@ -191,8 +194,8 @@ function ProjectInitial({ name }: { name: string }) {
   // 拉丁字母/数字以基线 + 约 0.36em 让大写字高居中；中日韩字符用 central 基线。
   const latin = /^[\p{Script=Latin}\p{N}]$/u.test(ch)
   return (
-    <span aria-hidden className={`inline-flex size-(--qn-session-icon-size) shrink-0 rounded-md text-white ${color}`}>
-      <svg width="18" height="18" viewBox="0 0 18 18" className="block">
+    <span aria-hidden className={`inline-flex size-(--qn-session-icon-size) shrink-0 rounded-lg text-white ${color}`}>
+      <svg viewBox="0 0 18 18" className="block size-full">
         <text x="9" y={latin ? 13 : 9} textAnchor="middle" dominantBaseline={latin ? 'alphabetic' : 'central'}
           fontSize="11" fontWeight="600" fill="currentColor">
           {ch}
@@ -211,7 +214,7 @@ function WorkspaceProjectDetails({ id, targetId, target, threads }: {
   const running = useProjectRunning(targetId, threads)
   return (
     <div id={id} className="qn-group-title-details">
-      <span className="inline-flex justify-self-center">{running && <ProjectRunningDot />}</span>
+      <span className="inline-flex empty:hidden">{running && <ProjectRunningDot />}</span>
       <ProjectSourceTag target={target} />
     </div>
   )
@@ -228,6 +231,7 @@ export function WorkspaceProjectRow({ project, target, onOpen, sortable = false,
   return (
     <div className="qn-row qn-list-row">
       <button type="button" className="qn-row-trigger" onClick={onOpen} disabled={!available}>
+        <ProjectInitial name={project.name} />
         <span className="qn-row-copy">
           <span className="qn-list-primary qn-clamp-2" title={project.name}>{project.name}</span>
           <span className="qn-subtitle qn-mono block" title={project.path}>{displayPath(project.path)}</span>
@@ -260,10 +264,6 @@ export function WorkspaceHome() {
   const threadListId = useId()
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
   const [projectFilterOpen, setProjectFilterOpen] = useState(false)
-  const [attentionOpen, setAttentionOpen] = useState(false)
-  const attentionCount = useAttention((snapshot) => desktopId
-    ? targets.reduce((count, target) => count + (snapshot[attentionScope(desktopId, target.id)]?.length ?? 0), 0)
-    : 0)
   const preferences = useWorkspacePreferences()
   const allowCached = !repairReason && (!connected || !targets.length)
   const knownTargets = targets.length ? targets : cachedTargets
@@ -332,7 +332,6 @@ export function WorkspaceHome() {
   const pinnedGroupCount = groups.filter((group) => preferences?.pinnedProjects?.includes(workspaceGroupKey(group))).length
   const listedThreads = useMemo(() => groups.flatMap((group) => group.threads), [groups])
   const threadCount = listedThreads.length
-  const projectCount = projectGroups.reduce((sum, group) => sum + group.rows.length, 0)
   const toggleThreadList = () => {
     setThreadListExpanded(!threadListExpanded)
     toast(threadListExpanded ? t('已收起对话列表') : t('已展开对话列表'), { key: 'workspace-thread-list' })
@@ -375,28 +374,21 @@ export function WorkspaceHome() {
             {/* 搜索时隐藏，避免分不清是清全部还是只清搜索结果。 */}
             {desktopId && !searching && <MarkReadButton desktopId={desktopId} threads={listedThreads} />}
           </div>}
-          {(showSearch || (isSessions && desktopId)) && <div className="qn-workspace-search">
-            {showSearch && <SearchField label={isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
-              query={query} onChange={setQuery} />}
-            {isSessions && desktopId && <Button className="qn-workspace-attention" aria-haspopup="dialog" aria-expanded={attentionOpen}
-              aria-label={t('{label}，{count} 个对话', { label: t('待处理'), count: attentionCount })} onClick={() => setAttentionOpen(true)}>
-              <Inbox size={20} aria-hidden />
-              {attentionCount > 0 && <span className="qn-workspace-attention-count" aria-hidden>
-                {attentionCount > 99 ? '99+' : attentionCount}
-              </span>}
-            </Button>}
+          {showSearch && <div className="qn-workspace-search">
+            <SearchField label={isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
+              placeholder={isSessions ? undefined : t('搜索项目或路径')} query={query} onChange={setQuery} />
+            {!isSessions && <button type="button" className="qn-project-filter"
+              aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
+              <span className="sr-only">{t('主机')}</span>
+              <ProjectHostLabel target={selectedProjectTarget} compact />
+              <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
+            </button>}
           </div>}
-          {attentionOpen && isSessions && desktopId && <ThreadAttentionDialog key={desktopId} onClose={() => setAttentionOpen(false)} />}
+          {/* 搜索时让结果排在最前。收起对话列表后仍显示。 */}
+          {isSessions && !searching && <AttentionCard key={desktopId} />}
           <div id={isSessions ? threadListId : undefined} className={isSessions && !threadListExpanded ? 'hidden' : 'contents'}>
             {!isSessions && (
               <>
-                <button type="button" className="qn-row qn-project-filter"
-                  aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
-                  <Monitor size={17} className="shrink-0 text-qn-muted" aria-hidden />
-                  <span className="shrink-0">{t('主机')}</span>
-                  <ProjectHostLabel target={selectedProjectTarget} compact />
-                  <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
-                </button>
                 {projectFilterOpen && (
                   <ProjectHostFilterDialog targets={displayTargets} selectedId={activeProjectTarget}
                     onClose={() => setProjectFilterOpen(false)} onSelect={(id) => {
@@ -404,7 +396,6 @@ export function WorkspaceHome() {
                       setProjectFilterOpen(false)
                     }} />
                 )}
-                <div className="qn-list-label"><span>{t('{count} 个项目', { count: projectCount })}</span></div>
               </>
             )}
             {isSessions ? (
@@ -431,12 +422,15 @@ export function WorkspaceHome() {
                         <button type="button" className="qn-group-title" onClick={toggleProject} disabled={!toggleProject}
                           aria-label={project.name} aria-describedby={detailsId} aria-controls={listId} aria-expanded={expanded}>
                           <ProjectInitial name={project.name} />
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <h2 className="min-w-0 truncate">{project.name}</h2>
-                            {preferences?.pinnedProjects?.includes(projectKey)
-                              && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+                          {/* 名称和来源放得下就同一行，放不下时来源换到第二行，不互相挤掉。 */}
+                          <div className="qn-group-title-text">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <h2 className="min-w-0 truncate">{project.name}</h2>
+                              {preferences?.pinnedProjects?.includes(projectKey)
+                                && <Pin size={13} className="shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+                            </div>
+                            <WorkspaceProjectDetails id={detailsId} targetId={project.targetId} target={target} threads={threads} />
                           </div>
-                          <WorkspaceProjectDetails id={detailsId} targetId={project.targetId} target={target} threads={threads} />
                         </button>
                         <ProjectThreadCount name={project.name} count={threads.length} expanded={expanded} controls={listId}
                           onToggle={toggleProject} />
@@ -459,12 +453,12 @@ export function WorkspaceHome() {
             ) : (
               projectGroups.length ? projectGroups.map(({ targetId, target, rows }) => (
                 <section key={targetId} className="qn-workspace-group">
-                  <div className="qn-group-heading">
+                  <div className="qn-group-heading qn-host-heading">
                     {target?.kind === 'local'
-                      ? <Folder size={18} strokeWidth={1.75} className="qn-group-icon" aria-hidden />
+                      ? <Monitor size={18} strokeWidth={1.75} className="qn-group-icon" aria-hidden />
                       : <Cloud size={18} strokeWidth={1.75} className="qn-group-icon" data-kind={target?.kind} aria-hidden />}
-                    <h2 className="ml-1.5 min-w-0 flex-1 truncate"><ProjectOrigin target={target} /></h2>
-                    <span className="qn-group-count px-3">{rows.length}</span>
+                    <h2 className="qn-host-title"><ProjectOrigin target={target} /></h2>
+                    <span className="qn-group-count">{t('{count} 个项目', { count: rows.length })}</span>
                   </div>
                   <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}
                     label={t('{name} 的项目', { name: target?.name ?? t('离线主机') })} onMove={(from, to) => desktopId && placeWorkspaceProject(desktopId, rows, from, to)}>

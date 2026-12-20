@@ -400,6 +400,8 @@ export default {
   '昨天': 'yesterday',
   '重置时间未知': 'Reset time unknown',
   '重置时间已过（{when}）': 'Reset time passed ({when})',
+  '{countdown}后': 'in {countdown}',
+  '待刷新': 'Needs refresh',
   '{countdown}后重置（{when}）': 'Resets in {countdown} ({when})',
   '暂无额度数据': 'No quota data',
   '剩余 {text}': 'Left: {text}',

@@ -178,7 +178,7 @@ function SwitcherProjectGroup({ project, target, threads, searching, expanded, s
   return (
     <section className="qn-workspace-group">
       <div className="qn-group-heading">
-        <div className="min-w-0 flex-1">
+        <div className="qn-group-title-text flex-1">
           <h3 className="truncate" title={project.name}>{project.name}</h3>
           <div className="qn-group-title-details"><ProjectSourceTag target={target} /></div>
         </div>
