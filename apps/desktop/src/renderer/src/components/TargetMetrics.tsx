@@ -27,20 +27,15 @@ function usageClass(percent: number | null): string {
 }
 
 const memoryPercentOf = ({ memoryUsed, memoryTotal }: Metrics) => 100 * memoryUsed / memoryTotal
-/** 达到 70% 才在底栏直接显示数值，回落到 60% 以下再收起，避免在阈值附近反复出现和消失。 */
-const isHigh = (metrics: Metrics, shown: boolean) =>
-  Math.max(metrics.cpuUsage ?? 0, memoryPercentOf(metrics)) >= (shown ? 60 : 70)
 
-/** 底栏主机名：悬停显示 CPU 与内存，点开资源面板；占用偏高时在名称后直接显示数值。 */
+/** 底栏主机名与资源占用：名称后常驻显示 CPU 与内存，偏高时变色，点开资源面板。 */
 export function TargetMetrics({ targetId, name, tip, children }: {
   targetId: string
   name: string
   tip: string
   children: ReactNode
 }) {
-  const [{ metrics, high }, setSample] = useState<{ metrics: Metrics | null; high: boolean }>({ metrics: null, high: false })
-  const setMetrics = (next: Metrics | null) =>
-    setSample((previous) => ({ metrics: next, high: next !== null && isHigh(next, previous.high) }))
+  const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [open, setOpen] = useState(false)
   const titleId = useId()
   const refreshSeconds = useSetting((settings) => settings.general.resourceRefreshSeconds)
@@ -111,23 +106,19 @@ export function TargetMetrics({ targetId, name, tip, children }: {
           <button type="button" aria-label={`${name} · ${t('查看资源占用')}`} data-qn-tip={`${tip}\n${cpuLabel} · ${cpuPercent}\n${memoryLabel}`}
             className="-mx-1 -my-0.5 flex min-w-0 items-baseline gap-2 whitespace-nowrap rounded-md px-1 py-0.5 text-ui-xs text-qn-muted tabular-nums hover:bg-qn-hover data-[state=open]:bg-qn-hover">
             {children}
-            {high && (
-              <>
-                <span className="inline-flex shrink-0 items-baseline gap-1">
-                  CPU <span className={`min-w-[6ch] ${usageClass(cpuUsage)}`}>{cpuPercent}</span>
+            <span className="inline-flex shrink-0 items-baseline gap-1">
+              CPU <span className={`min-w-[6ch] ${usageClass(cpuUsage)}`}>{cpuPercent}</span>
+            </span>
+            <span className="shrink-0">
+              {t('内存')}{' '}
+              <span className={usageClass(memoryPercent)}>
+                <span className="@max-[26rem]:hidden">
+                  <span className="inline-block text-right" style={{ minWidth: usedWidth }}>{size(memoryUsed)}</span>
+                  /{total} {unit}
                 </span>
-                <span className="shrink-0">
-                  {t('内存')}{' '}
-                  <span className={usageClass(memoryPercent)}>
-                    <span className="@max-[26rem]:hidden">
-                      <span className="inline-block text-right" style={{ minWidth: usedWidth }}>{size(memoryUsed)}</span>
-                      /{total} {unit}
-                    </span>
-                    <span className="hidden text-right @max-[26rem]:inline-block" style={{ minWidth: '6ch' }}>{memoryPercentLabel}</span>
-                  </span>
-                </span>
-              </>
-            )}
+                <span className="hidden text-right @max-[26rem]:inline-block" style={{ minWidth: '6ch' }}>{memoryPercentLabel}</span>
+              </span>
+            </span>
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" side="top" aria-labelledby={titleId}

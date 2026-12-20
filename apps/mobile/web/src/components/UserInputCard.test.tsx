@@ -2,7 +2,8 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import type { ApprovalView } from '@qn/codex-client'
+import { parseAsyncQuestions, type ApprovalView } from '@qn/codex-client'
+import { UserInputCard as DesktopCard } from '../../../../desktop/src/renderer/src/components/UserInputCard'
 import { UserInputCard } from './UserInputCard'
 
 const question = (id: string) => ({
@@ -107,6 +108,26 @@ it('同步期间可填写自由回答，接回后保留原答案并允许提交'
     expect(submit.disabled).toBe(false)
     await act(() => submit.click())
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ repo: ['org/repo'] })
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([['手机', UserInputCard], ['电脑', DesktopCard]])('%s在推荐项后显示标记，提交选项原文', async (_name, Card) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const onSubmit = vi.fn()
+  const questions = parseAsyncQuestions('m', [{ title: '我推荐「业务管家」。统一用哪个？', options: ['业务管家', '业务运维'] }])
+  try {
+    await act(() => root.render(<Card approval={{ title: '提问', questions }} onSubmit={onSubmit} />))
+    const options = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    expect(options.map((option) => option.textContent)).toEqual(['业务管家（推荐）', '业务运维'])
+    await act(() => options[0]!.click())
+    expect(options[0]!.getAttribute('aria-checked')).toBe('true')
+    await act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === '提交回答')!.click())
+    expect(onSubmit).toHaveBeenCalledWith({ [questions[0]!.id]: ['业务管家'] })
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

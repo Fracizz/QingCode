@@ -344,6 +344,8 @@ export type TermAgentStatus = {
   msg?: string
   /** 本轮已停下、仍在后台运行的任务数（命令、监视、子代理等）。state 不变，仍可发送消息；缺省表示没有或目标版本较旧。 */
   backgroundTasks?: number
+  /** 只随 done 出现：这一轮的完成此前已上报过，其间 CLI 只执行了 /effort、/compact 等不产生新一轮的操作。客户端不再提醒；缺省表示新完成或目标版本较旧。 */
+  repeat?: true
   source: 'hook' | 'program' | 'output'
 }
 

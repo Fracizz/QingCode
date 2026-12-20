@@ -485,8 +485,11 @@ export function onWorkspaceActivity(listener: WorkspaceActivityListener): () => 
 
 export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
+const notifications = createChatNotifications()
+/** 读到目标机的终端列表后校准通知基准，列表里已有的结果不再提醒。 */
+export const syncTerminalNotifications = notifications.syncTerminals
+
 export const useApp = create<AppState>((set, get, api) => {
-  const notifications = createChatNotifications()
   const notify = (body: string | null) => {
     if (body && useMobilePreferences.getState().chatNotifications && getWindowNativePort()) {
       void callDevice('notifications.show', { body }).catch(() => undefined)

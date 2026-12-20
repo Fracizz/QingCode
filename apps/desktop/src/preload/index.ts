@@ -116,7 +116,10 @@ contextBridge.exposeInMainWorld('qn', {
   requestPort: (): void => ipcRenderer.send('backend-port-request'),
   setTheme: (theme: string, scrim: number): void => ipcRenderer.send('app:setTheme', theme, scrim),
   setLocale: (locale: 'zh' | 'en'): void => ipcRenderer.send('app:setLocale', locale),
-  showChatNotification: (body: string, title?: string): void => ipcRenderer.send('chat:notify', body, title),
+  showChatNotification: (body: string, title?: string, link?: string): void => ipcRenderer.send('chat:notify', body, title, link),
+  onChatNotificationClick: (listener: (link: string) => void): void => {
+    ipcRenderer.on('chat:notification-click', (_event, link: string) => listener(link))
+  },
   setKeepAwake: (active: boolean): void => ipcRenderer.send('power:setKeepAwake', active),
   isSmoke,
   // 自绘标题栏需要按平台给系统窗口按钮留位（Windows 在右、macOS 在左）。

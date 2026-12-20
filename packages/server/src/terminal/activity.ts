@@ -23,7 +23,11 @@ export class TerminalActivity {
 
   /** 记录一次输出；状态变化时返回新状态。 */
   output(now: number): boolean | null {
-    if (now - this.lastInputAt < ACTIVITY_ECHO_MS) return null
+    if (now - this.lastInputAt < ACTIVITY_ECHO_MS) {
+      // 工作途中连续输入或改尺寸时分不清回显与进度刷新，保持运行中，避免误报完成。
+      if (this.busy) this.lastOutputAt = now
+      return null
+    }
     if (this.streakStart === null || now - this.lastOutputAt > ACTIVITY_GAP_MS) this.streakStart = now
     this.lastOutputAt = now
     if (this.busy || now - this.streakStart < ACTIVITY_BUSY_AFTER_MS) return null

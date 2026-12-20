@@ -79,6 +79,8 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
         <div>
           {questions.slice(index, index + 1).map((question) => {
             const draft = drafts[question.id] ?? initialUserInputDraft(question)
+            const options = question.options.map((option) => ({ ...option,
+              text: (question.localizedOptions ? translateMessage(option.label) : option.label) + (option.recommended ? t('（推荐）') : '') }))
             return (
               <fieldset key={question.id} className="min-w-0" disabled={mobile ? submitting : disabled}>
                 <legend className={`mb-2 whitespace-pre-wrap break-words ${mobile ? 'text-sm' : 'text-ui-md'}`}>
@@ -89,20 +91,19 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
                   {question.optional && <span className="ml-1 whitespace-nowrap text-xs text-qn-muted">{t('（选填）')}</span>}
                 </legend>
                 {question.options.length > 0 && (
-                  <div className={!mobile || question.options.some((option) => option.preview) || !twoColumnOptions(question.options)
+                  <div className={!mobile || question.options.some((option) => option.preview) || !twoColumnOptions(options.map((option) => ({ ...option, label: option.text })))
                     ? 'flex flex-col gap-1.5' : 'grid grid-cols-2 gap-1.5'}
                     role={question.multiSelect ? 'group' : 'radiogroup'}>
-                    {question.options.map((option) => {
+                    {options.map((option) => {
                       const selected = draft.picked.includes(option.label)
-                      const label = question.localizedOptions ? translateMessage(option.label) : option.label
                       return (
                         <div key={option.label}>
                           <ChatQuestionOption mobile={mobile} role={question.multiSelect ? 'checkbox' : 'radio'}
-                            selected={selected} label={label} description={option.description}
+                            selected={selected} label={option.text} description={option.description}
                             onClick={() => update(question, (value) => pickUserInputOption(question, value, option.label))} />
                           {option.preview && (
                             <details className="qn-details px-2 py-1.5 text-xs">
-                              <summary aria-label={t('预览选项 {option}', { option: label })} className="text-qn-muted">{t('预览')}</summary>
+                              <summary aria-label={t('预览选项 {option}', { option: option.text })} className="text-qn-muted">{t('预览')}</summary>
                               <div className="qn-markdown qn-scroll mt-1.5 max-h-40 overflow-auto wrap-anywhere">
                                 <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img', 'a']} unwrapDisallowed>
                                   {option.preview}

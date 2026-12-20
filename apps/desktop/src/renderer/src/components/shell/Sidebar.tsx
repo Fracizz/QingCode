@@ -28,6 +28,7 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, 
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
+import { Logo } from './Logo'
 import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
 import { TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
@@ -41,7 +42,8 @@ const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
 const SORT_KEY = 'qn-sidebar-project-sort'
 type ProjectSort = 'manual' | 'recent'
 const workspaceButtonClass = 'h-7 w-7'
-const versionClass = 'ml-auto max-w-full truncate px-1 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)]'
+// 宽度不够时「QingCode」折到第二行并被裁掉，只留图标；这样不依赖固定断点，侧栏字号调大也适用。
+const brandClass = 'ml-auto flex h-6 min-w-0 flex-wrap content-start justify-end gap-x-1.5 overflow-hidden rounded-md px-1 text-qn-muted font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)]'
 function readLayout(): WorkspaceLayout {
   try {
     return localStorage.getItem(LAYOUT_KEY) === 'grouped' ? 'grouped' : 'mixed'
@@ -266,8 +268,8 @@ export function Sidebar({
     void window.qn?.version().then(setVersion).catch(() => undefined)
   }, [])
 
-  const versionLabel = `v${version}`
-  const checkUpdateLabel = t('检查更新')
+  const versionLabel = version ? `v${version}` : ''
+  const checkUpdateLabel = [versionLabel, t('检查更新')].filter(Boolean).join(' · ')
   const canCheckUpdates = window.qn?.platform === 'win32' && window.qn.updates
 
   return (
@@ -482,8 +484,8 @@ export function Sidebar({
         <LegacyBanner />
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1.5">
-        <div className="flex max-w-full flex-wrap gap-0.5">
+      <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
+        <div className="flex shrink-0 gap-0.5">
           <IconButton label={t('移动端访问')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
           </IconButton>
@@ -501,21 +503,21 @@ export function Sidebar({
           </IconButton>
           <HelpMenu />
         </div>
-        {version && (canCheckUpdates ? (
+        {canCheckUpdates ? (
           <Tip label={checkUpdateLabel} align="end">
             <button
               type="button"
-              className={`${versionClass} qn-press min-h-6 rounded-md text-qn-muted hover:bg-qn-hover hover:text-qn-text`}
-              aria-label={`${versionLabel} · ${checkUpdateLabel}`}
+              className={`${brandClass} qn-press hover:bg-qn-hover hover:text-qn-text`}
+              aria-label={`QingCode ${checkUpdateLabel}`}
               aria-haspopup="dialog"
               onClick={checkForAppUpdates}
             >
-              {versionLabel}
+              <BrandMark />
             </button>
           </Tip>
         ) : (
-          <span className={`${versionClass} text-qn-dim`} data-qn-tip={versionLabel}>{versionLabel}</span>
-        ))}
+          <span className={brandClass} data-qn-tip={versionLabel || undefined}><BrandMark /></span>
+        )}
       </div>
       <ResizeHandle
         orientation="vertical"
@@ -528,5 +530,14 @@ export function Sidebar({
         onReset={() => setWidth(Number.NaN)}
       />
     </aside>
+  )
+}
+
+function BrandMark() {
+  return (
+    <>
+      <span className="flex h-6 shrink-0 items-center"><Logo size={14} /></span>
+      <span className="flex h-6 shrink-0 items-center">QingCode</span>
+    </>
   )
 }

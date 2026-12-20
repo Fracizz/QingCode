@@ -7,7 +7,7 @@ import { create } from 'zustand'
 import { AGENTS, isAgentKind, type MobileAgentSettings } from './agents'
 import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
-import { useApp } from './store'
+import { syncTerminalNotifications, useApp } from './store'
 import { subscribeTerminalEvents } from './terminalEvents'
 import { readTerminalSeen, saveTerminalSeen } from './terminalPreferences'
 import type { AgentKind, Project } from './types'
@@ -312,6 +312,7 @@ async function syncProject(desktopId: string, project: Pick<Project, 'id' | 'tar
   const previous = useAgentTerminals.getState().projects[key]?.chats
   try {
     const result = await projectRpc<{ terminals?: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId)
+    if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals)
     // 轮询发出后终端页可能刚新建或关闭终端，旧快照不能覆盖新列表。
     if (Array.isArray(result?.terminals) && watches.get(key) === watch && useAgentTerminals.getState().projects[key]?.chats === previous) {
       publishProjectTerminals(desktopId, project, result.terminals)

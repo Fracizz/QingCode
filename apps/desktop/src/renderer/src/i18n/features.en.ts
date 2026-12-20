@@ -624,7 +624,7 @@ export default {
   '每个项目默认显示的对话数': 'Default chats per project',
   '{count}（默认）': '{count} (default)',
   '底栏资源占用': 'Status bar resource usage',
-  '悬停底栏的主机名可查看目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。占用偏高时底栏直接显示数值。关闭后不再采样。': 'Hover over the host name in the status bar to see the target’s CPU and memory usage. Click it for a breakdown by project and agent. Values appear directly in the bar when usage is high. Turn this off to stop sampling.',
+  '在底栏主机名后显示目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。关闭后不再采样。': 'Show the target’s CPU and memory usage after the host name in the status bar. Click it for a breakdown by project and agent. Turn this off to stop sampling.',
   '资源占用刷新间隔': 'Resource usage refresh interval',
   '底栏资源占用与资源面板的采样间隔，仅在窗口可见时采样。': 'How often the status bar and the resource panel sample usage. Sampling runs only while the window is visible.',
   '{count} 秒': '{count} s',

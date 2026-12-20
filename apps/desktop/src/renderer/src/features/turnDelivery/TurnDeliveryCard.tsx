@@ -109,7 +109,7 @@ export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAtte
         </details>}
       </DeliverySection>}
       {checks.length > 0 && <DeliverySection label={t('验证')}>
-        {checks.map(({ command, label, status }) => <PopoverRoot key={command.id}>
+        {checks.map(({ command, label, status }) => <PopoverRoot key={`${command.id}:${label}`}>
           <PopoverTrigger asChild>
             <button type="button" className={rowClass} data-qn-tip={label}>
               <code className="flex-1 truncate" dir="ltr">{label}</code>

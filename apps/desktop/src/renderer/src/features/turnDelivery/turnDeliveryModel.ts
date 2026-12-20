@@ -1,5 +1,6 @@
 import { asyncQuestionAnswerState, isAbsolutePath, joinPath, normalizePath, projectPathKey,
   type ApprovalView, type ItemView, type ThreadView } from '@qn/codex-client'
+import { commandActivity } from './commandActivity'
 
 /** 卡片只用到轮次和条目，终端聊天据此提供等价数据。 */
 export type DeliveryView = Pick<ThreadView, 'items' | 'status' | 'activeTurnId' | 'turns'>
@@ -10,23 +11,6 @@ type Command = Extract<ItemView, { kind: 'command' }>
 type ChangedFile = { path: string; diff?: string }
 type Check = { command: Command; label: string; status: 'running' | 'passed' | 'failed' }
 
-const unixShell = /^(?:\S*[/\\])?(?:bash|sh|zsh)(?:\.exe)?\s+-[il]*c\s+/i
-const powershell = /^"?(?:(?:[a-z]:)?[/\\][^"'\r\n]*[/\\])?(?:pwsh|powershell)(?:\.exe)?"?\s+(?:(?:-NoProfile|-NoLogo|-NonInteractive)\s+)*-Command\s+/i
-const packageManager = /^(?:pnpm|npm|yarn|bun)(?:\.(?:cmd|exe))?(?:\s+(?:(?:--filter|-F|--workspace|-w|--prefix)\s+\S+|-r|--recursive|--workspaces))*(?:\s+(?:run|exec|x))?\s+/
-const checkScript = /^(?:checks?|typecheck|lint|build|test)(?=[:\s]|$)/
-const checkProgram = /^(?:vitest|jest|pytest|tsc|eslint|mypy|ruff\s+check|cargo\s+(?:check|clippy|test|build)|go\s+(?:test|vet|build)|dotnet\s+(?:test|build)|python(?:3)?\s+-m\s+(?:pytest|unittest)|node\s+--test)(?=\s|$)/
-const nonRunningFlags = /(?:^|\s)(?:--help|-h|--version|--dry-run|--listTests|--list-only|--showConfig)(?=\s|$)/
-
-function checkLabel(command: string): string | undefined {
-  const trimmed = command.trim()
-  const unwrapped = trimmed.replace(unixShell, '').replace(powershell, '')
-  const label = unwrapped === trimmed ? trimmed : unwrapped.replace(/^(['"])([\s\S]*)\1$/, '$2').trim()
-  // 一条工具结果只有一个退出码，无法把管道或组合命令的状态归到单项检查。
-  if (/[&|;<>\n\r`]|\$\(/.test(label) || nonRunningFlags.test(label)) return undefined
-  const script = label.replace(packageManager, '')
-  if (checkProgram.test(script) || (script !== label && checkScript.test(script))) return label
-}
-
 export function turnDelivery(view: DeliveryView | undefined, cwd: string): { files: ChangedFile[]; checks: Check[] } {
   if (!view) return { files: [], checks: [] }
   const turn = view.activeTurnId ? view.turns?.findLast(({ id }) => id === view.activeTurnId)
@@ -34,6 +18,8 @@ export function turnDelivery(view: DeliveryView | undefined, cwd: string): { fil
   const remaining = new Set(turn?.itemIds)
   const files = new Map<string, ChangedFile>()
   const checks = new Map<string, Check | null>()
+  // 之后又删掉的临时文件不算交付。
+  const removed = new Set<string>()
   const addFiles = (changes: readonly ChangedFile[]) => {
     for (const change of changes) {
       const path = isAbsolutePath(change.path) ? normalizePath(change.path) : cwd ? joinPath(cwd, change.path) : change.path
@@ -47,15 +33,22 @@ export function turnDelivery(view: DeliveryView | undefined, cwd: string): { fil
     if (item.kind === 'fileChange' && item.status === 'completed') {
       addFiles(item.changes)
     } else if (item.kind === 'command') {
-      // 命令失败也可能已经改了文件。
+      const activity = commandActivity(item, cwd)
+      // 命令失败也可能已经改了文件。CLI 比对工作区得出的改动比命令文本准确，有记录时只用记录。
       if (item.fileChanges) addFiles(item.fileChanges)
-      const label = checkLabel(item.command)
-      const key = JSON.stringify([projectPathKey(item.cwd || cwd), label])
-      if (!label || checks.has(key)) continue
-      if (item.status === 'inProgress') checks.set(key, { command: item, label, status: 'running' })
-      else if (item.status === 'failed' || (item.status === 'completed' && typeof item.exitCode === 'number')) {
-        checks.set(key, { command: item, label, status: item.status === 'failed' || item.exitCode !== 0 ? 'failed' : 'passed' })
-      } else checks.set(key, null)
+      else addFiles(activity.written.filter((path) => !removed.has(projectPathKey(path))).reverse().map((path) => ({ path })))
+      for (const path of activity.removed) removed.add(projectPathKey(path))
+      const failed = activity.checks.filter(({ status }) => status === 'failed')
+      const keys = activity.checks.map((check) => JSON.stringify([projectPathKey(check.cwd), check.label]))
+      // 一串验证失败时无法判断是哪一项，合并成一行；各项之后都重跑过就不再显示。
+      if (failed.length > 1 && keys.some((key) => !checks.has(key))) {
+        checks.set(item.id, { command: item, label: failed.map(({ label }) => label).join(' && '), status: 'failed' })
+      }
+      for (let check = keys.length - 1; check >= 0; check--) {
+        if (checks.has(keys[check]!)) continue
+        const { label, status } = activity.checks[check]!
+        checks.set(keys[check]!, status && (status !== 'failed' || failed.length === 1) ? { command: item, label, status } : null)
+      }
     }
   }
   // 同一目录的同一条命令只保留最近一次结果，优先露出失败的检查。

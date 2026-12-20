@@ -8,7 +8,7 @@ import { useConnectionWarning } from '../calmWarning'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
-import { useApp } from '../store'
+import { syncTerminalNotifications, useApp } from '../store'
 import { backgroundTerminal, focusTerminal, openProjectTerminal, opensNewSession, useTerminalLaunch, type MobileTerminalLaunch } from '../terminalLaunch'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { queuedTerminalDraft, type TerminalChatDraft } from '../terminalChatDraft'
@@ -181,6 +181,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     const revision = openRevision.current
     setLoadingList(true)
     void projectRpc<{ terminals: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId).then((result) => {
+      if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals)
       // 重连时可能同时查列表和启动终端。较早的列表不能覆盖已打开的新终端。
       if (!current) return
       if (revision !== openRevision.current) {

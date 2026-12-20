@@ -10,7 +10,7 @@ import { TargetMetrics } from './TargetMetrics'
 import { targetDisplayName } from './targetName'
 
 /**
- * 主聊底栏与终端对话底栏共用的目标信息：连接状态、目标名、工作目录和 Git 分支。资源占用并入主机名，悬停查看，偏高时才直接显示数值。
+ * 主聊底栏与终端对话底栏共用的目标信息：连接状态、目标名、工作目录和 Git 分支。资源占用紧跟主机名常驻显示。
  * 外层需提供 @container，窄宽度下路径缩成简名、内存缩成百分比。
  */
 export function TargetStatusItems({ targetId, project, cwd, active, compact = false, cliUpdates = false }: {

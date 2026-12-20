@@ -29,6 +29,7 @@ it('主聊、侧聊和终端共用通知开关并带上对话标题，关闭后�
   useAgentTerminals.setState({ links: { local: { 'codex:cli': { termId: 'shell', cwd: 'D:/p' } } } })
   const showChatNotification = vi.fn()
   vi.stubGlobal('window', { qn: { showChatNotification } })
+  vi.stubGlobal('document', { hidden: false, hasFocus: () => false })
   const toggle = (chatNotifications: boolean) => useSettings.setState(({ settings }) => ({
     settings: { ...settings, general: { ...settings.general, chatNotifications } },
   }))
@@ -46,16 +47,35 @@ it('主聊、侧聊和终端共用通知开关并带上对话标题，关闭后�
     complete('long')
     complete('unknown')
     listeners.get('server.evt')!.forEach((send) => send({
-      targetId: 'local', name: 'term.activity', payload: { termId: 'shell', status: { state: 'blocked', kind: 'permission' } },
+      targetId: 'local', name: 'term.activity', payload: { termId: 'shell', status: { state: 'blocked', kind: 'permission' }, agent: { kind: 'codex' } },
     }))
+    // 先按列表校准：已有的完成只作基准，重发不提醒；状态仓库随后更新也不影响新的完成。
+    const entry = { termId: 'shell', cwd: 'D:/p', windows: true, kind: 'codex' as const, startedAt: 1 }
+    const status = (state: 'working' | 'done') => ({ local: { shell: { state, source: 'program' as const } } })
+    const activity = (state: 'working' | 'done') => {
+      listeners.get('server.evt')!.forEach((send) => send({
+        targetId: 'local', name: 'term.activity', payload: { termId: 'shell', status: status(state).local.shell },
+      }))
+      useAgentTerminals.setState({ status: status(state) })
+    }
+    useAgentTerminals.setState({ entries: { local: [entry] }, status: status('done') })
+    activity('done')
+    activity('working')
+    activity('done')
+    activity('done')
     toggle(false)
     complete('after')
-    expect(showChatNotification.mock.calls).toEqual([
-      ['Codex · 本轮对话已完成', '修复 登录'],
-      ['Codex · 本轮对话已完成', '侧聊问题'],
-      ['Codex · 本轮对话已完成', `${'长'.repeat(60)}…`],
-      ['Codex · 本轮对话已完成', undefined],
-      ['终端 · 等待审批', '终端对话'],
+    const terminal = { targetId: 'local', termId: 'shell', agent: 'codex', threadId: 'cli' }
+    expect(showChatNotification.mock.calls.map(([, , link]) => JSON.parse(link))).toEqual([
+      ...['main', 'side', 'long', 'unknown'].map((threadId) => ({ targetId: 'local', agent: 'codex', threadId })), terminal, terminal,
+    ])
+    expect(showChatNotification.mock.calls.map(([body, title]) => [body, title])).toEqual([
+      ['Codex 已完成本轮任务', '修复 登录'],
+      ['Codex 已完成本轮任务', '侧聊问题'],
+      ['Codex 已完成本轮任务', `${'长'.repeat(60)}…`],
+      ['Codex 已完成本轮任务', undefined],
+      ['Codex 等待你审批', '终端对话'],
+      ['Codex 已完成本轮任务', '终端对话'],
     ])
   } finally {
     useSettings.setState(previous)

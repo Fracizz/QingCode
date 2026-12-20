@@ -305,7 +305,7 @@ async function defaultCheckCwd(cwd: string): Promise<void> {
 
 /** 状态的比较键；无状态为空串。 */
 function statusKey(status: TermAgentStatus | undefined): string {
-  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0]) : ''
+  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0, !!status.repeat]) : ''
 }
 
 function confirmedIdle(status: TermAgentStatus | undefined): boolean {
@@ -761,6 +761,8 @@ export class TerminalManager {
     term.cols = cols
     term.rows = rows
     term.passiveAt = this.now()
+    // 连续拖动面板会让 CLI 不停重绘，不能当成在工作，否则停手后会误报完成。
+    term.activity.input(this.now())
     const evt: TermResizedEvt = { termId, cols, rows, by: ctx.clientId }
     this.broadcast(term, 'term.resized', evt)
     return { applied: true, cols, rows }

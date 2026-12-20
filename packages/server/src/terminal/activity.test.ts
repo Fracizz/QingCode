@@ -31,6 +31,17 @@ describe('TerminalActivity', () => {
     expect(activity.busy).toBe(false)
   })
 
+  it('运行途中连续输入或改尺寸不会误判为空闲', () => {
+    const activity = new TerminalActivity()
+    spin(activity, 0, 2000)
+    for (let now = 2100; now <= 7000; now += 100) {
+      activity.input(now)
+      activity.output(now + 20)
+      expect(activity.tick(now + 50)).toBeNull()
+    }
+    expect(activity.tick(7020 + ACTIVITY_IDLE_AFTER_MS)).toBe(false)
+  })
+
   it('用户输入的回显不计为运行', () => {
     const activity = new TerminalActivity()
     for (let now = 0; now <= 3000; now += 200) {
