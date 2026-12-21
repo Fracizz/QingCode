@@ -14,9 +14,12 @@
 - 统一 Codex、Claude 和 Pi 的提问面板，标出推荐项。
 - 选择 Windows 项目目录时默认避开 C 盘，并可切换磁盘。底栏资源面板显示 CPU 频率，软件更新设置并入「关于」页。
 - 电脑版新增 Hub 首次接入指引，附可复制给 AI 的部署提示词。
+- Markdown 文件预览补齐表格网格、代码高亮和标题分级，电脑版支持 README 内嵌的常用 HTML 排版，文件开头的元数据显示为代码块。
+- 对话里的工具组不再随思考开始和结束来回闪动，较长的运行中命令悬停时限制提示高度。
+- 手机输入框在正文中间输入 `/` 也能补全技能。
 - 修复在终端输入后聊天误报未送达或残留旧提示、手机排队消息偶现不发送，以及排序列表里弹层被遮挡的问题。
 
-本版应用代码来自提交 `8287c3b6`。
+本版应用代码来自提交 `7e4e5747`。
 
 ## English
 
@@ -34,6 +37,9 @@
 - Codex, Claude and Pi share one question panel layout that highlights the recommended option.
 - Choosing a project folder on Windows avoids drive C by default and lets you switch drives. The status bar resource panel shows CPU frequency, and software update settings moved to the About page.
 - The desktop app adds a first-time Hub setup guide with a deployment prompt you can copy to an AI assistant.
+- Markdown file previews now show table grids, code highlighting and clear heading levels. Desktop previews support common HTML layout in READMEs, and front matter appears as a code block.
+- Tool groups in chats no longer flicker as reasoning starts and stops, and hovering a long running command shows a height-limited tooltip.
+- The mobile input box completes skills when you type `/` in the middle of a message.
 - Fixed chats wrongly reporting undelivered messages or keeping stale hints after typing in the terminal, queued mobile messages occasionally not being sent, and dialogs in sortable lists being covered.
 
-The app code for this release comes from commit `8287c3b6`.
+The app code for this release comes from commit `7e4e5747`.
