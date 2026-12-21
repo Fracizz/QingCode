@@ -1067,6 +1067,23 @@ body.qn-selecting [data-qn-select-scope] {
   width: 76px;
 }
 
+/* 浏览器工作台断线时的提示，盖在弹窗之上，不拦截操作。 */
+.qn-web-offline {
+  position: fixed;
+  top: 44px;
+  left: 50%;
+  z-index: 100;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  padding: 6px 14px;
+  border: 1px solid var(--color-qn-border);
+  border-radius: 8px;
+  background: var(--color-qn-card);
+  color: var(--color-qn-text);
+  box-shadow: var(--qn-card-shadow);
+  pointer-events: none;
+}
+
 /* 进场页淡出时主界面分区错峰入场。 */
 .qn-shell[data-entered="false"] .qn-enter {
   opacity: 0;

@@ -53,6 +53,7 @@ import { readOnlyLabel, readOnlyReason } from './editModel'
 import type { Tab } from './filesModel'
 import { FileDialogs } from './dialogs'
 import { FileTabs } from './FileTabs'
+import { isOnThisComputer } from '../../lib/webWorkbench'
 
 type ProjectScope = { targetId: string; cwd: string }
 
@@ -338,7 +339,7 @@ export function FilePane({ className, scope, primary = false }: {
                   <MessageSquarePlus size={13} />
                 </IconButton>
               )}
-              {scope && inProject(active) && active.kind === 'file' && active.targetId !== 'local' && !image && (
+              {scope && inProject(active) && active.kind === 'file' && !isOnThisComputer(active.targetId) && !image && (
                 <IconButton label={t('下载远程磁盘文件到本机')} size="sm"
                   onClick={() => void downloadProjectFile(active.targetId, scope.cwd, active.path)}>
                   <Download size={13} />

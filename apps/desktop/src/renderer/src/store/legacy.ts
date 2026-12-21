@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { LegacyDetectResult, LegacyImportResult } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { friendlyError, isNotImplemented } from '../lib/errors'
+import { isWebWorkbench } from '../lib/webWorkbench'
 import { useProjects } from './projects'
 import { useTargets } from './targets'
 
@@ -48,6 +49,8 @@ export const useLegacy = create<LegacyState>((set, get) => ({
   result: null,
 
   detectNow: async (path) => {
+    // 旧版数据只能在电脑上导入。
+    if (isWebWorkbench()) return
     try {
       const detect = await call('legacy.detect', path ? { path } : {})
       set((state) => ({

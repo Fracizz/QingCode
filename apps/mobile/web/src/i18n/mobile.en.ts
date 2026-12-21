@@ -1167,4 +1167,8 @@ export default {
   '对话操作': 'Chat actions',
   '调整侧栏宽度': 'Resize sidebar',
   '查看技能': 'View skill',
+  '完整工作台': 'Full workbench',
+  '在浏览器中使用桌面界面，适合电脑屏幕': 'Use the desktop interface in this browser. Best on a computer screen',
+  '当前地址没有加密。请改用 HTTPS 地址打开本页，再进入完整工作台。': 'This address is not encrypted. Open this page over HTTPS to use the full workbench.',
+  '要在这里使用桌面界面，请在电脑上打开「设置 → 移动端访问 → 已配对设备」，允许这台设备使用完整工作台，然后刷新本页。': 'To use the desktop interface here, go to Settings → Mobile access → Paired devices on the computer, allow this device to use the full workbench, then refresh this page.',
 } satisfies Record<string, string>

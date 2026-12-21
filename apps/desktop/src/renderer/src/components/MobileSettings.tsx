@@ -19,7 +19,7 @@ import {
   type AddressOption,
   type SettingsDraft,
 } from '../lib/mobileSettings'
-import { SwitchField } from '../features/settings/fields'
+import { Switch, SwitchField } from '../features/settings/fields'
 import { useMobile } from '../store/mobile'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
@@ -103,6 +103,7 @@ export function MobileSettings() {
   const retry = useMobile((s) => s.retry)
   const copyInfo = useMobile((s) => s.copyInfo)
   const revoke = useMobile((s) => s.revoke)
+  const setWorkbench = useMobile((s) => s.setWorkbench)
   const regenerate = useMobile((s) => s.regenerate)
   const dismissError = useMobile((s) => s.dismissError)
   const dismissNotice = useMobile((s) => s.dismissNotice)
@@ -506,6 +507,10 @@ export function MobileSettings() {
               {devices.length === 0 ? (
                 <EmptyState>{t('还没有配对设备。请在「直连访问」或「QingCode Hub」中获取配对信息。')}</EmptyState>
               ) : (
+                <>
+                <p className="text-ui-sm text-qn-muted">
+                  {t('「完整工作台」让设备在浏览器中使用桌面界面，可执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的电脑开启，并使用 HTTPS 地址访问。')}
+                </p>
                 <ul className="space-y-1.5">
                   {devices.map((device) => (
                     <li key={device.id} className="flex items-center gap-3 rounded-lg bg-qn-fg/[0.04] px-3 py-2">
@@ -520,6 +525,12 @@ export function MobileSettings() {
                           })}
                         </div>
                       </div>
+                      <div className="flex shrink-0 items-center gap-2 text-ui-sm text-qn-muted">
+                        <span aria-hidden>{t('完整工作台')}</span>
+                        <Switch label={t('允许 {name} 使用完整工作台', { name: translateMessage(device.name) })}
+                          checked={device.workbench === true} disabled={busy !== null}
+                          onChange={(enabled) => void setWorkbench(device.id, enabled)} />
+                      </div>
                       <button
                         className="qn-button-subtle shrink-0 px-2.5 py-1 text-ui-sm text-qn-danger"
                         type="button"
@@ -531,6 +542,7 @@ export function MobileSettings() {
                     </li>
                   ))}
                 </ul>
+                </>
               )}
             </Section>
           </TabsContent>

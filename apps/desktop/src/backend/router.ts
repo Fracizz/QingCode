@@ -71,7 +71,8 @@ export class BackendRouter {
   }>()
   private port: WirePort | null = null
 
-  constructor(private readonly diagnostics?: BackendDiagnostics) {}
+  /** guard 只检查界面发来的请求，抛错即拒绝。后端内部的 invoke 不受限制。 */
+  constructor(private readonly diagnostics?: BackendDiagnostics, private readonly guard?: (method: string) => void) {}
 
   logMobileRecovery(phase: MobileRecoveryPhase, elapsedMs: number, errorCode?: string): void {
     this.diagnostics?.mobileRecovery(phase, elapsedMs, errorCode)
@@ -226,6 +227,7 @@ export class BackendRouter {
       | { ok: false; error: BackendError }
     )
     try {
+      this.guard?.(data.method)
       const result = await this.invoke(data.method, data.params)
       response = { t: 'res', id: data.id, ok: true, result }
     } catch (err) {

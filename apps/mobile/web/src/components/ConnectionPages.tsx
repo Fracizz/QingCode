@@ -12,6 +12,7 @@ import { gatewayAvailable } from '../targetConnection'
 import type { ConnectionStatus } from '../types'
 import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
+import { WorkbenchEntry } from './WorkbenchEntry'
 import { HubConnections } from './HubConnections'
 import { MobileSettings } from './MobileSettings'
 import { PullToRefresh } from './PullToRefresh'
@@ -229,6 +230,7 @@ export function ConnectionsPage() {
             </button>
           )}
         </div>}
+        {browserBuild && !booting && !webRepair && <WorkbenchEntry access={connections[0]?.workbench} />}
         {browserBuild && !booting && <BrowserDesktops />}
       </PullToRefresh>
       {nativeHub && showHub && <HubConnections onClose={() => setShowHub(false)} />}

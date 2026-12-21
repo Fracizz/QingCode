@@ -22,6 +22,7 @@ import type { ConnectCredentials } from '../store/targets'
 import { useTargets } from '../store/targets'
 import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
+import { isWebWorkbench } from '../lib/webWorkbench'
 import { Select } from './primitives'
 import { Checkbox, ErrorNote, IconButton, Modal } from './ui'
 import { CircleCheck, Folder } from 'lucide-react'
@@ -687,9 +688,10 @@ export function TargetForm({
             <div className="flex gap-2">
               <input className="qn-input min-w-0 flex-1" placeholder={t('私钥路径')} value={draft.keyPath}
                 onChange={(e) => patch({ keyPath: e.target.value })} />
-              <IconButton label={t('选择私钥文件')} onClick={() => void pickKey()}>
+              {/* 私钥在运行 QingCode 的电脑上，浏览器无法选取，只能填写路径。 */}
+              {!isWebWorkbench() && <IconButton label={t('选择私钥文件')} onClick={() => void pickKey()}>
                 <Folder size={14} />
-              </IconButton>
+              </IconButton>}
             </div>
           )}
           {!disabled && (draft.authKind === 'password' || draft.authKind === 'key') && (

@@ -9,6 +9,7 @@ import { targetDisplayName } from '../../components/targetName'
 import { agentLabel } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
 import { useTargets } from '../../store/targets'
+import { hostComputerName } from '../../lib/webWorkbench'
 import { agentPrefs, isSettingsAgent } from '../settings/settingsModel'
 import { useSettings } from '../settings/settingsStore'
 import {
@@ -114,7 +115,7 @@ export function AgentCliUpdateStatus() {
   const startable = startableRows(rows)
   const nameOf = (targetId: string) => {
     const entry = ready.find(({ target }) => target.id === targetId)
-    return entry ? (entry.target.kind === 'local' ? t('此电脑') : targetDisplayName(entry.target)) : targetId
+    return entry ? (entry.target.kind === 'local' ? hostComputerName(t('此电脑')) : targetDisplayName(entry.target)) : targetId
   }
   const allDialog = confirmAll && startable.length > 0 ? (
     <AgentUpdateAllDialog
@@ -168,10 +169,10 @@ export function AgentCliUpdateStatus() {
           </div>
           <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-2 pb-2">
             {groups.map(({ target }) => (
-              <section key={target.id} aria-label={target.kind === 'local' ? t('此电脑') : targetDisplayName(target)}>
+              <section key={target.id} aria-label={target.kind === 'local' ? hostComputerName(t('此电脑')) : targetDisplayName(target)}>
                 {showHeadings && (
                   <h3 className="truncate px-2 pb-1 pt-2 text-ui-xs text-qn-muted">
-                    {target.kind === 'local' ? t('此电脑') : targetDisplayName(target)}
+                    {target.kind === 'local' ? hostComputerName(t('此电脑')) : targetDisplayName(target)}
                   </h3>
                 )}
                 <ul>

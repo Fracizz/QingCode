@@ -851,6 +851,34 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
   expect(button('移除图片 a.png')).toBeUndefined()
 })
 
+it('粘贴和拖入的文件上传后放进输入框，剪贴板带文字时按文字粘贴', async () => {
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), dispose() {} }))
+  await mount()
+  flushXterm()
+  const transfer = (type: string, key: 'clipboardData' | 'dataTransfer', files: File[], text = '') => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, key, { value: { files, types: files.length ? ['Files'] : [], getData: () => text } })
+    host.querySelector('.qn-composer')!.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const uploads = () => request.mock.calls.filter(([, method]) => method === 'mobile.term.upload')
+  await act(async () => {
+    expect(transfer('paste', 'clipboardData', [new File(['x'], 'cell.png', { type: 'image/png' })], '表格文字')).toBe(false)
+  })
+  expect(uploads()).toHaveLength(0)
+  await act(async () => {
+    expect(transfer('paste', 'clipboardData', [new File(['x'], 'a.txt')])).toBe(true)
+    await vi.waitFor(() => expect(uploads()).toHaveLength(1))
+  })
+  await act(async () => {
+    expect(transfer('dragover', 'dataTransfer', [new File(['x'], 'b.txt')])).toBe(true)
+    expect(transfer('drop', 'dataTransfer', [new File(['x'], 'b.txt')])).toBe(true)
+    await vi.waitFor(() => expect(uploads()).toHaveLength(2))
+  })
+  expect(chatInput().value).toContain('a.txt')
+  expect(chatInput().value).toContain('b.txt')
+})
+
 it('多张图片按正文引用顺序发送，预览顺序一致，正文不追加附图编号', async () => {
   const send = vi.fn().mockResolvedValue(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))

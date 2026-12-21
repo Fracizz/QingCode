@@ -49,6 +49,7 @@ import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
 import { readLastConversation, restoreLastConversation, trackLastConversation } from './store/lastConversation'
 import { useLegacy } from './store/legacy'
+import { isWebWorkbench } from './lib/webWorkbench'
 import { useProjectSources } from './store/projectSources'
 import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
@@ -227,7 +228,7 @@ export default function App() {
           quickOpen: () => setQuickOpen(true),
           canQuickOpen: () => workspaceReadyRef.current,
           addTarget: () => setTargetForm({ open: true, editing: null }),
-          openMobile: () => openSettings('mobile'),
+          ...(isWebWorkbench() ? {} : { openMobile: () => openSettings('mobile') }),
           checkAgents: () => openAgentCheck(),
         }),
       ),

@@ -12,7 +12,7 @@ import type {
   MobileSettingsInput,
 } from '../../shared/backendApi'
 import { loadOrCreateCertificate, type MobileCertificate } from './cert'
-import { MobileGateway, type RouterGateway } from './gateway'
+import { MobileGateway, type MobileGatewayOptions, type RouterGateway } from './gateway'
 import { HubService, isHubLanAddress } from './hubService'
 import { buildConnectionInfo, formatAddress, parseAddress } from './link'
 import { DeviceStore, deviceFilePath } from './pairing'
@@ -35,6 +35,7 @@ export type MobileServiceOptions = {
   heartbeatMs?: number
   bindHost?: string
   webRoot?: string
+  workbench?: MobileGatewayOptions['workbench']
 }
 
 function describeError(err: unknown): string {
@@ -84,6 +85,7 @@ export class MobileService {
       ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
       ...(options.bindHost ? { bindHost: options.bindHost } : {}),
       ...(options.webRoot ? { webRoot: options.webRoot } : {}),
+      ...(options.workbench ? { workbench: options.workbench } : {}),
     })
     this.hub = new HubService(this.ready ? this.settings.directory : '', cipher, this.desktopName, this.gateway)
   }
@@ -189,6 +191,16 @@ export class MobileService {
       this.assertReady()
       await this.deviceStore.revoke(id)
       this.gateway.disconnectDevice(id)
+    })
+  }
+
+  setDeviceWorkbench(params: { id: string; enabled: boolean }): Promise<void> {
+    const id = typeof params?.id === 'string' ? params.id.trim() : ''
+    if (!id || typeof params.enabled !== 'boolean') throw new RouterError('invalid_params', '设备 id 无效')
+    return this.enqueue(async () => {
+      this.assertReady()
+      if (!await this.deviceStore.setWorkbench(id, params.enabled)) throw new RouterError('not_found', '设备已撤销')
+      if (!params.enabled) this.gateway.closeDeviceWorkbench(id)
     })
   }
 

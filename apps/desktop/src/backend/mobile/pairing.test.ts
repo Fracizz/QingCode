@@ -92,6 +92,25 @@ describe('配对纯逻辑', () => {
 })
 
 describe('DeviceStore', () => {
+  it('完整工作台默认关闭，授权随设备保存，收回和撤销后失效', async () => {
+    const file = deviceFilePath(await tempDir())
+    const store = new DeviceStore(file)
+    const { device } = await store.add({ token: 'c'.repeat(64), name: '浏览器', ip: '127.0.0.1', now: 1 })
+    expect(store.canUseWorkbench(device.id)).toBe(false)
+    expect(await store.setWorkbench('missing', true)).toBe(false)
+    expect(await store.setWorkbench(device.id, true)).toBe(true)
+    expect(await store.list()).toMatchObject([{ id: device.id, workbench: true }])
+
+    const reopened = new DeviceStore(file)
+    await reopened.list()
+    expect(reopened.canUseWorkbench(device.id)).toBe(true)
+    await reopened.setWorkbench(device.id, false)
+    expect(reopened.canUseWorkbench(device.id)).toBe(false)
+    await reopened.setWorkbench(device.id, true)
+    await reopened.revoke(device.id)
+    expect(reopened.canUseWorkbench(device.id)).toBe(false)
+  })
+
   it('持久化摘要、更新在线状态、撤销设备', async () => {
     const dir = await tempDir()
     const file = deviceFilePath(dir)

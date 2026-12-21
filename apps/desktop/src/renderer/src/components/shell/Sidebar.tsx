@@ -36,6 +36,7 @@ import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSe
 import { useSidebarSort } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
 import { useTerminalDockExpanded } from '../../features/terminal/dockState'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
 const LAYOUT_KEY = 'qn-sidebar-workspace-layout'
@@ -486,18 +487,18 @@ export function Sidebar({
 
       <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
         <div className="flex shrink-0 gap-0.5">
-          <IconButton label={t('移动端访问')} size="sm" onClick={onMobile}>
+          {!isWebWorkbench() && <IconButton label={t('移动端访问')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
-          </IconButton>
+          </IconButton>}
           <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>
             <Network size={14} aria-hidden />
             {(sshConnectionFailed || serverUpdatePending) && (
               <StatusDot className={`pointer-events-none absolute right-0.5 top-0.5 forced-colors:outline ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
             )}
           </IconButton>
-          <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>
+          {!isWebWorkbench() && <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>
             <Upload size={14} aria-hidden />
-          </IconButton>
+          </IconButton>}
           <IconButton label={t('设置')} size="sm" onClick={onSettings}>
             <Settings size={14} aria-hidden />
           </IconButton>

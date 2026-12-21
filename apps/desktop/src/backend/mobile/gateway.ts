@@ -1,11 +1,14 @@
 import { randomBytes } from 'node:crypto'
-import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { STATUS_CODES, createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
+import type { Duplex } from 'node:stream'
 import { isIP } from 'node:net'
 import type { TLSSocket } from 'node:tls'
 import type { HubDevice, HubWebStatus } from '../../shared/backendApi'
 import { loadHubWeb } from './hubWeb'
 import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
+import { WORKBENCH_PATH, type WorkbenchAccess } from '../../shared/workbench'
+import type { WorkbenchSession } from '../workbench/session'
 import type { MobileCertificate } from './cert'
 import { MobileWebDownloads, WEB_DOWNLOAD_TICKET_PATH } from './gatewayDownload'
 import { EVENT_HEARTBEAT_MS, MobileEventStreams } from './gatewayEvents'
@@ -16,6 +19,7 @@ import { MobileWebPush } from './gatewayPush'
 import { MobileRpc, type RouterGateway } from './gatewayRpc'
 import { readWebCookie, serveMobileWeb, webCookie, webHostMatches } from './gatewayWeb'
 import { sendMobileWebPage } from './gatewayWebPage'
+import { isSecureWebOrigin, WorkbenchChannels } from './gatewayWorkbench'
 import { formatAddress, normalizeFingerprint } from './link'
 import { MobileOperationReceipts } from './operationReceipts'
 import type { DeviceStore, MobileDevice, PairFailureState } from './pairing'
@@ -39,6 +43,8 @@ export type MobileGatewayOptions = {
   hubWebDirectory?: string
   webPushDirectory?: string
   operationDirectory?: string
+  /** 桌面界面的构建目录与后端会话。缺省时不提供完整工作台。 */
+  workbench?: { root: string; createSession: () => WorkbenchSession }
 }
 
 export class MobileGateway {
@@ -53,6 +59,7 @@ export class MobileGateway {
   private readonly rpc: MobileRpc
   private readonly downloads: MobileWebDownloads
   private readonly webPush: MobileWebPush
+  private readonly workbench: WorkbenchChannels | null
   private listener: MobileGatewayListener | null = null
   private hub: { listener: MobileGatewayListener; fingerprint: string; web?: HubWebStatus } | null = null
   private hubCode: { code: string; expires: number } | null = null
@@ -78,6 +85,11 @@ export class MobileGateway {
       now: this.now,
       isPaired: async (id) => (await options.devices.list()).some((device) => device.id === id),
     })
+    this.workbench = options.workbench ? new WorkbenchChannels({
+      ...options.workbench,
+      isAllowed: (id) => options.devices.canUseWorkbench(id),
+      ...(options.heartbeatMs !== undefined ? { heartbeatMs: options.heartbeatMs } : {}),
+    }) : null
   }
 
   get running(): boolean {
@@ -102,6 +114,7 @@ export class MobileGateway {
     if (this.webOrigin) {
       this.events.closeBrowser(this.webOrigin)
       this.downloads.closeOrigin(this.webOrigin)
+      this.workbench?.closeOrigin(this.webOrigin)
     }
     this.webOrigin = origin
   }
@@ -114,6 +127,7 @@ export class MobileGateway {
       if (origins.has(origin) || origin === this.webOrigin) continue
       this.events.closeBrowser(origin)
       this.downloads.closeOrigin(origin)
+      this.workbench?.closeOrigin(origin)
     }
     this.publicWebOrigins = origins
   }
@@ -130,6 +144,8 @@ export class MobileGateway {
       }
     )
     const http = createHttpServer((req, res) => { void this.handle(req, res, 'http') })
+    https.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'https') })
+    http.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'http') })
     const listener = new MobileGatewayListener(http, https, () => this.webHttpEnabled)
     this.listener = listener
     this.subscribe()
@@ -158,6 +174,7 @@ export class MobileGateway {
       { key: certificate.key, cert: certificate.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000 },
       (req, res) => { void this.handle(req, res, 'hub') }
     )
+    https.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'hub') })
     if (web?.context) https.addContext(new URL(web.status.origin).hostname, web.context)
     const listener = new MobileGatewayListener(createHttpServer(), https, () => false)
     try {
@@ -187,6 +204,7 @@ export class MobileGateway {
     if (hub.web?.ready) {
       this.events.closeBrowser(hub.web.origin)
       this.downloads.closeOrigin(hub.web.origin)
+      this.workbench?.closeOrigin(hub.web.origin)
     }
     this.hubCode = null
     this.clearIfIdle()
@@ -225,17 +243,23 @@ export class MobileGateway {
     this.rpc.clear()
     this.downloads.clear()
     this.webPush.abortDeliveries()
+    this.workbench?.clear()
     this.events.closeAll()
   }
 
   isDeviceOnline(id: string): boolean {
-    return this.events.isConnected(id)
+    return this.events.isConnected(id) || this.workbench?.isConnected(id) === true
+  }
+
+  closeDeviceWorkbench(id: string): void {
+    this.workbench?.closeDevice(id)
   }
 
   disconnectDevice(id: string): void {
     this.rpc.revokeDevice(id)
     this.downloads.revokeDevice(id)
     this.webPush.revoke(id)
+    this.workbench?.closeDevice(id)
     this.terminals.disconnectDevice(id)
     this.events.closeDevice(id)
   }
@@ -244,6 +268,7 @@ export class MobileGateway {
     this.rpc.clear()
     this.downloads.clear()
     this.webPush.revokeAll()
+    this.workbench?.clear()
     this.terminals.clear()
     this.events.closeAll()
   }
@@ -343,6 +368,7 @@ export class MobileGateway {
     const download = path === '/web/download'
     const ticket = WEB_DOWNLOAD_TICKET_PATH.exec(path)?.[1]
     const push = path === '/web/push'
+    if (path === WORKBENCH_PATH.slice(0, -1) || path.startsWith(WORKBENCH_PATH)) return this.handleWorkbench(req, res, path, origin)
     if (path !== '/web/session' && path !== '/web/rpc' && path !== '/web/events' && !download && !ticket && !push) {
       return serveMobileWeb(req, res, path, this.options.webRoot ?? '')
     }
@@ -367,7 +393,7 @@ export class MobileGateway {
       req.resume()
       return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
     }
-    if (openingSession) return sendJson(res, 200, this.webSession(device, fingerprint))
+    if (openingSession) return sendJson(res, 200, this.webSession(device, fingerprint, origin))
     if (path === '/web/session') {
       await this.options.devices.revoke(device.id)
       this.disconnectDevice(device.id)
@@ -380,13 +406,85 @@ export class MobileGateway {
     this.events.open(req, res, device.id, origin)
   }
 
-  private webSession(device: MobileDevice, fingerprint: string) {
+  /** 只有完整工作台使用 WebSocket。浏览器不对它做同源限制，必须核对 Origin。 */
+  private async handleUpgrade(req: IncomingMessage, socket: Duplex, source: 'http' | 'https' | 'hub'): Promise<void> {
+    socket.on('error', () => undefined)
+    const reject = (status: number) => {
+      socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+    }
+    try {
+      if (source === 'hub') markHubRequest(req)
+      const { pathname, searchParams } = new URL(req.url ?? '/', 'http://localhost')
+      const origin = this.webRequestOrigin(req, source === 'http')
+      if (!this.workbench || !origin || pathname !== `${WORKBENCH_PATH}events`) return reject(404)
+      if (req.headers.origin !== origin) return reject(403)
+      const token = readWebCookie(req, origin)
+      const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+      if (socket.destroyed) return
+      if (this.webRequestOrigin(req, source === 'http') !== origin) return reject(404)
+      // 浏览器的 WebSocket 不能带自定义请求头，设备 ID 放在查询参数里核对。
+      if (!device || searchParams.get('device') !== device.id) return reject(401)
+      if (this.workbenchAccess(device, origin) !== 'ready') return reject(403)
+      const status = this.workbench.openSocket(req, socket, { deviceId: device.id, origin }, searchParams)
+      if (status) reject(status)
+    } catch {
+      socket.destroy()
+    }
+  }
+
+  private workbenchAccess(device: MobileDevice, origin: string): WorkbenchAccess {
+    if (!device.workbench) return 'denied'
+    return isSecureWebOrigin(origin) ? 'ready' : 'insecure'
+  }
+
+  private async handleWorkbench(req: IncomingMessage, res: ServerResponse, path: string, origin: string): Promise<void> {
+    const { workbench } = this
+    if (!workbench) return sendError(res, 404, 'not_found', '手机网关路由不存在')
+    const backToMobile = () => { res.writeHead(302, { Location: '/web/', 'Cache-Control': 'no-store' }).end() }
+    // 脚本和样式不含用户数据，与手机网页一样无需登录即可读取。
+    if (path.startsWith(`${WORKBENCH_PATH}assets/`)) return workbench.serveAsset(req, res, path)
+    const page = path === WORKBENCH_PATH || path === WORKBENCH_PATH.slice(0, -1)
+    const action = path.slice(WORKBENCH_PATH.length)
+    if (!page && action !== 'events' && action !== 'send' && action !== 'close') {
+      return sendError(res, 404, 'not_found', '手机网关路由不存在')
+    }
+    if (req.method !== (action === 'send' || action === 'close' ? 'POST' : 'GET')) {
+      return this.methodNotAllowed(res, action === 'send' || action === 'close' ? 'POST' : 'GET')
+    }
+    if (req.method === 'POST' && req.headers.origin !== origin) {
+      return sendError(res, 403, 'forbidden', '请求来源与手机网页版地址不一致')
+    }
+    const token = readWebCookie(req, origin)
+    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+    if (!device || (!page && req.headers['x-qingcode-device'] !== device.id)) {
+      req.resume()
+      return page ? backToMobile() : sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+    }
+    if (this.workbenchAccess(device, origin) !== 'ready') {
+      req.resume()
+      return page ? backToMobile() : sendError(res, 403, 'forbidden', '这台设备未获准使用完整工作台')
+    }
+    if (page) {
+      if (path !== WORKBENCH_PATH) {
+        res.writeHead(308, { Location: WORKBENCH_PATH, 'Cache-Control': 'no-store' }).end()
+        return
+      }
+      return workbench.serveAsset(req, res, path)
+    }
+    const owner = { deviceId: device.id, origin }
+    if (action === 'send') return workbench.send(req, res, owner)
+    if (action === 'close') return workbench.close(req, res, owner)
+    workbench.openEvents(res, owner, new URL(req.url ?? '/', 'http://localhost').searchParams)
+  }
+
+  private webSession(device: MobileDevice, fingerprint: string, origin: string) {
     return {
       id: device.id,
       desktopName: this.options.desktopName,
       version: this.options.version,
       fingerprint,
       createdAt: device.pairedAt,
+      ...(this.workbench?.available ? { workbench: this.workbenchAccess(device, origin) } : {}),
     }
   }
 
@@ -453,7 +551,7 @@ export class MobileGateway {
     if (hub) this.hubCode = null
     this.failures.delete(ip)
     const created = await this.options.devices.add({ name: body.deviceName, ip, now })
-    if (origin) return sendJson(res, 200, this.webSession(created.device, fingerprint), { 'Set-Cookie': webCookie(created.token, origin) })
+    if (origin) return sendJson(res, 200, this.webSession(created.device, fingerprint, origin), { 'Set-Cookie': webCookie(created.token, origin) })
     return sendJson(res, 200, {
       token: created.token,
       desktopName: this.options.desktopName,

@@ -10,6 +10,8 @@ import type { TerminalClipboardPayload, TerminalLocalFile } from '../../shared/t
 declare global {
   interface Window {
     qn: {
+      /** 仅浏览器工作台提供，值为所连电脑的信息。 */
+      web?: { desktopName: string }
       browserPreview?: BrowserPreviewApi
       /** 在当前焦点处粘贴系统剪贴板，等同按下 Ctrl+V。 */
       paste?(): Promise<void>

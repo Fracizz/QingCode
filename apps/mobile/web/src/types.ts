@@ -63,6 +63,8 @@ export type Connection = {
   createdAt: number
   pairingId?: string
   lan?: string
+  /** 网页版能否打开桌面界面。insecure 表示已授权但当前地址没有加密；电脑版本较旧时缺省。 */
+  workbench?: 'ready' | 'insecure' | 'denied'
 }
 
 export type ConnectionStatus = 'unknown' | 'checking' | 'online' | 'offline' | 'mismatch'

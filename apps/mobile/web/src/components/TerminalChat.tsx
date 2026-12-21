@@ -51,7 +51,7 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, subscribeScreen, draft = emptyDraft, setDraft, input,
-  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, queueNewChat, onStartupSettled, uploading, pickImages, uploadImages,
+  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, queueNewChat, onStartupSettled, uploading, pickImages, onFiles, uploadImages,
 }: {
   openFind: RefObject<(() => void) | null>
   historyScope: string
@@ -79,6 +79,8 @@ export function TerminalChat({
   onStartupSettled?: () => void
   uploading: boolean
   pickImages?: () => void
+  /** 浏览器里粘贴或拖入输入框的文件 */
+  onFiles?: (files: File[]) => void
   /** 编辑重发历史消息时上传原图，返回目标机路径。 */
   uploadImages?: (files: File[]) => Promise<string[]>
 }) {
@@ -531,7 +533,7 @@ export function TerminalChat({
                 ...current, text: removePlaceholder(current.text, image.name), images: current.images.filter((item) => item !== image),
               })),
             })),
-            pickImages, uploading,
+            pickImages, onFiles, uploading,
             commandNotice: unsupportedCommand && rejectedCommand === message && !state?.skillsLoading && !blocked && !state?.notice &&
               <Note message={t('请在终端中输入命令。')} actionLabel={t('转到终端')} onAction={onTerminal} />,
           }}

@@ -46,6 +46,7 @@ import { decorationFor } from '../git/gitDecorations'
 import type { StatusTone } from '../git/gitModel'
 import { useGitDecorations } from '../git/useGitDecorations'
 import { downloadProjectFile } from '../workspace/download'
+import { isOnThisComputer } from '../../lib/webWorkbench'
 import { openFile } from '../workspace/openers'
 import { useSetting } from '../settings/settingsStore'
 import { explorerScopeKey, useExplorer } from './explorerStore'
@@ -597,7 +598,7 @@ export function FileExplorer({
             {t('新建文件夹')}
           </ContextMenuItem>
           <ContextMenuSeparator />
-          {targetId !== 'local' && menuPath && menuTarget.current.kind === 'file' && (
+          {!isOnThisComputer(targetId) && menuPath && menuTarget.current.kind === 'file' && (
             <ContextMenuItem icon={<Download size={14} />} onSelect={() => void downloadProjectFile(targetId, root, menuPath)}>
               {t('下载到本机')}
             </ContextMenuItem>

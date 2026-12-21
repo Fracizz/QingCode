@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
+import { fileTransferHandlers } from '../fileTransfer'
 import { copyWithFeedback } from '../clipboard'
 import { attachmentBytes, IMAGE_BYTES, insertFileMention, isDraftImage, MAX_IMAGES, mentionAt, type DraftImage } from '../composerLogic'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -40,6 +41,7 @@ type TerminalComposer = {
   submit: (mode: SendMode) => Promise<void>
   images: readonly { name: string; preview?: string; remove: () => void }[]
   pickImages?: () => void
+  onFiles?: (files: File[]) => void
   uploading: boolean
   commandNotice?: ReactNode
 }
@@ -295,6 +297,16 @@ export function Composer({
     rememberSkills(draftKey, next)
     if (mounted.current) setPickedSkills(next)
   }
+
+  /** 粘贴或拖入的文件。对话只能附带图片，其他文件在终端对话里可用。 */
+  function dropImages(files: File[]) {
+    if (imageUnavailable) return toast(imageUnavailable, { tone: 'warn' })
+    if (images.length >= MAX_IMAGES) return toast(t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }), { tone: 'warn' })
+    void pickImages(files)
+  }
+  const receiveFiles = queuedEdit ? undefined
+    : !terminal ? disabled || sending ? undefined : dropImages
+      : terminal.available && !terminal.uploading ? terminal.onFiles : undefined
 
   async function pickImages(browserFiles?: File[]) {
     if (disabled || imageUnavailable || imagePick.current || images.length >= MAX_IMAGES) return
@@ -613,7 +625,8 @@ export function Composer({
       {images.length > 0 && imageUnavailable && <div className="mb-2 text-xs text-qn-warn">{imageUnavailable}</div>}
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
-      <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}>
+      <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}
+        {...fileTransferHandlers(receiveFiles)}>
         {planMode && (
           <div className="qn-plan-mode" role="status">
             <ListTodo size={15} aria-hidden />

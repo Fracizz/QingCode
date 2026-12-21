@@ -6,6 +6,7 @@ import { Segmented } from '../../features/settings/fields'
 import { cn } from '../../lib/cn'
 import { projectGroupDraft, type ProjectGroupDraft } from '../../lib/projectGroups'
 import { useProjects } from '../../store/projects'
+import { hostComputerName } from '../../lib/webWorkbench'
 import { useProjectSources } from '../../store/projectSources'
 import { Checkbox, ErrorNote, Modal, Spinner } from '../ui'
 import { ProjectHostPicker, type TargetActions } from './TargetSwitcher'
@@ -186,7 +187,7 @@ export function CreateProjectDialog({
                   <span role="status" className="text-ui-sm text-qn-muted tabular-nums">{t('已选 {count} 项', { count: memberPaths.length })}</span>
                 )}
               </div>
-              <ProjectHostPicker selectedTarget={target} onChange={onChangeHost} actions={actions} disabled={saving} localLabel={t('此电脑')} />
+              <ProjectHostPicker selectedTarget={target} onChange={onChangeHost} actions={actions} disabled={saving} localLabel={hostComputerName(t('此电脑'))} />
             </div>
             {hasCandidates ? (
               <>

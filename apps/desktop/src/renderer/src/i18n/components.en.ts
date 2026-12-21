@@ -1061,4 +1061,10 @@ export default {
   '1 条消息排队': '1 message queued',
   '{count} 条消息排队': '{count} messages queued',
   '待发送的消息': 'Messages to send',
+  '完整工作台': 'Full workbench',
+  '允许 {name} 使用完整工作台': 'Allow {name} to use the full workbench',
+  '「完整工作台」让设备在浏览器中使用桌面界面，可执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的电脑开启，并使用 HTTPS 地址访问。':
+    'Full workbench opens the desktop interface in the device\'s browser. It can run terminal commands, edit files, and manage connections, just like sitting at this computer. Turn it on only for your own computers and open it over HTTPS.',
+  '在「{name}」上': 'On {name}',
+  '在「{name}」上添加文件夹': 'Add a folder on {name}',
 } satisfies Record<string, string>

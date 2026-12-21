@@ -269,4 +269,11 @@ export default {
   '更新附加目录失败': 'Failed to update additional folders',
   '回复过长，无法生成图片': 'This reply is too long to copy as an image',
   '对话已切换，请重新打开后发送': 'Chat switched. Reopen it to send',
+  '更新设备权限': 'Updating device permission',
+  '更新设备权限失败': 'Failed to update device permission',
+  '已允许使用完整工作台': 'Full workbench allowed',
+  '已收回完整工作台权限': 'Full workbench permission removed',
+  '内容过大，无法发送到电脑': 'This content is too large to send to the computer',
+  '当前网络不支持 WebSocket，最多同时打开 4 个工作台页面，请先关闭其他页面': 'This network does not support WebSocket, so up to 4 workbench pages can be open. Close another page first',
+  '与电脑的连接已中断，正在重新连接…': 'Lost connection to the computer. Reconnecting…',
 } satisfies Record<string, string>
