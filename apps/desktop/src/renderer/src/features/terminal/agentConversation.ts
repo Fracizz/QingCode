@@ -72,6 +72,7 @@ export function terminalAgentLaunch(settings: AppSettings, targetId: string, req
     ...(request.from ? { from: request.from } : {}),
     ...(request.fork ? { fork: true } : {}),
     ...(request.fork && request.forkName ? { forkName: request.forkName } : {}),
+    ...(request.fork && request.forkAt ? { forkAt: request.forkAt } : {}),
   }
 }
 

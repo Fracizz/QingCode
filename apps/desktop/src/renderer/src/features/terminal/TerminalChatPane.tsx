@@ -9,7 +9,7 @@ import {
   basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
-  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
+  takeTerminalDraft, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -373,9 +373,9 @@ export function TerminalChatPane({
   const waitingForUser = !decision && (state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question')
   const forkTitle = useCallback(() => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
     .find((thread) => thread.id === sessionId && thread.agent === agent)?.title, [targetId, projectCwd, cwd, sessionId, agent])
-  const openFork = useCallback((initialView?: 'chat', draft?: TerminalQueueItem) => {
+  const openFork = useCallback((initialView?: 'chat', draft?: TerminalQueueItem, forkAt?: string) => {
     const seed = draft ? { draft: draft.text, draftFiles: draft.images } : {}
-    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, forkTitle(),
+    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true, ...(forkAt ? { forkAt } : {}) }, forkTitle(),
       initialView || draft ? { ...seed, ...(initialView ? { initialView } : {}) } : undefined)
   }, [targetId, projectCwd, cwd, agent, sessionId, forkTitle])
   const fork = ready && AGENT_CAPABILITIES[agent].fork && isAgentSessionId(sessionId) ? () => openFork() : undefined
@@ -385,17 +385,19 @@ export function TerminalChatPane({
       { draft: item.text, draftFiles: item.images, initialView: 'chat' }),
     continue: fork ? (item) => openFork('chat', item) : undefined,
   } : undefined
-  const forkReplyId = fork && terminalForkReplyId(state)
-  const forkFromMessage = useCallback((id: string) => {
-    if (id === forkReplyId) return () => openFork('chat')
-  }, [forkReplyId, openFork])
+  // 序列化后作依赖：运行中每次更新都会重建列表，位置没变时不重渲染所有消息。
+  const forkPoints = JSON.stringify(fork ? terminalForkPoints(state).map(({ replyId, at }) => [replyId, at]) : [])
+  const forkFromMessage = useMemo(() => {
+    const points = new Map(JSON.parse(forkPoints) as [string, string | null][])
+    return (id: string) => points.has(id) ? () => openFork('chat', undefined, points.get(id) ?? undefined) : undefined
+  }, [forkPoints, openFork])
   // 与主聊侧聊对齐：从当前会话分出 Claude 终端，在右侧以聊天视图打开。
   const sideOwner = JSON.stringify([targetId, termId, sessionId])
   const canSide = sideChat && agent === 'claude' && !!fork
   const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
   const sideExists = useTerminalSideChats((s) => !!s.chats[sideOwner])
-  const sideRequest = (draft?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
-    ...(draft ? { draft } : {}) })
+  const sideRequest = (draft?: string, forkAt?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
+    ...(draft ? { draft } : {}), ...(forkAt ? { forkAt } : {}) })
   // 与主聊一致的 QingCode 本地命令：在客户端执行，不写入 CLI。
   const localCommands = terminalLocalCommands.filter(({ name }) => name !== 'fork' || !!fork)
   const localCommand = (value: string) => !attachments.length && !annotations.length
@@ -767,7 +769,8 @@ export function TerminalChatPane({
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
         <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
-          onSide={canSide && ready ? (quote) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(terminalQuoteText(quote) + '\n\n')) : undefined}
+          onSide={canSide && ready ? (quote, itemId) => void useTerminalSideChats.getState().open(sideOwner,
+            sideRequest(terminalQuoteText(quote) + '\n\n', terminalForkPointAt(state, itemId))) : undefined}
           onAdd={(quote, comment) => {
             const item = { id: String(nextId.current++), quote, comment }
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))

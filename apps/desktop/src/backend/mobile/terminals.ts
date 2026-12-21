@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, isTerminalModelId, isTerminalTaskAction, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
+import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, isTerminalForkPoint, isTerminalModelId, isTerminalTaskAction, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import { readTerminalPrewarm, terminalPrewarmEnabled } from '../../shared/terminalPrewarm'
 import { RouterError } from '../router'
@@ -75,6 +75,10 @@ function parseAgent(value: unknown): Omit<TermAgentLaunch, 'runtime'> | undefine
       const name = normalizeTerminalForkName(value.forkName)
       if (name) launch.forkName = name
     }
+  }
+  if (value.forkAt !== undefined) {
+    if (launch.kind !== 'claude' || !launch.fork || !isTerminalForkPoint(value.forkAt)) throw new RouterError('invalid_params', '分支参数无效')
+    launch.forkAt = value.forkAt
   }
   if (value.newChat === true && !launch.from && AGENT_CAPABILITIES[launch.kind].terminalChat) launch.newChat = true
   // 新建 Claude 会话可带手机记住的模型与强度；续接沿用原会话配置。daemon 会再按版本决定是否传 --effort。

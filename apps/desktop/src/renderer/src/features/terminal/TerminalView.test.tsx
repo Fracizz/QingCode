@@ -1389,6 +1389,48 @@ it.each([false, true])('终端历史编辑和继续保留输入框，回退只�
   }
 })
 
+it('终端聊天从较早的回复新建分支时只继承到该回复', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'older-reply', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'source' }, terminalChat: true,
+  }
+  const forkAt = '10000000-0000-4000-8000-000000000000'
+  const open = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
+    start: () => receive({
+      items: [
+        { kind: 'user', id: 'u1', text: '旧问题' }, { kind: 'agent', id: forkAt + ':block:0', text: '旧回复' },
+        { kind: 'user', id: 'u2', text: '问题' }, { kind: 'agent', id: 'a2', text: '最近回复' },
+      ],
+      forkFromReply: true, history: { hasUser: true, editable: new Set() }, loading: false, hasEarlier: false, sending: false,
+      working: false, blocked: false, writable: true, error: null, notice: null,
+    }),
+    dispose: vi.fn(),
+  }))
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="source" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={() => {}} />
+    </TooltipProvider>))
+    await act(() => host.querySelector(`[data-chat-item="${forkAt}:block:0"] button[aria-label="更多操作"]`)!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === '新建对话继续')!.click())
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      targetId: 'host', cwd: '/work', agent: { kind: 'claude', from: 'source', fork: true, forkAt }, initialView: 'chat',
+    })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    open.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each([false, true])('终端聊天从最近已完成回复继续到新分支（紧凑视图 %s）', async (compact) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

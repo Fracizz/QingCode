@@ -98,6 +98,8 @@ export type AgentCapabilities = {
   terminalPromptStash?: boolean
   /** 交互式 CLI 可在创建终端分支时用 --name 持久化名称的最低版本。 */
   terminalForkNameSince?: string
+  /** 可从终端聊天里较早的回复创建分支，只继承到该回复为止的历史。 */
+  terminalForkFromReply?: boolean
   /** 新建终端会话可用 --effort 指定本次会话思考强度的最低已验证 CLI 版本。 */
   terminalEffortFlagSince?: string
 }
@@ -123,7 +125,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     terminalRewindPicker: true, terminalSideQuestion: true, terminalChatDecisions: true,
     terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortCommand: true, terminalEffortStatusSince: '2.1.304', terminalStopTaskSince: '2.1.353', terminalFastMode: true,
     terminalCommandPicker: true, terminalChatQueue: true,
-    terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalPromptStash: true, terminalForkNameSince: '2.1.76',
+    terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalPromptStash: true, terminalForkNameSince: '2.1.76', terminalForkFromReply: true,
     terminalEffortFlagSince: '2.1.346',
   },
   pi: {

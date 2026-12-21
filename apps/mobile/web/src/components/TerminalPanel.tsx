@@ -579,7 +579,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
           sessionId: chatSessionId, visible: showChat, draft: activeDraft,
           setDraft: (update) => setChatDrafts((current) => ({ ...current, [chatKey]: update(current[chatKey] ?? seedDraft ?? restored ?? { text: '', images: [] }) })),
           onTerminal: () => chooseView('terminal'), onUnsupported: () => chooseView('unsupported'),
-          onContinueInNewChat: fork ? () => void open(fork, 'chat') : undefined,
+          onContinueInNewChat: fork ? (forkAt) => void open(forkAt ? { ...fork, forkAt } : fork, 'chat') : undefined,
           queueNewChat: {
             start: canOpen && selectedAgent && launchable.includes(selectedAgent.kind)
               ? (item) => void open(newTerminalConversation(selectedAgent.kind, 'chat'), 'chat', queuedTerminalDraft(item)) : undefined,

@@ -338,7 +338,7 @@ describe('本地地址检测', () => {
 })
 
 describe('Claude 状态 Hook', () => {
-  function hookManager(options: { hibernateMs?: number; version?: string; sessionId?: string } = {}) {
+  function hookManager(options: { hibernateMs?: number; version?: string; sessionId?: string; forkClaudeSession?: () => Promise<string> } = {}) {
     const handlers: Array<(event: ClaudeHookEvent) => void> = []
     const released: number[] = []
     const versions: Array<string | undefined> = []
@@ -375,6 +375,7 @@ describe('Claude 状态 Hook', () => {
       claudeHooks: channel,
       claudeVersion: async (file) => (file === '/usr/bin/claude' ? options.version ?? '2.1.337' : undefined),
       ...(options.hibernateMs !== undefined ? { hibernateMs: options.hibernateMs } : {}),
+      ...(options.forkClaudeSession ? { forkClaudeSession: options.forkClaudeSession } : {}),
     })
     return { manager, handlers, released, versions, piHandlers }
   }
@@ -1708,6 +1709,27 @@ describe('Claude 状态 Hook', () => {
     pty.emitExit()
     expect(released).toEqual([0])
     expect(c.activity().at(-1)?.status).toEqual({ state: 'idle', source: 'output' })
+  })
+
+  it('从较早的回复分支时先分出到该回复为止的会话再续接，失败时不改为完整分支', async () => {
+    const from = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const branch = '79f01ea0-0ec4-416c-8692-803ff6c76c94'
+    const forkAt = '10000000-0000-4000-8000-000000000000'
+    const forkClaudeSession = vi.fn(async () => branch)
+    const { manager } = hookManager({ version: '2.1.351', forkClaudeSession })
+    const agent = { kind: 'claude', from, fork: true, forkAt, forkName: '排查（分支）' } as const
+    const env = { CLAUDE_CONFIG_DIR: '/cfg' }
+    const opened = await manager.open(req({ agent, env }), makeCtx(1).ctx)
+    expect(forkClaudeSession).toHaveBeenCalledExactlyOnceWith(from, { upToMessageId: forkAt, title: '排查（分支）' }, '/cfg')
+    expect(opened.agent).toEqual({ kind: 'claude', sessionId: branch, from, fork: true, forkName: '排查（分支）' })
+    const command = ptys[0]!.options.args.at(-1)!.replace(/'/g, '')
+    expect(command).toContain(`--resume ${branch}`)
+    for (const flag of ['--fork-session', '--session-id', '--name', from]) expect(command).not.toContain(flag)
+
+    forkClaudeSession.mockRejectedValueOnce(new Error('not found'))
+    await expect(manager.open(req({ agent, env }), makeCtx(1).ctx)).rejects.toMatchObject({ code: 'term_spawn_failed' })
+    expect(ptys).toHaveLength(1)
+    manager.shutdown()
   })
 
   it('Claude 分支启动复用 Hook 探测到的版本，向 CLI 提供新名称', async () => {

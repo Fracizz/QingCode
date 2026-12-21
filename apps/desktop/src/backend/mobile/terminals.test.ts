@@ -134,6 +134,12 @@ describe('手机终端对话模式', () => {
     expect(calls[0]!.params.agent).toEqual({
       kind: 'claude', from: 'abc', fork: true, forkName: '排查（分支）', runtime: { claudePath: '/opt/claude', claudeConfigDir: '/cfg' },
     })
+    const forkAt = '10000000-0000-4000-8000-000000000000'
+    await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'abc', fork: true, forkAt } })
+    expect(calls.findLast(({ method }) => method === 'term.open')!.params.agent).toMatchObject({ from: 'abc', fork: true, forkAt })
+    for (const agent of [{ kind: 'claude', from: 'abc', forkAt }, { kind: 'claude', from: 'abc', fork: true, forkAt: 'a;b' }]) {
+      await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent })).rejects.toMatchObject({ code: 'invalid_params' })
+    }
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'a;b' } })).rejects.toMatchObject({ code: 'invalid_params' })
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'other' } })).rejects.toMatchObject({ code: 'invalid_params' })
   })

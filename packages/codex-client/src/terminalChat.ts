@@ -2,6 +2,7 @@ import { customAnswerEcho, decisionValueAllowed, terminalDecision, type Terminal
 import { ChatQueue } from './terminalQueue'
 import { CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill,
   isTerminalDirective, isTerminalLiveText, terminalSkillInvocation, type TerminalChatSkill } from '../../protocol/src/terminalChat'
+import { isTerminalForkPoint } from '../../protocol/src/agentTerminal'
 import { t, translateMessage } from '../../protocol/src/i18n'
 import { basename } from './fileLocations'
 import { claudeModelName } from './modelText'
@@ -90,6 +91,7 @@ export type TerminalChatState = {
   fastMode?: boolean
   commandPicker?: boolean
   rewindPicker?: boolean
+  forkFromReply?: boolean
   sideQuestion?: boolean
   history?: TerminalHistory
   picker?: TerminalCommandPicker
@@ -341,17 +343,47 @@ export function terminalActiveTurn(items: readonly ItemView[]): { startMs?: numb
   }
 }
 
-/** CLI 分支继承整份已保存的会话，入口只放在最近一次完成的回复下。 */
-export function terminalForkReplyId(state: TerminalChatState | null): string | undefined {
-  if (!state?.history?.hasUser || state.loading || state.error) return undefined
+/** 一条可创建分支的回复。at 是分支位置，缺省时由 CLI 继承全部已保存的历史。 */
+export type TerminalForkPoint = { replyId: string; at?: string }
+
+/** 新一轮从用户消息开始，引导和回答属于当前轮。 */
+const startsTurn = (item: ItemView) => item.kind === 'user' && !item.steering && !item.answeredQuestions?.length
+
+/** 每轮最后一条完成的回复都可创建分支。目标不支持指定位置时只保留最近一条，避免从旧回复分支却带上之后的内容。 */
+export function terminalForkPoints(state: TerminalChatState | null): TerminalForkPoint[] {
+  if (!state?.history?.hasUser || state.loading || state.error) return []
   const { items } = state
   // 运行中的正文可能只是工具执行前的说明，跳过当前用户消息及其后续条目。
-  const end = state.working || state.blocked
-    ? items.findLastIndex((item) => item.kind === 'user' && !item.steering && !item.answeredQuestions?.length) : items.length
+  const end = state.working || state.blocked ? items.findLastIndex(startsTurn) : items.length
+  const points: TerminalForkPoint[] = []
+  let covered = false
   for (let index = end - 1; index >= 0; index--) {
-    const item = items[index]
-    if (item?.kind === 'agent' && !item.streaming && item.text.trim()) return item.id
+    const item = items[index]!
+    if (startsTurn(item)) covered = false
+    if (covered || item.kind !== 'agent' || item.streaming || !item.text.trim()) continue
+    covered = true
+    // 正文条目的 id 由消息 UUID 和内容块序号组成。
+    const at = item.id.split(':block:')[0]
+    const exact = state.forkFromReply && isTerminalForkPoint(at) ? at : undefined
+    // 后面没有新提问时与完整会话一致，仍由 CLI 直接分支，可使用预热的终端。
+    const complete = !points.length && !items.slice(index + 1).some(startsTurn)
+    if (points.length && !exact) continue
+    points.push({ replyId: item.id, ...(exact && !complete ? { at: exact } : {}) })
+    if (!state.forkFromReply) break
   }
+  return points.reverse()
+}
+
+/** 从所选内容提问时的分支位置：取所在轮次的回复，该轮没有回复时取前一轮。正在运行的一轮沿用完整会话。 */
+export function terminalForkPointAt(state: TerminalChatState | null, itemId: string | undefined): string | undefined {
+  if (!state || itemId === undefined) return undefined
+  const { items } = state
+  const selected = items.findIndex(({ id }) => id === itemId)
+  if (selected < 0) return undefined
+  const next = items.findIndex((item, index) => index > selected && startsTurn(item))
+  if (next < 0) return undefined
+  const position = new Map(items.map(({ id }, index) => [id, index]))
+  return terminalForkPoints(state).findLast(({ replyId }) => position.get(replyId)! < next)?.at
 }
 
 /** 发送中的气泡是本地预览。收到主转录后直接使用真实消息，历史和投递核对仍只消费转录。 */
@@ -1479,7 +1511,7 @@ export function createTerminalChat(
       const pending = working || blocked ? pendingReply(page.liveReply, items) : undefined
       const liveReply = pending && pending.id === state.liveReply?.id && pending.text === state.liveReply.text ? state.liveReply : pending
       update({ liveReply, picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
-        history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
+        history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle, forkFromReply: !!page.forkFromReply,
         sideQuestion: !!page.sideQuestion && idle, canStopTask: !!page.stopTask && !!rpc.screenSeq && idle && ready && !blocked, pathMessages: !!page.pathMessages,
         effort, canQueue, canAutoQueue, canRetry, resumeText, resumeImages, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, backgroundTasks, model: page.model,
         launchModel: page.launchModel,

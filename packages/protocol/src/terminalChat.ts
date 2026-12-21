@@ -100,6 +100,8 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 目标允许在原命令的输入版本和发送 ID 下继续选择或确认。 */
   commandPicker?: boolean
   rewindPicker?: boolean
+  /** `term.open` 接受 `agent.forkAt`，可从较早的回复创建分支。旧服务会忽略该字段并继承全部历史，因此须先核对。 */
+  forkFromReply?: true
   sideQuestion?: boolean
   /** 目标允许在空闲时打开 CLI 的 /tasks 面板，停止用户点选的一项后台命令。 */
   stopTask?: true

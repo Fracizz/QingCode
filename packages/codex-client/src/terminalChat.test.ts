@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
-import { claudePrompt, createTerminalChat, terminalCompactAction, terminalChatItems, terminalCommandOptions, terminalInputHints, terminalSubmittingId,
+import { claudePrompt, createTerminalChat, terminalCompactAction, terminalChatItems, terminalCommandOptions, terminalForkPointAt, terminalForkPoints, terminalInputHints, terminalSubmittingId,
   type TerminalChatRpc, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
 
@@ -38,6 +38,27 @@ function fixture(subscribe?: TerminalChatRpc['subscribe'], initial?: TerminalCha
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('每轮的最终回复都可指定位置分支，最近一轮继承完整会话，旧目标只保留最近一条', () => {
+  const uuid = (n: number) => `${n}0000000-0000-4000-8000-000000000000`
+  const reply = (n: number) => ({ kind: 'agent' as const, id: `${uuid(n)}:block:0`, text: `回复 ${n}`, streaming: false })
+  const user = (id: string) => ({ kind: 'user' as const, id, text: id })
+  const state = {
+    history: { hasUser: true, editable: new Set() }, loading: false, error: null, working: false, blocked: false, forkFromReply: true,
+    items: [user('u1'), reply(1), { ...user('steer'), steering: 'currentTurn' }, reply(2), user('u2'), user('u3'), reply(3)],
+  } as unknown as TerminalChatState
+  const points = (extra: Partial<TerminalChatState> = {}) => terminalForkPoints({ ...state, ...extra }).map(({ replyId, at }) => [replyId, at])
+  expect(points()).toEqual([[reply(2).id, uuid(2)], [reply(3).id, undefined]])
+  // 之后还有新提问时，最近完成的回复也要指定位置，否则会带上未完成的一轮。
+  const running = { working: true, items: [...state.items, user('u4'), reply(4)] }
+  expect(points(running)).toEqual([[reply(2).id, uuid(2)], [reply(3).id, uuid(3)]])
+  expect(points({ ...running, forkFromReply: false })).toEqual([[reply(3).id, undefined]])
+
+  const at = (id: string) => terminalForkPointAt({ ...state, ...running }, id)
+  // 引用一轮里的任意消息都从该轮的最终回复分支，没有回复的一轮取前一轮。
+  expect([at('u1'), at(reply(1).id), at('u2'), at('u3'), at(reply(4).id)]).toEqual([uuid(2), uuid(2), uuid(2), uuid(3), undefined])
+  expect(terminalForkPointAt({ ...state, forkFromReply: false }, 'u1')).toBeUndefined()
+})
 
 it('正在生成的回复先于会话文件显示，写入后在同一次更新里换成正式消息', async () => {
   vi.useFakeTimers()

@@ -35,6 +35,8 @@ export type TermAgentLaunch = {
   fork?: boolean
   /** 创建分支时通过官方 CLI 写入的新会话名称 */
   forkName?: string
+  /** 仅 Claude 分支：只继承到这条消息（含）为止的历史，值为会话记录里的消息 UUID。缺省时继承全部已保存的历史 */
+  forkAt?: string
   /** 仅 Claude 新建会话：沿用新对话的模型偏好，经官方 `--model` 只作用于本次会话 */
   model?: string
   /** 仅 Claude：新建会话沿用新对话的思考强度偏好，分支由 daemon 填入来源会话的当前档位，经官方 `--effort` 只作用于本次会话 */
@@ -70,6 +72,13 @@ const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 
 export function isAgentSessionId(value: unknown): value is string {
   return typeof value === 'string' && SESSION_ID_RE.test(value)
+}
+
+const MESSAGE_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+/** 分支位置会交给官方 SDK 在会话记录里查找，只接受消息 UUID。 */
+export function isTerminalForkPoint(value: unknown): value is string {
+  return typeof value === 'string' && MESSAGE_ID_RE.test(value)
 }
 
 /** 官方 CLI 能否在启动时指定新会话的 id（Claude `--session-id`、pi `--session-id`）。 */

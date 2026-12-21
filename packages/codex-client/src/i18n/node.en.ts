@@ -816,6 +816,8 @@ export default {
   'agent.from 不是合法的会话 id': 'agent.from is not a valid session id',
   'agent.fork 必须是布尔值': 'agent.fork must be a boolean',
   'agent.fork 需要同时提供 agent.from': 'agent.fork requires agent.from',
+  'agent.forkAt 只能用于 Claude 分支，且必须是消息 ID': 'agent.forkAt is only allowed for Claude forks and must be a message ID',
+  '无法从这条回复创建分支，请重新打开对话后重试': 'Could not fork from this reply. Reopen the chat and try again.',
   'agent.model 只能用于新建 Claude 会话，且必须是合法的模型 ID': 'agent.model is only allowed for new Claude sessions and must be a valid model ID',
   'agent.effort 只能用于新建 Claude 会话，且必须是官方档位': 'agent.effort is only allowed for new Claude sessions and must be an official level',
   '导出终端内容': 'Export terminal contents',

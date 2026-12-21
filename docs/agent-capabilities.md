@@ -47,7 +47,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | pi RPC 文档没有删除命令。 |
 | 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。 |
 | 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
-| 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 启动期间，终端聊天即可只读翻阅分支创建时已保存的来源历史，CLI 确认新会话后开放输入，随后切到 CLI 写出的分支记录。pi 通过公开会话头识别分支来源，并向两端同步。 |
+| 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 启动期间，终端聊天即可只读翻阅分支创建时已保存的来源历史，CLI 确认新会话后开放输入，随后切到 CLI 写出的分支记录。从较早的回复分支（`terminalForkFromReply`）时，只继承到该回复为止的历史。pi 通过公开会话头识别分支来源，并向两端同步。 |
 | 电脑版侧聊 | ◐ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |
 | 编辑重发 | ◐ | ✓ | ✓ | Codex 与 pi 支持在原会话重发。有前序边界时，Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。 |
 | 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ |  |
@@ -87,7 +87,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 支持正文、引用和已上传附件。新版目标按终端会话保存队列及主轮标识，电脑和手机按版本领取，主轮正常结束后逐条自动发送，聊天隐藏或退到后台时由仍连着终端的一端代发，`term.activity` 与 `term.list` 的 `chatQueue` 摘要让未打开该聊天的电脑接手。声明 `skillDelivery` 的队列也可保存已发现的技能调用，提交前重新核对。目标在技能写出回车时新建轮次标识，后面的消息在技能结束后继续发送。声明 `compactDelivery` 的队列可保存 `/compact`，压缩期间保留原轮标识，完成后继续发送。恢复会话或中断后直接压缩时没有原轮，目标在写出 `/compact` 时新建标识，压缩期间排队的消息同样在完成后发送。轮次无法核对时，终端就绪后可从队首手动发送。回车未确认或领取超时后须核对内容，删除或修改后方可再发。 |
 | 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。引导接受纯文本并核对 CLI 入队。目标声明 `steerImages` 时，队列行也可引导带图片的消息：同一发送 ID 先逐张粘贴图片再写正文，按入队正文开头的 `[Image #N]` 占位个数和其后的正文核对。插入等待中断后再发。目标声明 `clearRestoredPrompt` 时，可核对并清除本次中断造成的纯文本回填。队列行可插入带图片的消息。已发现的单行技能只能插入，中断并确认空闲后按技能提交，不能引导。新版共享队列支持单条领取，旧共享队列须只有一条消息。引导粘贴后未提交的归属 30 秒后释放，不阻塞停止。 |
 | 终端临时提问（`terminalSideQuestion`） | ◐ | — | — | 本项目对 Claude CLI 2.1.331 及以上、`term.chatRead.sideQuestion` 且主会话 Hook 空闲的目标提供 [`/btw 问题`](https://code.claude.com/docs/en/commands)。仅发起端临时显示本次面板，关闭操作只发 Esc。对话历史不加入该问题，不提供 SDK 多轮侧聊。 |
-| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。分支由原生 CLI 续接完整会话，编辑区也可打开原生回退菜单，由用户决定恢复范围。 |
+| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后开启新一轮。出现中断记录后可继续。从最近一轮分支由原生 CLI 续接完整会话，从较早的回复分支见「分支」一行，编辑区也可打开原生回退菜单，由用户决定恢复范围。 |
 | 回复模型标记 | ◐ | ◐ | ◐ | 从 Claude CLI 的 assistant 记录、显式选择的 Claude SDK、pi 或结构化消息本身读取。回复操作菜单将可识别的 Claude ID 显示为选择器使用的简称。缺少模型记录时省略。 |
 | 聊天内查找 | ✓ | ✓ | ✓ | 客户端支持查找消息正文和定位引文来源。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |

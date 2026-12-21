@@ -56,6 +56,10 @@ describe('parseAgentLaunch', () => {
   })
 
   it('只有分支接受名称，换行和控制字符不会进入 CLI 参数', () => {
+    const forkAt = '10000000-0000-4000-8000-000000000000'
+    expect(parseAgentLaunch({ kind: 'claude', from: 'abc', fork: true, forkAt })).toEqual({ kind: 'claude', from: 'abc', fork: true, forkAt })
+    for (const invalid of [{ kind: 'claude', from: 'abc', forkAt }, { kind: 'pi', from: 'abc', fork: true, forkAt },
+      { kind: 'claude', from: 'abc', fork: true, forkAt: 'a;b' }]) expect(() => parseAgentLaunch(invalid)).toThrow()
     expect(parseAgentLaunch({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一\n阶段二\u001b（分支）' }))
       .toEqual({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一 阶段二 （分支）' })
     expect(parseAgentLaunch({ kind: 'claude', from: 'abc', forkName: '续接不能改名' }))
