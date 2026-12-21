@@ -13,7 +13,8 @@ const OPEN_TIMEOUT = 15_000
 const MAX_EVENT_LENGTH = 16 * 1024 * 1024 + 1024
 const MAX_KEEPALIVE_BODY = 16 * 1024
 
-type BrowserSession = { id: string; desktopName: string; version: string; fingerprint: string; createdAt: number }
+type BrowserSession = { id: string; desktopName: string; version: string; fingerprint: string; createdAt: number
+  workbench?: Connection['workbench'] }
 type Stream = { controller: AbortController; body: ReadableStream<Uint8Array>; started: boolean }
 type WebRequest = { method?: string; body?: unknown; deviceId?: string; keepalive?: boolean; eventClient?: string }
 
@@ -66,7 +67,7 @@ export class BrowserGateway implements Gateway {
         const session = readSession(await this.json<BrowserSession>('session'))
         return {
           ...endpoint(this.location), id: session.id, name: session.desktopName, desktopName: session.desktopName,
-          fp: session.fingerprint, createdAt: session.createdAt,
+          fp: session.fingerprint, createdAt: session.createdAt, workbench: session.workbench,
         }
       } catch (error) {
         if (error instanceof NativeRequestError && error.code === 'unauthorized') return null

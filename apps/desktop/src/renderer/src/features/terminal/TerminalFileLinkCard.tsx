@@ -9,6 +9,7 @@ import { floatSurface } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 import { useTargets } from '../../store/targets'
 import type { TerminalFileLinkAction } from './terminalFileLinkActions'
 import type { TerminalFileLinkHover } from './terminalSession'
@@ -108,7 +109,7 @@ function actionRow(action: TerminalFileLinkAction, html: boolean, platform: stri
     preview: { icon: <Eye size={14} />, label: t('在应用内预览'), hint: open },
     run: { icon: <Globe size={14} />, label: t('在网页预览中运行') },
     system: { icon: <ExternalLink size={14} />, label: html ? t('在默认浏览器中打开') : t('用默认程序打开'), hint: system },
-    download: { icon: <Download size={14} />, label: t('下载到本机并打开…'), hint: system },
+    download: { icon: <Download size={14} />, label: isWebWorkbench() ? t('下载') : t('下载到本机并打开…'), hint: system },
     reveal: { icon: <FolderOpen size={14} />, label: revealLabel(platform) },
   }
   return rows[action]

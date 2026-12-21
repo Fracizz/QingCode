@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
+import { fileTransferHandlers } from '../fileTransfer'
 import { copyWithFeedback } from '../clipboard'
 import { attachmentBytes, IMAGE_BYTES, insertFileMention, isDraftImage, MAX_IMAGES, mentionAt, type DraftImage } from '../composerLogic'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -40,6 +41,7 @@ type TerminalComposer = {
   submit: (mode: SendMode) => Promise<void>
   images: readonly { name: string; preview?: string; remove: () => void }[]
   pickImages?: () => void
+  onFiles?: (files: File[]) => void
   uploading: boolean
   commandNotice?: ReactNode
 }
@@ -196,12 +198,15 @@ export function Composer({
   const suggestions = useFileSuggestions(project, mention?.query, selectFile, () => setCaret(null), terminal?.desktopId)
   const slashOpen = suggestionsEnabled && caret === text.length
   const commandQuery = commands && slashOpen ? chatCommandQuery(text) : undefined
-  const skillQuery = skills?.length && slashOpen ? SKILL_QUERY.exec(text)?.[1] : undefined
+  // 技能可插在正文中间：只看光标前的片段；光标后紧跟文字时不弹，避免把后文当成技能名。
+  const caretBefore = suggestionsEnabled && caret !== null && (caret === text.length || /^\s/u.test(text.slice(caret)))
+    ? text.slice(0, caret) : undefined
+  const skillQuery = skills?.length && caretBefore !== undefined ? SKILL_QUERY.exec(caretBefore)?.[1] : undefined
   const terminalQuery = terminal && slashOpen && !terminal.images.length && !annotations.length
     ? /^\s*\/(\S*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
   // 正文中段只补全技能名，内置命令仅在草稿开头有效。
-  const terminalSkillQuery = terminal && slashOpen && canCompleteTerminalSkill(text, terminal.state?.pathMessages)
-    ? /\S\s+\/([^\s/]*)$/u.exec(text)?.[1]?.toLowerCase() : undefined
+  const terminalSkillQuery = terminal && caretBefore !== undefined && canCompleteTerminalSkill(text, terminal.state?.pathMessages)
+    ? /\S\s+\/([^\s/]*)$/u.exec(caretBefore)?.[1]?.toLowerCase() : undefined
   const slashQuery = terminalQuery ?? terminalSkillQuery ?? commandQuery ?? skillQuery
   const commandMatches: SlashEntry[] = [
     ...(terminalQuery === undefined || !terminal ? [] : matchingTerminalCommands(terminal.state, terminalQuery)
@@ -292,6 +297,16 @@ export function Composer({
     rememberSkills(draftKey, next)
     if (mounted.current) setPickedSkills(next)
   }
+
+  /** 粘贴或拖入的文件。对话只能附带图片，其他文件在终端对话里可用。 */
+  function dropImages(files: File[]) {
+    if (imageUnavailable) return toast(imageUnavailable, { tone: 'warn' })
+    if (images.length >= MAX_IMAGES) return toast(t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }), { tone: 'warn' })
+    void pickImages(files)
+  }
+  const receiveFiles = queuedEdit ? undefined
+    : !terminal ? disabled || sending ? undefined : dropImages
+      : terminal.available && !terminal.uploading ? terminal.onFiles : undefined
 
   async function pickImages(browserFiles?: File[]) {
     if (disabled || imageUnavailable || imagePick.current || images.length >= MAX_IMAGES) return
@@ -403,8 +418,10 @@ export function Composer({
     // 原生命令与技能都以 /名字 留在输入框里，命令可接着写参数；只有技能随消息拆成 skill 输入。
     const name = entry.kind === 'native' ? entry.command.name : entry.skill.name
     if (entry.kind === 'skill' && !pickedSkills.some((item) => item.name === name)) updateSkills([...pickedSkills, entry.skill])
-    // 查询词里没有 /，最后一个 / 就是正在输入的片段开头。
-    const next = insertSkillToken(text, terminalQuery !== undefined ? 0 : text.lastIndexOf('/'), text.length, name)
+    // 查询词里没有 /，光标前最后一个 / 就是正在输入的片段开头；整段命令只在光标位于末尾时出现。
+    const before = caretBefore ?? text
+    const next = terminalQuery !== undefined ? insertSkillToken(text, 0, text.length, name)
+      : insertSkillToken(text, before.lastIndexOf('/'), before.length, name)
     onChangeText(next.text)
     setCaret(next.caret)
     requestAnimationFrame(() => {
@@ -608,7 +625,8 @@ export function Composer({
       {images.length > 0 && imageUnavailable && <div className="mb-2 text-xs text-qn-warn">{imageUnavailable}</div>}
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
-      <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}>
+      <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}
+        {...fileTransferHandlers(receiveFiles)}>
         {planMode && (
           <div className="qn-plan-mode" role="status">
             <ListTodo size={15} aria-hidden />

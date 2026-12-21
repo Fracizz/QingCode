@@ -91,12 +91,15 @@
 
 .qn-markdown h1,
 .qn-markdown h2,
-.qn-markdown h3 {
+.qn-markdown h3,
+.qn-markdown h4,
+.qn-markdown h5,
+.qn-markdown h6 {
   font-weight: 600;
   margin: 16px 0 6px;
   line-height: 1.45;
 }
-.qn-markdown > :is(h1, h2, h3):first-child { margin-top: 0; }
+.qn-markdown > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 
 /* 围栏代码沿用外层代码块的排版。 */
 .qn-pre > .qn-inline-code {

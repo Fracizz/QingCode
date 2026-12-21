@@ -5,6 +5,8 @@ export type BackendConfig = {
   electronPath: string
   appVersion: string
   mobileWebRoot: string
+  /** 桌面界面的构建目录，供已授权的浏览器打开完整工作台 */
+  workbenchRoot: string
 }
 
 export const backendConfig: BackendConfig = {
@@ -13,4 +15,5 @@ export const backendConfig: BackendConfig = {
   electronPath: process.env['QN_ELECTRON_PATH'] ?? process.execPath,
   appVersion: process.env['QN_APP_VERSION'] ?? '0.0.1',
   mobileWebRoot: process.env['QN_MOBILE_WEB_ROOT'] ?? '',
+  workbenchRoot: process.env['QN_WORKBENCH_ROOT'] ?? '',
 }

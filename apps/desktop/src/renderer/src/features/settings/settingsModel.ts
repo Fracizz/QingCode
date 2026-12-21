@@ -17,6 +17,7 @@ import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../share
 import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../../../shared/terminalHibernate'
 import { readTerminalPrewarm, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
 import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../../../shared/terminalShortcuts'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
 // 界面元数据与搜索索引也放这里，便于单测覆盖合规文案与过滤规则。
@@ -403,13 +404,16 @@ export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal'
 // i18n-ignore: 名词“连接”与连接按钮的动词同形，英文不同，不能共用词条
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
 
+/** 配对、授权和配置文件只能在电脑上管理，浏览器工作台不显示。 */
+const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer'])
+
 export const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSectionId
   label: string
   description: string
   /** 两种语言的分区名，供命令面板搜索 */
   keywords: readonly string[]
-}> = [
+}> = ([
   { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: 'Agent', description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['agent'] },
@@ -420,7 +424,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'mobile', label: t('移动端访问'), description: t('直连、QingCode Hub 与设备配对'), keywords: ['手机连接', 'hub', '直连', '网页', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、移动端访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'about', label: t('关于'), description: t('版本、软件更新与第三方声明'), keywords: ['关于', 'about', '软件更新', 'software update'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-]
+] as const).filter(({ id }) => !isWebWorkbench() || !DESKTOP_ONLY_SECTIONS.has(id))
 
 export function isSettingsSection(value: unknown): value is SettingsSectionId {
   return SETTINGS_SECTIONS.some((section) => section.id === value)
@@ -743,7 +747,7 @@ export function filterSettings(query: string): SettingsFilter {
     id: section.id,
     itemIds: itemIds.filter((id) => SETTING_ITEMS.some((item) => item.id === id && item.section === section.id)),
   })).filter((section) => section.itemIds.length > 0)
-  return { query: normalized, sections, itemIds, empty: itemIds.length === 0 }
+  return { query: normalized, sections, itemIds, empty: sections.length === 0 }
 }
 
 /** 界面密度只提供 token 钩子，具体 CSS 由宿主在 html[data-density] 下定义。 */

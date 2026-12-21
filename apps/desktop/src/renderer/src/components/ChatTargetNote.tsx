@@ -8,6 +8,7 @@ import { LoadingIcon } from './LoadingIcon'
 import { openSshNodeInstall } from './SshNodeInstallDialog'
 import { SshNodeInstallNotice } from './SshNodeInstallNotice'
 import { targetDisplayName } from './targetName'
+import { hostComputerName } from '../lib/webWorkbench'
 
 const statusClassName = 'mb-3 rounded-lg bg-qn-inset px-3 py-2 text-ui leading-5 text-qn-muted'
 
@@ -21,7 +22,7 @@ export function ChatTargetNote({ targetId, onConnect }: { targetId: string; onCo
   }
   if (state === 'ready') return null
 
-  const name = target ? targetDisplayName(target) : targetId === 'local' ? t('本机') : null
+  const name = target ? targetDisplayName(target) : targetId === 'local' ? hostComputerName(t('本机')) : null
   if (isTargetBusy(state)) {
     const message = state === 'deploying' && name
       ? t('正在准备「{name}」上的服务…', { name })

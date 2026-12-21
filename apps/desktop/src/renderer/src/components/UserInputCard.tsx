@@ -13,10 +13,17 @@ import {
 import { Check } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { useQuestionDraft, type QuestionDraftKey } from './questionDraft'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ChatAnswerField, ChatQuestionOption, ChatRequestButton, ChatRequestCard } from './ChatRequestCard'
+import { MarkdownTable, MarkdownTaskCheckbox } from './MarkdownElements'
 import { twoColumnOptions } from './userInputLayout'
+
+const OPTION_PREVIEW_COMPONENTS: Components = {
+  table: MarkdownTable,
+  input: MarkdownTaskCheckbox,
+  pre: ({ children }) => <pre className="qn-pre qn-scroll">{children}</pre>,
+}
 
 /**
  * 两端共用，回答 Agent 的提问（含 Claude 的 AskUserQuestion、pi 扩展对话框与 MCP 表单）。
@@ -105,7 +112,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
                             <details className="qn-details px-2 py-1.5 text-xs">
                               <summary aria-label={t('预览选项 {option}', { option: option.text })} className="text-qn-muted">{t('预览')}</summary>
                               <div className="qn-markdown qn-scroll mt-1.5 max-h-40 overflow-auto wrap-anywhere">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img', 'a']} unwrapDisallowed>
+                                <ReactMarkdown remarkPlugins={[remarkGfm]} components={OPTION_PREVIEW_COMPONENTS} skipHtml disallowedElements={['img', 'a']} unwrapDisallowed>
                                   {option.preview}
                                 </ReactMarkdown>
                               </div>

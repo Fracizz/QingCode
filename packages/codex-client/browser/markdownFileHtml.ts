@@ -26,6 +26,12 @@ function propertiesFor(element: Element): Record<string, unknown> {
     if (Number.isInteger(width) && width > 0 && width <= 4096) properties.width = width
   }
   if (element.localName === 'details' && element.hasAttribute('open')) properties.open = true
+  if (element.localName === 'td' || element.localName === 'th') {
+    for (const [name, property] of [['colspan', 'colSpan'], ['rowspan', 'rowSpan']] as const) {
+      const span = Number(element.getAttribute(name))
+      if (Number.isInteger(span) && span > 1 && span <= 100) properties[property] = span
+    }
+  }
   return properties
 }
 

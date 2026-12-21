@@ -46,5 +46,6 @@ export function MarkdownFileImage({ src = '', alt, title, targetId, cwd, revisio
   const url = path ? current?.url : /^(?:https?|data):/i.test(src) ? src : null
   if (url === undefined) return <span className="text-qn-muted">{label}</span>
   if (!url || url === failedUrl) return <span className="text-qn-muted" data-qn-tip={title}>{t('{label}（图片加载失败）', { label })}</span>
-  return <img {...props} src={url} alt={alt} data-qn-tip={title} onError={() => setFailedUrl(url)} />
+  // Tailwind 默认把图片设为块级，README 里并排的徽章会各占一行。
+  return <img {...props} className="inline-block align-middle" src={url} alt={alt} data-qn-tip={title} onError={() => setFailedUrl(url)} />
 }

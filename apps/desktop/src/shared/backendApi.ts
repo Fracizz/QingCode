@@ -227,6 +227,8 @@ export type MobileDevice = {
   lastIp: string
   /** 当前持有事件流。来源仍看 lastIp，经 Hub 时为 hub。 */
   online: boolean
+  /** 允许在浏览器打开完整工作台 */
+  workbench?: boolean
 }
 export type MobileDeviceInfo = MobileDevice
 export type MobileConnectionInfo = { text: string; link: string }
@@ -493,6 +495,8 @@ export interface BackendMethods {
   'mobile.webQr': { params: { link: string }; result: { rows: string[] } }
   'mobile.devices': { params: void; result: MobileDevice[] }
   'mobile.revokeDevice': { params: { id: string }; result: void }
+  /** 授予或收回某台设备在浏览器使用完整工作台的权限 */
+  'mobile.setDeviceWorkbench': { params: { id: string; enabled: boolean }; result: void }
   'mobile.regenerateCert': { params: void; result: MobileRegenerateResult }
   'mobile.hubStatus': { params: void; result: HubStatus }
   'mobile.hubLogin': { params: { code: string }; result: HubStatus }

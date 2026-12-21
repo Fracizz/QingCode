@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { readUpdateChecks, saveUpdateCheck, t, updateIntervalOptions } from '@qn/codex-client'
 import { ErrorNote } from '../../components/ui'
 import { checkForAppUpdates } from '../updates/AppUpdateDialog'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 import { Segmented, SettingRow, Switch } from './fields'
 import { settingText } from './settingsModel'
 
@@ -15,6 +16,7 @@ export function UpdateSettings({ visible }: { visible: (id: string) => boolean }
     setError(saved ? null : t('无法保存更新检查设置，请重试。'))
   }
 
+  if (isWebWorkbench()) return null
   if (window.qn?.platform !== 'win32') {
     if (!['softwareUpdate', 'startup', 'periodic', 'intervalDays'].some(visible)) return null
     return (

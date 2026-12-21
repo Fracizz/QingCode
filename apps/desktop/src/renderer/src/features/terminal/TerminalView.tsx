@@ -37,6 +37,7 @@ import { isHtmlPreviewLink, systemFileLinkAction, terminalFileLinkActions, type 
 import { runTerminalFileLinkAction } from './terminalFileLinkRun'
 import type { TerminalSideSeed } from './terminalSideChats'
 import { useTerminalRewindClose } from './useTerminalRewindClose'
+import { isOnThisComputer } from '../../lib/webWorkbench'
 
 type TerminalViewMode = 'terminal' | 'chat' | 'split'
 
@@ -265,7 +266,7 @@ export default function TerminalView({
       displayServer: () => useSettings.getState().appInfo?.displayServer,
       customKey: (event) => terminalKeyForEvent(event),
       onFileLinkHover: fileLink.onLinkHover,
-      onFileLinkSystemOpen: (location) => runFileLinkAction(systemFileLinkAction(targetId === 'local'), location),
+      onFileLinkSystemOpen: (location) => runFileLinkAction(systemFileLinkAction(isOnThisComputer(targetId)), location),
       onFirstContent: () => { if (!waitForNewChat.current) finishLaunch() },
       onScreenParsed: () => screenParsed.current?.(),
     })
@@ -670,7 +671,7 @@ export default function TerminalView({
       {fileLink.hover && terminalVisible && (
         <TerminalFileLinkCard hover={fileLink.hover} cardProps={fileLink.cardProps} onClose={fileLink.close}
           actions={terminalFileLinkActions(fileLink.hover.location,
-            { local: targetId === 'local', browserPreview: Boolean(window.qn?.browserPreview) })}
+            { local: isOnThisComputer(targetId), browserPreview: Boolean(window.qn?.browserPreview) })}
           onAction={(action) => { if (fileLink.hover) runFileLinkAction(action, fileLink.hover.location) }} />
       )}
     </div>

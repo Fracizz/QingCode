@@ -3,6 +3,7 @@ import { t } from '@qn/codex-client'
 import { collapseTerminal, currentTerminalScope, TERMINAL_SHORTCUT, useTerminalDock, useTerminalDockExpanded, useTerminalDockOpen } from '../../features/terminal/dockState'
 import { windowControlsSide } from '../../lib/layout'
 import { transitionLayout } from '../../lib/viewTransition'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useDock } from '../../store/dock'
@@ -30,7 +31,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
   const terminalUsage = useTerminalDock((state) =>
     terminalExpanded && state.activeUsage?.scope === terminalScope ? state.activeUsage : null)
 
-  const side = windowControlsSide(window.qn?.platform)
+  const side = isWebWorkbench() ? null : windowControlsSide(window.qn?.platform)
 
   return (
     <header

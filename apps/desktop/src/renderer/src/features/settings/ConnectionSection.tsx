@@ -10,6 +10,7 @@ import { targetDisplayName } from '../../components/targetName'
 import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
 import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
 import { needsSshPassword, useTargets } from '../../store/targets'
+import { hostComputerName } from '../../lib/webWorkbench'
 import { SettingRow, Switch } from './fields'
 import { settingText } from './settingsModel'
 import { useSettings } from './settingsStore'
@@ -21,7 +22,7 @@ function kindLabel(target: Target): string {
 }
 
 function addressOf(target: Target): string {
-  if (target.kind === 'local') return t('本机进程')
+  if (target.kind === 'local') return hostComputerName(t('本机进程'))
   return `${target.host}:${target.port}`
 }
 

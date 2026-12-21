@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { includeWorkSummary, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
-import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, hasPendingSubmission, isGroupRunning, showsRunningCommand, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
+import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, hasPendingSubmission, isGroupRunning, needsTurnProgress, showsRunningCommand, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
 
 const user = (id: string) => ({ kind: 'user', id, text: 'hi' }) as unknown as ItemView
 const agent = (id: string) => ({ kind: 'agent', id, text: 'ok', streaming: false }) as unknown as ItemView
@@ -66,12 +66,28 @@ describe('groupFlow', () => {
     expect(groupFlow([])).toEqual([])
   })
 
-  it('已结束的空摘要不计入工具组，正在思考的条目仍显示', () => {
+  it('空摘要的思考不计入工具组，单独一条正在思考时仍显示', () => {
     const command = cmd('c')
     expect(groupFlow([think('r', false, '  \n'), command])).toEqual([{ kind: 'item', key: 'c', item: command }])
     const streaming = think('r', true, '')
-    expect(groupFlow([streaming, command])).toEqual([{ kind: 'tools', key: 'tools-r', items: [streaming, command] }])
+    expect(groupFlow([streaming])).toEqual([{ kind: 'item', key: 'r', item: streaming }])
+    expect(groupFlow([streaming, command])).toEqual([{ kind: 'item', key: 'c', item: command }])
+    expect(groupFlow([command, streaming])).toEqual([{ kind: 'item', key: 'c', item: command }])
+    const thought = think('r', true)
+    expect(groupFlow([command, thought])).toEqual([{ kind: 'tools', key: 'tools-c', items: [command, thought] }])
   })
+})
+
+it('工具组里的思考开始或结束时进度行保持显示，单独成行的思考不重复提示', () => {
+  const needs = (...items: ItemView[]) => needsTurnProgress({
+    id: 'thread', status: 'running', activeTurnId: 'turn', items, pendingApprovals: [],
+    turns: [{ id: 'turn', startedAtMs: 1, durationMs: null, itemIds: items.map((item) => item.id) }],
+  }, groupFlow(items))
+  expect(needs(cmd('a'), cmd('b'))).toBe(true)
+  expect(needs(cmd('a'), cmd('b'), think('r', true))).toBe(true)
+  expect(needs(cmd('a'), think('r', true, ''))).toBe(true)
+  expect(needs(cmd('a'), cmd('b'), think('r'))).toBe(true)
+  expect(needs(agent('a'), think('r', true))).toBe(false)
 })
 
 describe('summarizeTools', () => {

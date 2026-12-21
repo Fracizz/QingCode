@@ -8,6 +8,7 @@ import { expect, it, vi } from 'vitest'
 import { useSettings } from '../features/settings/settingsStore'
 import { subscribeOpen } from '../features/workspace/openers'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
+import { TurnStartContext } from './TurnElapsed'
 import { useChatHistory } from './useChatHistory'
 
 const renderCodeBlock = vi.hoisted(() => vi.fn())
@@ -699,7 +700,7 @@ it('处理提示用呼吸星芒，等待时静止，命令组用闪烁的终端�
   }
 })
 
-it('折叠思考组在思考或后续工具运行时沿用呼吸星芒', async () => {
+it('工具组的图标只随工具步骤变化，思考开始或结束时组头不变', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -707,15 +708,19 @@ it('折叠思考组在思考或后续工具运行时沿用呼吸星芒', async (
   const tool = { kind: 'other', id: 'read', type: 'dynamicToolCall', summary: '读取文件' } as const
   const summary = () => host.querySelector('summary')!
   try {
-    await act(() => root.render(<ToolGroup items={[{ ...thought, streaming: true }, { ...tool, status: 'completed' }]} />))
-    expect(summary().querySelector('svg.qn-thinking-indicator')?.getAttribute('width')).toBe('14')
-
-    await act(() => root.render(<ToolGroup items={[
+    for (const step of [
+      { ...tool, status: 'completed' },
       { kind: 'command', id: 'command', command: 'git diff', output: '', status: 'completed' },
-      { ...thought, streaming: true },
-    ]} />))
-    expect(summary().querySelector('svg.qn-thinking-indicator')).not.toBeNull()
-    expect(summary().querySelector('.qn-terminal-cursor')).toBeNull()
+    ] satisfies ItemView[]) {
+      const render = (streaming: boolean) => act(() => root.render(<TurnStartContext.Provider value={Date.now() - 5_000}>
+        <ToolGroup items={[step, { ...thought, streaming }]} />
+      </TurnStartContext.Provider>))
+      await render(false)
+      const settled = summary().innerHTML
+      await render(true)
+      expect(summary().innerHTML).toBe(settled)
+      expect(summary().querySelector('.qn-terminal-cursor')).toBeNull()
+    }
 
     await act(() => root.render(<ToolGroup items={[
       { ...thought, streaming: false },
@@ -724,10 +729,10 @@ it('折叠思考组在思考或后续工具运行时沿用呼吸星芒', async (
       { ...tool, id: 'read-2', status: 'inProgress' },
     ]} />))
     expect(summary().textContent).toBe('思考了 2 次 · 2 个其他步骤')
-    expect(summary().querySelector('svg.qn-thinking-indicator')).not.toBeNull()
+    expect(summary().querySelector('svg[viewBox="0 0 12 12"]')).not.toBeNull()
 
     await act(() => root.render(<ToolGroup items={[{ ...thought, streaming: false }, { ...tool, status: 'completed' }]} />))
-    expect(summary().querySelector('svg.qn-thinking-indicator')).toBeNull()
+    expect(summary().querySelector('svg[viewBox="0 0 12 12"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

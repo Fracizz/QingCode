@@ -43,6 +43,7 @@ const cipher: SecretCipher = {
 }
 
 const PAIR_CODE = 'Pair.Code!'
+const disposeWorkbench = vi.fn()
 const LOCAL_TARGET = { id: 'local' as const, kind: 'local' as const, name: '本机' }
 const SANDBOX_IMAGE_REQUEST = { method: 'mobile.image.preview', params: {
   targetId: 'ssh-93', url: 'sandbox:/mnt/data/sub/preview%20image.png',
@@ -232,6 +233,10 @@ async function startGatewayFixture() {
   const webRoot = join(userData, 'web')
   await mkdir(webRoot)
   await writeFile(join(webRoot, 'index.html'), '<!doctype html><title>QingCode</title>')
+  const workbenchRoot = join(userData, 'workbench')
+  await mkdir(join(workbenchRoot, 'assets'), { recursive: true })
+  await writeFile(join(workbenchRoot, 'index.html'), '<!doctype html><title>工作台</title>')
+  await writeFile(join(workbenchRoot, 'assets', 'index-a1.js'), 'export {}')
   await mkdir(join(webRoot, 'assets'))
   await writeFile(join(webRoot, 'assets', 'index-example.js'), 'export const example = true')
   await writeFile(join(webRoot, 'assets', 'index-example.js.gz'), gzipSync('export const example = true'))
@@ -292,6 +297,7 @@ async function startGatewayFixture() {
     webRoot,
     webPushDirectory: directory,
     operationDirectory: join(directory, 'operations'),
+    workbench: { root: workbenchRoot, createSession: () => ({ attach: () => undefined, dispose: disposeWorkbench }) },
   })
   await gateway.start(0, certificate)
   port = gateway.boundPort ?? 0
@@ -1042,6 +1048,79 @@ describe('手机网关 HTTPS 集成', () => {
       expect((await get('/web/session', renewed)).status).toBe(401)
     } finally {
       gateway?.setWebOrigin('')
+    }
+  })
+
+  it('完整工作台需要单独授权和加密地址，收回授权后立即断开', async () => {
+    const origin = 'https://qingcode.example.test'
+    const host = { Host: 'qingcode.example.test' }
+    gateway!.setWebOrigin(origin)
+    try {
+      const paired = await requestJson('/web/session', 'POST', { code: PAIR_CODE, deviceName: '浏览器' }, undefined, { ...host, Origin: origin })
+      const { id, workbench } = paired.json() as { id: string; workbench: string }
+      expect(workbench).toBe('denied')
+      const web = { ...host, Cookie: paired.headers['set-cookie']![0]!.split(';')[0]!, 'X-QingCode-Device': id }
+      const get = (path: string, headers: Record<string, string> = web) => requestJson(path, 'GET', undefined, undefined, headers)
+      const send = (headers: Record<string, string>) => requestJson('/web/workbench/send', 'POST',
+        { session: 'missing', batch: 1, received: 0, messages: [] }, undefined, headers)
+
+      // 已配对但未授权：页面回到手机界面，接口拒绝。
+      expect((await get('/web/workbench/')).headers.location).toBe('/web/')
+      expect((await get('/web/workbench/events')).status).toBe(403)
+      expect((await send({ ...web, Origin: origin })).status).toBe(403)
+
+      expect(await deviceStore.setWorkbench(id, true)).toBe(true)
+      expect((await get('/web/session')).json()).toMatchObject({ workbench: 'ready' })
+      const page = await get('/web/workbench/')
+      expect(page.text).toContain('工作台')
+      expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+      expect((await get('/web/workbench/', host)).headers.location).toBe('/web/')
+      expect((await get('/web/workbench/assets/index-a1.js', host)).text).toBe('export {}')
+      expect((await get('/web/workbench/assets/..%2findex.html', host)).status).toBe(404)
+      expect((await get('/web/workbench/events', { ...web, 'X-QingCode-Device': 'other' })).status).toBe(401)
+      expect((await send(web)).status).toBe(403)
+      expect((await send({ ...web, Origin: 'https://other.example.test' })).status).toBe(403)
+      expect((await send({ ...web, Origin: origin })).status).toBe(410)
+
+      // WebSocket 不受同源策略保护，来源、设备和授权都要核对。
+      const upgrade = (query: string, headers: Record<string, string>) => new Promise<number>((resolve, reject) => {
+        const req = httpsRequest(httpsOptions(`/web/workbench/events?${query}`, 'GET', { ...headers,
+          Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': Buffer.alloc(16).toString('base64') }))
+        req.on('response', (res) => { res.resume(); resolve(res.statusCode!) })
+        req.on('upgrade', (res, socket) => { socket.destroy(); resolve(res.statusCode!) })
+        req.on('error', reject)
+        req.end()
+      })
+      const socketHeaders = { ...host, Cookie: web.Cookie, Origin: origin }
+      expect(await upgrade(`device=${id}`, { ...host, Cookie: web.Cookie })).toBe(403)
+      expect(await upgrade(`device=${id}`, { ...socketHeaders, Origin: 'https://other.example.test' })).toBe(403)
+      expect(await upgrade('device=other', socketHeaders)).toBe(401)
+      expect(await upgrade(`device=${id}`, { ...host, Origin: origin })).toBe(401)
+      expect(await upgrade(`device=${id}&session=missing&received=0`, socketHeaders)).toBe(410)
+      expect(await upgrade(`device=${id}`, socketHeaders)).toBe(101)
+      await vi.waitFor(() => expect(gateway!.isDeviceOnline(id)).toBe(false))
+      gateway!.closeDeviceWorkbench(id)
+      disposeWorkbench.mockClear()
+
+      const stream = get('/web/workbench/events')
+      await vi.waitFor(() => expect(gateway!.isDeviceOnline(id)).toBe(true))
+      await deviceStore.setWorkbench(id, false)
+      expect(await upgrade(`device=${id}`, socketHeaders)).toBe(403)
+      gateway!.closeDeviceWorkbench(id)
+      expect(JSON.parse((await stream).text.split('\n')[0]!)).toEqual({ session: expect.stringMatching(/^[a-f0-9]{32}$/) })
+      expect(disposeWorkbench).toHaveBeenCalledOnce()
+
+      // 明文地址即使已授权也不开放。
+      await deviceStore.setWorkbench(id, true)
+      gateway!.setWebOrigin('http://qingcode.example.test')
+      const insecure = await requestJson('/web/session', 'POST', { code: PAIR_CODE, deviceName: '明文' }, undefined, { ...host, Origin: 'http://qingcode.example.test' })
+      const plain = insecure.json() as { id: string }
+      await deviceStore.setWorkbench(plain.id, true)
+      const cookie = { ...host, Cookie: insecure.headers['set-cookie']![0]!.split(';')[0]!, 'X-QingCode-Device': plain.id }
+      expect((await get('/web/session', cookie)).json()).toMatchObject({ workbench: 'insecure' })
+      expect((await get('/web/workbench/events', cookie)).status).toBe(403)
+    } finally {
+      gateway!.setWebOrigin('')
     }
   })
 

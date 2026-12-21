@@ -1,5 +1,6 @@
 type SourceNode = {
   type: string
+  value?: string
   tagName?: string
   position?: { start: { line: number }; end: { line: number } }
   properties?: Record<string, unknown>
@@ -18,8 +19,8 @@ export function addMarkdownSourceLines({ wrapText = false } = {}) {
       [markdownSourceEnd]: node.position.end.line,
     }
     if (node.type === 'element') node.properties = { ...node.properties, ...properties }
-    // 桌面划词引用需要记录段落内的原始文本位置。
-    if (wrapText && node.type === 'text') return { type: 'element', tagName: 'span', properties, children: [node] }
+    // 桌面划词引用需要记录段落内的原始文本位置。空白不包裹，否则 HTML 表格的行间换行会变成表格里的 span。
+    if (wrapText && node.type === 'text' && node.value?.trim()) return { type: 'element', tagName: 'span', properties, children: [node] }
     return node
   }
   return (root: SourceNode) => { mark(root) }

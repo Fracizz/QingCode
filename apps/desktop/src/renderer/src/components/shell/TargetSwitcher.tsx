@@ -148,7 +148,7 @@ export function ProjectHostPicker({
   onChange,
   actions,
   disabled,
-  localLabel = t('在此电脑上添加文件夹'),
+  localLabel = window.qn?.web ? t('在「{name}」上添加文件夹', { name: window.qn.web.desktopName }) : t('在此电脑上添加文件夹'),
 }: {
   selectedTarget: Target | undefined
   onChange: (targetId: string) => void

@@ -103,7 +103,7 @@ export function BackgroundTasksPanel({ state, compact, inDeliveryCard, contentWi
             <PopoverRoot open={selectedKey === id} onOpenChange={(open) => choose(open ? task : null)}>
               <PopoverTrigger asChild>
                 <button type="button" className="flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md bg-qn-elevated px-2 py-1 text-start hover:bg-qn-hover focus-visible:outline-qn-outline-hover"
-                  data-qn-tip={label} aria-label={t('查看任务 {name}', { name: label })}>
+                  data-qn-tip-size="compact" data-qn-tip={label} aria-label={t('查看任务 {name}', { name: label })}>
                   {active && state.connected && <LoadingIcon size={11} />}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate" dir="auto">{label}</span>

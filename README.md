@@ -43,6 +43,7 @@ Subscription limits also informed our choice. In [community tests](./docs/claude
 - **Every machine works the same way**: local, SSH, and TLS direct targets all run the same server. Windows targets get the same features as Linux targets.
 - **Chats survive disconnects**: a resident daemon on the target machine hosts chats and terminals. If you close the window or lose the network, the agent keeps running, and you reattach when you reconnect.
 - **Continue on your phone**: the Android app reaches targets through a paired computer, either directly or through a [QingCode Hub](./apps/hub/README.md) you host yourself. You can follow progress, answer approvals, keep sending messages, and open terminals.
+- **Use it in a browser**: open the mobile web app on an iPhone, or authorize another computer to use the desktop interface in its browser. See the [web version guide](./docs/web.en.md).
 - **A practical dev loop**: file tree and editor, diffs, a Git panel, tabbed terminals, run configurations, and scheduled tasks all sit in one window.
 - **Official programs only**: QingCode drives the official Claude, Codex, or pi program that you install and authenticate on the target machine before starting a chat. QingCode ships no model and proxies no requests. You handle approvals.
 
@@ -87,6 +88,7 @@ All screenshots show demo data in the development preview.
 | Run configurations | Compatible with `.qingcode/run.json`. Start or stop a group of services in one click |
 | Scheduled tasks | Per-project daily, weekday, or weekly prompts for Codex, Claude, and pi, executed on the target machine. Also supports quota warm-up for Codex and Claude, and using Codex reset credits before they expire |
 | Mobile | QR pairing with multiple saved computers, over a direct connection or a self-hosted Hub. The phone supports chat, read-only browsing and downloading of project files, terminals, theme, and font size |
+| Web version | Served by the desktop app, with no client to install. The mobile web app suits iPhones and other phones. The full workbench brings the desktop interface to a computer's browser over HTTPS, with per-device authorization. See the [web version guide](./docs/web.en.md) |
 | Interface | Dark, Gray, and Light themes, Chinese and English UI, a command palette, and settings import and export |
 
 See the [Agent capability matrix](docs/agent-capabilities.md) for per-agent coverage and [Desktop vs. mobile](docs/client-capabilities.md) for platform differences. Both documents are in Chinese.

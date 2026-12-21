@@ -3,6 +3,7 @@ import { MobileService } from './mobile/service'
 import { encodePairQr } from './mobile/pairQr'
 import { RouterError, type BackendRouter } from './router'
 import { defaultSecretCipher } from './secretStore'
+import { createWorkbenchSession } from './workbench/session'
 
 let service: MobileService | null = null
 let startup: Promise<void> = Promise.resolve()
@@ -19,6 +20,9 @@ export function registerMobileMethods(router: BackendRouter): void {
     cipher: defaultSecretCipher(),
     version: backendConfig.appVersion,
     webRoot: backendConfig.mobileWebRoot,
+    ...(backendConfig.workbenchRoot ? {
+      workbench: { root: backendConfig.workbenchRoot, createSession: () => createWorkbenchSession(router) },
+    } : {}),
   })
   service = current
 
@@ -50,6 +54,7 @@ export function registerMobileMethods(router: BackendRouter): void {
     if (!id) throw new RouterError('invalid_params', '设备 id 无效')
     return current.revokeDevice({ id })
   })
+  router.register('mobile.setDeviceWorkbench', (params) => current.setDeviceWorkbench(params))
   router.register('mobile.regenerateCert', () => current.regenerateCert())
 
   const currentStartup = ready.then(() => current.start()).catch(() => undefined)
