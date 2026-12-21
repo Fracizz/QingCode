@@ -6,10 +6,25 @@ import { LoadingIcon } from '../../components/LoadingIcon'
 import { StatusDot } from '../../components/StatusDot'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
+import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
-import { fileKind } from './fileLinks'
+import { useTargets } from '../../store/targets'
+import { canRevealInExplorer, revealInExplorer } from '../explorer/revealInExplorer'
+import { basename, fileKind } from './fileLinks'
 import { tabLabel, type Tab } from './filesModel'
 import { useFiles } from './filesStore'
+
+async function copyWithNotice(text: string, confirmation: string): Promise<void> {
+  useTargets.setState({ notice: await copyText(text) ? confirmation : t('复制失败') })
+}
+
+/** 独立成组件，菜单打开时才按当前项目判断能否定位。 */
+function RevealTabItem({ tab }: { tab: Tab }) {
+  if (tab.kind !== 'file' || !canRevealInExplorer(tab.targetId, tab.path)) return null
+  return <ContextMenuItem onSelect={() => revealInExplorer(tab.targetId, tab.path)}>
+    {t('在资源管理器中定位')}
+  </ContextMenuItem>
+}
 
 export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | undefined }) {
   const activate = useFiles((state) => state.activate)
@@ -96,6 +111,17 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
               </ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem onSelect={() => closeTabs(tabs)}>{t('关闭全部标签')}</ContextMenuItem>
+              {/* 审阅标签对应整个目录，没有单个文件可复制。 */}
+              {!tab.review && <>
+                <ContextMenuSeparator />
+                <RevealTabItem tab={tab} />
+                <ContextMenuItem onSelect={() => void copyWithNotice(basename(tab.path), t('已复制文件名'))}>
+                  {t('复制文件名')}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => void copyWithNotice(tab.path, t('已复制路径'))}>
+                  {t('复制文件路径')}
+                </ContextMenuItem>
+              </>}
             </ContextMenuContent>
           </ContextMenu.Root>
         })}
