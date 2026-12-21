@@ -997,6 +997,8 @@ export default {
   '让 Agent 同时读写同一主机上的其他目录，并加载其中的技能': 'Let the agent also read and write other folders on this host and load their skills',
   '附加目录（{count}）': 'Additional folders ({count})',
   '附加目录…': 'Additional folders…',
+  '目录与项目组': 'Folders and group',
+  '主机 · {name}': 'Host · {name}',
   '创建项目组': 'Create project group',
   '创建方式': 'How to create',
   '选择文件夹': 'Choose folder',

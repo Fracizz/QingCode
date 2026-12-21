@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, Server, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { projectAvatarSlot, projectThreadPreview, projectThreadRevealPages, threadDisplayStatus, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
@@ -21,7 +21,7 @@ import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi, type ThreadListReveal } from '../../store/ui'
 import { Collapse } from '../Collapse'
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger, MenuTrigger } from '../primitives'
 import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton, Spinner } from '../ui'
@@ -294,7 +294,6 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
           activateProject()
           setExpanded(project, !expanded)
         }}
-        onToggle={() => setExpanded(project, !expanded)}
         onNewDraft={newDraft}
         onWorktrees={() => setWorktreesOpen(true)}
         sortProps={sort?.handle(index)}
@@ -342,7 +341,6 @@ function ProjectRow({
   listId,
   hasRunningSessions,
   onTitleClick,
-  onToggle,
   onNewDraft,
   onWorktrees,
   sortProps,
@@ -359,7 +357,6 @@ function ProjectRow({
   listId: string
   hasRunningSessions: boolean
   onTitleClick: () => void
-  onToggle: () => void
   onNewDraft: () => void
   onWorktrees: () => void
   sortProps?: SidebarSortProps
@@ -419,6 +416,8 @@ function ProjectRow({
 
   const shortcut = (event: KeyboardEvent) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return
+    // 子菜单的按键会沿 React 树冒泡上来，那里没有显示这些快捷键，不处理。
+    if (!event.currentTarget.contains(event.target as Node)) return
     const key = event.key.toLowerCase()
     const action =
       key === 'p' ? () => togglePin(project.id) : key === 'e' ? () => beginRename() : key === 'c' ? copyPath : null
@@ -432,6 +431,17 @@ function ProjectRow({
     setEditing(true)
   }
   const copyPath = () => void copyText(project.path)
+  const extraDirsItem = (
+    <MenuItem
+      icon={<FolderPlus size={14} />}
+      data-qn-tip={t('让 Agent 同时读写同一主机上的其他目录，并加载其中的技能')}
+      onSelect={() => setExtraDirsOpen(true)}
+    >
+      {project.extraDirs?.length
+        ? t('附加目录（{count}）', { count: project.extraDirs.length })
+        : t('附加目录…')}
+    </MenuItem>
+  )
 
   return (
     <div
@@ -497,39 +507,12 @@ function ProjectRow({
             side="right"
             align="start"
             hideWhenDetached
-            className="qn-scroll min-w-52 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto"
+            className="qn-scroll min-w-52 max-w-64 max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto"
             onKeyDown={shortcut}
             onCloseAutoFocus={(event) => {
               if (manageThreadsOpen || extraDirsOpen) event.preventDefault()
             }}
           >
-            <MenuItem icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />} onSelect={onToggle}>
-              {expanded ? t('收起') : t('展开')}
-            </MenuItem>
-            <MenuItem icon={<ListChecks size={14} />} onSelect={() => setManageThreadsOpen(true)}>
-              {t('批量管理')}
-            </MenuItem>
-            <MenuItem icon={<GitBranch size={14} />} disabled={targetState !== 'ready' || !project.trusted} onSelect={onWorktrees}>
-              {t('独立工作区')}
-            </MenuItem>
-            <MenuItem icon={pinned ? <PinOff size={14} /> : <Pin size={14} />} hint="P" onSelect={() => togglePin(project.id)}>
-              {pinned ? t('取消置顶') : t('置顶')}
-            </MenuItem>
-            <MenuItem icon={<Pencil size={14} />} hint="E" onSelect={beginRename}>
-              {t('重命名')}
-            </MenuItem>
-            <MenuItem icon={<Copy size={14} />} hint="C" onSelect={copyPath}>
-              {t('复制路径')}
-            </MenuItem>
-            <MenuItem
-              icon={<FolderTree size={14} />}
-              data-qn-tip={t('让 Agent 同时读写同一主机上的其他目录，并加载其中的技能')}
-              onSelect={() => setExtraDirsOpen(true)}
-            >
-              {project.extraDirs?.length
-                ? t('附加目录（{count}）', { count: project.extraDirs.length })
-                : t('附加目录…')}
-            </MenuItem>
             {!project.trusted && (
               <MenuItem
                 icon={<ShieldCheck size={14} />}
@@ -539,19 +522,67 @@ function ProjectRow({
                 {t('信任项目')}
               </MenuItem>
             )}
-            {!project.group && (
-              <MenuItem
-                icon={<FolderTree size={14} />}
-                data-qn-tip={t('选择同一主机上的其他项目，一起组成项目组')}
-                onSelect={() => useUi.getState().requestProjectGroup(project.targetId, project.path)}
-              >
-                {t('组成项目组…')}
-              </MenuItem>
+            <MenuItem icon={pinned ? <PinOff size={14} /> : <Pin size={14} />} hint="P" onSelect={() => togglePin(project.id)}>
+              {pinned ? t('取消置顶') : t('置顶')}
+            </MenuItem>
+            <MenuItem icon={<Pencil size={14} />} hint="E" onSelect={beginRename}>
+              {t('重命名')}
+            </MenuItem>
+            <MenuItem icon={<Copy size={14} />} hint="C" onSelect={copyPath}>
+              {t('复制路径')}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem icon={<ListChecks size={14} />} onSelect={() => setManageThreadsOpen(true)}>
+              {t('批量管理')}
+            </MenuItem>
+            <MenuItem icon={<GitBranch size={14} />} disabled={targetState !== 'ready' || !project.trusted} onSelect={onWorktrees}>
+              {t('独立工作区')}
+            </MenuItem>
+            {/* 项目组自身只有附加目录可选，直接显示，不为单个操作多套一级。 */}
+            {project.group && !project.groupId ? extraDirsItem : (
+              <MenuSub>
+                <MenuSubTrigger icon={<FolderTree size={14} />}>{t('目录与项目组')}</MenuSubTrigger>
+                <MenuSubContent>
+                  {extraDirsItem}
+                  {!project.group && (
+                    <MenuItem
+                      icon={<FolderTree size={14} />}
+                      data-qn-tip={t('选择同一主机上的其他项目，一起组成项目组')}
+                      onSelect={() => useUi.getState().requestProjectGroup(project.targetId, project.path)}
+                    >
+                      {t('组成项目组…')}
+                    </MenuItem>
+                  )}
+                  {project.groupId && (
+                    <MenuItem icon={<FolderOutput size={14} />} data-qn-tip={t('项目保留，回到顶层显示')} onSelect={() => void leaveGroup(project)}>
+                      {t('移出项目组')}
+                    </MenuItem>
+                  )}
+                </MenuSubContent>
+              </MenuSub>
             )}
-            {project.groupId && (
-              <MenuItem icon={<FolderOutput size={14} />} data-qn-tip={t('项目保留，回到顶层显示')} onSelect={() => void leaveGroup(project)}>
-                {t('移出项目组')}
-              </MenuItem>
+            {hostActions && (
+              <MenuSub>
+                <MenuSubTrigger icon={<Server size={14} />}>{t('主机 · {name}', { name: targetName })}</MenuSubTrigger>
+                <MenuSubContent>
+                  {!targetActive && (
+                    <MenuItem icon={<Wifi size={14} />} onSelect={() => hostActions.onConnect(project.targetId)}>
+                      {t('连接')}
+                    </MenuItem>
+                  )}
+                  {targetActive && targetKind !== 'local' && (
+                    <MenuItem icon={<Unplug size={14} />} onSelect={() => hostActions.onDisconnect(project.targetId)}>
+                      {t('断开')}
+                    </MenuItem>
+                  )}
+                  <MenuItem icon={<FolderPlus size={14} />} onSelect={() => openPicker(project.targetId)}>
+                    {t('添加项目')}
+                  </MenuItem>
+                  <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => void collapseAll(project.targetId)}>
+                    {t('收起全部对话')}
+                  </MenuItem>
+                </MenuSubContent>
+              </MenuSub>
             )}
             <MenuSeparator />
             <MenuItem icon={<EyeOff size={14} />} data-qn-tip={t('可在项目管理中恢复显示')} onSelect={() => void setHidden(project, true)}>
@@ -560,26 +591,6 @@ function ProjectRow({
             <MenuItem icon={<X size={14} />} data-qn-tip={t('移除项目及其信任，保留磁盘文件')} onSelect={() => void remove(project.id)}>
               {t('移除项目')}
             </MenuItem>
-            {hostActions && <>
-              <MenuSeparator />
-              <MenuLabel className="truncate">{targetName}</MenuLabel>
-              {!targetActive && (
-                <MenuItem icon={<Wifi size={14} />} onSelect={() => hostActions.onConnect(project.targetId)}>
-                  {t('连接')}
-                </MenuItem>
-              )}
-              {targetActive && targetKind !== 'local' && (
-                <MenuItem icon={<Unplug size={14} />} onSelect={() => hostActions.onDisconnect(project.targetId)}>
-                  {t('断开')}
-                </MenuItem>
-              )}
-              <MenuItem icon={<FolderPlus size={14} />} onSelect={() => openPicker(project.targetId)}>
-                {t('添加项目')}
-              </MenuItem>
-              <MenuItem icon={<ChevronsDownUp size={14} />} onSelect={() => void collapseAll(project.targetId)}>
-                {t('收起全部对话')}
-              </MenuItem>
-            </>}
           </MenuContent>
         </Menu>
       </span>
