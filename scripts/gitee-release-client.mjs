@@ -7,18 +7,18 @@ const uploadTimeoutSeconds = 1800
 export function giteeReleaseClient(repository, token) {
   const api = `https://gitee.com/api/v5/repos/${repository}`
 
-  async function request(path, { json, allowMissing = false } = {}) {
+  async function request(path, { json, method = json ? 'POST' : 'GET', allowMissing = false } = {}) {
     const url = new URL(api + path)
     // 沿用归档发行流程使用的 Gitee v5 认证和表单格式，错误仅报告不含令牌的路径。
     url.searchParams.set('access_token', token)
     const response = await fetch(url, {
-      method: json ? 'POST' : 'GET', headers: { Accept: 'application/json' },
+      method, headers: { Accept: 'application/json' },
       body: json ? new URLSearchParams(Object.entries(json)) : undefined,
       redirect: 'error', signal: AbortSignal.timeout(30_000),
     })
     if (response.status === 404 && allowMissing) return undefined
-    if (!response.ok) throw new Error(`Gitee ${json ? 'POST' : 'GET'} ${path} failed (HTTP ${response.status})`)
-    return response.json()
+    if (!response.ok) throw new Error(`Gitee ${method} ${path} failed (HTTP ${response.status})`)
+    return response.status === 204 ? undefined : response.json()
   }
 
   async function upload(path, file) {

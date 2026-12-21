@@ -50,7 +50,7 @@ python scripts/package_hub.py 0.0.7-beta.67 <输出目录> next-v0.0.7-beta.67
 
 Windows 和 Android 默认检查 [QingCode 的 Gitee 镜像](https://gitee.com/FrancizTest_admin/qing-code/releases)。构建其他镜像时，用环境变量 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定其 `owner/repo`。GitHub Actions 使用同名仓库变量。本地用 `scripts/qn-package.py` 打包时，它会把该配置传给 Windows 构建机。中文界面在同一个版本可从两处下载时，优先展示 Gitee。
 
-`QingCode Next Gitee Mirror` 使用既有的 `GITEE_TOKEN` 仓库密钥。流水线等到 GitHub 发行版公开、Windows 和 Android 附件齐全，而且 Gitee 上的发行标签与 GitHub 一致后，再上传附件和双语升级说明。Windows 安装包超过单附件大小时会切成分片，客户端校验合并后的文件。两个发布源使用同一份安装包。手动补发时，用 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定镜像，用 `GITEE_ACCESS_TOKEN` 提供发布令牌。
+`QingCode Next Gitee Mirror` 使用既有的 `GITEE_TOKEN` 仓库密钥。流水线等到 GitHub 发行版公开、Windows 和 Android 附件齐全，而且 Gitee 上的发行标签与 GitHub 一致后，再上传附件和双语升级说明。Windows 安装包超过单附件大小时会切成分片，客户端校验合并后的文件。两个发布源使用同一份安装包。同一标签指向新提交后重新发布时，脚本先删除 Gitee 上由旧提交构建的发行版，再上传新附件。手动补发时，用 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定镜像，用 `GITEE_ACCESS_TOKEN` 提供发布令牌。
 
 ```sh
 node scripts/publish-gitee-release.mjs next-v0.0.5-beta.47 release

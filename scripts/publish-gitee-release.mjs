@@ -58,8 +58,15 @@ async function main() {
 
   const staging = await mkdtemp(join(tmpdir(), 'qn-gitee-release-'))
   try {
-    const release = await request(`/releases/tags/${encodeURIComponent(tag)}`, { allowMissing: true }) ??
-      await request('/releases', { json: {
+    let release = await request(`/releases/tags/${encodeURIComponent(tag)}`, { allowMissing: true })
+    // 同一版本换提交重新发布时，旧附件与新包同名，先删除旧发行版，避免混用两次构建的分片。
+    if (Number.isSafeInteger(release?.id) && release.tag_name === tag &&
+        /^[0-9a-f]{40}$/.test(release.target_commitish) && release.target_commitish !== revision) {
+      console.log(`Replacing Gitee release ${tag} built from ${release.target_commitish.slice(0, 8)}`)
+      await request(`/releases/${release.id}`, { method: 'DELETE' })
+      release = undefined
+    }
+    release ??= await request('/releases', { json: {
         tag_name: tag, name: `QingCode Next ${version}`, body: notes,
         prerelease: version.includes('-beta.'), target_commitish: revision,
       } })
