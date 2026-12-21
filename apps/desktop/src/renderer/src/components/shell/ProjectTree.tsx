@@ -32,7 +32,7 @@ import { revealRowCentered } from './revealScroll'
 import { startConversation } from '../../features/terminal/agentConversation'
 import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
 import { isTerminalRunning } from '../../features/terminal/terminalStatus'
-import { useExpandedTerminalId, useProjectLaunches, useTerminalDockExpanded } from '../../features/terminal/dockState'
+import { openDraft, useExpandedTerminalId, useProjectLaunches, useTerminalDockExpanded } from '../../features/terminal/dockState'
 
 const noThreads: ThreadSummary[] = []
 
@@ -322,7 +322,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
         const saved = await projects.add(targetId, cwd, existing?.trusted ?? true,
           label ?? existing?.name ?? t('{project} · 独立工作区 {id}', { project: project.name, id: worktree.id.slice(0, 8) }))
         if (!saved) return false
-        useCodex.getState().startDraft()
+        openDraft()
         projects.setExpanded(saved, true)
         return true
       }} />}

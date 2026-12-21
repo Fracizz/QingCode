@@ -118,6 +118,7 @@ export default {
   '显示隐藏文件': 'Show hidden files',
   '文件树': 'File tree',
   '在文件树中定位当前文件': 'Locate the current file in the tree',
+  '在资源管理器中定位': 'Locate in Explorer',
   '文件不在当前项目内': 'The file is outside the current project',
   '定位文件时无法读取目录': 'Could not read the folder while locating the file',
   '目录列表已截断，无法定位文件': 'The file is outside the displayed portion of the folder',

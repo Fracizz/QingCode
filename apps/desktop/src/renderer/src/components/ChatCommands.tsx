@@ -5,6 +5,7 @@ import {
 } from '@qn/codex-client'
 import type { AgentKind, Project } from '../../../shared/backendApi'
 import { getAccessSelection } from '../features/access/accessModel'
+import { openDraft } from '../features/terminal/dockState'
 import type { SkillRef, SlashItem } from '../lib/attachments'
 import { agentLabel } from '../lib/agents'
 import { copyText } from '../lib/clipboard'
@@ -51,7 +52,6 @@ export function useChatCommands({
   sideKey?: string
   sideForked?: boolean
 }) {
-  const startDraft = useCodex((s) => s.startDraft)
   const interrupt = useCodex((s) => s.interrupt)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const draftRevision = useCodex((s) => s.access.draftRevision)
@@ -143,7 +143,7 @@ export function useChatCommands({
     if (blocked) { showCommandMessage(blocked); return false }
     setCommandFeedback(null)
     switch (id) {
-      case 'new': startDraft(); return
+      case 'new': openDraft(); return
       case 'plan': {
         if (!currentTargetId) return false
         const address = { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId }

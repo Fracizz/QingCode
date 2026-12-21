@@ -150,7 +150,7 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
         }}>{t('添加到对话')}</ContextMenuItem>
         <ContextMenuItem disabled={!menu.selection} onSelect={() => void copyText(menu.selection)}>{t('复制选中文字')}</ContextMenuItem>
         {web && <LinkMenuItems link={{ kind: 'web', href: menu.href }} label={menu.label} />}
-        {location && <LinkMenuItems link={{ kind: 'file', path: location.path, open: () => openFile({ targetId, ...location }) }} />}
+        {location && <LinkMenuItems link={{ kind: 'file', targetId, path: location.path, open: () => openFile({ targetId, ...location }) }} />}
         {menu.href.startsWith('#') && <ContextMenuItem icon={<ArrowDownToLine size={14} />} onSelect={() => {
           jumpToHeading(preview.current, menu.href)
         }}>{t('跳转到标题')}</ContextMenuItem>}

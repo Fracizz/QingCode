@@ -333,6 +333,27 @@ describe('排队消息操作', () => {
     expect(store().sessions[sessionKey(targetId, agent)]?.state.threads[threadId]?.activeTurnId).toBe('live')
   })
 
+  it.each(['continue', 'side-continue'] as const)('显示已中断的轮次没有结束记录时，省略分叉点重试并发出消息（%s）', async (mode) => {
+    const reply = backend.send.getMockImplementation()
+    backend.send.mockImplementation((agent, request) => {
+      if (request.method === 'thread/fork' && request.params.lastTurnId) {
+        receive(agent, { id: request.id, error: { code: -32600, message: `lastTurnId '${request.params.lastTurnId}' identifies an in-progress turn` } })
+      } else reply?.(agent, request)
+    })
+    notifyTurn('turn/completed', 'active', 'interrupted')
+    notifyTurn('turn/started', 'second', 'inProgress')
+    await useCodex.getState().send('目前输出了什么报告', chat)
+    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, mode)).toBe(true)
+    const forks = calls().filter((msg) => msg.method === 'thread/fork').map((msg) => msg.params)
+    expect(forks).toHaveLength(2)
+    expect(forks[0]).toMatchObject({ threadId, lastTurnId: 'active' })
+    const { lastTurnId: _, ...rest } = forks[0]!
+    expect(forks[1]).toEqual(rest)
+    expect(calls().at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'forked-thread' } })
+    expect(pending()).toEqual([])
+    expect(useCodex.getState().error).toBeNull()
+  })
+
   it('Codex 侧边栏继续：从最后一个已结束的轮次开临时分支，过期后可重新开始', async () => {
     notifyTurn('turn/completed', 'active', 'completed')
     notifyTurn('turn/started', 'second', 'inProgress')

@@ -11,6 +11,7 @@ import {
   Globe,
   Link2,
   ListTree,
+  LocateFixed,
   LockKeyhole,
   MessageSquarePlus,
   PanelRightClose,
@@ -34,6 +35,7 @@ import { composerDraftKey, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { addProjectFileReference, addProjectMention, prepareProjectDiffAnnotation } from '../composer/projectMention'
 import { isSamePath, isWithinPath, relativePath, toWorkspaceRoot } from '../explorer/treeModel'
+import { revealInExplorer } from '../explorer/revealInExplorer'
 import { downloadProjectFile } from '../workspace/download'
 import { openDiff, openFile } from '../workspace/openers'
 import { TurnReview } from '../turnDelivery/TurnReview'
@@ -375,6 +377,11 @@ export function FilePane({ className, scope, primary = false }: {
               {!active.review && <IconButton label={t('复制路径')} size="sm" onClick={() => copyPath(active.path)}>
                 <Link2 size={13} />
               </IconButton>}
+              {inProject(active) && active.kind === 'file' && (
+                <IconButton label={t('在资源管理器中定位')} size="sm" onClick={() => revealInExplorer(active.targetId, active.path)}>
+                  <LocateFixed size={13} />
+                </IconButton>
+              )}
               <IconButton label={t('刷新（有未保存改动时会先确认）')} size="sm" onClick={() => refresh(active.id)}>
                 <RotateCw size={13} />
               </IconButton>

@@ -202,7 +202,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId, 
         const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
         if (!targetId) return <p>{label}</p>
         const open = () => openFile({ targetId, path: reference.path, preview: true })
-        return <p><LinkMenu link={{ kind: 'file', path: reference.path, open }}>
+        return <p><LinkMenu link={{ kind: 'file', targetId, path: reference.path, open }}>
           <button type="button" className="text-start text-qn-accent underline-offset-2 hover:underline" onClick={open}>{label}</button>
         </LinkMenu></p>
       },

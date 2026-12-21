@@ -67,6 +67,7 @@ export default {
   '停止当前运行': 'Stop the current run',
   '刷新对话列表与技能': 'Refresh chats and skills',
   '{agent} 启动中…': 'Starting {agent}…',
+  '{agent} 启动失败，已自动改用 {next}': '{agent} failed to start. Switched to {next}',
   '{agent} 不可用': '{agent} unavailable',
   '正在加载对话历史…': 'Loading chat history…',
   '对话暂无消息，发送一条开始对话。': 'No messages yet. Send one to start the conversation.',

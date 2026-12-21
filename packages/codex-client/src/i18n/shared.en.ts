@@ -740,6 +740,8 @@ export default {
   '重试间隔 {seconds} 秒': 'Retry delay: {seconds}s',
   '原始错误': 'Raw error',
   '复制错误': 'Copy error',
+  '复制原始错误': 'Copy raw error',
+  'Codex 没有找到这一轮的结束记录，暂时不能从这里创建分支。请等这一轮结束后重试，或从更早的回复创建分支。': 'Codex has no end record for this turn, so it cannot branch from here yet. Retry after the turn ends, or branch from an earlier reply.',
   '展开全文': 'Show all',
   '{seconds} 秒后继续': 'Continuing in {seconds} seconds',
   '待处理': 'Needs attention',

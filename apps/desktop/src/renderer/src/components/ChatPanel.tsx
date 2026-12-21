@@ -59,6 +59,7 @@ import { TurnErrorNote } from './TurnErrorNote'
 import { TurnStartContext } from './TurnElapsed'
 import { EmptyState, ErrorNote, Spinner } from './ui'
 import { useChatDraft } from './useChatDraft'
+import { useAutoAgentFallback } from '../features/terminal/useAutoAgentFallback'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 import { useActiveAgentTerminalId } from '../features/terminal/dockState'
@@ -270,6 +271,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
+  useAutoAgentFallback(visible, !draft && !annotations.length && !skills.length && !attach.attachments.length && !attach.blockedReason)
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
   let previewAnnotationBlock: string | undefined

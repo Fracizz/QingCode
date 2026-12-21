@@ -244,7 +244,7 @@ export function Composer({
   return (
     <div className={cn('qn-vt-composer shrink-0 pb-3 pt-1', compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6')}>
       <div ref={suggestionAnchorRef} className={cn('relative mx-auto', contentWidthClassName)}>
-        <ErrorNote message={error} className="qn-scroll mb-2 max-h-[min(5rem,10cqh)] overflow-y-auto" onClose={onClearError} />
+        <ErrorNote message={error} copyable className="qn-scroll mb-2 max-h-[min(5rem,10cqh)] overflow-y-auto" onClose={onClearError} />
 
         {menuOpen && slash && (
           <SlashMenu items={matches} active={active} loading={slash.loading} onHover={setActive} onChoose={choose} />

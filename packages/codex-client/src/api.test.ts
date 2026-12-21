@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  errorDisplayText,
+  forkLatestHistory,
   interruptTurn,
   listModels,
   listSkills,
@@ -268,6 +270,31 @@ describe('codex api', () => {
       { method: 'thread/turns/list', params: { cursor: null, sortDirection: 'desc', itemsView: 'notLoaded' } },
       { method: 'thread/turns/list', params: { cursor: 'older', sortDirection: 'desc', itemsView: 'notLoaded' } },
     ])
+  })
+
+  it('分叉点没有结束记录时省略分叉点重试一次，其他错误不重试', async () => {
+    const raw = "lastTurnId 'stale' identifies an in-progress turn"
+    const run = async (lastTurnId: string | undefined, message: string) => {
+      const calls: unknown[] = []
+      const rpc = {
+        request: async (_method: string, params: { lastTurnId?: string }) => {
+          calls.push(params)
+          if (calls.length === 1) throw new CodexRpcError(message, -32600)
+          return { thread: { id: 'branch' } }
+        },
+      } as unknown as CodexRpcLike
+      const result = await forkLatestHistory(rpc, 'source', lastTurnId, { ephemeral: true, developerInstructions: '侧聊' })
+        .catch((error: Error) => error.message)
+      return { calls, result }
+    }
+    const options = { threadId: 'source', ephemeral: true, excludeTurns: true, developerInstructions: '侧聊' }
+    await expect(run('stale', raw)).resolves.toEqual({
+      calls: [{ ...options, lastTurnId: 'stale' }, options], result: { thread: { id: 'branch' } },
+    })
+    await expect(run('stale', '连接已断开')).resolves.toMatchObject({ calls: [{}], result: '连接已断开' })
+    await expect(run(undefined, raw)).resolves.toMatchObject({ calls: [options], result: raw })
+    expect(errorDisplayText(raw)).toContain('暂时不能从这里创建分支')
+    expect(errorDisplayText('连接已断开')).toBe('连接已断开')
   })
 
   it('旧版服务从全量历史中选出最后一个已结束的轮次', async () => {

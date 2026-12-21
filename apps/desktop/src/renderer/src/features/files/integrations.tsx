@@ -58,8 +58,8 @@ export function createMarkdownLink(getContext: () => LinkContext | null, { withM
         {children}
       </a>
     )
-    return withMenu && location && open
-      ? <LinkMenu link={{ kind: 'file', path: location.path, open, reference: location.line ? href : undefined }}>{anchor}</LinkMenu>
+    return withMenu && context && location && open
+      ? <LinkMenu link={{ kind: 'file', targetId: context.targetId, path: location.path, open, reference: location.line ? href : undefined }}>{anchor}</LinkMenu>
       : anchor
   }
 }
@@ -88,7 +88,7 @@ export function PathText({
     const path = (parseFileHref(match.raw, cwd) ?? parseFileHref(match.path, cwd))?.path ?? match.path
     const open = () => openLinkedFile(targetId, { path, line: match.line, column: match.column })
     parts.push(
-      <LinkMenu key={`p-${match.start}-${match.end}`} link={{ kind: 'file', path, open, reference: match.line ? match.raw : undefined }}>
+      <LinkMenu key={`p-${match.start}-${match.end}`} link={{ kind: 'file', targetId, path, open, reference: match.line ? match.raw : undefined }}>
         {/* 行内代码已有底色，路径再常驻下划线会显得过重；颜色标明可点，悬停再出下划线。 */}
         <button type="button"
           data-qn-tip={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}

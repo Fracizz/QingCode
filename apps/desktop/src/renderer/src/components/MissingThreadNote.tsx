@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { describeMissingThread, t } from '@qn/codex-client'
+import { openDraft } from '../features/terminal/dockState'
 import { useCodex } from '../store/codex'
 import { ErrorNote, FeedbackAction } from './FeedbackRow'
 
@@ -12,7 +13,6 @@ export function MissingThreadNote() {
   const archiveMissingThread = useCodex((s) => s.archiveMissingThread)
   const dismissMissingThread = useCodex((s) => s.dismissMissingThread)
   const openThread = useCodex((s) => s.openThread)
-  const startDraft = useCodex((s) => s.startDraft)
   const [archiving, setArchiving] = useState(false)
   if (!missing) return null
 
@@ -34,7 +34,7 @@ export function MissingThreadNote() {
             </FeedbackAction>
             {/* 草稿页本身就是新对话，只在停留在其他对话时提供。 */}
             {viewingThread && (
-              <FeedbackAction className={linkClass} disabled={archiving} onClick={() => startDraft()}>
+              <FeedbackAction className={linkClass} disabled={archiving} onClick={() => openDraft()}>
                 {t('新建对话')}
               </FeedbackAction>
             )}

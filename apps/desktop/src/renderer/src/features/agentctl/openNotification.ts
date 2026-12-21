@@ -51,7 +51,7 @@ function projectCwd(state: CodexState, { targetId, agent, threadId }: ChatAddres
 }
 
 /** 子代理的审批显示在主对话里，逐级找到主对话。 */
-function mainThread(state: CodexState, { targetId, agent, threadId }: ChatAddress): string {
+export function mainThread(state: CodexState, { targetId, agent, threadId }: ChatAddress): string {
   const threads = state.sessions[sessionKey(targetId, agent)]?.state.threads ?? {}
   const visited = new Set<string>()
   let id = threadId

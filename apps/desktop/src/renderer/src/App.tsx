@@ -36,7 +36,7 @@ import { useTerminalPrewarm } from './features/terminal/terminalPrewarm'
 import { useTerminalHibernate } from './features/terminal/terminalHibernate'
 import { useKeepAwake } from './lib/keepAwake'
 import { TerminalDock } from './features/terminal/TerminalDock'
-import { currentTerminalScope, useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
+import { currentTerminalScope, openDraft, useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
 import { TerminalShortcutManagerHost } from './features/settings/TerminalShortcutManager'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
@@ -216,7 +216,7 @@ export default function App() {
   // 命令面板和设置页共用：回到工作区新对话，显示引导的「准备 AI 助手」一步。
   const openAgentCheck = () => {
     closeSettings()
-    useCodex.getState().startDraft()
+    openDraft()
     setWizard({ step: 'agents', targetId: useTargets.getState().selectedId })
   }
 

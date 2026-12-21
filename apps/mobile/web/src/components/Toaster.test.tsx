@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import mobile from '../i18n/mobile.en'
 import { useApp } from '../store'
 import { clearToasts, toast } from '../toast'
+import * as clipboard from '../clipboard'
 import { Toaster } from './Toaster'
 import { Dialog } from './ui'
 
@@ -46,6 +47,32 @@ it('接管全局 notice / error 悬浮显示，到时自动关闭，可点关闭
     clearToasts()
     useApp.setState(initial, true)
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('错误提示显示说明，点按复制原始错误', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const copy = vi.spyOn(clipboard, 'copyWithFeedback').mockResolvedValue(true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const raw = "lastTurnId 'turn' identifies an in-progress turn"
+  const button = () => host.querySelector<HTMLButtonElement>('[aria-label="复制原始错误"]')
+  try {
+    await act(() => root.render(<Toaster />))
+    await act(() => { toast(raw, { tone: 'error', duration: 0 }) })
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('暂时不能从这里创建分支')
+    expect(host.textContent).not.toContain('lastTurnId')
+    await act(() => button()!.click())
+    expect(copy).toHaveBeenCalledWith(raw, expect.anything())
+    await act(() => { clearToasts(); toast('复制失败', { tone: 'error', duration: 0, key: 'clipboard' }) })
+    expect(host.querySelector('[role="alert"]')).not.toBeNull()
+    expect(button()).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    clearToasts()
+    copy.mockRestore()
     vi.unstubAllGlobals()
   }
 })
