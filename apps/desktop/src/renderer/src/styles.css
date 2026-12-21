@@ -172,6 +172,8 @@
   --qn-sidebar-detail-font-size: max(10px, calc(var(--qn-sidebar-font-size) - 2px));
   --qn-sidebar-list-font-size: max(10px, calc(var(--qn-sidebar-font-size) - 1px));
   --qn-sidebar-list-detail-font-size: max(10px, calc(var(--qn-sidebar-font-size) - 3px));
+  /* 项目行和主机行的状态点靠颜色区分状态，随旁边的小字缩放，最小 8px 以便辨色。 */
+  --qn-sidebar-dot-size: max(8px, calc(var(--qn-sidebar-list-detail-font-size) * 0.66));
   --qn-project-font-size: 15px;
   --qn-project-detail-font-size: max(10px, calc(var(--qn-project-font-size) - 1px));
   --qn-session-font-size: 14px;

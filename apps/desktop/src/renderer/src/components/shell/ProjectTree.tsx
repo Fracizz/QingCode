@@ -485,7 +485,7 @@ function ProjectRow({
         >
           {/* 省略样式会裁剪超出文字行高的笔画，使用正常行高保留字母下伸部。 */}
           <span className="truncate">{targetName}</span>
-          <StatusDot className={hasRunningSessions ? 'bg-qn-accent' : targetDotClass[targetState]} title={targetLabel} />
+          <StatusDot className={`size-(--qn-sidebar-dot-size) ${hasRunningSessions ? 'bg-qn-accent' : targetDotClass[targetState]}`} title={targetLabel} />
         </span>
       )}
       {/* 默认隐藏按钮但保留 Tab 顺序，焦点从标题移到按钮时不会中断。 */}
@@ -594,7 +594,7 @@ function ProjectRow({
           </MenuContent>
         </Menu>
       </span>
-      {showRunningDot && <StatusDot className="bg-qn-accent group-hover/project:hidden" title={runningLabel} />}
+      {showRunningDot && <StatusDot className="size-(--qn-sidebar-dot-size) bg-qn-accent group-hover/project:hidden" title={runningLabel} />}
       {extraDirsOpen && (
         <ProjectExtraDirsDialog
           project={project}
