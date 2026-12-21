@@ -156,3 +156,49 @@ it('只自动读取图片文件，不访问文档指定的其他网络主机', (
   }
   expect(markdownImagePath('a.png', '\\\\nas\\share\\docs')).toBe('\\\\nas\\share\\docs\\a.png')
 })
+
+it('表格、代码块、任务清单、元数据和内嵌 HTML 按文档排版，源码行号不变', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const content = [
+    '---', 'name: demo', '---', '',
+    '| 场景 | 数量 |', '| --- | ---: |', '| 远程开发 | 3 |', '',
+    '```bash', 'pnpm check', '```', '',
+    '- [x] 完成', '- [ ] 待办 `code`', '',
+    '<!-- 注释 -->', '<h1 align="center" onclick="bad()">QingCode</h1>', '',
+    '<table>', '<tr><th align="center" colspan="2">合并</th></tr>', '<tr><td>a</td><td>b</td></tr>', '</table>', '',
+    '<script>bad()</script>', '',
+    '![内嵌](data:image/png;base64,AAAA) ![危险](data:text/html,bad)',
+  ].join('\n')
+  const error = vi.spyOn(console, 'error')
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  try {
+    await act(() => root.render(<MarkdownPreview content={content} targetId="local" cwd="/project"
+      onAddReference={vi.fn()} onViewSource={vi.fn()} />))
+    const [table, htmlTable] = [...host.querySelectorAll('.qn-message-table-scroll > table')]
+    expect(table?.getAttribute('data-qn-source-start')).toBe('5')
+    expect(table?.querySelector('td:last-child')?.getAttribute('style')).toContain('right')
+    const [meta, code] = [...host.querySelectorAll('pre.qn-pre')]
+    expect(meta?.textContent).toBe('name: demo')
+    expect(host.querySelector('h2')).toBeNull()
+    expect(code?.textContent).toBe('pnpm check')
+    expect(code?.closest('[data-qn-source-start]')?.getAttribute('data-qn-source-start')).toBe('9')
+    expect([...host.querySelectorAll('[role="checkbox"]')].map((box) => box.getAttribute('aria-checked'))).toEqual(['true', 'false'])
+    expect(host.querySelector('input')).toBeNull()
+    expect(host.querySelector('li code.qn-inline-code')?.textContent).toBe('code')
+    const heading = host.querySelector('h1[align="center"]')
+    expect(heading?.textContent).toBe('QingCode')
+    expect(heading?.getAttribute('data-qn-source-start')).toBe('17')
+    const merged = htmlTable?.querySelector('th')
+    expect(merged?.getAttribute('colspan')).toBe('2')
+    expect(merged?.getAttribute('style')).toContain('center')
+    expect([...host.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(['data:image/png;base64,AAAA'])
+    expect(htmlTable?.querySelector(':scope > span, tbody > span, tr > span')).toBeNull()
+    expect(host.textContent).not.toMatch(/注释|bad\(\)|<h1/)
+    expect(error).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    error.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

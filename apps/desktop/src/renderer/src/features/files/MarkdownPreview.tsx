@@ -1,14 +1,18 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { ArrowDownToLine, MessageSquarePlus } from 'lucide-react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { isWebLink, t } from '@qn/codex-client'
+import { fenceFrontMatter, isWebLink, t } from '@qn/codex-client'
+import { markdownFileHtml } from '@qn/codex-client/browser/markdownFileHtml'
 import { addMarkdownSourceLines, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
+import { CodeBlock } from '../../components/CodeBlock'
+import { MarkdownTable, MarkdownTaskCheckbox } from '../../components/MarkdownElements'
 import { MermaidBlock } from '../../components/MermaidBlock'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
+import { langFromClassName } from '../../lib/highlight'
 import { addHeadingIds } from '@qn/codex-client/browser/markdownHeadings'
 import { openFile } from '../workspace/openers'
 import { parseFileHref } from './fileLinks'
@@ -18,8 +22,24 @@ import { MarkdownFileImage } from './MarkdownFileImage'
 import { MarkdownOutline } from './MarkdownOutline'
 import { markdownSelectionLines } from './markdownSourceLines'
 
+const RASTER_IMAGE_URL = /^data:image\/(?:jpeg|png|gif|webp);base64,/i
+
+/** 文档内嵌的位图直接显示，其余地址沿用应用的链接白名单。 */
+function previewUrlTransform(value: string, key: string): string {
+  return key === 'src' && RASTER_IMAGE_URL.test(value) ? value : qnUrlTransform(value)
+}
+
 /** 单独传递读取版本：放进 components 的依赖会让整篇预览重新挂载。 */
 const RevisionContext = createContext<number | undefined>(undefined)
+
+/** 取代码块原文。行引用插件可能给文字包一层 span；HTML 写的 pre 里还有其他标签时返回 null，按原结构显示。 */
+function codeBlockText(code: ExtraProps['node']): string | null {
+  if (!code || code.children.length > 1) return null
+  const child = code.children[0]
+  const text = child?.type === 'element' && child.tagName === 'span' ? child.children[0] : child
+  if (!text) return ''
+  return text.type === 'text' ? text.value : null
+}
 
 function jumpToHeading(preview: HTMLDivElement | null, href: string): void {
   let id = href.slice(1)
@@ -60,19 +80,21 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
   const components = useMemo<Components>(() => {
     const FileLink = createMarkdownLink(() => ({ targetId, cwd }), { withMenu: false })
     return {
-      pre: ({ node, ...props }) => {
+      pre: ({ node, className, ...props }) => {
         const code = node?.children[0]
-        // 行引用插件给文字包了一层 span，保留 pre 的源码位置供选区引用。
-        if (code?.type === 'element' && code.tagName === 'code' &&
-          String(code.properties.className).toLowerCase() === 'language-mermaid') {
-          const span = code.children[0]
-          const text = span?.type === 'element' ? span.children[0] : span
-          if (text?.type === 'text') return <div data-qn-source-start={node?.position?.start.line} data-qn-source-end={node?.position?.end.line}>
-            <MermaidBlock code={text.value} />
-          </div>
+        const text = code?.type === 'element' && code.tagName === 'code' ? codeBlockText(code) : null
+        if (code?.type !== 'element' || text === null) {
+          return <pre {...props} className={cn('qn-pre qn-scroll my-3 rounded-lg bg-qn-code', className)} />
         }
-        return <pre {...props} />
+        const lang = langFromClassName(String(code.properties.className ?? ''))
+        // 外层保留 pre 的源码位置，供选区引用和按行定位。
+        return <div data-qn-source-start={node?.position?.start.line} data-qn-source-end={node?.position?.end.line}>
+          {lang === 'mermaid' ? <MermaidBlock code={text} /> : <CodeBlock code={text} lang={lang} />}
+        </div>
       },
+      code: ({ node: _node, className, ...props }) => <code {...props} className={cn('qn-inline-code', className)} />,
+      table: MarkdownTable,
+      input: MarkdownTaskCheckbox,
       a: ({ href, node, className, title, ...props }) => {
         if (!href?.startsWith('#')) return <FileLink {...props} href={href} node={node} className={className} title={title} />
         return <a {...props} href={href} className={cn('text-qn-accent underline-offset-2 hover:underline', className)}
@@ -86,6 +108,7 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
       img: ({ node: _node, ...props }) => <MarkdownFileImage {...props} targetId={targetId} cwd={cwd} revision={useContext(RevisionContext)} />,
     }
   }, [targetId, cwd])
+  const source = useMemo(() => fenceFrontMatter(content), [content])
   const web = isWebLink(menu.href)
   const location = parseFileHref(menu.href, cwd)
   return (
@@ -110,11 +133,11 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
               reference,
             })
           }}
-          className="qn-scroll qn-markdown qn-file-preview min-w-0 flex-1 overflow-auto px-4 py-3 group-has-[[data-qn-outline]]/markdown:pr-11 @2xl:group-has-[[data-qn-outline-open]]/markdown:pr-4 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
+          className="qn-scroll qn-markdown qn-file-preview min-w-0 flex-1 overflow-auto wrap-anywhere px-4 py-3 group-has-[[data-qn-outline]]/markdown:pr-11 @2xl:group-has-[[data-qn-outline-open]]/markdown:pr-4 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
           <RevisionContext.Provider value={revision}>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[addHeadingIds, [addMarkdownSourceLines, { wrapText: true }]]}
-            urlTransform={qnUrlTransform} components={components}>
-            {content}
+          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[markdownFileHtml, addHeadingIds, [addMarkdownSourceLines, { wrapText: true }]]}
+            urlTransform={previewUrlTransform} components={components}>
+            {source}
           </ReactMarkdown>
           </RevisionContext.Provider>
         </div>

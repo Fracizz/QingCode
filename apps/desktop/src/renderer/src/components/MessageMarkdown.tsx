@@ -17,6 +17,7 @@ import { langFromClassName } from '../lib/highlight'
 import { MermaidBlock } from './MermaidBlock'
 import { CodeBlock } from './CodeBlock'
 import { ImagePreviewGroup } from './ImagePreview'
+import { MarkdownTaskCheckbox } from './MarkdownElements'
 import { MessageImage } from './MessageImage'
 import { MessageTable } from './MessageTable'
 import { RenderBoundary } from './RenderBoundary'
@@ -176,6 +177,7 @@ function markdownComponents(context: LinkContext | null): Components {
       )
     },
     table: ({ children }) => <MessageTable>{children}</MessageTable>,
+    input: MarkdownTaskCheckbox,
   }
 }
 
