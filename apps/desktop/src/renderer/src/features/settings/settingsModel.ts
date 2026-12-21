@@ -565,6 +565,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['默认', '新对话', 'codex', 'claude', 'pi', 'agent', '新对话默认 Agent', 'default agent for new sessions'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
+    id: 'terminalView',
+    section: 'agents',
+    title: t('Claude 对话模式'),
+    description: t('默认使用终端聊天。切换到终端时沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
+    keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
+  },
+  {
     id: 'agentPresets',
     section: 'agents',
     title: t('对话预设'),
@@ -587,13 +594,6 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('在终端中打开'),
     description: t('勾选的 Agent 新建对话时在项目终端里运行官方程序，输入和审批都在终端里完成。'),
     keywords: ['终端聊天', 'terminal chat', '终端模式', '对话模式', '命令行', 'agent', 'codex', 'claude', 'pi', 'open in terminal', 'terminal mode', 'cli'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  },
-  {
-    id: 'terminalView',
-    section: 'terminal',
-    title: t('Claude 对话模式'),
-    description: t('默认使用终端聊天。切换到终端时沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
-    keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'terminalPrewarm',
