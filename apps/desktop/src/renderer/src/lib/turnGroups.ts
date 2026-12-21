@@ -12,9 +12,8 @@ export function needsTurnProgress(thread: ThreadView, visibleEntries: readonly T
   if (thread.activity === 'input' || thread.activity === 'pending') return true
   const activeIds = thread.turns?.findLast((turn) => turn.id === thread.activeTurnId)?.itemIds
   const thinking = (item: ItemView) => item.kind === 'reasoning' && item.streaming && (activeIds?.includes(item.id) ?? true)
-  // 正在思考的行或工具组已经显示了进度，只在当前轮次缺少这个提示时补一行。
-  return !visibleEntries.some((entry) => entry.kind === 'item' ? thinking(entry.item)
-    : entry.kind === 'tools' && entry.items.some(thinking))
+  // 单独成行的思考已经显示了进度。工具组里的思考时有时无，进度行保持常驻，避免两种布局来回切换。
+  return !visibleEntries.some((entry) => entry.kind === 'item' && thinking(entry.item))
 }
 
 export function formatStoppedDuration(ms: number): string {

@@ -336,6 +336,9 @@ export function groupFlow(items: ItemView[]): FlowEntry[] {
   const entries: FlowEntry[] = []
   let run: ItemView[] = []
   const flush = () => {
+    // 还没有摘要的思考结束后可能整条消失。旁边有其他步骤时先不计入，免得单条命令和工具组来回切换。
+    const steps = run.filter((item) => item.kind !== 'reasoning' || item.summary.trim())
+    if (steps.length) run = steps
     if (run.length >= 2) entries.push({ kind: 'tools', key: `tools-${run[0]!.id}`, items: run })
     else for (const item of run) entries.push({ kind: 'item', key: item.id, item })
     run = []

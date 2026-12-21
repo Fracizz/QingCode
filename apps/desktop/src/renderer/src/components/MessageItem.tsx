@@ -62,7 +62,8 @@ export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled,
       <span role="status" className={runningCommand ? 'shrink-0' : 'min-w-0 whitespace-pre-wrap wrap-anywhere'}>
         {runningCommand ? t('正在运行') : translateMessage(message ?? t('正在处理…'))}
       </span>
-      {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}>{runningCommand}</code>}
+      {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
+        data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
       {since !== undefined && !paused && <TurnElapsed since={since} />}
     </div>
   )
@@ -201,18 +202,15 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
 
 // 展开状态交给原生 details，避免步骤状态变化时打断用户查看。
 export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] }) {
-  const running = isGroupRunning(items)
   const commands = items.filter((item) => item.kind === 'command')
-  // 分组中已结束的命令不会盖住当前思考，终端光标只表示命令正在运行。
-  const thinking = items.some((item) => item.kind === 'reasoning' && item.streaming)
-  const RunningIcon = items.some((item) => item.kind === 'reasoning') ? ThinkingIndicator : LoadingIcon
+  // 实时思考和用时由下方的进度行显示，组头只反映工具步骤，免得图标和用时随思考来回切换。
+  const running = isGroupRunning(items.filter((item) => item.kind !== 'reasoning'))
   return (
     <ActivityDetails summary={
       <>
-        {thinking ? <ThinkingIndicator /> : commands.length ? <TerminalIcon running={isGroupRunning(commands)} />
-          : running ? <RunningIcon size={14} /> : <ListChecks size={14} />}
+        {commands.length ? <TerminalIcon running={isGroupRunning(commands)} />
+          : running ? <LoadingIcon size={14} /> : <ListChecks size={14} />}
         <span className="min-w-0 truncate">{summarizeTools(items)}</span>
-        {thinking && <CurrentTurnElapsed />}
       </>
     }>
       <ToolPages items={items} className="mt-1 space-y-0.5 border-l border-qn-border pl-3"

@@ -27,6 +27,8 @@ it('运行状态显示当前命令和本轮用时，等待用户时只显示状�
   await render(<TurnProgress command="pnpm test" since={58_000} />)
   expect(host.querySelector('[role="status"]')?.textContent).toBe('正在运行')
   expect(host.textContent).toBe('正在运行pnpm test42s')
+  // 命令可能很长，悬浮提示限制高度，超出时在提示内滚动。
+  expect(host.querySelector('code')?.dataset.qnTipSize).toBe('compact')
   await act(() => { vi.advanceTimersByTime(3_000) })
   expect(host.textContent).toContain('45s')
   expect(host.querySelector('.tabular-nums')?.getAttribute('aria-hidden')).toBe('true')
