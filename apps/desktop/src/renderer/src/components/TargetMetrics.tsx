@@ -115,7 +115,7 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
         </PopoverTrigger>
         <PopoverContent align="end" side="top" aria-labelledby={titleId}
           className="flex max-h-[min(560px,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden">
-          {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} refreshSeconds={refreshSeconds} />}
+          {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} refreshSeconds={refreshSeconds} fallbackCpuUsage={cpuUsage} />}
         </PopoverContent>
       </PopoverRoot>
     </span>

@@ -948,6 +948,7 @@ export default {
   '智能体': 'Agents',
   '查看资源占用': 'View resource usage',
   '{count} 个逻辑核心': 'Logical cores: {count}',
+  '{count} 核': '{count} cores',
   '各核心当前频率的平均值': 'Average current frequency across cores',
   '正在结束…': 'Ending…',
   '正在读取…': 'Loading…',
