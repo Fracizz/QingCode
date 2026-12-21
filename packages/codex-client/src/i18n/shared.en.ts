@@ -18,7 +18,6 @@ export default {
   '第 {index} 题': 'Question {index}',
   '回答已保留': 'Answer saved',
   '是否通知消息': 'Chat notifications',
-  '对话完成、失败或需要审批、回答时发送系统通知。': 'Get system notifications when a turn finishes, fails, or needs approval or an answer.',
   '终端 Agent': 'Terminal agent',
   '{agent} 已完成本轮任务': '{agent} finished this turn',
   '{agent} 运行出错，本轮已停止': '{agent} hit an error and stopped',

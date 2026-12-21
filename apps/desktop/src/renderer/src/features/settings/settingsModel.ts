@@ -452,7 +452,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'chatNotifications',
     section: 'general',
     title: t('是否通知消息'),
-    description: t('对话完成、失败或需要审批、回答时发送系统通知。'),
+    description: t('对话完成、失败或需要审批、回答时发送系统通知。窗口在前台且侧栏已标出新结果时，完成不再通知。'),
     keywords: ['消息通知', '提醒', '审批', '回答', 'notifications', 'approval', 'alert'], // i18n-ignore: 双语搜索关键词
   },
   {

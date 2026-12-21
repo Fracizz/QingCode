@@ -9,7 +9,7 @@ import { agentTerminalTitle, useAgentTerminals } from '../terminal/agentTerminal
 import { onServerEvt } from '../workspace/serverCall'
 import { openFile } from '../workspace/openers'
 import { openNotification, terminalLink, type NotificationLink } from './openNotification'
-import { isViewingChat, isViewingTerminal } from './viewingConversation'
+import { isChatResultInSidebar, isTerminalResultInSidebar, isViewingChat, isViewingTerminal } from './viewingConversation'
 
 let installed = false
 
@@ -42,8 +42,8 @@ export function installAgentUiEvents(): void {
       threadId: threadIdFrom((event.msg as { params: Record<string, unknown> }).params),
     })
     const body = notifications.agentEvent('', event)
-    // 正看着的对话完成时不必再弹通知；出错、审批和提问需要处理，照常提醒。
-    if (body && isCompletedTurn(event.msg) && isViewingChat(address())) return
+    // 完成时正看着对话，或侧栏已标出新结果，就不必再弹通知；出错、审批和提问需要处理，照常提醒。
+    if (body && isCompletedTurn(event.msg) && (isViewingChat(address()) || isChatResultInSidebar(address()))) return
     show(body, () => chatTitle(useCodex.getState(), address()), address)
   })
   // 终端列表给出的状态只作基准。本监听在 App 加载时注册，先于终端状态仓库的监听处理同一事件，不会被提前校准掉。
@@ -60,7 +60,8 @@ export function installAgentUiEvents(): void {
   })
   onServerEvt<TermActivityEvt>('term.activity', (targetId, event) => {
     const body = notifications.terminalEvent('', targetId, event)
-    if (body && event.status?.state === 'done' && isViewingTerminal(targetId, event.termId)) return
+    if (body && event.status?.state === 'done' &&
+      (isViewingTerminal(targetId, event.termId) || isTerminalResultInSidebar(targetId, event.termId))) return
     show(body, () => agentTerminalTitle(targetId, event.termId), () => terminalLink(targetId, event.termId))
   })
   onServerEvt<UiNotifyEvt>('ui.notify', (_targetId, evt) => {

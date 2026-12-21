@@ -2,11 +2,13 @@
 // 拿不准时按没看到处理，宁可多提醒一次。
 import { useBrowserPreview } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
-import { currentSideChat, isMainChat, type ChatAddress } from '../../store/codexState'
+import { currentSideChat, isMainChat, viewingThread, type ChatAddress } from '../../store/codexState'
 import { useDock } from '../../store/dock'
+import { threadKey } from '../../lib/threads'
 import { useSettingsDialog } from '../settings/dialogState'
 import { currentTerminalScope, isTerminalDockExpanded, useTerminalDock } from '../terminal/dockState'
 import { splitGroupOf } from '../terminal/terminalSplit'
+import { terminalLink } from './openNotification'
 
 /** 窗口在前台，且工作区没有被设置页盖住。 */
 function workspaceShown(): boolean {
@@ -34,4 +36,25 @@ export function isViewingTerminal(targetId: string, termId: string): boolean {
   const { activeId, splits } = preferences[scope] ?? {}
   // 分屏时同组终端都在界面上。
   return activeId === termId || !!splitGroupOf(splits, activeId ?? null)?.ids.includes(termId)
+}
+
+/** 侧栏会话行的 data-result-row。当前行不显示「有新结果」，不带这个属性。 */
+export const resultRowId = (targetId: string, key: string) => `${targetId}/${key}`
+export const terminalRowKey = (termId: string) => `term:${termId}`
+
+/** 侧栏收起、项目折叠或会话在「显示更多」里时没有对应的行，以实际渲染为准。 */
+function hasResultRow(targetId: string, key: string): boolean {
+  return document.querySelector(`[data-result-row="${CSS.escape(resultRowId(targetId, key))}"]`) !== null
+}
+
+/** 对话完成后，用户是否已能在前台窗口的侧栏看到「有新结果」。侧聊会直接记为已读，侧栏没有标记。 */
+export function isChatResultInSidebar(chat: ChatAddress): boolean {
+  return workspaceShown() && !viewingThread(useCodex.getState(), chat) && hasResultRow(chat.targetId, threadKey(chat.agent, chat.threadId))
+}
+
+/** 终端会话进入对话列表后显示为会话行，此前显示为终端占位行。 */
+export function isTerminalResultInSidebar(targetId: string, termId: string): boolean {
+  if (!workspaceShown()) return false
+  const { agent, threadId } = terminalLink(targetId, termId)
+  return hasResultRow(targetId, terminalRowKey(termId)) || (!!agent && !!threadId && hasResultRow(targetId, threadKey(agent, threadId)))
 }
