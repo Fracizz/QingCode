@@ -12,19 +12,25 @@ export function browserPreviewZoomShortcut(key: string): BrowserPreviewZoomActio
   }
 }
 
+export type BrowserPickerMode = 'element' | 'region'
+
 export type BrowserPreviewSelection = {
   url: string
+  width: number
+  height: number
+  screenshot?: string
+} & ({
+  // 框选位置按文档 CSS 像素保存，独立于截图时的视口与缩放。
+  region: { x: number; y: number }
+} | {
+  region?: never
   selector: string
   text: string
   tag: string
-  width: number
-  height: number
   styles: Record<string, string>
-  screenshot?: string
-}
+})
 
-// 已批注元素在网页里的编号标记。
-export type BrowserPreviewMarker = { selector: string; label: string }
+export type BrowserPreviewMarker = { label: string } & ({ selector: string } | { region: BrowserPreviewBounds })
 
 export type BrowserPreviewError = 'invalid-url' | 'navigation-blocked' | 'outside-forwarded-origin' | 'load-failed' | 'renderer-gone'
 
@@ -81,7 +87,7 @@ export interface BrowserPreviewApi {
   reload(owner: string): Promise<void>
   zoom(owner: string, action: BrowserPreviewZoomAction): Promise<void>
   // hint 是选取时浮在网页底部的操作提示，由界面按当前语言传入。
-  setSelecting(owner: string, selecting: boolean, hint?: string): Promise<boolean>
+  setSelecting(owner: string, selecting: BrowserPickerMode | false, hint?: string): Promise<boolean>
   setMarkers(owner: string, markers: BrowserPreviewMarker[]): Promise<void>
   close(owner: string): Promise<void>
   onEvent(listener: (event: BrowserPreviewEvent) => void): () => void

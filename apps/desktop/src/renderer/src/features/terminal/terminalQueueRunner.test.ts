@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { TerminalChatState } from '@qn/codex-client'
-import { shouldRunTerminalQueue, terminalQueueRunnerDone } from './terminalQueueRunner'
+import type { TermInfo } from '@qn/protocol'
+import * as rpc from '../workspace/serverCall'
+import * as terminalLists from './agentTerminals'
+import { shouldRunTerminalQueue, startTerminalQueueRunner, terminalQueueRunnerDone } from './terminalQueueRunner'
 
 const summary = { sessionId: 's', items: 2, scheduled: true }
 const state = (patch: Partial<TerminalChatState>): TerminalChatState => ({
@@ -34,6 +37,34 @@ describe('Claude 终端排队消息的电脑后台代发', () => {
 })
 
 describe('接手时机', () => {
+  it.each(['旧列表', '旧错误'])('重连后忽略迟到的%s，不重复接管', async (reply) => {
+    const old = Promise.withResolvers<{ terminals: TermInfo[] }>()
+    const list = vi.spyOn(terminalLists, 'listTerminals').mockReturnValueOnce(old.promise).mockResolvedValue({ terminals: [] })
+    const call = vi.spyOn(rpc, 'serverCall').mockImplementation(() => new Promise<never>(() => {}))
+    let ready = true
+    let sync = () => {}
+    const stop = startTerminalQueueRunner(() => ready ? ['host'] : [], (listener) => {
+      sync = listener
+      return () => {}
+    })
+    try {
+      ready = false
+      sync()
+      ready = true
+      sync()
+      if (reply === '旧列表') old.resolve({ terminals: [{ termId: 'old', chatQueue: summary } as TermInfo] })
+      else old.reject(new Error('offline'))
+      await old.promise.catch(() => {})
+      sync()
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(call).not.toHaveBeenCalled()
+    } finally {
+      stop()
+      list.mockRestore()
+      call.mockRestore()
+    }
+  })
+
   it('聊天面板卸载后接手：已挂载的终端画面直接借用，否则以不显示的终端接回', async () => {
     vi.resetModules()
     const calls: Array<{ method: string; params: unknown }> = []

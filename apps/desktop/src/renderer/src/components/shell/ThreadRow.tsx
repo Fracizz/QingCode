@@ -330,14 +330,14 @@ export const ThreadRow = memo(function ThreadRow({
   const deleteThread = useCodex((s) => s.deleteThread)
   const forkThread = useCodex((s) => s.forkThread)
   const key = threadKey(thread.agent, thread.id)
-  const prefs = useThreadPrefs((s) => s.byTarget[targetId])
   const setPinned = useThreadPrefs((s) => s.setPinned)
   const forget = useThreadPrefs((s) => s.forget)
 
-  const pinned = prefs?.pinned[key] !== undefined
-  const forked = Boolean(thread.forkedFrom || prefs?.forkedFrom?.[key])
-  const ranInTerminal = prefs?.terminal?.[key] === true
-  const unread = prefs?.unread[key] === true && !current
+  // 切换对话会清除未读，只订阅这一行，避免整台主机上的会话行跟着重绘。
+  const pinned = useThreadPrefs((s) => s.byTarget[targetId]?.pinned[key] !== undefined)
+  const forked = useThreadPrefs((s) => Boolean(thread.forkedFrom || s.byTarget[targetId]?.forkedFrom?.[key]))
+  const ranInTerminal = useThreadPrefs((s) => s.byTarget[targetId]?.terminal?.[key] === true)
+  const unread = useThreadPrefs((s) => !current && s.byTarget[targetId]?.unread[key] === true)
   // 会话行只显示状态，正文增量无需重绘这一行。
   const attention = useAttention((snapshot) => snapshot[targetId]?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id))
   const activity = attentionStatus(attention, useCodex((s) => threadDisplayStatus(

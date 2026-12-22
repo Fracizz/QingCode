@@ -176,14 +176,14 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('标注元素')
     await act(() => pick.click())
     expect(control('取消选取元素').getAttribute('aria-pressed')).toBe('true')
-    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, true, expect.stringContaining('Esc'))
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, 'element', expect.stringContaining('Esc'))
     // 选取提示浮在网页里，界面只留读屏状态，网页区域不会被提示条挤压。
     expect(host.querySelector('[role="status"].sr-only')?.textContent).toContain('Esc')
     const selection = {
       url: 'http://127.0.0.1:45678/settings?token=private', selector: '#save', tag: 'button', text: '保存',
       width: 60, height: 32, styles: { display: 'flex' }, screenshot: 'data:image/png;base64,aW1hZ2U=',
     }
-    const annotationForm = () => host.querySelector('form[aria-label="元素批注"]')
+    const annotationForm = () => host.querySelector('form[aria-label="网页批注"]')
     const items = () => [...host.querySelectorAll<HTMLLIElement>('li[data-note-id]')]
     const type = (area: HTMLTextAreaElement, value: string) => act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
@@ -208,7 +208,7 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
 
     // 继续标第二处：开始选取时第一处收成摘要，新的一处展开并聚焦；未填写时不能提交。
     await act(() => textButton('再标一处').click())
-    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, true, expect.any(String))
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, 'element', expect.any(String))
     expect(items()[0]!.querySelector('textarea')).toBeNull()
     expect(items()[0]!.textContent).toContain('按钮再宽一点')
     await act(() => handleEvent?.({ owner, type: 'selection', selection: { ...selection, selector: '#title', tag: 'h1', text: '设置' } }))
@@ -270,8 +270,50 @@ it('预览保留目标地址，批注只能加入选取时的草稿', async () =
     expect(document.activeElement).toBe(control('标注元素'))
     const again = [...host.querySelectorAll('button')].find((button) => button.textContent === '继续标注')!
     await act(() => again.click())
-    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, true, expect.any(String))
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, 'element', expect.any(String))
     await act(() => handleEvent?.({ owner, type: 'selection-cancelled' }))
+    await act(() => control('框选区域').click())
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, 'region', expect.stringContaining('Esc'))
+    expect(control('取消框选').getAttribute('aria-pressed')).toBe('true')
+    expect(control('标注元素').disabled).toBe(true)
+    api.setBounds.mockClear()
+    api.setSelecting.mockClear()
+    try {
+      for (const kind of ['layout', 'view', 'dock', 'terminal', 'side-chat']) {
+        await act(async () => { document.documentElement.dataset.qnVt = kind })
+        rect.mockReturnValue(new DOMRect(350, 90, 550, 400))
+        await act(() => syncPageBounds?.())
+      }
+    } finally {
+      await act(async () => { delete document.documentElement.dataset.qnVt })
+    }
+    expect(api.setBounds).toHaveBeenCalledExactlyOnceWith(owner, { x: 350, y: 90, width: 550, height: 400 })
+    expect(api.setSelecting).not.toHaveBeenCalled()
+
+    const region = { url: selection.url, region: { x: 14, y: 220 }, width: 130, height: 82, screenshot: selection.screenshot }
+    await act(() => handleEvent?.({ owner, type: 'selection', selection: region }))
+    expect(annotationForm()?.querySelector('img[alt="区域截图"]')).toBeTruthy()
+    expect(api.setMarkers).toHaveBeenLastCalledWith(owner, [{ region: { x: 14, y: 220, width: 130, height: 82 }, label: '1' }])
+    await type(items()[0]!.querySelector('textarea')!, '调整这块区域')
+    await act(() => control('重新选取').click())
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, 'region', expect.any(String))
+    await act(() => handleEvent?.({ owner, type: 'selection', selection: { ...region, width: 150 } }))
+    expect(items()[0]!.querySelector('textarea')!.value).toBe('调整这块区域')
+    await act(() => textButton('再标一处').click())
+    expect(api.setSelecting).toHaveBeenLastCalledWith(owner, 'region', expect.any(String))
+    await act(() => handleEvent?.({ owner, type: 'selection', selection: { ...region, region: { x: 200, y: 220 } } }))
+    expect(items()).toHaveLength(2)
+    await type(items()[1]!.querySelector('textarea')!, '这块只发文字')
+    await act(() => control('附上截图').click())
+    await act(() => confirm().click())
+    const [picked] = add.mock.calls[2]!
+    expect(picked).toMatchObject({ draftKey: 'first', comment: '调整这块区域', screenshot: { name: 'region.png' } })
+    expect(picked.context).toContain('http://localhost:5173/settings')
+    expect(picked.context).toContain('x=14，y=220')
+    expect(picked.context).toContain('150 × 82')
+    expect(picked.context).not.toMatch(/private|45678|元素|undefined/)
+    expect(add.mock.calls[3]![0].screenshot).toBeUndefined()
+    expect(document.activeElement).toBe(control('框选区域'))
     await act(() => handleEvent?.({ owner, type: 'window-hidden' }))
     expect(api.close).toHaveBeenCalledWith(owner)
     expect(input.value).toBe('')

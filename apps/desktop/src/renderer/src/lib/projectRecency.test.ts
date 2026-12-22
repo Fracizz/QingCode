@@ -21,6 +21,28 @@ describe('projectRecency', () => {
     expect(recency.get('b')).toBe(30)
   })
 
+  it('分批加载只重读变化的列表，切换主机或项目目录时不会套用旧归属', () => {
+    const projects = [project('a', '/a'), project('b', '/b'), project('remote', '/a', 0, 'other')]
+    let reads = 0
+    const fullList = {
+      targetId: 'local', cwd: null, threads: [{
+        ...thread('/a', 10),
+        get updatedAt() {
+          reads++
+          return 10
+        },
+      }],
+    }
+    expect(projectRecency(projects, [fullList]).get('a')).toBe(10)
+    const loaded = projectRecency(projects, [
+      { ...fullList }, { ...fullList, targetId: 'other' },
+      { targetId: 'local', cwd: '/b', threads: [thread('/b', 40)] },
+    ])
+    expect([...loaded.values()]).toEqual([10, 40, 10])
+    expect(reads).toBe(1)
+    expect([...projectRecency(projects, [{ ...fullList, cwd: '/b' }]).values()]).toEqual([0, 10, 0])
+  })
+
   it('还没有对话数据时退回上次打开时间', () => {
     expect(projectRecency([project('a', '/a', 42)], []).get('a')).toBe(42)
   })

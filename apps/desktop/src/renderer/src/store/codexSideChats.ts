@@ -175,7 +175,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       if (!(await ensureOpen(targetId, agent))) throw new Error(t('连接未就绪'))
       const session = get().sessions[sessionKey(targetId, agent)]
       if (!session?.opened) throw new Error(t('连接未就绪'))
-      const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume')
+      const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume', undefined, 'normal', { includeFirstPage: true })
       patchSession(session.key, (value) => {
         const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
         threadsAwaitingResume.delete(threadId)

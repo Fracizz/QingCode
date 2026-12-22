@@ -54,7 +54,18 @@ export type ResErr = { t: 'res'; id: number; ok: false; error: WireError }
 export type Res = ResOk | ResErr
 
 export type Evt = { t: 'evt'; name: string; payload: unknown }
-export type CodexSend = { t: 'codex.send'; msg: unknown; agent?: AgentKind }
+export type CodexSend = {
+  t: 'codex.send'
+  msg: unknown
+  agent?: AgentKind
+  /** 请求目标机按恢复结果的游标一并读取历史首页。旧服务忽略，Agent 不接收此字段。 */
+  historyPageSize?: number
+}
+
+export function isHistoryPageSize(size: unknown): size is number {
+  return isNumber(size) && Number.isInteger(size) && size >= 1 && size <= 32
+}
+
 export type CodexRecv = { t: 'codex.recv'; seq: number | null; msg: unknown; agent?: AgentKind; replay?: true }
 export type McpControlAction = 'reconnect' | 'enable' | 'disable'
 export type BackgroundTask = {
@@ -222,6 +233,7 @@ export function parseClientMessage(x: unknown): ClientMessage | null {
       // msg 是 codex 的原始 JSON-RPC，形状由 codex 决定，这里只保证它是可转发的对象。
       if (!hasOwn(x, 'msg') || !isRecord(x.msg)) return null
       if (hasOwn(x, 'agent') && !isAgentKind(x.agent)) return null
+      if (hasOwn(x, 'historyPageSize') && !isHistoryPageSize(x.historyPageSize)) return null
       return x as unknown as ClientMessage
     default:
       return null

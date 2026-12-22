@@ -14,12 +14,13 @@ interface Entry extends HistoryRevision {
   messages: unknown[]
 }
 
-/** 常见会话中位数不到 1MB、p99 约 13MB；按字节设上限，超大会话照旧每次重读。 */
-const DEFAULT_CAPACITY = 2
+/** 多项目切换时多保留几个小会话，仍按历史文件总大小淘汰，超大会话每次重读。 */
+const DEFAULT_CAPACITY = 8
 const DEFAULT_MAX_BYTES = 32 * 1024 * 1024
 
 export class HistoryMessageCache {
   private readonly entries = new Map<string, Entry>()
+  private readonly pending = new Map<string, symbol>()
 
   constructor(
     private readonly capacity: number = DEFAULT_CAPACITY,
@@ -44,19 +45,32 @@ export class HistoryMessageCache {
       this.entries.set(threadId, cached)
       return cached.messages
     }
-    this.entries.delete(threadId)
-    const messages = await load()
-    if (!before || before.bytes > this.maxBytes) return messages
-    const after = await probe()
-    if (!after || after.revision !== before.revision) return messages
-    this.entries.set(threadId, { ...before, messages })
-    this.trim()
-    return messages
+    this.clear(threadId)
+    if (!before || before.bytes > this.maxBytes) return load()
+    // 读整份历史期间可能回退了对话或完成了新一轮。显式失效后，旧请求不能把快照写回。
+    const request = Symbol()
+    this.pending.set(threadId, request)
+    try {
+      const messages = await load()
+      const after = await probe()
+      if (this.pending.get(threadId) === request && after?.revision === before.revision) {
+        this.entries.set(threadId, { ...before, messages })
+        this.trim()
+      }
+      return messages
+    } finally {
+      if (this.pending.get(threadId) === request) this.pending.delete(threadId)
+    }
   }
 
   clear(threadId?: string): void {
-    if (threadId === undefined) this.entries.clear()
-    else this.entries.delete(threadId)
+    if (threadId === undefined) {
+      this.entries.clear()
+      this.pending.clear()
+    } else {
+      this.entries.delete(threadId)
+      this.pending.delete(threadId)
+    }
   }
 
   private trim(): void {
@@ -70,16 +84,16 @@ export class HistoryMessageCache {
   }
 }
 
-/** 按文件大小与修改时间给出内容版本；读不到文件时返回 null。 */
+/** 同一文件等长改写后可能保留修改时间，额外核对状态变更时间；读不到文件时返回 null。 */
 export async function fileRevision(
   file: string | undefined,
-  stat: (file: string) => Promise<{ isFile(): boolean; size: number; mtimeMs: number; dev: number; ino: number }>,
+  stat: (file: string) => Promise<{ isFile(): boolean; size: number; mtimeMs: number; ctimeMs: number; dev: number; ino: number }>,
 ): Promise<HistoryRevision | null> {
   if (!file) return null
   try {
     const info = await stat(file)
     if (!info.isFile()) return null
-    return { revision: JSON.stringify([file, info.dev, info.ino, info.size, info.mtimeMs]), bytes: info.size }
+    return { revision: JSON.stringify([file, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]), bytes: info.size }
   } catch {
     // 文件暂时读不到时按未缓存处理，下次读取再核对。
     return null

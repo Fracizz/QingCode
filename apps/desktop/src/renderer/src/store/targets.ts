@@ -208,8 +208,10 @@ export const useTargets = create<TargetsState>((set, get) => ({
 
   connectOnStartup: (restoreLast, conversationTargetId) => {
     const { states, targets, sidebarIds, connect } = get()
-    const lastId = restoreLast ? readLastTargetId() : null
-    const last = targets.find((target) => target.id === conversationTargetId && target.kind === 'ssh' && allowsStartup(target) && !needsSshPassword(target))
+    // 从定时任务等入口打开的对话可能和上次点选的主机不同，优先按实际对话恢复。
+    const lastId = restoreLast && conversationTargetId !== LOCAL_TARGET.id ? readLastTargetId() : null
+    const last = targets.find((target) => target.id === conversationTargetId &&
+      (target.kind === 'ssh' || (target.kind === 'direct' && restoreLast)) && allowsStartup(target) && !needsSshPassword(target))
       ?? targets.find((target) => target.id === lastId && target.kind !== 'local' && allowsStartup(target))
     if (last) {
       get().showInSidebar(last.id)

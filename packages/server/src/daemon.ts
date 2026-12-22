@@ -907,7 +907,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
             id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
           } })
-        } else hosts[agent].handleClientMessage(session.id, parsed.msg, origin === 'direct')
+        } else hosts[agent].handleClientMessage(session.id, parsed.msg, origin === 'direct', parsed.historyPageSize)
       },
       onClose() {
         clients.delete(id)

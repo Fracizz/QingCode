@@ -223,6 +223,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const reading = currentThreadId !== null || flow.length > 0
   const history = useChatHistory({
     flow, chatKey, visible: visible && reading, animateFromThread: currentThreadId, hasEarlier: !!view?.historyCursor, loadEarlierHistory,
+    readingKey: currentThreadId ? chatKey : null,
   })
   const { scrollRef, visibleFlow, jumpToEntry, jumpToAttention, scrollToBottom } = history
   useLayoutEffect(() => {

@@ -1,6 +1,6 @@
-import type { BrowserPreviewBounds, BrowserPreviewMarker, BrowserPreviewSelection } from '../shared/browserPreview'
+import type { BrowserPickerMode, BrowserPreviewBounds, BrowserPreviewMarker, BrowserPreviewSelection } from '../shared/browserPreview'
 
-export type BrowserPickerResult = Omit<BrowserPreviewSelection, 'screenshot'> & { bounds: BrowserPreviewBounds }
+export type BrowserPickerResult = BrowserPreviewSelection & { bounds: BrowserPreviewBounds }
 
 // 以下函数作为固定脚本在预览页的隔离世界运行，不能引用主进程模块或变量。
 type PickerWorld = typeof globalThis & {
@@ -9,7 +9,7 @@ type PickerWorld = typeof globalThis & {
   qnHideElementMarkers?: (hidden: boolean) => void
 }
 
-export function pickBrowserElement(accent: string, hint: string): Promise<BrowserPickerResult | null> {
+export function pickBrowserElement(accent: string, hint: string, mode: BrowserPickerMode): Promise<BrowserPickerResult | null> {
   const world = globalThis as PickerWorld
   world.qnCancelElementPicker?.()
   const color = CSS.supports('color', accent) ? accent : 'Highlight'
@@ -20,7 +20,8 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
   const guide = document.createElement('div')
   marker.attachShadow({ mode: 'closed' }).append(outline, badge, guide)
   Object.assign(marker.style, {
-    all: 'initial', position: 'fixed', inset: '0', zIndex: '2147483647', pointerEvents: 'auto', cursor: 'default',
+    all: 'initial', position: 'fixed', inset: '0', zIndex: '2147483647', pointerEvents: 'auto',
+    cursor: mode === 'region' ? 'crosshair' : 'default', touchAction: mode === 'region' ? 'none' : 'auto',
   })
   // 高亮框画在元素外侧并带白色描边，元素本身是强调色时也能看清。
   Object.assign(outline.style, {
@@ -97,10 +98,14 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
       hide()
       return
     }
+    drawBox(rect, describe(current, rect))
+  }
+
+  function drawBox(rect: DOMRect, label: string): void {
     Object.assign(outline.style, {
       display: 'block', left: `${rect.x - 2}px`, top: `${rect.y - 2}px`, width: `${rect.width + 4}px`, height: `${rect.height + 4}px`,
     })
-    badge.textContent = describe(current, rect)
+    badge.textContent = label
     badge.style.display = 'block'
     // 标签优先放在元素上方，放不下时放到下方，再不行就贴在元素内部顶端；用 clientWidth 扣除滚动条宽度。
     const { clientWidth: viewWidth, clientHeight: viewHeight } = document.documentElement
@@ -131,12 +136,42 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
     event.stopImmediatePropagation()
   }
 
+  let drag: { id: number; x: number; y: number } | null = null
+
+  function regionRect(event: PointerEvent): DOMRect | null {
+    if (!drag || drag.id !== event.pointerId) return null
+    const x = Math.max(0, Math.min(innerWidth, Math.round(event.clientX)))
+    const y = Math.max(0, Math.min(innerHeight, Math.round(event.clientY)))
+    return new DOMRect(Math.min(x, drag.x), Math.min(y, drag.y), Math.abs(x - drag.x), Math.abs(y - drag.y))
+  }
+
+  function resetDrag(): void {
+    drag = null
+    hide()
+    guide.style.display = hint ? 'block' : 'none'
+  }
+
+  function down(event: PointerEvent): void {
+    suppress(event)
+    if (mode !== 'region' || event.button !== 0 || drag) return
+    marker.setPointerCapture(event.pointerId)
+    drag = { id: event.pointerId, x: Math.round(event.clientX), y: Math.round(event.clientY) }
+    guide.style.display = 'none'
+  }
+
   function hover(event: PointerEvent): void {
     suppress(event)
+    if (mode === 'region') {
+      const rect = regionRect(event)
+      if (rect) drawBox(rect, `${rect.width} × ${rect.height}`)
+      return
+    }
     track(event.clientX, event.clientY)
   }
 
   function scrolled(): void {
+    // 页面位置或缩放变化时，原来的起点已不再对应同一块内容。
+    if (drag) resetDrag()
     if (pointer) track(pointer.x / devicePixelRatio, pointer.y / devicePixelRatio)
     else draw()
   }
@@ -151,6 +186,7 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
   }
 
   function wheel(event: WheelEvent): void {
+    if (drag) return suppress(event)
     // 覆盖层挡住了滚轮的命中目标，手动滚动指针下可滚动的容器；页面本身的滚动交给浏览器。
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1
     const dx = event.deltaX * unit
@@ -168,8 +204,9 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
   return new Promise((resolve) => {
     function finish(result: BrowserPickerResult | null): void {
       window.removeEventListener('pointermove', hover, true)
-      window.removeEventListener('pointerdown', suppress, true)
-      window.removeEventListener('pointerup', suppress, true)
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointerup', up, true)
+      marker.removeEventListener('lostpointercapture', resetDrag)
       window.removeEventListener('click', click, true)
       window.removeEventListener('contextmenu', suppress, true)
       window.removeEventListener('keydown', keydown, true)
@@ -179,6 +216,21 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
       marker.remove()
       delete world.qnCancelElementPicker
       resolve(result)
+    }
+
+    function up(event: PointerEvent): void {
+      suppress(event)
+      const rect = regionRect(event)
+      if (!rect) return
+      // 普通单击和轻微抖动不生成空截图，保留框选模式供用户重画。
+      if (rect.width < 3 || rect.height < 3) return resetDrag()
+      world.qnHideElementMarkers?.(true)
+      const { x, y, width, height } = rect
+      finish({
+        url: `${location.origin}${location.pathname}`.slice(0, 2048),
+        region: { x: Math.round(x + scrollX), y: Math.round(y + scrollY) },
+        width, height, bounds: { x, y, width, height },
+      })
     }
 
     function select(element: Element): void {
@@ -213,6 +265,7 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
 
     function click(event: MouseEvent): void {
       suppress(event)
+      if (mode === 'region') return
       // 按 ↑ 选中父元素后直接点击，确认的是高亮的父元素而不是指针下的子元素。
       if (!current?.isConnected || base !== elementAt(event.clientX, event.clientY)) track(event.clientX, event.clientY)
       if (current) select(current)
@@ -244,8 +297,9 @@ export function pickBrowserElement(accent: string, hint: string): Promise<Browse
 
     world.qnCancelElementPicker = () => finish(null)
     window.addEventListener('pointermove', hover, true)
-    window.addEventListener('pointerdown', suppress, true)
-    window.addEventListener('pointerup', suppress, true)
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointerup', up, true)
+    marker.addEventListener('lostpointercapture', resetDrag)
     window.addEventListener('click', click, true)
     window.addEventListener('contextmenu', suppress, true)
     window.addEventListener('keydown', keydown, true)
@@ -290,13 +344,17 @@ export function showBrowserMarkers(items: BrowserPreviewMarker[], accent: string
   function layout(): void {
     const { clientWidth: viewWidth, clientHeight: viewHeight } = document.documentElement
     for (const { item, box, tag } of marks) {
-      let element: Element | null = null
-      try {
-        element = document.querySelector(item.selector)
-      } catch {
-        element = null
+      let rect: DOMRect | undefined
+      if ('region' in item) {
+        const { x, y, width, height } = item.region
+        rect = new DOMRect(x - scrollX, y - scrollY, width, height)
+      } else {
+        try {
+          rect = document.querySelector(item.selector)?.getBoundingClientRect()
+        } catch {
+          rect = undefined
+        }
       }
-      const rect = element?.getBoundingClientRect()
       // 元素滚出视口时不显示编号，避免编号钉在边缘指错位置。
       if (!rect || !rect.width || !rect.height || rect.bottom < 0 || rect.right < 0 || rect.top > viewHeight || rect.left > viewWidth) {
         box.style.display = 'none'

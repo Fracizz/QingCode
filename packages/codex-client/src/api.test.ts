@@ -189,6 +189,47 @@ describe('codex api', () => {
     expect(calls.at(-1)).toMatchObject({ params: { cursor: 'older' } })
   })
 
+  it.each(['resume', 'read'] as const)('%s 随元数据带回首页，保留早期游标且不重复读取', async (mode) => {
+    const request = vi.fn(async (_method: string, _params: unknown) => ({
+      thread: { id: 'chat', turns: [] }, model: 'saved', reasoningEffort: 'high', serviceTier: 'fast',
+      turnsBackwardsCursor: 'latest',
+      qingcodeHistoryPage: { result: { data: [{ id: 'b' }, { id: 'a' }], nextCursor: 'older' } },
+    }))
+    const opened = await openThreadHistory({ request } as unknown as CodexRpcLike, 'chat', mode, undefined, 'short', { includeFirstPage: true })
+    expect(request).toHaveBeenCalledExactlyOnceWith('thread/' + mode, {
+      threadId: 'chat', ...(mode === 'resume' ? { excludeTurns: true } : { includeTurns: false }), qingcodeHistoryPageSize: 8,
+    })
+    expect(opened).toMatchObject({
+      thread: { turns: [{ id: 'a' }, { id: 'b' }], model: 'saved', reasoningEffort: 'high', serviceTier: 'fast' },
+      earlier: { turns: 'older' },
+    })
+  })
+
+  it.each([
+    { name: '旧服务未附首页', first: undefined, limit: 8 },
+    { name: '首页过大', first: { error: { code: -32000, message: '超限', data: 'response_too_large' } }, limit: 4 },
+  ])('$name 时从恢复游标继续读取', async ({ first, limit }) => {
+    const request = vi.fn(async (method: string, _params: unknown) => method === 'thread/resume'
+      ? { thread: { id: 'chat', turns: [] }, turnsBackwardsCursor: 'from-resume', qingcodeHistoryPage: first }
+      : { data: [{ id: 'only' }], nextCursor: null })
+    const opened = await openThreadHistory({ request } as unknown as CodexRpcLike, 'chat', 'resume', undefined, 'short', { includeFirstPage: true })
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request).toHaveBeenLastCalledWith('thread/turns/list', {
+      threadId: 'chat', cursor: 'from-resume', limit, sortDirection: 'desc', itemsView: 'full',
+    })
+    expect(opened.thread.turns).toEqual([{ id: 'only' }])
+  })
+
+  it('目标已确认 Agent 不支持分页时直接读取旧版历史', async () => {
+    const request = vi.fn(async (method: string, _params: unknown) => method === 'thread/resume'
+      ? { thread: { id: 'chat', turns: [] }, qingcodeHistoryPage: { error: { code: -32601, message: '不支持' } } }
+      : { thread: { id: 'chat', turns: [{ id: 'legacy' }] } })
+    const opened = await openThreadHistory({ request } as unknown as CodexRpcLike, 'chat', 'resume', undefined, 'short', { includeFirstPage: true })
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request).toHaveBeenLastCalledWith('thread/read', { threadId: 'chat', includeTurns: true })
+    expect(opened.thread.turns).toEqual([{ id: 'legacy' }])
+  })
+
   it.each(['resume', 'read'] as const)('通过 %s 打开仍加载在 Codex 中的未保存对话', async (mode) => {
     const thread = { id: 'fresh', status: { type: 'idle' }, turns: [] }
     const request = vi.fn(async (method: string) => {
@@ -213,6 +254,10 @@ describe('codex api', () => {
     const rpc = { request } as CodexRpcLike
     await expect(openThreadHistory(rpc, thread.id, 'resume')).rejects.toBe(missing)
     await expect(openThreadHistory(rpc, thread.id, 'read')).resolves.toMatchObject({ thread: { turns: [{ id: 'saved-turn' }] } })
+    request.mockClear()
+    await expect(openThreadHistory(rpc, thread.id, 'resume', undefined, 'short', { allowReadOnly: true }))
+      .resolves.toMatchObject({ thread: { turns: [{ id: 'saved-turn' }] }, readOnly: true })
+    expect(request.mock.calls.map(([method]) => method)).toEqual(['thread/resume', 'thread/read', 'thread/turns/list'])
   })
 
   it('单轮超出帧上限时按条目向前分页并继续早期轮次', async () => {

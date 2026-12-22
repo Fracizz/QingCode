@@ -3,6 +3,7 @@ import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { TurnEntry } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
+import { hasReadingPosition, readingPosition, rememberReadingPosition } from '../lib/chatReadingPositions'
 import { useChatHistory } from './useChatHistory'
 
 function messages(start: number, count: number): TurnEntry[] {
@@ -12,7 +13,7 @@ function messages(start: number, count: number): TurnEntry[] {
   })
 }
 
-it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能回到最新', async () => {
+function historyFixture() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const host = document.body.appendChild(document.createElement('div'))
@@ -23,6 +24,66 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
     const index = rows().indexOf(this)
     return index < 0 ? new DOMRect() : new DOMRect(0, index * 20 - scroller().scrollTop, 100, 20)
   })
+  const measure = () => Object.defineProperties(scroller(), {
+    scrollHeight: { get: () => rows().length * 20 }, clientHeight: { value: 200 },
+  })
+  const cleanup = async () => {
+    await act(() => root.unmount())
+    host.remove()
+    geometry.mockRestore()
+    vi.unstubAllGlobals()
+  }
+  return { host, root, rows, scroller, measure, cleanup }
+}
+
+it('主聊按消息锚点恢复旧页，等待首批数据且不会在其他主机、缺失消息或回到底部后误恢复', async () => {
+  const { host, root, rows, scroller, measure, cleanup } = historyFixture()
+  const a = JSON.stringify(['ssh', 'codex', 'thread'])
+  const b = JSON.stringify(['local', 'codex', 'thread'])
+  let history!: ReturnType<typeof useChatHistory>
+  function Conversation({ chat, flow }: { chat: string; flow: TurnEntry[] }) {
+    history = useChatHistory({ flow, chatKey: chat, readingKey: chat, loadEarlierHistory: async () => {} })
+    return <div ref={history.scrollRef} onScroll={history.onScroll}><div ref={history.contentRef}>
+      {history.visibleFlow.map(({ key }) => <div key={key} data-chat-entry={key}>不应保存的正文</div>)}
+    </div></div>
+  }
+  const show = (chat: string, flow: TurnEntry[]) => act(() => root.render(<Conversation chat={chat} flow={flow} />))
+  try {
+    await show(a, messages(0, 600))
+    measure()
+    await act(() => history.jumpToEntry('77'))
+    scroller().scrollTop = 605
+    await act(() => { scroller().dispatchEvent(new Event('scroll')) })
+    expect(readingPosition(a)).toEqual({ key: '77', offset: -5 })
+    window.dispatchEvent(new Event('pagehide'))
+    expect(JSON.parse(localStorage.getItem('qn-chat-reading-positions')!)).toEqual([[a, '77', -5]])
+
+    await show(b, messages(0, 600))
+    expect(history.pinned).toBe(true)
+    expect(scroller().scrollTop).toBe(1000)
+    await show(a, [])
+    expect(hasReadingPosition(a)).toBe(true)
+    await show(a, messages(-20, 660))
+    expect(history.pinned).toBe(false)
+    expect(history.hasNewer).toBe(true)
+    expect(rows().length).toBeLessThanOrEqual(180)
+    expect(host.querySelector('[data-chat-entry="77"]')?.getBoundingClientRect().top).toBe(-5)
+
+    await act(() => history.scrollToBottom())
+    expect(hasReadingPosition(a)).toBe(false)
+    await show(b, messages(0, 600))
+    rememberReadingPosition(a, { key: '77', offset: -5 })
+    await show(a, messages(300, 600))
+    expect(history.pinned).toBe(true)
+    expect(scroller().scrollTop).toBe(1000)
+    expect(hasReadingPosition(a)).toBe(false)
+  } finally {
+    await cleanup()
+  }
+})
+
+it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能回到最新', async () => {
+  const { host, root, rows, scroller, measure, cleanup } = historyFixture()
   let history!: ReturnType<typeof useChatHistory>
   let append!: () => void
   function Conversation({ visible = true }: { visible?: boolean }) {
@@ -43,9 +104,7 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
 
   try {
     await act(() => root.render(<Conversation />))
-    Object.defineProperties(scroller(), {
-      scrollHeight: { get: () => rows().length * 20 }, clientHeight: { value: 200 },
-    })
+    measure()
     expect(history.firstVisible).toBe(540)
     scroller().scrollTop = 120
     await act(() => history.showEarlier())
@@ -85,9 +144,6 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
     expect(history.hasNewer).toBe(false)
     expect(document.activeElement).toBe(host.querySelector('[data-chat-attention="latest-approval"]'))
   } finally {
-    await act(() => root.unmount())
-    host.remove()
-    geometry.mockRestore()
-    vi.unstubAllGlobals()
+    await cleanup()
   }
 })

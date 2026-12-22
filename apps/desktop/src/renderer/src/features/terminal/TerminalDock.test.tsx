@@ -10,7 +10,7 @@ import { useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useSettings } from '../settings/settingsStore'
 import { openAgentTerminal } from './agentConversation'
-import { useAgentTerminals } from './agentTerminals'
+import { listTerminals, useAgentTerminals } from './agentTerminals'
 import { terminalScope, useTerminalDock } from './dockState'
 import { TerminalDock } from './TerminalDock'
 
@@ -38,6 +38,82 @@ vi.mock('../../components/ui', () => ({
   }) => <button aria-label={label} aria-expanded={expanded} disabled={disabled} onClick={onClick}>{children}</button>,
   Spinner: ({ label }: { label: string }) => <p>{label}</p>,
 }))
+
+it('重启时共享同一连接的在途终端列表，终端变化、换连接或失败后重新读', async () => {
+  const targets = useTargets.getState()
+  const agents = useAgentTerminals.getState()
+  const connect = () => useTargets.setState({ states: { host: { id: 'host', state: 'ready' } } })
+  const first = Promise.withResolvers<{ terminals: TermInfo[] }>()
+  const second = Promise.withResolvers<{ terminals: TermInfo[] }>()
+  request.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ terminals: [] })
+  try {
+    connect()
+    const original = listTerminals('host')
+    expect(listTerminals('host')).toBe(original)
+    agents.bump()
+    const changed = listTerminals('host')
+    expect(changed).not.toBe(original)
+    first.resolve({ terminals: [] })
+    await original
+    expect(listTerminals('host')).toBe(changed)
+    connect()
+    await expect(listTerminals('host')).rejects.toThrow('offline')
+    second.resolve({ terminals: [] })
+    await changed
+    await listTerminals('host')
+    await listTerminals('host')
+    expect(request).toHaveBeenCalledTimes(5)
+  } finally {
+    useTargets.setState(targets, true)
+    useAgentTerminals.setState(agents, true)
+    request.mockReset()
+  }
+})
+
+it('面板与侧栏共用终端列表，终端发生变动后切项目不会反复刷新其他项目的对话', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const dock = useTerminalDock.getState()
+  const agents = useAgentTerminals.getState()
+  const targetId = 'host'
+  const projects = ['/a', '/b', '/c']
+  const terminals: TermInfo[] = projects.map((cwd) => ({
+    termId: cwd, cwd, shell: '/bin/sh', args: [], pid: 1, backend: 'python', supportsResize: true,
+    alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, agent: { kind: 'pi', sessionId: cwd },
+  }))
+  const refreshThreads = vi.fn(async () => {})
+  const threadLists = Object.fromEntries(projects.map((cwd) => [
+    JSON.stringify([targetId, cwd]), { targetId, cwd, threads: [], loading: false, error: null },
+  ]))
+  useCodex.setState({ currentTargetId: targetId, currentCwd: '/a', currentThreadId: null, openingThread: null, threadLists, refreshThreads })
+  useTargets.setState({ states: { host: { id: targetId, state: 'ready' } } })
+  useTerminalDock.setState({ openScopes: new Set(projects.map((cwd) => terminalScope(targetId, cwd))) })
+  request.mockResolvedValue({ terminals })
+  const root = createRoot(document.createElement('div'))
+  try {
+    await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
+    expect(request.mock.calls.filter(([, method]) => method === 'term.list')).toHaveLength(1)
+    await act(() => agents.bump())
+    expect(refreshThreads).toHaveBeenCalledTimes(3)
+    refreshThreads.mockClear()
+    request.mockClear()
+    for (const currentCwd of ['/b', '/c', '/a']) await act(() => useCodex.setState({ currentCwd }))
+    expect(request.mock.calls.filter(([, method]) => method === 'term.list')).toHaveLength(3)
+    expect(refreshThreads).not.toHaveBeenCalled()
+    await act(() => agents.bump())
+    expect(refreshThreads).toHaveBeenCalledTimes(3)
+  } finally {
+    await act(() => root.unmount())
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useTerminalDock.setState(dock, true)
+    useAgentTerminals.setState(agents, true)
+    request.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('标题栏用量跟随最大化终端的实际标签和目标，收起后回到主聊 Agent', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

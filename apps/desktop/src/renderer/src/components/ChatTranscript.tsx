@@ -33,7 +33,7 @@ const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, stre
 })
 
 export function ChatTranscript({
-  entries, streamingId, messageKeyPrefix, groupKeyPrefix = '', anchoredUsers = false, onFork, messageOptions,
+  entries, streamingId, messageKeyPrefix, groupKeyPrefix = messageKeyPrefix, anchoredUsers = false, onFork, messageOptions,
   enterSince, questionRecord, attentionErrorKey,
 }: {
   entries: readonly TurnEntry[]

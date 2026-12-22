@@ -1,6 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { projectAvatarSlot, projectThreadPreview, projectThreadRevealPages, threadDisplayStatus, t } from '@qn/codex-client'
+import { projectAvatarSlot, projectThreadPreview, projectThreadRevealPages, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
@@ -28,13 +28,15 @@ import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
 import { LaunchingTerminalRow, PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
+import { indexProjectActivity } from './projectActivity'
 import { revealRowCentered } from './revealScroll'
 import { startConversation } from '../../features/terminal/agentConversation'
-import { agentThreadKey, useAgentTerminals, useUnlistedAgentTerminals } from '../../features/terminal/agentTerminals'
+import { useAgentTerminals, useUnlistedAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { isTerminalRunning } from '../../features/terminal/terminalStatus'
 import { useExpandedTerminalId, useProjectLaunches, useTerminalDockExpanded } from '../../features/terminal/dockState'
 
 const noThreads: ThreadSummary[] = []
+type ProjectHostActions = Pick<TargetActions, 'onSelect' | 'onConnect' | 'onDisconnect'>
 
 /** 同一主机下的项目沿用自己的手动顺序。 */
 /**
@@ -56,7 +58,7 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
   target: Target
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
-  hostActions?: TargetActions
+  hostActions?: ProjectHostActions
   /** 上一次应用的项目更新时间；此时拖动会把显示顺序转为手动顺序。 */
   recency?: ReadonlyMap<string, number>
   /** 最近更新排序下拖动后切回手动排序。 */
@@ -79,7 +81,7 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
     <div className={`qn-project-tree ${projects.length ? 'mb-1 py-1' : 'pb-1'}`} data-host-guide={hostGuide && ordered.length > 0 ? '' : undefined}>
       <ProjectTreeStatus target={target} showHost={!!hostActions} />
       {ordered.map((project, index) => (
-        <ProjectBranch key={project.id} project={project} target={target} index={index} sort={sort}
+        <ProjectBranch key={project.id} project={project} target={target} index={index} sortProps={sort.handle(index)}
           onSelectTarget={onSelectTarget} onOpenProject={onOpenProject} hostActions={hostActions} members={membersOf.get(project.id)} />
       ))}
     </div>
@@ -89,7 +91,7 @@ export function ProjectTree({ target, onSelectTarget, onOpenProject, hostActions
 /** 按项目显示时，把各主机的可见项目放在同一份可排序列表里。 */
 export function MixedProjectTree({ targets, hostActions, recency, onManualSort, onOpenProject }: {
   targets: readonly Target[]
-  hostActions: TargetActions
+  hostActions: ProjectHostActions
   recency?: ReadonlyMap<string, number>
   onManualSort?: () => void
   onOpenProject?: (project: Project) => void
@@ -109,7 +111,7 @@ export function MixedProjectTree({ targets, hostActions, recency, onManualSort, 
   return (
     <div className="qn-project-tree pb-1">
       {ordered.map((project, index) => (
-        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sort={sort}
+        <ProjectBranch key={project.id} project={project} target={targetById.get(project.targetId)!} index={index} sortProps={sort.handle(index)}
           onSelectTarget={hostActions.onSelect} onOpenProject={onOpenProject} hostActions={hostActions} members={membersOf.get(project.id)} />
       ))}
     </div>
@@ -169,20 +171,19 @@ export function ProjectTreeStatus({ target, showHost = false }: { target: Target
   )
 }
 
-function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenProject, hostActions, members }: {
+const ProjectBranch = memo(function ProjectBranchView({ project, target, index, sortProps, onSelectTarget, onOpenProject, hostActions, members }: {
   project: Project
   target: Target
   index: number
-  sort?: ReturnType<typeof useSidebarSort>
+  sortProps?: SidebarSortProps
   onSelectTarget: (id: string) => void
   onOpenProject?: (project: Project) => void
-  hostActions?: TargetActions
+  hostActions?: ProjectHostActions
   /** 项目组的成员，缩进显示在项目组的对话列表下面 */
   members?: readonly Project[]
 }) {
   const targetId = target.id
   const targetState = useTargets((s) => s.states[targetId]?.state ?? 'idle')
-  const activeTarget = useTargets((s) => s.selectedId)
   const active = useProjects((s) => s.targetId === targetId && s.selectedId === project.id)
   const expanded = useProjects((s) => !s.treeByTarget.get(targetId)?.collapsedIds.includes(project.id))
   const select = useProjects((s) => s.select)
@@ -199,23 +200,28 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
     && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd))) || terminalConversation
   const list = useCodex((s) => threadListFor(s, targetId, cwd))
   const refreshThreads = useCodex((s) => s.refreshThreads)
-  const prefs = useThreadPrefs((s) => s.byTarget[targetId])
+  // 未读、侧聊和终端标记由会话行自己订阅，不改变列表的内容和顺序。
+  const prefs = useThreadPrefs(useShallow((s) => {
+    const value = s.byTarget[targetId]
+    if (!value) return undefined
+    const { hidden, names, pinned, orderByProject } = value
+    return { hidden, names, pinned, orderByProject }
+  }))
   const rawThreads = list?.threads ?? noThreads
   const threads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
   const showsRunning = targetState === 'ready' && (!!hostActions || !expanded)
-  const chatRunning = useCodex(({ sessions }) => showsRunning &&
-    threads.some((thread) => threadDisplayStatus(sessions[sessionKey(targetId, thread.agent)]?.state.threads, thread.id, thread.activity) === 'running'),
-  )
+  const activity = useMemo(() => showsRunning ? indexProjectActivity(targetId, threads) : null, [showsRunning, targetId, threads])
+  const chatRunning = useCodex(({ sessions }) => activity?.hasRunningChat(sessions) ?? false)
   // 终端里运行的会话不经对话协议上报状态，按终端状态与会话行的转圈保持一致；尚未进入列表的终端会话同样计入。
   const unlistedTerminals = useUnlistedAgentTerminals(targetId, cwd, rawThreads)
   const terminalRunning = useAgentTerminals((s) => {
-    if (!showsRunning) return false
+    if (!activity) return false
     const running = (termId: string) => isTerminalRunning(s.status[targetId]?.[termId], s.busy[targetId]?.[termId])
     const links = s.links[targetId]
-    return threads.some((thread) => {
-      const link = links?.[agentThreadKey(thread.agent, thread.id)]
-      return Boolean(link && running(link.termId))
-    }) || unlistedTerminals.some((entry) => running(entry.termId))
+    for (const key in links) {
+      if (activity.byKey.has(key) && running(links[key]!.termId)) return true
+    }
+    return unlistedTerminals.some((entry) => running(entry.termId))
   })
   const hasRunningSessions = chatRunning || terminalRunning
   const reveal = useUi((s) => {
@@ -257,7 +263,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
   }, [targetState, expanded, refreshThreads, targetId, cwd])
 
   const activateProject = () => {
-    if (activeTarget !== targetId || !isTargetActive(targetState)) onSelectTarget(targetId)
+    if (useTargets.getState().selectedId !== targetId || !isTargetActive(targetState)) onSelectTarget(targetId)
     // 打开定时任务记录等会话后，上下文目录可能停在别处（独立工作区等）而项目仍是选中状态：
     // 此时也要切回本项目，否则会话在错误目录下打开，侧栏不标当前行，看起来点了没反应。
     if (!active || !showingProject) void select(project)
@@ -297,12 +303,12 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
         onToggle={() => setExpanded(project, !expanded)}
         onNewDraft={newDraft}
         onWorktrees={() => setWorktreesOpen(true)}
-        sortProps={sort?.handle(index)}
+        sortProps={sortProps}
         hostActions={hostActions}
       />
       {/* 定位时要立即获得完整高度，避免会话行仍被展开动画裁切。 */}
       <Collapse id={listId} open={expanded} animate={!reveal}>
-        <ThreadList project={project} active={active} list={list} threads={threads} prefs={prefs}
+        <ThreadList project={project} active={active} list={list} threads={threads} pinned={prefs?.pinned} pendingTerminals={unlistedTerminals}
           reveal={reveal?.focusProject || !expanded ? null : reveal} onActivate={activateProject} onNewDraft={newDraft} />
         {members && members.length > 0 && (
           // 成员同在一台目标机上，不再重复显示主机标签；组内不支持拖动排序。
@@ -328,7 +334,7 @@ function ProjectBranch({ project, target, index, sort, onSelectTarget, onOpenPro
       }} />}
     </div>
   )
-}
+})
 
 function ProjectRow({
   projectButtonRef,
@@ -363,7 +369,7 @@ function ProjectRow({
   onNewDraft: () => void
   onWorktrees: () => void
   sortProps?: SidebarSortProps
-  hostActions?: TargetActions
+  hostActions?: ProjectHostActions
 }) {
   const openPicker = useUi((s) => s.openDirectoryPicker)
   const collapseAll = useProjects((s) => s.collapseAll)
@@ -637,12 +643,13 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function ThreadList({ project, active, list, threads, prefs, reveal, onActivate: activate, onNewDraft }: {
+function ThreadList({ project, active, list, threads, pinned, pendingTerminals, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
   list: ReturnType<typeof threadListFor>
   threads: ThreadSummary[]
-  prefs?: ThreadPrefs
+  pinned?: ThreadPrefs['pinned']
+  pendingTerminals: readonly AgentTerminalEntry[]
   reveal: ThreadListReveal | null
   onActivate: () => void
   onNewDraft: () => void
@@ -658,7 +665,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const chatKey = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd && s.currentThreadId
     ? threadKey(s.currentAgent, s.currentThreadId) : null)
   // 终端对话最大化时，正在显示的 Agent 终端对应的会话行算作当前行。
-  const terminalExpanded = useTerminalDockExpanded()
+  const terminalExpanded = useTerminalDockExpanded(active)
   const termId = useExpandedTerminalId(targetId, cwd)
   const terminalThread = useAgentTerminals((s) => active && termId
     ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === termId)?.[0] ?? null
@@ -670,8 +677,6 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const openError = useCodex((s) => active ? s.sessions[sessionKey(targetId, s.currentAgent)]?.openError ?? null : null)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
-  // 列表按原始会话比对：被偏好隐藏的会话也算已在列表中，不再占位。
-  const pendingTerminals = useUnlistedAgentTerminals(targetId, cwd, list?.threads ?? threads)
   const launches = useProjectLaunches(targetId, cwd)
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
   const [pages, setPages] = useState(0)
@@ -704,7 +709,7 @@ function ThreadList({ project, active, list, threads, prefs, reveal, onActivate:
   const moreLabel = t('显示更多（{count} 条）', { count: remaining })
   const sort = useSidebarSort(shown.map((thread) => {
     const id = threadKey(thread.agent, thread.id)
-    return { id, group: prefs?.pinned[id] !== undefined ? 1 : 0 }
+    return { id, group: pinned?.[id] !== undefined ? 1 : 0 }
   }), (id, anchorId, placement) => {
     const order = threads.map((thread) => threadKey(thread.agent, thread.id))
     const next = moveId(order, id, anchorId, placement)

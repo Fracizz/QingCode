@@ -1,7 +1,7 @@
 import { agentChatEnabled } from '@qn/protocol'
 import { create } from 'zustand'
 import {
-  AGENT_CAPABILITIES, applyBackgroundTaskList, approvalResponse, archiveThread, clearDraftThread,
+  AGENT_CAPABILITIES, applyBackgroundTaskList, approvalResponse, archiveThread, clearDraftThread, DRAFT_THREAD_ID,
   CodexRpcError, completedPlanExit, deleteThread, forkThread, interruptTurnIdOf, isActiveThread, listBackgroundTasks, loadThread,
   openThreadHistory, rewindFiles, sessionStatus, setThreadName, stopBackgroundTask, t, userAnswerResponse, type ApprovalView,
   type RequestId, type ServerNotification,
@@ -47,7 +47,7 @@ export const useCodex = create<CodexState>((set, get) => {
   const { patchSession, ensureOpen, defaultFor, draftFor, configDirFor, probeAgents, interruptFor, requireThreadSession, withSession, init } = sessions
   const submitting = new Set<string>()
   const threads = createCodexThreads({ get, set }, {
-    sessions, clearAllDrafts: () => clearAllDrafts(),
+    sessions, resetForNavigation,
     threadHasWork: (chat) => sending.threadHasWork(chat),
     pausePending: (chat, error) => sending.pausePending(chat, error),
     flushPending: (chat) => sending.flushPending(chat),
@@ -168,23 +168,24 @@ export const useCodex = create<CodexState>((set, get) => {
     return access === state.access ? state : { access }
   })
 
-  /** 切换上下文时清掉各会话残留的草稿占位，别把上一条发送中的气泡带到新会话。 */
-  const clearAllDrafts = (): void => {
+  /** 草稿占位与导航一次更新。没有占位时不复制已打开的各 Agent 的对话表。 */
+  function resetForNavigation() {
     useModels.getState().clearDraftPrefs()
-    set((state) => {
-      const sessions = { ...state.sessions }
-      for (const [key, session] of Object.entries(sessions)) {
-        const next = clearDraftThread(session.state)
-        if (next === session.state) continue
-        sessions[key] = { ...session, state: next }
-      }
-      return {
-        sessions,
-        access: resetDraftAccess(state.access),
-        draftAgentExplicit: false,
-        composerDraftRevision: state.composerDraftRevision + 1,
-      }
-    })
+    const state = get()
+    let sessions: CodexState['sessions'] | undefined
+    for (const [key, session] of Object.entries(state.sessions)) {
+      if (!session.state.threads[DRAFT_THREAD_ID]) continue
+      const next = clearDraftThread(session.state)
+      if (next === session.state) continue
+      sessions ??= { ...state.sessions }
+      sessions[key] = { ...session, state: next }
+    }
+    return {
+      sessions: sessions ?? state.sessions,
+      access: resetDraftAccess(state.access),
+      draftAgentExplicit: false,
+      composerDraftRevision: state.composerDraftRevision + 1,
+    }
   }
 
   async function removeParentThread(
@@ -316,8 +317,8 @@ export const useCodex = create<CodexState>((set, get) => {
 
     setContext: (targetId, cwd, refresh = false) => {
       invalidateThreadNavigation()
-      clearAllDrafts()
       set({
+        ...resetForNavigation(),
         currentTargetId: targetId,
         currentCwd: cwd,
         currentThreadId: null,
@@ -338,18 +339,18 @@ export const useCodex = create<CodexState>((set, get) => {
       const dock = useDock.getState()
       if (dock.view !== 'preview') dock.setView('chat')
       invalidateThreadNavigation()
-      clearAllDrafts()
-      const targetId = get().currentTargetId
+      const { currentTargetId: targetId, currentAgent } = get()
       // 只在终端运行的 Agent（如 Claude）没有草稿，退回可对话的默认 Agent。
       const picked = agent && agentChatEnabled(agent, targetId ? useSettings.getState().settings.agents[targetId]?.[agent] : undefined) ? agent : undefined
-      set((state) => ({
+      set({
+        ...resetForNavigation(),
         currentThreadId: null,
         openingThread: null,
         missingThread: null,
-        currentAgent: picked ?? (targetId ? draftFor(targetId) : AGENT_CAPABILITIES[state.currentAgent].chat ? state.currentAgent : DEFAULT_AGENT),
+        currentAgent: picked ?? (targetId ? draftFor(targetId) : AGENT_CAPABILITIES[currentAgent].chat ? currentAgent : DEFAULT_AGENT),
         draftAgentExplicit: picked !== undefined,
         error: null,
-      }))
+      })
     },
 
     setDraftAgent: (agent) => {

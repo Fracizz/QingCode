@@ -290,7 +290,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     await act(() => notify({ owner, type: 'navigation', url: 'http://localhost:5173/settings', canGoBack: true, canGoForward: false }))
     const previewPanel = host.querySelector('section[aria-label="浏览器"]')!
     expect([...previewPanel.querySelectorAll('form button, form input')].map((el) => el.getAttribute('aria-label'))).toEqual([
-      '返回上一页', '前进到下一页', '刷新', '网页地址', '地址历史', '标注元素', '视口与缩放', '关闭浏览器',
+      '返回上一页', '前进到下一页', '刷新', '网页地址', '地址历史', '标注元素', '框选区域', '视口与缩放', '关闭浏览器',
     ])
     const back = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="返回上一页"]')!
     const annotate = previewPanel.querySelector<HTMLButtonElement>('button[aria-label="标注元素"]')!
@@ -350,7 +350,7 @@ it('从标题栏选择、收起并按当前工作区与会话恢复右侧面板'
     expect(host.querySelector('button[aria-label="标注元素"]')).toBe(sourcePicker)
     expect(sourcePicker.disabled).toBe(false)
     await act(() => sourcePicker.click())
-    expect(browserPreview.setSelecting).toHaveBeenLastCalledWith(sourceOwner, true, expect.any(String))
+    expect(browserPreview.setSelecting).toHaveBeenLastCalledWith(sourceOwner, 'element', expect.any(String))
     await act(() => useCodex.setState({ currentCwd: '/project', currentThreadId: 'another-thread' }))
     expect(sourcePicker.disabled).toBe(true)
     expect(browserPreview.setSelecting).toHaveBeenLastCalledWith(sourceOwner, false)

@@ -3,7 +3,7 @@ import { transitionLayout } from '../../lib/viewTransition'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { useDock } from '../../store/dock'
 import type { FsReadParams, FsWriteParams, WorkspaceMethods } from '@qn/protocol'
-import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, t } from '@qn/codex-client'
+import { completeHtmlRead, isHtmlPath, isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, t } from '@qn/codex-client'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { subscribeOpen, type OpenRequest } from '../workspace/openers'
 import { dirname, fileKind } from './fileLinks'
@@ -220,9 +220,14 @@ function startRead(id: string, append: boolean, onReady?: () => void): void {
   void (async () => {
     try {
       const relative = sandboxRelativePath(tab.path)
-      const result = relative
-        ? await serverCall(tab.targetId, 'fs.project.preview', { ...params, root: SANDBOX_IMAGE_ROOT, path: relative })
-        : await serverCall(tab.targetId, 'fs.read', params)
+      const read = (request: FsReadParams) => relative
+        ? serverCall(tab.targetId, 'fs.project.preview', { ...request, root: SANDBOX_IMAGE_ROOT, path: relative })
+        : serverCall(tab.targetId, 'fs.read', request)
+      const first = await read(params)
+      const result = !append && isHtmlPath(tab.path)
+        ? await completeHtmlRead(first, (offset) => read({ ...params, offset }),
+          () => useFiles.getState().tabs.some((item) => item.id === id && item.revision === revision))
+        : first
       const current = useFiles.getState().tabs.find((item) => item.id === id)
       if (!current || current.revision !== revision) return
       useFiles.setState({

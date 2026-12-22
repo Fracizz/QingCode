@@ -2,7 +2,7 @@ import path from 'node:path'
 import { agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
-import { IdMapper } from './idMapper'
+import { IdMapper, type ForwardedRequest } from './idMapper'
 import { redact } from './log'
 import { PendingRequests } from './pendingRequests'
 import { ReplayBuffer } from './replayBuffer'
@@ -47,7 +47,7 @@ export interface AgentHost {
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
   replayPage(cursor: AgentReplayCursor, budget?: number): Omit<AgentReplayPage, 'accessModes'>
-  handleClientMessage(clientId: number, msg: unknown, direct?: boolean): void
+  handleClientMessage(clientId: number, msg: unknown, direct?: boolean, historyPageSize?: number): void
   detach(clientId: number): void
   status(): { running: boolean; pid?: number; activeTurns: number }
   /** 只读：进程根，供 system.processes 归集；测试替身可省略。 */
@@ -228,7 +228,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     return { events: page.messages, lastSeq, truncated: page.truncated, next: null }
   }
 
-  handleClientMessage(clientId: number, msg: unknown, direct = false): void {
+  handleClientMessage(clientId: number, msg: unknown, direct = false, historyPageSize?: number): void {
     if (!isRecord(msg)) return
     const kind = classifyJsonRpc(msg)
     if (kind === 'invalid') {
@@ -260,9 +260,17 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         })
         return
       }
-      const threadId = msg.method === 'thread/turns/list' && isRecord(msg.params) ? msg.params.threadId : undefined
-      const daemonId = this.ids.allocate(clientId, originalId, typeof threadId === 'string' ? threadId : undefined,
-        direct ? method : undefined)
+      const params = isRecord(outgoing.params) ? outgoing.params : undefined
+      const threadId = params?.threadId
+      // 仅读取会话路径的请求也会传 includeTurns: false，不能借此在非 SDK 模式下读取正文。
+      const metadata = (method === 'thread/resume' && params?.excludeTurns === true) ||
+        (method === 'thread/read' && params?.includeTurns === false && params.qingcodeStoragePathOnly !== true)
+      const daemonId = this.ids.allocate(clientId, originalId, {
+        remoteMethod: direct ? method : undefined,
+        historyThreadId: method === 'thread/turns/list' && typeof threadId === 'string' ? threadId : undefined,
+        firstPage: metadata && historyPageSize && typeof threadId === 'string' && threadId.trim()
+          ? { threadId, limit: historyPageSize } : undefined,
+      })
       this.sendToAgent({ ...outgoing, id: daemonId })
       return
     }
@@ -324,15 +332,18 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       const result = this.decorateHistory(
         this.threadUsage.history(this.turnTiming.history(msg.result, forwarded.historyThreadId)), forwarded.historyThreadId,
       )
-      const response = result === msg.result ? msg : { ...msg, result }
-      try {
-        this.hub.send(forwarded.clientId, {
-          t: 'codex.recv',
-          seq: null,
-          msg: remoteAgentReply(forwarded.remoteMethod, { ...response, id: forwarded.originalId }),
-        })
-      } catch (err) {
-        if (!(err instanceof FrameError) || err.code !== 'oversize') throw err
+      const response = remoteAgentReply(forwarded.remoteMethod, {
+        ...msg, id: forwarded.originalId, ...(result === msg.result ? {} : { result }),
+      })
+      if (forwarded.firstPage && this.requestFirstPage(forwarded, response)) return
+      const { clientId, metadata } = forwarded
+      if (metadata && isRecord(response)) {
+        const qingcodeHistoryPage = 'error' in response ? { error: response.error } : { result: response.result }
+        const combined = { ...metadata, result: { ...metadata.result, qingcodeHistoryPage } }
+        if (this.trySendReply(clientId, combined)) return
+        // 合并后才超限时原样返回元数据，客户端可用原游标独立分页，无需再次恢复。
+      }
+      if (!this.trySendReply(clientId, metadata ?? response)) {
         this.hub.send(forwarded.clientId, {
           t: 'codex.recv',
           seq: null,
@@ -362,6 +373,37 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       }
     }
     this.hub.broadcastRecv(seq, msg)
+  }
+
+  private requestFirstPage(forwarded: ForwardedRequest, response: unknown): boolean {
+    if (!forwarded.firstPage || !isRecord(response) || !isRecord(response.result)) return false
+    const { threadId, limit } = forwarded.firstPage
+    const { thread, turnsBackwardsCursor } = response.result
+    if (!isRecord(thread) || thread.id !== threadId ||
+      (thread.turns != null && (!Array.isArray(thread.turns) || thread.turns.length))) return false
+    // 沿用 Agent 回报的游标，避免用更晚的快照覆盖恢复期间的事件。
+    const method = 'thread/turns/list'
+    const cursor = typeof turnsBackwardsCursor === 'string' ? turnsBackwardsCursor : null
+    const request = { method, params: { threadId, cursor, limit, sortDirection: 'desc', itemsView: 'full' } }
+    const outgoing = forwarded.remoteMethod ? directAgentRequest(this.eventName, method, request) : request
+    if (!outgoing) return false
+    const id = this.ids.allocate(forwarded.clientId, forwarded.originalId, {
+      remoteMethod: forwarded.remoteMethod ? method : undefined,
+      historyThreadId: threadId,
+      metadata: { ...response, result: response.result },
+    })
+    this.sendToAgent({ ...outgoing, id })
+    return true
+  }
+
+  private trySendReply(clientId: number, msg: unknown): boolean {
+    try {
+      this.hub.send(clientId, { t: 'codex.recv', seq: null, msg })
+      return true
+    } catch (err) {
+      if (!(err instanceof FrameError) || err.code !== 'oversize') throw err
+      return false
+    }
   }
 
   protected decorateHistory(result: unknown, _threadId?: string): unknown {

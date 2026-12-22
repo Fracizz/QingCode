@@ -4,6 +4,7 @@ import {
   acceptServerProtocol,
   attachFramedStream,
   describeServerProtocolIssue,
+  isHistoryPageSize,
   parseServerMessage,
   type FramedConnection,
   type FramedStream,
@@ -139,7 +140,16 @@ export class ServerClient {
   codexSend(msg: unknown, agent: AgentKind = 'codex'): void {
     if (this.closed) throw new ServerClientError('closed', 'server 连接已关闭')
     if (!isRecord(msg)) throw new ServerClientError('invalid_params', 'codex.send 需要 JSON-RPC 对象')
-    this.conn.send(agent === 'codex' ? { t: 'codex.send', msg } : { t: 'codex.send', agent, msg })
+    const envelope = agent === 'codex' ? {} : { agent }
+    // 分页提示只给 QingCode 服务。即使连接的是旧版服务，也不能把扩展参数转发给官方 Agent。
+    if ((msg.method === 'thread/resume' || msg.method === 'thread/read') &&
+        isRecord(msg.params) && 'qingcodeHistoryPageSize' in msg.params) {
+      const { qingcodeHistoryPageSize: size, ...params } = msg.params
+      const historyPageSize = isHistoryPageSize(size) ? size : undefined
+      this.conn.send({ t: 'codex.send', ...envelope, msg: { ...msg, params }, historyPageSize })
+      return
+    }
+    this.conn.send({ t: 'codex.send', ...envelope, msg })
   }
 
   close(): void {

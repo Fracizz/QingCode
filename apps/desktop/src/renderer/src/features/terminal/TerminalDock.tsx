@@ -23,7 +23,7 @@ import { useUi } from '../../store/ui'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
-import { agentTerminalEntries, agentThreadKey, knownSessionId, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
+import { agentTerminalEntries, agentThreadKey, knownSessionId, listTerminals, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
 import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, useTerminalLaunch, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
@@ -131,11 +131,12 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
     setLoading(true)
     setWarning(null)
     setUnsupported(false)
-    void serverCall(targetId, 'term.list', {}).then(({ terminals }) => {
+    void listTerminals(targetId).then(({ terminals }) => {
       // 同一份列表也用于侧栏标出在终端中运行的对话。
       if (!current || version !== changes.current) return
-      useAgentTerminals.getState().setEntries(targetId, agentTerminalEntries(terminals))
+      // 先按原绑定识别已休眠的 Codex 终端，再移除已退出的终端。
       useAgentTerminals.getState().syncTerminals(targetId, terminals)
+      useAgentTerminals.getState().setEntries(targetId, agentTerminalEntries(terminals))
       const dock = useTerminalDock.getState()
       const savedLayout = dock.preferences[scope]?.splits
       if (savedLayout?.length) dock.remember(scope, { splits: normalizeSplits(savedLayout, new Set(terminals.map((item) => item.termId))) })

@@ -92,6 +92,23 @@ it('上次对话在会自动连接的 SSH 主机上时直接切过去，关闭�
   expect(connect).toHaveBeenCalledWith(remote.id, undefined, true)
 })
 
+it('重启按实际对话优先于旧的目标选择，直连目标遵循恢复开关', () => {
+  const direct = { kind: 'direct' as const, id: 'direct', name: '直连', host: 'dev', port: 47390, fingerprint: 'a'.repeat(64) }
+  const old = { ...direct, id: 'old' }
+  vi.stubGlobal('localStorage', { getItem: () => old.id, setItem() {} })
+  const connect = vi.fn(async () => {})
+  useTargets.setState({ targets: [LOCAL_TARGET, old, direct], connect })
+  const startup = useTargets.getState().connectOnStartup
+  startup(true, LOCAL_TARGET.id)
+  expect(useTargets.getState().selectedId).toBe(LOCAL_TARGET.id)
+  startup(false, direct.id)
+  expect(useTargets.getState().selectedId).toBe(LOCAL_TARGET.id)
+  expect(connect.mock.calls).toEqual([['local'], ['local']])
+  startup(true, direct.id)
+  expect(useTargets.getState().selectedId).toBe(direct.id)
+  expect(connect).toHaveBeenCalledWith(direct.id, undefined, true)
+})
+
 it('已禁用的主机跳过上次目标恢复、后台连接和手动连接', async () => {
   const target: SshTarget = { id: 'disabled', name: '远程', kind: 'ssh', host: 'host', port: 22,
     username: 'user', auth: { kind: 'agent' }, enabled: false, autoConnectOnStartup: true }

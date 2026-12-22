@@ -81,7 +81,11 @@ export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs
 }
 
 /** 应用本地名称、归档和置顶偏好，按项目排序时在置顶和普通分组内应用手动顺序。 */
-export function applyThreadPrefs(threads: readonly ThreadSummary[], prefs: ThreadPrefs | undefined, projectId?: string): ThreadSummary[] {
+export function applyThreadPrefs(
+  threads: readonly ThreadSummary[],
+  prefs: Pick<ThreadPrefs, 'hidden' | 'names' | 'pinned' | 'orderByProject'> | undefined,
+  projectId?: string,
+): ThreadSummary[] {
   if (!prefs) return [...threads]
   const visible = threads
     .filter((thread) => !prefs.hidden[threadKey(thread.agent, thread.id)])

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { ThemedTokenWithVariants } from 'shiki/core'
 import { Check, Copy } from 'lucide-react'
@@ -25,21 +25,43 @@ function tokenStyle(token: ThemedTokenWithVariants): CSSProperties {
  * 流式生成中不高亮——每个增量都重算 token 会卡；生成结束后一次性着色。
  */
 export function CodeBlock({ code, lang, streaming = false }: { code: string; lang: string | null; streaming?: boolean }) {
-  const [tokens, setTokens] = useState<ThemedTokenWithVariants[][] | null>(null)
+  const block = useRef<HTMLDivElement>(null)
+  const [tokens, setTokens] = useState<ThemedTokenWithVariants[][] | null>()
   const [copied, setCopied] = useState(false)
   const value = code.replace(/\n$/, '')
+  const highlight = !streaming && shouldHighlight(value, lang)
 
-  useEffect(() => {
-    setTokens(null)
-    if (streaming || !shouldHighlight(value, lang)) return
+  // 先绑定导出事件，Markdown 解析完的同一帧就可能收到图片导出的请求。
+  useLayoutEffect(() => {
+    setTokens(undefined)
+    const node = block.current
+    if (!node || !highlight) return
     let alive = true
-    void highlightTokens(value, lang).then((result) => {
-      if (alive) setTokens(result)
-    })
+    let started = false
+    let observer: IntersectionObserver | undefined
+    const start = () => {
+      if (!alive || started) return
+      started = true
+      observer?.disconnect()
+      void highlightTokens(value, lang).catch(() => null).then((result) => {
+        if (alive) setTokens(result)
+      })
+    }
+    // 原文和复制始终可用，接近视口或导出整条回复时才挂载逐个 token 的高亮节点。
+    if (typeof IntersectionObserver === 'undefined') start()
+    else {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) start()
+      }, { root: node.closest('.qn-chat-selection'), rootMargin: '200px' })
+      observer.observe(node)
+      node.addEventListener('qn-highlight-code', start, { once: true })
+    }
     return () => {
       alive = false
+      observer?.disconnect()
+      node.removeEventListener('qn-highlight-code', start)
     }
-  }, [value, lang, streaming])
+  }, [value, lang, highlight])
 
   const copy = async () => {
     if (!(await copyText(value))) return
@@ -48,7 +70,8 @@ export function CodeBlock({ code, lang, streaming = false }: { code: string; lan
   }
 
   return (
-    <div className="group/code my-3 overflow-hidden rounded-lg bg-qn-code">
+    <div ref={block} data-code-pending={highlight && tokens === undefined || undefined}
+      className="group/code my-3 overflow-hidden rounded-lg bg-qn-code">
       <div className="flex h-8 items-center justify-between border-b border-qn-border/70 pl-3.5 pr-1.5 text-ui-sm text-qn-dim">
         <span className="font-mono">{lang ?? 'text'}</span>
         <button

@@ -1540,6 +1540,51 @@ it('批量管理支持 Shift 范围选择和全选，跳过活动项并保留归
   }
 })
 
+it('同主机的其他项目切换对话和清除未读时，不重绘本项目的会话列表', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalCodex = useCodex.getState()
+  const originalPrefs = useThreadPrefs.getState()
+  const targetId = LOCAL_TARGET.id
+  const project: Project = { id: 'other', targetId, name: '其他项目', path: '/other', lastOpenedAt: 0, trusted: true }
+  const thread: ThreadSummary = { id: 'other-chat', title: '其他对话', preview: '', agent: 'codex', cwd: project.path, updatedAt: 0 }
+  const prefs = emptyThreadPrefs()
+  useThreadPrefs.setState({ byTarget: { [targetId]: { ...prefs, unread: { 'codex:active-chat': true } } } })
+  useProjects.setState({
+    targetId, selectedId: 'active', byTarget: { [targetId]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map(), load: vi.fn(async () => undefined),
+  })
+  useCodex.setState({
+    currentTargetId: targetId, currentCwd: '/active', currentThreadId: 'active-chat',
+    refreshThreads: vi.fn(async () => undefined),
+    threadLists: { [JSON.stringify([targetId, project.path])]: {
+      targetId, cwd: project.path, threads: [thread], loading: false, error: null,
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const render = vi.fn()
+  try {
+    await act(() => root.render(<TooltipProvider><Profiler id="tree" onRender={render}>
+      <ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} />
+    </Profiler></TooltipProvider>))
+    expect(host.textContent).toContain(thread.title)
+    render.mockClear()
+    await act(() => useCodex.setState({ currentThreadId: 'next-chat' }))
+    await act(() => useThreadPrefs.setState({ byTarget: { [targetId]: prefs } }))
+    expect(render).not.toHaveBeenCalled()
+    await act(() => useThreadPrefs.setState({ byTarget: { [targetId]: { ...prefs, unread: { 'codex:other-chat': true } } } }))
+    expect(host.querySelector('[aria-label="有新结果"]')).toBeTruthy()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useProjects.setState(originalProjects, true)
+    useCodex.setState(originalCodex, true)
+    useThreadPrefs.setState(originalPrefs, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['codex', 'claude', 'pi'] as const)('对话状态变化更新状态点并保持工作区顺序（%s）', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const layoutKey = 'qn-sidebar-workspace-layout'

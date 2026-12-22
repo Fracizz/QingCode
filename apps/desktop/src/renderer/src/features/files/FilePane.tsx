@@ -22,7 +22,7 @@ import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from '../../components/MermaidBlock'
 import { copyImageSource, saveImageUrl } from '../../components/MessageImage'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
-import { isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, projectPathKey, t } from '@qn/codex-client'
+import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, projectPathKey, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
@@ -40,7 +40,7 @@ import { BinaryNotice, ImageView } from './ImageView'
 import { basename, dirname, fileKind, imageDataUrl } from './fileLinks'
 import { MarkdownPreview } from './MarkdownPreview'
 import { useFiles } from './filesStore'
-import { canOpenInBrowser, canPreviewHtml, openInBrowser, runInWebPreview } from './htmlRun'
+import { canOpenInBrowser, canPreviewHtml, fitsHtmlRunLimit, openInBrowser, runInWebPreview } from './htmlRun'
 import { readOnlyLabel, readOnlyReason } from './editModel'
 import type { Tab } from './filesModel'
 import { FileDialogs } from './dialogs'
@@ -170,7 +170,7 @@ function TabBody({
       <MermaidBlock key={tab.id} code={tab.content} file />
     </div>
   } else if (tab.view === 'preview' && canPreviewHtml(tab)) {
-    const run = window.qn?.browserPreview
+    const run = window.qn?.browserPreview && fitsHtmlRunLimit(tab)
       ? () => runInWebPreview(tab, project?.cwd ?? null)
       : undefined
     body = <HtmlPreview key={tab.id} title={tab.title} content={tab.content} onRun={run}
@@ -208,6 +208,11 @@ function TabBody({
       {tab.status === 'error' && (
         <div className="shrink-0 p-2">
           <ErrorNote message={tab.error ?? t('读取文件失败')} onRetry={onRefresh} />
+        </div>
+      )}
+      {tab.status === 'ready' && isHtmlPath(tab.path) && tab.size > MAX_HTML_PREVIEW_BYTES && (
+        <div role="note" className="shrink-0 px-3 py-1.5 text-ui-sm text-qn-muted">
+          {t('文件超过 10 MiB，无法预览 HTML，已显示源码')}
         </div>
       )}
       {tab.saveError && (
@@ -375,7 +380,7 @@ export function FilePane({ className, scope, primary = false }: {
               </IconButton>
             )}
             {/* 内嵌预览停用脚本；网页预览在隔离页面里运行，内容取编辑器当前文本。 */}
-            {window.qn?.browserPreview && active.kind === 'file' && (
+            {window.qn?.browserPreview && fitsHtmlRunLimit(active) && (
               <IconButton label={t('在网页预览中运行')} size="sm"
                 onClick={() => runInWebPreview(active, inProject(active) ? scope?.cwd ?? null : null)}>
                 <Globe size={13} />

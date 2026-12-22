@@ -97,6 +97,14 @@ export function Sidebar({
   const sidebarOrder = useTargets((s) => s.sidebarOrder)
   const moveSidebarTarget = useTargets((s) => s.moveSidebarTarget)
   const selectedId = useTargets((s) => s.selectedId)
+  // 外壳在切换会话时重新创建回调。给项目行稳定的引用，点击时仍调用最新实现。
+  const latestActions = useRef(targetActions)
+  useLayoutEffect(() => { latestActions.current = targetActions })
+  const projectActions = useMemo(() => ({
+    onSelect: (id: string) => latestActions.current.onSelect(id),
+    onConnect: (id: string) => latestActions.current.onConnect(id),
+    onDisconnect: (id: string) => latestActions.current.onDisconnect(id),
+  }), [])
   const loaded = useTargets((s) => s.loaded)
   const loadError = useTargets((s) => s.error)
   const serverUpdatePending = useTargets((s) => s.targets.some((target) => isServerUpdatePending(s.states[target.id])))
@@ -449,7 +457,7 @@ export function Sidebar({
                 {!isCollapsed && (
                   <ProjectTree
                     target={target}
-                    onSelectTarget={targetActions.onSelect}
+                    onSelectTarget={projectActions.onSelect}
                     onOpenProject={onSearchProject}
                     recency={recency}
                     onManualSort={() => changeSort('manual')}
@@ -466,7 +474,7 @@ export function Sidebar({
                   <ProjectTreeStatus target={target} showHost />
                 </section>
               ))}
-              <MixedProjectTree targets={shown} hostActions={targetActions} recency={recency} onManualSort={() => changeSort('manual')} onOpenProject={onSearchProject} />
+              <MixedProjectTree targets={shown} hostActions={projectActions} recency={recency} onManualSort={() => changeSort('manual')} onOpenProject={onSearchProject} />
             </div>
           )}
           <ErrorNote message={loadError} variant="compact" className="mx-1 mt-1.5" />

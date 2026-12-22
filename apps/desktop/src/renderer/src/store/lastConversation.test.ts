@@ -5,10 +5,11 @@ import type { ThreadSummary } from '../lib/threads'
 import { agentTerminalEntries, useAgentTerminals } from '../features/terminal/agentTerminals'
 import { terminalScope, useTerminalDock } from '../features/terminal/dockState'
 import { useCodex } from './codex'
-import { threadListKey } from './codexState'
+import { currentChatKey, newSideChat, threadListKey } from './codexState'
 import { useProjects } from './projects'
 import { parseLastConversation, readLastConversation, restoreLastConversation, trackLastConversation } from './lastConversation'
 import { useTargets } from './targets'
+import { useThreadPrefs } from './threadPrefs'
 
 const { callMock } = vi.hoisted(() => ({ callMock: vi.fn() }))
 vi.mock('../lib/backend', async (importOriginal) => ({
@@ -41,6 +42,7 @@ beforeEach(() => {
   useCodex.setState({ ...useCodex.getInitialState(), openThread, refreshThreads: vi.fn(async () => {}) }, true)
   useTerminalDock.setState({ openScopes: new Set(), preferences: {}, owners: {}, focusRequest: null, newRequest: null, activeUsage: null })
   useAgentTerminals.setState({ entries: {}, bindings: {}, links: {} })
+  useThreadPrefs.setState({ byTarget: {} })
   useProjects.setState(useProjects.getInitialState(), true)
   useTargets.setState({ states: { local: { id: 'local', state: 'ready' } } })
 })
@@ -94,7 +96,91 @@ it('连接失败没能打开时保留记录，下次启动再试', async () => {
   const restored = restoreLastConversation(saved)
   stop = trackLastConversation()
   await restored
+  useAgentTerminals.setState({ entries: { other: [] } })
   expect(readLastConversation()).toEqual(saved)
+  useCodex.getState().startDraft()
+  expect(readLastConversation()).toBeNull()
+})
+
+it('只记录打开着的持久侧聊，重启后核对本机分支再接回', async () => {
+  const thread = { agent: 'pi' as const, threadId: 'main' }
+  useCodex.setState({ currentTargetId: targetId, currentCwd: cwd, currentThreadId: thread.threadId, currentAgent: thread.agent })
+  const key = currentChatKey(useCodex.getState())
+  const side = { ...newSideChat({ targetId, ...thread }, cwd), open: true, threadId: 'branch', draft: '私人草稿' }
+  stop = trackLastConversation()
+  useCodex.setState({ sideChats: { [key]: side } })
+  expect(readLastConversation()?.thread).toEqual(thread)
+  useCodex.setState({ sideChats: { [key]: { ...side, forked: true } } })
+  const saved = readLastConversation()!
+  expect(saved.thread).toEqual({ ...thread, sideThreadId: 'branch' })
+  expect(localStorage.getItem(KEY)).not.toContain('私人草稿')
+  useCodex.setState({ sideChats: { [key]: { ...side, forked: true, open: false } } })
+  expect(readLastConversation()?.thread).toEqual(thread)
+  stop()
+  const openSideChat = vi.fn()
+  useCodex.setState({ currentThreadId: null, sideChats: {}, openSideChat })
+  useThreadPrefs.getState().setSideBranch(targetId, 'pi:main', 'other')
+  await restoreLastConversation(saved)
+  expect(openSideChat).not.toHaveBeenCalled()
+  useCodex.setState({ currentThreadId: null })
+  useThreadPrefs.getState().setSideBranch(targetId, 'pi:main', 'branch')
+  await restoreLastConversation(saved)
+  expect(openSideChat).toHaveBeenCalledOnce()
+})
+
+it('恢复主聊时并行读取终端，升级换连接后丢弃旧列表，按会话接回新终端', async () => {
+  const saved = { targetId, cwd, thread: { agent: 'codex' as const, threadId: 'chat' },
+    terminal: { agent: 'claude' as const, termId: 'term', threadId: 'session' } }
+  localStorage.setItem(KEY, JSON.stringify(saved))
+  let finish!: () => void
+  openThread.mockImplementationOnce(async (threadId) => {
+    useCodex.setState({ openingThread: { targetId, agent: 'codex', threadId } })
+    await new Promise<void>((resolve) => { finish = resolve })
+    useCodex.setState({ currentThreadId: threadId, currentAgent: 'codex', openingThread: null })
+  })
+  terminals = [terminal()]
+  const restored = restoreLastConversation(saved)
+  stop = trackLastConversation()
+  const lists = () => callMock.mock.calls.filter(([, params]) => params?.method === 'term.list')
+  expect(lists()).toHaveLength(1)
+  expect(readLastConversation()).toEqual(saved)
+  expect(useTerminalDock.getState().focusRequest).toBeNull()
+  terminals = [{ ...terminal(), termId: 'wrong', cwd: '/other' }, { ...terminal(), termId: 'new' }]
+  useTargets.setState({ states: { local: { id: 'local', state: 'ready' } } })
+  finish()
+  await restored
+  expect(lists()).toHaveLength(2)
+  expect(useTerminalDock.getState().focusRequest).toMatchObject({ targetId, cwd, termId: 'new' })
+  expect(useTerminalDock.getState().owners.local?.new).toBe(JSON.stringify([targetId, cwd, 'codex', 'chat']))
+  expect(useCodex.getState().currentThreadId).toBe('chat')
+})
+
+it('接回的终端已属于另一个面板时保留当前主聊，不切回项目草稿', async () => {
+  terminals = [terminal()]
+  const owner = JSON.stringify([targetId, cwd, 'codex', 'other'])
+  useTerminalDock.setState({ owners: { local: { term: owner } } })
+  await restoreLastConversation({ targetId, cwd, thread: { agent: 'codex', threadId: 'chat' },
+    terminal: { agent: 'claude', termId: 'term', threadId: 'session' } })
+  expect(useCodex.getState().currentThreadId).toBe('chat')
+  expect(useTerminalDock.getState().focusRequest).toBeNull()
+  expect(useTerminalDock.getState().owners.local?.term).toBe(owner)
+})
+
+it('恢复过程中手动进入同项目新对话，立即清除记录且不被迟到的终端抢回', async () => {
+  const saved = { targetId, cwd, thread: { agent: 'pi' as const, threadId: 'chat' },
+    terminal: { agent: 'claude' as const, termId: 'term' } }
+  localStorage.setItem(KEY, JSON.stringify(saved))
+  let finish!: () => void
+  openThread.mockImplementationOnce(async () => new Promise<void>((resolve) => { finish = resolve }))
+  terminals = [terminal()]
+  const restored = restoreLastConversation(saved)
+  stop = trackLastConversation()
+  useCodex.getState().startDraft()
+  expect(readLastConversation()).toBeNull()
+  finish()
+  await restored
+  expect(useTerminalDock.getState().focusRequest).toBeNull()
+  expect(useCodex.getState().currentThreadId).toBeNull()
 })
 
 it('仍在运行的 Agent 终端直接切过去，不重新启动', async () => {

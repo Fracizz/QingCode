@@ -31,22 +31,24 @@ export function formatPreviewSelection(selection: BrowserPreviewSelection, url: 
   // 并不需要查询参数、片段或 URL 认证信息来定位元素。
   const lines = [
     t('页面：{url}', { url: `${url.origin}${url.pathname}` }),
-    t('元素：{selector}', { selector: selection.selector }),
+    selection.region ? t('矩形区域：页面左上角起算，x={x}，y={y}（CSS 像素）', selection.region)
+      : t('元素：{selector}', { selector: selection.selector }),
     t('尺寸：{width} × {height}', { width: selection.width, height: selection.height }),
   ]
+  if (selection.region) return lines.join('\n')
   if (selection.text) lines.push(t('文字：{text}', { text: selection.text }))
   const styles = Object.entries(selection.styles).map(([property, value]) => `${property}: ${value}`)
   if (styles.length) lines.push(t('样式：{styles}', { styles: styles.join(', ') }))
   return lines.join('\n')
 }
 
-export function previewScreenshotFile(dataUrl: string | undefined): File | undefined {
+export function previewScreenshotFile(dataUrl: string | undefined, name: 'element' | 'region' = 'element'): File | undefined {
   const match = /^data:image\/(png|jpeg|webp);base64,([a-z\d+/=]+)$/i.exec(dataUrl ?? '')
   if (!match) return undefined
   try {
     const [, type, data] = match
     const bytes = Uint8Array.from(atob(data!), (character) => character.charCodeAt(0))
-    return new File([bytes], `element.${type === 'jpeg' ? 'jpg' : type}`, { type: `image/${type}` })
+    return new File([bytes], `${name}.${type === 'jpeg' ? 'jpg' : type}`, { type: `image/${type}` })
   } catch {
     return undefined
   }
@@ -81,7 +83,9 @@ export function upsertPreviewNote(
   notes: PreviewNote[], picked: Pick<PreviewNote, 'selection' | 'url'>, replaceId: string | null, createId: () => string,
 ): { notes: PreviewNote[]; id: string } {
   const replaced = replaceId ? notes.find((note) => note.id === replaceId) : undefined
-  const existing = replaced ?? notes.find((note) => note.selection.selector === picked.selection.selector && samePage(note.url, picked.url))
+  const { selection } = picked
+  const existing = replaced ?? notes.find((note) => !selection.region && !note.selection.region &&
+    note.selection.selector === selection.selector && samePage(note.url, picked.url))
   if (existing) {
     return { id: existing.id, notes: notes.map((note) => note === existing ? { ...note, ...picked, includeScreenshot: true } : note) }
   }
@@ -97,5 +101,11 @@ export function previewMarkers(notes: PreviewNote[], page: string): BrowserPrevi
   } catch {
     return []
   }
-  return notes.flatMap((note, index) => samePage(note.url, current) ? [{ selector: note.selection.selector, label: String(index + 1) }] : [])
+  return notes.flatMap<BrowserPreviewMarker>(({ url, selection }, index) => {
+    if (!samePage(url, current)) return []
+    const label = String(index + 1)
+    return selection.region
+      ? [{ label, region: { ...selection.region, width: selection.width, height: selection.height } }]
+      : [{ label, selector: selection.selector }]
+  })
 }

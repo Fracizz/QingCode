@@ -1,6 +1,5 @@
 import { isAbsolutePath } from './fileLocations'
 
-export const MAX_HTML_PREVIEW_BYTES = 1024 * 1024
 export const VISUALIZE_REFERENCE_PREFIX = '\uE200visualize\uE202'
 
 export function isHtmlPath(path: string): boolean {

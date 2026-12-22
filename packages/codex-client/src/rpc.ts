@@ -59,11 +59,17 @@ import type {
   TurnSteerResponse,
 } from './codex-types'
 
+/** 桌面 backend 将首页大小移到 QingCode 帧上，官方请求参数保持原样。 */
+type HistoryOptions = { qingcodeHistoryPageSize?: number }
+type IncludedHistory = {
+  qingcodeHistoryPage?: { result: ThreadTurnsListResponse } | { error: { message: string; code: number; data?: unknown } }
+}
+
 export type ClientRequestMap = {
   'thread/list': { params: ThreadListParams; result: ThreadListResponse }
   'thread/start': { params: ThreadStartParams; result: ThreadStartResponse }
-  'thread/resume': { params: ThreadResumeParams; result: ThreadResumeResponse }
-  'thread/read': { params: ThreadReadParams & { qingcodeStoragePathOnly?: true }; result: ThreadReadResponse }
+  'thread/resume': { params: ThreadResumeParams & HistoryOptions; result: ThreadResumeResponse & IncludedHistory }
+  'thread/read': { params: ThreadReadParams & HistoryOptions & { qingcodeStoragePathOnly?: true }; result: ThreadReadResponse & IncludedHistory }
   'thread/turns/list': { params: ThreadTurnsListParams; result: ThreadTurnsListResponse }
   'thread/items/list': { params: ThreadItemsListParams; result: ThreadItemsListResponse }
   'thread/name/set': { params: ThreadSetNameParams; result: ThreadSetNameResponse }

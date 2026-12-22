@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from 'react'
-import { ChevronUp, Image as ImageIcon, ImageOff, MousePointer2, Plus, SquareDashedMousePointer, X } from 'lucide-react'
+import { ChevronUp, Image as ImageIcon, ImageOff, MousePointer2, Plus, SquareDashed, SquareDashedMousePointer, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { SettingsSendKey } from '../../../../shared/backendApi'
 import { IconButton } from '../../components/ui'
@@ -20,7 +20,7 @@ export type PreviewNotesProps = {
   onActivate: (id: string | null) => void
   onChange: (id: string, patch: Partial<Pick<PreviewNote, 'comment' | 'includeScreenshot'>>) => void
   onRemove: (id: string) => void
-  onRepick: (id: string) => void
+  onRepick: (note: PreviewNote) => void
   onPickMore: () => void
   onClear: () => void
   onSubmit: () => void
@@ -50,14 +50,16 @@ export function PreviewNotes({
   }
 
   return (
-    <form aria-label={t('元素批注')} className="flex max-h-[45%] shrink-0 flex-col border-t border-qn-border" onSubmit={(event) => {
+    <form aria-label={t('网页批注')} className="flex max-h-[45%] shrink-0 flex-col border-t border-qn-border" onSubmit={(event) => {
       event.preventDefault()
       onSubmit()
     }}>
       <div className="qn-scroll min-h-0 flex-1 overflow-auto px-3 py-2">
         <ol ref={listRef} className="mx-auto grid max-w-2xl gap-1">
           {notes.map((note, index) => {
-            const title = note.selection.text || `<${note.selection.tag}>`
+            const { selection } = note
+            const title = selection.region ? t('矩形区域') : selection.text || `<${selection.tag}>`
+            const detail = selection.region ? `x=${selection.region.x}, y=${selection.region.y}` : `<${selection.tag}>`
             if (note.id !== activeId) {
               const comment = note.comment.trim()
               return (
@@ -85,13 +87,13 @@ export function PreviewNotes({
                   <span className={badgeClass}>{index + 1}</span>
                   <div className="grid h-8 w-12 shrink-0 place-items-center overflow-hidden rounded-md bg-qn-inset text-qn-muted">
                     {capture && note.includeScreenshot
-                      ? <img src={capture} alt={t('元素截图')} className="size-full object-scale-down" />
-                      : <MousePointer2 size={14} aria-hidden />}
+                      ? <img src={capture} alt={selection.region ? t('区域截图') : t('元素截图')} className="size-full object-scale-down" />
+                      : selection.region ? <SquareDashed size={14} aria-hidden /> : <MousePointer2 size={14} aria-hidden />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-ui font-medium text-qn-text">{note.selection.text || t('元素批注')}</div>
+                    <div className="truncate text-ui font-medium text-qn-text">{title}</div>
                     <div className="truncate text-ui-sm text-qn-muted">
-                      <code>{`<${note.selection.tag}>`}</code> · {note.selection.width} × {note.selection.height}
+                      <code>{detail}</code> · {note.selection.width} × {note.selection.height}
                     </div>
                   </div>
                   {/* 提示向下展开，避开紧贴批注区上方的原生网页。 */}
@@ -100,7 +102,7 @@ export function PreviewNotes({
                     onClick={() => onChange(note.id, { includeScreenshot: !note.includeScreenshot })}>
                     {note.includeScreenshot ? <ImageIcon size={14} /> : <ImageOff size={14} />}
                   </IconButton>}
-                  <IconButton size="sm" label={t('重新选取')} tooltipSide="bottom" disabled={!canPick} onClick={() => onRepick(note.id)}>
+                  <IconButton size="sm" label={t('重新选取')} tooltipSide="bottom" disabled={!canPick} onClick={() => onRepick(note)}>
                     <SquareDashedMousePointer size={14} />
                   </IconButton>
                   <IconButton size="sm" label={t('移除这处批注')} tooltipSide="bottom" onClick={() => onRemove(note.id)}>

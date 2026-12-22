@@ -255,9 +255,10 @@ export function useActiveAgentTerminalId(): string | null {
   return useTerminalDock((state) => state.activeUsage?.scope === scope ? state.activeUsage.termId : null)
 }
 
-export function useTerminalDockExpanded(): boolean {
-  const scope = useCodex(currentTerminalScope)
-  return useTerminalDock((state) => state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)
+export function useTerminalDockExpanded(enabled = true): boolean {
+  // 侧栏只有当前项目需要跟随聊天切换，其他项目不订阅当前会话的面板。
+  const scope = useCodex((state) => enabled ? currentTerminalScope(state) : null)
+  return useTerminalDock((state) => scope !== null && state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)
 }
 
 /** 某个终端仍在启动中时返回其启动记录，终端视图据此显示启动动效。 */

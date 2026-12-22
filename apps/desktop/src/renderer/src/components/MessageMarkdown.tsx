@@ -20,6 +20,7 @@ import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
 import { MessageTable } from './MessageTable'
 import { RenderBoundary } from './RenderBoundary'
+import { createReplyMarkdownCache } from './replyMarkdownCache'
 import { useMessageFileContext } from './useMessageFileContext'
 
 function plainText(children: ReactNode): string {
@@ -181,6 +182,7 @@ function markdownComponents(context: LinkContext | null): Components {
 
 const remarkPlugins = [remarkGfm]
 const parseLongMarkdown = createMarkdownParser(() => new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' }))
+const replyTrees = createReplyMarkdownCache(parseLongMarkdown)
 
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
 const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId, tree, preview }: {
@@ -207,13 +209,15 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId, 
     }
   }, [components, targetId, text])
   if (preview && text.length > STREAM_MARKDOWN_BLOCK_LIMIT) return <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+  const parsed = tree ?? (!preview && replyTrees.get(text))
   return (
-    <ReactMarkdown remarkPlugins={tree ? undefined : remarkPlugins} components={blockComponents}
-      rehypePlugins={tree ? [markdownTreePlugin(tree)] : undefined}
+    <ReactMarkdown remarkPlugins={parsed ? undefined : remarkPlugins} components={blockComponents}
+      rehypePlugins={parsed ? [markdownTreePlugin(parsed)] : preview || text.length > ASYNC_MARKDOWN_LIMIT ? undefined
+        : [() => (root) => { replyTrees.save(text, JSON.stringify(root.children)) }]}
       urlTransform={(value, key) => ((key === 'src' || key === 'href') && SANDBOX_SCHEME.test(value)) ||
         (key === 'src' && RASTER_IMAGE_URL.test(value))
         ? value : qnUrlTransform(value)}>
-      {tree ? '' : text}
+      {parsed ? '' : text}
     </ReactMarkdown>
   )
 })
@@ -238,17 +242,20 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { 
   const blocks = streaming || canReuse ? markdownPreview(text, previous.current) : undefined
   if (streaming) previous.current = blocks
   const keepBlocks = !streaming && canReuse && blocks && canKeepMarkdownPreview(blocks)
-  const needsWorker = !streaming && long && !keepBlocks
-  const preview = streaming || (needsWorker && parsed?.text !== text)
+  // 历史页会一起挂载多条回复。中长正文也交给 Worker，流式收尾仍按已有分块策略处理。
+  const history = previous.current === undefined && text.length > STREAM_MARKDOWN_BLOCK_LIMIT
+  const needsWorker = !streaming && (history || long) && !keepBlocks
+  const cached = useMemo(() => needsWorker ? replyTrees.get(text) : undefined, [needsWorker, text])
+  const preview = streaming || (needsWorker && !cached && parsed?.text !== text)
   const useBlocks = blocks && (preview || keepBlocks)
   useEffect(() => {
-    if (!needsWorker) return
+    if (!needsWorker || cached) return
     let active = true
-    void parseLongMarkdown(text).then((tree) => {
+    void replyTrees.load(text).then((tree) => {
       if (active) startTransition(() => setParsed({ text, tree }))
     })
     return () => { active = false }
-  }, [needsWorker, text])
+  }, [needsWorker, text, cached])
   const components = useMemo(() => markdownComponents(context), [context])
   return (
     // 流式解析失败后继续显示原文，最后一帧再尝试格式化。
@@ -259,8 +266,8 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { 
       >
         <MarkdownPreviewContext.Provider value={preview}>
           {useBlocks ? <StreamingMarkdown blocks={blocks} components={components} targetId={context?.targetId} />
-            : preview ? <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
-            : <MarkdownBlock text={text} components={components} targetId={context?.targetId} tree={needsWorker ? parsed?.tree : undefined} />}
+            : preview ? <div data-markdown-pending className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+            : <MarkdownBlock text={text} components={components} targetId={context?.targetId} tree={needsWorker ? cached ?? parsed?.tree : undefined} />}
         </MarkdownPreviewContext.Provider>
       </RenderBoundary>
     </ImagePreviewGroup>
