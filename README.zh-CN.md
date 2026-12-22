@@ -22,7 +22,7 @@
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases"><img src="https://img.shields.io/github/v/release/Fracizz/QingCode?include_prereleases&sort=date&label=release&labelColor=333333&color=4ECDB5" alt="最新版本" /></a>
   <a href="https://github.com/Fracizz/QingCode/releases"><img src="https://img.shields.io/github/downloads/Fracizz/QingCode/total?label=%E6%80%BB%E4%B8%8B%E8%BD%BD%E9%87%8F&labelColor=333333&color=4ECDB5" alt="总下载量（含旧版）" /></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="支持平台" />
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android-333333?labelColor=333333&color=4ECDB5" alt="支持平台" />
 </p>
 
 ## 为什么开发 QingCode？
