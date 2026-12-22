@@ -138,7 +138,7 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
                 {check?.found === false && ready && (
                   <button
                     type="button"
-                    className="qn-button-subtle flex shrink-0 items-center gap-1.5 px-2.5 py-1 text-ui-sm"
+                    className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1.5"
                     disabled={checking || !settingsLoaded}
                     onClick={(event) => {
                       installTrigger.current = event.currentTarget
@@ -151,7 +151,7 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
                 {usable && selected !== agent && (
                   <button
                     type="button"
-                    className="qn-button-subtle shrink-0 px-2.5 py-1 text-ui-sm"
+                    className="qn-button-subtle qn-button-sm shrink-0"
                     onClick={() => setChosen(agent)}
                   >
                     {t('设为默认')}

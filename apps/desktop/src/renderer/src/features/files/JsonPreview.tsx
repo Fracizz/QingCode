@@ -155,7 +155,7 @@ export function JsonPreview({ content, format, truncated, loadedBytes, busy, onL
     {'root' in result ? <JsonTree root={result.root} /> : (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-ui text-qn-muted">
         <span role="status">{result.message}</span>
-        <button type="button" className="qn-button-subtle min-h-8 px-3 text-ui" onClick={onViewSource}>{t('查看源码')}</button>
+        <button type="button" className="qn-button-subtle" onClick={onViewSource}>{t('查看源码')}</button>
       </div>
     )}
     {truncated && <PartialFileBar busy={busy} onLoadMore={onLoadMore}

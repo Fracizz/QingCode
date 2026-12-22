@@ -104,7 +104,7 @@ export function useProjectBatch(rows: readonly Project[]) {
   }
 }
 
-const buttonClass = 'qn-button-subtle inline-flex items-center gap-1.5 disabled:opacity-55'
+const buttonClass = 'qn-button-subtle inline-flex items-center gap-1.5'
 
 export function ProjectBatchFooter({ batch }: { batch: ProjectBatch }) {
   const { rows, selection, busy, notice, failures, confirming } = batch
@@ -128,7 +128,7 @@ export function ProjectBatchFooter({ batch }: { batch: ProjectBatch }) {
             <Fragment key="confirm">
               <button
                 type="button"
-                className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active"
+                className="qn-button qn-button-danger"
                 onClick={() => void batch.run('remove')}
               >
                 {t('确认删除 {count} 个项目', { count })}

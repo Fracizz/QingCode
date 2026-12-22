@@ -92,7 +92,7 @@ function AccessRow({
             {copied && <span className="col-start-1 row-start-1">{t('已复制')}</span>}
           </span>
         </button>
-        <button type="button" className="qn-button-subtle flex items-center gap-1.5 aria-expanded:text-qn-accent"
+        <button type="button" className="qn-button-subtle flex items-center gap-1.5"
           aria-label={qrLabel} aria-expanded={expanded} disabled={disabled || loading} onClick={onQr}>
           <QrCode size={15} aria-hidden /> {t('二维码')}
         </button>
@@ -385,7 +385,7 @@ export function MobileSettings() {
                       value={manualCopy}
                       onFocus={(event) => event.currentTarget.select()}
                     />
-                    <button className="qn-button-subtle px-2.5 py-1 text-ui-sm" type="button" onClick={clearManualCopy}>
+                    <button className="qn-button-subtle qn-button-sm" type="button" onClick={clearManualCopy}>
                       {t('收起')}
                     </button>
                   </div>
@@ -528,7 +528,7 @@ export function MobileSettings() {
                           onChange={(enabled) => void setWorkbench(device.id, enabled)} />
                       </div>
                       <button
-                        className="qn-button-subtle shrink-0 px-2.5 py-1 text-ui-sm text-qn-danger"
+                        className="qn-button-subtle qn-button-sm shrink-0 text-qn-danger"
                         type="button"
                         disabled={busy !== null}
                         onClick={() => void revoke(device.id)}
@@ -552,7 +552,7 @@ export function MobileSettings() {
               }
               action={
                 <button
-                  className="qn-button-subtle px-2.5 py-1 text-ui-sm"
+                  className="qn-button-subtle qn-button-sm"
                   type="button"
                   disabled={busy !== null || confirmRegen}
                   onClick={() => setConfirmRegen(true)}
@@ -570,7 +570,7 @@ export function MobileSettings() {
                   <p>{t('重新生成会更换证书指纹并解除所有已配对设备，已保存的手机连接将失效，须从电脑重新复制连接信息。')}</p>
                   <div className="flex gap-2">
                     <button
-                      className="qn-button px-3 py-1 text-ui-sm"
+                      className="qn-button qn-button-sm"
                       type="button"
                       disabled={busy !== null}
                       onClick={() => {
@@ -580,7 +580,7 @@ export function MobileSettings() {
                     >
                       {t('确认重新生成')}
                     </button>
-                    <button className="qn-button-subtle px-3 py-1 text-ui-sm" type="button" onClick={() => setConfirmRegen(false)}>
+                    <button className="qn-button-subtle qn-button-sm" type="button" onClick={() => setConfirmRegen(false)}>
                       {t('取消')}
                     </button>
                   </div>

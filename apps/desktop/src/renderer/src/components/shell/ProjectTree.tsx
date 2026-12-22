@@ -210,7 +210,8 @@ const ProjectBranch = memo(function ProjectBranchView({ project, target, index, 
   }))
   const rawThreads = list?.threads ?? noThreads
   const threads = useMemo(() => applyThreadPrefs(rawThreads, prefs, project.id), [rawThreads, prefs, project.id])
-  const showsRunning = targetState === 'ready' && (!!hostActions || !expanded)
+  // 展开时会话行自己转圈，项目行只在收起后代为提示。
+  const showsRunning = targetState === 'ready' && !expanded
   const activity = useMemo(() => showsRunning ? indexProjectActivity(targetId, threads) : null, [showsRunning, targetId, threads])
   const chatRunning = useCodex(({ sessions }) => activity?.hasRunningChat(sessions) ?? false)
   // 终端里运行的会话不经对话协议上报状态，按终端状态与会话行的转圈保持一致；尚未进入列表的终端会话同样计入。
@@ -629,10 +630,10 @@ function ProjectRow({
 
 // 首字母头像配色：按项目名哈希取色（见 projectAvatarSlot），保证同名项目颜色稳定。
 // Tailwind 需在源码里看到完整类名，所以槽位表留在这里。
-// 实色底 + 白字，比半透明底更像分组标签。
+// 类名只提供色相，底色与字母由 .qn-project-initial 按主题混色，避免成列的实色块抢过标题。
 const INITIAL_COLORS = [
-  'bg-qn-avatar-1', 'bg-qn-avatar-2', 'bg-qn-avatar-3', 'bg-qn-avatar-4', 'bg-qn-avatar-5', 'bg-qn-avatar-6',
-  'bg-qn-avatar-7', 'bg-qn-avatar-8', 'bg-qn-avatar-9', 'bg-qn-avatar-10', 'bg-qn-avatar-11', 'bg-qn-avatar-12',
+  'text-qn-avatar-1', 'text-qn-avatar-2', 'text-qn-avatar-3', 'text-qn-avatar-4', 'text-qn-avatar-5', 'text-qn-avatar-6',
+  'text-qn-avatar-7', 'text-qn-avatar-8', 'text-qn-avatar-9', 'text-qn-avatar-10', 'text-qn-avatar-11', 'text-qn-avatar-12',
 ]
 
 function ProjectInitial({ name }: { name: string }) {
@@ -642,7 +643,7 @@ function ProjectInitial({ name }: { name: string }) {
   // 拉丁字母/数字以基线 + 约 0.36em 让大写字高居中；中日韩字符用 central 基线。
   const latin = /^[\p{Script=Latin}\p{N}]$/u.test(ch)
   return (
-    <span aria-hidden className={`inline-flex size-(--qn-tree-icon-size) shrink-0 rounded-md text-white ${color}`}>
+    <span aria-hidden className={`qn-project-initial inline-flex size-(--qn-tree-icon-size) shrink-0 rounded-md ${color}`}>
       <svg width="18" height="18" viewBox="0 0 18 18" className="block">
         <text
           x="9"
@@ -651,7 +652,6 @@ function ProjectInitial({ name }: { name: string }) {
           dominantBaseline={latin ? 'alphabetic' : 'central'}
           fontSize="11"
           fontWeight="600"
-          fill="currentColor"
         >
           {ch}
         </text>

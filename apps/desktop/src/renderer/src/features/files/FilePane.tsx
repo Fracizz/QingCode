@@ -104,12 +104,12 @@ function HtmlPreview({ content, title, onOpenInBrowser, onRun }: {
       <div role="note" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-qn-border px-3 py-1.5 text-ui-sm text-qn-muted">
         <span className="min-w-0 flex-1">{t('页面脚本已停用，交互和脚本生成的内容不会显示')}</span>
         {onOpenInBrowser ? (
-          <button type="button" className="qn-button-subtle inline-flex min-h-6 items-center gap-1.5 px-2 text-ui-sm" onClick={onOpenInBrowser}>
+          <button type="button" className="qn-button-subtle qn-button-sm inline-flex items-center gap-1.5" onClick={onOpenInBrowser}>
             <ExternalLink size={13} aria-hidden />
             {t('在默认浏览器中打开')}
           </button>
         ) : onRun && (
-          <button type="button" className="qn-button-subtle inline-flex min-h-6 items-center gap-1.5 px-2 text-ui-sm" onClick={onRun}>
+          <button type="button" className="qn-button-subtle qn-button-sm inline-flex items-center gap-1.5" onClick={onRun}>
             <Globe size={13} aria-hidden />
             {t('在网页预览中运行')}
           </button>

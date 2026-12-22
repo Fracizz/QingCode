@@ -172,7 +172,7 @@ export function ManageThreadsDialog({ project, targetName, onClose, restoreFocus
             </span>
             <button
               type="button"
-              className={`qn-button-subtle inline-flex items-center gap-1.5 disabled:opacity-55 ${restoring ? '' : 'qn-archive-action'}`}
+              className={`qn-button-subtle inline-flex items-center gap-1.5 ${restoring ? '' : 'qn-archive-action'}`}
               disabled={!canSelect || !selection.length}
               onClick={() => void submit()}
             >

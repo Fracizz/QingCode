@@ -319,7 +319,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
                 />
                 <button
                   type="button"
-                  className="qn-button-subtle shrink-0 px-2 py-1 text-ui-sm"
+                  className="qn-button-subtle qn-button-sm shrink-0"
                   disabled={!newBranch.trim() || busy}
                   onClick={() => void createBranch()}
                 >
@@ -554,7 +554,7 @@ function CommitBox({
         <span className="ml-auto inline-flex" data-qn-tip={check.error}>
           <button
             type="button"
-            className="qn-button flex items-center gap-1 px-3 py-1 text-ui-sm"
+            className="qn-button qn-button-sm flex items-center gap-1"
             disabled={!check.ok || busy}
             onClick={() => void submit()}
           >

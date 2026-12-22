@@ -275,14 +275,14 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           </div>
           <div className="mt-2 flex shrink-0 flex-wrap justify-end gap-1.5 text-ui-sm">
             {onOpenRewindMenu && <button type="button" disabled={saving} onClick={onOpenRewindMenu}
-              className="qn-button-subtle mr-auto inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-ui-sm disabled:opacity-40"
+              className="qn-button-subtle qn-button-sm mr-auto inline-flex items-center gap-1"
               data-qn-tip={t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}>
               <RotateCcw size={14} aria-hidden />{t('打开回退菜单')}
             </button>}
-            <button type="button" disabled={saving} className="qn-button-subtle rounded-md px-2.5 py-1 text-ui-sm disabled:opacity-40"
+            <button type="button" disabled={saving} className="qn-button-subtle qn-button-sm"
               onClick={cancel}>{t('取消')}</button>
             <button type="submit" disabled={!canSave || saving}
-              className="qn-button rounded-md bg-qn-text px-2.5 py-1 text-ui-sm text-qn-bg hover:bg-qn-text/90 disabled:opacity-40">
+              className="qn-button qn-button-sm">
               {saving ? t('提交中…') : t('重新发送')}
             </button>
           </div>

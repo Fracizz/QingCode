@@ -110,7 +110,7 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
           </p>
           <button
             type="button"
-            className="qn-button inline-flex items-center gap-2 px-4 py-2 disabled:opacity-40"
+            className="qn-button qn-button-lg inline-flex items-center gap-2"
             disabled={isTargetDisabled(target)}
             onClick={() => onConnect(selectedId)}
           >
@@ -126,7 +126,7 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
       {active && projects.length === 0 && (
         <div className="mt-6 flex flex-col items-center gap-3">
           <p className="text-ui-lg text-qn-muted">{t('先添加一个项目文件夹，AI 就在这个文件夹里干活。也可以不选，直接开始聊。')}</p>
-          <button type="button" className="qn-button inline-flex items-center gap-2 px-4 py-2" onClick={() => openPicker()}>
+          <button type="button" className="qn-button qn-button-lg inline-flex items-center gap-2" onClick={() => openPicker()}>
             <FolderPlus size={16} /> {t('添加项目')}
           </button>
         </div>

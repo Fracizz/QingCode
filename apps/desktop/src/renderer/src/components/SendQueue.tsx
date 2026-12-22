@@ -280,7 +280,7 @@ export function SendQueue({
           footer={
             <div className="flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" disabled={moving} onClick={closeDestination}>{t('取消')}</button>
-              <button type="button" className="qn-button disabled:opacity-40" disabled={!moved || moving || (continuing && !canContinue)}
+              <button type="button" className="qn-button" disabled={!moved || moving || (continuing && !canContinue)}
                 onClick={() => void submitDestination()}>{moving ? t('正在发送…') : destinationText[destination.mode].submit}</button>
             </div>
           }

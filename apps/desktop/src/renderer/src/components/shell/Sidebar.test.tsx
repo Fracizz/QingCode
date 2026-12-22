@@ -392,7 +392,7 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
 
     expect(branchState(local)).toBe('true')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
-    expect(Boolean(blueDot())).toBe(layout === 'mixed')
+    expect(blueDot()).toBeFalsy()
     await openWorkspaceMenu(host)
     expect(workspaceMenuItem('展开全部对话')).toBeUndefined()
     const collapse = workspaceMenuItem('收起全部对话')!
@@ -419,7 +419,7 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
     await act(() => expand.click())
     expect(branchState(local)).toBe('true')
     expect(branchState(other)).toBe(layout === 'mixed' ? 'true' : undefined)
-    expect(Boolean(blueDot())).toBe(layout === 'mixed')
+    expect(blueDot()).toBeFalsy()
     expect(useProjects.getState().selectedId).toBe(local.id)
     expect(JSON.parse(localStorage.getItem(keys[2])!)).toEqual({ projectId: local.id, collapsedIds: [hidden.id] })
     expect(localStorage.getItem(keys[1])).toBe(JSON.stringify([remote.id]))
@@ -1762,10 +1762,13 @@ it.each(['codex', 'claude', 'pi'] as const)('对话状态变化更新状态点�
     await append()
     expect(render).not.toHaveBeenCalled()
 
-    const showMore = host.querySelector<HTMLButtonElement>('button[aria-label="显示更多（1 条）"]')
-      ?? [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === '显示更多（1 条）')
-    expect(showMore).toBeDefined()
-    await act(() => showMore?.click())
+    const showMore = () => act(() => {
+      const button = host.querySelector<HTMLButtonElement>('button[aria-label="显示更多（1 条）"]')
+        ?? [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === '显示更多（1 条）')
+      expect(button).toBeDefined()
+      button?.click()
+    })
+    await showMore()
     expect(host.textContent).toContain(`对话 ${activeThreadId}`)
     expect(useProjects.getState().byTarget[remote.id]).toBe(projectList)
     render.mockClear()
@@ -1775,7 +1778,10 @@ it.each(['codex', 'claude', 'pi'] as const)('对话状态变化更新状态点�
 
     await setLiveStatus('active')
     const runningRow = () => host.querySelector('[aria-label="活动项目对话列表"] [role="img"][aria-label="运行中"]')
+    // 展开时由会话行转圈，主机圆点只表示连接状态；收起后才变蓝。
     expect(runningRow()).toBeTruthy()
+    expect(busyDot()?.classList.contains('bg-qn-ok')).toBe(true)
+    await act(() => useProjects.getState().setExpanded(busy, false))
     expect(busyDot()?.classList.contains('bg-qn-accent')).toBe(true)
     expect(busyDot()?.getAttribute('aria-label')).toBe('有运行中的对话')
     expect(projectBadge(busy.name)?.textContent).toBe(remote.name)
@@ -1787,18 +1793,20 @@ it.each(['codex', 'claude', 'pi'] as const)('对话状态变化更新状态点�
     await setLiveStatus('active', ['waitingOnUserInput'])
     expect(busyDot()?.classList.contains('bg-qn-ok')).toBe(true)
     await setLiveStatus('active')
-    expect(firstThread()).toBe('对话 0')
     if (agent === 'claude') {
       await updateBackground([{ id: 'build', type: 'local_bash', description: '构建' }])
       await setLiveStatus('idle')
-      expect(runningRow()).toBeTruthy()
       expect(busyDot()?.classList.contains('bg-qn-accent')).toBe(true)
+      await act(() => useProjects.getState().setExpanded(busy, true))
+      await showMore()
+      expect(runningRow()).toBeTruthy()
       expect(firstThread()).toBe('对话 0')
       await updateBackground([])
       expect(runningRow()).toBeNull()
       expect(busyDot()?.classList.contains('bg-qn-ok')).toBe(true)
       await setLiveStatus('active')
     }
+    await act(() => useProjects.getState().setExpanded(busy, true))
 
     expect(targets()).toEqual(['本机', '远端'])
     expect(projects()).toEqual(['空闲项目', '活动项目'])

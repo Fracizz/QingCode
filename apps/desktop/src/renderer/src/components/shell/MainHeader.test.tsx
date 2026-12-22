@@ -9,7 +9,7 @@ import { useProjects } from '../../store/projects'
 import { useUi } from '../../store/ui'
 import { TooltipProvider } from '../primitives'
 import { MainHeader } from './MainHeader'
-import { AGENT_CAPABILITIES } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, type ThreadActivity } from '@qn/codex-client'
 // Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
 ;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
@@ -89,13 +89,26 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊顶栏依次显示项目�
     })
     await act(() => root.render(<TooltipProvider><MainHeader /></TooltipProvider>))
 
-    const [projectLabel, titleButton, status] = Array.from(host.firstElementChild!.children)
-    assert(projectLabel && titleButton instanceof HTMLButtonElement && status)
+    const [projectLabel, titleButton] = Array.from(host.firstElementChild!.children)
+    assert(projectLabel && titleButton instanceof HTMLButtonElement)
     expect(projectLabel.textContent).toBe(project.name)
     expect(titleButton.textContent).toBe(title)
     expect(titleButton.getAttribute('data-qn-tip')).toContain(title)
-    expect(status.getAttribute('role')).toBe('status')
-    expect(status.textContent).toBe('运行中')
+    // 运行中和已完成不占顶栏，只标出需要用户处理的状态。
+    const badge = () => host.querySelector('[role="status"]')
+    const setActivity = (activity: ThreadActivity) => act(() => useCodex.setState(({ threadLists }) => {
+      const key = threadListKey(scope)
+      const list = threadLists[key]!
+      return { threadLists: { ...threadLists, [key]: { ...list, threads: list.threads.map((thread) => ({ ...thread, activity })) } } }
+    }))
+    expect(badge()).toBeNull()
+    for (const [activity, label] of [
+      ['pending', '待审批'], ['input', '待回答'], ['failed', '失败'], ['completed', undefined], ['interrupted', undefined],
+    ] as const) {
+      await setActivity(activity)
+      expect(badge()?.textContent).toBe(label)
+      if (label) expect(titleButton.nextElementSibling).toBe(badge())
+    }
     expect(titleButton.getAttribute('aria-label')).toBe(`${locateLabel}：${title}`)
     expect(host.querySelector(`button[aria-label="${locateLabel}"]`)).toBeNull()
 

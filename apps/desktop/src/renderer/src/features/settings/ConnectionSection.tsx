@@ -171,7 +171,7 @@ function SavedConnections({
             {target.kind !== 'local' && (connected || busy || onConnectTarget) && (
               <button
                 type="button"
-                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
+                className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1"
                 disabled={disabled}
                 onClick={() => {
                   if (connected || busy) void disconnect(target.id)
@@ -185,7 +185,7 @@ function SavedConnections({
             {!disabled && !needsNode && canShowServerUpdate(target, status) && (
               <button
                 type="button"
-                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm disabled:opacity-40"
+                className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1"
                 disabled={status?.serverUpToDate === true}
                 onClick={(event) => openForceUpdate(target, event.currentTarget)}
               >
@@ -195,7 +195,7 @@ function SavedConnections({
             {target.kind !== 'local' && onEditTarget && (
               <button
                 type="button"
-                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm"
+                className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1"
                 onClick={(event) => onEditTarget(target, event.currentTarget)}
               >
                 <Pencil size={13} /> {t('编辑')}
@@ -204,7 +204,7 @@ function SavedConnections({
             {target.kind !== 'local' && onRemoveTarget && (
               <button
                 type="button"
-                className="qn-button-subtle flex shrink-0 items-center gap-1 px-2.5 py-1 text-ui-sm text-qn-danger"
+                className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1 text-qn-danger"
                 onClick={() => onRemoveTarget(target.id)}
               >
                 <Trash2 size={13} /> {t('删除')}

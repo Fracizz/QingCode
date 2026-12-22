@@ -24,7 +24,7 @@ export function LegacyBanner() {
         </IconButton>
       </div>
       {/* 一次性提示用次级按钮，不抢发送、新对话等主操作的视觉焦点。 */}
-      <button type="button" className="qn-button-subtle mt-2 w-full py-1 text-ui-sm" onClick={open}>
+      <button type="button" className="qn-button-subtle qn-button-sm mt-2 w-full" onClick={open}>
         {t('导入到新版本')}
       </button>
     </div>

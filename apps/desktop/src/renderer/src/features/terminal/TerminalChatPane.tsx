@@ -736,7 +736,7 @@ export function TerminalChatPane({
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
   const activity = state?.blocked ? (isTerminalQuestion(decision) || state.panel?.kind === 'question' || state.panel?.kind === 'menu' ? 'input' : 'pending')
     : state?.working || submittingId || terminalThreadStatus(terminalStatus, true) === 'running' ? 'running'
-      : terminalStatus?.state === 'done' ? 'completed' : terminalStatus?.state === 'error' ? 'failed' : null
+      : terminalStatus?.state === 'error' ? 'failed' : null
   // 能在聊天里作答时定位到对应卡片，其余情况与输入框上方的提示一样交给终端处理。
   const attention = decision ? [{ key: decision.revision, title: decision.title, question: isTerminalQuestion(decision) }]
     : waitingForUser ? [{ key: 'terminal', title: t('终端正在等待审批或回答。'), question: state?.panel?.kind === 'question' || state?.panel?.kind === 'menu' }] : []
@@ -757,7 +757,7 @@ export function TerminalChatPane({
         className={cn(CHAT_TITLE_CLASS, 'truncate rounded-md px-1.5 py-1 text-left font-medium text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover')}>
         {header.title}
       </button> : <span className={cn(CHAT_TITLE_CLASS, 'truncate font-medium text-qn-text')}>{header.title}</span>}
-      {activity && <span role="status" className="shrink-0"><SessionStatusBadge status={activity} /></span>}
+      <SessionStatusBadge status={activity} />
       <div className="flex-1" />
       {tools}
       <ChatHeaderTools>

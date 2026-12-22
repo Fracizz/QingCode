@@ -852,8 +852,8 @@ export default {
   '按最新活动重新排序': 'Reorder by latest activity',
   '切回手动排序': 'Switch back to manual order',
   '有运行中的对话': 'Has running chats',
-  'CPU 占用率': 'CPU usage',
-  'CPU 占用率 · {count} 个逻辑核心': 'CPU usage · logical cores: {count}',
+  'CPU 占用率 {percent}': 'CPU usage {percent}',
+  'CPU 占用率 {percent} · {count} 个逻辑核心': 'CPU usage {percent} · logical cores: {count}',
   '内存': 'Mem',
   '内存已用 {capacity} · {percent}': 'Memory used {capacity} · {percent}',
   // 工作区信任

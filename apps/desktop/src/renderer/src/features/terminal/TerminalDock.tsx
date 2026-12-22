@@ -707,7 +707,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
           footer={(
             <div className="flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" onClick={() => setConfirmClose(null)}>{t('取消')}</button>
-              <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
+              <button type="button" className="qn-button qn-button-danger"
                 onClick={() => {
                   const { termIds } = confirmClose
                   setConfirmClose(null)

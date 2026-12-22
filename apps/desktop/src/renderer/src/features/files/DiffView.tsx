@@ -209,7 +209,7 @@ export function DiffView({
           </button>
           {beginAnnotation && /^@@ -\d/m.test(diff) && (
             <button type="button" onClick={() => setLayout('annotate')} aria-pressed={layout === 'annotate'}
-              className="qn-button-subtle inline-flex items-center gap-1 px-2 py-0.5 text-ui-xs aria-pressed:bg-qn-active aria-pressed:text-qn-text">
+              className="qn-button-subtle qn-button-xs inline-flex items-center gap-1">
               <MessageSquarePlus size={12} aria-hidden />{t('批注差异')}
             </button>
           )}

@@ -444,7 +444,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
             <div className="qn-composer-surface flex flex-wrap items-center justify-between gap-2 p-3">
               {picker}
               {!draftEmpty && <span className="text-ui-sm text-qn-muted">{t('已保留普通对话草稿，切回原 Agent 可继续编辑')}</span>}
-              <button type="button" className="qn-button disabled:opacity-50"
+              <button type="button" className="qn-button"
                 disabled={!currentCwd || targetState !== 'ready' || unavailable || sending || !!openingThread}
                 onClick={() => startConversation({ agent: currentAgent })}>
                 {currentCwd ? t('开始对话') : t('请先选择项目')}

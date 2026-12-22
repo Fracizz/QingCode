@@ -156,7 +156,7 @@ export function CreateProjectDialog({
               )}
               <button
                 ref={folderButtonRef}
-                className="qn-button-subtle inline-flex items-center gap-1.5 px-3.5"
+                className="qn-button-subtle inline-flex items-center gap-1.5"
                 type="button"
                 disabled={saving || !target}
                 onClick={() => target && onBrowse(target.id)}

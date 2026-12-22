@@ -448,8 +448,8 @@ export function Composer({
                 <IconButton label={t('移除排队消息')} danger onClick={queuedEdit.remove}>
                   <Trash2 size={15} aria-hidden />
                 </IconButton>
-                <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
-                <button type="button" className="qn-button h-8" aria-keyshortcuts={queuedSaveAriaKeys}
+                <button type="button" className="qn-button-subtle" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
+                <button type="button" className="qn-button" aria-keyshortcuts={queuedSaveAriaKeys}
                   onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>
               </div>
             </div>

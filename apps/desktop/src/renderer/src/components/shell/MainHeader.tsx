@@ -168,8 +168,8 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
           </span>
         </>
       )}
-      {/* 空闲是常态不必标出；定位由标题按钮承担，Agent 已在输入框标明，顶栏不再重复。 */}
-      {threadId && status !== 'idle' && <span role="status" className="shrink-0"><SessionStatusBadge status={status} /></span>}
+      {/* 定位由标题按钮承担，Agent 已在输入框标明，顶栏不再重复。 */}
+      {threadId && <SessionStatusBadge status={status} />}
       <div className="flex-1" />
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}

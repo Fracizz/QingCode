@@ -71,7 +71,7 @@ The sidebar and the bottom status bar use dots to show the connection state of a
 
 The blue dot only appears while the target is ready. Where it shows depends on the sidebar layout:
 
-- **Show by project**: the dot in the host tag on the project row turns blue, whether the project is expanded or collapsed.
+- **Show by project**: when the project is collapsed, the dot in the host tag on its row turns blue.
 - **Group by host**: a collapsed project shows a blue dot at the end of its row.
 - **Phone**: a project with running sessions shows a blue dot.
 

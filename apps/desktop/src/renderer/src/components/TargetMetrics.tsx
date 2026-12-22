@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Gauge } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { ServerResult } from '@qn/protocol'
 import { BackendCallError, call } from '../lib/backend'
@@ -19,14 +20,13 @@ function parseMetrics(result: unknown): Metrics | null {
   return { cpuThreads, cpuUsage, memoryUsed, memoryTotal }
 }
 
-function usageClass(percent: number | null): string {
-  if (percent === null) return 'text-qn-muted'
-  if (percent >= 90) return 'text-qn-danger'
-  if (percent >= 70) return 'text-qn-warn'
-  return 'text-qn-text'
+/** 占用偏高时的颜色；低于 70% 或尚无读数时返回 undefined，底栏不显示该项数值。 */
+function highUsageClass(percent: number | null): string | undefined {
+  if (percent === null || percent < 70) return undefined
+  return percent >= 90 ? 'text-qn-danger' : 'text-qn-warn'
 }
 
-/** 底栏资源占用：常驻显示 CPU 与内存，偏高时变色，点开资源面板。 */
+/** 底栏资源占用：平时只留图标，CPU 或内存偏高时才显示对应数值并变色，点开资源面板。 */
 export function TargetMetrics({ targetId }: { targetId: string }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [open, setOpen] = useState(false)
@@ -87,30 +87,41 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
   const usedWidth = `${total.split('.')[0]!.length + 2}ch`
   const cpuPercent = cpuUsage === null ? '—' : `${cpuUsage.toFixed(1)}%`
   const memoryPercentLabel = `${memoryPercent.toFixed(1)}%`
+  const cpuHigh = highUsageClass(cpuUsage)
+  const memoryHigh = highUsageClass(memoryPercent)
+  const iconTone = highUsageClass(Math.max(cpuUsage ?? 0, memoryPercent)) ?? ''
 
-  const cpuLabel = cpuThreads > 0 ? t('CPU 占用率 · {count} 个逻辑核心', { count: cpuThreads }) : t('CPU 占用率')
-  const memoryLabel = t('内存已用 {capacity} · {percent}', { capacity, percent: memoryPercentLabel })
+  // 数值平时不在底栏显示，悬停提示和读屏说明始终给出完整读数。
+  const summary = [
+    cpuThreads > 0 ? t('CPU 占用率 {percent} · {count} 个逻辑核心', { percent: cpuPercent, count: cpuThreads })
+      : t('CPU 占用率 {percent}', { percent: cpuPercent }),
+    t('内存已用 {capacity} · {percent}', { capacity, percent: memoryPercentLabel }),
+  ].join('\n')
 
   return (
-    <span className="flex shrink-0 items-baseline @min-[30rem]:border-l @min-[30rem]:border-qn-border @min-[30rem]:pl-1">
+    <span className="flex shrink-0 items-baseline">
       <PopoverRoot open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          {/* 数值即资源面板入口：点开查看各终端、Agent 与 QingCode 自身的占用。 */}
-          <button type="button" aria-label={t('查看资源占用')}
+          {/* 图标与数值同为资源面板入口：点开查看各终端、Agent 与 QingCode 自身的占用。 */}
+          <button type="button" aria-label={t('查看资源占用')} aria-description={summary} data-qn-tip={summary}
             className="-my-0.5 flex items-baseline gap-2 whitespace-nowrap rounded-md px-1 py-0.5 text-ui-xs text-qn-muted tabular-nums hover:bg-qn-hover data-[state=open]:bg-qn-hover">
-            <span className="inline-flex items-baseline gap-1" data-qn-tip={cpuLabel}>
-              CPU <span className={`min-w-[6ch] ${usageClass(cpuUsage)}`}>{cpuPercent}</span>
+            {/* 零宽字符撑出文字基线，只剩图标时仍与同行的主机名和分支对齐。 */}
+            <span className="inline-flex items-baseline before:content-['\200b']">
+              <Gauge size={13} className={`shrink-0 self-center ${iconTone}`} aria-hidden />
             </span>
-            <span data-qn-tip={memoryLabel}>
+            {cpuHigh && <span className="inline-flex items-baseline gap-1">
+              CPU <span className={`min-w-[6ch] ${cpuHigh}`}>{cpuPercent}</span>
+            </span>}
+            {memoryHigh && <span>
               {t('内存')}{' '}
-              <span className={usageClass(memoryPercent)}>
+              <span className={memoryHigh}>
                 <span className="@max-[26rem]:hidden">
                   <span className="inline-block text-right" style={{ minWidth: usedWidth }}>{size(memoryUsed)}</span>
                   /{total} {unit}
                 </span>
                 <span className="hidden text-right @max-[26rem]:inline-block" style={{ minWidth: '6ch' }}>{memoryPercentLabel}</span>
               </span>
-            </span>
+            </span>}
           </button>
         </PopoverTrigger>
         <PopoverContent align="end" side="top" aria-labelledby={titleId}

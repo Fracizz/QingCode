@@ -40,8 +40,8 @@ function TerminalRow({ row, ending, onEnd }: { row: ResourceRow; ending: boolean
       <span className="min-w-0 flex-1 truncate text-qn-text" data-qn-tip={row.label}>{row.label}</span>
       {confirming ? (
         <span className="flex shrink-0 items-center gap-1">
-          <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-xs" disabled={ending} onClick={() => setConfirming(false)}>{t('取消')}</button>
-          <button type="button" autoFocus className="qn-button bg-qn-danger-button px-2 py-0.5 text-ui-xs text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active" disabled={ending}
+          <button type="button" className="qn-button-subtle qn-button-xs" disabled={ending} onClick={() => setConfirming(false)}>{t('取消')}</button>
+          <button type="button" autoFocus className="qn-button qn-button-xs qn-button-danger" disabled={ending}
             onClick={() => void onEnd().finally(() => setConfirming(false))}>
             {ending ? t('正在结束…') : t('结束终端')}
           </button>

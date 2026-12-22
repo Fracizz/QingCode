@@ -11,7 +11,7 @@ import { targetDisplayName } from './targetName'
 
 /**
  * 主聊底栏与终端对话底栏共用的目标信息：连接状态、目标名、工作目录、Git 分支和资源占用。
- * 外层需提供 @container，窄宽度下路径缩成简名、内存缩成百分比。
+ * 外层需提供 @container，窄宽度下路径缩成简名，偏高时显示的内存缩成百分比。
  */
 export function TargetStatusItems({ targetId, project, cwd, active, compact = false, cliUpdates = false }: {
   targetId: string | null

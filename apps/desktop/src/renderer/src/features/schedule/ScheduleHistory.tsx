@@ -95,7 +95,7 @@ export function HistoryDialog({ targetId, project, task, close }: {
             </p>
             {run.warmup && <p className="pl-5 wrap-anywhere text-ui-sm text-qn-muted">{warmupText(run.warmup)}</p>}
           </div>
-          {run.threadId && <button type="button" className="qn-button-subtle inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 text-ui-sm"
+          {run.threadId && <button type="button" className="qn-button-subtle qn-button-sm inline-flex shrink-0 items-center gap-1.5"
             onClick={() => { close(); openScheduleRun(targetId, project, task, { ...run, threadId: run.threadId! }) }}>
             <MessageSquare size={14} aria-hidden />{t('打开对话')}
           </button>}

@@ -178,12 +178,12 @@ function BackgroundTaskDetails({ state, task, active }: {
       {showConfirmation && <p>{t('停止这项后台任务？')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {showConfirmation ? <>
-          <button type="button" className="qn-button" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
-          <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text" onClick={() => {
+          <button type="button" className="qn-button-subtle" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
+          <button type="button" className="qn-button qn-button-danger" onClick={() => {
             setConfirming(false)
             void state.stopTask?.(task)
           }}>{t('确认停止')}</button>
-        </> : <button type="button" className="qn-button inline-flex items-center gap-1.5 text-qn-danger"
+        </> : <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 text-qn-danger"
           disabled={!canStop} onClick={() => setConfirming(true)}>
           <Square size={12} aria-hidden />{stopping ? t('正在停止…') : t('停止任务')}
         </button>}

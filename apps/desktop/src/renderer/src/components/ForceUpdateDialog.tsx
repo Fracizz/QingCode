@@ -37,7 +37,7 @@ export function ForceUpdateDialog() {
           <button type="button" className="qn-button-subtle" onClick={close}>{t('取消')}</button>
           <button
             type="button"
-            className="qn-button bg-qn-danger hover:bg-qn-danger"
+            className="qn-button qn-button-danger"
             disabled={!canUpdate}
             onClick={() => {
               close()

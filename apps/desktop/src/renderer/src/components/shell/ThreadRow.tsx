@@ -801,7 +801,7 @@ export const ThreadRow = memo(function ThreadRow({
               <button
                 type="button"
                 disabled={deleting}
-                className="qn-button bg-qn-danger hover:bg-qn-danger"
+                className="qn-button qn-button-danger"
                 onClick={() => void remove()}
               >
                 {deleting ? t('删除中…') : t('永久删除')}
@@ -819,7 +819,7 @@ export const ThreadRow = memo(function ThreadRow({
           footer={(
             <div className="flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" onClick={() => setConfirmEndTerminal(false)}>{t('取消')}</button>
-              <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
+              <button type="button" className="qn-button qn-button-danger"
                 onClick={() => {
                   setConfirmEndTerminal(false)
                   void endTerminal()

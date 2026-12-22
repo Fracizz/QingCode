@@ -2,6 +2,7 @@
 // 每条规则都配有反例，规则失效时这里先失败。新增例外写进 allow 并说明原因。
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -61,6 +62,23 @@ const rules: Rule[] = [
     bad: ["import readline from 'node:readline'", "import { createInterface } from 'readline'"],
     good: ["import path from 'node:path'"],
   },
+  {
+    name: '会话状态文字只在固定位置显示',
+    source: 'docs/design/ui-shell.md 核心规范 1',
+    roots: [desktopUi, mobileUi],
+    files: /\.tsx$/,
+    pattern: /\bsessionStatusLabels\b|<SessionStatusBadge\b/,
+    bad: ['{sessionStatusLabels[status]}', '<SessionStatusBadge status={status} />'],
+    good: ["import type { SessionStatus } from '@qn/codex-client'"],
+    allow: {
+      [`${desktopUi}/components/shell/ThreadRow.tsx`]: '侧栏会话行是电脑版显示会话状态的固定位置',
+      [`${desktopUi}/components/shell/SessionStatusBadge.tsx`]: '顶栏徽标，只显示待审批、待回答和失败',
+      [`${desktopUi}/components/shell/MainHeader.tsx`]: '主聊顶栏放置徽标',
+      [`${desktopUi}/features/terminal/TerminalChatPane.tsx`]: '终端聊天顶栏放置徽标',
+      [`${mobileUi}/components/WorkspaceThreadRow.tsx`]: '工作台会话行是手机版显示会话状态的固定位置',
+      [`${mobileUi}/components/ChatPage.tsx`]: '手机一次只显示一个页面，对话页看不到会话行，由顶栏显示',
+    },
+  },
 ]
 
 function walk(directory: string): string[] {
@@ -91,6 +109,113 @@ describe.each(rules)('$name（$source）', ({ roots, files, pattern, bad, good, 
 
   it('例外仍然需要', () => {
     expect(Object.keys(allow).filter((file) => !pattern.test(read(file)))).toEqual([])
+  })
+})
+
+interface JsxTag {
+  name: string
+  line: number
+  /** className 里出现的全部类名；条件写法的各个分支都算，同文件的字符串常量会展开。 */
+  classes: string[]
+}
+
+/** 按语法树列出 JSX 标签，菜单、浮层和对话框的内容默认不展开。 */
+function jsxTags(text: string, { overlays = true } = {}): JsxTag[] {
+  const source = ts.createSourceFile('view.tsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const constants = new Map<string, ts.Expression>()
+  const tags: JsxTag[] = []
+  const collect = (node: ts.Node, visit: (node: ts.Node) => void) => { visit(node); ts.forEachChild(node, (child) => collect(child, visit)) }
+  collect(source, (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) constants.set(node.name.text, node.initializer)
+  })
+  const words = (node: ts.Node, seen: ReadonlySet<string> = new Set()): string[] => {
+    const found: string[] = []
+    collect(node, (item) => {
+      if (ts.isStringLiteralLike(item) || ts.isTemplateHead(item) || ts.isTemplateMiddle(item) || ts.isTemplateTail(item)) found.push(...item.text.split(/\s+/))
+      const value = ts.isIdentifier(item) && !seen.has(item.text) ? constants.get(item.text) : undefined
+      // 只展开写着类名的常量，不跟进组件里的其他变量。
+      if (value && (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value) || ts.isConditionalExpression(value))) {
+        found.push(...words(value, new Set([...seen, (item as ts.Identifier).text])))
+      }
+    })
+    return found.filter(Boolean)
+  }
+  const visit = (node: ts.Node): void => {
+    const tag = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : undefined
+    if (tag) {
+      const name = tag.tagName.getText(source)
+      if (!overlays && /(?:Content|Dialog|Modal)$/.test(name)) return
+      const value = tag.attributes.properties.find((item): item is ts.JsxAttribute => ts.isJsxAttribute(item) && item.name.getText(source) === 'className')?.initializer
+      tags.push({ name, line: source.getLineAndCharacterOfPosition(tag.getStart(source)).line + 1, classes: value ? words(value) : [] })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return tags
+}
+
+const desktopViews = walk(desktopUi).filter((file) => file.endsWith('.tsx'))
+
+describe('电脑版按钮（docs/design/ui-shell.md §7 按钮）', () => {
+  /** 共用按钮上改了外观的类名。次要按钮可以加危险色和弱化色文字，实心按钮不能改文字颜色。 */
+  const overrides = ({ classes }: JsxTag) => {
+    if (!classes.some((item) => item === 'qn-button' || item === 'qn-button-subtle')) return []
+    return classes.filter((item) => {
+      const name = item.split(':').at(-1)!
+      if (name === 'text-qn-danger' || name === 'text-qn-muted') return !classes.includes('qn-button-subtle')
+      return /^(?:bg-|text-(?:ui|qn|white|xs|sm|base|lg|\[)|rounded|p[xytrblse]?-|h-|min-h-|size-|opacity-|leading-|font-|border|shadow)/.test(name)
+    })
+  }
+  const allow: Record<string, string> = {
+    [`${desktopUi}/components/ChatRequestCard.tsx`]: '同一组件的手机分支使用手机版的 .qn-button',
+  }
+  const found = (file: string) => jsxTags(read(file)).flatMap((tag) => overrides(tag).map((item) => `${file}:${tag.line} ${item}`))
+
+  it('规则能认出反例，不误伤正例', () => {
+    const check = (text: string) => jsxTags(text).flatMap(overrides)
+    expect(check('<button className="qn-button text-qn-danger" />')).toEqual(['text-qn-danger'])
+    expect(check("<button className={cn('qn-button', on && 'hover:bg-qn-danger')} />")).toEqual(['hover:bg-qn-danger'])
+    expect(check("const small = 'px-2 py-1'; <button className={`${small} qn-button-subtle`} />")).toEqual(['px-2', 'py-1'])
+    expect(check('<button className="qn-button-subtle qn-button-sm ml-2 flex shrink-0 gap-1 text-left text-qn-danger" />')).toEqual([])
+    expect(check('<div className="rounded-lg px-2" />')).toEqual([])
+  })
+
+  it('共用按钮只加布局类，尺寸和危险样式用变体', () => {
+    expect(desktopViews.filter((file) => !(file in allow)).flatMap(found)).toEqual([])
+  })
+
+  it('例外仍然需要', () => {
+    expect(Object.keys(allow).filter((file) => !found(file).length)).toEqual([])
+  })
+
+  it('自写样式的按钮只减不增', () => {
+    const custom = desktopViews.flatMap((file) => jsxTags(read(file))
+      .filter(({ name, classes }) => name === 'button' && !classes.some((item) => /^qn-(?!press$)/.test(item)))
+      .map(({ line }) => `${file}:${line}`))
+    expect(custom.length, '新按钮用 .qn-button、.qn-button-subtle、IconButton 或已有的列表行组件；减少后把数字改小').toBe(167)
+  })
+})
+
+describe('常驻区域的元素清单（docs/design/ui-shell.md 核心规范 4）', () => {
+  // 这些区域一直在屏幕上，每加一项都会分走正文的注意力。菜单、浮层和对话框里的内容不计入。
+  const regions: Record<string, string> = {
+    'components/shell/TitleBar.tsx': 'Logo IconButton button IconButton RateLimitBadge RightPanelControls',
+    'components/shell/RightPanelControls.tsx': 'IconButton IconButton IconButton',
+    'components/shell/MainHeader.tsx': 'button SessionStatusBadge IconButton IconButton ChatFindButton IconButton',
+    'components/TargetStatusItems.tsx': 'StatusDot GitBranchBadge TargetMetrics AgentCliUpdateStatus',
+    'components/shell/Sidebar.tsx': 'button button button IconButton IconButton IconButton IconButton SearchField Segmented WorkspaceSearchResults '
+      + 'TargetSectionHeader ProjectTree TargetConnectError ProjectTreeStatus MixedProjectTree ErrorNote LegacyBanner '
+      + 'IconButton IconButton StatusDot IconButton IconButton HelpMenu button BrandMark BrandMark ResizeHandle Logo',
+  }
+  // 只负责布局、触发或加载动画的组件，以及由变量给出的图标，不单独占一项。
+  const structural = /^(?:Menu\w*|Tip|ChatMainHeaderFrame|ChatHeaderTools|LoadingIcon|\w+Icon)$/
+
+  it.each(Object.entries(regions))('%s', (file, expected) => {
+    const text = read(`${desktopUi}/${file}`)
+    const icons = /import \{([^}]*)\} from 'lucide-react'/.exec(text)?.[1]?.split(',').map((item) => item.trim()) ?? []
+    const actual = jsxTags(text, { overlays: false }).map(({ name }) => name)
+      .filter((name) => (name === 'button' || /^[A-Z]/.test(name)) && !structural.test(name) && !icons.includes(name))
+    expect(actual.join(' '), '先看能否放进菜单、悬停提示或对话流；确需常驻时更新清单，并写进 ui-shell.md §3 的表格').toBe(expected)
   })
 })
 
@@ -128,6 +253,25 @@ describe('主题 token 对比度（docs/design/contrast.md §1）', () => {
   it('公式与 WCAG 一致', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21)
     expect(contrast('#181818', '#6b6b6b')).toBeLessThan(4.5)
+  })
+
+  it.each([
+    ['深色', ':root', themes[0]![1]], ['灰色', 'html[data-theme="gray"]', themes[1]![1]], ['浅色', 'html[data-theme="light"]', themes[2]![1]],
+  ] as const)('电脑版%s的项目首字母头像', (_, selector, theme) => {
+    // 主题块没有覆盖时沿用 :root 的色相占比。
+    const share = (name: string) => {
+      const values = [':root', selector].flatMap((item) => {
+        const start = desktop.indexOf(`${item} {`)
+        return desktop.slice(start, desktop.indexOf('}', start)).match(new RegExp(`--qn-initial-${name}: (\\d+)%`))?.[1] ?? []
+      })
+      return Number(values.at(-1)) / 100
+    }
+    const mix = (tint: string, other: string, amount: number) => '#' + [1, 3, 5].map((start) => Math.round(
+      parseInt(tint.slice(start, start + 2), 16) * amount + parseInt(other.slice(start, start + 2), 16) * (1 - amount),
+    ).toString(16).padStart(2, '0')).join('')
+    const ratios = Array.from({ length: 12 }, (_, index) => theme![`avatar-${index + 1}`]!)
+      .map((tint) => contrast(mix(tint, theme!.text!, share('ink')), mix(tint, theme!.sidebar!, share('tint'))))
+    expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5)
   })
 
   it.each(themes)('%s', (_, theme, extra) => {

@@ -416,7 +416,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           {side.expired && !side.restoring && (
             <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
               <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
-                <button type="button" className="qn-button-subtle text-ui-md" disabled={side.busy || sendingQueued}
+                <button type="button" className="qn-button-subtle" disabled={side.busy || sendingQueued}
                   onClick={() => void useCodex.getState().restartSideChat()}>
                   {side.forked ? t('重新打开分支') : t('重新开始侧聊')}
                 </button>
@@ -442,7 +442,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                     void endSideChat(true, 'remove')
                   }}>{branchRemoval === 'delete' ? t('删除分支') : t('归档分支')}</button>
               )}
-              <button type="button" className={branchRemoval ? 'qn-button' : 'qn-button bg-qn-danger hover:bg-qn-danger'} disabled={endDisabled}
+              <button type="button" className={branchRemoval ? 'qn-button' : 'qn-button qn-button-danger'} disabled={endDisabled}
                 onClick={() => {
                   setConfirmEnd(false)
                   void endSideChat(true)
