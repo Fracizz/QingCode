@@ -70,7 +70,7 @@ export type MobileOperationReceipt =
 /** 手机 server.req 白名单。fs.read 是兼容入口，由网关转成受限的项目预览。 */
 export const MOBILE_SERVER_METHODS = [
   'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status', 'agent.authStatus',
-  'thread.unread.list', 'thread.unread.set', 'thread.attention.list', 'fs.read',
+  'thread.unread.list', 'thread.unread.set', 'thread.attention.list', 'thread.attention.dismiss', 'fs.read',
 ] as const satisfies readonly ServerMethod[]
 
 export type MobileFileMethod = typeof MOBILE_FILE_METHODS[number]

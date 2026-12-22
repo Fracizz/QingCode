@@ -27,7 +27,7 @@ import { TerminalDeliveryCheck, type TerminalDelivery } from './terminalDelivery
 import { isEffortRedrawing, terminalCommandPicker, terminalEffortLevels, terminalEffortResult, terminalEffortStatus, terminalModelResult, terminalScreenEffort, type TerminalCommandPicker } from './terminalCommandPicker'
 import { bareCommand, isTaskPanelOpen, matchesTaskCommand, terminalTaskPanel } from './terminalTaskPanel'
 import { terminalPermissionFooter, terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
-import { claudeBypassPrompt, claudeTrustPrompt } from './terminalTrust'
+import { claudeBypassPrompt, claudeTrustDeclined, claudeTrustMenu, claudeTrustMoved, claudeTrustPrompt } from './terminalTrust'
 import { matchesRewindMessage, RESTORE_CONVERSATION, rewindBody, terminalRewindMenu, terminalRewindStep, terminalRewindWalk } from './terminalRewind'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
@@ -929,7 +929,9 @@ export function createTerminalChat(
   function currentPanel(lines: string[], status: TerminalChatReadResult['status'], command?: string): TerminalPanel | undefined {
     const panel = readTerminalPanel(lines, status, command)
     if (panel?.kind !== 'menu') return panel
-    return pickerSession || state.picker || state.sending || terminalRewindStep(lines) || claudeTrustPrompt(lines) || claudeBypassPrompt(lines)
+    // 目标支持在聊天里选择信任时显示卡片，旧目标和认不出的信任询问仍提示到终端。
+    if (claudeTrustPrompt(lines) && !(latest?.decision?.kind === 'trust' && claudeTrustMenu(panel.text))) return
+    return pickerSession || state.picker || state.sending || terminalRewindStep(lines) || claudeBypassPrompt(lines)
       ? undefined : panel
   }
 
@@ -965,12 +967,13 @@ export function createTerminalChat(
     if (deciding) suspendQueue()
     const samePanel = panel && panel.kind === state.panel?.kind && panelIdentity(panel.text) === panelIdentity(state.panel.text)
     const decision = deciding && latest?.decision && rpc.screenSeq?.() === latest.decision.seq
-      ? terminalDecision(panel, latest, pendingPlan()) : undefined
+      ? terminalDecision(panel, latest, pendingPlan(), entries) : undefined
     // 同一张面板只显示同一张卡片：CLI 重绘（含逐秒倒计时）会推高帧号，残帧也可能一时解析不出选项，
     // 不能因此在结构化卡片和原始面板之间来回切换。点选时由 respond 另行核对最新帧。
-    // 计划全文随会话记录到达，可能晚于面板，到达后换成带全文的卡片。
+    // 计划全文和被裁掉的命令随会话记录到达，可能晚于面板，到达后换成带全文的卡片。
     const keepDecision = !!samePanel && !!state.decision && state.decision.revision === latest?.revision &&
-      !(decision?.kind === 'plan' && decision.detail !== state.decision.detail)
+      !(decision?.kind === 'plan' && decision.detail !== state.decision.detail) &&
+      !(state.decision.partial && decision && !decision.partial)
     // CLI 已上报原文时不再用屏幕上的排版文字。
     update({ preview: deciding || state.liveReply ? undefined : preview, inputHints: deciding ? NO_HINTS : readInputHints(lines),
       decision: keepDecision ? state.decision : decision,
@@ -1029,6 +1032,7 @@ export function createTerminalChat(
       if (view.options.find((item) => item.selected)?.value === value) return
       value = value === 'yes' ? 'down' : 'up'
     }
+    if (gate.kind === 'trust') value = value === 'no' ? 'cancel' : claudeTrustMenu(original.text)?.cursor === 'yes' ? 'confirm' : 'down'
     if (view.review && value === 'confirm') value = 'next'
     if (view.multi && view.customText && value === 'confirm') value = 'up'
     suspendQueue()
@@ -1047,19 +1051,30 @@ export function createTerminalChat(
           gate = latest.decision
         }
       }
-      if (value.startsWith('text:')) {
+      // 先核对回显，再写出同一次操作的确认键。
+      const confirmKey = value.startsWith('text:')
+        ? (panel: TerminalPanel) => panel.kind === 'question' && customAnswerEcho(original.text, panel.text, value.slice(5)) && (view.multi ? 'up' : 'submitText')
+        : gate.kind === 'trust' && value === 'down'
+          ? (panel: TerminalPanel) => claudeTrustMoved(original.text, panel.text) && 'confirm' : undefined
+      if (confirmKey) {
         const deadline = Date.now() + 3500
         while (valid()) {
           await delay(60)
           if (!valid()) return
           const panel = readTerminalPanel(screen() ?? [], status)
           const seq = rpc.screenSeq?.()
-          if (seq && seq > gate.seq && panel?.kind === 'question' && customAnswerEcho(original.text, panel.text, value.slice(5))) {
-            await write(view.multi ? 'up' : 'submitText', result.revision, seq)
+          const key = !!seq && seq > gate.seq && !!panel && confirmKey(panel)
+          if (key) {
+            await write(key, result.revision, seq)
             break
           }
           if (Date.now() >= deadline) throw new Error()
         }
+      }
+      // 信任后 CLI 才开始启动，用户考虑多久都不该占用启动宽限。
+      if (gate.kind === 'trust' && value !== 'cancel') {
+        startedAt = Date.now()
+        notReadySince = undefined
       }
       // 等待 CLI 重绘，防止双击落在同一位置的下一项上。
       await delay(200)
@@ -1443,14 +1458,16 @@ export function createTerminalChat(
       // 未信任的项目先停在信任菜单，会话不会确认。立即结束启动等待并提示到终端选择，不等满启动宽限。
       const trustPrompt = !ready && !inputReadyOnce && claudeTrustPrompt(lines)
       const bypassPrompt = !ready && !trustPrompt && claudeBypassPrompt(lines)
+      const trustDeclined = !ready && !inputReadyOnce && claudeTrustDeclined(lines)
       // 菜单本身会显示在聊天里，不再提示到终端检查，也不等满启动宽限。
       const menuPrompt = !ready && !!lines && currentPanel(lines, page.status)?.kind === 'menu'
-      const starting = booting && !ready && !blocked && !trustPrompt && !bypassPrompt && !menuPrompt && page.status?.state !== 'error' && !actionError
+      const starting = booting && !ready && !blocked && !trustPrompt && !trustDeclined && !bypassPrompt && !menuPrompt && page.status?.state !== 'error' && !actionError
       notReadySince = !ready && !blocked && !state.sending ? notReadySince ?? Date.now() : undefined
       const missing = page.unavailable && !waitingForFirstMessage
       unavailableSince = missing ? unavailableSince ?? Date.now() : undefined
       let notice: string | null = null
-      if (trustPrompt && !actionError) notice = t('Claude 正在询问是否信任此目录，请到终端选择。')
+      if (trustPrompt && !menuPrompt && !state.sending && !actionError) notice = t('Claude 正在询问是否信任此目录，请到终端选择。')
+      else if (trustDeclined && !actionError) notice = t('未信任此目录，Claude 已退出。需要时请新建对话。')
       else if (bypassPrompt && !actionError) notice = t('Claude 正在确认是否接受完全访问的风险，请到终端选择。')
       // 终端草稿会由 CLI 自动暂存和恢复，聊天可照常发送，不必提示。
       else if (restored && !canStashPrompt) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')

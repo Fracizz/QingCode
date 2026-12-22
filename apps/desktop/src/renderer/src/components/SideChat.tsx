@@ -1,5 +1,5 @@
 import { useQuestionPanel } from './QuestionPanel'
-import { useAttention } from '../store/threadAttention'
+import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
 import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
@@ -161,7 +161,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
   const reported = useAttention((snapshot) => chat ? snapshot[chat.targetId]
     ?.find((entry) => entry.agent === chat.agent && entry.threadId === chat.threadId)?.questions ?? 0 : 0)
+  const dismissed = useDismissedQuestions(chat)
   const questions = useQuestionPanel({
+    dismissed, dismiss: async (ids) => { if (chat) await dismissQuestions(chat, ids) },
     scope: chatKey ?? '', width: contentWidthClassName, items, approvals, queue: questionQueue, reported,
     asyncEnabled: !!chat && AGENT_CAPABILITIES[chat.agent].asyncQuestions,
     submitting: (id) => !!approvalSubmissions?.has(id),

@@ -526,3 +526,60 @@ it('终端对话完成后显示有新结果，看过后消除，下一轮完成�
     vi.unstubAllGlobals()
   }
 })
+
+it.each(['idle', 'blocked', 'rebound'] as const)('正式会话的操作菜单可仅关闭终端并保留对话（%s）', async (scenario) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useApp.getState()
+  const conn = { id: 'desktop', host: 'localhost', port: 38500, token: '', fp: 'test', name: '电脑', desktopName: '电脑', createdAt: 0 }
+  const terminal = (sessionId: string): TermInfo => ({
+    termId: 'term-1', cwd: '/project', shell: 'claude', args: [], pid: 1, backend: 'python', supportsResize: true, alive: true,
+    lastSeq: 0, cols: 80, rows: 24, startedAt: 0, agent: { kind: 'claude', sessionId },
+    status: scenario === 'blocked' ? { state: 'blocked', kind: 'permission', source: 'hook' } : undefined,
+  })
+  const archiveConversation = vi.fn()
+  const rpc = vi.fn(async (_conn: unknown, method: string, _params?: unknown) => method === 'mobile.term.list'
+    ? { terminals: [terminal(scenario === 'rebound' ? 'other' : thread.id)] } : {})
+  const closed = () => rpc.mock.calls.filter(([, method]) => method === 'mobile.term.close').map(([, , params]) => params)
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  const descriptors = methods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent === label)!
+  setGateway({ rpc } as unknown as Gateway)
+  try {
+    useApp.setState({
+      activeId: conn.id, connections: [conn], eventsConnected: true, archiveConversation,
+      agentSettings: { defaultAgent: 'claude', agentTerminals: true, terminalEnabled: true, agents: {} },
+      targetStates: { remote: { id: 'remote', state: 'ready' } },
+    })
+    publishProjectTerminals(conn.id, project, [terminal(thread.id)])
+    await act(() => root.render(<WorkspaceThreadRow thread={thread} project={project} onOpen={vi.fn()} />))
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-list-action')!.click())
+    await act(() => button('仅关闭终端').click())
+    if (scenario === 'rebound') {
+      expect(closed()).toEqual([])
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('终端关联已变化')
+      return
+    }
+    if (scenario === 'blocked') {
+      expect(closed()).toEqual([])
+      await act(() => button('关闭').click())
+    }
+    expect(closed()).toEqual([{ targetId: 'remote', projectId: 'project', termId: 'term-1' }])
+    expect(archiveConversation).not.toHaveBeenCalled()
+    expect(host.querySelector('.qn-thread-content')).not.toBeNull()
+    expect(host.querySelector('[aria-label="在终端中运行，点按转到终端"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    methods.forEach((method, index) => {
+      if (descriptors[index]) Object.defineProperty(dialog, method, descriptors[index]!)
+      else Reflect.deleteProperty(dialog, method)
+    })
+    setGateway(null)
+    useApp.setState(previous, true)
+    vi.unstubAllGlobals()
+  }
+})

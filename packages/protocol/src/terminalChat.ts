@@ -110,7 +110,7 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 目标允许在空闲时打开 CLI 的 /tasks 面板，停止用户点选的一项后台命令。 */
   stopTask?: true
   /** 只允许操作已经由本端 xterm 绘制完成的同一帧。 */
-  decision?: { kind: 'question' | 'permission' | 'mode' | 'binary' | 'menu'; seq: number }
+  decision?: { kind: 'question' | 'permission' | 'mode' | 'binary' | 'menu' | 'trust'; seq: number }
   writable: boolean
   revision: string
   /** 已由 UserPromptSubmit 确认的最近一次聊天发送。 */
@@ -179,6 +179,19 @@ export function endsWithClaudeResumeOptions(text: string): boolean {
 export function claudeResumeMenu(text: string): { age: string; tokens: string } | undefined {
   const match = resumeMenuPattern.exec(text.replace(/\s+/gu, ''))
   if (match) return { age: match[1]!.replace(/(?<=[a-z])(?=\d)/giu, ' '), tokens: match[2]! }
+}
+
+const trustMenuPattern = /Trustthis(folder|repository)\?[^❯]{1,4096}(?:(?<no>❯)No,exitYes,|No,exit(?<yes>❯)Yes,)Itrustthis\1entertoconfirm·esctocancel$/u
+const trustMovedPattern = /(?:(?<no>❯)No,exitYes,|No,exit(?<yes>❯)Yes,)Itrustthis(?:folder|repository)$/u
+
+/**
+ * CLI 启动时询问是否信任目录或仓库的菜单（2.1.354 实测），返回光标所在选项。菜单没有编号，也没有对应的 Hook。
+ * 同时要求信任用户主目录、信任全部工作树等其他询问不在此列，仍到终端处理。
+ * moved 只核对移动光标后重绘的两行选项，仅供已经见过整张菜单的 daemon 使用。
+ */
+export function claudeTrustCursor(text: string, moved = false): 'no' | 'yes' | undefined {
+  const groups = (moved ? trustMovedPattern : trustMenuPattern).exec(text.replace(/\s+/gu, ''))?.groups
+  return groups && (groups.yes ? 'yes' : 'no')
 }
 
 /** 每一步都消费上一步返回的版本。切会话、终端插入输入或重复提交时失效。 */

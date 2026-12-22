@@ -1469,6 +1469,79 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
   }
 })
 
+it('会话可拖到终端新对话占位行上方，占位行认领会话后保留位置', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalPrefs = useThreadPrefs.getState()
+  const originalTerminals = useAgentTerminals.getState()
+  const targetId = LOCAL_TARGET.id
+  const project: Project = { id: 'term-sort', targetId, name: '排序项目', path: '/sort', lastOpenedAt: 0, trusted: true }
+  const cwd = project.path
+  const listKey = JSON.stringify([targetId, cwd])
+  const threads: ThreadSummary[] = ['a', 'b'].map((id, i) => ({ id, title: id, preview: '', agent: 'codex', cwd, updatedAt: 9 - i }))
+  const setThreads = (next: ThreadSummary[]) => useCodex.setState({
+    threadLists: { [listKey]: { targetId, cwd, threads: next, loading: false, error: null } },
+  })
+  useProjects.setState({
+    byTarget: { [targetId]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map(), targetId, selectedId: project.id, load: vi.fn(async () => undefined),
+  })
+  useTargets.setState({ selectedId: targetId, states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useThreadPrefs.setState({ byTarget: { [targetId]: emptyThreadPrefs() } })
+  useCodex.setState({ currentTargetId: targetId, currentCwd: cwd, currentAgent: 'codex', currentThreadId: null, openingThread: null,
+    refreshThreads: vi.fn(async () => undefined) })
+  setThreads(threads)
+  const entry = { termId: 't1', kind: 'codex' as const, cwd, windows: false, startedAt: 1_000_000 }
+  useAgentTerminals.setState({ entries: { [targetId]: [entry] }, bindings: {}, links: {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const zones = () => [...host.querySelectorAll<HTMLElement>('[role="group"][aria-label="排序项目对话列表"] > [data-sort-row]')]
+  const order = () => zones().map((zone) => zone.dataset.sortRow)
+  const pointer = (element: EventTarget, type: string, clientY: number) => act(() => {
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY }))
+  })
+  const drag = async (index: number, from: number, to: number) => {
+    zones().forEach((zone, i) => vi.spyOn(zone, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100 + 34 * i, 250, 32)))
+    await pointer(zones()[index]!.querySelector('button')!, 'pointerdown', from)
+    await pointer(window, 'pointermove', to)
+    await pointer(window, 'pointerup', to)
+  }
+
+  try {
+    await act(() => root.render(<TooltipProvider><div className="qn-scroll"><ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} /></div></TooltipProvider>))
+    vi.spyOn(host.querySelector('.qn-scroll')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 250, 400))
+    expect(order()).toEqual(['term:t1', 'codex:a', 'codex:b'])
+    await drag(1, 150, 110)
+    expect(order()).toEqual(['codex:a', 'term:t1', 'codex:b'])
+    // 占位行自身也能拖动，键盘同样可用。
+    await drag(1, 150, 190)
+    expect(order()).toEqual(['codex:a', 'codex:b', 'term:t1'])
+    await act(() => zones()[2]!.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })))
+    expect(order()).toEqual(['codex:a', 'term:t1', 'codex:b'])
+
+    await act(() => {
+      setThreads([{ id: 'new', title: '新会话', preview: '', agent: 'codex', cwd, createdAt: 1_000_000, updatedAt: 1_000_000 }, ...threads])
+      useAgentTerminals.getState().relink(targetId)
+    })
+    expect(host.querySelector('[data-term-row]')).toBeNull()
+    expect(order()).toEqual(['codex:a', 'codex:new', 'codex:b'])
+    expect(useThreadPrefs.getState().byTarget[targetId]?.orderByProject?.[project.id]).toEqual(['codex:a', 'codex:new', 'codex:b'])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    localStorage.removeItem(`qn.projects.tree.${targetId}`)
+    useAgentTerminals.setState(originalTerminals, true)
+    useThreadPrefs.setState(originalPrefs, true)
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('批量管理支持 Shift 范围选择和全选，跳过活动项并保留归档失败项供重试', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()

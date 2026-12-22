@@ -210,6 +210,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         runner.receiveResponse(agent, msg.msg)
         return
       }
+      if (msg.t === 'codex.recv' && msg.seq === null) attention.replied(agent, clientId, msg.msg)
       const session = clients.get(clientId)
       if (session?.hello) {
         if (session.origin === 'direct' && msg.t === 'codex.recv' && msg.seq !== null && !isRemoteAgentEvent(msg.msg)) return
@@ -668,7 +669,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'thread.unread.list':
           return sendOk(session, id, { threads: unread.list() })
         case 'thread.attention.list':
-          return sendOk(session, id, { threads: attention.list() })
+          return sendOk(session, id, { threads: attention.list(), dismissed: attention.dismissed() })
+        case 'thread.attention.dismiss': {
+          const ids = Array.isArray(p?.questionIds) ? p.questionIds : []
+          if (typeof p?.threadId !== 'string' || !p.threadId || !ids.length || ids.length > 64 ||
+            !ids.every((id): id is string => typeof id === 'string' && !!id && id.length <= 1024)) {
+            return sendErr(session, id, 'params', 'thread.attention.dismiss 需要 threadId 与 questionIds')
+          }
+          attention.dismiss(agent, p.threadId, ids)
+          return sendOk(session, id, {})
+        }
         case 'thread.unread.set': {
           if (typeof p?.threadId !== 'string' || !p.threadId || typeof p.unread !== 'boolean') {
             return sendErr(session, id, 'params', 'thread.unread.set 需要 threadId 与 unread')
@@ -899,6 +909,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         const agent = parsed.agent ?? 'codex'
         const msg = asRecord(parsed.msg)
         const turn = isJsonRpcRequest(msg) ? turnLogFields(msg) : undefined
+        if (isJsonRpcRequest(msg)) attention.submitting(agent, session.id, msg)
         if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${origin}`)
         if (agent === 'claude' && !session.claudeSdk && isJsonRpcRequest(msg) &&
             !metadataMethod(msg.method, asRecord(msg.params) ?? {})) {

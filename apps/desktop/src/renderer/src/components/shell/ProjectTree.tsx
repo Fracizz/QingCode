@@ -14,8 +14,8 @@ import { sortByRecency } from '../../lib/projectRecency'
 import type { Project, Target, TargetState } from '../../../../shared/backendApi'
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
-import { applyThreadPrefs, type ThreadPrefs } from '../../lib/threadPrefs'
-import { threadKey, type ThreadSummary } from '../../lib/threads'
+import { applyThreadPrefs, mergePendingRows, type ThreadPrefs } from '../../lib/threadPrefs'
+import { terminalRowKey, threadKey, type ThreadSummary } from '../../lib/threads'
 import { pendingDraftFor, threadListFor, useCodex } from '../../store/codex'
 import { mixedProjectsOf, projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
@@ -32,7 +32,7 @@ import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 import { indexProjectActivity } from './projectActivity'
 import { revealRowCentered } from './revealScroll'
 import { startConversation } from '../../features/terminal/agentConversation'
-import { useAgentTerminals, useUnlistedAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
+import { pendingTerminalOrderKey, useAgentTerminals, useUnlistedAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { isTerminalRunning } from '../../features/terminal/terminalStatus'
 import { openDraft, useExpandedTerminalId, useProjectLaunches, useTerminalDockExpanded } from '../../features/terminal/dockState'
 
@@ -309,7 +309,7 @@ const ProjectBranch = memo(function ProjectBranchView({ project, target, index, 
       />
       {/* 定位时要立即获得完整高度，避免会话行仍被展开动画裁切。 */}
       <Collapse id={listId} open={expanded} animate={!reveal}>
-        <ThreadList project={project} active={active} list={list} threads={threads} pinned={prefs?.pinned} pendingTerminals={unlistedTerminals}
+        <ThreadList project={project} active={active} list={list} threads={threads} prefs={prefs} pendingTerminals={unlistedTerminals}
           reveal={reveal?.focusProject || !expanded ? null : reveal} onActivate={activateProject} onNewDraft={newDraft} />
         {members && members.length > 0 && (
           // 成员同在一台目标机上，不再重复显示主机标签；组内不支持拖动排序。
@@ -660,12 +660,12 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function ThreadList({ project, active, list, threads, pinned, pendingTerminals, reveal, onActivate: activate, onNewDraft }: {
+function ThreadList({ project, active, list, threads, prefs, pendingTerminals, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
   list: ReturnType<typeof threadListFor>
   threads: ThreadSummary[]
-  pinned?: ThreadPrefs['pinned']
+  prefs?: Pick<ThreadPrefs, 'pinned' | 'orderByProject'>
   pendingTerminals: readonly AgentTerminalEntry[]
   reveal: ThreadListReveal | null
   onActivate: () => void
@@ -701,13 +701,17 @@ function ThreadList({ project, active, list, threads, pinned, pendingTerminals, 
 
   const revealKey = useAgentTerminals((s) => reveal?.termId
     ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === reveal.termId)?.[0] : undefined)
-  // 占位行和正式会话共用预览名额。只有正式会话参与拖动排序。
+  const bindings = useAgentTerminals((s) => s.bindings[targetId])
+  // 终端占位行与正式会话一起拖动排序，创建中的占位行很快会被替换，固定在最前。
+  const sortable = useMemo(() => mergePendingRows(threads,
+    pendingTerminals.map((entry) => ({ entry, key: pendingTerminalOrderKey(entry, bindings ?? {}) })), prefs, project.id),
+  [threads, pendingTerminals, bindings, prefs, project.id])
   const pending = [
     ...(pendingDraft ? [{ draft: pendingDraft }] : []),
     ...launches.map((launch) => ({ launch })),
-    ...pendingTerminals.map((entry) => ({ entry })),
   ]
-  const rows = pending.length ? [...pending, ...threads] : threads
+  // 占位行和正式会话共用预览名额。
+  const rows = [...pending, ...sortable]
   const indexOfRow = (key: string | null | undefined, terminalId: string | null) => {
     if (!key && !terminalId) return -1
     return rows.findIndex((row) => 'agent' in row
@@ -717,18 +721,19 @@ function ThreadList({ project, active, list, threads, pinned, pendingTerminals, 
   const currentIndex = indexOfRow(currentKey, active ? termId : null)
   const revealIndex = reveal?.termId ? indexOfRow(revealKey, reveal.termId) : -1
   const { shown: preview, remaining, canCollapse } = projectThreadPreview(rows, previewCount, pages, currentIndex)
-  const shown: ThreadSummary[] = []
+  const shown: typeof sortable = []
   const shownPending: typeof pending = []
   for (const row of preview) {
-    if ('agent' in row) shown.push(row)
-    else shownPending.push(row)
+    if ('draft' in row || 'launch' in row) shownPending.push(row)
+    else shown.push(row)
   }
+  const orderKey = (row: (typeof sortable)[number]) => 'entry' in row ? row.key : threadKey(row.agent, row.id)
   const moreLabel = t('显示更多（{count} 条）', { count: remaining })
-  const sort = useSidebarSort(shown.map((thread) => {
-    const id = threadKey(thread.agent, thread.id)
-    return { id, group: pinned?.[id] !== undefined ? 1 : 0 }
+  const sort = useSidebarSort(shown.map((row) => {
+    const id = orderKey(row)
+    return { id, group: 'agent' in row && prefs?.pinned[id] !== undefined ? 1 : 0 }
   }), (id, anchorId, placement) => {
-    const order = threads.map((thread) => threadKey(thread.agent, thread.id))
+    const order = sortable.map(orderKey)
     const next = moveId(order, id, anchorId, placement)
     if (next !== order) useThreadPrefs.getState().setProjectOrder(targetId, project.id, next)
   })
@@ -771,11 +776,7 @@ function ThreadList({ project, active, list, threads, pinned, pendingTerminals, 
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
       {shownPending.map((row) => {
         if ('draft' in row) return <PendingThreadRow key="draft" title={row.draft.title} />
-        if ('launch' in row) return <LaunchingTerminalRow key={`launch:${row.launch.id}`} launch={row.launch} />
-        return (
-          <TerminalPendingThreadRow key={`term:${row.entry.termId}`} entry={row.entry} targetId={targetId} projectCwd={cwd}
-            current={active && row.entry.termId === termId} onActivate={onActivate} />
-        )
+        return <LaunchingTerminalRow key={`launch:${row.launch.id}`} launch={row.launch} />
       })}
 
       {threadsLoading && rows.length === 0 && (
@@ -794,11 +795,17 @@ function ThreadList({ project, active, list, threads, pinned, pendingTerminals, 
         </button>
       )}
 
-      {shown.map((thread, index) => {
-        const key = threadKey(thread.agent, thread.id)
+      {shown.map((row, index) => {
+        const key = orderKey(row)
+        if ('entry' in row) return (
+          <div key={terminalRowKey(row.entry.termId)} className="relative" data-sort-row={key}>
+            <TerminalPendingThreadRow entry={row.entry} targetId={targetId} projectCwd={cwd}
+              current={active && row.entry.termId === termId} onActivate={onActivate} sortProps={sort.handle(index)} />
+          </div>
+        )
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={thread} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
       })}

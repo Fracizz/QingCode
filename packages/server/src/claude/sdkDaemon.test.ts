@@ -8,7 +8,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PROTOCOL_VERSION, encodeFrame, FrameDecoder } from '@qn/protocol'
+import { ASYNC_QUESTION_REPLY_END, ASYNC_QUESTION_REPLY_START } from '../../../protocol/src/asyncQuestions'
+import { asyncQuestionId, PROTOCOL_VERSION, encodeFrame, FrameDecoder } from '@qn/protocol'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { readToken, resolvePaths } from '../paths'
@@ -347,6 +348,42 @@ describe('daemon 的 agent 分发与协议扩展', () => {
     const codexAttach = await client.req('codex.attach', { sinceSeq: 0 })
     expect(codexAttach.lastSeq).toBeGreaterThan(0)
     client.close()
+  }, 30_000)
+
+  it('异步提问在 Codex 受理回答后不再待处理，也可直接关闭，两种结果都推送给其他客户端', async () => {
+    const client = new Client(endpoint)
+    const observer = new Client(endpoint)
+    await client.hello(token)
+    await observer.hello(token)
+    await client.req('codex.open', { codexPath })
+    const threadId = 'question-thread'
+    let id = 0
+    const send = async (method: string, params: Frame) => {
+      const msg = { id: `question-${++id}`, method, params }
+      client.send({ t: 'codex.send', msg })
+      await client.wait((f) => f.t === 'codex.recv' && (f.msg as Frame)?.id === msg.id)
+    }
+    const ask = (item: string) => send('fake/item', { threadId, item: { type: 'agentMessage', id: item, questions: [{ title: '范围？' }] } })
+    const listed = async () => {
+      const { threads, dismissed } = await client.req('thread.attention.list') as { threads: Frame[]; dismissed: Frame[] }
+      return { questions: threads.find((entry) => entry.threadId === threadId)?.questions, dismissed }
+    }
+    await ask('answered')
+    expect(await listed()).toEqual({ questions: 1, dismissed: [] })
+    const answer = JSON.stringify([{ questionItemId: asyncQuestionId('answered', 0), question: '范围？', answer: '电脑' }])
+    await send('turn/steer', { threadId, expectedTurnId: 'turn', input: [
+      { type: 'text', text: `${ASYNC_QUESTION_REPLY_START}\n${answer}\n${ASYNC_QUESTION_REPLY_END}` },
+    ] })
+    expect(await listed()).toEqual({ questions: undefined, dismissed: [] })
+    await ask('closed')
+    const questionIds = [asyncQuestionId('closed', 0)]
+    await client.req('thread.attention.dismiss', { threadId, questionIds })
+    expect(await listed()).toEqual({ questions: undefined, dismissed: [{ agent: 'codex', threadId, dismissed: questionIds }] })
+    await observer.wait((f) => f.name === 'thread.attention.changed' &&
+      JSON.stringify((f.payload as Frame).dismissed) === JSON.stringify(questionIds))
+    await expect(client.req('thread.attention.dismiss', { threadId, questionIds: [] })).rejects.toThrow('questionIds')
+    client.close()
+    observer.close()
   }, 30_000)
 
   it('新的观察端跳过历史时仍能同步前台轮次结束后的后台任务', async () => {

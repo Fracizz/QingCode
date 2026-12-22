@@ -210,7 +210,8 @@ export function TerminalChat({
     lastSubmission.current = submissionId
     jumpToLatest()
   }, [visible, submissionId, submittingId, jumpToLatest])
-  const decision = visible && ready && terminalWritable ? state?.decision : undefined
+  // 用户在 QingCode 选了不信任的项目，不在聊天里提供 Claude 的信任选项。
+  const decision = visible && ready && terminalWritable && !(project.trusted === false && state?.decision?.trust) ? state?.decision : undefined
   const question = useTerminalQuestion({
     scope: historyKey, decision, state, mobile: true, latest: jumpToLatest, onTerminal,
     respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },

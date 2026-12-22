@@ -1,5 +1,5 @@
 import { useQuestionPanel } from '../../../../desktop/src/renderer/src/components/QuestionPanel'
-import { useAttention, attentionScope } from '../threadAttention'
+import { attentionScope, dismissQuestions, useAttention, useDismissedQuestions } from '../threadAttention'
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
@@ -508,7 +508,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     : !selectedThreadId || !view ? t('请先打开对话')
     : sending || compacting ? t('请先等待当前操作结束') : null
   const threadActionOffline = syncing || !eventsConnected || !session?.opened
+  const questionChat = activeId && selectedTargetId && selectedThreadId
+    ? { desktopId: activeId, targetId: selectedTargetId, agent: selectedAgent, threadId: selectedThreadId } : null
+  const dismissed = useDismissedQuestions(questionChat)
   const questions = useQuestionPanel({
+    dismissed, dismiss: async (ids) => { if (questionChat) await dismissQuestions(questionChat, ids) },
     mobile: true, scope: chatKey, items, approvals, queue: queuedSends, reported,
     asyncEnabled: AGENT_CAPABILITIES[selectedAgent].asyncQuestions, cursor: liveHistoryCursor, loadEarlier: loadEarlierHistory,
     offline: !view || openingCurrent || threadActionOffline || !!terminalLink, sending, submitting: (id) => !!approvalSubmitting[String(id)],

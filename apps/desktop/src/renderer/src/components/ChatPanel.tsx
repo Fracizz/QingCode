@@ -1,5 +1,5 @@
 import { useQuestionPanel } from './QuestionPanel'
-import { useAttention } from '../store/threadAttention'
+import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -248,7 +248,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
   const reported = useAttention((snapshot) => messageChat ? snapshot[messageChat.targetId]
     ?.find((entry) => entry.agent === messageChat.agent && entry.threadId === messageChat.threadId)?.questions ?? 0 : 0)
+  const dismissed = useDismissedQuestions(messageChat)
   const questions = useQuestionPanel({
+    dismissed, dismiss: async (ids) => { if (messageChat) await dismissQuestions(messageChat, ids) },
     scope: chatKey ?? '', width: contentWidthClassName, items, approvals, queue: questionQueue, reported,
     asyncEnabled: !!messageChat && AGENT_CAPABILITIES[messageChat.agent].asyncQuestions,
     submitting: (id) => !!approvalSubmissions?.has(id),

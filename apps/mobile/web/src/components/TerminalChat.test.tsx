@@ -2112,6 +2112,23 @@ it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时固定
   expect(respond).toHaveBeenCalledExactlyOnceWith(decision, '2')
 })
 
+it('Claude 的信任询问可在聊天里点选，在 QingCode 未信任的项目不提供', async () => {
+  const respond = vi.fn()
+  const decision = { revision: 'rev', kind: 'menu' as const, trust: true as const, title: 'Claude 询问是否信任此仓库', detail: 'D:/code/app',
+    options: [{ value: 'yes', label: '信任此仓库' }, { value: 'no', label: '不信任并退出' }] }
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, blocked: true, writable: false, decision, panel: { kind: 'menu', text: 'Trust this repository?' } }), respond, dispose() {},
+  }))
+  await mount('chat')
+  await act(() => flushXterm())
+  expect(host.querySelector('.qn-approval-dock')!.textContent).toContain('D:/code/app')
+  await act(() => button('信任此仓库').click())
+  expect(respond).toHaveBeenCalledExactlyOnceWith(decision, 'yes')
+  await act(() => root.render(<TerminalPanel project={{ ...project, trusted: false }} />))
+  expect(host.querySelector('.qn-approval-dock')).toBeNull()
+  expect(host.textContent).toContain('Trust this repository?')
+})
+
 it('回退没做完就点空白处或离开后返回，都用 Esc 退出原生菜单', async () => {
   const menu = ['▔'.repeat(40), '  Rewind', '  enter to continue · esc to cancel']
   const idle = ['─'.repeat(40), '❯', '─'.repeat(40)]

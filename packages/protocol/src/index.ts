@@ -57,6 +57,7 @@ export type {
   UiOpenEvt,
   ThreadUnreadEntry,
   ThreadUnreadEvent,
+  DismissedQuestions,
   ThreadAttentionEntry,
   ThreadAttentionEvent,
 } from './messages'
@@ -183,7 +184,7 @@ export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirs
 
 export type * from './terminalChat'
 export {
-  CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalSkillName, terminalSkillInvocation, canCompleteTerminalSkill, claudeSwitchPrompt, endsWithClaudeResumeOptions, isTerminalChatCommand, terminalEffortCommandLevel,
+  CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalSkillName, terminalSkillInvocation, canCompleteTerminalSkill, claudeSwitchPrompt, claudeTrustCursor, endsWithClaudeResumeOptions, isTerminalChatCommand, terminalEffortCommandLevel,
   isQueueMessage, isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalModelLabel, isTerminalPanelAction,
 } from './terminalChat'
 export type * from './terminalTranscript'

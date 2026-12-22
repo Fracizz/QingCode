@@ -49,6 +49,16 @@ function handle(msg) {
     write({ id: msg.id, result: {} })
     return
   }
+  // 真实 Codex 应答引导时还没读取正文，由测试另行决定何时回显。
+  if (msg.method === 'turn/steer') {
+    write({ id: msg.id, result: { turnId: msg.params?.expectedTurnId } })
+    return
+  }
+  if (msg.method === 'fake/item') {
+    write({ method: 'item/completed', params: msg.params })
+    write({ id: msg.id, result: {} })
+    return
+  }
   if (msg.method === 'fake/exit') {
     process.exit(3)
     return

@@ -1,6 +1,8 @@
 import { t } from '../../protocol/src/i18n'
 import { claudeResumeMenu, type TerminalChatReadResult } from '../../protocol/src/terminalChat'
+import { normalizeTerminalPrompt, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import { matchesPromptBody, panelIdentity, type TerminalPanel } from './terminalLive'
+import { claudeTrustMenu } from './terminalTrust'
 
 export type TerminalDecisionView = {
   revision: string
@@ -9,6 +11,10 @@ export type TerminalDecisionView = {
   kind: 'permission' | 'question' | 'mode' | 'plan' | 'menu'
   title: string
   detail: string
+  /** Claude CLI 自己的目录信任。未在 QingCode 信任的项目不提供卡片，由界面判断。 */
+  trust?: true
+  /** 审批顶部被终端裁掉，且会话记录里还没有对应的完整命令。 */
+  partial?: boolean
   options: { value: string; label: string; description?: string; checked?: boolean; selected?: boolean; other?: boolean }[]
   singleChoice?: boolean
   multi?: boolean
@@ -59,16 +65,52 @@ function resumeDecision(panel: TerminalPanel, page: TerminalChatReadResult): Ter
     ] }
 }
 
+// CLI 单独保存信任，不读取 QingCode 的项目信任。只转发用户的点选，不因项目已受信任而代选。
+function trustDecision(panel: TerminalPanel, page: TerminalChatReadResult): TerminalDecisionView | undefined {
+  const menu = page.decision?.kind === 'trust' ? claudeTrustMenu(panel.text) : undefined
+  if (!menu) return
+  return { revision: page.revision, screenSeq: page.decision!.seq, kind: 'menu', trust: true,
+    title: menu.repository ? t('Claude 询问是否信任此仓库') : t('Claude 询问是否信任此目录'),
+    detail: [menu.location.replace(/^Opened from(?=\s|$)/mu, t('打开自')), menu.note,
+      t('信任后，这里的文件可以不经询问直接运行代码。Claude CLI 单独保存这项选择，不读取 QingCode 的项目信任。')].filter(Boolean).join('\n'),
+    options: [
+      { value: 'yes', label: menu.repository ? t('信任此仓库') : t('信任此目录') },
+      { value: 'no', label: t('不信任并退出'), description: t('Claude CLI 会结束，不保存选择。') },
+    ] }
+}
+
 const planChoices: Record<string, () => string> = {
   'Yes, and use auto mode': () => t('批准，使用自动模式'),
   'Yes, auto-accept edits': () => t('批准，自动接受编辑'),
   'Yes, manually approve edits': () => t('批准，逐次确认编辑'),
 }
 
+const dashes = /^\s*╌+\s*$/u
+
+/**
+ * 被裁掉顶部的审批从会话记录补回完整命令。屏幕上可见的命令须与唯一一条未完成命令的结尾一致，
+ * 同一批有多个命令时不会配错。对不上时只显示可见部分，并说明还有多少行没显示。
+ */
+function clippedDetail(rows: string[], hidden: number, entries: readonly TerminalTranscriptEntry[]): { detail: string; partial?: true } {
+  const end = rows.findLastIndex((row) => dashes.test(row))
+  const top = rows.findLastIndex((row, i) => i < end && dashes.test(row))
+  const visible = normalizeTerminalPrompt(rows.slice(top + 1, Math.max(0, end)).join('\n'))
+  const finished = new Set(entries.flatMap((entry) => entry.kind === 'toolResult' ? [entry.toolId] : []))
+  const matches = visible ? entries.flatMap((entry) => entry.kind === 'tool' && !finished.has(entry.toolId) &&
+    entry.command && normalizeTerminalPrompt(entry.command).endsWith(visible) ? [entry] : []) : []
+  if (matches.length === 1) {
+    const [tool] = matches
+    return { detail: [tool!.description, tool!.command, ...rows.slice(end + 1)].filter(Boolean).join('\n') }
+  }
+  return { partial: true, detail: [t('上方还有 {count} 行未显示，请先在终端查看完整内容。', { count: hidden }), '',
+    ...rows.filter((row) => !dashes.test(row))].join('\n') }
+}
+
 // 按原生菜单的编号转发用户点选。标题、问题、命令及持久授权的限定语均保留，不推断或预选答案。
-export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadResult, planText?: string): TerminalDecisionView | undefined {
+export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadResult, planText?: string,
+  entries: readonly TerminalTranscriptEntry[] = []): TerminalDecisionView | undefined {
   const kind = panel.kind
-  if (kind === 'menu') return resumeDecision(panel, page)
+  if (kind === 'menu') return resumeDecision(panel, page) ?? trustDecision(panel, page)
   const gate = page.decision
   if (!gate || !page.writable || (kind !== 'question' && kind !== 'permission' && kind !== 'mode')) return
   const base = { revision: page.revision, screenSeq: gate.seq, kind, cancel: t('取消') } as const
@@ -143,7 +185,8 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
     if (options[0]?.label !== 'Yes' || !/^No\b/u.test(options.at(-1)!.label) || options.some((o) => o.checked != null)) return
     options[0]!.label = t('允许本次操作')
     if (options.at(-1)!.label === 'No') options.at(-1)!.label = t('拒绝')
-    return { ...base, title, detail, options }
+    return { ...base, title, detail, options,
+      ...(panel.hiddenLines ? clippedDetail(menu.slice(0, start), panel.hiddenLines, entries) : {}) }
   }
   if (tabs && options.length === 2 && options[0]!.label === 'Submit answers' && options[1]!.label === 'Cancel') {
     return { ...base, title, detail, previous: true, cancel: undefined, options: [

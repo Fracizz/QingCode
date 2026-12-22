@@ -4,7 +4,7 @@ import { useBrowserPreview } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
 import { currentSideChat, isMainChat, viewingThread, type ChatAddress } from '../../store/codexState'
 import { useDock } from '../../store/dock'
-import { threadKey } from '../../lib/threads'
+import { terminalRowKey, threadKey } from '../../lib/threads'
 import { useSettingsDialog } from '../settings/dialogState'
 import { currentTerminalScope, isTerminalDockExpanded, useTerminalDock } from '../terminal/dockState'
 import { splitGroupOf } from '../terminal/terminalSplit'
@@ -40,7 +40,6 @@ export function isViewingTerminal(targetId: string, termId: string): boolean {
 
 /** 侧栏会话行的 data-result-row。当前行不显示「有新结果」，不带这个属性。 */
 export const resultRowId = (targetId: string, key: string) => `${targetId}/${key}`
-export const terminalRowKey = (termId: string) => `term:${termId}`
 
 /** 侧栏收起、项目折叠或会话在「显示更多」里时没有对应的行，以实际渲染为准。 */
 function hasResultRow(targetId: string, key: string): boolean {

@@ -27,3 +27,22 @@ it('服务重启后旧请求回包不会覆盖同一主机的新数据', async (
   await previous
   expect(cache.getSnapshot()).toEqual({ desktop: [] })
 })
+
+it('关闭的提问随列表和变化同步，旧请求的列表不丢掉途中的变化，未变化时引用稳定', async () => {
+  const cache = createThreadAttentionCache()
+  const address = { agent: 'codex', threadId: 'thread' } as const
+  let arrive!: (value: unknown) => void
+  const waiting = cache.refresh('local', () => new Promise((resolve) => { arrive = resolve }))
+  cache.observe('local', { ...address, entry: null, dismissed: ['a', 'b'] })
+  arrive({ threads: [], dismissed: [{ ...address, dismissed: ['a'] }, { ...address, threadId: 'other', dismissed: ['c'] }] })
+  await waiting
+  const before = cache.dismissedQuestions('local', address)
+  expect(before).toEqual(['a', 'b'])
+  cache.observe('local', { ...address, threadId: 'other', entry: null })
+  expect(cache.dismissedQuestions('local', address)).toBe(before)
+  cache.dismiss('local', address, ['b', 'd'])
+  expect(cache.dismissedQuestions('local', address)).toEqual(['a', 'b', 'd'])
+  expect(cache.dismissedQuestions('local', { ...address, threadId: 'other' })).toEqual(['c'])
+  await cache.refresh('local', async () => ({ threads: [] }))
+  expect(cache.dismissedQuestions('local', address)).toEqual([])
+})

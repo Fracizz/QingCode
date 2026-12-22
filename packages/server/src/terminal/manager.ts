@@ -506,7 +506,7 @@ export class TerminalManager {
     }
     const live = !!term.proc && !term.closing && !term.restarting && !term.sessionStale
     const writable = live && term.chat.confirmed === params.sessionId
-    // 恢复方式菜单可能早于会话确认。除它之外，确认前不接受任何聊天输入。
+    // 恢复方式和信任菜单可能早于会话确认。除它们之外，确认前不接受任何聊天输入。
     const answerable = writable || (live && !term.chat.confirmed && !!term.chat.decision?.menuOpen)
     return { term, chat: term.chat, writable, answerable }
   }

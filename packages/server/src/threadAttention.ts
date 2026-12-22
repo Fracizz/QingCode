@@ -2,13 +2,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   AGENT_CAPABILITIES, agentInteractionFields, asyncQuestionId, isAgentKind, mcpFormFields, parseAsyncQuestionReply,
-  type AgentKind, type JsonRpcId, type ThreadAttentionEntry, type ThreadAttentionEvent,
+  type AgentKind, type DismissedQuestions, type JsonRpcId, type ThreadAttentionEntry, type ThreadAttentionEvent,
 } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { AgentHostError } from './agentHost'
 
 type Address = Pick<ThreadAttentionEntry, 'agent' | 'threadId'>
-type AttentionRecord = Address & { failedAt?: number; archived?: true; questions: Record<string, number> }
+type AttentionRecord = Address & { failedAt?: number; archived?: true; questions: Record<string, number>
+  /** 用户关闭的异步题，重启或重放后不再出现。 */
+  dismissed?: Record<string, number> }
 type Interaction = { threadId: string; turnId?: string; question: boolean; at: number }
 type ReadCodexTurns = (threadId: string, cursor: string | null, limit: number) => Promise<unknown>
 const MAX_THREADS = 500
@@ -19,7 +21,13 @@ const keyOf = (agent: AgentKind, threadId: string) => JSON.stringify([agent, thr
 const validTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
 
 function recordTime(record: AttentionRecord): number {
-  return Math.max(record.failedAt ?? 0, ...Object.values(record.questions))
+  return Math.max(record.failedAt ?? 0, ...Object.values(record.questions), ...Object.values(record.dismissed ?? {}))
+}
+
+function readQuestions(value: unknown): Record<string, number> {
+  return isRecord(value)
+    ? Object.fromEntries(Object.entries(value).filter((pair): pair is [string, number] => validTime(pair[1])).slice(0, MAX_QUESTIONS))
+    : {}
 }
 
 function questionRequest(method: string, params: Record<string, unknown>): boolean {
@@ -61,6 +69,10 @@ export class ThreadAttention {
   private readonly archived = new Set<string>()
   private readonly recentlyTracked = new Set<string>()
   private readonly historyChecks = new Map<string, Map<string, number | null>>()
+  /** 正在提交的回答，按连接和请求标识等待 Agent 应答。 */
+  private readonly submissions = new Map<string, Address & { ids: string[] }>()
+  /** Agent 已受理、还没回显的回答。暂不计入待答，本轮结束仍未回显则恢复。 */
+  private readonly accepted = new Map<string, Set<string>>()
   private lastFailureAt = 0
 
   constructor(
@@ -76,14 +88,14 @@ export class ThreadAttention {
       if (!Array.isArray(records)) return
       for (const record of records.slice(0, MAX_THREADS)) {
         if (!isRecord(record) || !isAgentKind(record.agent) || typeof record.threadId !== 'string' || !record.threadId) continue
-        const questions = isRecord(record.questions)
-          ? Object.fromEntries(Object.entries(record.questions).filter((pair): pair is [string, number] => validTime(pair[1])).slice(0, MAX_QUESTIONS))
-          : {}
+        const questions = readQuestions(record.questions)
+        const dismissed = readQuestions(record.dismissed)
         const key = keyOf(record.agent, record.threadId)
         const failedAt = validTime(record.failedAt) ? record.failedAt : undefined
         if (failedAt !== undefined) this.lastFailureAt = Math.max(this.lastFailureAt, failedAt)
         if (record.archived === true) this.archived.add(key)
         this.durable.set(key, { agent: record.agent, threadId: record.threadId, questions, failedAt,
+          ...(Object.keys(dismissed).length ? { dismissed } : {}),
           ...(record.archived === true ? { archived: true } : {}) })
       }
     } catch (error) {
@@ -103,6 +115,51 @@ export class ThreadAttention {
       const entry = this.entry(agent, threadId)
       return entry ? [entry] : []
     }).sort((a, b) => b.at - a.at)
+  }
+
+  dismissed(): DismissedQuestions[] {
+    return [...this.durable.values()].flatMap(({ agent, threadId, dismissed }) =>
+      dismissed ? [{ agent, threadId, dismissed: Object.keys(dismissed) }] : [])
+  }
+
+  /** 关闭异步题只影响界面，不向 Agent 发送内容，也不占用新的一轮。 */
+  dismiss(agent: AgentKind, threadId: string, ids: readonly string[]): void {
+    if (!AGENT_CAPABILITIES[agent].asyncQuestions || !ids.length) return
+    const changes = this.historyChecks.get(keyOf(agent, threadId))
+    this.update(agent, threadId, (record) => {
+      const dismissed = { ...record.dismissed }
+      for (const id of ids) {
+        delete record.questions[id]
+        dismissed[id] = this.now()
+        changes?.set(id, null)
+      }
+      record.dismissed = Object.fromEntries(Object.entries(dismissed).slice(-MAX_QUESTIONS))
+      return true
+    })
+  }
+
+  /** 记下客户端提交的回答，等 {@link replied} 确认 Agent 是否受理。 */
+  submitting(agent: AgentKind, clientId: number, msg: Record<string, unknown>): void {
+    if (!AGENT_CAPABILITIES[agent].asyncQuestions || (msg.method !== 'turn/steer' && msg.method !== 'turn/start') ||
+      !isRecord(msg.params) || typeof msg.params.threadId !== 'string') return
+    const ids = answerIds({ type: 'userMessage', content: msg.params.input })
+    if (!ids.length) return
+    this.submissions.set(JSON.stringify([agent, clientId, msg.id]), { agent, threadId: msg.params.threadId, ids })
+    if (this.submissions.size > MAX_THREADS) this.submissions.delete(this.submissions.keys().next().value!)
+  }
+
+  replied(agent: AgentKind, clientId: number, msg: unknown): void {
+    if (!this.submissions.size || !isRecord(msg)) return
+    const request = JSON.stringify([agent, clientId, msg.id])
+    const submission = this.submissions.get(request)
+    if (!submission) return
+    this.submissions.delete(request)
+    const { threadId, ids } = submission
+    const key = keyOf(agent, threadId)
+    const waiting = ids.filter((id) => Object.hasOwn(this.durable.get(key)?.questions ?? {}, id))
+    if ('error' in msg || !waiting.length) return
+    this.accepted.set(key, new Set([...this.accepted.get(key) ?? [], ...waiting]))
+    this.emit(agent, threadId)
   }
 
   observe(agent: AgentKind, msg: Record<string, unknown>): void {
@@ -139,6 +196,8 @@ export class ThreadAttention {
       this.update(agent, threadId, (record) => this.readItem(record, params.item))
     } else if (method === 'turn/completed' && isRecord(params.turn)) {
       const turn = params.turn
+      // 停止时撤回的引导不会回显，这些题要重新列为待答。
+      const restored = this.accepted.delete(key)
       const removed = this.removeInteractions(agent, (request) => request.threadId === threadId && !!request.turnId && request.turnId === turn.id)
       const changed = this.update(agent, threadId, (record) => {
         let touched = false
@@ -152,7 +211,7 @@ export class ThreadAttention {
         }
         return touched
       })
-      if (!changed && removed.size) this.emit(agent, threadId)
+      if (!changed && (removed.size || restored)) this.emit(agent, threadId)
     } else if (method === 'thread/reverted' && AGENT_CAPABILITIES[agent].asyncQuestions && this.readCodexTurns &&
       (this.recentlyTracked.has(key) || Object.keys(this.durable.get(key)?.questions ?? {}).length)) {
       void this.recheckQuestions(agent, threadId, this.readCodexTurns)
@@ -174,6 +233,7 @@ export class ThreadAttention {
       this.historyChecks.delete(key)
       this.recentlyTracked.delete(key)
       this.archived.delete(key)
+      this.accepted.delete(key)
       const removed = this.removeInteractions(agent, (request) => request.threadId === threadId)
       if (this.durable.delete(key)) {
         this.save()
@@ -201,8 +261,14 @@ export class ThreadAttention {
   }
 
   exited(agent: AgentKind): void {
-    if (AGENT_CAPABILITIES[agent].asyncQuestions) this.historyChecks.clear()
-    for (const threadId of this.removeInteractions(agent, () => true)) this.emit(agent, threadId)
+    const changed = this.removeInteractions(agent, () => true)
+    if (AGENT_CAPABILITIES[agent].asyncQuestions) {
+      this.historyChecks.clear()
+      this.submissions.clear()
+      for (const key of this.accepted.keys()) changed.add((JSON.parse(key) as [AgentKind, string])[1])
+      this.accepted.clear()
+    }
+    for (const threadId of changed) this.emit(agent, threadId)
   }
 
   private readItem(record: AttentionRecord, item: unknown): boolean {
@@ -225,7 +291,7 @@ export class ThreadAttention {
       touched = true
     }
     for (const id of questions) {
-      if (!this.noteSeen(record, id) || Object.hasOwn(record.questions, id)) continue
+      if (!this.noteSeen(record, id) || Object.hasOwn(record.questions, id) || Object.hasOwn(record.dismissed ?? {}, id)) continue
       const at = this.now()
       changes?.set(id, at)
       if (Object.keys(record.questions).length < MAX_QUESTIONS) {
@@ -290,6 +356,7 @@ export class ThreadAttention {
         else questions.set(id, at)
       }
       this.update(agent, threadId, (record) => {
+        for (const id of Object.keys(record.dismissed ?? {})) questions.delete(id)
         const retained = [...questions].map(([id, at]) => [id, record.questions[id] ?? at] as const)
         retained.sort((a, b) => b[1] - a[1])
         const next = retained.slice(0, MAX_QUESTIONS)
@@ -343,9 +410,11 @@ export class ThreadAttention {
     const key = keyOf(agent, threadId)
     if (this.isArchived(key)) return null
     const record = this.durable.get(key)
-    let at = record ? recordTime(record) : 0
+    const accepted = this.accepted.get(key)
+    const waiting = Object.entries(record?.questions ?? {}).flatMap(([id, at]) => accepted?.has(id) ? [] : [at])
+    let at = Math.max(record?.failedAt ?? 0, ...waiting)
     let approvals = 0
-    let questions = record ? Object.keys(record.questions).length : 0
+    let questions = waiting.length
     for (const request of this.interactions[agent].values()) {
       if (request.threadId !== threadId) continue
       if (request.question) questions++
@@ -357,7 +426,8 @@ export class ThreadAttention {
   }
 
   private emit(agent: AgentKind, threadId: string): void {
-    this.publish({ agent, threadId, entry: this.entry(agent, threadId) })
+    const dismissed = this.durable.get(keyOf(agent, threadId))?.dismissed
+    this.publish({ agent, threadId, entry: this.entry(agent, threadId), ...(dismissed ? { dismissed: Object.keys(dismissed) } : {}) })
   }
 
   private save(): void {

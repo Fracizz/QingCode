@@ -3,7 +3,12 @@ import type { TerminalChatController, TerminalChatState } from '@qn/codex-client
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { subscribeOpen } from '../workspace/openers'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from './TerminalQueue'
+import { TerminalQueueImages } from './TerminalQueueImages'
+
+const serverCall = vi.hoisted(() => vi.fn())
+vi.mock('../workspace/serverCall', () => ({ serverCall }))
 
 let host: HTMLDivElement
 let root: Root
@@ -26,19 +31,45 @@ const working = (patch: Partial<TerminalChatState>) => ({
   queueItems: [{ text: '看这张图', images: ['/tmp/shot.png'] }], ...patch,
 }) as TerminalChatState
 
-function Harness({ state, controller, sideContinue, newChat }: {
+function Harness({ state, controller, sideContinue, newChat, thumbnails }: {
   state: TerminalChatState
   controller: TerminalChatController
   sideContinue?: TerminalQueueNewChat['start']
   newChat?: TerminalQueueNewChat
+  thumbnails?: boolean
 }) {
   const ref = { current: controller }
   const editor = useTerminalQueueEdit(state, ref, false)
   return <TerminalQueue state={state} controller={ref} draft="" hasAttachments={false} setDraft={() => {}}
-    sideContinue={sideContinue} newChat={newChat} disabled={false} editor={editor} />
+    sideContinue={sideContinue} newChat={newChat} disabled={false} editor={editor}
+    renderImages={thumbnails ? (item) => <TerminalQueueImages targetId="remote" item={item} /> : undefined} />
 }
 
 const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === label)!
+
+it('带图消息显示缩略图且不重复文件名，读不到的图片可在文件面板打开', async () => {
+  serverCall.mockImplementation(async (_target: string, _method: string, { path }: { path: string }) => {
+    if (path === '/tmp/lost.png') throw new Error('ENOENT')
+    return { path, encoding: 'base64', content: 'AQ==', size: 1, truncated: false }
+  })
+  const openFile = vi.fn()
+  const stop = subscribeOpen(openFile)
+  const state = working({ queueItems: [{ text: '[image.png] 按截图修改', images: ['/tmp/image.png', '/tmp/lost.png'] }] })
+  await act(async () => root.render(<Harness thumbnails state={state} controller={{} as TerminalChatController} />))
+  const row = host.querySelector('li')!
+  expect(row.querySelector('span.truncate')?.textContent).toBe('[image.png] 按截图修改')
+  expect(row.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AQ==')
+  expect(row.querySelector('[aria-label="查看图片 1"]')?.getAttribute('data-qn-tip')).toBe('图片 1 · [image.png]')
+  await act(() => row.querySelector<HTMLElement>('[aria-label="打开附件 lost.png"]')!.click())
+  expect(openFile.mock.calls[0]![0]).toMatchObject({ targetId: 'remote', path: '/tmp/lost.png' })
+  stop()
+})
+
+it('没有缩略图时只补充正文未引用的图片名', async () => {
+  const state = working({ queueItems: [{ text: '[image.png] 修改', images: ['/tmp/image.png', '/tmp/other.png'] }] })
+  await act(() => root.render(<Harness state={state} controller={{} as TerminalChatController} />))
+  expect(host.querySelector('li p')?.textContent).toBe('[image.png] 修改 · other.png')
+})
 
 it('旧服务不支持带图引导时点按说明原因，不发送', async () => {
   const sendQueuedItem = vi.fn()

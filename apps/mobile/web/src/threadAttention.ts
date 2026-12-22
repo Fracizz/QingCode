@@ -20,6 +20,22 @@ export function useAttention<T>(select: (snapshot: Readonly<Record<string, reado
   return useSyncExternalStore(cache.subscribe, () => select(cache.getSnapshot()))
 }
 
+type ChatThread = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { desktopId: string; targetId: string }
+const NONE: readonly string[] = []
+
+export function useDismissedQuestions(chat: ChatThread | null): readonly string[] {
+  return useSyncExternalStore(cache.subscribe, () =>
+    chat ? cache.dismissedQuestions(attentionScope(chat.desktopId, chat.targetId), chat) : NONE)
+}
+
+/** 关闭异步提问，电脑和手机同步。旧版电脑或目标服务不支持时抛出错误。 */
+export async function dismissQuestions({ desktopId, targetId, agent, threadId }: ChatThread, questionIds: string[]): Promise<void> {
+  const connection = useApp.getState().connections.find(({ id }) => id === desktopId)
+  if (!connection) throw new Error('disconnected')
+  await serverRpc(connection, { targetId, method: 'thread.attention.dismiss', params: { agent, threadId, questionIds } })
+  cache.dismiss(attentionScope(desktopId, targetId), { agent, threadId }, questionIds)
+}
+
 export function startThreadAttention(): () => void {
   const ready = new Map<string, string>()
   let fingerprint: string | undefined

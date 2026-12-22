@@ -1,5 +1,5 @@
 import {
-  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, chatUnavailableMessage, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkLatestHistory, isActiveThread,
+  acceptOptimisticUser, addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, chatUnavailableMessage, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkLatestHistory, isActiveThread,
   isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
@@ -65,6 +65,10 @@ export function createCodexSending({ get, set }: CodexStore, {
     // 回显可能早于请求回执。
     if (!steers.has(record.clientId)) return
     record.accepted = true
+    const { targetId, agent, threadId } = record.chat
+    patchSession(sessionKey(targetId, agent), (session) => ({
+      ...session, state: acceptOptimisticUser(session.state, threadId, record.clientId),
+    }))
     // 轮次可能在回执到达前就结束了。
     scheduleSteerCheck(record.chat)
   }

@@ -189,7 +189,9 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     params: { agent?: AgentKind; threadId: string; unread: boolean; failedAt?: number }
     result: { changed: boolean }
   }
-  'thread.attention.list': { params: void; result: { threads: ThreadAttentionEntry[] } }
+  'thread.attention.list': { params: void; result: { threads: ThreadAttentionEntry[]; dismissed?: DismissedQuestions[] } }
+  /** 关闭异步提问，不通知 Agent。变化随 evt `thread.attention.changed` 广播。 */
+  'thread.attention.dismiss': { params: { agent?: AgentKind; threadId: string; questionIds: string[] }; result: Record<string, never> }
 }
 
 export type ThreadUnreadEntry = { agent: AgentKind; threadId: string; at: number }
@@ -204,7 +206,12 @@ export type ThreadAttentionEntry = {
   failed: boolean
   failedAt?: number
 }
-export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { entry: ThreadAttentionEntry | null }
+export type DismissedQuestions = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { dismissed: string[] }
+export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & {
+  entry: ThreadAttentionEntry | null
+  /** 该对话中已关闭的异步题标识，没有时省略。 */
+  dismissed?: string[]
+}
 
 export type UiNotifyParams = { title?: string; body: string }
 export type UiOpenParams = { path: string; line?: number; column?: number }

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { create } from 'zustand'
 import { terminalForkTitle } from '@qn/codex-client'
 import { sessionKey } from '../../lib/agents'
-import type { ThreadSummary } from '../../lib/threads'
+import { terminalRowKey, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useTargets } from '../../store/targets'
@@ -45,6 +45,12 @@ export const agentThreadKey = (agent: AgentKind, threadId: string) => `${agent}:
 export function knownSessionId(entry: Pick<AgentTerminalEntry, 'termId' | 'kind' | 'sessionId' | 'from' | 'fork'>, bindings: Readonly<Record<string, string>>): string | undefined {
   if (entry.kind === 'codex') return bindings[entry.termId] ?? entry.sessionId ?? (entry.from && !entry.fork ? entry.from : undefined)
   return entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
+}
+
+/** 占位行的排序键：会话已知时直接用会话键，进入列表后位置不变。 */
+export function pendingTerminalOrderKey(entry: AgentTerminalEntry, bindings: Readonly<Record<string, string>>): string {
+  const id = knownSessionId(entry, bindings)
+  return id ? agentThreadKey(entry.kind, id) : terminalRowKey(entry.termId)
 }
 
 /** 会话尚未出现在对话列表中的 Agent 终端（会话 id 未知，或已知但列表里还没有）。 */
@@ -345,6 +351,8 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
     const { links, bindings } = bindAgentTerminals(entries, infer ? targetThreads(targetId) : [], previous)
     // 记住在终端里运行过的会话，CLI 关闭后侧栏仍保留灰色终端图标。
     useThreadPrefs.getState().markTerminal(targetId, Object.keys(links))
+    useThreadPrefs.getState().replaceOrderKeys(targetId,
+      new Map(Object.entries(links).map(([key, { termId }]) => [terminalRowKey(termId), key])))
     const asleep = state.hibernated[targetId]
     if (asleep && Object.keys(links).some((key) => key in asleep)) {
       const rest = Object.fromEntries(Object.entries(asleep).filter(([key]) => !(key in links)))

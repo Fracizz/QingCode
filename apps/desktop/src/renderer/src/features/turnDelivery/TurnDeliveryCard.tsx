@@ -10,6 +10,7 @@ import { cn } from '../../lib/cn'
 import { pendingSendKey, useCodex } from '../../store/codex'
 import type { ChatAddress } from '../../store/codexState'
 import { useDock } from '../../store/dock'
+import { useDismissedQuestions } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
 import { repoKey } from '../git/gitModel'
 import { useGit } from '../git/gitStore'
@@ -49,8 +50,9 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
   const inRepo = useGit((state) => !!state.repos[gitKey]?.branchStatus)
   const asyncQuestions = AGENT_CAPABILITIES[chat.agent].asyncQuestions
   const queue = useCodex((state) => asyncQuestions ? state.pendingSends[pendingSendKey(chat)] : undefined)
-  const questions = useMemo(() => asyncQuestions && view?.items ? unansweredDeliveryQuestions(view.items, queue) : [],
-    [asyncQuestions, view?.items, queue])
+  const dismissed = useDismissedQuestions(chat)
+  const questions = useMemo(() => asyncQuestions && view?.items ? unansweredDeliveryQuestions(view.items, queue, dismissed) : [],
+    [asyncQuestions, view?.items, queue, dismissed])
   const { files, checks } = delivery
   const stats = useMemo(() => files.map(({ diff }) => diff === undefined ? null : countDiffLines(diff)), [files])
   // 有文件没有记录到内容时，合计会偏小，不显示。

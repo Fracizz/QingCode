@@ -403,6 +403,7 @@ export default {
   'fs.list 需要 path': 'fs.list requires path',
   'codex.attach 需要 sinceSeq': 'codex.attach requires sinceSeq',
   'thread.unread.set 需要 threadId 与 unread': 'thread.unread.set requires threadId and unread',
+  'thread.attention.dismiss 需要 threadId 与 questionIds': 'thread.attention.dismiss requires threadId and questionIds',
   '有进行中的对话或终端，稍后可再次升级': 'Conversations or terminals are active. Try upgrading again later',
   '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级': 'Conversations, terminals, or run configurations are active. Try upgrading again later',
   '目标机 Server v{current} 比请求方 v{requester} 新，已拒绝降级':

@@ -1132,6 +1132,31 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('信任菜单早于会话确认，聊天移动光标后核对重绘再确认', async () => {
+    const { manager } = hookManager()
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { ctx } = makeCtx(1)
+    const { termId } = await manager.open(req({ agent: { kind: 'claude', from: sessionId } }), ctx)
+    const pty = ptys[0]!
+    const read = () => manager.chatRead({ termId, sessionId })
+    pty.emitData('Trust this repository?\r\n│ D:/code/app\r\nFiles here can run code without asking. Learn more\r\n' +
+      '❯ No, exit\r\n  Yes, I trust this repository\r\nenter to confirm · esc to cancel')
+    await vi.advanceTimersByTimeAsync(3000)
+    const page = await read()
+    expect(page).toMatchObject({ writable: false, decision: { kind: 'trust' } })
+    const p = { termId, sessionId, action: 'respond' as const, sendId: 'one', revision: page.revision, decisionSeq: page.decision!.seq, text: 'down' }
+    expect(() => manager.chatInput({ ...p, text: 'confirm' })).toThrow()
+    const { revision } = manager.chatInput(p)
+    pty.emitData('\x1b[4;1H  No, exit\x1b[5;1H❯ Yes, I trust this repository')
+    await vi.advanceTimersByTimeAsync(10)
+    const moved = await read()
+    expect(moved).toMatchObject({ revision, decision: { kind: 'trust' } })
+    manager.chatInput({ ...p, text: 'confirm', revision, decisionSeq: moved.decision!.seq })
+    expect(pty.written).toEqual(['\x1b[B', '\r'])
+    expect((await read()).decision).toBeUndefined()
+    manager.shutdown()
+  })
+
   it('聊天面板只在原版本写入，OSC 报告审批即使同一块内已解除也会中断按键', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'

@@ -62,7 +62,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | 审批 | ◐ | ✓ | — | Claude 支持原生审批、终端聊天审批卡片和 SDK 审批卡片。pi 扩展可把命令确认为提问。 |
 | pi 扩展展示 | — | — | ◐ | 官方 RPC 状态、文本组件及标为可见的自定义消息。输入框前后随扩展状态更新 |
 | Agent 提问 | ◐ | ✓ | ✓ | Claude 支持原终端、终端聊天和 SDK 提问卡片，pi 使用扩展对话框。 |
-| 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息视为跳过此前未答的题 |
+| 异步提问 | — | ✓ | — | 按消息里的结构化问题展示，轮次结束后仍可向原对话发送答案，改发普通消息或点「跳过」视为不再回答此前的题 |
 | 会话目标 | — | ✓ | — | Codex 的稳定 `thread/goal/*`。目标需要持久会话 |
 | QingCode 项目 CLI | ✓ | ✓ | ◐ | 由电脑按 SSH 连接授权并把 `qingcode-cli` Skill 安装到 Agent 官方用户级技能目录，Agent 通过当前会话的 CLI 前缀读取帮助。pi 临时侧聊按 `ephemeralNoTools` 跳过调用上下文，主聊和持久侧聊可用。 |
 | MCP elicitation | ◐ | ✓ | — | Claude 在终端或 SDK 提问卡片回答。 |
@@ -110,6 +110,7 @@ Claude 的 `sdkChat` 表示可选 SDK。默认 `chat: false`，仅选择 SDK 并
 | Claude SDK 的 AskUserQuestion | `item/tool/requestUserInput` | 返回用户未提供回答 |
 | Claude SDK 的 MCP elicitation | `mcpServer/elicitation/request` | 拒绝或取消 |
 | Codex 提问 | `item/tool/requestUserInput` | 空 `answers` |
+| Codex 异步提问 | 回答走 `turn/steer`，空闲时走 `turn/start` | 不通知 Codex，由 daemon 的 `thread.attention.dismiss` 记录 |
 | pi 扩展对话框 | 同上 | `extension_ui_response {cancelled: true}` |
 | Codex 的 MCP elicitation | `mcpServer/elicitation/request` | `{action: 'decline'}`（手机“拒绝并中断”为 `cancel`） |
 

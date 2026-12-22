@@ -1,5 +1,6 @@
 import { TerminalCommandPanel } from './TerminalCommandPanel'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from './TerminalQueue'
+import { TerminalQueueImages } from './TerminalQueueImages'
 import { useTerminalHistory } from './TerminalHistoryActions'
 import { openAgentTerminal } from './agentConversation'
 import { threadListFor } from '../../store/codexState'
@@ -44,6 +45,7 @@ import { sessionKey } from '../../lib/agents'
 import { threadKey } from '../../lib/threads'
 import { useCodex, type SendMode } from '../../store/codex'
 import { useModels } from '../../store/models'
+import { useCwdUntrusted } from '../../store/projectTrust'
 import { AccessOptionsMenu } from '../access/AccessMenu'
 import { useSetting } from '../settings/settingsStore'
 import { TurnDeliveryCard } from '../turnDelivery/TurnDeliveryCard'
@@ -372,7 +374,9 @@ export function TerminalChatPane({
   const messageOptions = useMemo(() => (item: ItemView) => ({
     ...history.message(item), onOpenRewindMenu: history.rewind,
   }), [history])
-  const decision = visible && ready && ptyWritable ? state?.decision : undefined
+  // 用户在 QingCode 选了不信任的项目，不在聊天里提供 Claude 的信任选项。
+  const untrusted = useCwdUntrusted(targetId, projectCwd || cwd)
+  const decision = visible && ready && ptyWritable && !(untrusted && state?.decision?.trust) ? state?.decision : undefined
   const waitingForUser = !decision && (state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question')
   const forkTitle = useCallback(() => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
     .find((thread) => thread.id === sessionId && thread.agent === agent)?.title, [targetId, projectCwd, cwd, sessionId, agent])
@@ -914,6 +918,7 @@ export function TerminalChatPane({
                 sideContinue={canSide ? (item) => void useTerminalSideChats.getState().open(sideOwner,
                   { ...sideRequest(item.text), draftFiles: item.images, send: true }) : undefined}
                 newChat={queueNewChat}
+                renderImages={(item) => <TerminalQueueImages targetId={targetId} item={item} />}
                 setDraft={(value) => {
                   setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))
                   textarea.current?.focus()

@@ -1,7 +1,7 @@
-import { basename, canSendTerminalQueueItem, isQueueMessage, isTerminalChatSkill, isTerminalCompactCommand, t, terminalSkillInvocation, terminalSkillSteerBlock,
+import { attachmentReferenceText, canSendTerminalQueueItem, isQueueMessage, isTerminalChatSkill, isTerminalCompactCommand, t, terminalImageNames, terminalSkillInvocation, terminalSkillSteerBlock,
   type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
 import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, GitBranch, ListStart, LoaderCircle, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react'
 import { ChatQueueCard, ChatQueueRow, chatQueueActionClass } from '../../components/ChatQueue'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { Badge, IconButton } from '../../components/ui'
@@ -54,7 +54,7 @@ const desktopControls: Omit<TerminalQueueControls, 'Editor'> = {
 /** 与主聊排队消息的「新对话开始 / 新对话继续」一致：start 开空白会话，continue 从当前会话分支。 */
 export type TerminalQueueNewChat = { start?: (item: TerminalQueueItem) => void; continue?: (item: TerminalQueueItem) => void }
 
-export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, sideContinue, newChat, disabled, editor, mobileControls }: {
+export function TerminalQueue({ state, controller, draft, hasAttachments, setDraft, sideContinue, newChat, disabled, editor, mobileControls, renderImages }: {
   state: TerminalChatState | null
   controller: RefObject<TerminalChatController | null>
   draft: string
@@ -67,6 +67,8 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
   disabled: boolean
   editor: ReturnType<typeof useTerminalQueueEdit>
   mobileControls?: TerminalQueueControls
+  /** 桌面端在正文旁显示缩略图；未提供时用文件名表示正文没有引用的图片。 */
+  renderImages?: (item: TerminalQueueItem) => ReactNode
 }) {
   const { edit, start } = editor
   const items = state?.queueItems ?? []
@@ -140,7 +142,10 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
         {items.map((item, index) => {
           const { text, images } = item
           const compact = isTerminalCompactCommand(text)
-          const preview = [text, ...images.map((file) => basename(file))].filter(Boolean).join(' · ')
+          const thumbnails = images.length > 0 && !compact && renderImages?.(item)
+          // 正文里的 [文件名] 已经代表图片，不再重复列出。
+          const preview = thumbnails ? text.trim() : [text, ...terminalImageNames(text, images)
+            .filter((name) => !text.includes(attachmentReferenceText(name)))].filter(Boolean).join(' · ')
           const liveActions = state?.working && !edit && !compact ? (['steer', 'insert'] as const).map((mode): QueueAction => {
             const steer = mode === 'steer'
             const steerSkill = steer && !images.length && !!terminalSkillInvocation(text)
@@ -213,8 +218,11 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
             ]} />
             <Remove index={index} disabled={rowsLocked || !!edit} onClick={() => void change(items.filter((_, i) => i !== index))} />
           </>}>
-            <p className="min-w-0 flex-1 truncate" data-qn-tip={mobile ? undefined : preview} data-qn-tip-size="compact">{compact
-              ? <><code className="qn-inline-code">/compact</code>{text.trim().slice('/compact'.length)}</> : preview}</p>
+            {thumbnails ? <div className="flex min-w-0 items-center gap-1.5">
+              {preview && <span className="min-w-0 truncate" data-qn-tip={preview} data-qn-tip-align="start" data-qn-tip-size="compact">{preview}</span>}
+              <div className={`flex shrink-0 flex-wrap gap-1 py-0.5 ${preview ? 'max-w-1/2' : 'max-w-full'}`}>{thumbnails}</div>
+            </div> : <p className="min-w-0 flex-1 truncate" data-qn-tip={mobile ? undefined : preview} data-qn-tip-size="compact">{compact
+              ? <><code className="qn-inline-code">/compact</code>{text.trim().slice('/compact'.length)}</> : preview}</p>}
           </ChatQueueRow>
         })}
       </ChatQueueCard>}

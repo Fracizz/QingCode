@@ -489,7 +489,7 @@ export class ClaudeTerminalChat {
   input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void, seq?: number) {
     if (p.action === 'respond') {
       const gate = seq && this.decision?.current(status, seq)
-      if (!gate || this.ended || (this.confirmed !== p.sessionId && !(gate.kind === 'menu' && !this.confirmed)) || !this.acceptsNewInput || p.revision !== this.revision) invalid()
+      if (!gate || this.ended || (this.confirmed !== p.sessionId && !((gate.kind === 'menu' || gate.kind === 'trust') && !this.confirmed)) || !this.acceptsNewInput || p.revision !== this.revision) invalid()
       const bytes = this.decision?.consume(p, gate)
       if (!bytes) invalid()
       this.invalidate()

@@ -11,6 +11,7 @@ const send = vi.fn(async () => true)
 const jump = vi.fn()
 const respond = vi.fn()
 const reply = vi.fn()
+const dismiss = vi.fn<(ids: string[]) => Promise<void>>()
 const ask = (id: string): ItemView => ({
   kind: 'agent', id, streaming: false, text: '', asyncQuestions: parseAsyncQuestions(id, [
     { title: '选择' + id, options: ['甲', '乙'] }, { title: '说明' + id },
@@ -27,11 +28,11 @@ const type = (text: string) => act(() => {
   field().dispatchEvent(new Event('input', { bubbles: true }))
 })
 
-function Chat({ scope = 'one', items = [first], approvals = [], mobile }: {
-  scope?: string; items?: ItemView[]; approvals?: ApprovalView[]; mobile?: boolean
+function Chat({ scope = 'one', items = [first], approvals = [], mobile, dismissed = [] }: {
+  scope?: string; dismissed?: string[]; items?: ItemView[]; approvals?: ApprovalView[]; mobile?: boolean
 }) {
   const questions = useQuestionPanel({
-    scope, mobile, items, approvals, asyncEnabled: true, reported: 0, cursor: null, loadEarlier: vi.fn(),
+    scope, mobile, items, approvals, dismissed, dismiss, asyncEnabled: true, reported: 0, cursor: null, loadEarlier: vi.fn(),
     offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
   })
   return <>
@@ -122,7 +123,7 @@ it('按服务端待答数量补读历史，找到后立即停止', async () => {
   function History() {
     const [page, setPage] = useState(0)
     return useQuestionPanel({
-      scope: 'history', items: page >= 2 ? [first] : [], approvals: [], asyncEnabled: true, reported: 2,
+      scope: 'history', items: page >= 2 ? [first] : [], approvals: [], dismissed: [], dismiss, asyncEnabled: true, reported: 2,
       cursor: { turns: String(page) }, loadEarlier: async (before) => { await load(before); setPage(page + 1) },
       offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
     }).panel
@@ -139,7 +140,7 @@ it('服务端待答数过期时限制自动补读，允许手动继续', async (
   function History() {
     const [page, setPage] = useState(0)
     return useQuestionPanel({
-      scope: 'earlier', items: [], approvals: [], asyncEnabled: true, reported: 1,
+      scope: 'earlier', items: [], approvals: [], dismissed: [], dismiss, asyncEnabled: true, reported: 1,
       cursor: { turns: String(page) }, loadEarlier: async (before) => { await load(before); setPage(page + 1) },
       offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
     }).panel
@@ -163,4 +164,27 @@ it('标题只出现一次，MCP 表单用来源作标题', async () => {
   expect(host.textContent).not.toContain('Agent 需要你的回答')
   await render(request('mcpServer/elicitation/request', 'MCP 服务请求'))
   expect(toggle().textContent).toBe('MCP 服务请求')
+})
+
+it.each([false, true])('异步提问可关闭，不向 Agent 发消息，失败时保留并允许重试，手机 %s', async (mobile) => {
+  const ids = first.kind === 'agent' ? first.asyncQuestions!.map(({ id }) => id) : []
+  dismiss.mockRejectedValueOnce(new Error('未知方法'))
+  await act(() => root.render(<Chat mobile={mobile} />))
+  await click('甲')
+  await click('跳过')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('未能关闭提问')
+  expect(host.querySelector('[aria-checked="true"]')?.textContent).toBe('甲')
+  let finish!: () => void
+  dismiss.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  await click('跳过')
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(button('跳过').disabled).toBe(true)
+  expect(dismiss.mock.calls).toEqual([[ids], [ids]])
+  await act(() => root.render(<Chat mobile={mobile} dismissed={ids} />))
+  await act(() => finish())
+  expect(host.querySelector('[data-question-panel]')).toBeNull()
+  expect(host.querySelector('#history')?.textContent).toBe('')
+  await click('发送')
+  expect(send).toHaveBeenCalledOnce()
+  expect(reply).not.toHaveBeenCalled()
 })

@@ -703,3 +703,41 @@ it.each([false, true])('终端里还没进入列表的对话可归档，归档�
     vi.unstubAllGlobals()
   }
 })
+
+it.each([false, true])('会话行可仅关闭终端并保留对话（工作中=%s 时先确认）', async (busy) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useAgentTerminals.getState()
+  const archiveThread = vi.spyOn(useCodex.getState(), 'archiveThread')
+  const thread: ThreadSummary = { id: 'linked', title: '终端对话', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
+  useAgentTerminals.setState({ links: { local: { 'claude:linked': { termId: 'term', cwd: thread.cwd } } }, busy: busy ? { local: { term: true } } : {} })
+  let finish!: () => void
+  const call = vi.spyOn(backend, 'call').mockImplementation(() => new Promise((resolve) => { finish = () => resolve(undefined as never) }))
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const activate = vi.fn()
+  const close = () => host.querySelector<HTMLButtonElement>('[aria-label="仅关闭终端"]')
+  try {
+    await act(() => root.render(<TooltipProvider><ThreadRow thread={thread} targetId="local" current={false} onActivate={activate} /></TooltipProvider>))
+    await act(() => close()!.click())
+    if (busy) {
+      expect(call).not.toHaveBeenCalled()
+      const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === '关闭')!
+      await act(() => confirm.click())
+    }
+    expect(close()!.disabled).toBe(true)
+    await act(() => close()!.click())
+    await act(() => finish())
+    expect(call).toHaveBeenCalledExactlyOnceWith('server.req', { targetId: 'local', method: 'term.close', params: { termId: 'term' } })
+    expect(archiveThread).not.toHaveBeenCalled()
+    expect(activate).not.toHaveBeenCalled()
+    await act(() => useAgentTerminals.setState({ links: {} }))
+    expect(close()).toBeNull()
+    expect(host.textContent).toContain('终端对话')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useAgentTerminals.setState(original, true)
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})

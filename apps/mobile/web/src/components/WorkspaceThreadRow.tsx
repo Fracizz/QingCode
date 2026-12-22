@@ -1,7 +1,7 @@
 import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
-import { Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff } from 'lucide-react'
+import { Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { archivePendingTerminal, useSeenTerminals, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
+import { closeThreadTerminal, useSeenTerminals, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { mobileChatEnabled, sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { formatListTime, friendlyError } from '../state'
@@ -150,6 +150,10 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   const [archiving, setArchiving] = useState(false)
   const [confirmDesktop, setConfirmDesktop] = useState<string | null>(null)
   const [copying, setCopying] = useState(false)
+  const closePending = useRef(false)
+  const [closing, setClosing] = useState(false)
+  /** 待确认关闭的终端；确认期间换了终端时由关闭前的核对拦下。 */
+  const [confirmClose, setConfirmClose] = useState<{ desktopId: string; termId: string } | null>(null)
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [menu, setMenu] = useState<'actions' | 'rename' | null>(null)
   const [name, setName] = useState(thread.title)
@@ -164,7 +168,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     setArchiveError(null)
     try {
       if (thread.terminalOnlyId) {
-        if (desktopId && await archivePendingTerminal(desktopId, thread, confirmed) === 'confirm') setConfirmDesktop(desktopId)
+        if (desktopId && await closeThreadTerminal(desktopId, thread, confirmed) === 'confirm') setConfirmDesktop(desktopId)
       } else {
         await archiveConversation(thread.targetId, thread)
       }
@@ -173,6 +177,21 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     } finally {
       archivePending.current = false
       setArchiving(false)
+    }
+  }
+
+  async function closeTerminal(termId: string, confirmed = false) {
+    if (!desktopId || closePending.current) return
+    closePending.current = true
+    setClosing(true)
+    setArchiveError(null)
+    try {
+      if (await closeThreadTerminal(desktopId, thread, confirmed, termId) === 'confirm') setConfirmClose({ desktopId, termId })
+    } catch (err) {
+      setArchiveError(translateMessage(friendlyError(err, t('关闭终端失败'))))
+    } finally {
+      closePending.current = false
+      setClosing(false)
     }
   }
 
@@ -284,6 +303,15 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
           </div>
         </Dialog>
       )}
+      {confirmClose && confirmClose.desktopId === desktopId && (
+        <Dialog title={t('关闭终端？')} onClose={() => setConfirmClose(null)}>
+          <p className="mb-3 text-sm text-qn-muted">{t('关闭终端会中断当前任务。对话记录会保留，之后可以查看或续接。')}</p>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setConfirmClose(null)}>{t('取消')}</Button>
+            <Button variant="danger" onClick={() => { setConfirmClose(null); void closeTerminal(confirmClose.termId, true) }}>{t('关闭')}</Button>
+          </div>
+        </Dialog>
+      )}
       {menu && desktopId && (
         <Dialog title={menu === 'rename' ? t('重命名对话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
           {menu === 'actions' ? <div ref={actions} className="qn-sheet-actions">
@@ -313,6 +341,12 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
             {AGENT_CAPABILITIES[thread.agent].sessionStoragePath && (
               <SheetAction icon={FileText} disabled={copying} onClick={() => void copyStoragePath()}>
                 {copying ? t('正在准备复制…') : t('复制对话存储路径')}
+              </SheetAction>
+            )}
+            {terminal && (
+              <SheetAction icon={SquareX} disabled={!targetReady || closing || archiving}
+                onClick={() => { setMenu(null); void closeTerminal(terminal.termId) }}>
+                {t('仅关闭终端')}
               </SheetAction>
             )}
             <SheetAction icon={Archive} className="qn-sheet-action-archive" disabled={archiving} onClick={() => { setMenu(null); void archive() }}>

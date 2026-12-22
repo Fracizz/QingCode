@@ -55,7 +55,7 @@ it.each([
   }
 })
 
-it.each([true, false])('多个问题分页作答，下一题和提交始终在右侧（可跳过 %s）', async (allowSkip) => {
+it('多个问题分页作答，下一题和提交始终在右侧', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -63,18 +63,17 @@ it.each([true, false])('多个问题分页作答，下一题和提交始终在�
   const approval = { requestId: 1, title: '提问', questions: [question('a'), question('b')] } as unknown as ApprovalView
   const button = (text: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === text)!
   const footer = () => [...host.querySelectorAll('[aria-busy] button')].map((item) => item.textContent)
-  const skip = allowSkip ? ['跳过'] : []
   const click = (text: string) => act(() => { button(text).click() })
   try {
-    await act(() => root.render(<UserInputCard approval={approval} submitting={false} offline={false} onSubmit={onSubmit} allowSkip={allowSkip} />))
+    await act(() => root.render(<UserInputCard approval={approval} submitting={false} offline={false} onSubmit={onSubmit} />))
     expect(host.querySelectorAll('fieldset')).toHaveLength(1)
     expect(host.querySelector('[aria-busy]')?.classList.contains('grid-cols-2')).toBe(true)
-    expect(footer()).toEqual([...skip, '下一题'])
+    expect(footer()).toEqual(['跳过', '下一题'])
     expect(button('下一题').classList.contains('col-start-2')).toBe(true)
     await click('选项a说明')
     await click('下一题')
     expect(onSubmit).not.toHaveBeenCalled()
-    expect(footer()).toEqual([...skip, '提交回答'])
+    expect(footer()).toEqual(['跳过', '提交回答'])
     expect(button('提交回答').classList.contains('col-start-2')).toBe(true)
     await click('选项b说明')
     await click('提交回答')
@@ -92,11 +91,11 @@ it('同步期间可填写自由回答，接回后保留原答案并允许提交'
   const onSubmit = vi.fn()
   const approval = { title: 'Agent 需要你的回答', questions: [{ ...question('repo'), isOther: true, options: [] }] }
   const render = (offline: boolean) => act(() =>
-    root.render(<UserInputCard approval={approval} submitting={false} offline={offline} onSubmit={onSubmit} allowSkip={false} />))
+    root.render(<UserInputCard approval={approval} submitting={false} offline={offline} onSubmit={onSubmit} />))
   try {
     await render(true)
     const input = host.querySelector('input')!
-    const submit = host.querySelector('button')!
+    const submit = [...host.querySelectorAll('button')].find((button) => button.textContent === '提交回答')!
     expect(input.matches(':disabled')).toBe(false)
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'org/repo')

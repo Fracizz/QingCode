@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyThreadPrefs, archivedThreadSummaries, emptyThreadPrefs, isInactiveForArchive, parseThreadPrefs, recentThreads, toggleKey } from './threadPrefs'
+import { applyThreadPrefs, archivedThreadSummaries, emptyThreadPrefs, isInactiveForArchive, mergePendingRows, parseThreadPrefs, recentThreads, toggleKey } from './threadPrefs'
 import type { ThreadSummary } from './threads'
 
 const thread = (id: string, updatedAt: number, agent: ThreadSummary['agent'] = 'codex'): ThreadSummary => ({
@@ -45,6 +45,17 @@ describe('applyThreadPrefs', () => {
     expect(applyThreadPrefs(rows, prefs, 'other').map(({ agent, id }) => `${agent}:${id}`))
       .toEqual(['codex:pin', 'codex:same', 'codex:new', 'claude:same'])
   })
+})
+
+it('终端占位行默认排在普通分组最前，拖动后按手动顺序与会话混排', () => {
+  const threads = [thread('pin', 1), thread('a', 3), thread('b', 2)]
+  const prefs = { ...emptyThreadPrefs(), pinned: { 'codex:pin': 1 } }
+  const keys = (order?: string[]) => mergePendingRows(threads, [{ key: 'term:new' }],
+    { ...prefs, ...(order && { orderByProject: { project: order } }) }, 'project')
+    .map((row) => 'key' in row ? row.key : `${row.agent}:${row.id}`)
+  expect(keys()).toEqual(['codex:pin', 'term:new', 'codex:a', 'codex:b'])
+  expect(keys(['codex:pin', 'codex:a', 'codex:b'])).toEqual(['codex:pin', 'term:new', 'codex:a', 'codex:b'])
+  expect(keys(['codex:pin', 'codex:a', 'term:new', 'codex:b'])).toEqual(['codex:pin', 'codex:a', 'term:new', 'codex:b'])
 })
 
 it('读取侧聊挂着的持久分支，丢弃无效记录', () => {

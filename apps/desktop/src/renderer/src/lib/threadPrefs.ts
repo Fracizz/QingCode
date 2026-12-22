@@ -112,6 +112,29 @@ export function applyThreadPrefs(
   return [...pinned, ...rest]
 }
 
+/**
+ * 把终端占位行并入已应用偏好的会话列表。占位行属于普通分组，排在置顶之后。
+ * 没有手动位置时排在普通分组最前，与会话进入列表后的位置一致。
+ */
+export function mergePendingRows<T extends { key: string }>(
+  threads: readonly ThreadSummary[],
+  pending: readonly T[],
+  prefs: Pick<ThreadPrefs, 'pinned' | 'orderByProject'> | undefined,
+  projectId: string,
+): (T | ThreadSummary)[] {
+  if (!pending.length) return [...threads]
+  const keyOf = (row: T | ThreadSummary) => 'key' in row ? row.key : threadKey(row.agent, row.id)
+  const isPinned = (thread: ThreadSummary) => prefs?.pinned[keyOf(thread)] !== undefined
+  const rest = [...pending, ...threads.filter((thread) => !isPinned(thread))]
+  const saved = prefs?.orderByProject?.[projectId]
+  if (saved?.length) {
+    const ranks = new Map(saved.map((key, index) => [key, index]))
+    const rank = (row: T | ThreadSummary) => ranks.get(keyOf(row)) ?? -1
+    rest.sort((a, b) => rank(a) - rank(b))
+  }
+  return [...threads.filter(isPinned), ...rest]
+}
+
 /** 草稿页「最近对话」：去掉本地归档、套用本地名称，按最近更新取前几条，不受置顶和手动排序影响。 */
 export function recentThreads(threads: readonly ThreadSummary[], prefs: ThreadPrefs | undefined, limit: number): ThreadSummary[] {
   return applyThreadPrefs(threads, prefs)

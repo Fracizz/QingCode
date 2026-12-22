@@ -11,6 +11,7 @@ import * as backend from '../../lib/backend'
 import { useCodex } from '../../store/codex'
 import { threadListKey } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
+import { useProjectTrust } from '../../store/projectTrust'
 import { useTargets } from '../../store/targets'
 import { toModelOptions } from '../../lib/models'
 import { useModels } from '../../store/models'
@@ -1841,6 +1842,43 @@ it('终端聊天长记录按主聊窗口翻页，阅读旧页时可定位到最�
     expect(respond).toHaveBeenCalledExactlyOnceWith(state.decision, 'second')
   } finally {
     await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 的信任询问可在聊天里点选，在 QingCode 未信任的项目不提供', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'trust', cwd: '/work', shell: 'claude', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const state: TerminalChatState = {
+    items: [], loading: false, hasEarlier: false, sending: false, working: false, blocked: true, writable: false, error: null, notice: null,
+    panel: { kind: 'menu', text: 'Trust this repository?' },
+    decision: { revision: 'trust', kind: 'menu', trust: true, title: 'Claude 询问是否信任此仓库', detail: '/main',
+      options: [{ label: '信任此仓库', value: 'yes' }, { label: '不信任并退出', value: 'no' }] },
+  }
+  const respond = vi.fn()
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({ start: () => receive(state), respond, dispose: vi.fn() }))
+  const option = () => [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === '信任此仓库')
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} />
+    </TooltipProvider>))
+    await act(() => option()!.click())
+    expect(respond).toHaveBeenCalledExactlyOnceWith(state.decision, 'yes')
+    await act(() => useProjectTrust.setState({ untrustedByTarget: { host: ['/work'] } }))
+    expect(option()).toBeUndefined()
+    expect(host.textContent).toContain('Trust this repository?')
+  } finally {
+    await act(() => root.unmount())
+    useProjectTrust.setState({ untrustedByTarget: {} })
     host.remove()
     vi.unstubAllGlobals()
   }

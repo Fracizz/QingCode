@@ -115,9 +115,11 @@ export function approvalAttention(approvals: readonly ApprovalView[]): DeliveryA
   return approvals.map(({ requestId, title, questions }) => ({ key: approvalAttentionKey(requestId), title, question: !!questions }))
 }
 
-export function unansweredDeliveryQuestions(items: readonly ItemView[], queue?: readonly { text: string }[]) {
+export function unansweredDeliveryQuestions(
+  items: readonly ItemView[], queue?: readonly { text: string }[], dismissed?: readonly string[],
+) {
   if (!items.some((item) => item.kind === 'agent' && item.asyncQuestions?.length)) return []
-  const { answered, pending } = asyncQuestionAnswerState(items, queue)
+  const { answered, pending } = asyncQuestionAnswerState(items, queue, dismissed)
   const questions: { itemId: string; text: string }[] = []
   for (const item of items) {
     if (item.kind !== 'agent') continue

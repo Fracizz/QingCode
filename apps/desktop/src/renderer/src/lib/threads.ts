@@ -83,6 +83,9 @@ export function threadKey(agent: AgentKind, id: string): string {
   return `${agent}:${id}`
 }
 
+/** 会话 id 未知的终端占位行使用的键，与会话键共用手动排序。 */
+export const terminalRowKey = (termId: string): string => `term:${termId}`
+
 export function isThreadInProgress(thread: ThreadSummary, view?: ThreadView): boolean {
   return isActiveThread(sessionDisplayStatus(view, thread.activity))
 }

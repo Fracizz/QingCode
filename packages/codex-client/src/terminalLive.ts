@@ -1,7 +1,12 @@
 import type { TermAgentStatus } from '../../protocol/src/workspace'
 import { withoutTerminalImageMarkers, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 
-export type TerminalPanel = { kind: 'permission' | 'question' | 'mode' | 'usage' | 'context' | 'compact' | 'sideQuestion' | 'menu'; text: string }
+export type TerminalPanel = {
+  kind: 'permission' | 'question' | 'mode' | 'usage' | 'context' | 'compact' | 'sideQuestion' | 'menu'
+  text: string
+  /** 审批比屏幕高时，CLI 裁去顶部的行数。text 只含屏幕上可见的部分。 */
+  hiddenLines?: number
+}
 
 // 无人值守时 CLI 在审批说明里逐秒倒数，如「will automatically block this request in 0:31」。窄屏会在任意空白处折行。
 const countdown = /\bautomatically\s[^?]{1,60}?\sin\s+(\d+(?::\d{2})+)/giu
@@ -154,6 +159,17 @@ function autoModePanel(lines: string[], working: boolean): TerminalPanel | undef
   return { kind: 'permission', text: [details.replace(/^╌+\n/gmu, ''), 'Do you want to proceed?', form[1]].join('\n') }
 }
 
+// 审批比屏幕高时，CLI 裁去顶部（含上边框），并在选项与底栏之间标出「↑ 39 more lines」。
+// 只认选项之后、底栏之前的这一行，命令正文里的同样文字不算。
+function clippedApproval(lines: string[], selected: number): { row: number; count: number } | undefined {
+  for (let row = selected + 1; row < lines.length; row++) {
+    const count = /^\s*↑\s+(\d+)\s+more\s+lines?$/u.exec(textOnly(lines[row]!))?.[1]
+    if (!count) continue
+    const footer = lines.slice(row + 1).map(textOnly).join(' ').replace(/\s+/gu, ' ').trim()
+    return /^tab to amend ·[^❯]*\besc to cancel$/iu.test(footer) ? { row, count: Number(count) } : undefined
+  }
+}
+
 function decision(lines: string[], kind: 'permission' | 'question'): TerminalPanel | undefined {
   const selected = lines.findLastIndex((line) => /^\s*❯\s*\d+[.)]\s/u.test(textOnly(line)))
   if (selected < 0 && kind === 'question') {
@@ -164,13 +180,18 @@ function decision(lines: string[], kind: 'permission' | 'question'): TerminalPan
         /❯\s+Submit\s+enter to confirm · esc to cancel$/iu.test(text)) return { kind, text }
   }
   if (selected < 0) return
-  const start = lines.findLastIndex((line, i) => i < selected && (divider.test(line) || /^\s*╭─+/u.test(line)))
-  if (start < 0 || lines.length - start > 60) return
-  const body = lines.slice(start + 1).map(textOnly).filter((line) => line.trim() && !divider.test(line) && !/^\s*╰─/u.test(line))
+  const clipped = kind === 'permission' ? clippedApproval(lines, selected) : undefined
+  if (clipped) lines = lines.filter((_, i) => i !== clipped.row)
+  // 上边框已被裁掉时整屏都是这张面板，屏幕上残留的横线属于命令正文。
+  const start = clipped ? -1 : lines.findLastIndex((line, i) => i < selected && (divider.test(line) || /^\s*╭─+/u.test(line)))
+  if (!clipped && (start < 0 || lines.length - start > 60)) return
+  const body = lines.slice(start + 1).map(textOnly).filter((line) => line.trim() && (clipped || (!divider.test(line) && !/^\s*╰─/u.test(line))))
   if (body.some((line) => /^\s*❯(?!\s*\d+[.)])/u.test(line)) ||
     body.filter((line) => /^\s*(?:❯\s*)?\d+[.)]\s/u.test(line)).length < 2) return
   const text = body.join('\n').trim()
-  if (text.length <= 4096 && /[?？]|Enter to (?:confirm|select|submit)|space to toggle/iu.test(text)) return { kind, text }
+  if (text.length <= (clipped ? 32_768 : 4096) && /[?？]|Enter to (?:confirm|select|submit)|space to toggle/iu.test(text)) {
+    return clipped ? { kind, text, hiddenLines: clipped.count } : { kind, text }
+  }
 }
 
 // 审批 Hook 可能丢失、晚到，或被随后的提交、子任务和其他工具事件盖过，这时状态仍是运行中或已结束，聊天会一直显示运行却不提示。

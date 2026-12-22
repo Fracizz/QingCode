@@ -365,6 +365,81 @@ it('CLI 弹出恢复方式菜单时聊天显示卡片并发送所选编号，不
   chat.dispose()
 })
 
+const trust = (cursor: 'no' | 'yes') => [divider, ' Trust this repository?', '', ' │ D:/code/app', ' │ Opened from D:\\code\\app-dev', '',
+  ' Files here can run code without asking. Learn more', '', cursor === 'no' ? ' ❯ No, exit' : '   No, exit',
+  cursor === 'yes' ? ' ❯ Yes, I trust this repository' : '   Yes, I trust this repository', '', ' enter to confirm · esc to cancel']
+
+function trustChat(options: { cursor?: 'no' | 'yes'; moves?: boolean; supported?: boolean } = {}) {
+  vi.useFakeTimers()
+  const { cursor = 'no', moves = true, supported = true } = options
+  const screen = { lines: trust(cursor), seq: 7, revision: 1, asking: true }
+  const input = vi.fn(async ({ text }: { text?: string }) => {
+    screen.revision++
+    if (text === 'down' && moves) Object.assign(screen, { lines: trust('yes'), seq: screen.seq + 1 })
+    if (text === 'cancel') Object.assign(screen, { lines: [...trust('no'), "Claude Code didn't start because this folder isn't trusted.", 'PS D:\\>'], seq: screen.seq + 1, asking: false })
+    if (text === 'confirm') Object.assign(screen, { lines: [], seq: screen.seq + 1 })
+    return { revision: 'r' + screen.revision }
+  })
+  const out: { state?: TerminalChatState } = {}
+  const chat = createTerminalChat({ input, screenSeq: () => screen.seq,
+    read: async () => ({ ...idle(supported && screen.asking && screen.lines.length ? { kind: 'trust', seq: screen.seq } : undefined), newChat: true,
+      status: undefined, writable: false, revision: 'r' + screen.revision }) },
+  () => screen.lines, (next) => { out.state = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  return { chat, input, out }
+}
+
+it('信任询问显示仓库路径和两个选项，点一次信任后核对光标再确认', async () => {
+  const { chat, input, out } = trustChat()
+  // 用户考虑多久都不影响随后的启动等待。
+  await vi.advanceTimersByTimeAsync(60_000)
+  const card = out.state!.decision!
+  expect(card).toMatchObject({ kind: 'menu', trust: true, title: 'Claude 询问是否信任此仓库', options: [{ value: 'yes', label: '信任此仓库' }, { value: 'no', label: '不信任并退出' }] })
+  expect(card.detail).toContain('D:/code/app\n打开自 D:\\code\\app-dev\n')
+  expect(out.state).toMatchObject({ blocked: true, notice: null, starting: false })
+  const answered = chat.respond!(card, 'yes')
+  await vi.advanceTimersByTimeAsync(1000)
+  await answered
+  expect(input.mock.calls.map(([p]) => p)).toEqual([
+    expect.objectContaining({ action: 'respond', text: 'down', decisionSeq: 7, revision: 'r1' }),
+    expect.objectContaining({ action: 'respond', text: 'confirm', decisionSeq: 8, revision: 'r2' }),
+  ])
+  expect(out.state).toMatchObject({ decision: undefined, panel: undefined, notice: null, starting: true, error: null })
+  chat.dispose()
+})
+
+it.each([
+  { name: '光标已在 Yes 上时直接确认', options: { cursor: 'yes' as const }, value: 'yes', sent: ['confirm'], notice: null },
+  { name: '不信任只发 Esc', options: {}, value: 'no', sent: ['cancel'], notice: '未信任此目录，Claude 已退出。需要时请新建对话。' },
+])('信任询问：$name', async ({ options, value, sent, notice }) => {
+  const { chat, input, out } = trustChat(options)
+  await vi.advanceTimersByTimeAsync(3000)
+  const answered = chat.respond!(out.state!.decision!, value)
+  await vi.advanceTimersByTimeAsync(1000)
+  await answered
+  expect(input.mock.calls.map(([p]) => p.text)).toEqual(sent)
+  expect(out.state).toMatchObject({ decision: undefined, notice })
+  chat.dispose()
+})
+
+it('光标没有移到 Yes 时不确认信任，提示用户核对', async () => {
+  const { chat, input, out } = trustChat({ moves: false })
+  await vi.advanceTimersByTimeAsync(3000)
+  const answered = chat.respond!(out.state!.decision!, 'yes')
+  await vi.advanceTimersByTimeAsync(5000)
+  await answered
+  expect(input.mock.calls.map(([p]) => p.text)).toEqual(['down'])
+  expect(out.state!.error).toBe('未确认本次操作，请核对最新面板。')
+  chat.dispose()
+})
+
+it('旧目标不支持在聊天里选择信任时提示到终端', async () => {
+  const { chat, out } = trustChat({ supported: false })
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(out.state).toMatchObject({ decision: undefined, panel: undefined, notice: 'Claude 正在询问是否信任此目录，请到终端选择。' })
+  chat.dispose()
+})
+
 it.each([
   { name: '参数里的计划', tools: [{ name: 'ExitPlanMode', plan: '# 参数' }], detail: '# 参数' },
   { name: '同批写入的计划文件', tools: [{ name: 'Write', plan: '# 文件' }, { name: 'ExitPlanMode' }], detail: '# 文件' },
@@ -395,4 +470,65 @@ it('批准计划后会话被自动命名，底栏下残留的带名边框不影�
   expect(view([...lines, named], data)).toMatchObject({ kind: 'permission', options: [{ value: '1' }, { value: '2' }, { value: '3' }] })
   expect(view([...lines, named, '❯ '], data)).toBeUndefined()
   expect(readTerminalPanel([...lines, named], { state: 'done', source: 'hook' })).toBeUndefined()
+})
+
+// 取自 CLI 2.1.354 实机画面：命令比屏幕高，上边框和命令开头被裁掉。
+const clipped = [' │ func ownConsole() bool {', ' │         return n == 1', ' │ }', ' │ ' + '─'.repeat(20),
+  ' │ rm -f $SP/{t.exe,', ' │ ed.py}; git status -sb', '╌'.repeat(60), '',
+  ' │ Dangerous rm operation on possibly-empty variable path',
+  ' ⚠ Claude Code will automatically block this request in 1:47, to avoid holding up an unattended', ' session', '',
+  ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' ↑ 39 more lines', ' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel']
+const longCommand = ['cat > ed.py <<E', 'func ownConsole() bool {', '\treturn n == 1', '}', '─'.repeat(20),
+  'rm -f $SP/{t.exe,ed.py}; git status -sb'].join('\n')
+const longTool = { id: 'a', kind: 'tool', toolId: 'a', name: 'Bash', command: longCommand, description: '构建并检查' } as const
+
+it('命令比屏幕高时从会话记录补回完整命令，对不上时注明未显示的行数', () => {
+  const data = page('permission')
+  const panel = readTerminalPanel(clipped, data.status)!
+  expect(panel).toMatchObject({ kind: 'permission', hiddenLines: 39 })
+  expect(panel.text).not.toContain('more lines')
+  const other = { ...longTool, id: 'b', toolId: 'b', command: 'git status' }
+  const full = terminalDecision(panel, data, undefined, [longTool, other])!
+  expect(full.detail).toContain('构建并检查\n' + longCommand + '\n')
+  expect(full.detail).toContain('Dangerous rm operation')
+  expect(full.partial).toBeUndefined()
+  expect(full.options.map(({ value, label }) => [value, label])).toEqual([['1', '允许本次操作'], ['2', '拒绝']])
+  const done = { id: 'r', kind: 'toolResult', toolId: 'a', text: '' } as const
+  for (const entries of [[], [other], [longTool, done], [longTool, { ...longTool, id: 'c', toolId: 'c' }]]) {
+    const card = terminalDecision(panel, data, undefined, entries)!
+    expect(card).toMatchObject({ partial: true, detail: expect.stringContaining('上方还有 39 行未显示') })
+    expect(card.detail).toContain('git status -sb')
+  }
+})
+
+it('裁切标记只认选项与底栏之间的一行，Hook 未上报时同样识别', () => {
+  const data = page('permission')
+  expect(readTerminalPanel(clipped, { state: 'working', source: 'hook' })?.hiddenLines).toBe(39)
+  expect(readTerminalPanel(clipped.slice(0, -1), data.status)).toBeUndefined()
+  expect(readTerminalPanel([...clipped, '⏺ 后续输出'], data.status)).toBeUndefined()
+  const unmarked = clipped.filter((row) => !row.includes('more lines') && !row.includes('─'))
+  expect(readTerminalPanel([' ↑ 39 more lines', ...unmarked], data.status)).toBeUndefined()
+})
+
+it('完整命令晚于面板到达时换上完整卡片，倒计时期间不再更换', async () => {
+  vi.useFakeTimers()
+  let seq = 7
+  let left = 47
+  let entries: TerminalChatReadResult['entries'] = []
+  let current!: TerminalChatState
+  const chat = createTerminalChat({ input: vi.fn(), screenSeq: () => seq,
+    read: async () => ({ ...page('permission'), decision: { kind: 'permission', seq }, entries }) },
+  () => clipped.map((row) => row.replace('1:47', `1:${left}`)), (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(current.decision?.partial).toBe(true)
+  entries = [longTool]
+  await vi.advanceTimersByTimeAsync(3000)
+  const card = current.decision!
+  expect(card.detail).toContain(longCommand)
+  left--
+  seq++
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(current.decision).toBe(card)
+  chat.dispose()
 })
