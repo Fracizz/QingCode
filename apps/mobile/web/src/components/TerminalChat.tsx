@@ -12,7 +12,7 @@ import {
   backgroundTaskKey, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
-  takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
+  takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
@@ -74,7 +74,7 @@ export function TerminalChat({
   onTerminal: () => void
   onUnsupported: () => void
   onHistoryReady: (sessionId: string | undefined) => void
-  onContinueInNewChat?: () => void
+  onContinueInNewChat?: (forkAt?: string) => void
   queueNewChat?: TerminalQueueNewChat
   onStartupSettled?: () => void
   uploading: boolean
@@ -178,7 +178,9 @@ export function TerminalChat({
   const submittingId = terminalSubmittingId(state)
   const active = !!(state?.working || state?.blocked || info.status?.state === 'blocked')
   const timeline = useMemo(() => terminalChatTimeline(items, active), [items, active])
-  const forkReplyId = onContinueInNewChat && ready ? terminalForkReplyId(state) : undefined
+  const gatewayForks = useApp((s) => s.agentSettings?.terminalForkFromReply === true)
+  const forkPoints = new Map(onContinueInNewChat && ready && state
+    ? terminalForkPoints(gatewayForks ? state : { ...state, forkFromReply: false }).map(({ replyId, at }) => [replyId, at]) : [])
   const firstId = timeline[0]?.key
   const hasEarlier = state?.hasEarlier === true
   const historyCursor = useMemo(() => hasEarlier ? { turns: firstId ?? sessionId } : null, [hasEarlier, firstId, sessionId])
@@ -208,7 +210,8 @@ export function TerminalChat({
     lastSubmission.current = submissionId
     jumpToLatest()
   }, [visible, submissionId, submittingId, jumpToLatest])
-  const decision = visible && ready && terminalWritable ? state?.decision : undefined
+  // 用户在 QingCode 选了不信任的项目，不在聊天里提供 Claude 的信任选项。
+  const decision = visible && ready && terminalWritable && !(project.trusted === false && state?.decision?.trust) ? state?.decision : undefined
   const question = useTerminalQuestion({
     scope: historyKey, decision, state, mobile: true, latest: jumpToLatest, onTerminal,
     respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },
@@ -447,7 +450,7 @@ export function TerminalChat({
               onResend: actions.onEdit, resendNote: actions.editNote, revisionScope: actions.revisionScope,
               onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction, retryAction: actions.retryAction,
               submission: item.id === submittingId ? {} : undefined,
-              onFork: item.id === forkReplyId ? onContinueInNewChat : undefined,
+              onFork: onContinueInNewChat && forkPoints.has(item.id) ? () => onContinueInNewChat(forkPoints.get(item.id)) : undefined,
               showStreamingDots: item.kind === 'agent' && item.streaming,
             }
           }}>

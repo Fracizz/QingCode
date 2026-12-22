@@ -61,6 +61,8 @@ export type MobileAgentSettings = {
   agentTerminals?: true
   /** 按目标查询尚无对话分组的项目中正在运行的终端聊天，不触发预热。 */
   terminalChatDiscovery?: true
+  /** 电脑网关会转发 `agent.forkAt`；旧网关会丢弃它，分支将继承全部历史。 */
+  terminalForkFromReply?: true
   /** 各 Agent 未设置时的默认入口；旧网关不下发，一律视为对话。 */
   conversationDefaults?: Partial<Record<AgentKind, ConversationMode>>
   /** 电脑已开启手机终端。 */
@@ -135,6 +137,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
     ...(value.agentTerminals === true ? { agentTerminals: true } : {}),
     ...(value.terminalChatDiscovery === true ? { terminalChatDiscovery: true } : {}),
+    ...(value.terminalForkFromReply === true ? { terminalForkFromReply: true } : {}),
     ...(conversationDefaults ? { conversationDefaults } : {}),
     ...(typeof value.terminalEnabled === 'boolean' ? { terminalEnabled: value.terminalEnabled } : {}),
     ...(terminalKeys.length ? { terminalKeys } : {}),

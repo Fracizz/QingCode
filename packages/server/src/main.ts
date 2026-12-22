@@ -4,6 +4,7 @@ import { CliError, parseArgs } from './args'
 import { runConnect } from './connect'
 import { runDaemon } from './daemon'
 import { ensure } from './ensure'
+import { extendDaemonPath } from './nodePath'
 import { runDirect, runServe } from './serve'
 import { BUILT_AT, VERSION } from './version'
 import { runClaudeHistoryWorker } from './claude/sessionReader'
@@ -59,6 +60,7 @@ async function main(): Promise<void> {
       print(await ensure({ stateDir: args.stateDir, replace: args.replace, forceReplace: args.forceReplace }))
       return
     case 'daemon':
+      extendDaemonPath()
       await runDaemon({ stateDir: args.stateDir, version: VERSION, prepareTerminalHost: true, ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}) })
       return
     case 'connect':

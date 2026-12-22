@@ -2,7 +2,7 @@ import { Image } from 'lucide-react'
 import { Children, createContext, isValidElement, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPreview, previewSandboxFile, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPreview, previewSandboxFile, replyListFiles, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { addMarkdownSourceLines, markdownSourceStart, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { addHeadingIds } from '@qn/codex-client/browser/markdownHeadings'
@@ -179,7 +179,8 @@ function FileImage({ src, path, load, alt, width }: {
 
 type FileContainer = RefObject<HTMLDivElement | null>
 
-function markdownComponents(actions: FileActions | null, fileContainer?: FileContainer): Components {
+function markdownComponents(actions: FileActions | null, source: string, fileContainer?: FileContainer): Components {
+  const listed = replyListFiles(source, actions?.cwd ?? '')
   return {
     // 空 href 会让 WebView 重新加载对话，因此只有能处理的地址才保留点击动作。
     a: ({ href, children }) => {
@@ -228,12 +229,13 @@ function markdownComponents(actions: FileActions | null, fileContainer?: FileCon
       return <MessageImage src={src ?? ''} alt={label} />
     },
     pre: MarkdownPre,
-    code: ({ className, children }) => (
-      <code className={`qn-inline-code ${className ?? ''}`}>
-        {/* 流式输出时文本还在变，等完成后再识别路径，避免链接闪动。 */}
-        {actions && typeof children === 'string' ? <InlineCodeText text={children} actions={actions} /> : children}
+    code: ({ className, children, node }) => {
+      const path = node?.position && listed.get(node.position.start.line)
+      return <code className={`qn-inline-code ${className ?? ''}`}>
+        {actions && path ? <MessageLink link={{ kind: 'file', path, open: () => actions.openFile({ path }) }}>{children}</MessageLink>
+          : actions && typeof children === 'string' ? <InlineCodeText text={children} actions={actions} /> : children}
       </code>
-    ),
+    },
     ...(!fileContainer ? {
       table: ({ children }) => <MessageTable>{children}</MessageTable>,
     } : {
@@ -325,7 +327,8 @@ export const Markdown = memo(function Markdown({ text, streaming, filePreview }:
   useEffect(() => {
     if (locatedText !== null && line && container) scrollToMarkdownLine(container.current, line)
   }, [container, line, locatedText])
-  const components = useMemo(() => markdownComponents(actions, container), [actions, container])
+  const source = preview || useBlocks || filePreview ? '' : text
+  const components = useMemo(() => markdownComponents(actions, source, container), [actions, source, container])
   if (preview && filePreview) return <Loading text={t('正在读取文件…')} />
   return (
     <ImagePreviewGroup>

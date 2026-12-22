@@ -3,7 +3,7 @@ import type { Readable, Writable } from 'node:stream'
 import { readFile, readdir } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import type { SystemProcessesResult } from '@qn/protocol'
-import { parsePsProcesses, parseProcStat, parseWindowsCpuMhz, parseWindowsProcesses } from './processParse'
+import { parseCpuInfoMhz, parsePsProcesses, parseProcStat, parseWindowsCpuMhz, parseWindowsProcesses } from './processParse'
 import { buildUsages, groupProcesses, type ProcessRoots, type ProcSample, type ProcSnapshot } from './processTree'
 import { availableMemory, averageCpuMhz, cpuUsage, sampleCpu, type CpuSample } from './systemMetrics'
 import { encodePowerShell, windowsPowerShell } from './terminal/windowsConptyHost'
@@ -211,7 +211,18 @@ async function pageSize(): Promise<number> {
   return pageSizeCache
 }
 
+/**
+ * os.cpus() 只读 cpufreq，虚拟机和 WSL 没有这个目录，频率恒为 0，所以优先读 /proc/cpuinfo。
+ * 一次异步读取即可拿到全部核心；ARM 的 cpuinfo 没有频率，再退回 os.cpus()。
+ */
+async function linuxCpuMhz(): Promise<number | null> {
+  const text = await readFile('/proc/cpuinfo', 'utf8').catch(() => '')
+  return averageCpuMhz(parseCpuInfoMhz(text)) ?? averageCpuMhz(cpus().map((core) => core.speed))
+}
+
 async function scanLinux(): Promise<ScanResult> {
+  // 频率与进程扫描并行读取，不拉长采样时间。
+  const mhz = linuxCpuMhz()
   const [entries, size] = await Promise.all([readdir('/proc'), pageSize()])
   const pids = entries.filter((name) => /^\d+$/.test(name))
   const samples: ProcSample[] = []
@@ -226,7 +237,7 @@ async function scanLinux(): Promise<ScanResult> {
     }
   }
   await Promise.all(Array.from({ length: Math.min(PROC_CONCURRENCY, pids.length) }, worker))
-  return { samples, cpuMhz: averageCpuMhz(cpus().map((core) => core.speed)) }
+  return { samples, cpuMhz: await mhz }
 }
 
 async function scanPs(): Promise<ScanResult> {
@@ -244,6 +255,7 @@ type Sampled = {
   current: ProcSnapshot
   previous?: ProcSnapshot
   cpu: number | null
+  threads: number
   cpuMhz: number | null
   finishedAt: number
 }
@@ -255,7 +267,6 @@ export interface ProcessSamplerDeps {
   cpuSample(): CpuSample
   availableMemory(): Promise<number>
   totalMemory(): number
-  cores(): number
   platform: NodeJS.Platform
   onError?(error: unknown): void
 }
@@ -267,7 +278,6 @@ export function defaultProcessSamplerDeps(onError?: (error: unknown) => void): P
     cpuSample: sampleCpu,
     availableMemory,
     totalMemory: totalmem,
-    cores: () => cpus().length,
     platform: process.platform,
     ...(onError ? { onError } : {}),
   }
@@ -297,7 +307,7 @@ export function createProcessSampler(deps: ProcessSamplerDeps = defaultProcessSa
     // 整机 CPU 与进程 CPU 共用同一个基线窗口，数值才能互相对照。
     const cpu = usable ? cpuUsage(usable.cpuSample, cpuAfter) : null
     if (samples.length > 0) last = { snapshot: current, cpuSample: cpuAfter }
-    return { current, ...(usable ? { previous: usable.snapshot } : {}), cpu, cpuMhz: scanned.cpuMhz ?? null, finishedAt }
+    return { current, ...(usable ? { previous: usable.snapshot } : {}), cpu, threads: cpuAfter.threads, cpuMhz: scanned.cpuMhz ?? null, finishedAt }
   }
 
   const shared = (): Promise<Sampled> => {
@@ -315,7 +325,7 @@ export function createProcessSampler(deps: ProcessSamplerDeps = defaultProcessSa
       const usages = buildUsages(groups, roots, {
         current: sampled.current,
         ...(sampled.previous ? { previous: sampled.previous } : {}),
-        cores: deps.cores(),
+        cores: sampled.threads,
       })
       const memoryTotal = deps.totalMemory()
       return {
@@ -324,7 +334,7 @@ export function createProcessSampler(deps: ProcessSamplerDeps = defaultProcessSa
         memoryUsed: Math.max(0, memoryTotal - available),
         memoryTotal,
         cpuUsage: sampled.cpu,
-        cpuThreads: deps.cores(),
+        cpuThreads: sampled.threads,
         cpuFrequencyMhz: sampled.cpuMhz,
         ...usages,
       }

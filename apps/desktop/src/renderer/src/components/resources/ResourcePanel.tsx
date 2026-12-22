@@ -100,12 +100,14 @@ function Group({ group, expanded, onToggle, endingId, onEnd }: {
  * 底栏资源胶囊展开的面板：目标机上 QingCode、Agent 与终端各占多少 CPU 和内存，可结束终端。
  * 本机目标另含桌面应用自身的进程。只在面板打开且窗口可见时按设置的间隔采样，标题栏显示下次刷新的倒计时。
  */
-export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAULT_RESOURCE_REFRESH_SECONDS }: {
+export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAULT_RESOURCE_REFRESH_SECONDS, fallbackCpuUsage = null }: {
   targetId: string
   local: boolean
   titleId: string
   /** 采样间隔（秒），与底栏资源胶囊共用设置。 */
   refreshSeconds?: number
+  /** 底栏最近一次整机 CPU 占用率；面板首次采样没有基线时先用它，不另发请求。 */
+  fallbackCpuUsage?: number | null
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -228,10 +230,11 @@ export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAU
       ) : (
         <>
           <section aria-label="CPU" className="flex shrink-0 items-baseline justify-between px-4 pb-2 tabular-nums">
-            <span className="font-medium text-qn-text" data-qn-tip={t('{count} 个逻辑核心', { count: processes.cpuThreads })}>CPU</span>
+            <span className="font-medium text-qn-text">CPU</span>
             <span className="text-qn-muted">
-              <span className="text-qn-text">{formatCpu(processes.cpuUsage)}</span>
-              {/* 旧目标服务或读不到频率的平台只显示占用率。 */}
+              <span className="text-qn-text">{formatCpu(processes.cpuUsage ?? fallbackCpuUsage)}</span>
+              {processes.cpuThreads > 0 && <> · <span data-qn-tip={t('{count} 个逻辑核心', { count: processes.cpuThreads })}>{t('{count} 核', { count: processes.cpuThreads })}</span></>}
+              {/* 旧目标服务或读不到频率的平台只显示占用率和核心数。 */}
               {processes.cpuFrequencyMhz ? <> · <span data-qn-tip={t('各核心当前频率的平均值')}>{formatFrequency(processes.cpuFrequencyMhz)}</span></> : null}
             </span>
           </section>

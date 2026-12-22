@@ -11,6 +11,7 @@ import * as backend from '../../lib/backend'
 import { useCodex } from '../../store/codex'
 import { threadListKey } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
+import { useProjectTrust } from '../../store/projectTrust'
 import { useTargets } from '../../store/targets'
 import { toModelOptions } from '../../lib/models'
 import { useModels } from '../../store/models'
@@ -1389,6 +1390,48 @@ it.each([false, true])('终端历史编辑和继续保留输入框，回退只�
   }
 })
 
+it('终端聊天从较早的回复新建分支时只继承到该回复', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'older-reply', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'source' }, terminalChat: true,
+  }
+  const forkAt = '10000000-0000-4000-8000-000000000000'
+  const open = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
+    start: () => receive({
+      items: [
+        { kind: 'user', id: 'u1', text: '旧问题' }, { kind: 'agent', id: forkAt + ':block:0', text: '旧回复' },
+        { kind: 'user', id: 'u2', text: '问题' }, { kind: 'agent', id: 'a2', text: '最近回复' },
+      ],
+      forkFromReply: true, history: { hasUser: true, editable: new Set() }, loading: false, hasEarlier: false, sending: false,
+      working: false, blocked: false, writable: true, error: null, notice: null,
+    }),
+    dispose: vi.fn(),
+  }))
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="source" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={() => {}} />
+    </TooltipProvider>))
+    await act(() => host.querySelector(`[data-chat-item="${forkAt}:block:0"] button[aria-label="更多操作"]`)!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === '新建对话继续')!.click())
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      targetId: 'host', cwd: '/work', agent: { kind: 'claude', from: 'source', fork: true, forkAt }, initialView: 'chat',
+    })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    open.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each([false, true])('终端聊天从最近已完成回复继续到新分支（紧凑视图 %s）', async (compact) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -1804,6 +1847,43 @@ it('终端聊天长记录按主聊窗口翻页，阅读旧页时可定位到最�
   }
 })
 
+it('Claude 的信任询问可在聊天里点选，在 QingCode 未信任的项目不提供', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'trust', cwd: '/work', shell: 'claude', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const state: TerminalChatState = {
+    items: [], loading: false, hasEarlier: false, sending: false, working: false, blocked: true, writable: false, error: null, notice: null,
+    panel: { kind: 'menu', text: 'Trust this repository?' },
+    decision: { revision: 'trust', kind: 'menu', trust: true, title: 'Claude 询问是否信任此仓库', detail: '/main',
+      options: [{ label: '信任此仓库', value: 'yes' }, { label: '不信任并退出', value: 'no' }] },
+  }
+  const respond = vi.fn()
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({ start: () => receive(state), respond, dispose: vi.fn() }))
+  const option = () => [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === '信任此仓库')
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} />
+    </TooltipProvider>))
+    await act(() => option()!.click())
+    expect(respond).toHaveBeenCalledExactlyOnceWith(state.decision, 'yes')
+    await act(() => useProjectTrust.setState({ untrustedByTarget: { host: ['/work'] } }))
+    expect(option()).toBeUndefined()
+    expect(host.textContent).toContain('Trust this repository?')
+  } finally {
+    await act(() => root.unmount())
+    useProjectTrust.setState({ untrustedByTarget: {} })
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('侧聊预填的引用只填一次，收起再展开不重复，发送后不再出现', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -1820,7 +1900,7 @@ it('侧聊预填的引用只填一次，收起再展开不重复，发送后不�
   }
   const send = vi.fn().mockResolvedValue(true)
   chat.create.mockImplementation((_rpc, _screen, receive) => ({ start: () => receive(state), send, dispose: vi.fn() }))
-  const seed = { id: 1, text: '> 引用\n\n' }
+  const seed = { id: 1, text: '', annotations: [{ quote: '引用', comment: '' }] }
   const render = (next: typeof seed) => act(() => root.render(<TooltipProvider>
     <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact seed={next}
       visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} />
@@ -1831,25 +1911,38 @@ it('侧聊预填的引用只填一次，收起再展开不重复，发送后不�
     await render(next)
   }
   const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+  const quotes = () => [...host.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label="编辑引用文字"]')].map((item) => item.value)
   try {
     await render(seed)
-    // 引用后留出空行，接着输入的问题不会并进引用。
-    expect(input().value).toBe('> 引用\n\n')
+    // 与普通侧聊一致：引用显示为输入框内的卡片，正文留空。
+    expect(quotes()).toEqual(['引用'])
+    expect(input().value).toBe('')
     await reopen()
-    expect(input().value).toBe('> 引用\n\n')
+    expect(quotes()).toEqual(['引用'])
+    expect(input().value).toBe('')
     await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), '> 引用\n\n问题')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), '问题')
       input().dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label^="发送"]')!.click() })
     expect(send).toHaveBeenCalledOnce()
     expect(send.mock.calls[0]![0]).toBe('> 引用\n\n问题')
     expect(input().value).toBe('')
+    expect(quotes()).toEqual([])
     await reopen()
     expect(input().value).toBe('')
-    // 再次引用同一段是新的请求，照常填入。
-    await reopen({ id: 2, text: seed.text })
-    expect(input().value).toBe('> 引用\n\n')
+    expect(quotes()).toEqual([])
+    // 再次引用同一段是新的请求，照常填入，可编辑和移除。
+    await reopen({ ...seed, id: 2 })
+    expect(quotes()).toEqual(['引用'])
+    await act(() => {
+      const quote = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑引用文字"]')!
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(quote, '改过的引用')
+      quote.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(quotes()).toEqual(['改过的引用'])
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="移除引用 改过的引用"]')!.click())
+    expect(quotes()).toEqual([])
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -1882,7 +1975,7 @@ it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改�
   })
   const screenSeq = () => 0
   const screen = () => []
-  const render = (seed: { id: number; text: string; files?: { name: string; path: string }[]; send?: true }) => act(async () => root.render(<TooltipProvider>
+  const render = (seed: { id: number; text: string; annotations?: { quote: string; comment: string }[]; files?: { name: string; path: string }[]; send?: true }) => act(async () => root.render(<TooltipProvider>
     <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact seed={seed}
       visible focused ready ptyWritable screenSeq={screenSeq} screen={screen} onShowTerminal={vi.fn()} />
   </TooltipProvider>))
@@ -1932,8 +2025,8 @@ it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改�
     expect(input().value).toContain('第四条')
     await type('')
     // 划词引用只预填。
-    await render({ id: 15, text: '> 引用' })
-    expect(input().value).toContain('> 引用')
+    await render({ id: 15, text: '', annotations: [{ quote: '引用', comment: '' }] })
+    expect(host.querySelector('[aria-label="引用上下文"]')?.textContent).toContain('引用')
     expect(send).toHaveBeenCalledTimes(2)
   } finally {
     await act(() => root.unmount())
@@ -2012,9 +2105,11 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
     error: null, notice: null,
   }
   const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(true)
+  let publish!: (next: TerminalChatState) => void
   const onHandleHere = vi.fn()
   chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
-    start: () => receive(state), send, dispose: vi.fn(), loadSkills: vi.fn().mockResolvedValue(undefined),
+    start: () => { publish = receive; receive(state) }, send, resend, dispose: vi.fn(), loadSkills: vi.fn().mockResolvedValue(undefined),
   }))
   const bubble = (label: string) => host.querySelector<HTMLButtonElement>(`[data-chat-item="u"] button[aria-label="${label}"]`)
   const press = (label: string) => act(() => [...document.querySelectorAll('button')]
@@ -2029,7 +2124,7 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
       <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
         visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} onHandleHere={onHandleHere} />
     </TooltipProvider>))
-    // 与主聊同位置的回退入口：终端没有按轮回滚，点开的是 CLI 自己的回退菜单。
+    // 与主聊同位置的回退入口：点开的是 CLI 自己的回退菜单，由用户选择。
     expect(bubble('打开回退菜单')).not.toBeNull()
     await act(() => bubble('打开回退菜单')!.click())
     expect(send).toHaveBeenLastCalledWith('/rewind')
@@ -2045,6 +2140,14 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
     await press('重新发送')
     expect(send).toHaveBeenLastCalledWith('/commit-push all 再打包', undefined, expect.any(Function))
     expect(edit()).toBeNull()
+    // 目标支持时先退回到这条消息之前，不再在后面追加一轮。
+    send.mockClear()
+    await act(() => publish({ ...state, canRewindTo: true }))
+    await press('编辑消息')
+    expect(host.textContent).toContain('这条消息及之后的对话将被替换，已改动的文件保持不变。')
+    await press('重新发送')
+    expect(resend).toHaveBeenCalledExactlyOnceWith('u', '/commit-push all', undefined, expect.any(Function), undefined)
+    expect(send).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()

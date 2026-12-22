@@ -1,5 +1,6 @@
 import path from 'node:path'
 import type { WorkspaceMethods } from '@qn/protocol'
+import { expandAgentPath } from '../../agentPath'
 
 // agent.probe 的纯逻辑：参数校验、可执行文件解析、版本输出解析、命令拼装。
 // 合规 §7：安装检测只做文件存在性检查与 `<exe> --version`。
@@ -68,7 +69,7 @@ export function probeCandidates(
   explicit: string | undefined,
   env: ProbeEnv,
 ): string[] {
-  if (explicit) return [explicit]
+  if (explicit) return [expandAgentPath(explicit, env.home, env.platform)]
   const p = env.platform === 'win32' ? path.win32 : path.posix
   const names = agentExecutableNames(agent, env.platform)
   const dirs = env.pathValue.split(env.delimiter).filter(Boolean)

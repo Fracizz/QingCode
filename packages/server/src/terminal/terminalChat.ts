@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { AGENT_CAPABILITIES, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalTaskAction } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalPanelAction } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalChatSkill } from '@qn/protocol'
 import { inferAutoCompactWindow } from '../claude/contextWindows'
 import type { StatusLineContext } from '../claude/statusLine'
@@ -10,7 +10,7 @@ import { promptDigest } from '../claude/terminalPromptDigest'
 import type { ClaudeHookEvent } from './claudeHookStatus'
 import { ClaudeDecision } from './claudeDecision'
 import { CommandPicker, isPickerAction } from './commandPicker'
-import { TaskPanel } from './taskPanel'
+import { ChatPanel } from './chatPanel'
 import { parseTermId, termError, MAX_WRITE_BYTES } from './logic'
 
 function invalid(): never {
@@ -59,7 +59,7 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
   if (typeof revision !== 'string' || typeof sendId !== 'string' || !sendId || sendId.length > 100 ||
       (action !== 'respond' && action !== 'stop' && action !== 'steer' && action !== 'steerImage' && action !== 'insert' && action !== 'clearRestoredPrompt' && action !== 'stashPrompt' && action !== 'clearSentPrompt' &&
         action !== 'command' && action !== 'skill' && action !== 'paste' && action !== 'submit' && action !== 'image' &&
-        action !== 'cyclePermission' && !isPickerAction(action) && !isTerminalTaskAction(action)) ||
+        action !== 'cyclePermission' && !isPickerAction(action) && !isTerminalPanelAction(action)) ||
       (text !== undefined && typeof text !== 'string')) invalid()
   if (action === 'respond') {
     if (typeof decisionSeq !== 'number' || !Number.isSafeInteger(decisionSeq) || decisionSeq <= 0) invalid()
@@ -69,9 +69,9 @@ export function parseChatInput(p: Record<string, unknown>): TerminalChatInputPar
     if (typeof screenSeq !== 'number' || !Number.isSafeInteger(screenSeq) || screenSeq <= 0 || text !== undefined) invalid()
     return { ...binding, action, revision, sendId, screenSeq }
   }
-  if (isTerminalTaskAction(action)) {
-    // 关闭面板不依赖画面序号：旧手机网关不转发它，停不了任务时至少能收起面板。
-    if (text !== undefined || (action !== 'taskClose' &&
+  if (isTerminalPanelAction(action)) {
+    // 关闭面板不依赖画面序号：旧手机网关不转发它，操作不了时至少能收起面板。
+    if (text !== undefined || (action !== 'taskClose' && action !== 'rewindClose' &&
       (typeof screenSeq !== 'number' || !Number.isSafeInteger(screenSeq) || screenSeq <= 0))) invalid()
     return { ...binding, action, revision, sendId, ...(typeof screenSeq === 'number' ? { screenSeq } : {}) }
   }
@@ -164,7 +164,7 @@ export class ClaudeTerminalChat {
   private command?: 'speed' | 'effort' | 'effortConfirm' | 'effortStatus' | 'modelConfirm' | 'rewind' | 'sideQuestion' | 'tasks' | 'skill' | 'compact' | 'other'
   private skills?: { revision: string; entries: TerminalChatSkill[]; expires: number }
   private picker?: CommandPicker
-  private taskPanel?: TaskPanel
+  private panel?: ChatPanel
 
   readonly decision?: ClaudeDecision
   /** 本次 CLI 的启动模型参数：显式传了 `--model` 就是它，没传则为 default（由账号默认解析）。
@@ -172,7 +172,7 @@ export class ClaudeTerminalChat {
   private launchModel?: string
   constructor(readonly configDir?: string, readonly fastModeCommand = false, readonly liveInput = false,
     readonly sideQuestion = false, decisions = false, readonly effortStatus = false, readonly stashPrompt = false,
-    launchModel?: string, readonly stopTask = false) {
+    launchModel?: string, readonly stopTask = false, readonly rewindTo = false) {
     if (decisions) this.decision = new ClaudeDecision()
     this.launchModel = launchModel
   }
@@ -235,7 +235,7 @@ export class ClaudeTerminalChat {
 
   /** 终端的临时交互和暂存草稿无法通过续接会话恢复。 */
   get canUpgrade(): boolean {
-    return this.acceptsNewInput && !this.unconfirmedInput && !this.ended && !this.picker && !this.taskPanel && !this.command &&
+    return this.acceptsNewInput && !this.unconfirmedInput && !this.ended && !this.picker && !this.panel && !this.command &&
       !this.steering && !this.steerId && !this.insertId && this.lastStashSeq === undefined
   }
 
@@ -318,7 +318,7 @@ export class ClaudeTerminalChat {
     this.owner = undefined
     this.command = undefined
     this.picker = undefined
-    this.taskPanel = undefined
+    this.panel = undefined
     this.revision = randomUUID()
   }
 
@@ -348,7 +348,7 @@ export class ClaudeTerminalChat {
   blockPicker(): void {
     // CLI 自报等待审批或回答，与审批 Hook 相同：处理完后同一轮恢复原标识。
     if (this.queueTurn) this.reopenTurn = this.queueTurn
-    if (this.picker || this.taskPanel || this.command || this.queueTurn || this.insertId || this.steerId) this.invalidate()
+    if (this.picker || this.panel || this.command || this.queueTurn || this.insertId || this.steerId) this.invalidate()
   }
 
   exit() {
@@ -368,7 +368,7 @@ export class ClaudeTerminalChat {
     this.tail = combined.slice(1 - marker.length)
     if (this.picker?.expired) this.picker = undefined
     this.picker?.observe(text)
-    this.taskPanel?.observe(text)
+    this.panel?.observe(text)
     this.decision?.observe(text)
     if (this.startup) this.scanStartup(this.startup, text)
     return text
@@ -446,7 +446,7 @@ export class ClaudeTerminalChat {
     if (turn && this.steering && !injected && event.name !== 'Stop') return
     // 同一轮里的工具调用没有需要作废的输入时不换版本：Agent 连续调工具时，停止和引导才不会因版本刚过期被拒。
     if (sameTurn && !decision && turn === this.queueTurn && event.name !== 'Stop' && !answering &&
-      !this.owner && !this.pending && !this.picker && !this.taskPanel && !this.command && !this.steering && !this.insertId) return
+      !this.owner && !this.pending && !this.picker && !this.panel && !this.command && !this.steering && !this.insertId) return
     const steerId = turn && !injected ? this.steerId : undefined
     if (event.name === 'SessionEnd' || (event.sessionId && event.sessionId !== this.confirmed)) {
       this.model = undefined
@@ -489,7 +489,7 @@ export class ClaudeTerminalChat {
   input(p: TerminalChatInputParams, status: TermAgentStatus | undefined, write: (bytes: Buffer) => void, seq?: number) {
     if (p.action === 'respond') {
       const gate = seq && this.decision?.current(status, seq)
-      if (!gate || this.ended || (this.confirmed !== p.sessionId && !(gate.kind === 'menu' && !this.confirmed)) || !this.acceptsNewInput || p.revision !== this.revision) invalid()
+      if (!gate || this.ended || (this.confirmed !== p.sessionId && !((gate.kind === 'menu' || gate.kind === 'trust') && !this.confirmed)) || !this.acceptsNewInput || p.revision !== this.revision) invalid()
       const bytes = this.decision?.consume(p, gate)
       if (!bytes) invalid()
       this.invalidate()
@@ -546,10 +546,10 @@ export class ClaudeTerminalChat {
         this.skills.expires <= Date.now() || !p.text || p.text !== p.text.trim() || !isTerminalChatSkill(p.text, this.skills.entries))) invalid()
     }
     const picking = isPickerAction(action)
-    const tasking = isTerminalTaskAction(action)
-    // 停止任务只认用户点选时核对过的那一帧，画面一变（任务结束、列表重排）就不能再发键。
-    if (tasking && action !== 'taskClose' && (!seq || p.screenSeq !== seq)) invalid()
-    if ((cycle || picking || tasking) && (p.text !== undefined || this.owner || status.source !== 'hook' ||
+    const paneling = isTerminalPanelAction(action)
+    // 面板只认用户点选时核对过的那一帧，画面一变（任务结束、列表重排）就不能再发键。
+    if (paneling && action !== 'taskClose' && action !== 'rewindClose' && (!seq || p.screenSeq !== seq)) invalid()
+    if ((cycle || picking || paneling) && (p.text !== undefined || this.owner || status.source !== 'hook' ||
       (status.state !== 'idle' && status.state !== 'done'))) invalid()
     let bytes: Buffer
     if (picking) {
@@ -557,8 +557,8 @@ export class ClaudeTerminalChat {
       if (!key) invalid()
       this.picker = key.next
       bytes = key.bytes
-    } else if (tasking) {
-      const key = this.taskPanel?.consume(action, p.sendId)
+    } else if (paneling) {
+      const key = this.panel?.consume(action, p.sendId)
       if (!key) invalid()
       bytes = key
     } else {
@@ -575,7 +575,8 @@ export class ClaudeTerminalChat {
       this.picker = p.action === 'submit' && (this.command === 'modelConfirm' || this.command === 'effort' ||
         this.command === 'effortConfirm' || this.command === 'sideQuestion')
         ? new CommandPicker(p.sendId, this.command) : undefined
-      this.taskPanel = p.action === 'submit' && this.command === 'tasks' ? new TaskPanel(p.sendId) : undefined
+      this.panel = p.action === 'submit' && (this.command === 'tasks' || (this.command === 'rewind' && this.rewindTo))
+        ? new ChatPanel(p.sendId, this.command) : undefined
     }
     // 压缩不开始新的一轮，后面的排队消息沿用已结束的原轮，等压缩完成后继续发送。
     // 刚恢复的会话或中断后没有可沿用的原轮，写出压缩时新建标识，否则压缩期间排队的消息只能暂停。
@@ -600,7 +601,7 @@ export class ClaudeTerminalChat {
     this.insertId = insert ? p.sendId : undefined
     this.revision = randomUUID()
     if (stash) this.lastStashSeq = seq
-    this.owner = stop || clearRestored || clearSent || stash || cycle || picking || tasking || p.action === 'submit' ? undefined : p.sendId
+    this.owner = stop || clearRestored || clearSent || stash || cycle || picking || paneling || p.action === 'submit' ? undefined : p.sendId
     // CLI 本地命令不产生 UserPromptSubmit，后续输入由空提示符和最新版本共同约束。
     if (p.action === 'submit' && !this.command && !steer) {
       this.pending = p.sendId

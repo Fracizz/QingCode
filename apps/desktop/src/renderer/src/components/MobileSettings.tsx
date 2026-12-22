@@ -3,7 +3,6 @@ import { Check, Copy, Eye, EyeOff, Globe, Plus, QrCode, RotateCw, ShieldCheck, S
 import { t, translateMessage } from '@qn/codex-client'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
-import { cn } from '../lib/cn'
 import {
   buildAddressOptions,
   buildSettingsPatch,
@@ -25,6 +24,7 @@ import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
 import { ConnectionQr } from './ConnectionQr'
 import { HubSettings } from './HubSettings'
+import { PhoneGuide } from './PhoneGuide'
 import { Select, TabsContent, TabsList, TabsRoot, TabsTrigger } from './primitives'
 import { Badge, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
@@ -39,6 +39,16 @@ function Section({ title, action, children }: { title: ReactNode; action?: React
       </div>
       {children}
     </section>
+  )
+}
+
+/** 直连和 Hub 的配对信息长得像但不通用，在两个页签顶部说明各自适用的场景并提供切换。 */
+function RouteNote({ children, action, onSwitch }: { children: ReactNode; action: string; onSwitch: () => void }) {
+  return (
+    <p className="text-ui-sm leading-5 text-qn-muted">
+      {children}{' '}
+      <button type="button" className="text-qn-accent hover:underline" onClick={onSwitch}>{action}</button>
+    </p>
   )
 }
 
@@ -167,7 +177,6 @@ export function MobileSettings() {
     { text: t('在下方「Android 配对」里点「二维码」。'), done: accessReady && qrShown },
     { text: t('在手机上打开 QingCode，点「扫码连接」，对准二维码。'), done: pairedNow },
   ]
-  const guideStep = pairedNow ? -1 : guideSteps.findIndex((step) => !step.done)
   const awaitingFirstPhone = !!settings && qrShown && devices.length === 0
   useEffect(() => {
     if (!awaitingFirstPhone) return
@@ -271,7 +280,7 @@ export function MobileSettings() {
 
       <form onSubmit={(event) => void submit(event)}>
         <TabsRoot value={tab} onValueChange={setTab}>
-          <TabsList aria-label={t('移动端访问设置')} className="mb-4 mt-2 flex-wrap border-b border-qn-border pb-2">
+          <TabsList aria-label={t('远程访问设置')} className="mb-4 mt-2 flex-wrap border-b border-qn-border pb-2">
             <TabsTrigger value="settings">{t('直连访问')}</TabsTrigger>
             <TabsTrigger value="hub">QingCode Hub</TabsTrigger>
             <TabsTrigger value="addresses">{t('连接地址')}</TabsTrigger>
@@ -280,26 +289,13 @@ export function MobileSettings() {
           </TabsList>
 
           <TabsContent value="settings" className="space-y-4">
+            <RouteNote action={t('改用 QingCode Hub')} onSwitch={() => setTab('hub')}>
+              {t('直连适合手机和电脑在同一 Wi-Fi，或已自行配置端口转发。直连和 Hub 选一种配对即可，配对信息不能混用。')}
+            </RouteNote>
             {settings && (devices.length === 0 || pairedNow) && (
-              <section aria-label={t('第一次连接手机')} className="rounded-xl bg-qn-inset px-4 py-3">
-                <h3 className="text-ui font-medium text-qn-text">{pairedNow ? t('手机连上了，现在可以在手机上继续对话') : t('第一次连接手机？照这三步做')}</h3>
-                <ol className="mt-2 space-y-1.5 text-ui-sm leading-5 text-qn-muted">
-                  {guideSteps.map((step, index) => (
-                    <li key={step.text} className="flex gap-2" aria-current={index === guideStep ? 'step' : undefined}>
-                      <span aria-hidden className={cn(
-                        'flex size-5 shrink-0 items-center justify-center rounded-full text-ui-xs',
-                        index === guideStep ? 'bg-qn-brand text-qn-bg' : 'bg-qn-fg/[0.06] text-qn-muted',
-                      )}>
-                        {step.done || pairedNow ? <Check size={12} /> : index + 1}
-                      </span>
-                      <span className={cn('min-w-0', index === guideStep && 'text-qn-text')}>{step.text}</span>
-                    </li>
-                  ))}
-                </ol>
-                <p className="mt-2 text-ui-sm leading-5 text-qn-muted">
-                  {t('手机和电脑要连同一个 Wi-Fi。不在一起时，用上方的「QingCode Hub」或「连接地址」。iPhone 请用下面的「手机网页版」。')}
-                </p>
-              </section>
+              <PhoneGuide steps={guideSteps} paired={pairedNow}>
+                {t('使用端口转发时，先在「连接地址」添加对外地址。iPhone 请用下面的「手机网页版」。')}
+              </PhoneGuide>
             )}
             <div className="space-y-2">
               <SwitchField
@@ -372,7 +368,7 @@ export function MobileSettings() {
                 <p className="text-ui-sm text-qn-muted">
                   {dirty || !settings?.hasPassword
                     ? t('请先保存配对设置，再复制连接信息。')
-                    : t('在 Android 上扫码或从剪贴板导入。连接信息含配对密码，请勿转发。')}
+                    : t('在 Android 上扫码或从剪贴板导入。此信息仅用于直连，可重复使用。其中含配对密码，请勿转发。')}
                 </p>
                 {pairQr?.address === address && !dirty && (
                   <div className="space-y-2">
@@ -592,7 +588,10 @@ export function MobileSettings() {
               )}
             </Section>
           </TabsContent>
-          <TabsContent value="hub">
+          <TabsContent value="hub" className="space-y-4">
+            <RouteNote action={t('改用直连')} onSwitch={() => setTab('settings')}>
+              {t('Hub 适合手机不在电脑身边时使用，无需再设置直连。直连和 Hub 选一种配对即可，配对信息不能混用。')}{devices.length > 0 && ` ${t('已用直连配对的手机，再导入一次这里的配对信息即可改走 Hub。')}`}
+            </RouteNote>
             {tab === 'hub' && <HubSettings />}
           </TabsContent>
         </TabsRoot>

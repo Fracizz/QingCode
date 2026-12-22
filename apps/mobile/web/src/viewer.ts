@@ -20,6 +20,7 @@ export type FsReadView = {
   content: string
   encoding: 'utf8' | 'base64'
   size: number
+  mtimeMs?: number
   offset: number
   length: number
   truncated: boolean
@@ -36,6 +37,7 @@ export function parseFsRead(value: unknown, fallbackPath = ''): FsReadView | nul
     content: value.content,
     encoding: value.encoding === 'base64' ? 'base64' : 'utf8',
     size,
+    mtimeMs: typeof value.mtimeMs === 'number' ? value.mtimeMs : undefined,
     offset,
     length,
     truncated: typeof value.truncated === 'boolean' ? value.truncated : offset + length < size,

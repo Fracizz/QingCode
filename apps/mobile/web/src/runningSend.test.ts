@@ -1,4 +1,4 @@
-import { asyncQuestionReply, parseAsyncQuestions } from '@qn/codex-client'
+import { asyncQuestionReply, chatQuestions, parseAsyncQuestions, type ItemView } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
 import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
@@ -185,6 +185,59 @@ it.each([
     controller.stop()
     await advance(state().removeConnection(conn.id))
     rpc.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
+it('电脑受理异步答案后收起提问，答案留在本地队列等回显', async () => {
+  const gateway = createGateway()
+  const conn = {
+    id: 'answer-accepted', name: '测试电脑', host: '192.168.1.2', port: 38500,
+    fp: MOCK_FP, token: 'mock-token', desktopName: '测试电脑', createdAt: 0,
+  }
+  const questions = parseAsyncQuestions('question', [{ title: '选择范围', options: ['仅移动端'] }])
+  const asked: ItemView = { kind: 'agent', id: 'question', text: '', streaming: false, asyncQuestions: questions }
+  const reply = asyncQuestionReply(questions, { [questions[0]!.id]: ['仅移动端'] })
+  const state = useApp.getState
+  const held: Parameters<ReturnType<typeof useApp.getState>['handleGatewayEvent']>[0][] = []
+  const controller = new EventStreamController(gateway, () => conn, {
+    onEvent: (event) => {
+      if (JSON.stringify(event).includes('"userMessage"') && JSON.stringify(event).includes('send_user_message_question_reply')) held.push(event)
+      else state().handleGatewayEvent(event)
+    },
+    onOpen: () => useApp.setState({ eventsConnected: true }),
+    onClose: () => useApp.setState({ eventsConnected: false }),
+  })
+  const panel = () => chatQuestions([], [asked, ...state().sessions['codex:local']!.state.threads['t-demo']!.items
+    .filter((item) => item.kind === 'user' && item.answeredQuestions)], selectedQueuedSends(state()))
+  const advance = async <T>(task: Promise<T>, ms = 120): Promise<T> => {
+    await vi.advanceTimersByTimeAsync(ms)
+    return task
+  }
+  vi.useFakeTimers()
+  setGateway(gateway)
+  useApp.setState({ connections: [conn] })
+  try {
+    await advance(state().activate(conn.id))
+    controller.start()
+    await vi.advanceTimersByTimeAsync(30)
+    await advance(state().selectTarget('local'))
+    await advance(state().selectProject('p-local'), 300)
+    await advance(state().openThread('t-demo', 'codex'))
+    await advance(state().send('开始一轮'), 30)
+    expect(panel().groups).toHaveLength(1)
+    await expect(advance(state().send(reply, [], false, 'steer', { keepDraft: true }), 60)).resolves.toBe(true)
+    expect(selectedQueuedSends(state())).toMatchObject([{ text: reply, sending: true }])
+    expect(panel()).toMatchObject({ groups: [], settling: [{ itemId: 'question' }] })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(held.length).toBeGreaterThan(0)
+    for (const event of held) state().handleGatewayEvent(event)
+    await vi.advanceTimersByTimeAsync(30)
+    expect(selectedQueuedSends(state()) ?? []).toEqual([])
+    expect(panel()).toMatchObject({ groups: [], settling: [] })
+  } finally {
+    controller.stop()
+    await advance(state().removeConnection(conn.id))
     vi.useRealTimers()
   }
 })

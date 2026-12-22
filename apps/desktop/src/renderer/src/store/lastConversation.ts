@@ -1,12 +1,12 @@
 // 记住主区正在看的对话，重启或更新应用后重新打开。只存目标、目录与会话标识，不存对话内容。
 import type { AgentKind } from '@qn/protocol'
-import { agentThreadKey, knownSessionId, useAgentTerminals } from '../features/terminal/agentTerminals'
+import { agentTerminalEntries, agentThreadKey, knownSessionId, listTerminals, samePath, useAgentTerminals } from '../features/terminal/agentTerminals'
 import { currentTerminalScope, useTerminalDock } from '../features/terminal/dockState'
-import { serverCall } from '../features/workspace/serverCall'
 import { useCodex } from './codex'
-import { currentThreads } from './codexState'
+import { currentSideChat, currentThreads, isMainChat, type CodexState } from './codexState'
 import { useDock } from './dock'
 import { useProjects } from './projects'
+import { useThreadPrefs } from './threadPrefs'
 import { restoreTargetConnection, useTargets } from './targets'
 
 const KEY = 'qn-last-conversation'
@@ -15,7 +15,7 @@ const AGENTS: readonly unknown[] = ['codex', 'claude', 'pi'] satisfies AgentKind
 export type LastConversation = {
   targetId: string
   cwd: string
-  thread?: { agent: AgentKind; threadId: string }
+  thread?: { agent: AgentKind; threadId: string; sideThreadId?: string }
   /** 终端面板里显示的 Agent 终端；threadId 用于终端已退出时续接。 */
   terminal?: { agent: AgentKind; termId: string; threadId?: string }
 }
@@ -29,7 +29,10 @@ export function parseLastConversation(raw: string | null): LastConversation | nu
     const { targetId, cwd, thread, terminal } = value
     const result: LastConversation = { targetId, cwd }
     if (isRecord(thread) && AGENTS.includes(thread.agent) && typeof thread.threadId === 'string') {
-      result.thread = { agent: thread.agent as AgentKind, threadId: thread.threadId }
+      result.thread = {
+        agent: thread.agent as AgentKind, threadId: thread.threadId,
+        ...(typeof thread.sideThreadId === 'string' ? { sideThreadId: thread.sideThreadId } : {}),
+      }
     }
     if (isRecord(terminal) && AGENTS.includes(terminal.agent) && typeof terminal.termId === 'string') {
       result.terminal = {
@@ -65,6 +68,11 @@ function write(value: LastConversation | null): void {
   }
 }
 
+function openSideThreadId(state: CodexState) {
+  const side = currentSideChat(state)
+  return side?.open && side.forked && !side.ending ? side.threadId : undefined
+}
+
 /** 主区当前的对话；停在新对话草稿或普通 Shell 时为 null。 */
 function currentConversation(): LastConversation | null {
   const codex = useCodex.getState()
@@ -72,6 +80,7 @@ function currentConversation(): LastConversation | null {
   if (!targetId || !cwd) return null
   const opening = codex.openingThread?.targetId === targetId ? codex.openingThread : null
   const threadId = opening?.threadId ?? codex.currentThreadId
+  const sideThreadId = !opening && openSideThreadId(codex)
   const scope = currentTerminalScope(codex)
   const dock = useTerminalDock.getState()
   const termId = !dock.openScopes.has(scope) ? undefined
@@ -82,18 +91,25 @@ function currentConversation(): LastConversation | null {
   const sessionId = entry && knownSessionId(entry, bindings[targetId] ?? {})
   return {
     targetId, cwd,
-    ...(threadId ? { thread: { agent: opening?.agent ?? codex.currentAgent, threadId } } : {}),
+    ...(threadId ? { thread: { agent: opening?.agent ?? codex.currentAgent, threadId, ...(sideThreadId ? { sideThreadId } : {}) } } : {}),
     ...(entry ? { terminal: { agent: entry.kind, termId: entry.termId, ...(sessionId ? { threadId: sessionId } : {}) } } : {}),
   }
 }
 
-let restoring = false
+let restoringRevision: number | undefined
+// 打开失败后侧栏仍会收到其他项目的终端通知，不能由这些通知清掉尚未接回的对话。
+let failedRevision: number | undefined
 
 /** 持续记录主区对话。恢复期间的空白页不算用户离开了对话，连接失败时下次启动仍能再试。 */
 export function trackLastConversation(): () => void {
+  written = undefined
   const save = () => {
+    const revision = useCodex.getState().composerDraftRevision
+    if (restoringRevision === revision) return
     const value = currentConversation()
-    if (value || !restoring) write(value)
+    if (!value && failedRevision === revision) return
+    failedRevision = undefined
+    write(value)
   }
   save()
   const stops = [
@@ -101,7 +117,8 @@ export function trackLastConversation(): () => void {
     useCodex.subscribe((next, previous) => {
       if (next.currentTargetId !== previous.currentTargetId || next.currentCwd !== previous.currentCwd ||
         next.currentThreadId !== previous.currentThreadId || next.currentAgent !== previous.currentAgent ||
-        next.openingThread !== previous.openingThread) save()
+        next.composerDraftRevision !== previous.composerDraftRevision || next.openingThread !== previous.openingThread ||
+        (next.sideChats !== previous.sideChats && openSideThreadId(next) !== openSideThreadId(previous))) save()
     }),
     useTerminalDock.subscribe((next, previous) => {
       if (next.openScopes !== previous.openScopes || next.preferences !== previous.preferences ||
@@ -124,51 +141,91 @@ function showProject(targetId: string, cwd: string): void {
   useProjects.getState().setActiveTarget(targetId)
 }
 
+async function restoreTerminals(targetId: string, isCurrent: () => boolean) {
+  const ready = useTargets.getState().states[targetId]?.state === 'ready' || await restoreTargetConnection(targetId, false)
+  if (!ready || !isCurrent()) return null
+  const connection = useTargets.getState().states[targetId]
+  const { revision } = useAgentTerminals.getState()
+  const { terminals } = await listTerminals(targetId).catch(() => ({ terminals: null }))
+  const stale = () => connection !== useTargets.getState().states[targetId] || revision !== useAgentTerminals.getState().revision
+  return { stale, terminals }
+}
+
 /**
- * 重新打开上次的对话，效果与在侧栏点击该对话一致：运行中的对话接着显示进度，
- * 仍在运行的 Agent 终端直接切过去，已退出的按原会话打开。用户中途去了别处时停止恢复。
+ * 主聊和终端同时请求，接回侧聊和终端前核对本次导航。即使用户又回到了同一项目，
+ * 或点了新建后仍停在草稿页，旧请求也不能替用户重新选中对话。
  */
 export async function restoreLastConversation({ targetId, cwd, thread, terminal }: LastConversation): Promise<void> {
   const initial = useCodex.getState()
-  if (restoring || initial.currentThreadId || initial.openingThread) return
-  restoring = true
+  if (restoringRevision !== undefined || initial.currentThreadId || initial.openingThread) return
+  failedRevision = undefined
   try {
     showProject(targetId, cwd)
-    if (thread) {
-      await useCodex.getState().openThread(thread.threadId, thread.agent)
-      // 对话已不在目标机上，不必每次启动都再提示一遍。
-      if (useCodex.getState().missingThread?.threadId === thread.threadId) write(null)
-    }
-    if (!terminal) return
-    const codex = useCodex.getState()
-    if (codex.currentTargetId !== targetId || codex.currentCwd !== cwd ||
-      (thread && codex.currentThreadId !== null && codex.currentThreadId !== thread.threadId)) return
-    const { composerDraftRevision } = codex
-    const scope = currentTerminalScope(codex)
+    const opening = thread && useCodex.getState().openThread(thread.threadId, thread.agent)
+    const { composerDraftRevision } = useCodex.getState()
+    restoringRevision = composerDraftRevision
     const { view } = useDock.getState()
     const isCurrent = () => {
       const state = useCodex.getState()
-      return state.composerDraftRevision === composerDraftRevision && currentTerminalScope(state) === scope &&
-        useDock.getState().view === view && !useTerminalDock.getState().openScopes.has(scope)
+      return state.currentTargetId === targetId && state.currentCwd === cwd &&
+        state.composerDraftRevision === composerDraftRevision && useDock.getState().view === view &&
+        !useTerminalDock.getState().openScopes.has(currentTerminalScope(state))
     }
-    const ready = useTargets.getState().states[targetId]?.state === 'ready' || await restoreTargetConnection(targetId, false)
-    if (!ready || !isCurrent()) return
-    const { terminals } = await serverCall(targetId, 'term.list', {})
-    if (!isCurrent()) return
-    if (terminals.some((info) => info.termId === terminal.termId && info.alive)) {
-      useTerminalDock.getState().focus({ targetId, cwd, termId: terminal.termId })
+    // 查询失败不影响主聊。连接若已换代，不能按旧终端列表重开另一个进程。
+    const pending = terminal && restoreTerminals(targetId, isCurrent)
+    if (thread) {
+      await opening
+      if (!isCurrent()) return
+      const state = useCodex.getState()
+      if (!isMainChat(state, { targetId, ...thread })) {
+        if (state.missingThread?.threadId === thread.threadId) write(null)
+        else failedRevision = composerDraftRevision
+        return
+      }
+      const key = agentThreadKey(thread.agent, thread.threadId)
+      if (thread.sideThreadId && useThreadPrefs.getState().byTarget[targetId]?.sideBranches?.[key] === thread.sideThreadId &&
+        !currentSideChat(state)) state.openSideChat()
+    }
+    if (!terminal) return
+    const scope = currentTerminalScope(useCodex.getState())
+    const stillHere = () => isCurrent() && currentTerminalScope(useCodex.getState()) === scope
+    let result = await pending
+    if (!stillHere()) return
+    if (result?.stale()) {
+      result = await restoreTerminals(targetId, stillHere)
+      if (!stillHere()) return
+    }
+    if (!result?.terminals || result.stale()) {
+      failedRevision = composerDraftRevision
+      return
+    }
+    const entries = agentTerminalEntries(result.terminals).filter((entry) => entry.kind === terminal.agent && samePath(entry, cwd))
+    const bindings = useAgentTerminals.getState().bindings[targetId] ?? {}
+    const active = entries.find((entry) => entry.termId === terminal.termId)
+      ?? (terminal.threadId && entries.find((entry) => knownSessionId(entry, bindings) === terminal.threadId))
+    if (active) {
+      const dock = useTerminalDock.getState()
+      if (thread) {
+        // 终端换过 ID 时沿用原聊天的面板。已有其他归属的不抢回，避免 focus 切到项目草稿页。
+        const owner = dock.owners[targetId]?.[active.termId]
+        if (owner && owner !== scope) return
+        if (!owner) dock.rememberOwner(targetId, active.termId, scope)
+      }
+      dock.focus({ targetId, cwd, termId: active.termId })
       return
     }
     if (thread || !terminal.threadId) return
     // 没发过消息的终端没有会话记录，归档的会话也不在列表里，这些都不再续接。
-    await useCodex.getState().refreshThreads({ targetId, cwd }, { quiet: true })
+    await useCodex.getState().refreshThreads({ targetId, cwd }, { quiet: true, navigation: true })
     const key = agentThreadKey(terminal.agent, terminal.threadId)
-    if (isCurrent() && currentThreads(useCodex.getState()).some((item) => agentThreadKey(item.agent, item.id) === key)) {
+    if (stillHere() && !result.stale() &&
+        currentThreads(useCodex.getState()).some((item) => agentThreadKey(item.agent, item.id) === key)) {
       await useCodex.getState().openThread(terminal.threadId, terminal.agent)
     }
   } catch {
-    // 旧版 Server 不支持终端或连接中断：停在项目页，侧栏仍可打开对话。
+    // 旧版 Server 不支持终端或连接中断，仍可从侧栏手动打开。
+    failedRevision = restoringRevision
   } finally {
-    restoring = false
+    restoringRevision = undefined
   }
 }

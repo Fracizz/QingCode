@@ -17,6 +17,9 @@ type Options = {
   approvals: readonly ApprovalView[]
   queue?: readonly { text: string; error?: unknown }[]
   asyncEnabled: boolean
+  /** 已关闭的异步题。 */
+  dismissed: readonly string[]
+  dismiss: (ids: string[]) => Promise<void>
   reported: number
   cursor: ThreadView['historyCursor']
   loadEarlier: (beforeApply: () => void) => Promise<void>
@@ -129,26 +132,28 @@ function SkipConfirmation({ mobile, finish }: { mobile?: boolean; finish: (skip:
 const noItems: ItemView[] = []
 
 export function useQuestionPanel(options: Options) {
-  const { scope, mobile, items, approvals, queue, asyncEnabled, reported, cursor, offline, sending } = options
-  const { groups, outstanding, tracked } = useMemo(() =>
-    chatQuestions(approvals, asyncEnabled ? items : noItems, queue), [approvals, items, asyncEnabled, queue])
+  const { scope, mobile, items, approvals, queue, asyncEnabled, dismissed, reported, cursor, offline, sending } = options
+  const { groups, settling, outstanding, tracked } = useMemo(() =>
+    chatQuestions(approvals, asyncEnabled ? items : noItems, queue, dismissed), [approvals, items, asyncEnabled, queue, dismissed])
   const missing = asyncEnabled && !!cursor && reported > tracked
-  const keys = useMemo(() => groups.map((group) => JSON.stringify([
+  const [keys, settlingKeys] = useMemo(() => [groups, settling].map((list) => list.map((group) => JSON.stringify([
     scope, group.key, group.questions.map((q) => [q.id, q.question]),
-  ])), [scope, groups])
+  ]))) as [string[], string[]], [scope, groups, settling])
   const version = JSON.stringify([scope, keys])
   const needsConfirmation = !!outstanding || missing
   const [selected, setSelected] = useState<string>()
   const [collapsedAt, collapse] = useState<string>()
   const collapsed = collapsedAt === version
+  const [closing, setClosing] = useState<{ key: string; failed?: true }>()
   // 先确认再调用原发送函数，取消或切换会话时不触碰编辑器草稿。
   const [confirmation, setConfirmation] = useState<{ resolve: (skip: boolean) => void }>()
   const index = Math.max(0, keys.indexOf(selected ?? ''))
   const group = groups[index]
   const currentKey = keys[index]!
   useEffect(() => {
-    if (!offline && !missing && !sending) discardResolvedDrafts(scope, keys)
-  }, [scope, keys, offline, missing, sending])
+    // 已受理的回答仍可能被退回，草稿留到回显后再清。
+    if (!offline && !missing && !sending) discardResolvedDrafts(scope, [...keys, ...settlingKeys])
+  }, [scope, keys, settlingKeys, offline, missing, sending])
   useLayoutEffect(() => {
     setConfirmation(undefined)
   }, [version, offline, needsConfirmation])
@@ -167,7 +172,17 @@ export function useQuestionPanel(options: Options) {
   const record = (target: QuestionGroup | undefined) => target
     ? <QuestionRecord key={target.key} text={target.questions[0]!.question} open={() => open(target)} /> : null
   const request = group?.request
-  const busy = request ? options.submitting(request.requestId) : group?.submitting
+  const closingState = closing?.key === currentKey ? closing : undefined
+  const busy = request ? options.submitting(request.requestId) : group?.submitting || (!!closingState && !closingState.failed)
+  async function close(ids: string[]) {
+    setClosing({ key: currentKey })
+    try {
+      await options.dismiss(ids)
+      setClosing(undefined)
+    } catch {
+      setClosing({ key: currentKey, failed: true })
+    }
+  }
   const total = groups.reduce((sum, entry) => sum + entry.questions.length, 0)
   const status = group?.retained ? t('回答已保留')
     : busy ? mobile ? t('正在提交') : t('提交中…')
@@ -191,12 +206,16 @@ export function useQuestionPanel(options: Options) {
       </>}>
       <UserInputCard draftKey={{ scope, key: currentKey }} embedded mobile={mobile}
         approval={request ?? { title: t('Agent 需要你的回答'), questions: group.questions }}
-        submitting={busy} offline={offline || (!request && sending)} retained={group.retained} allowSkip={!!request}
+        submitting={busy} offline={offline || (!request && sending)} retained={group.retained}
         onSubmit={(answers) => {
           if (request) return options.respond(request.requestId, answers)
           const reply = asyncQuestionReply(group.questions, answers)
           if (reply) options.reply(reply)
+          else void close(group.questions.map(({ id }) => id))
         }} />
+      {closingState?.failed && <p role="alert" className="mt-2 text-right text-xs text-qn-danger">
+        {t('未能关闭提问，请检查连接，或更新目标服务后重试。')}
+      </p>}
     </QuestionPanel>}
     {confirmation && <SkipConfirmation mobile={mobile} finish={(skip) => {
       confirmation.resolve(skip)

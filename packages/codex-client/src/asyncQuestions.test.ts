@@ -36,3 +36,20 @@ it('待回答面板区分受理中的普通消息、保留的答案和已回显�
   expect(chatQuestions([], [question, user(reply)]).groups).toEqual([])
   expect(chatQuestions([], [question, user('新消息')]).groups).toEqual([])
 })
+
+it('Agent 受理回答后收起面板，未回显前仍计入已找到的题，退回后恢复', () => {
+  const question = ask('one')
+  const reply = asyncQuestionReply(questionsOf(question), { [questionsOf(question)[0]!.id]: ['是'] })
+  const waiting = user(reply, { pending: true, pendingSteer: true })
+  expect(chatQuestions([], [question, waiting])).toMatchObject({ groups: [{ submitting: true }], settling: [], tracked: 1 })
+  // 手机在回显前还把答案留在本地队列。
+  expect(chatQuestions([], [question, { ...waiting, accepted: true } as ItemView], [{ text: reply }]))
+    .toMatchObject({ groups: [], settling: [{ itemId: 'one' }], outstanding: 0, tracked: 1 })
+  expect(chatQuestions([], [question], [{ text: reply, error: '未送达' }]).groups).toMatchObject([{ retained: true }])
+})
+
+it('已关闭的题不再显示，也不拦截普通消息', () => {
+  const [one, two] = [ask('one'), ask('two')]
+  const result = chatQuestions([], [one, two], undefined, [questionsOf(one)[0]!.id])
+  expect(result).toMatchObject({ groups: [{ itemId: 'two' }], outstanding: 1, tracked: 1 })
+})

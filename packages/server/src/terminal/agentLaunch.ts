@@ -2,12 +2,14 @@
 // 只用官方 CLI 的公开参数启动，之后的输入全部由用户在终端里发起（docs/agent-adapters.md §2.4）。
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import {
   AGENT_CAPABILITIES,
   agentTerminalArgs,
   agentTerminalPresetsSessionId,
   isAgentSessionId,
+  isTerminalForkPoint,
   isTerminalModelId,
   normalizeTerminalForkName,
   TERMINAL_EFFORT_LEVELS,
@@ -18,8 +20,10 @@ import {
 } from '@qn/protocol'
 import { WorkspaceError } from '../workspace/registry'
 import { agentConfigEnv, parseAgentConfigDir } from '../agentHost'
+import { expandAgentPath } from '../agentPath'
 import { claudeCandidates, defaultClaudeResolveEnv } from '../claude/resolve'
 import { codexCandidates, defaultCodexResolveEnv } from '../codexHost'
+import { companionNodeDir } from '../nodePath'
 import { piCandidates } from '../pi/resolve'
 import { compareVersions } from '../workspace/agents/updatesLogic'
 
@@ -72,6 +76,12 @@ export function parseAgentLaunch(value: unknown, platform: NodeJS.Platform = pro
     const name = normalizeTerminalForkName(raw.forkName)
     if (name) launch.forkName = name
   }
+  if (raw.forkAt !== undefined) {
+    if (kind !== 'claude' || !launch.fork || !isTerminalForkPoint(raw.forkAt)) {
+      throw paramsError('agent.forkAt 只能用于 Claude 分支，且必须是消息 ID')
+    }
+    launch.forkAt = raw.forkAt
+  }
   // 模型与强度会成为 CLI 参数，只接受模型 ID 字符集和官方档位；续接与分支沿用原会话配置。
   if (raw.model !== undefined) {
     if (kind !== 'claude' || launch.from || typeof raw.model !== 'string' || !isTerminalModelId(raw.model)) {
@@ -105,6 +115,8 @@ export interface AgentLaunchDeps {
   /** 目标机上的可执行文件；找不到时返回 null，交给登录 Shell 按 PATH 查找 */
   resolveExecutable(kind: AgentKind, runtime: ScheduleRuntime): string | null
   newSessionId(): string
+  /** npm 脚本形式的 CLI 需要的 node 目录；登录 Shell 会重置 PATH（nvm 常只在交互式 Shell 生效），须在命令里补上 */
+  nodeDir?(executable: string): string | undefined
   /** 默认 Shell（POSIX 为 $SHELL，Windows 不用） */
   defaultShell: string
 }
@@ -134,18 +146,22 @@ export type AgentLaunchExtras = {
 
 const FORK_NAME_ENV = 'QINGCODE_TERMINAL_FORK_NAME'
 
-export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras, version?: string): AgentLaunchPlan {
+/** branchId：从指定回复分出、已写好历史和名称的会话。CLI 只需续接它，元数据仍记为来源会话的分支。 */
+export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras, version?: string,
+  branchId?: string): AgentLaunchPlan {
   const { kind, from, fork } = launch
   const runtime = launch.runtime ?? {}
-  const sessionId = agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined
+  const sessionId = branchId ?? (agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined)
   const executable = deps.resolveExecutable(kind, runtime) ?? kind
   // 旧版 CLI 不认识 --effort 会直接退出；版本未知或过低时不传，强度沿用 CLI 自身配置。
   const effortSince = AGENT_CAPABILITIES[kind].terminalEffortFlagSince
   const effort = (!from || fork) && launch.effort && version && effortSince && (compareVersions(version, effortSince) ?? -1) >= 0 ? launch.effort : undefined
-  const cliArgs = [...(extras?.args ?? []), ...agentTerminalArgs(kind, {
-    sessionId: from && !fork ? undefined : sessionId, from, fork,
-    ...(!from && launch.model ? { model: launch.model } : {}), ...(effort ? { effort } : {}),
-  })]
+  const cliArgs = [...(extras?.args ?? []), ...(branchId
+    ? [...agentTerminalArgs(kind, { from: branchId }), ...(effort ? ['--effort', effort] : [])]
+    : agentTerminalArgs(kind, {
+      sessionId: from && !fork ? undefined : sessionId, from, fork,
+      ...(!from && launch.model ? { model: launch.model } : {}), ...(effort ? { effort } : {}),
+    }))]
 
   const configEnv: Record<string, string> = {}
   if (kind === 'claude' && runtime.claudeConfigDir) {
@@ -160,7 +176,7 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   if (extras) Object.assign(configEnv, extras.env)
   const since = AGENT_CAPABILITIES[kind].terminalForkNameSince
   const supportsName = version && since && (compareVersions(version, since) ?? -1) >= 0
-  let forkName = from && fork && supportsName ? normalizeTerminalForkName(launch.forkName) : undefined
+  let forkName = from && fork && supportsName && !branchId ? normalizeTerminalForkName(launch.forkName) : undefined
   if (forkName && deps.platform === 'win32') {
     // Windows PowerShell 把参数转为原生命令行；批处理包装还会再经过 cmd 解析。
     const unsafe = /\.(cmd|bat)$/i.test(executable) ? /["%!^&|<>()]/g : /"/g
@@ -168,12 +184,13 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   }
   // 名称来自对话标题，交给 Shell 以数据展开，不能嵌入启动脚本。
   if (forkName) configEnv[FORK_NAME_ENV] = forkName
+  const savedName = branchId ? normalizeTerminalForkName(launch.forkName) : forkName
   const info: TermAgentInfo = {
     kind,
     ...(sessionId ? { sessionId } : {}),
     ...(from ? { from } : {}),
     ...(fork ? { fork: true } : {}),
-    ...(forkName ? { forkName } : {}),
+    ...(savedName ? { forkName: savedName } : {}),
   }
 
   if (deps.platform === 'win32') {
@@ -187,7 +204,10 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   const shell = deps.defaultShell
   const nameArg = !forkName ? '' : kind === 'claude' ? ` --name="$${FORK_NAME_ENV}"` : ` --name "$${FORK_NAME_ENV}"`
   const mark = extras?.markClaudeExit ? "printf '\\033]777;qn-claude-exit\\007'; " : ''
-  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; ${mark}exec ${quotePosix(shell)} -l`
+  const nodeDir = deps.nodeDir?.(executable)
+  // 用 env 设置，bash、zsh、fish 写法一致；env 会原地 exec 成 CLI，不多留进程。
+  const nodePrefix = nodeDir ? `env PATH=${quotePosix(nodeDir)}:"$PATH" ` : ''
+  const line = `${nodePrefix}${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; ${mark}exec ${quotePosix(shell)} -l`
   return { shell, args: ['-l', '-c', line], env: configEnv, info, ...(effort ? { effort } : {}) }
 }
 
@@ -204,8 +224,8 @@ function isFile(file: string): boolean {
 export function resolveAgentExecutable(kind: AgentKind, runtime: ScheduleRuntime, exists: (file: string) => boolean = isFile): string | null {
   const explicit = kind === 'codex' ? runtime.codexPath : kind === 'claude' ? runtime.claudePath : runtime.piPath
   if (explicit?.startsWith('[')) return null
-  // 用户显式指定的路径原样使用，不存在时由 Shell 报告，便于用户看到原因。
-  if (explicit) return explicit
+  // 用户显式指定的路径不检查是否存在，由 Shell 报告，便于用户看到原因。终端在项目目录启动，须先换成绝对路径。
+  if (explicit) return expandAgentPath(explicit, homedir())
   const candidates = kind === 'codex'
     ? codexCandidates(undefined, defaultCodexResolveEnv())
     : kind === 'claude'
@@ -220,6 +240,7 @@ export function defaultAgentLaunchDeps(env: NodeJS.ProcessEnv, defaultShell: str
     env,
     resolveExecutable: (kind, runtime) => resolveAgentExecutable(kind, runtime),
     newSessionId: () => randomUUID(),
+    nodeDir: (executable) => companionNodeDir(executable, env.PATH ?? ''),
     defaultShell,
   }
 }

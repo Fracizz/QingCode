@@ -4,7 +4,7 @@ import type { StoreApi } from 'zustand'
 import { mobileChatEnabled, DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
-import { draftFromInfo, hasHubLoginCode, hubRoutedConnection, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
+import { draftFromInfo, hasHubLoginCode, hubRoutedConnection, isHubHost, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
 import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
 import { clearCachedHistory } from '../offlineHistory'
@@ -90,8 +90,11 @@ export type DesktopConnectionActions = {
   openEditForm: (id: string) => void
   beginRepair: (id: string) => void
   setFormPaste: (text: string) => void
-  parsePaste: () => void
-  pasteFromClipboard: () => Promise<void>
+  /** 返回是否读到了有效的连接信息。 */
+  parsePaste: () => boolean
+  /** 用户刚在本页扫码或粘贴导入后直接配对；信息不全或电脑身份有变时留在表单里由用户确认。 */
+  connectImported: () => Promise<void>
+  pasteFromClipboard: () => Promise<boolean>
   updateDraft: (field: Exclude<keyof ConnectionDraft, 'fp' | 'lan'>, value: string) => void
   testConnection: () => Promise<void>
   pairAndSave: () => Promise<void>
@@ -783,20 +786,20 @@ export function createDesktopConnection({
 
     parsePaste: () => {
       const form = get().form
-      if (!form || form.saving) return
+      if (!form || form.saving) return false
       const info = parsePairingLink(form.paste)
       if (!info && hasHubLoginCode(form.paste)) {
         // 登录码是账号凭据，识别后不留在可见的粘贴框里。
         set({ form: { ...form, paste: '', testing: false, error: t('这是 Hub 登录码，请在电脑上用它登录 Hub，再点「生成配对信息」，把配对信息导入手机。') } })
-        return
+        return false
       }
       if (!info) {
         set({ form: { ...form, testing: false, error: t('未找到有效的连接信息，请粘贴包含 qingcode-next://pair? 的文本') } })
-        return
+        return false
       }
       if (form.mode === 'edit' && info.fp !== normalizeFingerprint(form.draft.fp)) {
         set({ form: { ...form, testing: false, error: t('这份连接信息的证书指纹不同，请作为新连接导入') } })
-        return
+        return false
       }
       const draft = draftFromInfo(info)
       set({
@@ -812,20 +815,31 @@ export function createDesktopConnection({
           fpMismatch: null,
         },
       })
+      return true
+    },
+
+    connectImported: async () => {
+      const form = get().form
+      if (!form || form.mode === 'edit' || !isValidPairingCode(form.draft.code)) return
+      // 重新配对时指纹变了，保存会清掉旧电脑的会话记录，须由用户核对后再点。
+      if (form.mode === 'repair' &&
+        get().connections.find((item) => item.id === form.editId)?.fp !== normalizeFingerprint(form.draft.fp)) return
+      await get().pairAndSave()
     },
 
     pasteFromClipboard: async () => {
       const form = get().form
-      if (!form || form.saving) return
+      if (!form || form.saving) return false
       try {
         const text = await getGateway().readClipboard()
-        if (get().form !== form) return
+        if (get().form !== form) return false
         get().setFormPaste(text)
-        get().parsePaste()
+        return get().parsePaste()
       } catch (err) {
         if (get().form === form) {
           set({ form: { ...form, testing: false, error: friendlyError(err, t('读取剪贴板失败')) } })
         }
+        return false
       }
     },
 
@@ -886,6 +900,9 @@ export function createDesktopConnection({
       }
       const pending = { ...form, saving: true, error: null }
       set({ form: pending })
+      // 同一台电脑再次导入时沿用原记录。公网与局域网地址并存的连接不合并，避免丢掉其中一条线路。
+      const known = form.mode === 'add' ? get().connections.find((item) => item.fp === fp &&
+        (isHubHost(draft.host) || (item.host === draft.host && item.port === draft.port))) : undefined
       try {
         const result = await getGateway().pair(
           draft,
@@ -893,11 +910,12 @@ export function createDesktopConnection({
           get().mock ? t('浏览器调试') : '',
         )
         if (get().form !== pending) return
-        const previous = form.mode === 'repair' ? get().connections.find((item) => item.id === form.editId) : null
+        const previous = get().connections.find((item) => item.id === (form.mode === 'repair' ? form.editId : known?.id))
         if (form.mode === 'repair' && !previous) throw new Error(t('此电脑连接已移除'))
+        const lan = draft.lan ?? (known && previous ? hubRoutedConnection(previous, draft.host, draft.port).lan : undefined)
         const conn: Connection = {
           id: previous?.id ?? makeId(),
-          name: draft.name.trim() || '未命名电脑', // i18n-ignore: 默认名按原文保存，展示时翻译
+          name: (known && previous?.name) || draft.name.trim() || '未命名电脑', // i18n-ignore: 默认名按原文保存，展示时翻译
           host: draft.host,
           port: draft.port,
           fp,
@@ -905,7 +923,7 @@ export function createDesktopConnection({
           desktopName: result.desktopName || draft.name,
           createdAt: previous?.createdAt ?? Date.now(),
           pairingId: makeId(),
-          ...(draft.lan ? { lan: draft.lan } : {}),
+          ...(lan ? { lan } : {}),
         }
         const connections = previous
           ? get().connections.map((item) => item.id === conn.id ? conn : item)
@@ -932,10 +950,19 @@ export function createDesktopConnection({
         void get().refreshStatuses('reuse')
         await get().activate(conn.id)
       } catch (err) {
-        const current = get().form
-        if (current === pending) {
-          set({ form: { ...current, saving: false, error: friendlyError(err, t('配对失败')) } })
+        if (get().form !== pending) return
+        let failure = err
+        // Hub 配对码只能用一次。这台电脑已配对过时，重复导入同一份信息直接连接，不再要求重新生成。
+        if (errorCode(err) === 'pair_failed' && known && !get().needsRepair[known.id]) {
+          try {
+            await get().routeViaHub(known.id, draft.host, draft.port)
+            if (get().form === pending) set((state) => ({ form: null, page: state.page === 'form' ? 'connections' : state.page }))
+            return
+          } catch (routeError) {
+            failure = routeError
+          }
         }
+        if (get().form === pending) set({ form: { ...pending, saving: false, error: friendlyError(failure, t('配对失败')) } })
       }
     },
 

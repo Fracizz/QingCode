@@ -7,6 +7,7 @@ import { AgentRpcError } from '../agentRpcError'
 import { isRecord } from '../agentV2'
 import { forceAgentProcess } from '../forceAgentProcess'
 import { redact } from '../log'
+import { withCompanionNode } from '../nodePath'
 import { isPiDialogRequest } from './extensionUi'
 import type { PiCommand } from './resolve'
 
@@ -210,7 +211,7 @@ export class PiRpcProcess {
       shell: this.options.command.shell,
       cwd: this.options.cwd,
       // 原样继承用户环境，不注入任何凭据/提供方变量。
-      env: { ...process.env },
+      env: withCompanionNode({ ...process.env }, this.options.command.command),
     })
     this.child = child
     child.stdin?.on?.('error', (err) => {

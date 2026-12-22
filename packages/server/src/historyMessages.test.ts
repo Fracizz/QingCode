@@ -19,6 +19,36 @@ async function tempFile(name: string, text: string): Promise<string> {
 }
 
 describe('历史消息快照缓存', () => {
+  it('默认缓存最近八个小会话，来回切换时各读一次整份历史', async () => {
+    const cache = new HistoryMessageCache()
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    const loads: string[] = []
+    const read = (id: string) => cache.read(id, async () => ({ revision: id, bytes: 1024 * 1024 }), async () => {
+      loads.push(id)
+      return [id]
+    })
+    for (let pass = 0; pass < 3; pass++) {
+      for (const id of ids) expect(await read(id)).toEqual([id])
+    }
+    expect(loads).toEqual(ids)
+    await read('i')
+    await read('b')
+    await read('a')
+    expect(loads).toEqual([...ids, 'i', 'a'])
+  })
+
+  it.each(['清理当前会话', '清理全部会话', '重新读取'])('%s后，迟到的旧请求不能写回缓存', async (action) => {
+    const cache = new HistoryMessageCache()
+    const probe = async () => ({ revision: 'unchanged', bytes: 10 })
+    const old = await cache.read('a', probe, async () => {
+      if (action === '重新读取') await cache.read('a', probe, async () => ['new'])
+      else cache.clear(action === '清理全部会话' ? undefined : 'a')
+      return ['old']
+    })
+    expect(old).toEqual(['old'])
+    expect(await cache.read('a', probe, async () => ['new'])).toEqual(['new'])
+  })
+
   it('内容版本不变时复用上一次读到的消息，变化后重新读取', async () => {
     const cache = new HistoryMessageCache()
     let reads = 0
@@ -82,17 +112,27 @@ describe('历史消息快照缓存', () => {
     expect(reads.get('a')).toBe(3)
   })
 
-  it('总字节超预算时即使未超容量也要淘汰', async () => {
-    const cache = new HistoryMessageCache(4, 150)
+  it.each([undefined, 150])('总字节超预算时即使未超容量也要淘汰（自定义预算 %s）', async (budget) => {
+    const cache = new HistoryMessageCache(4, budget)
     let reads = 0
     const load = async () => {
       reads++
       return [reads]
     }
-    await cache.read('a', async () => ({ revision: 'a', bytes: 100 }), load)
-    await cache.read('b', async () => ({ revision: 'b', bytes: 100 }), load)
-    await cache.read('a', async () => ({ revision: 'a', bytes: 100 }), load)
-    expect(reads).toBe(3)
+    const half = (budget ?? 32 * 1024 * 1024) / 2
+    const read = (id: string, bytes = half) => cache.read(id, async () => ({ revision: id, bytes }), load)
+    expect(await read('a')).toEqual([1])
+    expect(await read('b')).toEqual([2])
+    expect(await read('a')).toEqual([1])
+    expect(await read('c', 1)).toEqual([3])
+    expect(await read('b')).toEqual([4])
+  })
+
+  it('同路径文件等长重写且保留修改时间时，状态变更仍使旧版本失效', async () => {
+    const info = { isFile: () => true, dev: 1, ino: 1, size: 10, mtimeMs: 1, ctimeMs: 1 }
+    const first = await fileRevision('session', async () => info)
+    const changed = await fileRevision('session', async () => ({ ...info, ctimeMs: 2 }))
+    expect(changed?.revision).not.toBe(first?.revision)
   })
 
   it('文件版本随大小与修改时间变化，缺少文件时为 null', async () => {

@@ -107,7 +107,7 @@ export const OutputLine = memo(function OutputLine({ segments, targetId, cwd, fi
     const open = () => openFile({ targetId, path, line, ...(column ? { column } : {}) })
     links.push({
       start, end,
-      render: (label) => <LinkMenu key={start} link={{ kind: 'file', path, open, reference: `${path}:${line}${column ? `:${column}` : ''}` }}>
+      render: (label) => <LinkMenu key={start} link={{ kind: 'file', targetId, path, open, reference: `${path}:${line}${column ? `:${column}` : ''}` }}>
         <button type="button" data-qn-tip={t('打开文件 {path}', { path: `${path}:${line}` })} onClick={open}
           className="rounded-sm text-qn-accent underline decoration-dotted underline-offset-2 hover:bg-qn-accent/10">{label}</button>
       </LinkMenu>,

@@ -1,11 +1,17 @@
 import type { JsonRpcId } from '@qn/protocol'
 
-export interface ForwardedRequest {
+interface ForwardOptions {
+  historyThreadId?: string
+  remoteMethod?: string
+  /** 首次请求只记下要读的页。接续请求保留原回包，随请求一起在断线或退出时释放。 */
+  firstPage?: { threadId: string; limit: number }
+  metadata?: Record<string, unknown> & { result: Record<string, unknown> }
+}
+
+export interface ForwardedRequest extends ForwardOptions {
   clientId: number
   originalId: JsonRpcId
   daemonId: string
-  historyThreadId?: string
-  remoteMethod?: string
 }
 
 /**
@@ -20,10 +26,9 @@ export class IdMapper {
     return this.byDaemonId.size
   }
 
-  allocate(clientId: number, originalId: JsonRpcId, historyThreadId?: string, remoteMethod?: string): string {
+  allocate(clientId: number, originalId: JsonRpcId, options: ForwardOptions = {}): string {
     const daemonId = `qn-c${++this.next}`
-    this.byDaemonId.set(daemonId, { clientId, originalId, daemonId,
-      ...(historyThreadId ? { historyThreadId } : {}), ...(remoteMethod ? { remoteMethod } : {}) })
+    this.byDaemonId.set(daemonId, { clientId, originalId, daemonId, ...options })
     return daemonId
   }
 

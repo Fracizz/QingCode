@@ -1,6 +1,6 @@
 import { asyncQuestionReply, parseAsyncQuestions, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
 import { expect, it } from 'vitest'
-import { approvalAttentionKey, deliveryTurnKey, turnDelivery, unansweredDeliveryQuestions } from './turnDeliveryModel'
+import { approvalAttentionKey, deliveryTurnKey, listedChanges, turnDelivery, unansweredDeliveryQuestions } from './turnDeliveryModel'
 
 function turn(id: string, itemIds: string[]): TurnMeta {
   return { id, itemIds, startedAtMs: null, durationMs: null }
@@ -29,8 +29,8 @@ it('优先显示活动轮次，服务端尚未给出轮次时不沿用上一轮'
   expect(turnDelivery(view, '/repo').files).toEqual([{ path: '/repo/latest.ts', kind: 'update', diff: 'latest-edit' }])
   expect(turnDelivery({ ...view, status: 'running', activeTurnId: 'active' }, '/repo').files)
     .toEqual([{ path: '/repo/active.ts', kind: 'update', diff: 'active-edit' }])
-  expect(turnDelivery({ ...view, status: 'running' }, '/repo')).toEqual({ files: [], checks: [] })
-  expect(turnDelivery({ ...view, status: 'running', activeTurnId: 'new' }, '/repo')).toEqual({ files: [], checks: [] })
+  expect(turnDelivery({ ...view, status: 'running' }, '/repo')).toEqual({ files: [], listed: [], checks: [] })
+  expect(turnDelivery({ ...view, status: 'running', activeTurnId: 'new' }, '/repo')).toEqual({ files: [], listed: [], checks: [] })
 })
 
 it('按目标文件合并已完成的改动，跳过失败和待完成的修改', () => {
@@ -122,4 +122,20 @@ it('异步提问链接到仍待回答的消息，忽略已回显或排队的答�
   expect(unansweredDeliveryQuestions(items, [...queue, { text: asyncQuestionReply(asyncQuestions, { [outstanding!.id]: ['新答案'] }) }]))
     .toEqual([])
   expect(approvalAttentionKey('1')).not.toBe(approvalAttentionKey(1))
+})
+
+it('只补本轮清单中缺少记录的文件，保留已记录的补丁和 Windows 实际路径', () => {
+  const text = '文件在 `docs/reports` 下：\n- `notes.md`\n- `flow.svg`\n- `flow.svg`\n- `gone.txt`'
+  const reply = { kind: 'agent', id: 'answer', streaming: false, text } as const
+  const items = [change('edit', 'docs/reports/notes.md'), change('new', 'docs/reports/gone.txt', 'completed', '+hi', 'add'),
+    change('delete', 'docs/reports/gone.txt', 'completed', '-hi', 'delete'), reply]
+  const turns = [turn('round', items.map(({ id }) => id))]
+  const cwd = 'D:\\code\\nem-panel'
+  const result = turnDelivery(thread(items, turns), cwd)
+  expect(result.files).toEqual([{ path: cwd + '\\docs\\reports\\notes.md', kind: 'update', diff: 'edit' }])
+  expect(result.listed).toEqual([cwd + '\\docs\\reports\\flow.svg'])
+  expect(listedChanges(result.listed, { root: 'd:/code', files: [
+    { path: 'nem-panel/docs/reports/FLOW.svg', index: 'A', worktree: 'M', conflict: false },
+  ] })).toEqual([{ path: result.listed[0], kind: 'add' }])
+  expect(turnDelivery(thread([{ ...reply, streaming: true }], turns), cwd).listed).toEqual([])
 })

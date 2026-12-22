@@ -1,11 +1,11 @@
 // 侧栏对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，
 // 但点击时聚焦它所在的终端，不在对话里续用同一会话，避免与仍在运行的 CLI 同写。
-import type { AgentKind, TermActivityEvt, TermAgentInfo, TermAgentStatus, TermInfo, TermUrlEvt } from '@qn/protocol'
-import { useEffect, useMemo } from 'react'
+import type { AgentKind, TargetStateEvent, TermActivityEvt, TermAgentInfo, TermAgentStatus, TermInfo, TermUrlEvt } from '@qn/protocol'
+import { useEffect, useMemo, useRef } from 'react'
 import { create } from 'zustand'
 import { terminalForkTitle } from '@qn/codex-client'
 import { sessionKey } from '../../lib/agents'
-import type { ThreadSummary } from '../../lib/threads'
+import { terminalRowKey, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useTargets } from '../../store/targets'
@@ -45,6 +45,12 @@ export const agentThreadKey = (agent: AgentKind, threadId: string) => `${agent}:
 export function knownSessionId(entry: Pick<AgentTerminalEntry, 'termId' | 'kind' | 'sessionId' | 'from' | 'fork'>, bindings: Readonly<Record<string, string>>): string | undefined {
   if (entry.kind === 'codex') return bindings[entry.termId] ?? entry.sessionId ?? (entry.from && !entry.fork ? entry.from : undefined)
   return entry.sessionId ?? (entry.from && !entry.fork ? entry.from : bindings[entry.termId])
+}
+
+/** 占位行的排序键：会话已知时直接用会话键，进入列表后位置不变。 */
+export function pendingTerminalOrderKey(entry: AgentTerminalEntry, bindings: Readonly<Record<string, string>>): string {
+  const id = knownSessionId(entry, bindings)
+  return id ? agentThreadKey(entry.kind, id) : terminalRowKey(entry.termId)
 }
 
 /** 会话尚未出现在对话列表中的 Agent 终端（会话 id 未知，或已知但列表里还没有）。 */
@@ -338,15 +344,21 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
   },
   relink: (targetId) => {
     const state = get()
-    const { links, bindings } = bindAgentTerminals(state.entries[targetId] ?? [], targetThreads(targetId), state.bindings[targetId] ?? {})
+    const entries = state.entries[targetId] ?? []
+    const previous = state.bindings[targetId] ?? {}
+    // 只有 Codex 需要跟随 CLI 换会话，其他终端已知会话时无需遍历整台主机的对话。
+    const infer = entries.some((entry) => entry.kind === 'codex' || !knownSessionId(entry, previous))
+    const { links, bindings } = bindAgentTerminals(entries, infer ? targetThreads(targetId) : [], previous)
     // 记住在终端里运行过的会话，CLI 关闭后侧栏仍保留灰色终端图标。
     useThreadPrefs.getState().markTerminal(targetId, Object.keys(links))
+    useThreadPrefs.getState().replaceOrderKeys(targetId,
+      new Map(Object.entries(links).map(([key, { termId }]) => [terminalRowKey(termId), key])))
     const asleep = state.hibernated[targetId]
     if (asleep && Object.keys(links).some((key) => key in asleep)) {
       const rest = Object.fromEntries(Object.entries(asleep).filter(([key]) => !(key in links)))
       set({ hibernated: { ...state.hibernated, [targetId]: rest } })
     }
-    reportCodexSessions(targetId, state.entries[targetId] ?? [], bindings)
+    reportCodexSessions(targetId, entries, bindings)
     if (JSON.stringify(links) === JSON.stringify(state.links[targetId] ?? {})
       && JSON.stringify(bindings) === JSON.stringify(state.bindings[targetId] ?? {})) return
     set({ links: { ...state.links, [targetId]: links }, bindings: { ...state.bindings, [targetId]: bindings } })
@@ -404,6 +416,22 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
 useAgentTerminals.subscribe((next, previous) => {
   if (next.seen !== previous.seen) writeTerminalSeen(next.seen)
 })
+
+const pendingLists = new WeakMap<TargetStateEvent, { revision: number; request: Promise<{ terminals: TermInfo[] }> }>()
+
+/** 重启接回、后台队列、侧栏和终端面板同时读同一目标时只发一次请求。重连或终端变动后重新读取。 */
+export function listTerminals(targetId: string): Promise<{ terminals: TermInfo[] }> {
+  const connection = useTargets.getState().states[targetId]
+  if (connection?.state !== 'ready') return serverCall(targetId, 'term.list', {})
+  const { revision } = useAgentTerminals.getState()
+  const pending = pendingLists.get(connection)
+  if (pending?.revision === revision) return pending.request
+  const request = serverCall(targetId, 'term.list', {}).finally(() => {
+    if (pendingLists.get(connection)?.request === request) pendingLists.delete(connection)
+  })
+  pendingLists.set(connection, { revision, request })
+  return request
+}
 
 /** 终端里 Agent 的状态；没有时为 undefined。 */
 export function useTerminalStatus(targetId: string, termId: string | undefined): TermAgentStatus | undefined {
@@ -548,6 +576,7 @@ export function useAgentTerminalSync(): void {
   const cwd = useCodex((state) => state.currentCwd)
   const ready = useTargets((state) => (targetId ? state.states[targetId]?.state === 'ready' : false))
   const revision = useAgentTerminals((state) => state.revision)
+  const syncedRevision = useRef(revision)
 
   useEffect(() => {
     const stopActivity = onServerEvt<TermActivityEvt>('term.activity', (eventTargetId, { termId, busy, status, agent }) => {
@@ -583,13 +612,15 @@ export function useAgentTerminalSync(): void {
       clearTimeout(timer)
       let entries: AgentTerminalEntry[] | null = null
       try {
-        const { terminals } = await serverCall(targetId, 'term.list', {})
+        const { terminals } = await listTerminals(targetId)
+        if (!current) return
         entries = agentTerminalEntries(terminals)
         useAgentTerminals.getState().syncTerminals(targetId, terminals)
       } catch {
         // 旧版 Server 不支持终端或连接中断：保留上次结果，下次同步再试。
       }
       if (!current) return
+      syncedRevision.current = revision
       if (entries) useAgentTerminals.getState().setEntries(targetId, entries)
       const active = entries ?? useAgentTerminals.getState().entries[targetId] ?? []
       // 刷新所有运行着 Agent 终端的项目列表，不只当前项目：否则别的项目里的新终端会话一直停在「新对话」，点进去才更新。
@@ -608,7 +639,8 @@ export function useAgentTerminalSync(): void {
     const onVisible = () => {
       if (!document.hidden) void sync(true)
     }
-    void sync(revision > 0)
+    // 只为新的终端变动立即刷新各项目对话。来回切项目时仍同步终端，不重复刷新所有对话列表。
+    void sync(revision !== syncedRevision.current)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       current = false

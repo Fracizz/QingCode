@@ -6,7 +6,7 @@ import { t } from '@qn/protocol'
 import { findBrowserLoginFields } from '../shared/browserLoginForm'
 import { BROWSER_PREVIEW_ZOOM_LEVELS, browserPreviewZoomShortcut,
   type BrowserCredentialInput, type BrowserPreviewBounds, type BrowserPreviewEvent, type BrowserPreviewEventPayload,
-  type BrowserPreviewMarker, type BrowserPreviewNavigation, type BrowserPreviewZoomAction } from '../shared/browserPreview'
+  type BrowserPickerMode, type BrowserPreviewMarker, type BrowserPreviewNavigation, type BrowserPreviewZoomAction } from '../shared/browserPreview'
 import { fillBrowserCredential } from './browserCredentialFill'
 import { BrowserCredentials, browserCredentialOrigin, browserCredentialTarget } from './browserCredentials'
 import { cancelBrowserPicker, pickBrowserElement, restoreBrowserMarkers, showBrowserMarkers, type BrowserPickerResult } from './browserPreviewPicker'
@@ -18,7 +18,7 @@ const MAX_SCREENSHOT_EDGE = 1600
 const SCREENSHOT_TIMEOUT_MS = 1500
 const MAX_MARKERS = 50
 const CREDENTIAL_OFFER_TIMEOUT_MS = 120_000
-// 与文件面板的 HTML 预览上限一致；base64 后仍低于 Chromium 2 MiB 的 URL 长度上限。
+// 只限制网页预览运行的 HTML；base64 后仍低于 Chromium 2 MiB 的 URL 长度上限。
 const MAX_DOCUMENT_BYTES = 1024 * 1024
 
 function isCredentialId(value: unknown): value is string {
@@ -34,9 +34,16 @@ function readMarkers(value: unknown): BrowserPreviewMarker[] | null {
   const markers: BrowserPreviewMarker[] = []
   for (const item of value as unknown[]) {
     if (!item || typeof item !== 'object') return null
-    const { selector, label } = item as Partial<BrowserPreviewMarker>
-    if (typeof selector !== 'string' || !selector || selector.length > 500 || typeof label !== 'string' || label.length > 8) return null
-    markers.push({ selector, label })
+    const { label } = item as Partial<BrowserPreviewMarker>
+    if (typeof label !== 'string' || label.length > 8) return null
+    if ('region' in item) {
+      const region = readBounds(item.region)
+      if (!region) return null
+      markers.push({ region, label })
+    } else {
+      if (!('selector' in item) || typeof item.selector !== 'string' || !item.selector || item.selector.length > 500) return null
+      markers.push({ selector: item.selector, label })
+    }
   }
   return markers
 }
@@ -283,7 +290,7 @@ class DesktopBrowserPreview {
     this.updateBounds()
   }
 
-  setSelecting(selecting: boolean, accent: string, hint: string): boolean {
+  setSelecting(selecting: BrowserPickerMode | false, accent: string, hint: string): boolean {
     if (!selecting) {
       this.cancelSelection(true)
       return true
@@ -293,7 +300,7 @@ class DesktopBrowserPreview {
     const selection = Symbol()
     this.selection = selection
     this.contents.focus()
-    void this.finishSelection(selection, accent, hint)
+    void this.finishSelection(selection, accent, hint, selecting)
     return true
   }
 
@@ -399,9 +406,9 @@ class DesktopBrowserPreview {
     this.report({ type: 'selection-cancelled' })
   }
 
-  private async finishSelection(selection: symbol, accent: string, hint: string): Promise<void> {
+  private async finishSelection(selection: symbol, accent: string, hint: string, mode: BrowserPickerMode): Promise<void> {
     const item: BrowserPickerResult | null = await this.contents.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [
-      { code: `(${pickBrowserElement.toString()})(${JSON.stringify(accent)}, ${JSON.stringify(hint)})` },
+      { code: `(${pickBrowserElement.toString()})(${JSON.stringify(accent)}, ${JSON.stringify(hint)}, ${JSON.stringify(mode)})` },
     ]).catch(() => null)
     if (this.selection !== selection) return
     if (!item) {
@@ -411,7 +418,7 @@ class DesktopBrowserPreview {
       return
     }
     const { bounds, ...details } = item
-    const screenshot = await this.capture(bounds).catch(() => undefined)
+    const screenshot = await this.capture(bounds, selection).catch(() => undefined)
     void this.contents.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: `(${restoreBrowserMarkers.toString()})()` }]).catch(() => {})
     if (this.selection !== selection) return
     this.selection = null
@@ -419,13 +426,17 @@ class DesktopBrowserPreview {
     this.report({ type: 'selection', selection: { ...details, ...(screenshot ? { screenshot } : {}) } })
   }
 
-  private async capture(bounds: BrowserPreviewBounds): Promise<string | undefined> {
+  private async capture(bounds: BrowserPreviewBounds, selection: symbol): Promise<string | undefined> {
     const { width, height } = this.view.getBounds()
     const rect = clipBounds(bounds, width, height, this.contents.getZoomFactor())
     if (!rect) return undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), SCREENSHOT_TIMEOUT_MS) })
-    const image = await Promise.race([this.contents.capturePage(rect), timeout]).finally(() => clearTimeout(timer))
+    // 移除选框后合成器可能仍保留上一帧。等一次完整的绘制周期，再截取无标记的画面。
+    const capture = this.contents.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{
+      code: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
+    }]).then(() => this.selection === selection ? this.contents.capturePage(rect) : undefined)
+    const image = await Promise.race([capture, timeout]).finally(() => clearTimeout(timer))
     if (!image || image.isEmpty()) return undefined
     const size = image.getSize()
     const scale = MAX_SCREENSHOT_EDGE / Math.max(size.width, size.height)
@@ -490,7 +501,7 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null,
     if (action === 'in' || action === 'out' || action === 'reset') active(event, owner)?.zoom(action)
   })
   ipcMain.handle('browser-preview:select', (event, owner: unknown, selecting: unknown, accent: unknown, hint: unknown) =>
-    typeof selecting === 'boolean' && (active(event, owner)?.setSelecting(selecting,
+    (selecting === false || selecting === 'element' || selecting === 'region') && (active(event, owner)?.setSelecting(selecting,
       typeof accent === 'string' && accent.length < 128 ? accent : '',
       typeof hint === 'string' && hint.length <= 200 ? hint : '') ?? false))
   ipcMain.handle('browser-preview:markers', (event, owner: unknown, markers: unknown, accent: unknown) => {

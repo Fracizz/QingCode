@@ -234,3 +234,33 @@ it('选中未连接的远程目标时可直接连接，默认 Agent 已停用时
     vi.unstubAllGlobals()
   }
 })
+
+it('按目标机保存 Claude 对话模式，未设置时选中终端聊天', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousTargets = useTargets.getState()
+  const previousSettings = useSettings.getState()
+  useTargets.setState({
+    loaded: true,
+    targets: [{ id: 'local', kind: 'local', name: '本机' }],
+    states: {},
+    selectedId: 'local',
+  })
+  useSettings.setState({ loaded: true, settings: defaultAppSettings(), update })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<AgentSection visible={(id) => id === 'terminalView'} searching={false} />))
+    const group = host.querySelector<HTMLElement>('[aria-label="Claude 对话模式"]')!
+    const options = Array.from(group.querySelectorAll('button'))
+    expect(options.map((item) => item.textContent)).toEqual(['终端', '终端聊天', 'SDK'])
+    expect(options.map((item) => item.getAttribute('aria-checked') ?? item.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false'])
+    await act(() => options[2]!.click())
+    expect(update).toHaveBeenCalledExactlyOnceWith({ agents: { local: { claude: { terminalView: 'sdk' } } } })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(previousTargets, true)
+    useSettings.setState(previousSettings, true)
+    vi.unstubAllGlobals()
+  }
+})

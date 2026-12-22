@@ -1,4 +1,3 @@
-import { agentChatEnabled } from '@qn/protocol'
 import { agentLabel, t, translateMessage } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 
@@ -84,24 +83,6 @@ export function preferredAgent(
     for (const agent of enabled) if (statuses[agent]?.state !== 'unavailable') return agent
   }
   return enabled[0] ?? DEFAULT_AGENT
-}
-
-/** 按当前目标的选择判断草稿与侧聊是否可用。 */
-type ChatPreferences = Partial<Record<AgentKind, { terminalView?: string }>>
-
-export function chatAgents(agents: readonly AgentKind[] = AGENTS, preferences?: ChatPreferences): AgentKind[] {
-  return agents.filter((agent) => agentChatEnabled(agent, preferences?.[agent]))
-}
-
-/** 草稿使用的 Agent：只在可对话的 Agent 中选；目标上没有启用可对话的 Agent 时退回全部可对话 Agent 的首选。 */
-export function preferredChatAgent(
-  statuses: Partial<Record<AgentKind, AgentAvailability>> | undefined,
-  chosen?: AgentKind,
-  enabled: readonly AgentKind[] = AGENTS,
-  preferences?: ChatPreferences,
-): AgentKind {
-  const chat = chatAgents(enabled, preferences)
-  return preferredAgent(statuses, chosen, chat.length ? chat : chatAgents())
 }
 
 export function availabilityReason(agent: AgentKind, status: AgentAvailability | undefined): string {

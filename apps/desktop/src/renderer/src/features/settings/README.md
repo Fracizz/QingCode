@@ -66,7 +66,7 @@ type AppSettingsPatch = {
 |---|---|
 | `general.sendKey` | 输入框 `Composer` 决定 Enter / Ctrl+Enter 的发送与换行行为 |
 | `general.restoreLastTargetOnStartup` | 桌面启动时默认打开本机。开启此项后，切换到上次使用的远程目标。退出前正在看的对话位于会自动连接的 SSH 主机时，无论此项是否开启都会切过去并打开对话。关闭了自动连接的 SSH 主机跳过恢复。此项默认关闭 |
-| `defaultAgents[targetId]` | 「设置 → Agent」和草稿输入框共用同一份默认选项。补丁传 `null` 恢复该目标的自动选择。手机通过 `mobile.agents` 读取 |
+| `defaultAgents[targetId]` | 「设置 → 智能体」和草稿输入框共用同一份默认选项。补丁传 `null` 恢复该目标的自动选择。手机通过 `mobile.agents` 读取 |
 | `general.density` | 写入 `html[data-density="comfortable"\|"compact"]`，**只提供 token 钩子**；具体间距/字号覆盖写在 `styles.css`（本卡不改）。store 在 `load()` 与 `update()` 时自动设置 |
 | `agents[targetId][agent].enabled` | 新建会话的 Agent 选择器过滤：关闭后不出现 |
 | `agents[...].path` | 传给 server：Codex `codex.open { codexPath }`、Claude `codex.open { claudePath, agent:'claude' }`、pi `codex.open { piPath, agent:'pi' }`（T22 的 `piPath` 由并行任务卡添加） |
@@ -86,10 +86,10 @@ type AppSettingsPatch = {
 - 新增 `settings.json` 字段会随 `sanitizeAppSettings` 自动导出。若它能放宽权限或指定可执行文件，要在 `mergeImportedSettings` 里受 `keepTrust` 控制。
 - 新增 `localStorage` 偏好要在 `configPreferences.ts` 登记，值里含连接或项目 id 的放入对应列表以便换算。
 
-## 移动端访问 / 关于
+## 远程访问 / 关于
 
 - 软件更新并入关于页，由 `UpdateSettings` 渲染手动检查按钮和自动检查开关。搜索时只显示命中的设置行。
-- 侧栏和命令面板的「移动端访问」入口打开设置页的移动端访问分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
+- 侧栏和命令面板的「远程访问」入口打开设置页的远程访问分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
 - 关于页写明「QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号」（合规 §5），并给出开源组件占位。
 - 登录说明是静态文案。Codex 使用 `codex login`。Claude 在目标机上的官方 `claude` 中运行 `/login`。pi 在官方程序中完成提供方配置，且标注「pi 不经审批直接执行工具」。设置页不读取凭据或提供登录入口。
 

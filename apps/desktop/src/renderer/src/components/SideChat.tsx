@@ -1,9 +1,9 @@
 import { useQuestionPanel } from './QuestionPanel'
-import { useAttention } from '../store/threadAttention'
+import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
 import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { ChevronDown, GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
+import { GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ItemView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, subagentAvatars, t, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
@@ -12,7 +12,6 @@ import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useTurnStall } from '../lib/useTurnStall'
-import { annotationExcerpt, type Annotation } from '../lib/annotations'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { threadKey, type ThreadSummary } from '../lib/threads'
 import { hasPendingSubmission, needsTurnProgress, showsRunningCommand, streamingReplyId } from '../lib/turnGroups'
@@ -43,6 +42,7 @@ import { SendQueue } from './SendQueue'
 import { ChatInputArea, ChatSideHeader } from './ChatLayout'
 import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
+import { SideQuotes } from './SideQuotes'
 import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
 import { useChatDraft } from './useChatDraft'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
@@ -161,7 +161,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
   const reported = useAttention((snapshot) => chat ? snapshot[chat.targetId]
     ?.find((entry) => entry.agent === chat.agent && entry.threadId === chat.threadId)?.questions ?? 0 : 0)
+  const dismissed = useDismissedQuestions(chat)
   const questions = useQuestionPanel({
+    dismissed, dismiss: async (ids) => { if (chat) await dismissQuestions(chat, ids) },
     scope: chatKey ?? '', width: contentWidthClassName, items, approvals, queue: questionQueue, reported,
     asyncEnabled: !!chat && AGENT_CAPABILITIES[chat.agent].asyncQuestions,
     submitting: (id) => !!approvalSubmissions?.has(id),
@@ -374,19 +376,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           sideScope={{ key: ownerKey, targetId: sideTargetId, cwd: side.cwd, threadId: sideThreadId, draftAccess: accessMode }}
           autoFocus
           annotationCount={editing ? 0 : annotationCount}
-          context={!editing && side.annotations.length > 0 && (
-            <ul aria-label={t('引用上下文')} className="qn-scroll max-h-[min(8rem,22cqh)] space-y-1.5 overflow-y-auto px-3 pt-3">
-              {side.annotations.map((annotation) => (
-                <SideQuote
-                  key={annotation.id}
-                  annotation={annotation}
-                  disabled={side.busy}
-                  onEdit={(quote) => editSideAnnotation(annotation.id, quote)}
-                  onRemove={() => removeSideAnnotation(annotation.id)}
-                />
-              ))}
-            </ul>
-          )}
+          context={!editing && <SideQuotes annotations={side.annotations} disabled={side.busy} onEdit={editSideAnnotation} onRemove={removeSideAnnotation} />}
           toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}
           onSend={(text, mode) => questions.guard(() => submit(text, mode))}
           continueAction={editing ? undefined : continueAction}
@@ -459,39 +449,5 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           )} />
       )}
     </aside>
-  )
-}
-
-function SideQuote({ annotation, disabled, onEdit, onRemove }: {
-  annotation: Annotation
-  disabled: boolean
-  onEdit: (quote: string) => void
-  onRemove: () => void
-}) {
-  const excerpt = annotationExcerpt(annotation) || t('空引用')
-  return (
-    <li className="relative rounded-lg bg-qn-panel">
-      <details className="qn-details group">
-        <summary className="group/disclosure flex list-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-9 text-ui-sm text-qn-muted focus-visible:outline-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
-          <Quote size={13} className="shrink-0" aria-hidden />
-          <span className="shrink-0 font-medium text-qn-text">{t('引用')}</span>
-          <span className="flex-1 truncate">{excerpt}</span>
-          <ChevronDown size={13} className="ml-auto shrink-0 group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
-        </summary>
-        <div className="border-t border-qn-border p-2">
-          <textarea
-            aria-label={t('编辑引用文字')}
-            className="qn-input qn-scroll block max-h-24 min-h-10 resize-none bg-qn-panel [field-sizing:content]"
-            value={annotation.quote}
-            disabled={disabled}
-            onChange={(event) => onEdit(event.target.value)}
-          />
-          {annotation.comment && <p className="mt-1.5 whitespace-pre-wrap text-ui text-qn-muted [overflow-wrap:anywhere]">{annotation.comment}</p>}
-        </div>
-      </details>
-      <IconButton label={t('移除引用 {excerpt}', { excerpt })} size="sm" tooltip={false} className="absolute top-1 right-1" disabled={disabled} onClick={onRemove}>
-        <X size={13} />
-      </IconButton>
-    </li>
   )
 }

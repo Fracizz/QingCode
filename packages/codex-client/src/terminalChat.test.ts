@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
-import { claudePrompt, createTerminalChat, terminalCompactAction, terminalChatItems, terminalCommandOptions, terminalInputHints, terminalSubmittingId,
+import { claudePrompt, createTerminalChat, terminalCompactAction, terminalChatItems, terminalCommandOptions, terminalForkPointAt, terminalForkPoints, terminalInputHints, terminalSubmittingId,
   type TerminalChatRpc, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
 
@@ -38,6 +38,27 @@ function fixture(subscribe?: TerminalChatRpc['subscribe'], initial?: TerminalCha
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('每轮的最终回复都可指定位置分支，最近一轮继承完整会话，旧目标只保留最近一条', () => {
+  const uuid = (n: number) => `${n}0000000-0000-4000-8000-000000000000`
+  const reply = (n: number) => ({ kind: 'agent' as const, id: `${uuid(n)}:block:0`, text: `回复 ${n}`, streaming: false })
+  const user = (id: string) => ({ kind: 'user' as const, id, text: id })
+  const state = {
+    history: { hasUser: true, editable: new Set() }, loading: false, error: null, working: false, blocked: false, forkFromReply: true,
+    items: [user('u1'), reply(1), { ...user('steer'), steering: 'currentTurn' }, reply(2), user('u2'), user('u3'), reply(3)],
+  } as unknown as TerminalChatState
+  const points = (extra: Partial<TerminalChatState> = {}) => terminalForkPoints({ ...state, ...extra }).map(({ replyId, at }) => [replyId, at])
+  expect(points()).toEqual([[reply(2).id, uuid(2)], [reply(3).id, undefined]])
+  // 之后还有新提问时，最近完成的回复也要指定位置，否则会带上未完成的一轮。
+  const running = { working: true, items: [...state.items, user('u4'), reply(4)] }
+  expect(points(running)).toEqual([[reply(2).id, uuid(2)], [reply(3).id, uuid(3)]])
+  expect(points({ ...running, forkFromReply: false })).toEqual([[reply(3).id, undefined]])
+
+  const at = (id: string) => terminalForkPointAt({ ...state, ...running }, id)
+  // 引用一轮里的任意消息都从该轮的最终回复分支，没有回复的一轮取前一轮。
+  expect([at('u1'), at(reply(1).id), at('u2'), at('u3'), at(reply(4).id)]).toEqual([uuid(2), uuid(2), uuid(2), uuid(3), undefined])
+  expect(terminalForkPointAt({ ...state, forkFromReply: false }, 'u1')).toBeUndefined()
+})
 
 it('正在生成的回复先于会话文件显示，写入后在同一次更新里换成正式消息', async () => {
   vi.useFakeTimers()
@@ -3385,5 +3406,118 @@ describe('停止终端聊天里的后台任务', () => {
     expect(state().canStopTask).toBeFalsy()
     expect(keys).toEqual([])
     chat.dispose()
+  })
+})
+
+describe('编辑终端聊天的历史消息', () => {
+  const border = '▔'.repeat(60)
+  /** 按 CLI 2.1.354 的实际表现模拟回退菜单：恢复后把原文退回输入框，新提问写入后才在记录里标出回退点。 */
+  function rewinding(texts: string[], { options = ['Restore code and conversation', 'Restore conversation', 'Never mind'],
+    message = (text: string) => text, listed = texts, reject = 0 } = {}) {
+    const entries = texts.flatMap((text, index): TerminalChatReadResult['entries'] => [
+      { id: `u${index}`, kind: 'user', text }, { id: `a${index}`, kind: 'assistant', text: `回复 ${index}` }])
+    const page: TerminalChatReadResult = { entries, after: 'end', writable: true, revision: '0', rewindPicker: true, rewindTo: true,
+      stashPrompt: true, deliveryCheck: true, status: { state: 'idle', source: 'hook' } }
+    let live = [...listed]
+    let view: 'prompt' | 'list' | 'confirm' = 'prompt'
+    let draft = ''
+    let cursor = 0
+    let option = 0
+    let seq = 1
+    const keys: string[] = []
+    const draw = () => view === 'prompt' ? lines(draft) : view === 'list'
+      ? [border, '  Rewind', '', '  Restore the code and/or conversation to the point before…', '',
+        ...live.flatMap((text, index) => [`  ${index === cursor ? '❯' : ' '} ${text}`, '    No code changes', '']),
+        `  ${cursor === live.length ? '❯' : ' '} (current)`, '', '  ↑/↓ to navigate · enter to continue · esc to cancel']
+      : [border, '  Rewind', '', '  Restore to the point before you sent this message:', '', `  │ ${message(live[cursor]!)}`, '  │ (31s ago)', '',
+        ...options.map((text, index) => `  ${index === option ? '❯' : ' '} ${index + 1}. ${text}`), '', '  enter to confirm · esc to go back']
+    const input = vi.fn(async (params: TerminalChatInputParams) => {
+      const { action } = params
+      expect(params.revision).toBe(page.revision)
+      if (action.startsWith('rewind')) {
+        if (reject-- > 0) { seq += 1; throw Object.assign(new Error('旧画面'), { code: 'params' }) }
+        expect(params.screenSeq).toBe(seq)
+        keys.push(action)
+      }
+      if (action === 'command' || action === 'paste') draft += params.text
+      if (action === 'submit') {
+        keys.push(`submit ${draft}`)
+        if (draft === '/rewind') { view = 'list'; cursor = live.length } else {
+          page.submitted = params.sendId
+          page.entries = [{ id: 'edited', kind: 'user', text: draft }]
+          page.after = 'edited'
+          page.rewindFrom = `u${live.length}`
+          live.push(draft)
+        }
+        draft = ''
+      }
+      if (action === 'rewindUp') cursor = Math.max(0, cursor - 1)
+      if (action === 'rewindOpen') { view = 'confirm'; option = 0 }
+      if (action === 'rewindDown') option += 1
+      if (action === 'rewindRestore') { keys.push(options[option]!); draft = live[cursor]!; live = live.slice(0, cursor); view = 'prompt' }
+      if (action === 'rewindClear') draft = ''
+      if (action === 'rewindClose') view = view === 'confirm' ? 'list' : 'prompt'
+      seq += 1
+      page.revision += '1'
+      return { revision: page.revision }
+    })
+    let state!: TerminalChatState
+    const chat = createTerminalChat({ input, screenSeq: () => seq,
+      read: async ({ after }) => after === page.after ? { ...page, entries: [], rewindFrom: undefined } : { ...page } },
+    draw, (next) => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    return { chat, page, keys, state: () => state, texts: () => state.items.flatMap((item) => 'text' in item ? [item.text] : []),
+      relist: (next: string[]) => { live = next } }
+  }
+  const finish = async (result: Promise<boolean>) => {
+    let value: boolean | undefined
+    void result.then((next) => { value = next })
+    for (let i = 0; i < 600 && value === undefined; i++) await vi.advanceTimersByTimeAsync(50)
+    return value
+  }
+
+  it('退回到这条消息之前，只恢复对话，再发送新正文并撤下旧的一轮', async () => {
+    vi.useFakeTimers()
+    const f = rewinding(['甲', '拉取代码 /commit-push all 打包', '丙'], { reject: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.state().canRewindTo).toBe(true)
+    expect(await finish(f.chat.resend!('u1', '改后'))).toBe(true)
+    expect(f.keys).toEqual(['submit /rewind', 'rewindUp', 'rewindUp', 'rewindOpen', 'rewindDown', 'rewindRestore', 'Restore conversation',
+      'rewindClear', 'submit 改后'])
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(f.texts()).toEqual(['甲', '回复 0', '改后'])
+    expect(f.state().error).toBeNull()
+    f.chat.dispose()
+  })
+
+  it.each([
+    ['菜单里没有这条消息', { listed: ['甲', '丁'] }, ['rewindUp', 'rewindUp', 'rewindClose']],
+    ['确认页正文不符', { message: () => '别的消息' }, ['rewindUp', 'rewindOpen', 'rewindClose', 'rewindClose']],
+    ['只能连代码一起恢复', { options: ['Restore code and conversation', 'Never mind'] }, ['rewindUp', 'rewindOpen', 'rewindClose', 'rewindClose']],
+  ])('%s时收起菜单并提示，不恢复也不发送', async (_, options, keys) => {
+    vi.useFakeTimers()
+    const f = rewinding(['甲', '乙'], options)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(f.chat.resend!('u1', '改后'))).toBe(false)
+    expect(f.keys).toEqual(['submit /rewind', ...keys])
+    expect(f.state().error).toContain('对话没有变化')
+    expect(f.texts()).toEqual(['甲', '回复 0', '乙', '回复 1'])
+    f.chat.dispose()
+  })
+
+  it('对话已退回过时直接发送；输入框有内容或旧版目标不开放', async () => {
+    vi.useFakeTimers()
+    const f = rewinding(['甲', '乙'], { listed: ['甲'] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(f.chat.resend!('u1', '改后'))).toBe(true)
+    expect(f.keys).toEqual(['submit /rewind', 'rewindUp', 'rewindClose', 'submit 改后'])
+    f.chat.dispose()
+    const old = rewinding(['甲'])
+    delete old.page.rewindTo
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(old.state().canRewindTo).toBe(false)
+    expect(await finish(old.chat.resend!('u0', '改后'))).toBe(false)
+    expect(old.keys).toEqual([])
+    old.chat.dispose()
   })
 })

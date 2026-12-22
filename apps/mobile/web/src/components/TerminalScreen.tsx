@@ -52,7 +52,7 @@ type ChatView = {
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   onTerminal: () => void
   onUnsupported: () => void
-  onContinueInNewChat?: () => void
+  onContinueInNewChat?: (forkAt?: string) => void
   /** 排队消息「新对话开始 / 新对话继续」。 */
   queueNewChat?: TerminalQueueNewChat
   onStartupSettled?: () => void

@@ -37,7 +37,7 @@ type Reply = { id: number } & ({ result: unknown } | { error: string })
  * SDK 的独立历史接口读取调用方环境。复用 daemon 入口启动常驻 worker，避免改动共享环境或解析历史文件。
  * 每次请求都新建 worker 的话，仅加载 SDK 就要 150ms 以上，打开历史对话会明显变慢，因此一个配置目录只起一个。
  */
-export function isolatedClaudeSessionReader(directory: string): IsolatedClaudeSessionReader {
+export function isolatedClaudeSessionReader(directory?: string): IsolatedClaudeSessionReader {
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
   let worker: Worker | null = null
   let counter = 0

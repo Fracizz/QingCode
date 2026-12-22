@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useSettings } from '../features/settings/settingsStore'
 import { subscribeOpen } from '../features/workspace/openers'
+import { ChatTranscript } from './ChatTranscript'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
 import { TurnStartContext } from './TurnElapsed'
 import { useChatHistory } from './useChatHistory'
@@ -760,6 +761,28 @@ it('回复完成时间交给正文下方的操作条，工作摘要不显示时�
   } finally {
     await act(() => root.unmount())
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('切换会话时同名工作组不会沿用旧会话的展开状态或加载新会话的详情', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const render = (chat: string) => act(() => root.render(<ChatTranscript messageKeyPrefix={chat} entries={[
+    { kind: 'work', key: 'same-id', durationMs: 1000, entries: [
+      { kind: 'item', key: 'notes', item: { kind: 'agent', id: 'notes', text: '**' + chat + '**', streaming: false } },
+    ] },
+  ]} />))
+  try {
+    await render('a')
+    await toggle(host.querySelector('summary')!)
+    expect(host.querySelector('strong')?.textContent).toBe('a')
+    await render('b')
+    expect(host.querySelector('details')?.open).toBe(false)
+    expect(host.querySelector('strong')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
     vi.unstubAllGlobals()
   }
 })

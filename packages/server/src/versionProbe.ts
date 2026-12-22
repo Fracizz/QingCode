@@ -4,6 +4,7 @@
  * 输出只用于提取版本号，stderr 丢弃不进日志（可能含用户环境信息）。
  */
 import { spawn } from 'node:child_process'
+import { withCompanionNode } from './nodePath'
 
 export interface VersionCommand {
   command: string
@@ -28,6 +29,7 @@ export function readVersionAsync(spec: VersionCommand, timeoutMs = DEFAULT_TIMEO
     let child: ReturnType<typeof spawn>
     try {
       child = spawn(spec.command, [...(spec.args ?? []), '--version'], {
+        env: withCompanionNode(process.env, spec.command),
         windowsHide: true,
         shell: spec.shell ?? false,
         stdio: ['ignore', 'pipe', 'ignore'],

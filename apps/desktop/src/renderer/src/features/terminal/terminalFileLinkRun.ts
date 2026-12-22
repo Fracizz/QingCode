@@ -1,5 +1,5 @@
 // 执行终端文件链接的操作；手势与可用操作的判断在 terminalFileLinkActions.ts。
-import { basename, dirname, MAX_HTML_PREVIEW_BYTES, t, translateMessage, type FileLocation } from '@qn/codex-client'
+import { basename, dirname, MAX_HTML_RUN_BYTES, t, translateMessage, type FileLocation } from '@qn/codex-client'
 import { friendlyError } from '../../lib/errors'
 import { openBrowserPreview } from '../../store/browserPreview'
 import { useTargets } from '../../store/targets'
@@ -21,8 +21,8 @@ const notice = (message: string) => useTargets.setState({ notice: message })
 /** 读取目标机上的 HTML 交给网页预览运行；与文件面板「在网页预览中运行」同一上限。 */
 async function runInWebPreview(context: TerminalFileLinkRunContext, path: string): Promise<void> {
   try {
-    const file = await serverCall(context.targetId, 'fs.read', { path, length: MAX_HTML_PREVIEW_BYTES })
-    if (file.binary || file.truncated || file.size > MAX_HTML_PREVIEW_BYTES) {
+    const file = await serverCall(context.targetId, 'fs.read', { path, length: MAX_HTML_RUN_BYTES })
+    if (file.binary || file.truncated || file.size > MAX_HTML_RUN_BYTES) {
       notice(t('文件超过 1 MiB 或不是文本，无法在网页预览中运行'))
       return
     }

@@ -4,7 +4,7 @@ type Point = { x: number; y: number }
 type Finder = Point & { module: number; count: number }
 type DarkPixel = (x: number, y: number) => boolean
 type Image = Pick<ImageData, 'data' | 'height' | 'width'>
-type WebBarcodeDetector = new (options: { formats: string[] }) => { detect(file: Blob): Promise<Array<{ rawValue: string }>> }
+type WebBarcodeDetector = new (options: { formats: string[] }) => { detect(image: Blob | HTMLCanvasElement): Promise<Array<{ rawValue: string }>> }
 
 function finderModule(runs: readonly number[]): number {
   const unit = runs.reduce((sum, length) => sum + length, 0) / 7
@@ -175,6 +175,34 @@ export function scanWebQr(image: Image): string | null {
     }
   }
   return null
+}
+
+/** 逐帧识别画面中央的正方形区域；系统识别器较慢且可能不可用，只在后台辅助，结果留给下一帧返回。 */
+export function createFrameScanner(accepts: (value: string) => boolean): (video: HTMLVideoElement) => string | null {
+  const Detector = (window as Window & { BarcodeDetector?: WebBarcodeDetector }).BarcodeDetector
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  let detecting = false
+  let detected: string | null = null
+  let frame = 0
+  return (video) => {
+    if (detected !== null) return detected
+    const side = Math.min(video.videoWidth, video.videoHeight)
+    if (!context || side === 0) return null
+    // 交替使用两种尺寸：大图看清密集的码，小图抹平拍屏幕时的摩尔纹。
+    const size = Math.min(side, frame++ % 2 ? 480 : 800)
+    canvas.width = size
+    canvas.height = size
+    context.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, size, size)
+    if (Detector && !detecting) {
+      detecting = true
+      void Promise.resolve().then(() => new Detector({ formats: ['qr_code'] }).detect(canvas))
+        .then((codes) => { detected = codes.find(({ rawValue }) => accepts(rawValue))?.rawValue ?? null })
+        .catch(() => {})
+        .finally(() => { detecting = false })
+    }
+    return scanWebQr(context.getImageData(0, 0, size, size))
+  }
 }
 
 export async function readWebQrFile(file: File, accepts: (value: string) => boolean): Promise<string | null> {

@@ -1,0 +1,42 @@
+import { t } from '../../protocol/src/i18n'
+
+export const MAX_HTML_PREVIEW_BYTES = 10 * 1024 * 1024
+export const MAX_HTML_RUN_BYTES = 1024 * 1024
+export const HTML_READ_CHUNK_BYTES = 1024 * 1024
+
+type HtmlChunk = {
+  content: string
+  size: number
+  offset: number
+  length: number
+  mtimeMs?: number
+  encoding: 'utf8' | 'base64'
+  truncated: boolean
+  binary: boolean
+}
+
+/** 只自动补全上限内的 HTML。保留首段的 BOM、源编码等信息，按原始字节偏移续读。 */
+export async function completeHtmlRead<T extends HtmlChunk>(
+  first: T,
+  read: (offset: number) => Promise<T>,
+  current: () => boolean,
+): Promise<T> {
+  if (!first.truncated || first.binary || first.encoding !== 'utf8' || first.size > MAX_HTML_PREVIEW_BYTES) return first
+  const parts: string[] = []
+  let offset = 0
+  let chunk = first
+  while (true) {
+    if (!current()) return first
+    if (chunk.binary || chunk.encoding !== first.encoding || chunk.size !== first.size ||
+        chunk.mtimeMs !== first.mtimeMs || chunk.offset !== offset || !Number.isSafeInteger(chunk.length) ||
+        chunk.length <= 0 || offset + chunk.length > first.size ||
+        chunk.truncated !== (offset + chunk.length < first.size)) {
+      throw new Error(t('读取期间文件发生变化或内容不完整，请重新打开'))
+    }
+    parts.push(chunk.content)
+    offset += chunk.length
+    if (!chunk.truncated) break
+    chunk = await read(offset)
+  }
+  return { ...first, content: parts.join(''), length: offset, truncated: false }
+}

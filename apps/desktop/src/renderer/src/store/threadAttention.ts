@@ -10,6 +10,19 @@ export function observedFailureAt(targetId: string, agent: AgentKind, threadId: 
   return cache.getSnapshot()[targetId]?.find((entry) => entry.agent === agent && entry.threadId === threadId)?.failedAt
 }
 
+type ChatThread = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { targetId: string }
+const NONE: readonly string[] = []
+
+export function useDismissedQuestions(chat: ChatThread | null | undefined): readonly string[] {
+  return useSyncExternalStore(cache.subscribe, () => chat ? cache.dismissedQuestions(chat.targetId, chat) : NONE)
+}
+
+/** 关闭异步提问，电脑和手机同步。旧版目标服务不支持时抛出错误。 */
+export async function dismissQuestions({ targetId, agent, threadId }: ChatThread, questionIds: string[]): Promise<void> {
+  await call('server.req', { targetId, method: 'thread.attention.dismiss', params: { agent, threadId, questionIds } })
+  cache.dismiss(targetId, { agent, threadId }, questionIds)
+}
+
 export function startThreadAttention(): () => void {
   const ready = new Set<string>()
   const refresh = (targetId: string) => void cache.refresh(targetId, () =>

@@ -1,5 +1,6 @@
 import { TerminalCommandPanel } from './TerminalCommandPanel'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from './TerminalQueue'
+import { TerminalQueueImages } from './TerminalQueueImages'
 import { useTerminalHistory } from './TerminalHistoryActions'
 import { openAgentTerminal } from './agentConversation'
 import { threadListFor } from '../../store/codexState'
@@ -9,7 +10,7 @@ import {
   basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
-  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
+  takeTerminalDraft, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -17,6 +18,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
 import { AnnotationBar } from '../../components/AnnotationBar'
+import { SideQuotes } from '../../components/SideQuotes'
 import { ChatHistoryWindow, ChatReadingArea } from '../../components/ChatReadingArea'
 import { CHAT_SURFACE_CLASS, CHAT_TITLE_CLASS, ChatHeaderTools, ChatInputArea, ChatMainHeaderFrame } from '../../components/ChatLayout'
 import { ContextCompactAction, ContextUsagePopover } from '../../components/ContextUsageDetails'
@@ -43,6 +45,7 @@ import { sessionKey } from '../../lib/agents'
 import { threadKey } from '../../lib/threads'
 import { useCodex, type SendMode } from '../../store/codex'
 import { useModels } from '../../store/models'
+import { useCwdUntrusted } from '../../store/projectTrust'
 import { AccessOptionsMenu } from '../access/AccessMenu'
 import { useSetting } from '../settings/settingsStore'
 import { TurnDeliveryCard } from '../turnDelivery/TurnDeliveryCard'
@@ -69,7 +72,6 @@ import { appendComposerSeed } from './terminalComposerModel'
 import { useRememberTerminalModel } from './terminalModelPrefs'
 import { useTerminalHistoryFill } from './useTerminalHistoryFill'
 import { appendTerminalDraft, awaitsTerminalAutoSend, finishTerminalAutoSend, requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
-import { terminalQuoteText } from '../composer/projectMention'
 import { terminalLocalCommands, type TerminalLocalCommand } from './terminalLocalCommands'
 import { copyText } from '../../lib/clipboard'
 import { useDock } from '../../store/dock'
@@ -166,13 +168,16 @@ export function TerminalChatPane({
     else if (next !== previous) replaceTerminalDraft(unmountedKey.current, previous, next)
   }
   const { text: draftText, attachments, annotations = [] } = draft
+  const removeAnnotation = (id: string) => setDraft((current) => ({
+    ...current, annotations: current.annotations?.filter((item) => item.id !== id),
+  }))
   // 输入框保留原文，判断和发送都用补过空格的正文。
   const text = separateTerminalSkillArgs(draftText, state?.skills)
   useEffect(() => {
     if (!seed || appliedSeeds.has(seed)) return
     appliedSeeds.add(seed)
     const { text, attachments, annotations } = draftRef.current
-    setDraft((current) => appendTerminalDraft(current, { text: seed.text, files: seed.files ?? [] }, `seed-${seed.id}-`))
+    setDraft((current) => appendTerminalDraft(current, { text: seed.text, files: seed.files ?? [], annotations: seed.annotations }, `seed-${seed.id}-`))
     // 侧聊里已有未发送的内容时只追加，不替用户一并发出。
     if (seed.send && !text.trim() && !attachments.length && !annotations?.length) requestTerminalAutoSend(draftKey, storedTerminalDraft(draftRef.current))
     textarea.current?.focus()
@@ -369,13 +374,15 @@ export function TerminalChatPane({
   const messageOptions = useMemo(() => (item: ItemView) => ({
     ...history.message(item), onOpenRewindMenu: history.rewind,
   }), [history])
-  const decision = visible && ready && ptyWritable ? state?.decision : undefined
+  // 用户在 QingCode 选了不信任的项目，不在聊天里提供 Claude 的信任选项。
+  const untrusted = useCwdUntrusted(targetId, projectCwd || cwd)
+  const decision = visible && ready && ptyWritable && !(untrusted && state?.decision?.trust) ? state?.decision : undefined
   const waitingForUser = !decision && (state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question')
   const forkTitle = useCallback(() => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
     .find((thread) => thread.id === sessionId && thread.agent === agent)?.title, [targetId, projectCwd, cwd, sessionId, agent])
-  const openFork = useCallback((initialView?: 'chat', draft?: TerminalQueueItem) => {
+  const openFork = useCallback((initialView?: 'chat', draft?: TerminalQueueItem, forkAt?: string) => {
     const seed = draft ? { draft: draft.text, draftFiles: draft.images } : {}
-    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, forkTitle(),
+    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true, ...(forkAt ? { forkAt } : {}) }, forkTitle(),
       initialView || draft ? { ...seed, ...(initialView ? { initialView } : {}) } : undefined)
   }, [targetId, projectCwd, cwd, agent, sessionId, forkTitle])
   const fork = ready && AGENT_CAPABILITIES[agent].fork && isAgentSessionId(sessionId) ? () => openFork() : undefined
@@ -385,17 +392,19 @@ export function TerminalChatPane({
       { draft: item.text, draftFiles: item.images, initialView: 'chat' }),
     continue: fork ? (item) => openFork('chat', item) : undefined,
   } : undefined
-  const forkReplyId = fork && terminalForkReplyId(state)
-  const forkFromMessage = useCallback((id: string) => {
-    if (id === forkReplyId) return () => openFork('chat')
-  }, [forkReplyId, openFork])
+  // 序列化后作依赖：运行中每次更新都会重建列表，位置没变时不重渲染所有消息。
+  const forkPoints = JSON.stringify(fork ? terminalForkPoints(state).map(({ replyId, at }) => [replyId, at]) : [])
+  const forkFromMessage = useMemo(() => {
+    const points = new Map(JSON.parse(forkPoints) as [string, string | null][])
+    return (id: string) => points.has(id) ? () => openFork('chat', undefined, points.get(id) ?? undefined) : undefined
+  }, [forkPoints, openFork])
   // 与主聊侧聊对齐：从当前会话分出 Claude 终端，在右侧以聊天视图打开。
   const sideOwner = JSON.stringify([targetId, termId, sessionId])
   const canSide = sideChat && agent === 'claude' && !!fork
   const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
   const sideExists = useTerminalSideChats((s) => !!s.chats[sideOwner])
-  const sideRequest = (draft?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
-    ...(draft ? { draft } : {}) })
+  const sideRequest = (draft?: string, forkAt?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
+    ...(draft ? { draft } : {}), ...(forkAt ? { forkAt } : {}) })
   // 与主聊一致的 QingCode 本地命令：在客户端执行，不写入 CLI。
   const localCommands = terminalLocalCommands.filter(({ name }) => name !== 'fork' || !!fork)
   const localCommand = (value: string) => !attachments.length && !annotations.length
@@ -692,7 +701,7 @@ export function TerminalChatPane({
   // 打开审阅会让对话变窄、卡片隐藏，这时仍要继续汇总本轮改动。
   const reviewing = useFiles((files) => files.tabs.some((tab) => tab.review))
   const delivery = useMemo(() => deliveryFits || reviewing ? terminalDelivery(state) : null, [deliveryFits, reviewing, state])
-  useReviewSync({ targetId, agent, threadId: sessionId }, delivery?.view, cwd)
+  const summary = useReviewSync({ targetId, agent, threadId: sessionId }, delivery?.view, cwd, deliveryFits)
   const showDeliveryCard = deliveryFits && !!delivery && !!state && !showWelcome
   const backgroundTasks = useTerminalBackgroundTasks({
     tasks: state?.backgroundTasks, items: state?.items, sessionId,
@@ -732,7 +741,7 @@ export function TerminalChatPane({
   const attention = decision ? [{ key: decision.revision, title: decision.title, question: isTerminalQuestion(decision) }]
     : waitingForUser ? [{ key: 'terminal', title: t('终端正在等待审批或回答。'), question: state?.panel?.kind === 'question' || state?.panel?.kind === 'menu' }] : []
   const deliveryCard = showDeliveryCard && <TurnDeliveryCard key={sessionId} chat={{ targetId, agent, threadId: sessionId }}
-    view={delivery.view} cwd={cwd} turnError={delivery.error?.text} attention={attention}
+    view={delivery.view} delivery={summary} cwd={cwd} turnError={delivery.error?.text} attention={attention}
     onAttention={(key) => {
       if (key === 'turn-error') reading.jumpToEntry(delivery.error!.id)
       else if (decision) reading.jumpToAttention(key)
@@ -767,7 +776,8 @@ export function TerminalChatPane({
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
         <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
-          onSide={canSide && ready ? (quote) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(terminalQuoteText(quote) + '\n\n')) : undefined}
+          onSide={canSide && ready ? (quote, itemId) => void useTerminalSideChats.getState().open(sideOwner,
+            { ...sideRequest(undefined, terminalForkPointAt(state, itemId)), quote }) : undefined}
           onAdd={(quote, comment) => {
             const item = { id: String(nextId.current++), quote, comment }
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
@@ -794,7 +804,10 @@ export function TerminalChatPane({
           compact={compact}
           queuedEdit={editing && { id: editing.index, canSave: queueEdit.canSave, cancel: queueEdit.cancel,
             remove: () => void queueEdit.remove(), save: () => void queueEdit.save() }}
-          value={editing?.item.text ?? draftText} annotationCount={editing ? 0 : annotations.length}
+          value={editing?.item.text ?? draftText} annotationCount={editing ? 0 : annotations.filter(({ quote }) => quote.trim()).length}
+          context={compact && !editing && <SideQuotes annotations={annotations} onRemove={removeAnnotation} onEdit={(id, quote) => {
+            setDraft((current) => ({ ...current, annotations: current.annotations?.map((item) => item.id === id ? { ...item, quote } : item) }))
+          }} />}
           onChange={(text) => editing ? queueEdit.change({ ...editing.item, text }) : setDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
           }))}
@@ -905,6 +918,7 @@ export function TerminalChatPane({
                 sideContinue={canSide ? (item) => void useTerminalSideChats.getState().open(sideOwner,
                   { ...sideRequest(item.text), draftFiles: item.images, send: true }) : undefined}
                 newChat={queueNewChat}
+                renderImages={(item) => <TerminalQueueImages targetId={targetId} item={item} />}
                 setDraft={(value) => {
                   setDraft((current) => ({ ...current, text: appendComposerSeed(current.text, value) }))
                   textarea.current?.focus()
@@ -912,9 +926,7 @@ export function TerminalChatPane({
             </div>
           </div>
         </div>
-        {!editing && <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={(id) => {
-          setDraft((current) => ({ ...current, annotations: current.annotations?.filter((item) => item.id !== id) }))
-        }} />}
+        {!compact && !editing && <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={removeAnnotation} />}
       </ChatInputArea>
     </div>
     {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible} />}

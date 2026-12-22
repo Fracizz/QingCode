@@ -13,6 +13,7 @@ import {
   type InstallEnv,
   type NpmRun,
 } from './installLogic'
+import { withCompanionNode } from '../../nodePath'
 import { probeAgent } from './probe'
 
 const MAX_OUTPUT_BYTES = 256 * 1024
@@ -59,6 +60,7 @@ export function runNpm(npm: string, args: readonly string[], timeoutMs: number):
     }
     // 继承 daemon 环境，沿用用户的代理与 npm 配置；参数只有常量，不经 shell。
     const child = spawn(spec.command, spec.args, {
+      env: withCompanionNode(process.env, spec.command),
       windowsHide: true,
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -83,6 +85,7 @@ function npmPrefix(npm: string): string | undefined {
   const spec = buildNpmCommand(npm, ['prefix', '--global'], process.platform, process.env['ComSpec'] ?? 'cmd.exe')
   try {
     const result = spawnSync(spec.command, spec.args, {
+      env: withCompanionNode(process.env, spec.command),
       encoding: 'utf8',
       timeout: PREFIX_TIMEOUT_MS,
       windowsHide: true,

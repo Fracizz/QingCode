@@ -1,5 +1,5 @@
 // Claude 终端聊天的侧边对话：与主聊侧聊对齐，从当前终端会话分出一个新的 Claude 终端，在右侧以聊天视图打开。
-// 终端模式不使用 SDK，分支仍由官方 CLI 的 --resume/--fork-session 创建；关闭时结束分支终端，分支会话留在会话列表。
+// 分支由官方 CLI 的 --resume/--fork-session 创建，从较早的内容提问时由目标机先分出到该轮为止的会话；关闭时结束分支终端，分支会话留在会话列表。
 import { AGENT_CAPABILITIES, type TermInfo } from '@qn/protocol'
 import { basename, mergeDraftInput, t, terminalForkTitle, translateMessage } from '@qn/codex-client'
 import { create } from 'zustand'
@@ -11,14 +11,16 @@ import { terminalAgentLaunch } from './agentConversation'
 import { agentTerminalEntries, useAgentTerminals } from './agentTerminals'
 import { useTerminalDock } from './dockState'
 
-/** send：用户已选择直接发送（排队消息「侧边栏继续」），侧聊就绪后自动发出；否则只预填。files 是已在目标机上的附件。 */
-export type TerminalSideSeed = { id: number; text: string; files?: { name: string; path: string }[]; send?: true }
+/** send：用户已选择直接发送（排队消息「侧边栏继续」），侧聊就绪后自动发出；否则只预填。files 是已在目标机上的附件，annotations 是划词引用。 */
+export type TerminalSideSeed = { id: number; text: string; annotations?: { quote: string; comment: string }[]; files?: { name: string; path: string }[]; send?: true }
 
 export type TerminalSideChat = {
   targetId: string
   cwd: string
   /** 主终端聊天的会话；分支从这里创建。 */
   parent: string
+  /** 只继承到这条消息为止的历史；缺省时继承全部。创建失败后重试沿用。 */
+  forkAt?: string
   open: boolean
   opening?: boolean
   error?: string
@@ -27,11 +29,11 @@ export type TerminalSideChat = {
   seed?: TerminalSideSeed
 }
 
-export type TerminalSideRequest = { targetId: string; cwd: string; parent: string; title?: string; draft?: string; draftFiles?: string[]; send?: true }
+export type TerminalSideRequest = { targetId: string; cwd: string; parent: string; forkAt?: string; title?: string; quote?: string; draft?: string; draftFiles?: string[]; send?: true }
 
 type State = {
   chats: Record<string, TerminalSideChat>
-  /** 打开或展开 owner（主终端聊天）对应的侧聊；draft 和 draftFiles 预填到侧聊输入框，带 send 时就绪后自动发送。 */
+  /** 打开或展开 owner（主终端聊天）对应的侧聊；quote、draft 和 draftFiles 预填到侧聊输入框，带 send 时就绪后自动发送。 */
   open: (owner: string, request: TerminalSideRequest) => Promise<void>
   collapse: (owner: string) => void
   toggle: (owner: string, request: TerminalSideRequest) => void
@@ -49,7 +51,8 @@ function mergeSeeds(pending: TerminalSideSeed | undefined, next: TerminalSideSee
   if (!pending || !next) return next ?? pending
   const { text, attachments } = mergeDraftInput({ text: pending.text.trimEnd(), attachments: pending.files ?? [] },
     { text: next.text, attachments: next.files ?? [] })
-  return { id: next.id, text, ...(attachments.length ? { files: attachments } : {}), ...(pending.send && next.send ? { send: true } : {}) }
+  const annotations = [...(pending.annotations ?? []), ...(next.annotations ?? [])]
+  return { id: next.id, text, ...(annotations.length ? { annotations } : {}), ...(attachments.length ? { files: attachments } : {}), ...(pending.send && next.send ? { send: true } : {}) }
 }
 
 export const useTerminalSideChats = create<State>((set, get) => {
@@ -59,22 +62,23 @@ export const useTerminalSideChats = create<State>((set, get) => {
   })
   return {
     chats: {},
-    open: async (owner, { targetId, cwd, parent, title, draft, draftFiles = [], send }) => {
+    open: async (owner, { targetId, cwd, parent, forkAt: requestedAt, title, quote, draft, draftFiles = [], send }) => {
       const current = get().chats[owner]
       const files = draftFiles.map((path) => ({ name: basename(path), path }))
-      const seed = mergeSeeds(current?.info ? undefined : current?.seed, draft || files.length
-        ? { id: ++seedId, text: draft ?? '', ...(files.length ? { files } : {}), ...(send ? { send } : {}) } : undefined)
+      const seed = mergeSeeds(current?.info ? undefined : current?.seed, quote?.trim() || draft || files.length
+        ? { id: ++seedId, text: draft ?? '', ...(quote?.trim() ? { annotations: [{ quote, comment: '' }] } : {}), ...(files.length ? { files } : {}), ...(send ? { send } : {}) } : undefined)
       if (current && (current.info || current.opening)) {
         patch(owner, { open: true, ...(seed ? { seed } : {}) })
         return
       }
-      set((state) => ({ chats: { ...state.chats, [owner]: { targetId, cwd, parent, open: true, opening: true, ...(seed ? { seed } : {}) } } }))
+      const forkAt = requestedAt ?? current?.forkAt
+      set((state) => ({ chats: { ...state.chats, [owner]: { targetId, cwd, parent, ...(forkAt ? { forkAt } : {}), open: true, opening: true, ...(seed ? { seed } : {}) } } }))
       const termId = crypto.randomUUID()
       useTerminalDock.getState().rememberOwner(targetId, termId, terminalSideScope(owner))
       try {
         const forkName = AGENT_CAPABILITIES.claude.terminalForkNameSince ? terminalForkTitle(title) : undefined
         const agent = terminalAgentLaunch(useSettings.getState().settings, targetId,
-          { kind: 'claude', from: parent, fork: true, ...(forkName ? { forkName } : {}) })
+          { kind: 'claude', from: parent, fork: true, ...(forkName ? { forkName } : {}), ...(forkAt ? { forkAt } : {}) })
         const info = await serverCall(targetId, 'term.open', { cwd, termId, agent })
         // 视图挂载前输出由 daemon 缓冲，与新建终端标签一致。
         void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})

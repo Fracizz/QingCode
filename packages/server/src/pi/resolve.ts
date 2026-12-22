@@ -7,6 +7,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { AgentHostError } from '../agentHost'
+import { expandAgentPath } from '../agentPath'
+import { withCompanionNode } from '../nodePath'
 
 export interface PiCommand {
   command: string
@@ -29,7 +31,7 @@ const VERSION_TIMEOUT_MS = 3_000
 
 /** Windows 的 npm 安装会给出 pi.cmd / pi.ps1，POSIX 通常只有 pi。 */
 export function piCandidates(explicit?: string, platform: NodeJS.Platform = process.platform): string[] {
-  if (explicit) return [explicit]
+  if (explicit) return [expandAgentPath(explicit, os.homedir(), platform)]
   const isWindows = platform === 'win32'
   // 注入 platform 的测试也必须得到对应平台的分隔符，不能只看宿主机的 path。
   const join = isWindows ? path.win32.join : path.posix.join
@@ -66,6 +68,7 @@ export function readPiVersion(file: string, spec: PiCommand = wrapPiCommand(file
   try {
     const result = spawnSync(spec.command, [...spec.args, '--version'], {
       encoding: 'utf8',
+      env: withCompanionNode(process.env, spec.command),
       timeout: VERSION_TIMEOUT_MS,
       windowsHide: true,
       shell: spec.shell,

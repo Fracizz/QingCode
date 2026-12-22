@@ -1,10 +1,11 @@
 import {
-  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, formatQueuedMessageText, isArchivedThreadError, isChatCommandInput, parseAsyncQuestionReply,
+  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, errorDisplayText, formatQueuedMessageText, isArchivedThreadError, isChatCommandInput, isUnfinishedForkPoint, parseAsyncQuestionReply,
   queuedMessageDraft, resolveAccessMode, retainDraftAttachments, sessionAccessOptions,
-  type QueuedMessageImage, type QueuedMessageSkill, type SessionAccessSelection, t, translateMessage,
+  type QueuedMessageImage, type QueuedMessageSkill, type SessionAccessSelection, t,
 } from '@qn/codex-client'
-import { CornerDownRight, GitBranch, ListStart, MessageSquarePlus, Pencil } from 'lucide-react'
+import { Copy, CornerDownRight, GitBranch, ListStart, MessageSquarePlus, Pencil } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { copyWithFeedback } from '../clipboard'
 import type { DraftImage } from '../composerLogic'
 import { queuedInput, UNCONFIRMED_QUEUED_SEND, type QueuedSend } from '../queuedSends'
 import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
@@ -195,10 +196,16 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
         first?.error && (
           <div className="mb-1 flex items-center gap-2 text-xs text-qn-warn">
             {!errorNote.hidden && <span className="min-w-0 flex-1 wrap-anywhere" role="status">
-              {restoreArchived ? t('对话已归档') : translateMessage(describeThreadError(first.error))}
+              {restoreArchived ? t('对话已归档') : errorDisplayText(describeThreadError(first.error))}
             </span>}
             <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!connected || !canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving}
               onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : t('继续发送')}</Button>
+            {!errorNote.hidden && isUnfinishedForkPoint(first.error) && (
+              <button type="button" className="qn-note-action" aria-label={t('复制原始错误')}
+                onClick={(event) => void copyWithFeedback(first.error!, { from: event.currentTarget })}>
+                <Copy size={14} aria-hidden />
+              </button>
+            )}
             {!errorNote.hidden && <NoteClose onClose={errorNote.dismiss} />}
           </div>
         )

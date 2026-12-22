@@ -32,7 +32,7 @@ export type WorkbenchSession = {
 type Manager = { disconnect(id: string): void; shutdown(): void }
 
 /**
- * 浏览器工作台的后端会话。移动端访问、配置导入导出、旧版导入和内置浏览器不在上面两组里，一律拒绝，
+ * 浏览器工作台的后端会话。远程访问、配置导入导出、旧版导入和内置浏览器不在上面两组里，一律拒绝，
  * 网页因此不能给自己或其他设备授权，也读不到配对密码和导出的配置。
  */
 export function createWorkbenchSession(

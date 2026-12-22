@@ -9,7 +9,7 @@ import english from './gatewayWebPage.en'
 const pages = {
   404: {
     title: '无法从此地址打开手机网页版',
-    summary: '请在电脑端打开「设置 → 移动端访问」，核对网页版入口。',
+    summary: '请在电脑端打开「设置 → 远程访问」，核对网页版入口。',
     steps: 'HTTP 端口转发需要启用网页 HTTP。用域名做 TCP 转发时，请核对「对外地址」。用反向代理时，请核对「网页版外部地址」和代理传递的 Host。保存后重试。',
   },
   503: {

@@ -1,9 +1,10 @@
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import { createTerminalChat, terminalChatScreen, type TerminalChatController, type TerminalChatRpc, type TerminalChatState } from '@qn/codex-client'
-import type { TermActivityEvt, TermChatQueueSummary, TermDataEvt, TermExitEvt, TermInfo, TermOutputChunk, TermResizedEvt, TerminalQueueSnapshot } from '@qn/protocol'
+import type { TermActivityEvt, TermChatQueueSummary, TermDataEvt, TermExitEvt, TermOutputChunk, TermResizedEvt, TerminalQueueSnapshot } from '@qn/protocol'
 import { call, on } from '../../lib/backend'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
+import { listTerminals } from './agentTerminals'
 import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
 import { planTerminalReplay } from './terminalModel'
 
@@ -27,7 +28,8 @@ const chats = new Map<string, Set<string>>()
 const runners = new Map<string, QueueRunner>()
 /** 各目标最近一次读到的队列摘要，面板卸载时据此决定是否接手。 */
 const summaries = new Map<string, TermChatQueueSummary>()
-const listed = new Set<string>()
+// 同一目标断线重连后，旧连接的队列摘要和失败回执都不能覆盖本次接管。
+const listed = new Map<string, symbol>()
 
 type QueueRunner = { sessionId: string; dispose: () => void }
 
@@ -272,16 +274,17 @@ export function startTerminalQueueRunner(readyTargets: () => readonly string[], 
   })
   const sync = () => {
     const ready = new Set(readyTargets())
-    for (const targetId of [...listed]) if (!ready.has(targetId)) forgetTarget(targetId)
+    for (const targetId of listed.keys()) if (!ready.has(targetId)) forgetTarget(targetId)
     for (const targetId of ready) {
       if (listed.has(targetId)) continue
-      listed.add(targetId)
-      void serverCall(targetId, 'term.list', {}).then(({ terminals }: { terminals: TermInfo[] }) => {
-        if (!listed.has(targetId)) return
+      const attempt = Symbol()
+      listed.set(targetId, attempt)
+      void listTerminals(targetId).then(({ terminals }) => {
+        if (listed.get(targetId) !== attempt) return
         for (const info of terminals) if (info.chatQueue) rememberSummary(targetId, info.termId, info.chatQueue)
       }).catch(() => {
         // 旧版服务或连接中断：下次就绪时再试。
-        listed.delete(targetId)
+        if (listed.get(targetId) === attempt) listed.delete(targetId)
       })
     }
   }
@@ -290,6 +293,6 @@ export function startTerminalQueueRunner(readyTargets: () => readonly string[], 
   return () => {
     stopActivity()
     stopTargets()
-    for (const targetId of [...listed]) forgetTarget(targetId)
+    for (const targetId of listed.keys()) forgetTarget(targetId)
   }
 }

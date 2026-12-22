@@ -43,7 +43,7 @@
 | --- | --- | --- |
 | `probe` | `{host, port?}` | `{fingerprint, name, version, desktopName?, protocol?}`，不校验证书，只返回叶子证书 DER 的 SHA-256（64 位小写 hex） |
 | `pair` | `{host, port?, fp, code, deviceName?}` | `{token, desktopName}`；按 `fp` 固定证书。`deviceName` 留空时填写本机机型 |
-| `pair.scan` | `{}` | 打开兼容的系统扫码应用。返回 Next 配对链接或取消时的 `null`。无扫码处理程序时返回 `scanner_unavailable`，仍可用系统相机扫描后打开链接或粘贴导入。 |
+| `camera.request` | `{}` | `{granted:true}`；扫配对码前申请系统相机权限，已授权时直接返回。拒绝授权返回 `camera_denied`，设备没有相机返回 `camera_unavailable`。页面随后用 `getUserMedia` 打开相机并在本机识别，WebView 只放行本应用页面的视频采集。 |
 | `pair.pending` | `{}` | 读取并消费冷启动接到的配对链接。没有链接时返回 `null`。 |
 | `rpc` | `{host, port?, fp, token, method, params?, agent?}` | 透传电脑网关 `/rpc` 的 `result`；`token` 只放 `Authorization` 头。同时带本 WebView 的 `X-QingCode-Event-Client` 编号。`/rpc` 和 `/events` 请求都带 `X-QingCode-Device-Name`（百分号编码的机型），电脑据此更新已配对设备的名称 |
 | `events.open` | `{host, port?, fp, token}` | 字符串 stream id，例如 `"s1"`。成功回包先于该流的事件或断开回调。请求带与 `rpc` 相同的 `X-QingCode-Event-Client` 编号，网关只向这条流补发 `codex.attach` 回放；后台连接服务的流使用固定编号 `keepalive`，网关只向它发心跳。`rpc` 和事件流都接受 gzip 响应，由原生层解压 |

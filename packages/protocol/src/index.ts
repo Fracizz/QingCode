@@ -22,7 +22,7 @@ export type {
   JsonRpcKind,
 } from './jsonrpc'
 
-export { AGENT_AUTH_STATUS_MAX_AGE_MS, parseClientMessage, parseServerMessage, parseAgent, isAgentKind } from './messages'
+export { AGENT_AUTH_STATUS_MAX_AGE_MS, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isHistoryPageSize } from './messages'
 export type {
   AgentKind,
   AgentAuthStatus,
@@ -57,13 +57,14 @@ export type {
   UiOpenEvt,
   ThreadUnreadEntry,
   ThreadUnreadEvent,
+  DismissedQuestions,
   ThreadAttentionEntry,
   ThreadAttentionEvent,
 } from './messages'
 
 export { AGENT_CAPABILITIES, agentChatEnabled, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities, PiExtensionUi } from './agents'
-export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS } from './agentTerminal'
+export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId, isTerminalForkPoint, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS } from './agentTerminal'
 export type { AgentConversationMode, TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 export {
   AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
@@ -183,7 +184,7 @@ export type { ProjectExtraDirsEntry, ProjectExtraDirsSetParams, ProjectExtraDirs
 
 export type * from './terminalChat'
 export {
-  CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalSkillName, terminalSkillInvocation, canCompleteTerminalSkill, claudeSwitchPrompt, endsWithClaudeResumeOptions, isTerminalChatCommand, terminalEffortCommandLevel,
-  isQueueMessage, isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalModelLabel, isTerminalTaskAction,
+  CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalSkillName, terminalSkillInvocation, canCompleteTerminalSkill, claudeSwitchPrompt, claudeTrustCursor, endsWithClaudeResumeOptions, isTerminalChatCommand, terminalEffortCommandLevel,
+  isQueueMessage, isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalModelLabel, isTerminalPanelAction,
 } from './terminalChat'
 export type * from './terminalTranscript'

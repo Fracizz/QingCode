@@ -1,7 +1,7 @@
 import {
-  AGENT_CAPABILITIES, ARCHIVED_THREAD_ERROR, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
+  AGENT_CAPABILITIES, ARCHIVED_THREAD_ERROR, acceptOptimisticUser, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
   codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isArchivedThreadError, isMessageDeliveryUnconfirmed, isSteerRejected,
-  dropOptimisticUsers, editQueuedMessage, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
+  dropOptimisticUsers, editQueuedMessage, forkLatestHistory, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
   messageRevisionModes, moveQueuedMessage, openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sentModelPrefs, startThread, startThreadCompaction,
   STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, t, translateMessage, turnModelNote, truncateThreadHistory,
@@ -211,6 +211,10 @@ export function createSendQueue({
 
   function acceptSteer(record: SteerRecord): void {
     record.accepted = true
+    const { targetId, agent, threadId } = record.address
+    patchSession(sessionKey(targetId, agent), (session) => ({
+      ...session, state: acceptOptimisticUser(session.state, threadId, record.clientId),
+    }))
     // 轮次可能在回执到达前就结束了。
     scheduleSteerCheck(record.address)
   }
@@ -1477,7 +1481,7 @@ export function createSendQueue({
       submitting.add(key)
       set({ error: null })
       try {
-        const lastTurnId = mode === 'continue' ? await readLatestEndedTurnId(session.rpc, threadId, isCurrent) : null
+        let lastTurnId = mode === 'continue' ? await readLatestEndedTurnId(session.rpc, threadId, isCurrent) : null
         if (!isCurrent() || !get().queuedSends[key]?.some((entry) => entry.id === id)) return false
         checkConnection()
 
@@ -1488,7 +1492,9 @@ export function createSendQueue({
         let result: { thread: Thread }
         if (mode === 'continue') {
           // 首轮尚未结束时省略轮次边界，由 Agent 复制已保存的历史。
-          result = await session.rpc.request('thread/fork', { threadId, ...(lastTurnId ? { lastTurnId } : {}), excludeTurns: true })
+          const forked = await forkLatestHistory(session.rpc, threadId, lastTurnId ?? undefined, { excludeTurns: true })
+          lastTurnId = forked.lastTurnId ?? null
+          result = forked
         } else {
           const cwd = currentCwd(state)
           result = await startThread(session.rpc, cwd ? { cwd } : {})

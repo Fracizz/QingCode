@@ -66,7 +66,7 @@ it('本机目标显示三类汇总、项目分组和应用自身进程', async (
   await act(() => root.render(<TooltipProvider><ResourcePanel targetId="local" local titleId="t" /></TooltipProvider>))
   const text = host.textContent ?? ''
   expect(text).toContain('1.8 GiB / 128 GiB')
-  expect(text).toContain('CPU3% · 3.42 GHz')
+  expect(text).toContain('CPU3% · 20 核 · 3.42 GHz')
   // QingCode = 目标服务 60 + 应用 650；智能体 = 对话 Claude 300；其他终端 = 72。
   expect(text).toContain('QingCode710 MiB')
   expect(text).toContain('智能体300 MiB')
@@ -78,11 +78,17 @@ it('本机目标显示三类汇总、项目分组和应用自身进程', async (
   expect(request).toHaveBeenCalledWith('app.metrics')
 })
 
-it('旧目标服务没有频率时只显示占用率', async () => {
+it('旧目标服务没有频率时只显示占用率和核心数', async () => {
   const { cpuFrequencyMhz: _, ...legacy } = processes
   respond({ 'system.processes': legacy })
   await act(() => root.render(<TooltipProvider><ResourcePanel targetId="ssh1" local={false} titleId="t" /></TooltipProvider>))
-  expect(host.querySelector('section[aria-label="CPU"]')?.textContent).toBe('CPU3%')
+  expect(host.querySelector('section[aria-label="CPU"]')?.textContent).toBe('CPU3% · 20 核')
+})
+
+it('首次采样没有整机占用率时先用底栏的数值', async () => {
+  respond({ 'system.processes': { ...processes, cpuUsage: null } })
+  await act(() => root.render(<TooltipProvider><ResourcePanel targetId="ssh1" local={false} titleId="t" fallbackCpuUsage={2} /></TooltipProvider>))
+  expect(host.querySelector('section[aria-label="CPU"]')?.textContent).toBe('CPU2% · 20 核 · 3.42 GHz')
 })
 
 it('结束终端需要行内二次确认', async () => {

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
+import { useMobile } from '../store/mobile'
 import { HubSettings } from './HubSettings'
 import { TooltipProvider } from './primitives'
 
@@ -78,6 +79,60 @@ it('copies the same one-time connection information shown in the QR code', async
   } finally {
     await act(async () => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('首次连接手机时三步引导随登录、生成配对信息和配对完成推进，下次进入不再显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const previous = useMobile.getState()
+  useMobile.setState({ devices: [] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  let signedIn = false
+  let paired = false
+  const status = () => signedIn
+    ? { endpoint: '127.0.0.1:16000', address: '127.0.0.1:20000', deviceId: 'this', enabled: true, connection: 'online' }
+    : { enabled: false, connection: 'disabled' }
+  vi.mocked(call).mockImplementation((async (method: string) => {
+    switch (method) {
+      case 'mobile.hubLogin':
+        signedIn = true
+        return status()
+      case 'mobile.hubStatus': return status()
+      case 'mobile.hubDevices': return []
+      case 'mobile.devices': return paired ? [{ id: 'new', name: 'Pixel', pairedAt: 1, lastSeenAt: 1, lastIp: 'hub', online: true }] : []
+      case 'mobile.hubPairingInfo': return { link: 'x', text: 'x', rows: ['1'] }
+      default: throw new Error(`Unexpected backend method ${method}`)
+    }
+  }) as typeof call)
+  const guide = () => host.querySelector('section[aria-label="第一次连接手机"]')
+  const current = () => guide()?.querySelector('[aria-current="step"]')?.textContent
+  const click = (label: string) => act(async () => Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === label)!.click())
+  try {
+    await act(async () => root.render(<TooltipProvider><HubSettings /></TooltipProvider>))
+    expect(current()).toContain('粘贴登录码')
+    const input = host.querySelector('input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'qnhub://login?x')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('登录')
+    expect(current()).toContain('生成配对信息')
+    await click('生成配对信息')
+    expect(current()).toContain('扫码连接')
+    paired = true
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="刷新 Hub 设备"]')!.click())
+    expect(guide()?.textContent).toContain('手机连上了')
+    expect(current()).toBeUndefined()
+    expect(host.textContent!.split('手机连上了')).toHaveLength(2)
+    await act(async () => root.render(<TooltipProvider><HubSettings key="again" /></TooltipProvider>))
+    expect(guide()).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    useMobile.setState(previous, true)
     vi.unstubAllGlobals()
   }
 })

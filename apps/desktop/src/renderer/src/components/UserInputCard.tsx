@@ -29,7 +29,7 @@ const OPTION_PREVIEW_COMPONENTS: Components = {
  * 两端共用，回答 Agent 的提问（含 Claude 的 AskUserQuestion、pi 扩展对话框与 MCP 表单）。
  * 固定面板高度有限，多个问题分页显示，一次只看一题；"跳过"或"拒绝"提交空答案。
  */
-export function UserInputCard({ approval, submitting = false, offline = false, onSubmit, allowSkip = true, retained = false, mobile, draftKey, embedded }: {
+export function UserInputCard({ approval, submitting = false, offline = false, onSubmit, retained = false, mobile, draftKey, embedded }: {
   approval: Pick<ApprovalView, 'title' | 'questions' | 'intro' | 'skipLabel'>
   submitting?: boolean
   offline?: boolean
@@ -37,7 +37,6 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
   draftKey?: QuestionDraftKey
   embedded?: boolean
   onSubmit: (answers: Record<string, string[]>) => void
-  allowSkip?: boolean
   retained?: boolean
 }) {
   const questions = approval.questions ?? []
@@ -155,9 +154,9 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
         </div>
       </div>
       <div className={mobile ? 'qn-question-actions mt-3 grid grid-cols-2 gap-2' : 'qn-question-actions mt-3 flex flex-wrap justify-end gap-2'} aria-busy={submitting && !retained}>
-        {allowSkip && <ChatRequestButton mobile={mobile} disabled={disabled} onClick={() => onSubmit({})}>
+        <ChatRequestButton mobile={mobile} disabled={disabled} onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
-        </ChatRequestButton>}
+        </ChatRequestButton>
         {/* 两个主按钮用不同 key：避免同一次点击先翻到末题、又落在提交按钮上。 */}
         {showNext ? (
           <ChatRequestButton mobile={mobile} key="next" variant="primary" className="col-start-2" onClick={() => setStep(index + 1)}>

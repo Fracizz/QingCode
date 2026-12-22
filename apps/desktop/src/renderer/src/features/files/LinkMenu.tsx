@@ -1,5 +1,5 @@
 import { useState, type ComponentPropsWithoutRef, type ReactElement } from 'react'
-import { Copy, ExternalLink, FileText } from 'lucide-react'
+import { Copy, ExternalLink, FileText, LocateFixed } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { isWebLink, t } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem } from '../../components/primitives'
@@ -7,10 +7,11 @@ import { openBrowserPreviewLink } from '../../lib/browserPreview'
 import { copyText } from '../../lib/clipboard'
 import type { BrowserPreviewContext } from '../../store/browserPreview'
 import { useTargets } from '../../store/targets'
+import { canRevealInExplorer, revealInExplorer } from '../explorer/revealInExplorer'
 
 export type LinkTarget =
   | { kind: 'web'; href: string }
-  | { kind: 'file'; path: string; open: () => void; reference?: string }
+  | { kind: 'file'; targetId: string; path: string; open: () => void; reference?: string }
 
 async function openExternalLink(href: string): Promise<void> {
   const opened = await window.qn?.openExternalLink?.(href).catch(() => false)
@@ -29,9 +30,11 @@ export function CopyLinkTextItem({ label }: { label: string }) {
 
 export function LinkMenuItems({ link, label = '' }: { link: LinkTarget; label?: string }) {
   if (link.kind === 'file') {
-    const { path, open, reference } = link
+    const { targetId, path, open, reference } = link
     return <>
       <ContextMenuItem icon={<FileText size={14} />} onSelect={open}>{t('打开文件')}</ContextMenuItem>
+      {canRevealInExplorer(targetId, path) && <ContextMenuItem icon={<LocateFixed size={14} />}
+        onSelect={() => revealInExplorer(targetId, path)}>{t('在资源管理器中定位')}</ContextMenuItem>}
       <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyLink(path, t('已复制路径'))}>{t('复制路径')}</ContextMenuItem>
       {reference && <ContextMenuItem icon={<Copy size={14} />}
         onSelect={() => void copyLink(reference, t('已复制引用'))}>{t('复制引用')}</ContextMenuItem>}

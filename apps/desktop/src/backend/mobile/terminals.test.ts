@@ -134,6 +134,12 @@ describe('手机终端对话模式', () => {
     expect(calls[0]!.params.agent).toEqual({
       kind: 'claude', from: 'abc', fork: true, forkName: '排查（分支）', runtime: { claudePath: '/opt/claude', claudeConfigDir: '/cfg' },
     })
+    const forkAt = '10000000-0000-4000-8000-000000000000'
+    await mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'abc', fork: true, forkAt } })
+    expect(calls.findLast(({ method }) => method === 'term.open')!.params.agent).toMatchObject({ from: 'abc', fork: true, forkAt })
+    for (const agent of [{ kind: 'claude', from: 'abc', forkAt }, { kind: 'claude', from: 'abc', fork: true, forkAt: 'a;b' }]) {
+      await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent })).rejects.toMatchObject({ code: 'invalid_params' })
+    }
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'claude', from: 'a;b' } })).rejects.toMatchObject({ code: 'invalid_params' })
     await expect(mobile.run(invoke, 'a', 'mobile.term.open', { ...request, agent: { kind: 'other' } })).rejects.toMatchObject({ code: 'invalid_params' })
   })
@@ -318,6 +324,9 @@ it('手机终端聊天沿用终端授权，项目路径和参数由网关限定'
   await mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, action: 'taskStop', screenSeq: 9, text: undefined, revision: 'r', sendId: 'u' })
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatInput',
     params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'taskStop', screenSeq: 9, revision: 'r', sendId: 'u' } })
+  await mobile.run(invoke, 'a', 'mobile.term.chatInput', { ...raw, action: 'rewindUp', screenSeq: 9, text: undefined, revision: 'r', sendId: 'u' })
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatInput',
+    params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo', action: 'rewindUp', screenSeq: 9, revision: 'r', sendId: 'u' } })
   await mobile.run(invoke, 'a', 'mobile.term.chatRead', raw)
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatRead',
     params: { termId: 'agent', sessionId: 'sid', projectRoot: '/work/demo' } })

@@ -99,6 +99,32 @@ it.each([
   expect(useFiles.getState().tabs).toHaveLength(1)
 })
 
+it('沙箱大 HTML 自动续读并静态预览，保留 SVG 图片，不进入脚本运行模式', async () => {
+  vi.stubGlobal('qn', { browserPreview: {} })
+  const path = '/mnt/data/发版说明.html'
+  const size = 2 * 1024 * 1024 + 100
+  const base = { path, size, mtimeMs: 1, encoding: 'utf8' as const, binary: false }
+  const first = '<h1>Q4</h1>'.padEnd(size - 100)
+  const last = '<img src="data:image/svg+xml;base64,PHN2Zy8+"><script>bad()</script><p>end</p>'.padEnd(100)
+  vi.mocked(serverCall)
+    .mockResolvedValueOnce({ ...base, offset: 0, length: first.length, content: first, truncated: true })
+    .mockResolvedValueOnce({ ...base, offset: first.length, length: 100, content: last, truncated: false })
+  useCodex.setState({ currentTargetId: 'ssh', currentCwd: '/repo' })
+  await act(() => root.render(<TooltipProvider><FilePane /></TooltipProvider>))
+  await act(async () => openFile({ targetId: 'ssh', path, preview: true }))
+  expect(serverCall).toHaveBeenLastCalledWith('ssh', 'fs.project.preview', {
+    root: '/mnt/data', path: '发版说明.html', offset: first.length,
+  })
+  const frame = host.querySelector('iframe')!
+  expect(frame.getAttribute('sandbox')).toBe('')
+  expect(frame.srcdoc).toContain('data:image/svg+xml;base64,PHN2Zy8+')
+  expect(frame.srcdoc).toContain('<p>end</p>')
+  expect(frame.srcdoc).not.toContain('bad()')
+  expect(host.textContent).toContain('页面脚本已停用')
+  expect(host.querySelector('[aria-label="在网页预览中运行"]')).toBeNull()
+  expect(useBrowserPreview.getState().request).toBeNull()
+})
+
 it('对话 HTML 链接复用原标签，源码编辑保留到预览，含脚本时点击直接在网页预览中运行', async ({ onTestFinished }) => {
   const rects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
   const bounds = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')

@@ -11,6 +11,7 @@ import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
 import { isWebWorkbench } from '../../lib/webWorkbench'
 import { useTargets } from '../../store/targets'
+import { revealLabel } from '../workspace/openLocal'
 import type { TerminalFileLinkAction } from './terminalFileLinkActions'
 import type { TerminalFileLinkHover } from './terminalSession'
 
@@ -92,12 +93,6 @@ export function useFileLinkHover() {
       },
     },
   }
-}
-
-function revealLabel(platform: string | undefined): string {
-  if (platform === 'darwin') return t('在访达中显示')
-  if (platform === 'win32') return t('在文件资源管理器中显示')
-  return t('在文件管理器中显示')
 }
 
 function actionRow(action: TerminalFileLinkAction, html: boolean, platform: string | undefined) {

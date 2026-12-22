@@ -1975,6 +1975,7 @@ it.each(['permission', 'question'] as const)('用户主动在聊天内处理 %s�
 
 it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜单时临时显示原终端', async () => {
   const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const resend = vi.fn().mockResolvedValue(true)
   const methods = ['showModal', 'close'] as const
   for (const name of methods) Object.defineProperty(HTMLDialogElement.prototype, name, {
     configurable: true, value(this: HTMLDialogElement) { this.open = name === 'showModal' },
@@ -1987,7 +1988,7 @@ it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜�
   try {
     createChat.mockImplementation((_rpc, _screen, push) => {
       publish = push
-      return { start: () => push(loaded), send, dispose() {} }
+      return { start: () => push(loaded), send, resend, dispose() {} }
     })
     await mount('chat')
     flushXterm()
@@ -2006,7 +2007,12 @@ it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜�
     expect(openXterm).toHaveBeenCalledTimes(1)
     await act(() => button('收起终端').click())
     expect(host.querySelector<HTMLTextAreaElement>('.qn-revision-editor textarea')?.value).toBe('原问题')
-    await act(() => host.querySelector<HTMLButtonElement>('dialog[open] [aria-label="关闭"]')!.click())
+    // 目标支持按消息回退时，重发会替换这条消息及之后的对话。
+    await act(() => publish({ ...loaded, rewindPicker: true, canRewindTo: true }))
+    expect(host.textContent).toContain('这条消息及之后的对话将被替换，已改动的文件保持不变。')
+    await act(() => button('重新发送').click())
+    expect(resend).toHaveBeenCalledExactlyOnceWith('edit-rewind', '原问题', undefined, expect.any(Function), undefined)
+    expect(send).toHaveBeenCalledTimes(2)
     expect(chatInput().value).toBe('原聊天草稿')
   } finally {
     for (const name of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, name)
@@ -2104,6 +2110,23 @@ it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时固定
     await act(() => button('提交回答').click())
   }
   expect(respond).toHaveBeenCalledExactlyOnceWith(decision, '2')
+})
+
+it('Claude 的信任询问可在聊天里点选，在 QingCode 未信任的项目不提供', async () => {
+  const respond = vi.fn()
+  const decision = { revision: 'rev', kind: 'menu' as const, trust: true as const, title: 'Claude 询问是否信任此仓库', detail: 'D:/code/app',
+    options: [{ value: 'yes', label: '信任此仓库' }, { value: 'no', label: '不信任并退出' }] }
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, blocked: true, writable: false, decision, panel: { kind: 'menu', text: 'Trust this repository?' } }), respond, dispose() {},
+  }))
+  await mount('chat')
+  await act(() => flushXterm())
+  expect(host.querySelector('.qn-approval-dock')!.textContent).toContain('D:/code/app')
+  await act(() => button('信任此仓库').click())
+  expect(respond).toHaveBeenCalledExactlyOnceWith(decision, 'yes')
+  await act(() => root.render(<TerminalPanel project={{ ...project, trusted: false }} />))
+  expect(host.querySelector('.qn-approval-dock')).toBeNull()
+  expect(host.textContent).toContain('Trust this repository?')
 })
 
 it('回退没做完就点空白处或离开后返回，都用 Esc 退出原生菜单', async () => {

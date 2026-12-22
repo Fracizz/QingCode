@@ -1,5 +1,5 @@
 import { useQuestionPanel } from './QuestionPanel'
-import { useAttention } from '../store/threadAttention'
+import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -59,9 +59,11 @@ import { TurnErrorNote } from './TurnErrorNote'
 import { TurnStartContext } from './TurnElapsed'
 import { EmptyState, ErrorNote, Spinner } from './ui'
 import { useChatDraft } from './useChatDraft'
+import { useAutoAgentFallback } from '../features/terminal/useAutoAgentFallback'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 import { useActiveAgentTerminalId } from '../features/terminal/dockState'
+import { startConversation, threadOpensInTerminal } from '../features/terminal/agentConversation'
 import { TerminalChatNote } from '../features/terminal/TerminalChatNote'
 import { useTerminalChatLock } from '../features/terminal/terminalChatLock'
 
@@ -201,7 +203,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
   // 卡片与输入框上方共用任务状态，切换显示位置时保留正在提交的停止请求。
   const backgroundTasks = useBackgroundTasks(messageChat, view)
-  useReviewSync(messageChat, view, currentCwd ?? '')
+  const delivery = useReviewSync(messageChat, view, currentCwd ?? '', deliveryFits && !openingThread)
   // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
@@ -229,6 +231,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const reading = currentThreadId !== null || flow.length > 0
   const history = useChatHistory({
     flow, chatKey, visible: visible && reading, animateFromThread: currentThreadId, hasEarlier: !!view?.historyCursor, loadEarlierHistory,
+    readingKey: currentThreadId ? chatKey : null,
   })
   const { scrollRef, visibleFlow, jumpToEntry, jumpToAttention, scrollToBottom } = history
   useLayoutEffect(() => {
@@ -245,7 +248,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
   const reported = useAttention((snapshot) => messageChat ? snapshot[messageChat.targetId]
     ?.find((entry) => entry.agent === messageChat.agent && entry.threadId === messageChat.threadId)?.questions ?? 0 : 0)
+  const dismissed = useDismissedQuestions(messageChat)
   const questions = useQuestionPanel({
+    dismissed, dismiss: async (ids) => { if (messageChat) await dismissQuestions(messageChat, ids) },
     scope: chatKey ?? '', width: contentWidthClassName, items, approvals, queue: questionQueue, reported,
     asyncEnabled: !!messageChat && AGENT_CAPABILITIES[messageChat.agent].asyncQuestions,
     submitting: (id) => !!approvalSubmissions?.has(id),
@@ -270,6 +275,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
+  const draftEmpty = !draft && !annotations.length && !skills.length && !attach.attachments.length && !attach.blockedReason
+  useAutoAgentFallback(visible, draftEmpty)
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
   let previewAnnotationBlock: string | undefined
@@ -327,7 +334,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     sessionId, threadId: messageChat.threadId, items: view?.items ?? noItems, rpc: skillRpc ?? null, visible,
   } : null
   const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
-    <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} attention={approvalAttention(approvals)}
+    <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} delivery={delivery} attention={approvalAttention(approvals)}
       cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry}
       subagents={launcher} backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
   )
@@ -351,6 +358,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     : openError && !opened
       ? t('{agent} 不可用', { agent: agentLabel(currentAgent) })
       : null
+  const terminalDraft = useSetting((settings) => isDraft && !!currentTargetId &&
+    threadOpensInTerminal(currentAgent, settings.agents[currentTargetId]?.[currentAgent]))
+  const unavailable = useCodex((s) => terminalDraft && !!currentTargetId && s.agents[currentTargetId]?.[currentAgent]?.state === 'unavailable')
+  const picker = <AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />
+  const targetStatus = <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} cliUpdates />
   const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
   return <>
@@ -422,7 +434,25 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       </ChatReadingArea>
       </ChatFind>
 
-      <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={<Composer
+      <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={terminalDraft ? (!firstRun && (
+        <div className="qn-vt-composer shrink-0 px-6 pb-3 pt-1">
+          <div className={cn('mx-auto', contentWidthClassName)}>
+            <ErrorNote message={error} copyable className="mb-2" onClose={clearError} />
+            <div className="qn-composer-surface flex flex-wrap items-center justify-between gap-2 p-3">
+              {picker}
+              {!draftEmpty && <span className="text-ui-sm text-qn-muted">{t('已保留普通对话草稿，切回原 Agent 可继续编辑')}</span>}
+              <button type="button" className="qn-button disabled:opacity-50"
+                disabled={!currentCwd || targetState !== 'ready' || unavailable || sending || !!openingThread}
+                onClick={() => startConversation({ agent: currentAgent })}>
+                {currentCwd ? t('开始对话') : t('请先选择项目')}
+              </button>
+            </div>
+            <div className="mt-1.5 flex min-h-6 flex-wrap items-baseline gap-x-2 px-(--qn-composer-padding-inline) py-0.5 text-ui-xs text-qn-muted">
+              {targetStatus}
+            </div>
+          </div>
+        </div>
+      )) : <Composer
         key={draftKey}
         queuedEdit={queueEdit.actions}
         piExtensionUi={view?.piExtensionUi}
@@ -462,7 +492,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           onCommand: runCommand,
           onOpen: refreshCommands,
         }}
-        leading={<AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />}
+        leading={picker}
         model={currentTargetId && (
           <ModelPicker
             targetId={currentTargetId}
@@ -476,7 +506,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
-            <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} cliUpdates />
+            {targetStatus}
             {agentStatus && <span className="shrink-0 text-qn-warn">{agentStatus}</span>}
           </>
         }

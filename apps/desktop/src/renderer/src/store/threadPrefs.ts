@@ -9,6 +9,8 @@ type ThreadPrefsState = {
   byTarget: Record<string, ThreadPrefs>
   setPinned: (targetId: string, key: string, pinned: boolean) => void
   setProjectOrder: (targetId: string, projectId: string, order: string[]) => void
+  /** 终端占位行认领到会话后，把手动顺序里的占位键换成会话键，保留拖动后的位置。 */
+  replaceOrderKeys: (targetId: string, keys: ReadonlyMap<string, string>) => void
   setUnread: (targetId: string, key: string, unread: boolean) => void
   /** 用目标机的未读列表整体替换该目标的本地未读记录。 */
   replaceUnread: (targetId: string, keys: string[]) => void
@@ -63,6 +65,12 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
       patch(targetId, (prefs) => ({ ...prefs, pinned: toggleKey(prefs.pinned, key, pinned ? Date.now() : undefined) })),
     setProjectOrder: (targetId, projectId, order) =>
       patch(targetId, (prefs) => ({ ...prefs, orderByProject: { ...prefs.orderByProject, [projectId]: order } })),
+    replaceOrderKeys: (targetId, keys) => {
+      const current = get().byTarget[targetId]?.orderByProject
+      if (!current || !Object.values(current).some((order) => order.some((key) => keys.has(key)))) return
+      patch(targetId, (prefs) => ({ ...prefs, orderByProject: Object.fromEntries(Object.entries(current)
+        .map(([id, order]) => [id, [...new Set(order.map((key) => keys.get(key) ?? key))]])) }))
+    },
     setUnread: (targetId, key, unread) => {
       // 打开会话时会频繁调用清除，没有变化就不写存储。
       if (!unread && !get().byTarget[targetId]?.unread[key]) return

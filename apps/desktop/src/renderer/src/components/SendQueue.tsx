@@ -1,7 +1,7 @@
 import type { UserInput } from '@qn/codex-client'
 import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isChatCommandInput, parseAsyncQuestionReply, splitUserText, t, turnSteerBlock } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isChatCommandInput, isUnfinishedForkPoint, parseAsyncQuestionReply, splitUserText, t, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
@@ -11,7 +11,7 @@ import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../li
 import { pendingSendKey, useCodex } from '../store/codex'
 import type { ChatAddress, PendingSend } from '../store/codexState'
 import { canContinueQueued, isPendingBranch } from '../store/pendingQueue'
-import { FeedbackRow } from './FeedbackRow'
+import { CopyErrorAction, FeedbackRow } from './FeedbackRow'
 import { ImagePreviewGroup } from './ImagePreview'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageImage } from './MessageImage'
@@ -183,7 +183,8 @@ export function SendQueue({
             ? t('此命令需在新一轮发送') : turnSteerHint
           return (
             <ChatQueueRow key={item.id} sortId={String(item.id)} editing={editing}
-              footer={item.error && <FeedbackRow message={item.error} dismissible={false} className="pb-1 text-ui-xs text-qn-warn" />}
+              footer={item.error && <FeedbackRow message={item.error} dismissible={false} className="pb-1 text-ui-xs text-qn-warn"
+                actions={isUnfinishedForkPoint(item.error) && <CopyErrorAction error={item.error} />} />}
               actions={<>
                   {editing && <Badge>{t('编辑中')}</Badge>}
                   {item.sending && (

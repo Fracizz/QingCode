@@ -9,10 +9,14 @@ import { MessageFileContext } from '../../components/useMessageFileContext'
 import { cn } from '../../lib/cn'
 import { pendingSendKey, useCodex } from '../../store/codex'
 import type { ChatAddress } from '../../store/codexState'
+import { useDock } from '../../store/dock'
+import { useDismissedQuestions } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
+import { repoKey } from '../git/gitModel'
+import { useGit } from '../git/gitStore'
 import { LineStats } from '../git/LineStats'
 import { openReview } from '../workspace/openers'
-import { turnDelivery, unansweredDeliveryQuestions, type DeliveryAttention, type DeliveryView } from './turnDeliveryModel'
+import { unansweredDeliveryQuestions, type DeliverySummary, type DeliveryAttention, type DeliveryView } from './turnDeliveryModel'
 import { reviewFiles, reviewTurn } from './useReviewSync'
 
 const rowClass = 'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-start text-ui-sm hover:bg-qn-hover'
@@ -28,9 +32,10 @@ function DeliverySection({ label, trailing, children }: { label: string; trailin
   </section>
 }
 
-export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks }: {
+export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks }: {
   chat: ChatAddress
   view?: DeliveryView
+  delivery: DeliverySummary
   attention: readonly DeliveryAttention[]
   cwd: string
   turnError?: string
@@ -41,11 +46,14 @@ export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAtte
 }) {
   const collapsed = useUi((state) => state.turnDeliveryCollapsed)
   const toggleCollapsed = useUi((state) => state.toggleTurnDelivery)
+  const gitKey = repoKey(chat.targetId, cwd)
+  const inRepo = useGit((state) => !!state.repos[gitKey]?.branchStatus)
   const asyncQuestions = AGENT_CAPABILITIES[chat.agent].asyncQuestions
   const queue = useCodex((state) => asyncQuestions ? state.pendingSends[pendingSendKey(chat)] : undefined)
-  const questions = useMemo(() => asyncQuestions && view?.items ? unansweredDeliveryQuestions(view.items, queue) : [],
-    [asyncQuestions, view?.items, queue])
-  const { files, checks } = useMemo(() => turnDelivery(view, cwd), [view, cwd])
+  const dismissed = useDismissedQuestions(chat)
+  const questions = useMemo(() => asyncQuestions && view?.items ? unansweredDeliveryQuestions(view.items, queue, dismissed) : [],
+    [asyncQuestions, view?.items, queue, dismissed])
+  const { files, checks } = delivery
   const stats = useMemo(() => files.map(({ diff }) => diff === undefined ? null : countDiffLines(diff)), [files])
   // 有文件没有记录到内容时，合计会偏小，不显示。
   const total = stats.every((stat) => stat !== null)
@@ -59,6 +67,14 @@ export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAtte
   const review = (path?: string) => openReview({
     targetId: chat.targetId, cwd, turn: reviewTurn(chat, view) ?? '', path, files: reviewFiles(chat, files),
   })
+
+  // 整体审阅后通常接着暂存、提交，直接进源代码管理。读不到 Git 状态时面板是空的，仍打开本轮改动。
+  const reviewAll = async () => {
+    // 底栏和文件树都没查过时，状态为空不代表不是仓库，先查一次。
+    if (!inRepo) await useGit.getState().refreshBranch(chat.targetId, cwd)
+    if (useGit.getState().repos[gitKey]?.branchStatus) useDock.getState().showTool('git')
+    else review()
+  }
 
   function renderFile({ path, kind }: (typeof files)[number]) {
     const stat = stats[files.findIndex((file) => file.path === path)]
@@ -112,7 +128,8 @@ export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAtte
       {backgroundTasks}
       {files.length > 0 && <DeliverySection label={t('文件改动 · {count}', { count: files.length })} trailing={<>
         {total && <LineStats {...total} />}
-        <button type="button" className="ml-auto inline-flex items-center gap-0.5 rounded-md px-1 text-qn-accent hover:bg-qn-hover" onClick={() => review()}>
+        <button type="button" className="ml-auto inline-flex items-center gap-0.5 rounded-md px-1 text-qn-accent hover:bg-qn-hover"
+          data-qn-tip={inRepo ? t('源代码管理') : undefined} onClick={() => void reviewAll()}>
           {t('审阅')}<ArrowUpRight size={12} aria-hidden />
         </button>
       </>}>

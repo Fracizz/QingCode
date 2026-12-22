@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { withCompanionNode } from '../../nodePath'
 import { WorkspaceError } from '../registry'
 import type { WorkspaceHandler } from '../registry'
 import {
@@ -40,6 +41,7 @@ function runVersion(file: string): VersionRun {
   try {
     const result = spawnSync(spec.command, spec.args, {
       encoding: 'utf8',
+      env: withCompanionNode(process.env, spec.command),
       timeout: VERSION_TIMEOUT_MS,
       maxBuffer: MAX_OUTPUT_BYTES,
       windowsHide: true,

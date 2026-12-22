@@ -10,7 +10,8 @@ vi.mock('../workspace/serverCall', () => ({ onServerEvt: () => () => {}, serverC
 
 const { useCodex } = await import('../../store/codex')
 const { useDock } = await import('../../store/dock')
-const { currentTerminalScope, isTerminalDockExpanded, useTerminalDock } = await import('./dockState')
+const { currentTerminalScope, isTerminalDockExpanded, openDraft, terminalScope, useTerminalDock } = await import('./dockState')
+const { startConversation } = await import('./agentConversation')
 const { openScheduleCenter } = await import('../schedule/scheduleStore')
 
 beforeEach(() => {
@@ -63,6 +64,34 @@ describe('终端对话与主区页面', () => {
 
     openScheduleCenter()
     expect(useDock.getState().view).toBe('schedules')
+    expect(useTerminalDock.getState().openScopes.has(scope)).toBe(true)
+  })
+
+  it('最大化的终端对话盖住草稿时，新建对话会露出草稿页，之后仍能恢复最大化', () => {
+    useTerminalDock.getState().focus({ targetId: 'local', cwd: '/project', termId: 't1', expanded: true })
+    expect(isTerminalDockExpanded()).toBe(true)
+
+    expect(startConversation({ targetId: 'local', cwd: '/project', agent: 'codex' })).toBe('draft')
+    expect(isTerminalDockExpanded()).toBe(false)
+    expect(useCodex.getState()).toMatchObject({ currentThreadId: null, currentAgent: 'codex' })
+
+    useTerminalDock.getState().focus({ targetId: 'local', cwd: '/project', termId: 't1' })
+    expect(isTerminalDockExpanded()).toBe(true)
+  })
+
+  it('从普通对话新建时，不会落到项目里最大化的终端对话', () => {
+    const scope = terminalScope('local', '/project')
+    useTerminalDock.setState({ openScopes: new Set([scope]), preferences: { [scope]: { expanded: true } } })
+    useCodex.setState({ currentThreadId: 'thread', currentAgent: 'codex' })
+    openDraft()
+    expect(useCodex.getState().currentThreadId).toBeNull()
+    expect(isTerminalDockExpanded()).toBe(false)
+  })
+
+  it('新建对话时保留底部未最大化的终端面板', () => {
+    const scope = terminalScope('local', '/project')
+    useTerminalDock.setState({ openScopes: new Set([scope]) })
+    openDraft()
     expect(useTerminalDock.getState().openScopes.has(scope)).toBe(true)
   })
 })

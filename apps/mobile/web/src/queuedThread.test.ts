@@ -28,11 +28,15 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
   const queue = () => selectedQueuedSends(state()) ?? []
   const actualRpc = gateway.rpc.bind(gateway)
   let rejectStart = false
+  let staleFork = false
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [connection, method, params] = args
-    const payload = params as { msg?: { method?: string; params?: { threadId?: string; includeTurns?: boolean } } }
+    const payload = params as { msg?: { method?: string; params?: { threadId?: string; includeTurns?: boolean; lastTurnId?: string } } }
     const request = payload?.msg
     if (rejectStart && method === 'codex.send' && request?.method === 'thread/start') throw new Error('测试：对话创建失败')
+    if (staleFork && request?.method === 'thread/fork' && request.params?.lastTurnId) {
+      throw new Error(`lastTurnId '${request.params.lastTurnId}' identifies an in-progress turn`)
+    }
     // 模拟历史需要分页读取的源会话，旧的整段读取不会拿到轮次。
     if (method === 'codex.send' && request?.method === 'thread/read' && request.params?.threadId === 't-demo') {
       return actualRpc(connection, method, { ...payload, msg: { ...request, params: { ...request.params, includeTurns: false } } })
@@ -102,6 +106,14 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     expect(rpc.mock.calls.some(([, method, params]) =>
       method === 'codex.send' && (params as { msg?: { method?: string } })?.msg?.method === 'turn/interrupt')).toBe(false)
 
+    // 分叉点没有结束记录：改为复制全部已保存的历史。
+    await expect(advance(state().openThread('t-demo', 'codex'), 35)).resolves.toBe(true)
+    await expect(advance(state().send('目前输出了什么报告'), 30)).resolves.toBe(true)
+    staleFork = true
+    await expect(advance(state().sendQueuedInNewThread(queue()[0]!.id, 'continue'), 85)).resolves.toBe(true)
+    staleFork = false
+    expect(texts(state().selectedThreadId!)).toEqual(['你好', '原对话正在运行', '目前输出了什么报告'])
+
     // 从某条回复分叉：只保留到该轮，并切到新会话。
     await expect(advance(state().openThread('t-demo', 'codex'), 35)).resolves.toBe(true)
     await expect(advance(state().forkConversation('turn-history-t-demo'), 85)).resolves.toBe(true)
@@ -109,7 +121,7 @@ it('在空白会话或历史分支发送指定排队消息，原会话继续运�
     expect(texts(state().selectedThreadId!)).toEqual(['你好'])
     expect(modelPrefsOf(state(), 'local', 'codex', state().selectedThreadId)).toMatchObject(chosen)
     expect(rpc.mock.calls.filter(([, method, params]) =>
-      method === 'codex.send' && (params as { msg?: { method?: string } })?.msg?.method === 'thread/fork')).toHaveLength(2)
+      method === 'codex.send' && (params as { msg?: { method?: string } })?.msg?.method === 'thread/fork')).toHaveLength(4)
 
     await expect(advance(state().openThread('c-demo', 'claude'))).resolves.toBe(true)
     await expect(advance(state().send('Claude 原对话'), 25)).resolves.toBe(true)

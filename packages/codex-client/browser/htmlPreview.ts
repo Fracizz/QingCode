@@ -19,7 +19,8 @@ const ATTRIBUTES = new Set((
 
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
-const RASTER_DATA = /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i
+// 内嵌 SVG 仅作为 img 的图片源，不把其中的标记插入预览文档。
+const IMAGE_DATA = /^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,[a-z0-9+/=\s]+$/i
 
 const PREVIEW_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 const PREVIEW_STYLE = `
@@ -96,7 +97,7 @@ export function prepareHtmlPreview(html: string): HtmlPreview {
       if (!keepAttribute(attribute.name, ATTRIBUTES)) element.removeAttributeNode(attribute)
     }
     const src = element.getAttribute('src')
-    if (src !== null && (element.localName !== 'img' || !RASTER_DATA.test(src))) element.removeAttribute('src')
+    if (src !== null && (element.localName !== 'img' || !IMAGE_DATA.test(src))) element.removeAttribute('src')
     if (element.localName === 'input' && /^(?:file|image)$/i.test(element.getAttribute('type') ?? '')) element.remove()
     if (element.hasAttribute('data-variant') && element.parentElement?.classList.contains('viz-carousel')) {
       element.removeAttribute('hidden')

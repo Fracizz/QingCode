@@ -1,4 +1,4 @@
-import { isPdfPath, isHtmlPath, MAX_HTML_PREVIEW_BYTES, t, type MobileServerCall } from '@qn/codex-client'
+import { isPdfPath, isHtmlPath, completeHtmlRead, HTML_READ_CHUNK_BYTES, t, type MobileServerCall } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
@@ -71,12 +71,20 @@ export function createFileViewer(
         },
       })
       try {
-        // HTML 预览需要完整内容，首次读取覆盖预览上限。普通文本继续按块读。
+        // 手机按 1 MiB 拉取 HTML，为网关响应的 JSON 转义留出余量。
         const params = isImagePath(location.path) || isPdfPath(location.path)
           ? { path: location.path, encoding: 'base64' as const, ...(isPdfPath(location.path) ? { length: 5 * 1024 * 1024 } : {}) }
-          : { path: location.path, length: isHtmlPath(location.path) ? MAX_HTML_PREVIEW_BYTES : READ_CHUNK_BYTES }
-        const result = parseFsRead(await serverReq(targetId, { method: 'fs.read', params }), location.path)
-        if (!result) throw new Error(t('电脑返回的文件内容格式不正确'))
+          : { path: location.path, length: isHtmlPath(location.path) ? HTML_READ_CHUNK_BYTES : READ_CHUNK_BYTES }
+        const read = async (offset?: number) => {
+          const request = offset === undefined ? params : { ...params, offset }
+          const file = parseFsRead(await serverReq(targetId, { method: 'fs.read', params: request }), location.path)
+          if (!file) throw new Error(t('电脑返回的文件内容格式不正确'))
+          return file
+        }
+        const first = await read()
+        const result = isHtmlPath(location.path)
+          ? await completeHtmlRead(first, read, () => token === viewerToken)
+          : first
         patchViewer(token, { loading: false, file: result })
       } catch (err) {
         patchViewer(token, { loading: false, error: viewerError(err, t('读取文件失败')) })

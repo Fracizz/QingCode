@@ -403,6 +403,7 @@ export default {
   'fs.list 需要 path': 'fs.list requires path',
   'codex.attach 需要 sinceSeq': 'codex.attach requires sinceSeq',
   'thread.unread.set 需要 threadId 与 unread': 'thread.unread.set requires threadId and unread',
+  'thread.attention.dismiss 需要 threadId 与 questionIds': 'thread.attention.dismiss requires threadId and questionIds',
   '有进行中的对话或终端，稍后可再次升级': 'Conversations or terminals are active. Try upgrading again later',
   '有进行中的对话或终端，或有正在运行的配置，稍后可再次升级': 'Conversations, terminals, or run configurations are active. Try upgrading again later',
   '目标机 Server v{current} 比请求方 v{requester} 新，已拒绝降级':
@@ -816,6 +817,8 @@ export default {
   'agent.from 不是合法的会话 id': 'agent.from is not a valid session id',
   'agent.fork 必须是布尔值': 'agent.fork must be a boolean',
   'agent.fork 需要同时提供 agent.from': 'agent.fork requires agent.from',
+  'agent.forkAt 只能用于 Claude 分支，且必须是消息 ID': 'agent.forkAt is only allowed for Claude forks and must be a message ID',
+  '无法从这条回复创建分支，请重新打开对话后重试': 'Could not fork from this reply. Reopen the chat and try again.',
   'agent.model 只能用于新建 Claude 会话，且必须是合法的模型 ID': 'agent.model is only allowed for new Claude sessions and must be a valid model ID',
   'agent.effort 只能用于新建 Claude 会话，且必须是官方档位': 'agent.effort is only allowed for new Claude sessions and must be an official level',
   '导出终端内容': 'Export terminal contents',
@@ -855,7 +858,7 @@ export default {
   '无效的 Claude 会话 id': 'Invalid Claude session ID',
   '未找到 Claude 会话': 'Claude session not found',
   // 自托管 Hub
-  '请在电脑上重新生成公网配对码': 'Generate a new public pairing code on the computer.',
+  '配对信息已使用或已过期，请在电脑上重新生成': 'This pairing info was already used or has expired. Generate a new one on the computer.',
   '已退出 Hub。本机注册未撤销，请用其他客户端清理。': 'Signed out of the Hub. Remove this computer’s registration from another client.',
   'Hub 返回了无效响应。': 'The Hub returned an invalid response.',
   '请输入有效的 QingCode Hub 登录码。': 'Enter a valid QingCode Hub login code.',

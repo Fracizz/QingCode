@@ -38,6 +38,13 @@ describe('parseClientMessage', () => {
       agent: 'claude',
     })
     expect(parseClientMessage({ ...send, agent: 'codex' })).toBeTruthy()
+    const history = { t: 'codex.send', msg: { id: 1, method: 'thread/resume', params: { threadId: 'a', excludeTurns: true } } }
+    for (const historyPageSize of [1, 4, 8, 32]) {
+      expect(parseClientMessage({ ...history, historyPageSize })).toEqual({ ...history, historyPageSize })
+    }
+    for (const historyPageSize of [null, '8', -1, 0, 4.5, 33]) {
+      expect(parseClientMessage({ ...history, historyPageSize })).toBeNull()
+    }
   })
 
   it('保留扩展字段以便向后兼容', () => {

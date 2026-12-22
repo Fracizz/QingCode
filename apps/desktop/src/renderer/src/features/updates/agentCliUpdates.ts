@@ -14,7 +14,7 @@ import { BackendCallError, call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
 import { agentPrefs, SETTINGS_AGENTS } from '../settings/settingsModel'
 
-// 各目标 Agent CLI 的新版本与升级进度，供底栏 CLI 更新入口与「设置 → Agent」共用。
+// 各目标 Agent CLI 的新版本与升级进度，供底栏 CLI 更新入口与「设置 → 智能体」共用。
 // 版本检测走 daemon 的 agent.updates（最新版本每天联网一次，已安装版本每次重读）；
 // 升级走 agent.update，只在用户确认后执行白名单命令（合规 §7）。
 

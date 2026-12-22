@@ -86,6 +86,17 @@ describe('ServerClient', () => {
     client.codexSend({ id: 9, method: 'thread/list' })
     await tick()
     expect(server.received[2]).toEqual({ t: 'codex.send', msg: { id: 9, method: 'thread/list' } })
+    const resume = { id: 10, method: 'thread/resume', params: { threadId: 'chat', excludeTurns: true } }
+    const read = { id: 11, method: 'thread/read', params: { threadId: 'chat', includeTurns: false } }
+    client.codexSend({ ...resume, params: { ...resume.params, qingcodeHistoryPageSize: 8 } }, 'pi')
+    client.codexSend({ ...read, params: { ...read.params, qingcodeHistoryPageSize: 4 } })
+    client.codexSend({ ...read, params: { ...read.params, qingcodeHistoryPageSize: 300 } })
+    await tick()
+    expect(server.received.slice(3)).toEqual([
+      { t: 'codex.send', msg: resume, agent: 'pi', historyPageSize: 8 },
+      { t: 'codex.send', msg: read, historyPageSize: 4 },
+      { t: 'codex.send', msg: read },
+    ])
     expect(() => client.codexSend(null)).toThrow(ServerClientError)
 
     client.close()

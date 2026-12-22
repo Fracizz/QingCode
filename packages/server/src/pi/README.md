@@ -48,7 +48,7 @@ pi 未安装时抛 `AgentHostError('agent_unavailable', …)`，文案只提示�
 
 pi 自身的 RPC 没有建议生成命令。目标机上已启用的扩展可以通过 `ctx.ui.setEditorText()` 提供文字。QingCode 在成功轮次结束后把文字显示在空输入框，选中后可编辑，再由用户发送。目标服务用内存同步与最近一轮匹配的建议。
 
-例如，在运行 pi 的目标机执行 `pi install npm:@kliebhan/pi-prompt-autocomplete`，安装 [pi-prompt-autocomplete](https://pi.dev/packages/@kliebhan/pi-prompt-autocomplete#next-prompt-for-rpc-hosts-t3-code)。实际会话使用 `--prompt-autocomplete-next-prompt` 启用建议。将下列启动脚本保存到目标机，把原 pi 路径换成实际安装位置，再把该脚本填入电脑端「设置 → Agent → pi」的可执行文件路径。Linux 脚本需有执行权限。扩展生成建议会额外调用模型，计入相应额度。
+例如，在运行 pi 的目标机执行 `pi install npm:@kliebhan/pi-prompt-autocomplete`，安装 [pi-prompt-autocomplete](https://pi.dev/packages/@kliebhan/pi-prompt-autocomplete#next-prompt-for-rpc-hosts-t3-code)。实际会话使用 `--prompt-autocomplete-next-prompt` 启用建议。将下列启动脚本保存到目标机，把原 pi 路径换成实际安装位置，再把该脚本填入电脑端「设置 → 智能体 → pi」的可执行文件路径。Linux 脚本需有执行权限。扩展生成建议会额外调用模型，计入相应额度。
 
 ```sh
 #!/bin/sh

@@ -162,16 +162,16 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onMobile={onMobile} onRemoteConnections={onRemoteConnections} onImport={onImport} onSettings={onSettings}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
 
-    const mobileButton = host.querySelector('button[aria-label="移动端访问"]')!
+    const mobileButton = host.querySelector('button[aria-label="远程访问"]')!
     await act(() => {
       mobileButton.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
       vi.advanceTimersByTime(tooltipDelay)
     })
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('移动端访问')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('远程访问')
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
-    for (const [label, onClick] of [['移动端访问', onMobile], ['远程连接', onRemoteConnections], ['导入旧版', onImport], ['设置', onSettings]] as const) {
+    for (const [label, onClick] of [['远程访问', onMobile], ['远程连接', onRemoteConnections], ['导入旧版', onImport], ['设置', onSettings]] as const) {
       const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
       expect(button.textContent).toBe('')
       expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
@@ -1074,7 +1074,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   }
 })
 
-it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表时保留当前会话', async () => {
+it('点击项目图标、名称或行尾箭头切换列表时保留当前会话，主机操作收在子菜单', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
@@ -1108,9 +1108,9 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
     await act(() => root.render(<TooltipProvider><ProjectTree target={target} onSelectTarget={onSelectTarget} hostActions={actions} /></TooltipProvider>))
     const header = host.querySelector<HTMLElement>('[data-qn-tip="QingCode"]')!.closest('button')!
     const trigger = header.parentElement!.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!
-    const selectAction = async (label: string) => {
-      await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-      const action = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((entry) => entry.textContent?.trim() === label)
+    const menuItems = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    const clickItem = async (label: string) => {
+      const action = menuItems().find((entry) => entry.textContent?.trim() === label)
       expect(action).toBeTruthy()
       await act(() => action!.click())
     }
@@ -1121,18 +1121,17 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
     expect(header.parentElement?.querySelectorAll('button[aria-controls][aria-expanded]')).toHaveLength(1)
     expect(header.firstElementChild?.contains(icon)).toBe(true)
     expect(header.lastElementChild?.querySelector('.lucide-chevron-down')).toBeTruthy()
-    await selectAction('收起')
+    await act(() => header.click())
     expect(header.getAttribute('aria-expanded')).toBe('false')
     expect(header.querySelector('.lucide-chevron-right')).toBeTruthy()
     expect(list(project.name)).toBeNull()
     expect(list(other.name)).toBeTruthy()
     expect(useCodex.getState().currentThreadId).toBe('current')
 
-    await selectAction('展开')
+    await act(() => header.click())
     expect(header.getAttribute('aria-expanded')).toBe('true')
     expect(list(project.name)).toBeTruthy()
     expect(select).not.toHaveBeenCalled()
-    expect(onSelectTarget).not.toHaveBeenCalled()
     await act(() => icon.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(list(project.name)).toBeNull()
     expect(useCodex.getState().currentThreadId).toBe('current')
@@ -1145,7 +1144,18 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
     expect(useCodex.getState().currentThreadId).toBe('current')
     expect(select).not.toHaveBeenCalled()
 
-    await selectAction('连接')
+    await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    expect(menuItems().map((item) => item.textContent)).toEqual([
+      '置顶P', '重命名E', '复制路径C', '复制 Git 地址', '批量管理', '独立工作区', '目录与项目组', '主机 · 远端', '隐藏项目', '移除项目',
+    ])
+    await clickItem('目录与项目组')
+    expect(menuItems().map((item) => item.textContent)).toEqual(expect.arrayContaining(['附加目录…', '组成项目组…']))
+    await clickItem('主机 · 远端')
+    // 子菜单里按 P 不触发上一级的置顶快捷键。
+    await act(() => menuItems().find((item) => item.textContent === '连接')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true })))
+    expect(useProjects.getState().pinned).not.toContain(project.id)
+    await clickItem('连接')
     expect(onConnect).toHaveBeenCalledWith(target.id)
     const otherHeader = host.querySelector<HTMLElement>('[data-qn-tip="其他项目"]')!.closest('button')!
     await act(() => otherHeader.click())
@@ -1459,6 +1469,79 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
   }
 })
 
+it('会话可拖到终端新对话占位行上方，占位行认领会话后保留位置', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalPrefs = useThreadPrefs.getState()
+  const originalTerminals = useAgentTerminals.getState()
+  const targetId = LOCAL_TARGET.id
+  const project: Project = { id: 'term-sort', targetId, name: '排序项目', path: '/sort', lastOpenedAt: 0, trusted: true }
+  const cwd = project.path
+  const listKey = JSON.stringify([targetId, cwd])
+  const threads: ThreadSummary[] = ['a', 'b'].map((id, i) => ({ id, title: id, preview: '', agent: 'codex', cwd, updatedAt: 9 - i }))
+  const setThreads = (next: ThreadSummary[]) => useCodex.setState({
+    threadLists: { [listKey]: { targetId, cwd, threads: next, loading: false, error: null } },
+  })
+  useProjects.setState({
+    byTarget: { [targetId]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map(), targetId, selectedId: project.id, load: vi.fn(async () => undefined),
+  })
+  useTargets.setState({ selectedId: targetId, states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useThreadPrefs.setState({ byTarget: { [targetId]: emptyThreadPrefs() } })
+  useCodex.setState({ currentTargetId: targetId, currentCwd: cwd, currentAgent: 'codex', currentThreadId: null, openingThread: null,
+    refreshThreads: vi.fn(async () => undefined) })
+  setThreads(threads)
+  const entry = { termId: 't1', kind: 'codex' as const, cwd, windows: false, startedAt: 1_000_000 }
+  useAgentTerminals.setState({ entries: { [targetId]: [entry] }, bindings: {}, links: {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const zones = () => [...host.querySelectorAll<HTMLElement>('[role="group"][aria-label="排序项目对话列表"] > [data-sort-row]')]
+  const order = () => zones().map((zone) => zone.dataset.sortRow)
+  const pointer = (element: EventTarget, type: string, clientY: number) => act(() => {
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY }))
+  })
+  const drag = async (index: number, from: number, to: number) => {
+    zones().forEach((zone, i) => vi.spyOn(zone, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100 + 34 * i, 250, 32)))
+    await pointer(zones()[index]!.querySelector('button')!, 'pointerdown', from)
+    await pointer(window, 'pointermove', to)
+    await pointer(window, 'pointerup', to)
+  }
+
+  try {
+    await act(() => root.render(<TooltipProvider><div className="qn-scroll"><ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} /></div></TooltipProvider>))
+    vi.spyOn(host.querySelector('.qn-scroll')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 250, 400))
+    expect(order()).toEqual(['term:t1', 'codex:a', 'codex:b'])
+    await drag(1, 150, 110)
+    expect(order()).toEqual(['codex:a', 'term:t1', 'codex:b'])
+    // 占位行自身也能拖动，键盘同样可用。
+    await drag(1, 150, 190)
+    expect(order()).toEqual(['codex:a', 'codex:b', 'term:t1'])
+    await act(() => zones()[2]!.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })))
+    expect(order()).toEqual(['codex:a', 'term:t1', 'codex:b'])
+
+    await act(() => {
+      setThreads([{ id: 'new', title: '新会话', preview: '', agent: 'codex', cwd, createdAt: 1_000_000, updatedAt: 1_000_000 }, ...threads])
+      useAgentTerminals.getState().relink(targetId)
+    })
+    expect(host.querySelector('[data-term-row]')).toBeNull()
+    expect(order()).toEqual(['codex:a', 'codex:new', 'codex:b'])
+    expect(useThreadPrefs.getState().byTarget[targetId]?.orderByProject?.[project.id]).toEqual(['codex:a', 'codex:new', 'codex:b'])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    localStorage.removeItem(`qn.projects.tree.${targetId}`)
+    useAgentTerminals.setState(originalTerminals, true)
+    useThreadPrefs.setState(originalPrefs, true)
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('批量管理支持 Shift 范围选择和全选，跳过活动项并保留归档失败项供重试', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
@@ -1537,6 +1620,51 @@ it('批量管理支持 Shift 范围选择和全选，跳过活动项并保留归
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('同主机的其他项目切换对话和清除未读时，不重绘本项目的会话列表', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalCodex = useCodex.getState()
+  const originalPrefs = useThreadPrefs.getState()
+  const targetId = LOCAL_TARGET.id
+  const project: Project = { id: 'other', targetId, name: '其他项目', path: '/other', lastOpenedAt: 0, trusted: true }
+  const thread: ThreadSummary = { id: 'other-chat', title: '其他对话', preview: '', agent: 'codex', cwd: project.path, updatedAt: 0 }
+  const prefs = emptyThreadPrefs()
+  useThreadPrefs.setState({ byTarget: { [targetId]: { ...prefs, unread: { 'codex:active-chat': true } } } })
+  useProjects.setState({
+    targetId, selectedId: 'active', byTarget: { [targetId]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map(), load: vi.fn(async () => undefined),
+  })
+  useCodex.setState({
+    currentTargetId: targetId, currentCwd: '/active', currentThreadId: 'active-chat',
+    refreshThreads: vi.fn(async () => undefined),
+    threadLists: { [JSON.stringify([targetId, project.path])]: {
+      targetId, cwd: project.path, threads: [thread], loading: false, error: null,
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const render = vi.fn()
+  try {
+    await act(() => root.render(<TooltipProvider><Profiler id="tree" onRender={render}>
+      <ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} />
+    </Profiler></TooltipProvider>))
+    expect(host.textContent).toContain(thread.title)
+    render.mockClear()
+    await act(() => useCodex.setState({ currentThreadId: 'next-chat' }))
+    await act(() => useThreadPrefs.setState({ byTarget: { [targetId]: prefs } }))
+    expect(render).not.toHaveBeenCalled()
+    await act(() => useThreadPrefs.setState({ byTarget: { [targetId]: { ...prefs, unread: { 'codex:other-chat': true } } } }))
+    expect(host.querySelector('[aria-label="有新结果"]')).toBeTruthy()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useProjects.setState(originalProjects, true)
+    useCodex.setState(originalCodex, true)
+    useThreadPrefs.setState(originalPrefs, true)
     vi.unstubAllGlobals()
   }
 })

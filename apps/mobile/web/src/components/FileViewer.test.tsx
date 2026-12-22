@@ -15,7 +15,7 @@ const viewer = (path: string, line: number | null = null): ViewerState => ({
 })
 
 afterEach(() => {
-  useApp.setState({ viewer: null, projects: [], activeId: null, connections: [] })
+  useApp.setState({ viewer: null, projects: [], activeId: null, connections: [], selectedTargetId: null })
   clearToasts()
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -106,6 +106,30 @@ it('预览只保留安全的排版，脚本、事件和危险地址不生效，�
     expect(preview.textContent).not.toContain('bad()')
     expect(preview.querySelector('pre')?.textContent).toContain('<h1>示例</h1>')
     expect(preview.querySelector('strong')?.textContent).toBe('正文')
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
+it('手机分块读取超过 1 MiB 的 HTML，完整加载后显示预览', async () => {
+  const path = '/repo/report.html'
+  const head = '<h1>Q4</h1>'.padEnd(1024 * 1024)
+  const tail = '<p>end</p>'
+  const base = { path, size: head.length + tail.length, mtimeMs: 2, encoding: 'utf8', binary: false }
+  const read = vi.spyOn(client, 'serverRpc')
+    .mockResolvedValueOnce({ ...base, content: head, offset: 0, length: head.length, truncated: true })
+    .mockResolvedValueOnce({ ...base, content: tail, offset: head.length, length: tail.length, truncated: false })
+  useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
+    host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
+  useApp.setState({ selectedTargetId: 't' })
+  await useApp.getState().openFile({ path })
+  expect(read).toHaveBeenLastCalledWith(expect.anything(), {
+    targetId: 't', method: 'fs.read', params: { path, offset: head.length, length: 1024 * 1024 },
+  })
+  const { host, root } = await mount(useApp.getState().viewer!)
+  try {
+    expect(host.querySelector('iframe')!.srcdoc).toContain('<p>end</p>')
+    expect(host.textContent).not.toContain('加载更多')
   } finally {
     await act(() => root.unmount())
   }

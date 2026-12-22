@@ -218,6 +218,26 @@ export const useTerminalDock = create<{
   },
 }))
 
+/**
+ * 进入新对话草稿。草稿与项目终端共用作用域，终端对话最大化时会一直盖住草稿页，看起来点了没反应，
+ * 因此先隐藏面板。最大化偏好保留，从侧栏回到该终端对话时原样恢复；底部的普通面板不受影响。
+ * onOpen 在草稿状态生效后调用（收起面板时会等布局转场）。
+ */
+export function openDraft(agent?: AgentKind, onOpen?: () => void): void {
+  const { currentTargetId, currentCwd } = useCodex.getState()
+  const scope = terminalScope(currentTargetId, currentCwd)
+  const { openScopes, preferences } = useTerminalDock.getState()
+  const open = () => {
+    useCodex.getState().startDraft(agent)
+    onOpen?.()
+  }
+  if (!openScopes.has(scope) || preferences[scope]?.expanded !== true) return open()
+  transitionLayout('terminal', () => {
+    open()
+    useTerminalDock.getState().close(scope)
+  })
+}
+
 export function useTerminalDockOpen(): boolean {
   const scope = useCodex(currentTerminalScope)
   return useTerminalDock((state) => state.openScopes.has(scope))
@@ -255,9 +275,10 @@ export function useActiveAgentTerminalId(): string | null {
   return useTerminalDock((state) => state.activeUsage?.scope === scope ? state.activeUsage.termId : null)
 }
 
-export function useTerminalDockExpanded(): boolean {
-  const scope = useCodex(currentTerminalScope)
-  return useTerminalDock((state) => state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)
+export function useTerminalDockExpanded(enabled = true): boolean {
+  // 侧栏只有当前项目需要跟随聊天切换，其他项目不订阅当前会话的面板。
+  const scope = useCodex((state) => enabled ? currentTerminalScope(state) : null)
+  return useTerminalDock((state) => scope !== null && state.openScopes.has(scope) && state.preferences[scope]?.expanded === true)
 }
 
 /** 某个终端仍在启动中时返回其启动记录，终端视图据此显示启动动效。 */

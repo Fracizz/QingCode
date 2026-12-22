@@ -14,6 +14,7 @@ import {
   type AgentRuntimeOpen,
   type RuntimeStatus,
 } from './agentHost'
+import { expandAgentPath } from './agentPath'
 import { asRecord, isRecord } from './agentV2'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { projectCodexPluginInventory } from './codexPlugins'
@@ -22,6 +23,7 @@ import { expandSkillCwds, threadCwdsOf, withExtraInstructions, withExtraSkillPro
 import { CodexPromptSuggestions } from './codexPromptSuggestions'
 import { forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
+import { withCompanionNode } from './nodePath'
 import type { ProjectExtraDirs } from './projectDirs'
 
 interface InitDeferred {
@@ -361,7 +363,7 @@ export class CodexHost extends JsonRpcAgentHost {
       windowsHide: true,
       shell: spec.shell,
       ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-      env: agentConfigEnv(process.env, 'CODEX_HOME', directory),
+      env: withCompanionNode(agentConfigEnv(process.env, 'CODEX_HOME', directory), spec.command),
     })
     this.child = child
     this.experimentalSuggestions = options.codexPromptSuggestions === true
@@ -825,7 +827,7 @@ export function codexCandidates(
   explicit?: string,
   env: CodexResolveEnv = defaultCodexResolveEnv(),
 ): string[] {
-  if (explicit) return [explicit]
+  if (explicit) return [expandAgentPath(explicit, env.home, env.platform)]
   const win = env.platform === 'win32'
   const p = win ? path.win32 : path.posix
   const names = win ? ['codex.exe', 'codex.cmd', 'codex.bat'] : ['codex']
@@ -907,7 +909,7 @@ export function resolveCodexCliCommand(
     }
   }
   // 找不到实体文件时交给 spawn 走 PATH（Windows 的 codex.cmd 也由 libuv 兜底）。
-  return wrapCommand(explicit ?? 'codex', args, env)
+  return wrapCommand(explicit ? expandAgentPath(explicit, env.home, env.platform) : 'codex', args, env)
 }
 
 function isExecutable(file: string): boolean {

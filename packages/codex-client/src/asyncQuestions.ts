@@ -51,9 +51,13 @@ export function displayAsyncQuestionReply(text: string): string {
   return replies ? formatAsyncQuestionReplies(replies) : text
 }
 
-export function asyncQuestionAnswerState(items: readonly ItemView[], queue?: readonly { text: string }[]) {
-  const answered = new Set<string>()
+/** accepted 是 pending 中 Agent 已受理的部分，dismissed 是用户关闭的题。 */
+export function asyncQuestionAnswerState(
+  items: readonly ItemView[], queue?: readonly { text: string }[], dismissed: readonly string[] = [],
+) {
+  const answered = new Set(dismissed)
   const pending = new Set<string>()
+  const accepted = new Set<string>()
   let asked: string[] = []
   for (const item of items) {
     if (item.kind === 'agent') {
@@ -69,19 +73,25 @@ export function asyncQuestionAnswerState(items: readonly ItemView[], queue?: rea
       continue
     }
     const ids = item.pending ? pending : answered
-    for (const { questionItemId } of item.answeredQuestions) ids.add(questionItemId)
+    for (const { questionItemId } of item.answeredQuestions) {
+      ids.add(questionItemId)
+      if (item.pending && item.accepted) accepted.add(questionItemId)
+    }
   }
   for (const { text } of queue ?? []) {
     for (const reply of parseAsyncQuestionReply(text) ?? []) pending.add(reply.questionItemId)
   }
-  return { answered, pending }
+  return { answered, pending, accepted }
 }
 
 /** 同步请求按请求提交，异步题按原消息成组提交。计数口径与 thread.attention 一致。 */
 export function chatQuestions(
   requests: readonly ApprovalView[], items: readonly ItemView[], queue?: readonly { text: string; error?: unknown }[],
+  dismissed?: readonly string[],
 ) {
   const groups: QuestionGroup[] = []
+  // Codex 要到下一次请求模型前才读取引导，回显可能晚几分钟。受理后就收起，未送达时再恢复。
+  const settling: QuestionGroup[] = []
   for (const request of requests) {
     if (request.questions?.length) groups.push({
       key: JSON.stringify(['request', request.requestId, request.itemId]), request, questions: request.questions,
@@ -89,7 +99,7 @@ export function chatQuestions(
   }
   let outstanding = 0
   if (items.some((item) => item.kind === 'agent' && item.asyncQuestions?.length)) {
-    const { answered, pending } = asyncQuestionAnswerState(items, queue)
+    const { answered, pending, accepted } = asyncQuestionAnswerState(items, queue, dismissed)
     const retained = new Set(queue?.flatMap((item) => item.error
       ? parseAsyncQuestionReply(item.text)?.map(({ questionItemId }) => questionItemId) ?? [] : []))
     for (const item of items) {
@@ -98,13 +108,14 @@ export function chatQuestions(
       if (!questions?.length) continue
       const submitting = questions.some(({ id }) => pending.has(id))
       outstanding += questions.filter(({ id }) => !pending.has(id)).length
-      groups.push({
+      const target = questions.every(({ id }) => accepted.has(id)) ? settling : groups
+      target.push({
         key: JSON.stringify(['message', item.id]), itemId: item.id, questions, submitting,
         retained: questions.some(({ id }) => retained.has(id)),
       })
     }
   }
-  return { groups, outstanding, tracked: groups.reduce((count, group) => count + (group.request ? 1 : group.questions.length), 0) }
+  return { groups, settling, outstanding, tracked: [...groups, ...settling].reduce((count, group) => count + (group.request ? 1 : group.questions.length), 0) }
 }
 
 export type QuestionGroup = {

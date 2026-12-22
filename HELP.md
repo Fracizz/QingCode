@@ -181,6 +181,8 @@ See [Scheduled tasks](docs/scheduled-tasks.md) (Chinese) for the detailed rules.
 
 ## Mobile (Android)
 
+Use direct access when the phone and computer share a Wi-Fi network or you have set up port forwarding. Otherwise use a Hub. Pair with one of the two. Their pairing info is not interchangeable: direct connection info can be reused, while Hub pairing info works once within five minutes.
+
 ### Connect through a self-hosted Hub
 
 1. Follow the [Hub deployment guide](apps/hub/README.md) to set up a public server and issue a personal login code.
@@ -193,7 +195,7 @@ Keep QingCode running on the computer. Turning off Hub sharing disconnects the r
 ### Pair directly
 
 1. On the computer, open **Settings → Mobile access**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
-2. Install QingCode on the phone (Android 8.0 or later), tap **Scan to connect**, scan the pairing QR code on the computer, then tap **Pair and save**. If you already have a connection, use **Scan QR code** under **Add connection**. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
+2. Install QingCode on the phone (Android 8.0 or later), tap **Scan to connect**, and scan the pairing QR code on the computer. The phone pairs and connects automatically. If you scanned with the system camera, tap **Pair and save** to confirm. If you already have a connection, use **Scan QR code** under **Add connection**. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
 3. On the first connection the phone checks the certificate fingerprint, so another device cannot pose as this computer.
 
 The pairing info contains the password, so only send it to your own phone. The phone must be able to reach the computer over LAN or Tailscale, or through a forwarding address such as frp entered under **Public addresses**. The computer has to keep running for the phone to connect.

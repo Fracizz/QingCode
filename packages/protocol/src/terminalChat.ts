@@ -51,6 +51,8 @@ export type TerminalChatSkill = {
   argumentHint?: string
   /** 目标会把技能名与参数分开粘贴，参数可以换行。旧服务只接受单行参数。 */
   multilineArgs?: true
+  /** Claude 能否自行调用，决定技能可否改写成普通正文引导。旧服务不提供此项。 */
+  modelInvocable?: boolean
 }
 /** term.chatChanged 只唤醒绑定的终端视图，正文仍走已授权的 chatRead。 */
 export type TerminalChatChangedEvt = { termId: string; sessionId: string }
@@ -100,11 +102,15 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 目标允许在原命令的输入版本和发送 ID 下继续选择或确认。 */
   commandPicker?: boolean
   rewindPicker?: boolean
+  /** 目标允许在回退菜单里选中用户编辑的那条消息，只恢复对话，不恢复代码。 */
+  rewindTo?: true
+  /** `term.open` 接受 `agent.forkAt`，可从较早的回复创建分支。旧服务会忽略该字段并继承全部历史，因此须先核对。 */
+  forkFromReply?: true
   sideQuestion?: boolean
   /** 目标允许在空闲时打开 CLI 的 /tasks 面板，停止用户点选的一项后台命令。 */
   stopTask?: true
   /** 只允许操作已经由本端 xterm 绘制完成的同一帧。 */
-  decision?: { kind: 'question' | 'permission' | 'mode' | 'binary' | 'menu'; seq: number }
+  decision?: { kind: 'question' | 'permission' | 'mode' | 'binary' | 'menu' | 'trust'; seq: number }
   writable: boolean
   revision: string
   /** 已由 UserPromptSubmit 确认的最近一次聊天发送。 */
@@ -137,8 +143,13 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
 export const TERMINAL_TASK_ACTIONS = ['taskDown', 'taskOpen', 'taskStop', 'taskClose'] as const
 export type TerminalTaskAction = typeof TERMINAL_TASK_ACTIONS[number]
 
-export function isTerminalTaskAction(action: unknown): action is TerminalTaskAction {
-  return (TERMINAL_TASK_ACTIONS as readonly unknown[]).includes(action)
+/** 仅操作本次聊天打开的回退菜单：上移到目标消息、打开恢复范围、下移选项、确认只恢复对话、清除 CLI 退回的原文和关闭菜单。 */
+export const TERMINAL_REWIND_ACTIONS = ['rewindUp', 'rewindOpen', 'rewindDown', 'rewindRestore', 'rewindClear', 'rewindClose'] as const
+export type TerminalRewindAction = typeof TERMINAL_REWIND_ACTIONS[number]
+
+/** 聊天自己打开的 /tasks 面板或回退菜单里的按键，都须附带核对过的画面序号。 */
+export function isTerminalPanelAction(action: unknown): action is TerminalTaskAction | TerminalRewindAction {
+  return ([...TERMINAL_TASK_ACTIONS, ...TERMINAL_REWIND_ACTIONS] as readonly unknown[]).includes(action)
 }
 
 export type TerminalCommandPickerAction = 'effortLeft' | 'effortRight' | 'effortSession' | 'confirmSwitch' | 'cancelPicker'
@@ -170,14 +181,27 @@ export function claudeResumeMenu(text: string): { age: string; tokens: string } 
   if (match) return { age: match[1]!.replace(/(?<=[a-z])(?=\d)/giu, ' '), tokens: match[2]! }
 }
 
+const trustMenuPattern = /Trustthis(folder|repository)\?[^❯]{1,4096}(?:(?<no>❯)No,exitYes,|No,exit(?<yes>❯)Yes,)Itrustthis\1entertoconfirm·esctocancel$/u
+const trustMovedPattern = /(?:(?<no>❯)No,exitYes,|No,exit(?<yes>❯)Yes,)Itrustthis(?:folder|repository)$/u
+
+/**
+ * CLI 启动时询问是否信任目录或仓库的菜单（2.1.354 实测），返回光标所在选项。菜单没有编号，也没有对应的 Hook。
+ * 同时要求信任用户主目录、信任全部工作树等其他询问不在此列，仍到终端处理。
+ * moved 只核对移动光标后重绘的两行选项，仅供已经见过整张菜单的 daemon 使用。
+ */
+export function claudeTrustCursor(text: string, moved = false): 'no' | 'yes' | undefined {
+  const groups = (moved ? trustMovedPattern : trustMenuPattern).exec(text.replace(/\s+/gu, ''))?.groups
+  return groups && (groups.yes ? 'yes' : 'no')
+}
+
 /** 每一步都消费上一步返回的版本。切会话、终端插入输入或重复提交时失效。 */
 export type TerminalChatInputParams = Binding & {
   revision: string
   decisionSeq?: number
-  /** 清除回填、暂存草稿或操作 /tasks 面板前客户端已解析的终端输出序号。 */
+  /** 清除回填、暂存草稿、操作 /tasks 面板或回退菜单前客户端已解析的终端输出序号。 */
   screenSeq?: number
   /** steerImage：引导时先逐张粘贴的图片路径，同一发送 ID 再接 steer 正文或直接回车。 */
-  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'steerImage' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'clearSentPrompt' | 'cyclePermission' | TerminalCommandPickerAction | TerminalTaskAction
+  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'steerImage' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'clearSentPrompt' | 'cyclePermission' | TerminalCommandPickerAction | TerminalTaskAction | TerminalRewindAction
   text?: string
   sendId: string
 }

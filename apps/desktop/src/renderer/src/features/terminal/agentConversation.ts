@@ -9,9 +9,11 @@ import { currentThreads } from '../../store/codexState'
 import { useDock } from '../../store/dock'
 import { agentPrefs } from '../settings/settingsModel'
 import { useSettings } from '../settings/settingsStore'
+import { useTargets } from '../../store/targets'
 import { serverCall } from '../workspace/serverCall'
 import { agentThreadKey, useAgentTerminals } from './agentTerminals'
-import { useTerminalDock } from './dockState'
+import { useAutoAgent } from './autoAgent'
+import { openDraft, useTerminalDock } from './dockState'
 import { terminalNewSessionModel } from './terminalModelPrefs'
 
 /** 终端里要启动的 Agent；runtime 由 Dock 按当前设置补齐，客户端不拼命令行。 */
@@ -70,6 +72,7 @@ export function terminalAgentLaunch(settings: AppSettings, targetId: string, req
     ...(request.from ? { from: request.from } : {}),
     ...(request.fork ? { fork: true } : {}),
     ...(request.fork && request.forkName ? { forkName: request.forkName } : {}),
+    ...(request.fork && request.forkAt ? { forkAt: request.forkAt } : {}),
   }
 }
 
@@ -98,17 +101,24 @@ export function openAgentTerminal(
  * 项目切换是异步的，调用方可显式传入目标与目录，避免用到切换前的旧项目。
  */
 export function startConversation(options: { agent?: AgentKind; targetId?: string | null; cwd?: string | null } = {}): 'terminal' | 'draft' {
+  useAutoAgent.setState({ request: null })
   const codex = useCodex.getState()
   const targetId = options.targetId ?? codex.currentTargetId
   const cwd = options.cwd ?? codex.currentCwd
   const agent = options.agent ?? (targetId ? codex.defaultAgentFor(targetId) : codex.currentAgent)
-  const { settings } = useSettings.getState()
+  const { settings, loaded } = useSettings.getState()
   if (targetId && cwd && prefersTerminal(settings, targetId, agent)) {
     openAgentTerminal(targetId, cwd, newTerminalConversation(agent, agentPrefs(settings, targetId, agent).terminalView))
     return 'terminal'
   }
-  // 只在终端运行的 Agent 没有草稿：还没选项目时先进可对话 Agent 的草稿，并提示到项目里打开终端。
-  codex.startDraft(options.agent)
+  // 未选项目时先显示欢迎页，选定项目后再启动终端。
+  // 自动选择只知道程序装没装，这里马上真实启动一次。启动失败时由 useAutoAgentFallback 换到下一个可用的 Agent。
+  const automatic = loaded && !options.agent && targetId && cwd && !settings.defaultAgents[targetId]
+    && useTargets.getState().states[targetId]?.state === 'ready'
+  openDraft(options.agent, automatic ? () => {
+    useAutoAgent.setState({ request: { targetId, cwd, agent } })
+    void codex.ensureOpen(targetId, agent)
+  } : undefined)
   if (threadOpensInTerminal(agent, targetId ? settings.agents[targetId]?.[agent] : undefined)) useCodex.setState({ notice: t('请先选择项目，{agent} 会在项目终端中运行', { agent: agentLabel(agent) }) })
   return 'draft'
 }

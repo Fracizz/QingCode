@@ -16,7 +16,7 @@ const WIDE_BLOCKS = '.qn-pre, .qn-message-table-scroll'
 const MAX_PIXELS = 24_000_000
 const MAX_SIDE = 32_767
 const STRIP_HEIGHT = 1024
-const DIAGRAM_TIMEOUT_MS = 5000
+const PREVIEW_TIMEOUT_MS = 5000
 
 /** 图片里没有滚动条和按钮：滚动区全部展开，装不下的代码和单元格改为换行。 */
 const IMAGE_STYLES = `
@@ -74,20 +74,35 @@ export function reduceTextColors(data: Uint8ClampedArray<ArrayBuffer>, width: nu
   }
 }
 
-/** 没滚动到的 Mermaid 图还没绘制，先通知它们绘制；超时后按源码输出。 */
-async function drawPendingDiagrams(source: HTMLElement): Promise<void> {
-  const pending = () => source.querySelectorAll('[data-mermaid-pending]')
-  if (!pending().length) return
+/** 等 Markdown 就绪，导出时也绘制未滚动到的图和代码高亮，超时后按源码输出。 */
+export async function prepareMessageImage(source: HTMLElement): Promise<void> {
+  const pending = () => source.querySelectorAll('[data-mermaid-pending], [data-code-pending]')
+  const parsing = () => source.querySelector('[data-markdown-pending]')
+  if (!parsing() && !pending().length) return
   await new Promise<void>((resolve) => {
+    let requested = false
     const finish = () => {
       observer.disconnect()
       window.clearTimeout(timer)
       resolve()
     }
-    const observer = new MutationObserver(() => { if (!pending().length) finish() })
-    const timer = window.setTimeout(finish, DIAGRAM_TIMEOUT_MS)
-    observer.observe(source, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-mermaid-pending'] })
-    pending().forEach((element) => element.dispatchEvent(new Event(DRAW_MERMAID_EVENT)))
+    const update = () => {
+      if (parsing()) return
+      const blocks = pending()
+      if (!blocks.length) return finish()
+      if (requested) return
+      requested = true
+      blocks.forEach((element) => element.dispatchEvent(new Event(
+        element.hasAttribute('data-code-pending') ? 'qn-highlight-code' : DRAW_MERMAID_EVENT,
+      )))
+    }
+    const observer = new MutationObserver(update)
+    const timer = window.setTimeout(finish, PREVIEW_TIMEOUT_MS)
+    observer.observe(source, {
+      subtree: true, childList: true, attributes: true,
+      attributeFilter: ['data-markdown-pending', 'data-mermaid-pending', 'data-code-pending'],
+    })
+    update()
   })
 }
 
@@ -162,7 +177,7 @@ function toSvg(root: HTMLElement, width: number, height: number): string {
 
 /** 把已渲染的回复重新排版成 PNG，沿用当前主题和字体。全程在内存里完成，不写临时文件。 */
 export async function renderMessageImage(source: HTMLElement): Promise<Blob> {
-  await drawPendingDiagrams(source)
+  await prepareMessageImage(source)
   const root = cloneMessage(source)
   const { width, height } = layout(root, source.clientWidth)
   const scale = messageImageScale(width, height)

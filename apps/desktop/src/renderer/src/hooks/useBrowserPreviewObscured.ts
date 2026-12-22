@@ -13,8 +13,8 @@ export function useBrowserPreviewObscured(enabled: boolean, pane: RefObject<HTML
     let frame = 0
     const read = () => {
       cancelAnimationFrame(frame)
-      // 原生预览位于渲染内容上方，窗口级对话框和布局转场需要暂时隐藏整块网页。
-      const windowCovered = document.documentElement.hasAttribute('data-qn-vt') || !!document.querySelector(dialogs)
+      // 原生视图在渲染内容上方。布局转场只需同步边界，隐藏再显示会闪屏并中断选取。
+      const windowCovered = !!document.querySelector(dialogs)
       const panels = windowCovered ? [] : [...document.querySelectorAll(floatingPanels)]
       const measure = () => {
         const page = panels.length ? pane.current?.getBoundingClientRect() : undefined
@@ -42,7 +42,7 @@ export function useBrowserPreviewObscured(enabled: boolean, pane: RefObject<HTML
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['data-qn-vt', 'data-state'],
+      attributeFilter: ['data-state'],
     })
     return () => {
       observer.disconnect()

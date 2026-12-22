@@ -1,5 +1,5 @@
 import { agentChatEnabled } from '@qn/protocol'
-import { AGENT_CAPABILITIES, forkThread, loadRecentThreadHistory, loadThread, mergeDraftInput, openThreadHistory, readLatestEndedTurnId, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, forkLatestHistory, forkThread, loadRecentThreadHistory, loadThread, mergeDraftInput, openThreadHistory, readLatestEndedTurnId, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { inheritBranchAccess, rememberAccessMode } from '../features/access/accessModel'
 import { adaptTurnInput } from '../features/composer/agentInput'
@@ -54,7 +54,7 @@ export async function openSideThread(session: TargetSession, sourceId: string, c
       (source?.historyCursor ? await readLatestEndedTurnId(rpc, sourceId) : null)
     // 首轮还在运行时不把未完成内容带进分支。旧的 Codex 会话仍可直接复制已保存历史。
     if (lastTurnId || (agent === 'codex' && source?.status !== 'running')) {
-      const { thread } = await forkThread(rpc, sourceId, lastTurnId ?? undefined, { ephemeral: true, ...instructions })
+      const { thread } = await forkLatestHistory(rpc, sourceId, lastTurnId ?? undefined, { ephemeral: true, ...instructions })
       if (!thread?.id || thread.ephemeral !== true || thread.id === sourceId) throw new Error(t('创建侧边对话失败'))
       return { thread, inheritedContext: true }
     }
@@ -175,7 +175,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       if (!(await ensureOpen(targetId, agent))) throw new Error(t('连接未就绪'))
       const session = get().sessions[sessionKey(targetId, agent)]
       if (!session?.opened) throw new Error(t('连接未就绪'))
-      const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume')
+      const { thread, earlier } = await openThreadHistory(session.rpc, threadId, 'resume', undefined, 'normal', { includeFirstPage: true })
       patchSession(session.key, (value) => {
         const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
         threadsAwaitingResume.delete(threadId)

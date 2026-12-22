@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Globe, History, KeyRound, MousePointer2, RotateCw, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Globe, History, KeyRound, MousePointer2, RotateCw, SquareDashed, SlidersHorizontal, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import { browserPreviewZoomShortcut, type BrowserCredentialOffer, type BrowserPreviewEvent, type BrowserPreviewZoomAction } from '../../../../shared/browserPreview'
+import { browserPreviewZoomShortcut, type BrowserCredentialOffer, type BrowserPickerMode, type BrowserPreviewEvent, type BrowserPreviewZoomAction } from '../../../../shared/browserPreview'
 import type { BrowserPreviewDocument } from '../../store/browserPreview'
 import { Collapse } from '../../components/Collapse'
 import { Tip } from '../../components/primitives'
@@ -89,7 +89,8 @@ function BrowserPreviewSurface({
   const [{ canGoBack, canGoForward }, setNavigation] = useState(EMPTY_NAVIGATION)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(0)
-  const [selecting, setSelecting] = useState(false)
+  const [selecting, setSelecting] = useState<BrowserPickerMode | false>(false)
+  const lastMode = useRef<BrowserPickerMode>('element')
   // 批注列表只属于选取第一处时的草稿，全部填写后一次加入对话。
   const [notes, setNotes] = useState<PreviewNote[]>([])
   const [notesDraft, setNotesDraft] = useState<string | null>(null)
@@ -104,6 +105,8 @@ function BrowserPreviewSurface({
   const address = useRef<HTMLInputElement>(null)
   const accountButton = useRef<HTMLButtonElement>(null)
   const selectButton = useRef<HTMLButtonElement>(null)
+  const regionButton = useRef<HTMLButtonElement>(null)
+  const pickerButton = () => lastMode.current === 'region' ? regionButton.current : selectButton.current
   const noteList = useRef<HTMLOListElement>(null)
   const restorePickerFocus = useRef(false)
   const dirtyInput = useRef(false)
@@ -113,7 +116,7 @@ function BrowserPreviewSurface({
   const resolvingRoute = useRef(false)
   const resolvingAddress = useRef(false)
   const pickingDraft = useRef<string | null>(null)
-  // 重新选取的批注 id，选中新元素后替换原元素并保留已写的意见。
+  // 重新选取时替换原元素或区域，保留已写的意见。
   const repickNote = useRef<string | null>(null)
 
   const closePage = useCallback(() => {
@@ -294,7 +297,7 @@ function BrowserPreviewSurface({
         pickingDraft.current = null
         repickNote.current = null
         setSelecting(false)
-        if (!suspended) selectButton.current?.focus()
+        if (!suspended) pickerButton()?.focus()
         return
       case 'selection': {
         const pickedFor = pickingDraft.current
@@ -410,7 +413,7 @@ function BrowserPreviewSurface({
   useLayoutEffect(() => {
     if (notes.length || !restorePickerFocus.current) return
     restorePickerFocus.current = false
-    selectButton.current?.focus({ preventScroll: true })
+    pickerButton()?.focus({ preventScroll: true })
   }, [notes.length])
   // 页面加载完或批注变化后，在网页里同步编号标记；整页刷新会清掉标记，所以按加载状态重发。
   const markers = JSON.stringify(previewMarkers(notes, pageUrl))
@@ -423,7 +426,7 @@ function BrowserPreviewSurface({
   const draftMismatch = notes.length > 0 && draftKey !== notesDraft
   const unavailableDraft = annotationBlock ?? t('请先结束当前草稿操作，再添加批注。')
   let pickBlock: string | undefined
-  if (previewDocument) pickBlock = t('HTML 文件预览不支持元素标注。')
+  if (previewDocument) pickBlock = t('HTML 文件预览不支持标注。')
   else if (loading) pickBlock = t('正在加载网页…')
   else if (status === 'failed') pickBlock = t('请刷新网页后再标注。')
   else if (status === 'empty') pickBlock = t('请先打开网页。')
@@ -431,7 +434,7 @@ function BrowserPreviewSurface({
   else if (draftMismatch) pickBlock = t('对话已切换，请返回原对话后添加批注')
   const canPick = !pickBlock
 
-  const beginPicking = async (replaceId: string | null = null) => {
+  const beginPicking = async (mode: BrowserPickerMode = lastMode.current, replaceId: string | null = null) => {
     const live = page.current
     if (!browser || !live || !draftKey || !canPick) return
     if (selecting) {
@@ -442,13 +445,15 @@ function BrowserPreviewSurface({
     repickNote.current = replaceId
     // 去标下一处时先收起正在编辑的一处；重选则保持展开，选好后原地替换。
     if (!replaceId) setActiveNote(null)
-    setSelecting(true)
+    lastMode.current = mode
+    setSelecting(mode)
     setError(null)
     setSuccess(0)
-    const accepted = await browser.setSelecting(live.owner, true, t('点击或 Enter 选定 · ↑ ↓ 切换层级 · Esc 退出 · Ctrl+滚轮缩放')).catch(() => false)
+    const hint = mode === 'region' ? t('拖动框选矩形区域 · Esc 退出') : t('点击或 Enter 选定 · ↑ ↓ 切换层级 · Esc 退出 · Ctrl+滚轮缩放')
+    const accepted = await browser.setSelecting(live.owner, mode, hint).catch(() => false)
     if (!accepted && page.current === live && pickingDraft.current === draftKey) {
       cancelPicking()
-      setError(t('暂时无法选取元素，请刷新后重试。'))
+      setError(t('暂时无法标注，请刷新后重试。'))
     }
   }
 
@@ -523,7 +528,9 @@ function BrowserPreviewSurface({
         draftKey: notesDraft,
         context: formatPreviewSelection(note.selection, note.url),
         comment: note.comment.trim(),
-        screenshot: canAttachScreenshot && note.includeScreenshot ? previewScreenshotFile(note.selection.screenshot) : undefined,
+        screenshot: canAttachScreenshot && note.includeScreenshot
+          ? previewScreenshotFile(note.selection.screenshot, note.selection.region ? 'region' : 'element')
+          : undefined,
       })
       if (!added) {
         setNotes(notes.slice(index))
@@ -535,7 +542,8 @@ function BrowserPreviewSurface({
     setSuccess(notes.length)
   }
 
-  const selectLabel = selecting ? t('取消选取元素') : t('标注元素')
+  const selectLabel = selecting === 'element' ? t('取消选取元素') : t('标注元素')
+  const regionLabel = selecting === 'region' ? t('取消框选') : t('框选区域')
   const annotationNotice = draftMismatch
     ? (draftKey ? t('对话已切换，请返回原对话后添加批注') : unavailableDraft)
     : annotationError
@@ -607,9 +615,16 @@ function BrowserPreviewSurface({
           {/* 提示沿工具栏向左展开，避免被网页的原生视图遮挡。 */}
           <Tip label={pickBlock ?? selectLabel} side="left">
             <IconButton size="sm" ref={selectButton} label={selectLabel} tooltip={false}
-              aria-pressed={selecting} aria-description={pickBlock} className={cn(selecting && 'bg-qn-active text-qn-text')}
-              disabled={!canPick} onClick={() => void beginPicking()}>
+              aria-pressed={selecting === 'element'} aria-description={pickBlock} className="aria-pressed:bg-qn-active aria-pressed:text-qn-text"
+              disabled={!canPick || selecting === 'region'} onClick={() => void beginPicking('element')}>
               <MousePointer2 size={14} aria-hidden />
+            </IconButton>
+          </Tip>
+          <Tip label={pickBlock ?? regionLabel} side="left">
+            <IconButton size="sm" ref={regionButton} label={regionLabel} tooltip={false}
+              aria-pressed={selecting === 'region'} aria-description={pickBlock} className="aria-pressed:bg-qn-active aria-pressed:text-qn-text"
+              disabled={!canPick || selecting === 'element'} onClick={() => void beginPicking('region')}>
+              <SquareDashed size={14} aria-hidden />
             </IconButton>
           </Tip>
           {owner && showPage && <IconButton size="sm" label={t('视口与缩放')} tooltipSide="top"
@@ -643,7 +658,10 @@ function BrowserPreviewSurface({
       )}
       {error && <ErrorNote message={error} variant="inline" onClose={() => setError(null)} />}
       {/* 操作提示直接浮在网页底部；这里只留读屏状态，避免出现提示条时网页视图被挤压重排。 */}
-      <p role="status" className="sr-only">{selecting ? t('点击网页中的元素开始批注，按 Esc 退出选取。') : ''}</p>
+      <p role="status" className="sr-only">
+        {selecting === 'region' && t('拖动框选矩形区域 · Esc 退出')}
+        {selecting === 'element' && t('点击网页中的元素开始批注，按 Esc 退出选取。')}
+      </p>
       <div ref={pane} className="grid min-h-0 w-full flex-1 place-items-center self-center overflow-hidden bg-qn-bg" aria-busy={loading}
         style={viewportWidth === null ? undefined : { maxWidth: viewportWidth * zoom / 100 }}>
         {loading && <Spinner label={t('正在加载网页…')} />}
@@ -655,7 +673,8 @@ function BrowserPreviewSurface({
       {notes.length > 0 && <PreviewNotes notes={notes} activeId={activeNote} listRef={noteList} sendKey={sendKey}
         canAttachScreenshot={canAttachScreenshot} canPick={canPick && !selecting} canSubmit={!draftMismatch}
         notice={annotationNotice} onActivate={activateNote} onChange={updateNote} onRemove={removeNote}
-        onRepick={(id) => void beginPicking(id)} onPickMore={() => void beginPicking()} onClear={clearNotes} onSubmit={addNotes} />}
+        onRepick={(note) => void beginPicking(note.selection.region ? 'region' : 'element', note.id)}
+        onPickMore={() => void beginPicking()} onClear={clearNotes} onSubmit={addNotes} />}
       {success > 0 && <div role="status" className="flex shrink-0 items-center gap-2 border-t border-qn-border px-3 py-1.5 text-ui-sm text-qn-muted">
         <Check size={14} className="shrink-0 text-qn-accent" aria-hidden />
         <span className="min-w-0 flex-1 truncate">

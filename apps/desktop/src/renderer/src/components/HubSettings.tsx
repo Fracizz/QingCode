@@ -10,6 +10,7 @@ import { useMobile } from '../store/mobile'
 import { ConnectionQr } from './ConnectionQr'
 import { FormField } from './FormField'
 import { HubWebSettings } from './HubWebSettings'
+import { PhoneGuide } from './PhoneGuide'
 import { SwitchField } from '../features/settings/fields'
 import { Badge, EmptyState, ErrorNote, IconButton, Spinner } from './ui'
 
@@ -78,6 +79,8 @@ export function HubSettings() {
   const [pairing, setPairing] = useState<HubPairingInfo | null>(null)
   const [knownPhones, setKnownPhones] = useState<string[]>([])
   const [pairNotice, setPairNotice] = useState<'paired' | 'expired' | null>(null)
+  // 首次配对完成后保留引导显示结果，下次进入页面不再出现。
+  const [guiding, setGuiding] = useState(false)
   const [copied, setCopied] = useState(false)
   const [showManualCopy, setShowManualCopy] = useState(false)
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null)
@@ -156,6 +159,7 @@ export function HubSettings() {
     void perform(async () => {
       setStatus(await call('mobile.hubLogin', { code }))
       setCode('')
+      setGuiding(true)
     })
   }
 
@@ -166,6 +170,7 @@ export function HubSettings() {
       const info = await call('mobile.hubPairingInfo')
       setKnownPhones(paired.map((phone) => phone.id))
       useMobile.setState({ devices: paired })
+      if (!paired.length) setGuiding(true)
       setPairNotice(null)
       setPairing(info)
     })
@@ -180,27 +185,34 @@ export function HubSettings() {
 
   const currentOnline = status?.enabled && status.address && devices.some((device) => device.id === status.deviceId && device.online)
   const connection = currentOnline ? 'online' : status?.connection ?? 'disabled'
+  const showGuide = status && (!status.endpoint || guiding || phones.length === 0)
+  const guideSteps = [
+    { text: t('在这台电脑上粘贴登录码，登录 Hub。'), done: !!status?.endpoint },
+    { text: t('打开「通过 Hub 共享这台电脑」，再点「生成配对信息」。'), done: !!pairing },
+    { text: t('在手机上打开 QingCode，点「扫码连接」，5 分钟内对准二维码。手机无需登录 Hub。'), done: false },
+  ]
   return (
     <div className="space-y-4">
       {error && <ErrorNote message={error} onClose={() => setError(null)} />}
       {refreshError && <ErrorNote message={refreshError} onRetry={() => setRefreshId((value) => value + 1)} />}
       {!status && !refreshError && <Spinner label={t('正在加载 QingCode Hub')} />}
       {!status?.endpoint && status?.error && <ErrorNote message={translateMessage(status.error)} />}
+      {showGuide && (
+        <PhoneGuide steps={guideSteps} paired={pairNotice === 'paired'}>
+          {!status.endpoint ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{t('还没有登录码？向 Hub 管理员索取，或自行部署。')}</span>
+              <button type="button" className="inline-flex items-center gap-1 text-qn-accent hover:underline"
+                onClick={() => window.open(`${githubRepositoryUrl}/blob/test/apps/hub/README.md`, '_blank', 'noopener,noreferrer')}>
+                {t('Hub 配置指南与 AI 提示词（GitHub）')}
+                <ExternalLink size={14} aria-hidden />
+              </button>
+            </div>
+          ) : status.enabled && status.web && t('iPhone 请用下面的「Hub 手机网页版」。')}
+        </PhoneGuide>
+      )}
       {status && !status.endpoint && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm">
-            <span className="text-qn-muted">{t('还没有登录码？向 Hub 管理员索取，或自行部署。')}</span>
-            <button type="button" className="inline-flex items-center gap-1 text-qn-accent hover:underline"
-              onClick={() => window.open(`${githubRepositoryUrl}/blob/test/apps/hub/README.md`, '_blank', 'noopener,noreferrer')}>
-              {t('Hub 配置指南与 AI 提示词（GitHub）')}
-              <ExternalLink size={14} aria-hidden />
-            </button>
-          </div>
-          <ol className="list-decimal space-y-1 pl-5 text-ui-sm leading-5 text-qn-muted" aria-label={t('通过 Hub 连接手机')}>
-            <li>{t('在这台电脑上粘贴登录码，登录 Hub。')}</li>
-            <li>{t('打开「通过 Hub 共享这台电脑」，再点「生成配对信息」。')}</li>
-            <li>{t('用手机 QingCode 扫二维码。手机无需登录 Hub。')}</li>
-          </ol>
           <FormField label={t('Hub 登录码')} hint={t('粘贴自托管 QingCode Hub 提供的登录码。')}>
             {(control) => <input {...control} type="password" autoComplete="off" className="qn-input"
               placeholder="qnhub://login?…" maxLength={2048} value={code} disabled={busy}
@@ -222,6 +234,7 @@ export function HubSettings() {
               setStatus(await call('mobile.hubLogout'))
               setDevices([])
               setConfirmRevoke(null)
+              setPairNotice(null)
             })}>{t('退出登录')}</button>
           </div>
 
@@ -250,14 +263,14 @@ export function HubSettings() {
                 </button>
               </div>
             )}
-            {pairNotice && <p role="status" className={`text-ui-sm ${pairNotice === 'paired' ? 'text-qn-ok' : 'text-qn-warn'}`}>
+            {pairNotice && !(showGuide && pairNotice === 'paired') && <p role="status" className={`text-ui-sm ${pairNotice === 'paired' ? 'text-qn-ok' : 'text-qn-warn'}`}>
               {pairNotice === 'paired' ? t('手机连上了，现在可以在手机上继续对话') : t('配对信息已过期，请重新生成。')}
             </p>}
             {pairing && (
               <div className="space-y-2 rounded-lg bg-qn-inset p-3">
                 {pairing.rows.length > 0 && <ConnectionQr label={t('Hub 手机配对二维码')} rows={pairing.rows} />}
                 <p className="text-ui-sm text-qn-text">{t('用手机 QingCode 扫码，或复制后在手机上从剪贴板导入。手机无需登录 Hub。')}</p>
-                <p className="text-ui-sm text-qn-muted">{t('此配对信息 5 分钟内有效，仅可使用一次。')}</p>
+                <p className="text-ui-sm text-qn-muted">{t('此信息仅用于 Hub，5 分钟内有效，只能用一次。连接另一台手机时请重新生成。')}</p>
                 <button className="qn-button flex items-center gap-1.5" type="button" onClick={(event) => void copyPairing(event)}>
                   <Copy size={14} aria-hidden /> {copied ? t('已复制配对信息') : t('复制配对信息')}
                 </button>

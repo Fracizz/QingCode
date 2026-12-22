@@ -9,7 +9,7 @@ const versionOk = (stdout: string): VersionRun => ({ status: 0, stdout, stderr: 
 const missing: VersionRun = { status: null, stdout: '', stderr: '', errorCode: 'ENOENT', timedOut: false }
 const npmOk = (stdout: string): NpmRun => ({ status: 0, stdout, stderr: '', timedOut: false })
 
-function setup(opts: { installed?: Record<string, string>; method?: 'npm' | 'native' | 'plain' | 'standalone'; run?: (n: { count: number }) => UpdateRun } = {}) {
+function setup(opts: { installed?: Record<string, string>; method?: 'npm' | 'native' | 'plain' | 'standalone'; run?: (n: { count: number }) => UpdateRun; files?: string[] } = {}) {
   const versions: Record<string, string> = { ...(opts.installed ?? { codex: '0.172.0' }) }
   const store: Record<string, LatestEntry> = {}
   const exe = (name: string): string => `/opt/bin/${name}`
@@ -22,7 +22,7 @@ function setup(opts: { installed?: Record<string, string>; method?: 'npm' | 'nat
   const updates: UpdatesDeps = {
     now: () => 1_000_000_000_000,
     env: { platform: 'linux', pathValue: '/opt/bin', delimiter: ':', home: '/home/me' },
-    exists: (file) => Object.keys(versions).some((agent) => file === exe(agent)) || file === '/opt/bin/npm',
+    exists: (file) => Object.keys(versions).some((agent) => file === exe(agent)) || file === '/opt/bin/npm' || !!opts.files?.includes(file),
     runVersion: async (file) => {
       const name = Object.keys(versions).find((agent) => file === exe(agent))
       return name ? versionOk(`${name} ${versions[name]}`) : missing
@@ -57,6 +57,12 @@ describe('updateAgent', () => {
       before: '0.172.0', after: '0.173.0', latest: '0.173.0',
     })
     expect(run.mock.calls[0]![0]).toMatchObject({ command: '/opt/bin/npm', verbatim: false })
+  })
+
+  it('有多份 Node 时用装它的那份 npm 升级，不装到别的全局目录', async () => {
+    const { deps, run } = setup({ files: ['/usr/bin/npm'] })
+    await updateAgent(params, deps)
+    expect(run.mock.calls[0]![0]).toMatchObject({ command: '/usr/bin/npm' })
   })
 
   it('版本没有变化：不看退出码，判失败并带上清理后的输出', async () => {

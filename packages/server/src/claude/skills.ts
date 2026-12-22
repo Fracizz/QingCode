@@ -15,6 +15,8 @@ export interface SkillEntry {
   path: string
   scope: 'user' | 'repo'
   userInvocable?: boolean
+  /** 声明了 disable-model-invocation，只能由用户直接调用。 */
+  modelInvocable?: false
   argumentHint?: string
 }
 
@@ -95,6 +97,9 @@ export function entryFromFile(
     ...(meta['user-invocable'] !== undefined ? {
       userInvocable: /^true(?:\s+#.*)?$/iu.test(meta['user-invocable']),
     } : {}),
+    // 只有明确写 false 才算允许，写法无法识别时按禁止处理。
+    ...(meta['disable-model-invocation'] !== undefined && !/^false(?:\s+#.*)?$/iu.test(meta['disable-model-invocation'])
+      ? { modelInvocable: false as const } : {}),
     ...(meta['argument-hint'] ? { argumentHint: truncateDescription(meta['argument-hint']) } : {}),
     path,
     scope,
@@ -222,8 +227,9 @@ export async function terminalSkills(cwd: string, configDir?: string): Promise<T
   const { skills } = await scanSkills(cwd, undefined, [], configDir)
   return skills.filter(({ name, userInvocable }) =>
     userInvocable !== false && isTerminalSkillName(name) && !isLocalSlashCommand('/' + name),
-  ).slice(0, 512).map(({ name, description, scope, argumentHint }) => ({
+  ).slice(0, 512).map(({ name, description, scope, argumentHint, modelInvocable }) => ({
     name, description, scope, ...(argumentHint ? { argumentHint } : {}), multilineArgs: true as const,
+    modelInvocable: modelInvocable !== false,
   }))
 }
 

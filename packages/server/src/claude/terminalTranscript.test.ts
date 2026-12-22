@@ -786,7 +786,7 @@ describe('Claude 终端历史', () => {
     await writeFile(file, jsonl(
       { ...user('r', [{ type: 'tool_result', tool_use_id: 'sed', content: 'ok' }]), toolUseResult: { stdout: 'ok', stderr: '', interrupted: false,
         bashEditDiff: { files: [{ filePath: '/w/a', hunks }, { filePath: '/w/gone', hunks, deleted: true }], moreFiles: 1,
-          changedFiles: ['/w/a', '/w/gone', '/w/new'], createdFiles: ['/w/new'], deletedFiles: ['/w/gone'] } } },
+          changedFiles: ['/w/a', '/w/gone', '/w/new'], createdFiles: ['/w/new', '/w/only-created.svg'], deletedFiles: ['/w/gone', '/w/only-deleted'] } } },
       { ...user('none', [{ type: 'tool_result', tool_use_id: 'ls', content: 'ok' }]), toolUseResult: { stdout: 'ok', stderr: '', interrupted: false,
         bashEditDiff: { files: [], moreFiles: 0, unavailable: true } } },
     ))
@@ -795,6 +795,8 @@ describe('Claude 终端历史', () => {
       { path: '/w/a', kind: 'update', diff: expect.stringContaining('+b') },
       { path: '/w/gone', kind: 'delete', diff: expect.stringContaining('-a') },
       { path: '/w/new', kind: 'add' },
+      { path: '/w/only-created.svg', kind: 'add' },
+      { path: '/w/only-deleted', kind: 'delete' },
     ] })
     expect(entries[1]).not.toHaveProperty('fileChanges')
   })

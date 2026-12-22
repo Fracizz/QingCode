@@ -100,6 +100,8 @@ export type ItemView =
       sendError?: 'failed' | 'unconfirmed'
       /** 已提交引导，等待 Agent 在实际处理的轮次中回显。 */
       pendingSteer?: boolean
+      /** Agent 已受理提交，正文还没回显。引导要等当前步骤结束才会被读取。 */
+      accepted?: true
     }
   | { kind: 'agent'; id: string; text: string; streaming: boolean; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
@@ -260,7 +262,18 @@ export function linkOptimisticUserToTurn(s: ConversationState, threadId: string,
   const thread = ownThread(s, threadId)
   if (!thread?.turns?.some((turn) => turn.id === turnId) ||
     !thread.items.some((item) => item.id === itemId && item.kind === 'user' && item.pending)) return s
-  return withThread(s, threadId, (view) => upsertTurnMeta(view, turnId, { itemIds: [itemId] }))
+  return withThread(acceptOptimisticUser(s, threadId, itemId), threadId, (view) => upsertTurnMeta(view, turnId, { itemIds: [itemId] }))
+}
+
+/** 提交已获应答。提问面板据此收起，送达仍以回显为准。 */
+export function acceptOptimisticUser(s: ConversationState, threadId: string, itemId: string): ConversationState {
+  const thread = ownThread(s, threadId)
+  const index = thread?.items.findIndex((item) => item.kind === 'user' && item.pending && !item.accepted && item.id === itemId) ?? -1
+  const item = thread?.items[index]
+  if (!thread || item?.kind !== 'user') return s
+  const items = thread.items.slice()
+  items[index] = { ...item, accepted: true }
+  return withThread(s, threadId, (view) => ({ ...view, items }))
 }
 
 export function markOptimisticUserFailed(

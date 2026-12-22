@@ -127,3 +127,31 @@
   background: color-mix(in srgb, var(--color-qn-ok) 8%, var(--color-qn-card));
   font-size: 13.5px;
 }
+
+/* 扫配对码：相机画面铺满可用区域，取景框与识别范围同为画面中央的正方形。 */
+.qn-pair-camera {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+}
+
+.qn-pair-camera > video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.qn-pair-camera-frame {
+  position: relative;
+  width: min(72%, 320px);
+  aspect-ratio: 1;
+  margin: auto;
+  border: 3px solid var(--color-qn-accent);
+  border-radius: var(--qn-card-radius);
+}

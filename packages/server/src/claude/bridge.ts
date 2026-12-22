@@ -51,6 +51,7 @@ import { ClaudeStatusLine, statusLineProfile } from './statusLine'
 import { resolveTurnInput, type ContentBlock, type TurnContent } from './userInput'
 import { resolveClaudeExecutable, type ClaudeExecutable } from './resolve'
 import { readVersionAsync } from '../versionProbe'
+import { withCompanionNode } from '../nodePath'
 import {
   asRecord,
   buildTurn,
@@ -712,7 +713,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
 
   private async probeModels(directory: string | undefined): Promise<unknown[]> {
     const { path } = resolveClaudeExecutable(this.configuredPath, { versionOf: () => 'unknown' })
-    return probeClaudeModels(this.requireDeps().query, path, claudeProcessEnv(directory))
+    return probeClaudeModels(this.requireDeps().query, path, withCompanionNode(claudeProcessEnv(directory), path))
   }
 
   private activeModelQuery(scope: ClaudeScope): QueryLike | null {
@@ -1202,7 +1203,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       pathToClaudeCodeExecutable: this.claude?.path ?? '',
       env: {
         // 由目标机上的官方 CLI 复用用户已有登录状态，认证优先级由 CLI 决定。
-        ...claudeProcessEnv(session.scope.directory),
+        ...withCompanionNode(claudeProcessEnv(session.scope.directory), this.claude?.path ?? ''),
         // 官方环境变量推送 session_state_changed，用于收尾自发轮次和空闲时仍未开始的引导轮次。
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
         // 官方环境变量：同时读取附加目录里的 CLAUDE.md，与主项目一样遵循各目录的约定。

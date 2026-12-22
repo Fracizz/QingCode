@@ -1349,7 +1349,7 @@ it.each(['主对话', '侧边对话'])('%s可以在轮次结束后回答 Codex �
     expect(options.map((option) => option.textContent)).toEqual(choices)
     const submit = [...host.querySelectorAll('button')].find((button) => button.textContent === '提交回答')!
     expect(submit.matches(':disabled')).toBe(true)
-    expect(host.textContent).not.toContain('跳过')
+    expect(dock.textContent).toContain('跳过')
     await act(() => options[0]!.click())
     await act(() => submit.click())
     const reply = send.mock.calls[0]![0]

@@ -54,7 +54,18 @@ export type ResErr = { t: 'res'; id: number; ok: false; error: WireError }
 export type Res = ResOk | ResErr
 
 export type Evt = { t: 'evt'; name: string; payload: unknown }
-export type CodexSend = { t: 'codex.send'; msg: unknown; agent?: AgentKind }
+export type CodexSend = {
+  t: 'codex.send'
+  msg: unknown
+  agent?: AgentKind
+  /** 请求目标机按恢复结果的游标一并读取历史首页。旧服务忽略，Agent 不接收此字段。 */
+  historyPageSize?: number
+}
+
+export function isHistoryPageSize(size: unknown): size is number {
+  return isNumber(size) && Number.isInteger(size) && size >= 1 && size <= 32
+}
+
 export type CodexRecv = { t: 'codex.recv'; seq: number | null; msg: unknown; agent?: AgentKind; replay?: true }
 export type McpControlAction = 'reconnect' | 'enable' | 'disable'
 export type BackgroundTask = {
@@ -178,7 +189,9 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     params: { agent?: AgentKind; threadId: string; unread: boolean; failedAt?: number }
     result: { changed: boolean }
   }
-  'thread.attention.list': { params: void; result: { threads: ThreadAttentionEntry[] } }
+  'thread.attention.list': { params: void; result: { threads: ThreadAttentionEntry[]; dismissed?: DismissedQuestions[] } }
+  /** 关闭异步提问，不通知 Agent。变化随 evt `thread.attention.changed` 广播。 */
+  'thread.attention.dismiss': { params: { agent?: AgentKind; threadId: string; questionIds: string[] }; result: Record<string, never> }
 }
 
 export type ThreadUnreadEntry = { agent: AgentKind; threadId: string; at: number }
@@ -193,7 +206,12 @@ export type ThreadAttentionEntry = {
   failed: boolean
   failedAt?: number
 }
-export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { entry: ThreadAttentionEntry | null }
+export type DismissedQuestions = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { dismissed: string[] }
+export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & {
+  entry: ThreadAttentionEntry | null
+  /** 该对话中已关闭的异步题标识，没有时省略。 */
+  dismissed?: string[]
+}
 
 export type UiNotifyParams = { title?: string; body: string }
 export type UiOpenParams = { path: string; line?: number; column?: number }
@@ -223,6 +241,7 @@ export function parseClientMessage(x: unknown): ClientMessage | null {
       // msg 是 codex 的原始 JSON-RPC，形状由 codex 决定，这里只保证它是可转发的对象。
       if (!hasOwn(x, 'msg') || !isRecord(x.msg)) return null
       if (hasOwn(x, 'agent') && !isAgentKind(x.agent)) return null
+      if (hasOwn(x, 'historyPageSize') && !isHistoryPageSize(x.historyPageSize)) return null
       return x as unknown as ClientMessage
     default:
       return null

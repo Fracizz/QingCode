@@ -1,0 +1,120 @@
+import { encodeFrame, MAX_FRAME_BYTES, type ServerMessage } from '@qn/protocol'
+import { expect, it, vi } from 'vitest'
+import { JsonRpcAgentHost, OVERSIZE_RESPONSE } from './agentHost'
+
+type Message = Record<string, unknown>
+
+class FakeAgent extends JsonRpcAgentHost {
+  readonly sent: Message[] = []
+  protected async openAgent() { return {} }
+  protected agentStatus() { return { running: true } }
+  protected sendToAgent(msg: Message) { this.sent.push(msg) }
+  protected detachAgent() {}
+  protected closeAgent() {}
+  receive(msg: Message) { this.emit(msg) }
+  exit() { this.emitExit({ code: 1, signal: null }) }
+}
+
+function harness(agent = 'codex') {
+  const replies: Array<{ clientId: number; msg: unknown }> = []
+  const broadcastRecv = vi.fn()
+  const host = new FakeAgent({
+    send(clientId, frame: ServerMessage) {
+      encodeFrame(frame)
+      if (frame.t === 'codex.recv') replies.push({ clientId, msg: frame.msg })
+    },
+    broadcastRecv, broadcastEvt: vi.fn(), log: vi.fn(),
+  }, agent, agent)
+  return { host, replies, broadcastRecv }
+}
+
+const resume = { id: 7, method: 'thread/resume', params: { threadId: 'a', excludeTurns: true } }
+const read = { id: 7, method: 'thread/read', params: { threadId: 'b', includeTurns: false } }
+const metadata = { thread: { id: 'a', turns: [] }, model: 'saved', turnsBackwardsCursor: 'latest' }
+
+it.each(['codex', 'claude', 'pi'])('%s 同一请求带回原游标的历史首页，保留元数据与轮次装饰', (agent) => {
+  const { host, replies, broadcastRecv } = harness(agent)
+  const tokenUsage = { total: { totalTokens: 42 } }
+  host.receive({ method: 'thread/tokenUsage/updated', params: { threadId: 'a', tokenUsage } })
+  host.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { id: 'turn', durationMs: 13 } } })
+  host.handleClientMessage(1, resume, false, 8)
+  const [first] = host.sent
+  expect(first).toEqual({ ...resume, id: expect.any(String) })
+  host.receive({ id: first!.id, jsonrpc: '2.0', result: metadata })
+  expect(replies).toEqual([])
+  const second = host.sent[1]!
+  expect(second.id).not.toEqual(first!.id)
+  expect(second).toEqual({ id: expect.any(String), method: 'thread/turns/list', params: {
+    threadId: 'a', cursor: 'latest', limit: 8, sortDirection: 'desc', itemsView: 'full',
+  } })
+  const page = { data: [{ id: 'turn' }], nextCursor: 'older', backwardsCursor: 'latest' }
+  host.receive({ id: second.id, result: page })
+  expect(replies).toEqual([{ clientId: 1, msg: { id: 7, jsonrpc: '2.0', result: {
+    ...metadata, thread: { ...metadata.thread, tokenUsage },
+    qingcodeHistoryPage: { result: { ...page, data: [{ id: 'turn', durationMs: 13 }] } },
+  } } }])
+  expect(broadcastRecv).toHaveBeenCalledTimes(2)
+  expect(host.lastSeq).toBe(2)
+})
+
+it('不同客户端使用相同请求 ID，直连读取和本地恢复乱序返回，分页错误只交给原请求', () => {
+  const { host, replies } = harness()
+  host.handleClientMessage(1, resume, false, 4)
+  host.handleClientMessage(2, read, true, 32)
+  const other = { thread: { id: 'b', turns: [] } }
+  host.receive({ id: host.sent[1]!.id, result: other })
+  host.receive({ id: host.sent[0]!.id, result: metadata })
+  expect(host.sent[2]).toMatchObject({ method: 'thread/turns/list', params: { threadId: 'b', cursor: null, limit: 32 } })
+  expect(host.sent[3]).toMatchObject({ method: 'thread/turns/list', params: { threadId: 'a', cursor: 'latest', limit: 4 } })
+  expect(new Set(host.sent.map((msg) => msg.id)).size).toBe(4)
+  const error = { code: -32601, message: 'Method not found', data: 'legacy' }
+  const page = { data: [], nextCursor: null }
+  host.receive({ id: host.sent[3]!.id, result: page })
+  host.receive({ id: host.sent[2]!.id, error })
+  expect(replies).toEqual([
+    { clientId: 1, msg: { id: 7, result: { ...metadata, qingcodeHistoryPage: { result: page } } } },
+    { clientId: 2, msg: { id: 7, result: { ...other, qingcodeHistoryPage: { error } } } },
+  ])
+})
+
+it.each([
+  [resume, undefined, metadata],
+  [resume, 4, { thread: { id: 'a', turns: [{ id: 'inline' }] } }],
+  [resume, 4, { thread: { id: 'mismatch', turns: [] } }],
+  [{ ...resume, params: { threadId: 'a' } }, 4, metadata],
+  [{ ...resume, params: { ...resume.params, threadId: '' } }, 4, { thread: { id: '', turns: [] } }],
+  [{ ...read, params: { threadId: 'a', includeTurns: true } }, 4, metadata],
+  [{ ...read, params: { threadId: 'a', includeTurns: false, qingcodeStoragePathOnly: true } }, 4, metadata],
+  [{ ...resume, method: 'thread/fork' }, 4, metadata],
+] as const)('请求条件不符或已有内联历史，保持原来的单次转发 %#', (msg, limit, result) => {
+  const { host, replies } = harness('claude')
+  host.handleClientMessage(1, msg, true, limit)
+  host.receive({ id: host.sent[0]!.id, result })
+  expect(host.sent).toHaveLength(1)
+  expect(replies).toEqual([{ clientId: 1, msg: { id: 7, result } }])
+})
+
+it('断线清除待返回的元数据和首页，Agent 退出仅通知仍连接的请求一次', () => {
+  const { host, replies } = harness()
+  for (const clientId of [1, 2, 3]) host.handleClientMessage(clientId, resume, false, 8)
+  host.detach(1)
+  for (const request of host.sent.slice()) host.receive({ id: request.id, result: metadata })
+  expect(host.sent).toHaveLength(5)
+  host.detach(2)
+  host.exit()
+  for (const request of host.sent.slice(3)) host.receive({ id: request.id, result: { data: [] } })
+  expect(replies).toEqual([{ clientId: 3, msg: { id: 7, error: { code: -32000, message: 'codex 已退出' } } }])
+})
+
+it('合并后超过帧上限时仅返回元数据，元数据本身超限时保留原错误', () => {
+  const { host, replies } = harness()
+  const large = 'x'.repeat(MAX_FRAME_BYTES)
+  host.handleClientMessage(1, resume, false, 8)
+  host.receive({ id: host.sent[0]!.id, result: metadata })
+  host.receive({ id: host.sent[1]!.id, result: { data: [{ text: large }] } })
+  expect(replies).toEqual([{ clientId: 1, msg: { id: 7, result: metadata } }])
+  host.handleClientMessage(2, resume, false, 8)
+  host.receive({ id: host.sent[2]!.id, result: { ...metadata, model: large } })
+  host.receive({ id: host.sent[3]!.id, result: { data: [] } })
+  expect(replies[1]).toEqual({ clientId: 2, msg: { id: 7, error: OVERSIZE_RESPONSE } })
+})

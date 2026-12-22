@@ -56,6 +56,10 @@ describe('parseAgentLaunch', () => {
   })
 
   it('只有分支接受名称，换行和控制字符不会进入 CLI 参数', () => {
+    const forkAt = '10000000-0000-4000-8000-000000000000'
+    expect(parseAgentLaunch({ kind: 'claude', from: 'abc', fork: true, forkAt })).toEqual({ kind: 'claude', from: 'abc', fork: true, forkAt })
+    for (const invalid of [{ kind: 'claude', from: 'abc', forkAt }, { kind: 'pi', from: 'abc', fork: true, forkAt },
+      { kind: 'claude', from: 'abc', fork: true, forkAt: 'a;b' }]) expect(() => parseAgentLaunch(invalid)).toThrow()
     expect(parseAgentLaunch({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一\n阶段二\u001b（分支）' }))
       .toEqual({ kind: 'claude', from: 'abc', fork: true, forkName: '阶段一 阶段二 （分支）' })
     expect(parseAgentLaunch({ kind: 'claude', from: 'abc', forkName: '续接不能改名' }))
@@ -70,6 +74,15 @@ describe('planAgentLaunch', () => {
     expect(plan.args).toEqual(['-l', '-c', `/home/u/.local/bin/claude --session-id 11111111-2222-3333-4444-555555555555; exec /bin/zsh -l`])
     expect(plan.env).toEqual({ CLAUDE_CONFIG_DIR: '/cfg dir' })
     expect(plan.info).toEqual({ kind: 'claude', sessionId: '11111111-2222-3333-4444-555555555555' })
+  })
+
+  it('npm 脚本形式的 CLI 在登录 Shell 重置 PATH 后仍能找到配套 node', () => {
+    const line = (kind: 'codex' | 'pi', dir: string) => planAgentLaunch({ kind }, {
+      ...deps(), resolveExecutable: () => `${dir}/${kind}`, nodeDir: () => dir,
+    }).args[2]
+    expect(line('codex', '/home/u/.nvm/versions/node/v22.1.0/bin'))
+      .toMatch(/^env PATH=\/home\/u\/\.nvm\/versions\/node\/v22\.1\.0\/bin:"\$PATH" \/home\/u\/\.nvm\/versions\/node\/v22\.1\.0\/bin\/codex/)
+    expect(line('pi', '/opt/my node/bin')).toMatch(/^env PATH='\/opt\/my node\/bin':"\$PATH" '\/opt\/my node\/bin\/pi'/)
   })
 
   it('接续时会话 id 沿用原会话，分支时生成新 id', () => {

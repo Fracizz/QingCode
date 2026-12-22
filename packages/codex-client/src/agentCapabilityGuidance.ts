@@ -16,7 +16,7 @@ export function agentCapabilityGuidance(agent: AgentKind): CapabilityGuidance[] 
     detail: t('回复结束后，如果空输入框里出现建议，点击建议或按 Tab 即可填入。你可以修改后再发送。'),
   }
   if (agent === 'pi') {
-    suggestions.detail = t('在运行 Pi 的目标机安装扩展，再到电脑端「设置 → Agent → Pi」，将可执行文件路径设为带 {flag} 参数的启动脚本。生成建议会额外调用模型。', {
+    suggestions.detail = t('在运行 Pi 的目标机安装扩展，再到电脑端「设置 → 智能体 → Pi」，将可执行文件路径设为带 {flag} 参数的启动脚本。生成建议会额外调用模型。', {
       flag: '--prompt-autocomplete-next-prompt',
     })
     suggestions.command = 'pi install npm:@kliebhan/pi-prompt-autocomplete'

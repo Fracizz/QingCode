@@ -1,11 +1,12 @@
 import {
-  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
+  acceptOptimisticUser, addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, chatUnavailableMessage, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkLatestHistory, isActiveThread,
   isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
   setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, type ServerNotification, type UserInput,
 } from '@qn/codex-client'
+import { agentChatEnabled } from '@qn/protocol'
 import { canContinueQueued, isPendingBranch, replacePendingText } from './pendingQueue'
 import { friendlyError } from '../lib/errors'
 import { agentLabel, sessionKey } from '../lib/agents'
@@ -64,6 +65,10 @@ export function createCodexSending({ get, set }: CodexStore, {
     // 回显可能早于请求回执。
     if (!steers.has(record.clientId)) return
     record.accepted = true
+    const { targetId, agent, threadId } = record.chat
+    patchSession(sessionKey(targetId, agent), (session) => ({
+      ...session, state: acceptOptimisticUser(session.state, threadId, record.clientId),
+    }))
     // 轮次可能在回执到达前就结束了。
     scheduleSteerCheck(record.chat)
   }
@@ -261,9 +266,16 @@ export function createCodexSending({ get, set }: CodexStore, {
           return { error }
         })
       }
-      if (!threadId && !side && !agentPrefs(useSettings.getState().settings, targetId, agent).enabled) {
-        report(t('{agent} 已在此目标的设置中停用', { agent: agentLabel(agent) }))
-        return false
+      if (!threadId && !side) {
+        const prefs = agentPrefs(useSettings.getState().settings, targetId, agent)
+        if (!prefs.enabled) {
+          report(t('{agent} 已在此目标的设置中停用', { agent: agentLabel(agent) }))
+          return false
+        }
+        if (!agentChatEnabled(agent, prefs)) {
+          report(chatUnavailableMessage())
+          return false
+        }
       }
       const sizeProblem = turnInputSizeProblem(adaptTurnInput(agent, input))
       if (sizeProblem) {
@@ -690,7 +702,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           const source = get().sessions[session.key]?.state.threads[chat.threadId]
           const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id
             ?? ((!source || source.historyCursor) ? await readLatestEndedTurnId(session.rpc, chat.threadId) : null)
-          ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined))
+          ;({ thread } = await forkLatestHistory(session.rpc, chat.threadId, lastTurnId ?? undefined))
           if (thread?.id && thread.id !== chat.threadId) {
             useThreadPrefs.getState().setForkedFrom(chat.targetId, threadKey(chat.agent, thread.id), chat.threadId)
             // 持久分支沿用原标题并加 (n) 后缀，改名失败不影响发送。

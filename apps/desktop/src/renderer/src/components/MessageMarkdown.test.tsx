@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as markdownWorker from '@qn/codex-client/browser/markdownWorker'
 import { subscribeOpen } from '../features/workspace/openers'
 import { useSettingsDialog } from '../features/settings/dialogState'
 import { serverCall } from '../features/workspace/serverCall'
@@ -40,6 +41,43 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.resetAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('中长历史先显示原文，后台解析后复用；失败和流式收尾仍能完整格式化', async () => {
+  const jobs: { text: string; finish: (tree: string | null) => void }[] = []
+  vi.stubGlobal('Worker', class {
+    onmessage?: (event: { data: { id: number; tree: string | null } }) => void
+    postMessage({ id, text }: { id: number; text: string }) {
+      jobs.push({ text, finish: (tree) => this.onmessage?.({ data: { id, tree } }) })
+    }
+  })
+  const show = (key: string, text: string, streaming = false) =>
+    act(async () => root.render(<ReplyMarkdown key={key} text={text} streaming={streaming} />))
+  await show('short', '**' + '短'.repeat(2044) + '**')
+  expect(host.querySelector('strong')).not.toBeNull()
+  expect(jobs).toHaveLength(0)
+  const text = '**' + '长'.repeat(2045) + '**'
+  await show('first', text)
+  expect(host.textContent).toBe(text)
+  expect(jobs[0]?.text).toBe(text)
+  await show('other', '其他对话')
+  await act(async () => jobs[0]!.finish(JSON.stringify([
+    { type: 'element', tagName: 'strong', properties: {}, children: [{ type: 'text', value: '长'.repeat(2045) }] },
+  ])))
+  expect(host.textContent).toBe('其他对话')
+  await show('first', text)
+  expect(host.querySelector('strong')?.textContent).toBe('长'.repeat(2045))
+  expect(jobs).toHaveLength(1)
+
+  const failed = '**' + '回退'.repeat(1200) + '**'
+  await show('failed', failed)
+  await act(async () => jobs[1]!.finish(null))
+  expect(host.querySelector('strong')?.textContent).toBe('回退'.repeat(1200))
+  const stream = '**' + '实时'.repeat(1200) + '**'
+  await show('live', stream, true)
+  await show('live', stream)
+  expect(host.querySelector('strong')?.textContent).toBe('实时'.repeat(1200))
+  expect(jobs).toHaveLength(2)
 })
 
 it('回复链接默认打开内置浏览器，右键可用系统浏览器或复制原地址', async () => {
@@ -171,6 +209,21 @@ it('历史消息里的沙箱图片可加载，包在链接内时沿用链接交�
   expect(host.querySelector('button')).toBeNull()
 })
 
+it('从另一主机再次打开相同 Markdown 复用解析树，图片按当前目标读取并重新校验网址', async () => {
+  const restore = vi.spyOn(markdownWorker, 'markdownTreePlugin')
+  vi.mocked(serverCall).mockResolvedValue(imageFile)
+  const text = `**摘要** ${markdown} [访问](javascript:invalid)`
+  await act(async () => root.render(<ReplyMarkdown key="a" text={text} streaming={false} />))
+  expect(restore).not.toHaveBeenCalled()
+  expect(vi.mocked(serverCall).mock.calls[0]?.[0]).toBe('ssh-target')
+  vi.mocked(useMessageFileContext).mockReturnValue({ targetId: 'other', cwd: '/other' })
+  await act(async () => root.render(<ReplyMarkdown key="b" text={text} streaming={false} />))
+  expect(restore).toHaveBeenCalledOnce()
+  expect(vi.mocked(serverCall).mock.calls[1]?.[0]).toBe('other')
+  expect(host.querySelector('strong')?.textContent).toBe('摘要')
+  expect(host.querySelector('a[href^="javascript"]')).toBeNull()
+})
+
 it('沙箱图片缺失、超出读取上限或路径无效时显示替代文本', async () => {
   vi.mocked(serverCall).mockRejectedValueOnce(new Error('文件不存在'))
     .mockResolvedValueOnce({ ...imageFile, truncated: true })
@@ -296,4 +349,30 @@ it('Mermaid 在流式阶段保留代码，完成后渲染，仍能切回原文',
   expect(host.querySelector('img[alt="Mermaid"]')).not.toBeNull()
   await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看源码"]')!.click())
   expect(host.querySelector('pre')?.textContent).toContain('A-->B')
+})
+
+it('Windows 回复目录下的文件清单可预览，正文同名路径仍按会话目录解析', async () => {
+  const cwd = 'D:\\code\\nem-panel'
+  vi.mocked(useMessageFileContext).mockReturnValue({ targetId: 'windows', cwd })
+  const open = vi.fn()
+  const stop = subscribeOpen(open)
+  const text = '文件在 `docs/internal/reports/` 下：\n\n- `2026-Q4-release-notes.md`\n- `2026-Q4-release-notes.html`\n- `assets/2026-q4/cli-flow.svg`\n\n另见 `assets/2026-q4/cli-flow.svg`'
+  try {
+    await act(() => root.render(<ReplyMarkdown streaming text={text} />))
+    expect(host.querySelector('li a')).toBeNull()
+    await act(() => root.render(<ReplyMarkdown streaming={false} text={text} />))
+    const links = host.querySelectorAll<HTMLElement>('li a')
+    expect([...links].map((link) => link.textContent)).toEqual(['2026-Q4-release-notes.md', '2026-Q4-release-notes.html', 'assets/2026-q4/cli-flow.svg'])
+    for (const link of links) await act(() => link.click())
+    await act(() => host.querySelector<HTMLButtonElement>('p code button')!.click())
+    expect(open.mock.calls.map(([request]) => request.path)).toEqual([
+      cwd + '\\docs\\internal\\reports\\2026-Q4-release-notes.md',
+      cwd + '\\docs\\internal\\reports\\2026-Q4-release-notes.html',
+      cwd + '\\docs\\internal\\reports\\assets\\2026-q4\\cli-flow.svg',
+      cwd + '\\assets\\2026-q4\\cli-flow.svg',
+    ])
+    expect(open.mock.calls[1]![0]).toMatchObject({ targetId: 'windows', preview: true })
+  } finally {
+    stop()
+  }
 })

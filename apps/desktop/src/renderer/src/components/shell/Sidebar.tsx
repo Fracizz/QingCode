@@ -100,6 +100,14 @@ export function Sidebar({
   const sidebarOrder = useTargets((s) => s.sidebarOrder)
   const moveSidebarTarget = useTargets((s) => s.moveSidebarTarget)
   const selectedId = useTargets((s) => s.selectedId)
+  // 外壳在切换会话时重新创建回调。给项目行稳定的引用，点击时仍调用最新实现。
+  const latestActions = useRef(targetActions)
+  useLayoutEffect(() => { latestActions.current = targetActions })
+  const projectActions = useMemo(() => ({
+    onSelect: (id: string) => latestActions.current.onSelect(id),
+    onConnect: (id: string) => latestActions.current.onConnect(id),
+    onDisconnect: (id: string) => latestActions.current.onDisconnect(id),
+  }), [])
   const loaded = useTargets((s) => s.loaded)
   const loadError = useTargets((s) => s.error)
   const serverUpdatePending = useTargets((s) => s.targets.some((target) => isServerUpdatePending(s.states[target.id])))
@@ -190,7 +198,6 @@ export function Sidebar({
   const terminalExpanded = useTerminalDockExpanded()
   const dockView = useDock((s) => s.view)
   const schedulesView = dockView === 'schedules' && !terminalExpanded
-  const isDraft = useCodex((s) => s.currentThreadId === null) && dockView !== 'schedules' && !terminalExpanded
   const seenRuns = useScheduleSeen((s) => s.runs)
   const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget, seenRuns))
   const [version, setVersion] = useState('')
@@ -281,13 +288,10 @@ export function Sidebar({
       <div className="px-2 pt-2">
         <button
           type="button"
-          aria-current={isDraft ? 'page' : undefined}
-          className={`group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
-            isDraft ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text/90 hover:bg-qn-hover'
-          }`}
+          className="group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
           onClick={() => startConversation()}
         >
-          <SquarePen size={16} className={isDraft ? 'text-qn-brand' : 'text-qn-muted'} />
+          <SquarePen size={16} className="text-qn-muted" aria-hidden="true" />
           <span className="flex-1 text-left">{t('新对话')}</span>
           <kbd className="hidden rounded-md bg-qn-inset px-1 font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-dim group-hover:inline">
             Ctrl N
@@ -452,7 +456,7 @@ export function Sidebar({
                 {!isCollapsed && (
                   <ProjectTree
                     target={target}
-                    onSelectTarget={targetActions.onSelect}
+                    onSelectTarget={projectActions.onSelect}
                     onOpenProject={onSearchProject}
                     recency={recency}
                     onManualSort={() => changeSort('manual')}
@@ -469,7 +473,7 @@ export function Sidebar({
                   <ProjectTreeStatus target={target} showHost />
                 </section>
               ))}
-              <MixedProjectTree targets={shown} hostActions={targetActions} recency={recency} onManualSort={() => changeSort('manual')} onOpenProject={onSearchProject} />
+              <MixedProjectTree targets={shown} hostActions={projectActions} recency={recency} onManualSort={() => changeSort('manual')} onOpenProject={onSearchProject} />
             </div>
           )}
           <ErrorNote message={loadError} variant="compact" className="mx-1 mt-1.5" />
@@ -487,7 +491,7 @@ export function Sidebar({
 
       <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
         <div className="flex shrink-0 gap-0.5">
-          {!isWebWorkbench() && <IconButton label={t('移动端访问')} size="sm" onClick={onMobile}>
+          {!isWebWorkbench() && <IconButton label={t('远程访问')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
           </IconButton>}
           <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>

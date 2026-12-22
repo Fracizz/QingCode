@@ -53,7 +53,7 @@ function DraftAgentPicker({ targetId, agent }: { targetId: string | null; agent:
   const provider = useModels((s) => targetId ? piModelProvider(s.lists[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model) : undefined)
   const targetName = target ? targetDisplayName(target) : t('此连接')
   const isDefault = defaultAgent === agent
-  // 设置 → Agent 里对该目标关闭的 Agent 不出现在新建会话的选择里（当前所选除外，避免选中项消失）。
+  // 设置 → 智能体 里对该目标关闭的 Agent 不出现在新建会话的选择里（当前所选除外，避免选中项消失）。
   const enabled = !targetId || agentPrefs(settings, targetId, agent).enabled
   const visible = AGENTS.filter((item) => item === agent || !targetId || agentPrefs(settings, targetId, item).enabled)
   const authKey = JSON.stringify([targetId, provider, visible.map((item) => {
@@ -170,7 +170,7 @@ function DraftAgentPicker({ targetId, agent }: { targetId: string | null; agent:
               className="py-1.5"
               disabled={status?.state === 'unavailable'}
               icon={<AgentIcon agent={item} size={16} />}
-              hint={item === agent ? <Check size={14} className="text-qn-text" /> : undefined}
+              hint={item === agent && status?.state !== 'unavailable' ? <Check size={14} className="text-qn-text" /> : undefined}
               // 当前目标仅启用终端时，选择后直接在项目终端里新建会话。
               onSelect={() => agentChatEnabled(item, targetId ? settings.agents[targetId]?.[item] : undefined) ? setDraftAgent(item) : void startConversation({ agent: item })}
             >

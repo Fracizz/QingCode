@@ -287,10 +287,30 @@ public final class NativeBridge {
     activityRequests.receive(requestCode, resultCode, data);
   }
 
+  void onRequestPermissionsResult(int requestCode) {
+    activityRequests.receive(requestCode, Activity.RESULT_CANCELED, null);
+  }
+
+  /** 页面用 getUserMedia 扫码前先取得系统相机权限，被拒绝时能说明原因。 */
+  private JSONObject requestCamera() throws Exception {
+    if (!appContext.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+      throw new BridgeException("camera_unavailable", "这台设备没有可用的相机，请粘贴电脑端复制的连接信息");
+    }
+    if (!cameraAllowed()) activityRequests.requestPermission(Manifest.permission.CAMERA);
+    if (!cameraAllowed()) {
+      throw new BridgeException("camera_denied", "没有相机权限。请在系统设置中允许 QingCode 使用相机，或粘贴电脑端复制的连接信息");
+    }
+    return new JSONObject().put("granted", true);
+  }
+
+  private boolean cameraAllowed() {
+    return appContext.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+  }
+
   private Object dispatch(String method, JSONObject params) throws Exception {
     if ("probe".equals(method)) return PinnedHttps.probe(PinnedHttps.url(params, "/probe"));
     if ("pair".equals(method)) return pair(params);
-    if ("pair.scan".equals(method)) return inputs.scanPairingLink();
+    if ("camera.request".equals(method)) return requestCamera();
     if ("pair.pending".equals(method)) {
       String link = callback.takePairingLink();
       return link == null ? JSONObject.NULL : link;

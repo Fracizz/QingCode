@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import { ContextMenu } from 'radix-ui'
 import { Copy, Download, ExternalLink, FileText } from 'lucide-react'
 import remarkGfm from 'remark-gfm'
-import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, previewSandboxFile, markdownPreview, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, previewSandboxFile, markdownPreview, replyListFiles, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { createMarkdownLink, PathText, qnUrlTransform, type LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
@@ -21,6 +21,7 @@ import { MarkdownTaskCheckbox } from './MarkdownElements'
 import { MessageImage } from './MessageImage'
 import { MessageTable } from './MessageTable'
 import { RenderBoundary } from './RenderBoundary'
+import { createReplyMarkdownCache } from './replyMarkdownCache'
 import { useMessageFileContext } from './useMessageFileContext'
 
 function plainText(children: ReactNode): string {
@@ -131,7 +132,8 @@ function InlineCodeText({ text, context }: { text: string; context: LinkContext 
   return preview || linked ? text : <PathText text={text} targetId={context.targetId} cwd={context.cwd} />
 }
 
-function markdownComponents(context: LinkContext | null): Components {
+function markdownComponents(context: LinkContext | null, source: string): Components {
+  const listed = replyListFiles(source, context?.cwd ?? '')
   const MarkdownLink = createMarkdownLink(() => context, { previewHtml: true })
   return {
     // 沙箱图片由当前目标读取，其他链接统一使用文件和外链操作。
@@ -164,11 +166,12 @@ function markdownComponents(context: LinkContext | null): Components {
         />
       )
     },
-    code: ({ className, children }) => {
+    code: ({ className, children, node }) => {
       const text = typeof children === 'string' ? children : null
+      const path = node?.position && listed.get(node.position.start.line)
       return (
         <code className={`qn-inline-code ${className ?? ''}`}>
-          {text !== null && context ? (
+          {path ? <MarkdownLink href={path}>{children}</MarkdownLink> : text !== null && context ? (
             <InlineCodeText text={text} context={context} />
           ) : (
             children
@@ -183,6 +186,7 @@ function markdownComponents(context: LinkContext | null): Components {
 
 const remarkPlugins = [remarkGfm]
 const parseLongMarkdown = createMarkdownParser(() => new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' }))
+const replyTrees = createReplyMarkdownCache(parseLongMarkdown)
 
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
 const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId, tree, preview }: {
@@ -202,20 +206,22 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId, 
         const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
         if (!targetId) return <p>{label}</p>
         const open = () => openFile({ targetId, path: reference.path, preview: true })
-        return <p><LinkMenu link={{ kind: 'file', path: reference.path, open }}>
+        return <p><LinkMenu link={{ kind: 'file', targetId, path: reference.path, open }}>
           <button type="button" className="text-start text-qn-accent underline-offset-2 hover:underline" onClick={open}>{label}</button>
         </LinkMenu></p>
       },
     }
   }, [components, targetId, text])
   if (preview && text.length > STREAM_MARKDOWN_BLOCK_LIMIT) return <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+  const parsed = tree ?? (!preview && replyTrees.get(text))
   return (
-    <ReactMarkdown remarkPlugins={tree ? undefined : remarkPlugins} components={blockComponents}
-      rehypePlugins={tree ? [markdownTreePlugin(tree)] : undefined}
+    <ReactMarkdown remarkPlugins={parsed ? undefined : remarkPlugins} components={blockComponents}
+      rehypePlugins={parsed ? [markdownTreePlugin(parsed)] : preview || text.length > ASYNC_MARKDOWN_LIMIT ? undefined
+        : [() => (root) => { replyTrees.save(text, JSON.stringify(root.children)) }]}
       urlTransform={(value, key) => ((key === 'src' || key === 'href') && SANDBOX_SCHEME.test(value)) ||
         (key === 'src' && RASTER_IMAGE_URL.test(value))
         ? value : qnUrlTransform(value)}>
-      {tree ? '' : text}
+      {parsed ? '' : text}
     </ReactMarkdown>
   )
 })
@@ -240,18 +246,22 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { 
   const blocks = streaming || canReuse ? markdownPreview(text, previous.current) : undefined
   if (streaming) previous.current = blocks
   const keepBlocks = !streaming && canReuse && blocks && canKeepMarkdownPreview(blocks)
-  const needsWorker = !streaming && long && !keepBlocks
-  const preview = streaming || (needsWorker && parsed?.text !== text)
+  // 历史页会一起挂载多条回复。中长正文也交给 Worker，流式收尾仍按已有分块策略处理。
+  const history = previous.current === undefined && text.length > STREAM_MARKDOWN_BLOCK_LIMIT
+  const needsWorker = !streaming && (history || long) && !keepBlocks
+  const cached = useMemo(() => needsWorker ? replyTrees.get(text) : undefined, [needsWorker, text])
+  const preview = streaming || (needsWorker && !cached && parsed?.text !== text)
   const useBlocks = blocks && (preview || keepBlocks)
   useEffect(() => {
-    if (!needsWorker) return
+    if (!needsWorker || cached) return
     let active = true
-    void parseLongMarkdown(text).then((tree) => {
+    void replyTrees.load(text).then((tree) => {
       if (active) startTransition(() => setParsed({ text, tree }))
     })
     return () => { active = false }
-  }, [needsWorker, text])
-  const components = useMemo(() => markdownComponents(context), [context])
+  }, [needsWorker, text, cached])
+  const source = preview || useBlocks ? '' : text
+  const components = useMemo(() => markdownComponents(context, source), [context, source])
   return (
     // 流式解析失败后继续显示原文，最后一帧再尝试格式化。
     <ImagePreviewGroup>
@@ -261,8 +271,8 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { 
       >
         <MarkdownPreviewContext.Provider value={preview}>
           {useBlocks ? <StreamingMarkdown blocks={blocks} components={components} targetId={context?.targetId} />
-            : preview ? <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
-            : <MarkdownBlock text={text} components={components} targetId={context?.targetId} tree={needsWorker ? parsed?.tree : undefined} />}
+            : preview ? <div data-markdown-pending className="whitespace-pre-wrap wrap-anywhere">{text}</div>
+            : <MarkdownBlock text={text} components={components} targetId={context?.targetId} tree={needsWorker ? cached ?? parsed?.tree : undefined} />}
         </MarkdownPreviewContext.Provider>
       </RenderBoundary>
     </ImagePreviewGroup>

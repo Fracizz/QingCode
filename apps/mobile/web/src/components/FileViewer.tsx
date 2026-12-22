@@ -272,6 +272,9 @@ export function FileViewer() {
               </FileActionsContext.Provider>
             )}
             {preview && mermaid && <MermaidBlock key={viewKey} code={file.content} file />}
+            {kind === 'text' && isHtmlPath(viewer.path) && file.size > MAX_HTML_PREVIEW_BYTES && (
+              <Note message={t('文件超过 10 MiB，无法预览 HTML，已显示源码')} />
+            )}
             {htmlPreview && <HtmlPreview content={file.content} title={title} />}
             {kind === 'text' && !preview && <TextView content={file.content} line={viewer.line} />}
             {kind === 'text' && file.truncated && (

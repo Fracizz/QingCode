@@ -4,12 +4,14 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../components/primitives'
+import { useDock } from '../../store/dock'
 import { useFiles } from '../files/filesStore'
+import { useGit } from '../git/gitStore'
 import { openReview, subscribeOpen, type ReviewFile } from '../workspace/openers'
 import { serverCall } from '../workspace/serverCall'
 import { TurnDeliveryCard } from './TurnDeliveryCard'
 import { TurnReview } from './TurnReview'
-import type { DeliveryView } from './turnDeliveryModel'
+import { turnDelivery, type DeliveryView } from './turnDeliveryModel'
 import { useReviewSync } from './useReviewSync'
 
 vi.mock('../../lib/shiki', () => ({ highlightTokens: async () => null }))
@@ -42,6 +44,8 @@ afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
   useFiles.setState(useFiles.getInitialState(), true)
+  useGit.setState(useGit.getInitialState(), true)
+  useDock.setState(useDock.getInitialState(), true)
   vi.restoreAllMocks()
   vi.mocked(serverCall).mockReset()
   vi.unstubAllGlobals()
@@ -191,18 +195,30 @@ it('审阅打开后补进同一轮的新改动，进入下一轮或切到其他�
   expect(useFiles.getState().tabs[0]).toBe(tab)
 })
 
-it('交付卡片显示改动类型和行数，有文件缺少记录时不显示合计，点击打开审阅', async () => {
+it('交付卡片显示改动类型和行数，有文件缺少记录时不显示合计，点文件打开审阅，点「审阅」进入源代码管理', async () => {
   const open = vi.fn()
   const unsubscribe = subscribeOpen(open)
-  const show = (...items: ItemView[]) => render(<TurnDeliveryCard chat={chat} view={viewOf([items])} attention={[]} cwd="/repo"
-    onAttention={vi.fn()} onQuestion={vi.fn()} />)
+  const show = (...items: ItemView[]) => {
+    const view = viewOf([items])
+    return render(<TurnDeliveryCard chat={chat} view={view} delivery={turnDelivery(view, '/repo')} attention={[]} cwd="/repo"
+      onAttention={vi.fn()} onQuestion={vi.fn()} />)
+  }
   const heading = () => [...host.querySelectorAll('h3')].find((node) => node.textContent?.startsWith('文件改动'))!.parentElement!.textContent
   await show(edit('one', 'a.ts', patch('a')), edit('two', 'b.ts', '@@ -0,0 +1,2 @@\n+1\n+2', 'add'))
   expect(heading()).toBe('文件改动 · 2+3−1审阅')
   expect(Array.from(host.querySelectorAll('li'), (item) => item.textContent)).toEqual(['b.ts新增+2', 'a.ts+1−1'])
   expect(button('审阅 /repo/b.ts 新增 +2')).toBeDefined()
   await act(() => button('审阅 /repo/a.ts 修改 +1 −1').click())
-  await act(() => button('审阅').click())
+  vi.mocked(serverCall).mockResolvedValue({ root: '/repo', branch: 'main', upstream: null, ahead: 0, behind: 0 } as never)
+  await act(async () => button('审阅').click())
+  expect(serverCall).toHaveBeenCalledWith('local', 'git.branchStatus', { cwd: '/repo' })
+  await vi.waitFor(() => expect(useDock.getState().tool).toBe('git'))
+  expect(open).toHaveBeenCalledOnce()
+  // 非 Git 目录没有源代码管理可看，仍打开本轮改动。
+  vi.mocked(serverCall).mockRejectedValue({ code: 'not_repo', message: '' })
+  await act(() => useGit.setState({ repos: {} }))
+  await act(async () => button('审阅').click())
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2))
   unsubscribe()
   expect(open.mock.calls.map(([request]) => [request.kind, request.path, request.files.length])).toEqual([
     ['review', '/repo/a.ts', 2], ['review', undefined, 2]])
@@ -210,4 +226,42 @@ it('交付卡片显示改动类型和行数，有文件缺少记录时不显示�
   await show(edit('one', 'a.ts', patch('a')),
     { id: 'cmd', kind: 'command', command: 'echo x > c.ts', output: '', status: 'completed', exitCode: 0 })
   expect(heading()).toBe('文件改动 · 2审阅')
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 清单与 Git 核对后补入本轮改动，新增文件直接进入审阅', async (agent) => {
+  const address = { ...chat, agent }
+  const text = '文件在 `docs/internal/reports/` 下：\n\n- `notes.md`\n- `notes.html`\n- `assets/cli-flow.svg`\n- `unchanged.md`'
+  const reply: ItemView = { id: 'answer', kind: 'agent', text, streaming: false }
+  const view = viewOf([[reply]])
+  const Card = ({ view }: { view: DeliveryView }) => {
+    const delivery = useReviewSync(address, view, '/repo', true)
+    return <TurnDeliveryCard chat={address} view={view} delivery={delivery} attention={[]} cwd="/repo"
+      onAttention={vi.fn()} onQuestion={vi.fn()} />
+  }
+  const folder = 'docs/internal/reports/'
+  vi.mocked(serverCall).mockResolvedValue({ root: '/repo', files: [
+    { path: folder + 'notes.md', index: '.', worktree: 'M', conflict: false },
+    { path: folder + 'notes.html', index: 'M', worktree: '.', conflict: false },
+    { path: folder + 'assets/cli-flow.svg', index: '?', worktree: '?', conflict: false },
+    { path: 'unrelated.md', index: 'A', worktree: '.', conflict: false },
+  ] } as never)
+  const open = vi.fn()
+  const stop = subscribeOpen(open)
+  try {
+    await render(<Card view={view} />)
+    expect(serverCall).toHaveBeenCalledExactlyOnceWith('local', 'git.status', { cwd: '/repo' })
+    expect(host.textContent).toContain('文件改动 · 3')
+    const path = '/repo/' + folder + 'assets/cli-flow.svg'
+    await act(() => button('审阅 ' + path + ' 新增').click())
+    expect(open.mock.calls[0]![0]).toMatchObject({ kind: 'review', path, files: [
+      { path: '/repo/' + folder + 'notes.md', kind: 'update' },
+      { path: '/repo/' + folder + 'notes.html', kind: 'update' },
+      { path, kind: 'add' },
+    ] })
+    await render(<Card view={viewOf([[reply], [{ kind: 'user', id: 'next', text }]])} />)
+    expect(host.querySelector('aside')).toBeNull()
+    expect(serverCall).toHaveBeenCalledOnce()
+  } finally {
+    stop()
+  }
 })

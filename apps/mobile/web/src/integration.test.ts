@@ -5,6 +5,7 @@ import { ACCESS_PREFS_STORAGE_KEY, accessPreferenceKey } from './accessPrefs'
 import { AGENTS, archivedThreadKey, sessionKey } from './agents'
 import { createGateway, setGateway } from './client'
 import { buildConnectionInfo } from './link'
+import { NativeRequestError } from './native'
 import { MOCK_FP, MockNativePort } from './mock'
 import { toModelOptions } from './models'
 import { UNCONFIRMED_QUEUED_SEND } from './queuedSends'
@@ -417,6 +418,54 @@ describe('模拟网关全链路', () => {
     } finally {
       pair.mockRestore()
       for (const { id } of state().connections) if (!before.has(id)) await state().removeConnection(id)
+    }
+  })
+
+  it('重复导入同一台电脑的 Hub 配对信息时沿用原连接，配对码用过也能连上', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const state = useApp.getState
+    const before = new Set(state().connections.map(({ id }) => id))
+    const added = () => state().connections.filter(({ id }) => !before.has(id))
+    const pair = vi.spyOn(gateway, 'pair')
+    const used = () => new NativeRequestError('配对信息已使用或已过期，请在电脑上重新生成', 'pair_failed')
+    const hubHost = `${'a'.repeat(32)}.203.0.113.10.qnhub.invalid`
+    const load = (host: string, port: number) => {
+      state().openAddForm()
+      state().setFormPaste(buildConnectionInfo({ host, port, name: 'Hub 电脑', fp: MOCK_FP, code: 'mock1234' }).text)
+      expect(state().parsePaste()).toBe(true)
+      return state().connectImported()
+    }
+    try {
+      // 没配对过的手机拿到用过的配对码，仍要提示重新生成。
+      pair.mockRejectedValueOnce(used())
+      await load(hubHost, 16003)
+      expect(state().form).toMatchObject({ saving: false, error: expect.stringContaining('已使用或已过期') })
+      expect(added()).toHaveLength(0)
+
+      await load('192.168.1.20', 38500)
+      const [conn] = added()
+      pair.mockRejectedValueOnce(used())
+      await load(hubHost, 16003)
+      expect(state().form).toBeNull()
+      expect(state().page).toBe('targets')
+      expect(added()).toEqual([{ ...conn, host: hubHost, port: 16003, lan: '192.168.1.20:38500' }])
+
+      // 新的配对码配对成功时更新原记录，不多出一张电脑卡片。
+      await load(hubHost, 16003)
+      expect(added()).toMatchObject([{ id: conn!.id, host: hubHost, lan: '192.168.1.20:38500' }])
+      expect(state().activeId).toBe(conn!.id)
+
+      // 授权已失效的连接不能拿来顶替。
+      useApp.setState({ needsRepair: { [conn!.id]: 'unauthorized' } })
+      pair.mockRejectedValueOnce(used())
+      await load(hubHost, 16003)
+      expect(state().form?.error).toContain('已使用或已过期')
+    } finally {
+      pair.mockRestore()
+      useApp.setState({ needsRepair: {} })
+      state().closeForm()
+      for (const { id } of added()) await state().removeConnection(id)
     }
   })
 

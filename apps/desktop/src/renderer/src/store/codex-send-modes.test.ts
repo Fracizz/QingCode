@@ -1,3 +1,4 @@
+import { asyncQuestionReply, chatQuestions, parseAsyncQuestions, STEER_ECHO_GRACE_MS } from '@qn/codex-client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -99,6 +100,35 @@ describe('聊天发送方式', () => {
     expect(methods()).toEqual(['turn/steer'])
     expect(calls()[0]?.[1].params.expectedTurnId).toBe('active')
     expect(pending().map((item) => item.text)).toEqual(['等候'])
+  })
+
+  it.each(['running', 'idle'])('Codex 受理异步回答后立即收起提问，不等回显，未送达时退回（%s）', async (status) => {
+    const [question] = parseAsyncQuestions('question', [{ title: '范围？', options: ['电脑'] }])
+    receive('codex', { method: 'item/completed', params: { threadId, turnId: 'active', item: {
+      type: 'agentMessage', id: 'question', text: '范围？', questions: [{ title: '范围？', options: ['电脑'] }],
+    } } })
+    if (status === 'idle') notifyTurn('turn/completed', 'active', 'completed')
+    const panel = () => chatQuestions([],
+      useCodex.getState().sessions[sessionKey(targetId, 'codex')]!.state.threads[threadId]!.items, pending())
+    await vi.waitFor(() => expect(panel().groups).toHaveLength(1))
+    let acknowledge!: () => void
+    const respond = backend.send.getMockImplementation()!
+    backend.send.mockImplementation((agent, msg) => { acknowledge = () => respond(agent, msg) })
+    const sending = useCodex.getState().send(asyncQuestionReply([question!], { [question!.id]: ['电脑'] }), { ...chat, mode: 'steer' })
+    await vi.waitFor(() => expect(methods()).toEqual([status === 'idle' ? 'turn/start' : 'turn/steer']))
+    expect(panel().groups).toMatchObject([{ submitting: true }])
+    acknowledge()
+    expect(await sending).toBe(true)
+    expect(panel()).toMatchObject({ groups: [], settling: [{ itemId: 'question' }] })
+    if (status === 'idle') return
+    vi.useFakeTimers()
+    try {
+      notifyTurn('turn/completed', 'active', 'interrupted')
+      await vi.advanceTimersByTimeAsync(STEER_ECHO_GRACE_MS + 50)
+      expect(panel().groups).toMatchObject([{ retained: true }])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it.each(['claude', 'pi'] as const)('%s 的输入框和排队消息都能引导', async (agent) => {

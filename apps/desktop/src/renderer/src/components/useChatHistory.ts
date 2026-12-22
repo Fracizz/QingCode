@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { changedStreamingReply, includeWorkSummary, t, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 import { isAtBottom } from '../lib/diff'
 import { friendlyError } from '../lib/errors'
@@ -6,6 +6,7 @@ import { playEnter, smoothScroll } from '../lib/motion'
 import { groupTurns } from '../lib/turnGroups'
 import { useCodex } from '../store/codex'
 import type { CodexState } from '../store/codexState'
+import { flushReadingPositions, readingPosition, rememberReadingPosition, type ChatReadingPosition } from '../lib/chatReadingPositions'
 
 const HISTORY_BATCH_SIZE = 60
 const MAX_MOUNTED_HISTORY = 3 * HISTORY_BATCH_SIZE
@@ -61,9 +62,28 @@ function editingMessage(scroll: HTMLElement): boolean {
   return !!editor && scroll.contains(editor)
 }
 
-export function useChatHistory({ flow, chatKey, active = true, visible = true, animateFromThread, hasEarlier, loadEarlierHistory }: {
+/** 按可见条目的下沿二分，滚动时无需测量整页。 */
+function visibleAnchor(scroll: HTMLElement, content: HTMLElement | null): ChatReadingPosition | undefined {
+  const entries = content?.querySelectorAll<HTMLElement>('[data-chat-entry]')
+  if (!entries?.length) return
+  const top = scroll.getBoundingClientRect().top
+  let low = 0
+  let high = entries.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (entries[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1
+    else high = middle
+  }
+  const entry = entries[low]
+  const key = entry?.dataset.chatEntry
+  if (entry && key !== undefined) return { key, offset: entry.getBoundingClientRect().top - top }
+}
+
+export function useChatHistory({ flow, chatKey, readingKey, active = true, visible = true, animateFromThread, hasEarlier, loadEarlierHistory }: {
   flow: readonly TurnEntry[]
   chatKey: string | null
+  /** 仅有持久会话标识的主聊记住阅读位置。 */
+  readingKey?: string | null
   active?: boolean
   visible?: boolean
   animateFromThread?: string | null
@@ -81,11 +101,17 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
   const [historyStart, setHistoryStart] = useState<WindowStart | null>(null)
   const [historyLoad, setHistoryLoad] = useState<{ key: string | null; error?: string } | null>(null)
   const defaultStart = Math.max(0, flow.length - HISTORY_BATCH_SIZE)
+  const positioned = useRef<string | null>(null)
+  // 等到会话可见且首批消息已收到，直接挂载锚点所在窗口，避免先解析并挂载末页。
+  const restoreKey = visible && active && flow.length && readingKey && positioned.current !== readingKey ? readingKey : null
+  const saved = restoreKey ? readingPosition(restoreKey) : undefined
+  const savedIndex = saved ? flow.findIndex((entry) => entry.key === saved.key) : -1
   const requested = historyStart?.chatKey === chatKey ? positionOf(flow, historyStart) : defaultStart
   const minimum = pinned ? flow.length - MAX_MOUNTED_HISTORY : 0
-  const start = Math.min(defaultStart, Math.max(0, minimum, requested))
+  const start = savedIndex < 0 ? Math.min(defaultStart, Math.max(0, minimum, requested))
+    : savedIndex >= defaultStart ? defaultStart : Math.max(0, savedIndex - HISTORY_BATCH_SIZE / 2)
   const firstVisible = includeWorkSummary(flow, start)
-  const end = pinned ? flow.length : Math.min(flow.length, firstVisible + MAX_MOUNTED_HISTORY)
+  const end = pinned && savedIndex < 0 ? flow.length : Math.min(flow.length, firstVisible + MAX_MOUNTED_HISTORY)
   const lastVisible = includeWorkSummary(flow, end) < end ? end + 1 : end
   const hasNewer = lastVisible < flow.length
   const visibleFlow = useMemo(() => flow.slice(firstVisible, lastVisible), [flow, firstVisible, lastVisible])
@@ -103,10 +129,21 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
     setPinned(next)
   }, [])
 
+  const remember = !!readingKey
+  useEffect(() => {
+    if (!remember) return
+    window.addEventListener('pagehide', flushReadingPositions)
+    return () => {
+      window.removeEventListener('pagehide', flushReadingPositions)
+      flushReadingPositions()
+    }
+  }, [remember])
+
   useLayoutEffect(() => {
     const previous = previousChat.current
     if (previous?.key === chatKey && previous.active === active && previous.threadId === animateFromThread) return stopScrollAnimation
     previousChat.current = { key: chatKey, active, threadId: animateFromThread }
+    positioned.current = null
     follow(true)
     setHistoryStart(null)
     setHistoryLoad(null)
@@ -115,11 +152,25 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
     jumpToBottom.current = false
     navigationRevision.current++
     // 草稿进入正式会话时不播，避免首条消息闪动。
-    if (active && visible && previous?.threadId && previous.active && previous.key !== chatKey) {
+    if (savedIndex < 0 && active && visible && previous?.threadId && previous.active && previous.key !== chatKey) {
       playEnter(contentRef.current, { distance: 6, scale: 1, duration: 220, ease: '--qn-ease-out' })
     }
     return stopScrollAnimation
   }, [chatKey, active, visible, animateFromThread, follow, stopScrollAnimation])
+
+  useLayoutEffect(() => {
+    if (!restoreKey) return
+    positioned.current = restoreKey
+    if (!saved) return
+    // 回退、归档或重启后只收到最近一页：锚点已不在时沿用默认贴底，不按旧索引猜测。
+    if (savedIndex < 0) {
+      rememberReadingPosition(restoreKey)
+      return
+    }
+    follow(false)
+    setHistoryStart({ chatKey, index: firstVisible, key: flow[firstVisible]?.key })
+    historyScroll.current = { chatKey, ...saved }
+  }, [restoreKey, saved, savedIndex, chatKey, firstVisible, flow, follow])
 
   useLayoutEffect(() => {
     const scroll = scrollRef.current
@@ -162,9 +213,16 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
       const anchor = Array.from(contentRef.current?.querySelectorAll<HTMLElement>('[data-chat-entry]') ?? [])
         .find((entry) => entry.dataset.chatEntry === previous.key)
       if (anchor && previous.offset !== undefined) {
-        const delta = anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - previous.offset
+        const bounds = anchor.getBoundingClientRect()
+        // 切回后工具组可能已收起、窗口也可能变宽，不把短消息滚出视口。
+        const offset = restoreKey && bounds.height + previous.offset <= 0 ? 0 : previous.offset
+        const delta = bounds.top - scroll.getBoundingClientRect().top - offset
         scroll.scrollTop += delta
       } else scroll.scrollTop = 0
+      if (restoreKey && !hasNewer && isAtBottom(scroll.scrollTop, scroll.scrollHeight, scroll.clientHeight)) {
+        rememberReadingPosition(restoreKey)
+        follow(true)
+      }
     }
 
     const jump = pendingJump.current
@@ -193,10 +251,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
 
   const rememberPosition = () => {
     const scroll = scrollRef.current
-    const top = scroll?.getBoundingClientRect().top ?? 0
-    const anchor = Array.from(contentRef.current?.querySelectorAll<HTMLElement>('[data-chat-entry]') ?? [])
-      .find((entry) => entry.getBoundingClientRect().bottom >= top)
-    historyScroll.current = { chatKey, key: anchor?.dataset.chatEntry, offset: anchor && anchor.getBoundingClientRect().top - top }
+    historyScroll.current = { chatKey, ...(scroll && visibleAnchor(scroll, contentRef.current)) }
   }
 
   const jumpTo = (jump: ChatJump, index: number) => {
@@ -254,6 +309,9 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
     if (!visible) return
     const node = event.currentTarget
     const atLatest = !hasNewer && isAtBottom(node.scrollTop, node.scrollHeight, node.clientHeight)
+    if (readingKey && positioned.current === readingKey && flow.length) {
+      rememberReadingPosition(readingKey, atLatest ? undefined : visibleAnchor(node, contentRef.current))
+    }
     if (following.current && !atLatest) setStart(firstVisible)
     if (!following.current && atLatest) navigationRevision.current++
     follow(atLatest)
@@ -263,6 +321,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
   const scrollToBottom = useCallback(() => {
     const scroll = scrollRef.current
     if (!scroll) return
+    if (readingKey) rememberReadingPosition(readingKey)
     navigationRevision.current++
     if (hasNewer) {
       stopScrollAnimation()
@@ -270,7 +329,7 @@ export function useChatHistory({ flow, chatKey, active = true, visible = true, a
       jumpToBottom.current = true
       setHistoryStart(null)
     } else bottom(scroll)
-  }, [hasNewer, bottom, follow, stopScrollAnimation])
+  }, [hasNewer, bottom, follow, stopScrollAnimation, readingKey])
 
   return {
     chatKey, scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasEarlier: firstVisible > 0 || hasEarlier,

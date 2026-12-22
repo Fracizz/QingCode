@@ -86,3 +86,55 @@ it('终端里移动光标不关闭恢复方式菜单，其他按键后不再代�
   menu.observe(resumeMenu.replace('Resume full session as-is', 'Other'))
   expect(menu.menuOpen).toBe(false)
 })
+
+// 2.1.354 在工作树里启动时的原始输出，仅缩短路径。
+const trustMenu = '\x1b[38;2;255;193;7m\r\n────────────\x1b[1m\x1b[3;2HTrust\x1b[1Cthis\x1b[1Crepository?\x1b[m\x1b[2m\x1b[5;2H│\x1b[22m\x1b[1m\x1b[1CD:/code/app\x1b[22m' +
+  '\x1b[2m\x1b[6;2H│\x1b[38;2;168;168;168m\x1b[22m\x1b[1COpened\x1b[1Cfrom\x1b[1CD:\\code\\app-dev\x1b[m\x1b[8;2HFiles\x1b[1Chere\x1b[1Ccan\x1b[1Crun\x1b[1Ccode\x1b[1Cwithout\x1b[1Casking.' +
+  '\x1b]8;id=u-1;https://code.claude.com/docs/en/permissions\x1b\\\x1b[1CLearn more\x1b[38;2;177;185;249m\x1b]8;;\x1b\\\x1b[10;2H❯\x1b[1CNo,\x1b[1Cexit\x1b[m\x1b[11;4HYes,\x1b[1CI\x1b[1Ctrust\x1b[1Cthis\x1b[1Crepository' +
+  '\x1b[38;2;168;168;168m\x1b[13;2Henter\x1b[1Cto\x1b[1Cconfirm\x1b[1C·\x1b[1Cesc\x1b[1Cto\x1b[1Ccancel'
+const cursorOnYes = '\x1b[m\x1b[10;2H \x1b[1CNo, exit\x1b[38;2;177;185;249m\x1b[11;2H❯\x1b[1CYes, I trust this repository'
+const cursorOnNo = '\x1b[m\x1b[38;2;177;185;249m\x1b[10;2H❯\x1b[1CNo, exit\x1b[m\x1b[11;2H \x1b[1CYes, I trust this repository'
+
+it('信任菜单看到光标移到 Yes 后才接受确认，其他按键一律拒绝', () => {
+  const menu = new ClaudeDecision()
+  for (const part of trustMenu.match(/[^]{1,7}/gu)!) menu.observe(part)
+  expect(menu.current(question, 1)).toBeUndefined()
+  const gate = menu.current(undefined, 1)!
+  expect(gate).toEqual({ kind: 'trust', seq: 1 })
+  for (const value of ['confirm', '1', 'yes', 'up', 'text:y']) expect(menu.consume(respond(value, 1), gate)).toBeUndefined()
+  expect(menu.consume(respond('down', 1), gate)?.toString()).toBe('\x1b[B')
+  // 还没重绘，不能按移动前的画面确认。
+  const waiting = menu.current(idle, 2)!
+  expect(menu.consume(respond('confirm', 2), waiting)).toBeUndefined()
+  menu.observe(cursorOnYes)
+  const moved = menu.current({ state: 'working', source: 'output' }, 3)!
+  expect(menu.consume(respond('down', 3), moved)).toBeUndefined()
+  expect(menu.consume(respond('confirm', 3), moved)?.toString()).toBe('\r')
+  expect(menu.menuOpen).toBe(false)
+  expect(menu.current(idle, 4)).toBeUndefined()
+})
+
+it('信任菜单可以直接退出，跟随终端里移动的光标，用户在终端作答后不再代发', () => {
+  const menu = new ClaudeDecision()
+  menu.observe(trustMenu)
+  menu.takeOver('\x1b[B')
+  menu.observe(cursorOnYes)
+  menu.takeOver('\x1b[A')
+  menu.observe(cursorOnNo)
+  const gate = menu.current(idle, 1)!
+  expect(menu.consume(respond('confirm', 1), gate)).toBeUndefined()
+  expect(menu.consume(respond('cancel', 1), gate)?.toString()).toBe('\x1b')
+  const other = new ClaudeDecision()
+  other.observe(trustMenu)
+  other.takeOver('\r')
+  expect(other.current(idle, 1)).toBeUndefined()
+})
+
+it.each([
+  ['同时信任主目录', 'repository?', 'repository and your home folder?'],
+  ['选项文案变化', 'exit', 'leave'],
+])('不识别其他信任询问（%s）', (_, from, to) => {
+  const menu = new ClaudeDecision()
+  menu.observe(trustMenu.replace(from, to))
+  expect(menu.menuOpen).toBe(false)
+})

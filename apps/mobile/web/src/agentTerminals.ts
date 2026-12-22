@@ -214,9 +214,13 @@ export function terminalLinkOf(state: AgentTerminalsState, desktopId: string | n
     ? state.projects[projectKey(desktopId, targetId, projectId)]?.running[terminalThreadKey(agent, threadId)] : undefined
 }
 
-/** 与电脑侧栏一致，归档尚无历史的占位行只关闭对应终端。 */
-export async function archivePendingTerminal(desktopId: string, thread: WorkspaceThread, confirmed: boolean): Promise<'closed' | 'confirm'> {
-  const { targetId, projectId, agent, id, terminalOnlyId: termId } = thread
+/**
+ * 与电脑侧栏一致，只关闭会话所在的终端，对话记录保留。
+ * 归档尚无历史的占位行走同一入口；正式会话由调用方传入操作时看到的 termId。
+ */
+export async function closeThreadTerminal(desktopId: string, thread: WorkspaceThread, confirmed: boolean,
+  termId = thread.terminalOnlyId): Promise<'closed' | 'confirm'> {
+  const { targetId, projectId, agent, id, terminalOnlyId } = thread
   const project = { targetId, id: projectId }
   const key = projectKey(desktopId, targetId, projectId)
   const previous = useAgentTerminals.getState().projects[key]
@@ -228,7 +232,7 @@ export async function archivePendingTerminal(desktopId: string, thread: Workspac
   const cached = current?.running[session]
   // 换绑事件先移除占位行，running 要等下一次列表同步才会刷新。
   if (!termId || link?.termId !== termId || cached?.termId !== termId
-    || !current?.chats.some((row) => row.thread.terminalOnlyId === termId)) {
+    || (terminalOnlyId && !current?.chats.some((row) => row.thread.terminalOnlyId === termId))) {
     if (current === previous) publishProjectTerminals(desktopId, project, terminals)
     throw new Error(t('终端关联已变化，请刷新对话'))
   }

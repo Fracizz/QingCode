@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Force -Path apps/mobile/android/build/test-classes
 & "$jdk\bin\java.exe" -cp apps/mobile/android/build/test-classes com.qingcode.next.PureLogicTest
 ```
 
-输出 `pure logic tests passed` 即通过。真机应覆盖扫码应用可用与不可用、冷启动深链、多图选择及取消、完整下载及取消（含切后台、划掉任务后继续下载，通知栏取消，常见扩展名不被追加 .bin）、中文键盘及旋转，以及 APK 签名不符和系统安装确认。语言方面覆盖系统首选语言为中文、其他语言（次选含中文）时的通知渠道名、常驻通知和安装 Toast，以及应用内切换后正在运行的通知随之更新。
+输出 `pure logic tests passed` 即通过。真机应覆盖首次扫码申请相机权限、允许后识别配对码、拒绝及永久拒绝后的提示、扫码时切后台和返回键关闭、冷启动深链、多图选择及取消、完整下载及取消（含切后台、划掉任务后继续下载，通知栏取消，常见扩展名不被追加 .bin）、中文键盘及旋转，以及 APK 签名不符和系统安装确认。语言方面覆盖系统首选语言为中文、其他语言（次选含中文）时的通知渠道名、常驻通知和安装 Toast，以及应用内切换后正在运行的通知随之更新。
 
 分别从聊天附件和项目文件开始下载多分块文件，切到其他应用或锁屏，保持 QingCode 在后台直到收到结果通知。先用系统文件管理器打开「下载/QingCode」并核对文件大小和内容，再返回 QingCode。分别验证允许和拒绝通知权限，拒绝时直接核对文件。覆盖取消、最后一块版本冲突和写入失败，确保不会发布部分文件。用 `adb shell dumpsys power` 核对下载结束后已释放 `QingCode:Download` 唤醒锁。
 

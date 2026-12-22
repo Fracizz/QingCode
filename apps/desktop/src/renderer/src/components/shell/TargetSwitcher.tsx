@@ -359,7 +359,7 @@ export function TargetSectionHeader({
           )}
           <TargetMenu target={target} actions={actions} inSidebar onOpenChange={setMenuOpen} />
         </span>
-        <StatusDot className={`${targetDotClass[state]} group-hover:hidden ${menuOpen ? 'hidden' : ''}`} title={stateLabel} />
+        <StatusDot className={`size-(--qn-sidebar-dot-size) ${targetDotClass[state]} group-hover:hidden ${menuOpen ? 'hidden' : ''}`} title={stateLabel} />
       </div>
       <TargetConnectError targetId={target.id} onRetry={() => actions.onConnect(target.id)} />
     </div>

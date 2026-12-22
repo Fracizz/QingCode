@@ -6,6 +6,7 @@ import {
   readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
 } from '@qn/codex-client'
 import type { AgentKind, AppSettings } from '../../../shared/backendApi'
+import { hasReadingPosition } from '../lib/chatReadingPositions'
 import { friendlyError, isActiveWriterError } from '../lib/errors'
 import {
   mergeThreadSummaries, refreshThreadOrder, reuseThreadSummaries, threadKey, toThreadSummaries, withLocalThreads,
@@ -14,7 +15,7 @@ import {
 import { archivedThreadSummaries, isInactiveForArchive } from '../lib/threadPrefs'
 import { agentLabel, AGENTS, sessionKey } from '../lib/agents'
 import { useDock } from './dock'
-import { TARGET_CONNECTION_TIMEOUT_MS, useTargets } from './targets'
+import { restoreTargetConnection, TARGET_CONNECTION_TIMEOUT_MS, useTargets } from './targets'
 import { chatTitle } from './chatTitle'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
@@ -29,11 +30,11 @@ const NAVIGATION_LIST_TTL_MS = 15_000
 const HOUR_MS = 60 * 60 * 1000
 
 export function createCodexThreads({ get, set }: CodexStore, {
-  sessions, clearAllDrafts, threadHasWork, pausePending, flushPending,
+  sessions, resetForNavigation, threadHasWork, pausePending, flushPending,
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'ensureOpen' | 'patchSession' | 'probeAgent' | 'probeAgents' |
     'requireThreadSession' | 'statusFor'>
-  clearAllDrafts: () => void
+  resetForNavigation: () => Pick<CodexState, 'sessions' | 'access' | 'draftAgentExplicit' | 'composerDraftRevision'>
   threadHasWork: (chat: ChatAddress) => boolean
   pausePending: (chat: ChatAddress, error: string) => void
   flushPending: (chat: ChatAddress) => Promise<void>
@@ -41,19 +42,26 @@ export function createCodexThreads({ get, set }: CodexStore, {
   const { configDirFor, ensureOpen, patchSession, probeAgent, probeAgents, requireThreadSession, statusFor } = sessions
   const threadListRequests = new Map<string, { targetId: string; request: Promise<void> }>()
   type ListQueue = {
-    controller: AbortController
     active: number
     waiting: Array<{ cwd: string | null; resume: () => void }>
   }
-  const threadListSlots = new Map<string, ListQueue>()
+  type TargetLists = { controller: AbortController; agents: Map<AgentKind, ListQueue>; pending: number }
+  const threadListSlots = new Map<string, TargetLists>()
   const recentLists = new WeakMap<CodexState['threadLists'][string], { until: number; settings: AppSettings['agents'][string] | undefined }>()
 
   // 旧连接的 JSON-RPC 可能直到超时才返回。新连接不能沿用旧请求或排在它后面。
   function resetThreadLists(targetId: string) {
+    for (const [key, entry] of historyRequests) {
+      if (entry.targetId !== targetId) continue
+      historyRequests.delete(key)
+      entry.disconnect()
+    }
     const slots = threadListSlots.get(targetId)
     threadListSlots.delete(targetId)
     slots?.controller.abort()
-    for (const pending of slots?.waiting ?? []) pending.resume()
+    for (const queue of slots?.agents.values() ?? []) {
+      for (const pending of queue.waiting) pending.resume()
+    }
     for (const [key, entry] of threadListRequests) {
       if (entry.targetId === targetId) threadListRequests.delete(key)
     }
@@ -113,6 +121,59 @@ export function createCodexThreads({ get, set }: CodexStore, {
     })
   }
   let openThreadToken = 0
+  // A → B → A 时接回尚未结束的恢复请求。合并实时增量必须用第一次发请求前的快照。
+  type HistoryRequest = {
+    targetId: string
+    config: TargetSession['openedConfig']
+    before: TargetSession['state']['threads'][string] | undefined
+    check: () => boolean
+    request: Promise<Awaited<ReturnType<typeof openThreadHistory>> & { writerConflict?: boolean }>
+    disconnect: () => void
+  }
+  const historyRequests = new Map<string, HistoryRequest>()
+  const disconnected = Symbol()
+
+  function resumeHistory(key: string, session: TargetSession, threadId: string, recent: boolean, check: () => boolean) {
+    const existing = historyRequests.get(key)
+    if (existing && existing.config === session.openedConfig) {
+      existing.check = check
+      return existing
+    }
+    const current = () => {
+      if (historyRequests.get(key) !== entry) return false
+      if (entry.check()) return true
+      historyRequests.delete(key)
+      return false
+    }
+    // 有阅读位置时保留较大的首屏。其余先读短页，向上翻页仍按正常大小读取。
+    const firstPage = hasReadingPosition(key) ? 'normal' : 'short'
+    let disconnect!: () => void
+    const interrupted = new Promise<never>((_, reject) => { disconnect = () => reject(disconnected) })
+    // 恢复和只读回退共用一个请求，切换、超时和服务换代时一起作废。
+    const loading = Promise.resolve().then(async () => {
+      try {
+        return await openThreadHistory(session.rpc, threadId, 'resume', current, recent ? 'recent' : firstPage,
+          { includeFirstPage: true, allowReadOnly: session.agent === 'codex' })
+      } catch (error) {
+        if (session.agent !== 'codex' || !current() || isOversizeHistoryResponse(error)) throw error
+        const history = await openThreadHistory(session.rpc, threadId, 'read', current, firstPage, { includeFirstPage: true })
+        return { ...history, readOnly: true as const, writerConflict: isActiveWriterError(error) }
+      }
+    })
+    const entry: HistoryRequest = {
+      targetId: session.targetId,
+      config: session.openedConfig,
+      before: session.state.threads[threadId],
+      check,
+      disconnect,
+      request: Promise.race([loading, interrupted]).finally(() => {
+        if (historyRequests.get(key) === entry) historyRequests.delete(key)
+      }),
+    }
+    historyRequests.set(key, entry)
+    return entry
+  }
+
   // openedConfig 在重连和重新打开 Agent 时换引用，旧连接的历史不能直接展示为本次打开结果。
   const loadedHistories = new WeakMap<NonNullable<TargetSession['openedConfig']>, Set<string>>()
   function rememberHistory(config: NonNullable<TargetSession['openedConfig']>, threadId: string) {
@@ -179,6 +240,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
   function removeFromThreadLists({ targetId, agent, threadId }: ChatAddress) {
     const key = pendingSendKey({ targetId, agent, threadId })
     removedThreads.set(key, ++removalSeq)
+    historyRequests.delete(key)
     localThreads.delete(key)
     const config = get().sessions[sessionKey(targetId, agent)]?.openedConfig
     if (config) loadedHistories.get(config)?.delete(threadId)
@@ -191,8 +253,30 @@ export function createCodexThreads({ get, set }: CodexStore, {
     }))
   }
 
-  async function loadThreadList(targetId: string, cwd: string | null, signal: AbortSignal, showFirstPage: (threads: ThreadSummary[]) => void) {
-    const lists = await Promise.all(AGENTS.map(async (agent) => {
+  // 每个 Agent 同时查两个项目。慢的 Agent 在补旧页时，其他 Agent 可以继续查后面的项目。
+  async function withListSlot<T>(slots: TargetLists, targetId: string, cwd: string | null, agent: AgentKind, load: () => Promise<T>) {
+    const queue: ListQueue = slots.agents.get(agent) ?? { active: 0, waiting: [] }
+    slots.agents.set(agent, queue)
+    if (queue.active >= 2) await new Promise<void>((resume) => queue.waiting.push({ cwd, resume }))
+    else queue.active++
+    slots.controller.signal.throwIfAborted()
+    try {
+      return await load()
+    } finally {
+      if (!slots.controller.signal.aborted) {
+        // 用户可能在等待期间切了项目，按释放名额时的选中项提到队首。
+        const { currentTargetId, currentCwd } = get()
+        const priority = currentTargetId === targetId ? queue.waiting.findIndex((item) => item.cwd === currentCwd) : -1
+        const next = priority > 0 ? queue.waiting.splice(priority, 1)[0] : queue.waiting.shift()
+        if (next) next.resume()
+        else if (--queue.active === 0) slots.agents.delete(agent)
+      }
+    }
+  }
+
+  async function loadThreadList(targetId: string, cwd: string | null, slots: TargetLists, showFirstPage: (threads: ThreadSummary[]) => void) {
+    const { signal } = slots.controller
+    const lists = await Promise.all(AGENTS.map((agent) => withListSlot(slots, targetId, cwd, agent, async () => {
       await probeAgent(targetId, agent)
       signal.throwIfAborted()
       if (agent === 'codex' && statusFor(targetId, agent)?.state !== 'unavailable') await ensureOpen(targetId, agent, false)
@@ -230,7 +314,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         }
         return { threads, error: t('{agent}：{detail}', { agent: agentLabel(agent), detail: friendlyError(err, t('加载对话列表失败')) }) }
       }
-    }))
+    })))
     return { threads: mergeThreadSummaries(lists.map(({ threads }) => threads)), error: lists.find(({ error }) => error)?.error ?? null }
   }
 
@@ -323,7 +407,8 @@ export function createCodexThreads({ get, set }: CodexStore, {
           AGENTS.every((agent) => statusFor(targetId, agent)?.state === 'unavailable' || get().sessions[sessionKey(targetId, agent)]?.opened)) {
         return Promise.resolve()
       }
-      const slots: ListQueue = threadListSlots.get(targetId) ?? { controller: new AbortController(), active: 0, waiting: [] }
+      const slots: TargetLists = threadListSlots.get(targetId) ?? { controller: new AbortController(), agents: new Map(), pending: 0 }
+      slots.pending++
       threadListSlots.set(targetId, slots)
       const { signal } = slots.controller
       const update = (threads: ThreadSummary[], loading: boolean, error: string | null) => {
@@ -342,14 +427,10 @@ export function createCodexThreads({ get, set }: CodexStore, {
         // 后台刷新已正常加载的列表时保持 loading 为 false：每轮切一次会让侧栏与欢迎页整片重绘，打断终端输入。
         const showLoading = !(options?.quiet && loaded && !loaded.loading && loaded.error === null)
         update(loaded?.threads ?? noThreads, showLoading, null)
-        // 同一目标多个项目同时展开时，限制查历史的并发，给进行中的对话留出带宽。
-        if (slots.active >= 2) await new Promise<void>((resume) => slots.waiting.push({ cwd, resume }))
-        else slots.active++
-        if (signal.aborted) return
         try {
           // 各 Agent 就绪后各自读取首批会话，慢的探测不会挡住已经可用的列表。
           const probing = get().probeAgents(targetId)
-          const listing = loadThreadList(targetId, cwd, signal, (page) => {
+          const listing = loadThreadList(targetId, cwd, slots, (page) => {
             const previous = get().threadLists[key]?.threads ?? noThreads
             update(refreshThreadOrder(previous, withoutRemoved(targetId, page, since), { partial: true }), showLoading, null)
           })
@@ -363,18 +444,10 @@ export function createCodexThreads({ get, set }: CodexStore, {
         } catch (err) {
           if (signal.aborted) return
           update(get().threadLists[key]?.threads ?? noThreads, false, friendlyError(err, t('加载对话列表失败')))
-        } finally {
-          if (!signal.aborted) {
-            // 用户可能在等待期间切了项目，按释放名额时的选中项提到队首。
-            const { currentTargetId, currentCwd } = get()
-            const priority = currentTargetId === targetId ? slots.waiting.findIndex((item) => item.cwd === currentCwd) : -1
-            const next = priority > 0 ? slots.waiting.splice(priority, 1)[0] : slots.waiting.shift()
-            if (next) next.resume()
-            else if (--slots.active === 0) threadListSlots.delete(targetId)
-          }
         }
       }).finally(() => {
         if (threadListRequests.get(key)?.request === request) threadListRequests.delete(key)
+        if (!signal.aborted && --slots.pending === 0) threadListSlots.delete(targetId)
         if (!threadListRequests.size) removedThreads.clear()
       })
       threadListRequests.set(key, { targetId, request })
@@ -516,8 +589,8 @@ export function createCodexThreads({ get, set }: CodexStore, {
       const previous = cachedOpen && isMainChat(state, cachedOpen.chat)
         ? cachedOpen.previous : { currentThreadId, currentAgent }
       cachedOpen = showCached ? { chat, previous } : undefined
-      clearAllDrafts()
       set({
+        ...resetForNavigation(),
         ...(showCached ? { currentThreadId: threadId, currentAgent: picked } : previous),
         openingThread: chat, error: null, missingThread: null,
       })
@@ -526,8 +599,9 @@ export function createCodexThreads({ get, set }: CodexStore, {
       let confirmed = false
       let timedOut = false
       let writerConflict = false
-      const load = async (): Promise<void> => {
-        const ready = await ensureOpen(targetId, picked)
+      let checkHistory: (() => boolean) | undefined
+      const load = async (retry = false): Promise<void> => {
+        const ready = await ensureOpen(targetId, picked, !retry)
         if (!shouldLoad()) return
         const session = get().sessions[key]
         if (!ready || !session?.openedConfig) {
@@ -540,24 +614,30 @@ export function createCodexThreads({ get, set }: CodexStore, {
             && config.directory === configDirFor(targetId, picked)
         }
         const shouldRead = () => shouldLoad() && !!isSameSession()
-        const before = session.state.threads[threadId]
         // 同一连接上已有正文时只核对最近几轮，仍由 resume 确认写入权。早期内容仅在两页相接时复用。
-        const refreshRecent = !!showCached && config === cached?.openedConfig && !!before?.items.length
-        let result: Awaited<ReturnType<typeof openThreadHistory>>
-        let readOnly = false
+        const refreshRecent = !!showCached && config === cached?.openedConfig && !!session.state.threads[threadId]?.items.length
+        checkHistory = shouldRead
+        const { before, request } = resumeHistory(chatKey, session, threadId, refreshRecent, shouldRead)
+        let result: Awaited<typeof request>
         try {
-          result = await openThreadHistory(session.rpc, threadId, 'resume', shouldRead, refreshRecent ? 'recent' : 'normal')
+          result = await request
         } catch (err) {
           if (!shouldLoad()) return
+          if (err === disconnected) {
+            // 覆盖升级时旧 Server 可能在历史回包前就退出。只等已在进行的重连，不主动重拨或重发消息。
+            if (!retry && isCurrent() && (useTargets.getState().states[targetId]?.state === 'ready' ||
+              await restoreTargetConnection(targetId, false)) && isCurrent() && config.directory === configDirFor(targetId, picked) &&
+              agentChatEnabled(picked, useSettings.getState().settings.agents[targetId]?.[picked])) return load(true)
+            throw new Error(t('连接或配置目录已切换，请重新打开对话'))
+          }
           if (!isSameSession()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
-          if (picked !== 'codex' || isOversizeHistoryResponse(err)) throw err
-          readOnly = true
-          writerConflict = isActiveWriterError(err)
-          result = await openThreadHistory(session.rpc, threadId, 'read', shouldRead)
+          throw err
         }
         if (!shouldLoad()) return
         if (!isSameSession()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
         if (result.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
+        const { readOnly } = result
+        writerConflict = !!result.writerConflict
         patchSession(key, (value) => {
           const threadsAwaitingResume = new Set(value.threadsAwaitingResume)
           if (readOnly) threadsAwaitingResume.add(threadId)
@@ -613,6 +693,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         }
       } finally {
         clearTimeout(timer)
+        if (timedOut && checkHistory && historyRequests.get(chatKey)?.check === checkHistory) historyRequests.delete(chatKey)
         const current = isCurrent()
         const latestCachedCheck = isLatestCachedCheck()
         if (latestCachedCheck) checkingCachedHistories.delete(chatKey)

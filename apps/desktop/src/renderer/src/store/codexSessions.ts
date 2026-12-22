@@ -9,7 +9,7 @@ import { attachResult, BackendCodexTransport, maxSeq, openSeq } from '../lib/cod
 import { describeCodexOpenError, friendlyError } from '../lib/errors'
 import {
   agentLabel, AGENTS, classifyAgentOpenError, DEFAULT_AGENT, emptyAgentStatus, exitedAgentOf,
-  preferredAgent, preferredChatAgent, sessionKey, type AgentAvailability,
+  preferredAgent, sessionKey, type AgentAvailability,
 } from '../lib/agents'
 import { agentPrefs } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
@@ -99,17 +99,6 @@ export function createCodexSessions({ get, set }: CodexStore, {
       get().agents[targetId],
       settings.defaultAgents[targetId],
       AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
-    )
-  }
-
-  /** 草稿（对话）里的 Agent：默认 Agent 只能在终端运行时（如 Claude），草稿退回可对话的 Agent。 */
-  const draftFor = (targetId: string): AgentKind => {
-    const { settings } = useSettings.getState()
-    return preferredChatAgent(
-      get().agents[targetId],
-      settings.defaultAgents[targetId],
-      AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
-      settings.agents[targetId],
     )
   }
 
@@ -228,7 +217,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
             ])),
             ...(state.currentTargetId === targetId ? {
               ...(state.currentAgent === agent && state.currentThreadId !== null ? {
-                currentThreadId: null,
+                currentThreadId: null, currentAgent: defaultFor(targetId), draftAgentExplicit: false,
                 notice: t('{agent} 配置目录已切换，请重新选择对话', { agent: agentLabel(agent) }),
               } : {}),
             } : {}),
@@ -360,7 +349,12 @@ export function createCodexSessions({ get, set }: CodexStore, {
       }
       // 已有探测结果时静默复查，不先切回“检查中”：列表刷新每轮都会探测，来回切换会让订阅界面整片重绘。
       const recheckQuietly = !force && statusFor(targetId, agent) !== undefined
-      if (agent === 'codex') {
+      // codex.probe 只确认可执行文件存在。上次真实启动失败还没恢复时不能据此报就绪，否则列表每次刷新
+      // 都会在“就绪”和“失败”之间来回切换，自动选择的默认 Agent 也跟着变。
+      const failure = session && !session.opened && session.openFailedAt != null &&
+        !['not_connected', 'config_dir_busy'].includes(String((session.openFailure as { code?: unknown } | null)?.code)) ? session.openFailure : null
+      // 用户主动重新检测失败过的 Codex 时走下面的真实启动，结果才可信。
+      if (agent === 'codex' && !(force && failure)) {
         const wasUnavailable = statusFor(targetId, agent)?.state === 'unavailable'
         if (!recheckQuietly) patchAgent(targetId, agent, { state: 'checking' })
         let status: AgentAvailability
@@ -368,7 +362,8 @@ export function createCodexSessions({ get, set }: CodexStore, {
           const { codexPath } = openParams(targetId, agent)
           const result = await call('server.req', { targetId, method: 'codex.probe', params: { codexPath } })
           const available = (result as ServerResult<'codex.probe'> | undefined)?.available
-          status = available === true ? { state: 'ready' }
+          // 保留失败但不标为不可用：列表刷新仍会重试启动，成功后自动恢复就绪。
+          status = available === true ? failure ? { state: 'error', detail: session?.openError ?? undefined } : { state: 'ready' }
             : available === false ? { state: 'unavailable' } : { state: 'unknown' }
         } catch (err) {
           // 旧 daemon 没有此方法。保留未知状态，用户仍能正常打开对话。
@@ -377,8 +372,11 @@ export function createCodexSessions({ get, set }: CodexStore, {
         const current = get().sessions[key]
         if (current === session && !current?.opening) {
           patchAgent(targetId, agent, status)
-          if (status.state === 'unavailable') scheduleCodexRecheck(targetId)
-          else {
+          if (status.state === 'unavailable') {
+            // 可执行文件已不在，之前的启动失败随之过时；装回后按新安装重新判断。
+            if (failure) patchSession(key, (value) => ({ ...value, openFailedAt: null }))
+            scheduleCodexRecheck(targetId)
+          } else {
             clearCodexRecheck(targetId)
             // 升级期间 npm 会暂时移走 codex 可执行文件；装回后补读列表，草稿 Agent 由 probeAgents 收尾时切回。
             if (wasUnavailable && status.state === 'ready') refreshTargetThreadLists(targetId)
@@ -411,6 +409,21 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
   }
 
+  // 项目欢迎页与主动新建共用同一默认项，终端模式只影响启动方式。
+  const syncDraftAgent = (targetId: string) => {
+    set((state) => {
+      if (state.currentTargetId !== targetId || state.currentThreadId) return state
+      const nextAgent = defaultFor(targetId)
+      if (state.currentAgent === nextAgent) return state
+      const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
+      if (state.sending && !unavailable) return state
+      const prefs = agentPrefs(useSettings.getState().settings, targetId, state.currentAgent)
+      if (state.draftAgentExplicit && !unavailable && prefs.enabled && agentChatEnabled(state.currentAgent, prefs)) return state
+      // 切换草稿 Agent 时，清除上一个 Agent 留在输入框里的错误。
+      return { currentAgent: nextAgent, draftAgentExplicit: false, error: null, access: resetDraftAccess(state.access) }
+    })
+  }
+
   const probeAgents = async (targetId: string, force = false): Promise<void> => {
     const busy = probing.get(targetId)
     if (busy) {
@@ -420,17 +433,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
     const task = (async () => {
       await Promise.all(AGENTS.map((agent) => probeAgent(targetId, agent, force)))
-      set((state) => {
-        if (state.currentTargetId !== targetId || state.currentThreadId) return state
-        const nextAgent = draftFor(targetId)
-        if (state.currentAgent === nextAgent) return state
-        const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
-        if (state.sending && !unavailable) return state
-        const prefs = agentPrefs(useSettings.getState().settings, targetId, state.currentAgent)
-        if (state.draftAgentExplicit && !unavailable && prefs.enabled && agentChatEnabled(state.currentAgent, prefs)) return state
-        // 探测切换草稿 Agent 时，清除上一个 Agent 留在输入框里的错误。
-        return { currentAgent: nextAgent, draftAgentExplicit: false, error: null, access: resetDraftAccess(state.access) }
-      })
+      syncDraftAgent(targetId)
     })()
     probing.set(targetId, task)
     try {
@@ -534,7 +537,13 @@ export function createCodexSessions({ get, set }: CodexStore, {
         }
       }),
       useSettings.subscribe((state, previous) => {
-        if (!state.loaded || state.saving) return
+        if (!state.loaded) return
+        const targetId = get().currentTargetId
+        if (targetId && (!previous.loaded || state.settings.defaultAgents[targetId] !== previous.settings.defaultAgents[targetId]
+          || AGENTS.some((agent) => agentPrefs(state.settings, targetId, agent).enabled !== agentPrefs(previous.settings, targetId, agent).enabled))) {
+          syncDraftAgent(targetId)
+        }
+        if (state.saving) return
         const days = state.settings.general.autoArchiveDays
         if (savedArchiveDays === days && previous.settings.general.autoArchiveDays === days) return
         savedArchiveDays = days
@@ -643,6 +652,6 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
   }
 
-  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, draftFor, configDirFor, probeAgent, probeAgents,
+  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, configDirFor, probeAgent, probeAgents,
     interruptFor, requireThreadSession, withSession, init }
 }
