@@ -567,6 +567,7 @@ export default {
   '下一步会检查 AI 助手（Codex、Claude 或 Pi）装好没有，没装也能在这里装。': 'Next, we check whether an AI assistant (Codex, Claude or Pi) is installed. If not, you can install one here.',
   '选项目文件夹': 'Choose a folder',
   '准备 AI 助手': 'Set up an AI assistant',
+  '已保留普通对话草稿，切回原 Agent 可继续编辑': 'Your chat draft is saved. Switch back to the previous agent to continue editing.',
   '开始对话': 'Start chatting',
   '首次使用步骤': 'Getting started steps',
   '挑一个 AI 助手（Agent）帮你干活，装好并登录一个就够。': 'Pick an AI assistant (agent) to do the work. One installed and signed in is enough.',

@@ -9,7 +9,7 @@ import { attachResult, BackendCodexTransport, maxSeq, openSeq } from '../lib/cod
 import { describeCodexOpenError, friendlyError } from '../lib/errors'
 import {
   agentLabel, AGENTS, classifyAgentOpenError, DEFAULT_AGENT, emptyAgentStatus, exitedAgentOf,
-  preferredAgent, preferredChatAgent, sessionKey, type AgentAvailability,
+  preferredAgent, sessionKey, type AgentAvailability,
 } from '../lib/agents'
 import { agentPrefs } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
@@ -99,17 +99,6 @@ export function createCodexSessions({ get, set }: CodexStore, {
       get().agents[targetId],
       settings.defaultAgents[targetId],
       AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
-    )
-  }
-
-  /** 草稿（对话）里的 Agent：默认 Agent 只能在终端运行时（如 Claude），草稿退回可对话的 Agent。 */
-  const draftFor = (targetId: string): AgentKind => {
-    const { settings } = useSettings.getState()
-    return preferredChatAgent(
-      get().agents[targetId],
-      settings.defaultAgents[targetId],
-      AGENTS.filter((agent) => agentPrefs(settings, targetId, agent).enabled),
-      settings.agents[targetId],
     )
   }
 
@@ -228,7 +217,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
             ])),
             ...(state.currentTargetId === targetId ? {
               ...(state.currentAgent === agent && state.currentThreadId !== null ? {
-                currentThreadId: null,
+                currentThreadId: null, currentAgent: defaultFor(targetId), draftAgentExplicit: false,
                 notice: t('{agent} 配置目录已切换，请重新选择对话', { agent: agentLabel(agent) }),
               } : {}),
             } : {}),
@@ -420,6 +409,21 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
   }
 
+  // 项目欢迎页与主动新建共用同一默认项，终端模式只影响启动方式。
+  const syncDraftAgent = (targetId: string) => {
+    set((state) => {
+      if (state.currentTargetId !== targetId || state.currentThreadId) return state
+      const nextAgent = defaultFor(targetId)
+      if (state.currentAgent === nextAgent) return state
+      const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
+      if (state.sending && !unavailable) return state
+      const prefs = agentPrefs(useSettings.getState().settings, targetId, state.currentAgent)
+      if (state.draftAgentExplicit && !unavailable && prefs.enabled && agentChatEnabled(state.currentAgent, prefs)) return state
+      // 切换草稿 Agent 时，清除上一个 Agent 留在输入框里的错误。
+      return { currentAgent: nextAgent, draftAgentExplicit: false, error: null, access: resetDraftAccess(state.access) }
+    })
+  }
+
   const probeAgents = async (targetId: string, force = false): Promise<void> => {
     const busy = probing.get(targetId)
     if (busy) {
@@ -429,17 +433,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
     const task = (async () => {
       await Promise.all(AGENTS.map((agent) => probeAgent(targetId, agent, force)))
-      set((state) => {
-        if (state.currentTargetId !== targetId || state.currentThreadId) return state
-        const nextAgent = draftFor(targetId)
-        if (state.currentAgent === nextAgent) return state
-        const unavailable = state.agents[targetId]?.[state.currentAgent]?.state === 'unavailable'
-        if (state.sending && !unavailable) return state
-        const prefs = agentPrefs(useSettings.getState().settings, targetId, state.currentAgent)
-        if (state.draftAgentExplicit && !unavailable && prefs.enabled && agentChatEnabled(state.currentAgent, prefs)) return state
-        // 探测切换草稿 Agent 时，清除上一个 Agent 留在输入框里的错误。
-        return { currentAgent: nextAgent, draftAgentExplicit: false, error: null, access: resetDraftAccess(state.access) }
-      })
+      syncDraftAgent(targetId)
     })()
     probing.set(targetId, task)
     try {
@@ -543,7 +537,13 @@ export function createCodexSessions({ get, set }: CodexStore, {
         }
       }),
       useSettings.subscribe((state, previous) => {
-        if (!state.loaded || state.saving) return
+        if (!state.loaded) return
+        const targetId = get().currentTargetId
+        if (targetId && (!previous.loaded || state.settings.defaultAgents[targetId] !== previous.settings.defaultAgents[targetId]
+          || AGENTS.some((agent) => agentPrefs(state.settings, targetId, agent).enabled !== agentPrefs(previous.settings, targetId, agent).enabled))) {
+          syncDraftAgent(targetId)
+        }
+        if (state.saving) return
         const days = state.settings.general.autoArchiveDays
         if (savedArchiveDays === days && previous.settings.general.autoArchiveDays === days) return
         savedArchiveDays = days
@@ -652,6 +652,6 @@ export function createCodexSessions({ get, set }: CodexStore, {
     }
   }
 
-  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, draftFor, configDirFor, probeAgent, probeAgents,
+  return { patchSession, flushDeltas, sessionFor, ensureOpen, statusFor, defaultFor, configDirFor, probeAgent, probeAgents,
     interruptFor, requireThreadSession, withSession, init }
 }

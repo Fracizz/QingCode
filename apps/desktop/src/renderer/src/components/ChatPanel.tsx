@@ -63,6 +63,7 @@ import { useAutoAgentFallback } from '../features/terminal/useAutoAgentFallback'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 import { useActiveAgentTerminalId } from '../features/terminal/dockState'
+import { startConversation, threadOpensInTerminal } from '../features/terminal/agentConversation'
 import { TerminalChatNote } from '../features/terminal/TerminalChatNote'
 import { useTerminalChatLock } from '../features/terminal/terminalChatLock'
 
@@ -272,7 +273,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     submit, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
-  useAutoAgentFallback(visible, !draft && !annotations.length && !skills.length && !attach.attachments.length && !attach.blockedReason)
+  const draftEmpty = !draft && !annotations.length && !skills.length && !attach.attachments.length && !attach.blockedReason
+  useAutoAgentFallback(visible, draftEmpty)
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
   let previewAnnotationBlock: string | undefined
@@ -354,6 +356,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     : openError && !opened
       ? t('{agent} 不可用', { agent: agentLabel(currentAgent) })
       : null
+  const terminalDraft = useSetting((settings) => isDraft && !!currentTargetId &&
+    threadOpensInTerminal(currentAgent, settings.agents[currentTargetId]?.[currentAgent]))
+  const unavailable = useCodex((s) => terminalDraft && !!currentTargetId && s.agents[currentTargetId]?.[currentAgent]?.state === 'unavailable')
+  const picker = <AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />
+  const targetStatus = <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} cliUpdates />
   const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
   return <>
@@ -425,7 +432,25 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       </ChatReadingArea>
       </ChatFind>
 
-      <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={<Composer
+      <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={terminalDraft ? (!firstRun && (
+        <div className="qn-vt-composer shrink-0 px-6 pb-3 pt-1">
+          <div className={cn('mx-auto', contentWidthClassName)}>
+            <ErrorNote message={error} copyable className="mb-2" onClose={clearError} />
+            <div className="qn-composer-surface flex flex-wrap items-center justify-between gap-2 p-3">
+              {picker}
+              {!draftEmpty && <span className="text-ui-sm text-qn-muted">{t('已保留普通对话草稿，切回原 Agent 可继续编辑')}</span>}
+              <button type="button" className="qn-button disabled:opacity-50"
+                disabled={!currentCwd || targetState !== 'ready' || unavailable || sending || !!openingThread}
+                onClick={() => startConversation({ agent: currentAgent })}>
+                {currentCwd ? t('开始对话') : t('请先选择项目')}
+              </button>
+            </div>
+            <div className="mt-1.5 flex min-h-6 flex-wrap items-baseline gap-x-2 px-(--qn-composer-padding-inline) py-0.5 text-ui-xs text-qn-muted">
+              {targetStatus}
+            </div>
+          </div>
+        </div>
+      )) : <Composer
         key={draftKey}
         queuedEdit={queueEdit.actions}
         piExtensionUi={view?.piExtensionUi}
@@ -465,7 +490,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           onCommand: runCommand,
           onOpen: refreshCommands,
         }}
-        leading={<AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />}
+        leading={picker}
         model={currentTargetId && (
           <ModelPicker
             targetId={currentTargetId}
@@ -479,7 +504,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           currentThreadId={currentThreadId} compacting={compacting} view={view} />}
         footer={
           <>
-            <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} cliUpdates />
+            {targetStatus}
             {agentStatus && <span className="shrink-0 text-qn-warn">{agentStatus}</span>}
           </>
         }

@@ -1,6 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { appendImageNote, sessionStatus, type UserInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
+import { mergeAppSettings } from '../features/settings/settingsModel'
+import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
 import { currentSideChat, pendingSendKey, threadListFor, useCodex } from './codex'
 import { threadListKey } from './codexState'
@@ -15,7 +17,8 @@ const backend = vi.hoisted(() => ({
 
 vi.mock('../lib/backend', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/backend')>(),
-  call: async (method: string, params: { agent: AgentKind; msg: RpcRequest }) => {
+  call: async (method: string, params: { method?: string; agent: AgentKind; msg: RpcRequest }) => {
+    if (method === 'server.req' && params.method === 'codex.open') return { lastSeq: 0, capabilities: { chat: true } }
     if (method === 'codex.send') backend.send(params.agent, params.msg)
     return { lastSeq: 0 }
   },
@@ -180,6 +183,12 @@ describe('排队消息操作', () => {
 
   it.each(['codex', 'claude', 'pi'] as const)('%s 新会话以 Windows 本机路径返回时，侧栏立即显示其运行状态', async (agent) => {
     const reply = backend.send.getMockImplementation()
+    // 这里验证的是 thread/start，Claude 只有显式启用 SDK 后才会使用这条路径。
+    if (agent === 'claude') {
+      const previous = useSettings.getState().settings
+      onTestFinished(() => useSettings.setState({ settings: previous }))
+      useSettings.setState({ settings: mergeAppSettings(previous, { agents: { [targetId]: { claude: { terminalView: 'sdk' } } } }) })
+    }
     // 首轮落盘前，项目列表只返回旧会话。
     const cwd = `/D:/code/QingCode/${agent}`
     const nativeCwd = `D:\\code\\qingcode\\${agent}`

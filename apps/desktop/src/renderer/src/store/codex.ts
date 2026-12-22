@@ -44,7 +44,7 @@ export const useCodex = create<CodexState>((set, get) => {
     pausePending: (chat, message) => sending.pausePending(chat, message),
     archiveInactiveLocalThreads: (days, isCurrent) => archiveInactiveLocalThreads(days, isCurrent),
   })
-  const { patchSession, ensureOpen, defaultFor, draftFor, configDirFor, probeAgents, interruptFor, requireThreadSession, withSession, init } = sessions
+  const { patchSession, ensureOpen, defaultFor, configDirFor, probeAgents, interruptFor, requireThreadSession, withSession, init } = sessions
   const submitting = new Set<string>()
   const threads = createCodexThreads({ get, set }, {
     sessions, resetForNavigation,
@@ -261,7 +261,7 @@ export const useCodex = create<CodexState>((set, get) => {
       useThreadPrefs.getState().dropSideBranches(targetId, agent, threadId)
       if (action === 'archive') useThreadPrefs.getState().setArchived(targetId, agent, threadId, true)
       // 当前会话被移除后回到草稿态，其他主机或会话保持打开。
-      if (isMainChat(get(), chat)) set({ currentThreadId: null })
+      if (isMainChat(get(), chat)) set({ currentThreadId: null, currentAgent: defaultFor(targetId), draftAgentExplicit: false })
       refreshThreadListsFor(targetId, agent, threadId, batch?.cwd, batch?.refreshCwds)
       removeFromThreadLists(chat)
       return null
@@ -324,7 +324,7 @@ export const useCodex = create<CodexState>((set, get) => {
         currentThreadId: null,
         openingThread: null,
         missingThread: null,
-        currentAgent: targetId ? draftFor(targetId) : DEFAULT_AGENT,
+        currentAgent: targetId ? defaultFor(targetId) : DEFAULT_AGENT,
         error: null,
       })
       if (refresh && targetId) void get().refreshThreads(undefined, { navigation: true, quiet: true })
@@ -340,14 +340,14 @@ export const useCodex = create<CodexState>((set, get) => {
       if (dock.view !== 'preview') dock.setView('chat')
       invalidateThreadNavigation()
       const { currentTargetId: targetId, currentAgent } = get()
-      // 只在终端运行的 Agent（如 Claude）没有草稿，退回可对话的默认 Agent。
+      // 显式指定的普通草稿可直接编辑。默认项走终端时，欢迎页提供启动入口。
       const picked = agent && agentChatEnabled(agent, targetId ? useSettings.getState().settings.agents[targetId]?.[agent] : undefined) ? agent : undefined
       set({
         ...resetForNavigation(),
         currentThreadId: null,
         openingThread: null,
         missingThread: null,
-        currentAgent: picked ?? (targetId ? draftFor(targetId) : AGENT_CAPABILITIES[currentAgent].chat ? currentAgent : DEFAULT_AGENT),
+        currentAgent: picked ?? (targetId ? defaultFor(targetId) : AGENT_CAPABILITIES[currentAgent].chat ? currentAgent : DEFAULT_AGENT),
         draftAgentExplicit: picked !== undefined,
         error: null,
       })

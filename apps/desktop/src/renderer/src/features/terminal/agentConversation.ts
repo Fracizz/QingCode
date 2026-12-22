@@ -111,7 +111,7 @@ export function startConversation(options: { agent?: AgentKind; targetId?: strin
     openAgentTerminal(targetId, cwd, newTerminalConversation(agent, agentPrefs(settings, targetId, agent).terminalView))
     return 'terminal'
   }
-  // 只在终端运行的 Agent 没有草稿：还没选项目时先进可对话 Agent 的草稿，并提示到项目里打开终端。
+  // 未选项目时先显示欢迎页，选定项目后再启动终端。
   // 自动选择只知道程序装没装，这里马上真实启动一次。启动失败时由 useAutoAgentFallback 换到下一个可用的 Agent。
   const automatic = loaded && !options.agent && targetId && cwd && !settings.defaultAgents[targetId]
     && useTargets.getState().states[targetId]?.state === 'ready'

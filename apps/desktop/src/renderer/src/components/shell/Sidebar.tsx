@@ -198,7 +198,6 @@ export function Sidebar({
   const terminalExpanded = useTerminalDockExpanded()
   const dockView = useDock((s) => s.view)
   const schedulesView = dockView === 'schedules' && !terminalExpanded
-  const isDraft = useCodex((s) => s.currentThreadId === null) && dockView !== 'schedules' && !terminalExpanded
   const seenRuns = useScheduleSeen((s) => s.runs)
   const scheduleAttention = useSchedules((s) => attentionCount(s.byTarget, seenRuns))
   const [version, setVersion] = useState('')
@@ -289,13 +288,10 @@ export function Sidebar({
       <div className="px-2 pt-2">
         <button
           type="button"
-          aria-current={isDraft ? 'page' : undefined}
-          className={`group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
-            isDraft ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text/90 hover:bg-qn-hover'
-          }`}
+          className="group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
           onClick={() => startConversation()}
         >
-          <SquarePen size={16} className={isDraft ? 'text-qn-brand' : 'text-qn-muted'} />
+          <SquarePen size={16} className="text-qn-muted" aria-hidden="true" />
           <span className="flex-1 text-left">{t('新对话')}</span>
           <kbd className="hidden rounded-md bg-qn-inset px-1 font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-dim group-hover:inline">
             Ctrl N

@@ -170,7 +170,7 @@ function DraftAgentPicker({ targetId, agent }: { targetId: string | null; agent:
               className="py-1.5"
               disabled={status?.state === 'unavailable'}
               icon={<AgentIcon agent={item} size={16} />}
-              hint={item === agent ? <Check size={14} className="text-qn-text" /> : undefined}
+              hint={item === agent && status?.state !== 'unavailable' ? <Check size={14} className="text-qn-text" /> : undefined}
               // 当前目标仅启用终端时，选择后直接在项目终端里新建会话。
               onSelect={() => agentChatEnabled(item, targetId ? settings.agents[targetId]?.[item] : undefined) ? setDraftAgent(item) : void startConversation({ agent: item })}
             >
