@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import { ContextMenu } from 'radix-ui'
 import { Copy, Download, ExternalLink, FileText } from 'lucide-react'
 import remarkGfm from 'remark-gfm'
-import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, previewSandboxFile, markdownPreview, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, previewSandboxFile, markdownPreview, replyListFiles, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { createMarkdownLink, PathText, qnUrlTransform, type LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
@@ -132,7 +132,8 @@ function InlineCodeText({ text, context }: { text: string; context: LinkContext 
   return preview || linked ? text : <PathText text={text} targetId={context.targetId} cwd={context.cwd} />
 }
 
-function markdownComponents(context: LinkContext | null): Components {
+function markdownComponents(context: LinkContext | null, source: string): Components {
+  const listed = replyListFiles(source, context?.cwd ?? '')
   const MarkdownLink = createMarkdownLink(() => context, { previewHtml: true })
   return {
     // 沙箱图片由当前目标读取，其他链接统一使用文件和外链操作。
@@ -165,11 +166,12 @@ function markdownComponents(context: LinkContext | null): Components {
         />
       )
     },
-    code: ({ className, children }) => {
+    code: ({ className, children, node }) => {
       const text = typeof children === 'string' ? children : null
+      const path = node?.position && listed.get(node.position.start.line)
       return (
         <code className={`qn-inline-code ${className ?? ''}`}>
-          {text !== null && context ? (
+          {path ? <MarkdownLink href={path}>{children}</MarkdownLink> : text !== null && context ? (
             <InlineCodeText text={text} context={context} />
           ) : (
             children
@@ -258,7 +260,8 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { 
     })
     return () => { active = false }
   }, [needsWorker, text, cached])
-  const components = useMemo(() => markdownComponents(context), [context])
+  const source = preview || useBlocks ? '' : text
+  const components = useMemo(() => markdownComponents(context, source), [context, source])
   return (
     // 流式解析失败后继续显示原文，最后一帧再尝试格式化。
     <ImagePreviewGroup>

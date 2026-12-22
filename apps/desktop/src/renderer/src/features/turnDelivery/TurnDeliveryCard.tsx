@@ -12,7 +12,7 @@ import type { ChatAddress } from '../../store/codexState'
 import { useUi } from '../../store/ui'
 import { LineStats } from '../git/LineStats'
 import { openReview } from '../workspace/openers'
-import { turnDelivery, unansweredDeliveryQuestions, type DeliveryAttention, type DeliveryView } from './turnDeliveryModel'
+import { unansweredDeliveryQuestions, type DeliverySummary, type DeliveryAttention, type DeliveryView } from './turnDeliveryModel'
 import { reviewFiles, reviewTurn } from './useReviewSync'
 
 const rowClass = 'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-start text-ui-sm hover:bg-qn-hover'
@@ -28,9 +28,10 @@ function DeliverySection({ label, trailing, children }: { label: string; trailin
   </section>
 }
 
-export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks }: {
+export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks }: {
   chat: ChatAddress
   view?: DeliveryView
+  delivery: DeliverySummary
   attention: readonly DeliveryAttention[]
   cwd: string
   turnError?: string
@@ -45,7 +46,7 @@ export function TurnDeliveryCard({ chat, view, attention, cwd, turnError, onAtte
   const queue = useCodex((state) => asyncQuestions ? state.pendingSends[pendingSendKey(chat)] : undefined)
   const questions = useMemo(() => asyncQuestions && view?.items ? unansweredDeliveryQuestions(view.items, queue) : [],
     [asyncQuestions, view?.items, queue])
-  const { files, checks } = useMemo(() => turnDelivery(view, cwd), [view, cwd])
+  const { files, checks } = delivery
   const stats = useMemo(() => files.map(({ diff }) => diff === undefined ? null : countDiffLines(diff)), [files])
   // 有文件没有记录到内容时，合计会偏小，不显示。
   const total = stats.every((stat) => stat !== null)

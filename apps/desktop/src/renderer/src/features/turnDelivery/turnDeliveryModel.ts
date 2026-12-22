@@ -1,5 +1,6 @@
-import { asyncQuestionAnswerState, isAbsolutePath, joinPath, normalizePath, projectPathKey,
+import { asyncQuestionAnswerState, isAbsolutePath, joinPath, normalizePath, projectPathKey, replyListFiles,
   type ApprovalView, type ItemView, type ThreadView } from '@qn/codex-client'
+import type { GitStatusResult } from '@qn/protocol'
 import type { ReviewFile } from '../workspace/openers'
 import { commandActivity } from './commandActivity'
 
@@ -43,12 +44,15 @@ function deliveredFile(path: string, changes: readonly Change[]): ReviewFile[] {
   }]
 }
 
-export function turnDelivery(view: DeliveryView | undefined, cwd: string): { files: ReviewFile[]; checks: Check[] } {
-  if (!view) return { files: [], checks: [] }
+export type DeliverySummary = { files: ReviewFile[]; listed: string[]; checks: Check[] }
+
+export function turnDelivery(view: DeliveryView | undefined, cwd: string): DeliverySummary {
+  if (!view) return { files: [], listed: [], checks: [] }
   const remaining = new Set(deliveredTurn(view)?.itemIds)
   const files = new Map<string, { path: string; changes: Change[] }>()
   const checks = new Map<string, Check | null>()
   const removed = new Set<string>()
+  const listed = new Map<string, string>()
   // 条目从后往前看，后面的文件先列出，同一文件更早的改动插到前面。
   const addFiles = (changes: readonly Change[]) => {
     const groups = new Map<string, { path: string; changes: Change[] }>()
@@ -72,6 +76,9 @@ export function turnDelivery(view: DeliveryView | undefined, cwd: string): { fil
     if (!remaining.delete(item.id)) continue
     if (item.kind === 'fileChange' && item.status === 'completed') {
       addFiles(item.changes)
+    } else if (item.kind === 'agent' && !item.streaming) {
+      // 目录清单只提供候选路径，桌面端再用工作区状态补齐缺失的改动记录。
+      for (const path of replyListFiles(item.text, cwd).values()) listed.set(projectPathKey(path), path)
     } else if (item.kind === 'command') {
       const activity = commandActivity(item, cwd)
       // 命令失败也可能已经改了文件。CLI 比对工作区得出的改动比命令文本准确，有记录时只用记录。
@@ -94,6 +101,8 @@ export function turnDelivery(view: DeliveryView | undefined, cwd: string): { fil
   // 同一目录的同一条命令只保留最近一次结果，优先露出失败的检查。
   return {
     files: [...files.values()].flatMap(({ path, changes }) => deliveredFile(path, changes)),
+    listed: [...listed].flatMap(([key, path]) =>
+      removed.has(key) || files.get(key)?.changes.some((change) => change.kind) ? [] : [path]),
     checks: [...checks.values()].filter((check) => check !== null).sort((a, b) => Number(b.status === 'failed') - Number(a.status === 'failed')),
   }
 }
@@ -116,4 +125,21 @@ export function unansweredDeliveryQuestions(items: readonly ItemView[], queue?: 
     if (question) questions.push({ itemId: item.id, text: question.question })
   }
   return questions
+}
+
+/** 只补回复中列出的文件。仓库根可能是会话目录的上级，Windows 路径还可能大小写不同。 */
+export function listedChanges(listed: readonly string[], status: Pick<GitStatusResult, 'root' | 'files'>): ReviewFile[] {
+  const paths = new Set(listed.map(projectPathKey))
+  const kinds = new Map<string, ReviewFile['kind']>()
+  for (const { path, index, worktree, conflict } of status.files) {
+    const key = projectPathKey(joinPath(status.root, path))
+    if (!paths.has(key) || conflict || index === '!' || worktree === '!') continue
+    if (worktree === 'D' || index === 'D') kinds.set(key, 'delete')
+    else if (index === '?' || index === 'A' || worktree === 'A' || index === 'C') kinds.set(key, 'add')
+    else if (index !== '.' || worktree !== '.') kinds.set(key, 'update')
+  }
+  return listed.flatMap((path) => {
+    const kind = kinds.get(projectPathKey(path))
+    return kind ? [{ path, kind }] : []
+  })
 }

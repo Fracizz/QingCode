@@ -291,7 +291,7 @@ function commandFileChanges(value: unknown): ToolResult['fileChanges'] {
     if (name && file?.deleted === true) deleted.add(name)
   }
   let remaining = DIFF_CHARS
-  const changes = [...new Set([...hunks.keys(), ...paths(summary.changedFiles)])].slice(0, MAX_COMMAND_FILES).map((name) => {
+  const changes = [...new Set([...hunks.keys(), ...paths(summary.changedFiles), ...created, ...deleted])].slice(0, MAX_COMMAND_FILES).map((name) => {
     const diff = structuredDiff(hunks.get(name), name)
     const fits = diff !== undefined && diff.length <= remaining
     if (fits) remaining -= diff.length

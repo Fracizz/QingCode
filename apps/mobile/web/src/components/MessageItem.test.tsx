@@ -800,3 +800,23 @@ it('手机已完成的 Mermaid 围栏可放大并切换源码，普通代码保�
     vi.unstubAllGlobals()
   }
 })
+
+it('回复里目录清单下的文件和嵌套路径都按该目录打开', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const actions = { cwd: '/repo', openFile: vi.fn(), openDiff: vi.fn() }
+  const text = '文件在 `docs/internal/reports/` 下：\n\n- `report.md`\n- `assets/cli-flow.svg`'
+  try {
+    await act(() => root.render(<FileActionsContext.Provider value={actions}>
+      <Markdown text={text} streaming={false} />
+    </FileActionsContext.Provider>))
+    for (const link of host.querySelectorAll<HTMLElement>('li [role="link"]')) await act(() => link.click())
+    expect(actions.openFile.mock.calls).toEqual([
+      [{ path: '/repo/docs/internal/reports/report.md' }], [{ path: '/repo/docs/internal/reports/assets/cli-flow.svg' }],
+    ])
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

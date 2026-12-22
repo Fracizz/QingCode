@@ -350,3 +350,29 @@ it('Mermaid 在流式阶段保留代码，完成后渲染，仍能切回原文',
   await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看源码"]')!.click())
   expect(host.querySelector('pre')?.textContent).toContain('A-->B')
 })
+
+it('Windows 回复目录下的文件清单可预览，正文同名路径仍按会话目录解析', async () => {
+  const cwd = 'D:\\code\\nem-panel'
+  vi.mocked(useMessageFileContext).mockReturnValue({ targetId: 'windows', cwd })
+  const open = vi.fn()
+  const stop = subscribeOpen(open)
+  const text = '文件在 `docs/internal/reports/` 下：\n\n- `2026-Q4-release-notes.md`\n- `2026-Q4-release-notes.html`\n- `assets/2026-q4/cli-flow.svg`\n\n另见 `assets/2026-q4/cli-flow.svg`'
+  try {
+    await act(() => root.render(<ReplyMarkdown streaming text={text} />))
+    expect(host.querySelector('li a')).toBeNull()
+    await act(() => root.render(<ReplyMarkdown streaming={false} text={text} />))
+    const links = host.querySelectorAll<HTMLElement>('li a')
+    expect([...links].map((link) => link.textContent)).toEqual(['2026-Q4-release-notes.md', '2026-Q4-release-notes.html', 'assets/2026-q4/cli-flow.svg'])
+    for (const link of links) await act(() => link.click())
+    await act(() => host.querySelector<HTMLButtonElement>('p code button')!.click())
+    expect(open.mock.calls.map(([request]) => request.path)).toEqual([
+      cwd + '\\docs\\internal\\reports\\2026-Q4-release-notes.md',
+      cwd + '\\docs\\internal\\reports\\2026-Q4-release-notes.html',
+      cwd + '\\docs\\internal\\reports\\assets\\2026-q4\\cli-flow.svg',
+      cwd + '\\assets\\2026-q4\\cli-flow.svg',
+    ])
+    expect(open.mock.calls[1]![0]).toMatchObject({ targetId: 'windows', preview: true })
+  } finally {
+    stop()
+  }
+})

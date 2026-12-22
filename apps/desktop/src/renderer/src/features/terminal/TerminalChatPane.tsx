@@ -694,7 +694,7 @@ export function TerminalChatPane({
   // 打开审阅会让对话变窄、卡片隐藏，这时仍要继续汇总本轮改动。
   const reviewing = useFiles((files) => files.tabs.some((tab) => tab.review))
   const delivery = useMemo(() => deliveryFits || reviewing ? terminalDelivery(state) : null, [deliveryFits, reviewing, state])
-  useReviewSync({ targetId, agent, threadId: sessionId }, delivery?.view, cwd)
+  const summary = useReviewSync({ targetId, agent, threadId: sessionId }, delivery?.view, cwd, deliveryFits)
   const showDeliveryCard = deliveryFits && !!delivery && !!state && !showWelcome
   const backgroundTasks = useTerminalBackgroundTasks({
     tasks: state?.backgroundTasks, items: state?.items, sessionId,
@@ -734,7 +734,7 @@ export function TerminalChatPane({
   const attention = decision ? [{ key: decision.revision, title: decision.title, question: isTerminalQuestion(decision) }]
     : waitingForUser ? [{ key: 'terminal', title: t('终端正在等待审批或回答。'), question: state?.panel?.kind === 'question' || state?.panel?.kind === 'menu' }] : []
   const deliveryCard = showDeliveryCard && <TurnDeliveryCard key={sessionId} chat={{ targetId, agent, threadId: sessionId }}
-    view={delivery.view} cwd={cwd} turnError={delivery.error?.text} attention={attention}
+    view={delivery.view} delivery={summary} cwd={cwd} turnError={delivery.error?.text} attention={attention}
     onAttention={(key) => {
       if (key === 'turn-error') reading.jumpToEntry(delivery.error!.id)
       else if (decision) reading.jumpToAttention(key)

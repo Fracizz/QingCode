@@ -202,7 +202,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
   // 卡片与输入框上方共用任务状态，切换显示位置时保留正在提交的停止请求。
   const backgroundTasks = useBackgroundTasks(messageChat, view)
-  useReviewSync(messageChat, view, currentCwd ?? '')
+  const delivery = useReviewSync(messageChat, view, currentCwd ?? '', deliveryFits && !openingThread)
   // 从开启一轮的消息定位回退边界。
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
@@ -330,7 +330,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     sessionId, threadId: messageChat.threadId, items: view?.items ?? noItems, rpc: skillRpc ?? null, visible,
   } : null
   const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
-    <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} attention={approvalAttention(approvals)}
+    <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} delivery={delivery} attention={approvalAttention(approvals)}
       cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry}
       subagents={launcher} backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
   )

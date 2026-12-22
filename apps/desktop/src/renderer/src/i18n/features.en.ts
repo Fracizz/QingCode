@@ -283,8 +283,8 @@ export default {
   '上一个文件': 'Previous file',
   '下一个文件': 'Next file',
   '还有 {count} 个文件没有统计': '{count} files not counted yet',
-  '由命令改动，没有逐次记录，可能包含本轮之前未提交的内容':
-    'Changed by a command, so individual edits weren’t recorded. May include uncommitted changes from before this turn.',
+  '缺少完整改动记录，可能包含本轮之前未提交的内容':
+    'The edit history is incomplete. May include uncommitted changes from before this turn.',
   '与 HEAD 相比没有改动': 'No changes compared with HEAD',
   '{reason}，只显示记录到的部分改动': '{reason}. Showing only the edits that were recorded.',
   '与 HEAD 对比': 'Compare with HEAD',

@@ -189,3 +189,10 @@ describe('JSON 树形视图', () => {
     expect(rows().map((item) => item.textContent)).toEqual(['[ ] 2 项', '1{ } 1 项', 'a1', '2不是有效的 JSON{"a":'])
   })
 })
+
+it('SVG 文件首次读取失败只显示读取错误和重试，不出现二进制提示', async () => {
+  await open('/repo/cli-flow.svg', '', { status: 'error', error: '文件不存在' })
+  expect(host.textContent).toContain('文件不存在')
+  expect(byText('重试')).toBeDefined()
+  expect(host.textContent).not.toContain('二进制文件')
+})

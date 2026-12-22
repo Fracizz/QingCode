@@ -201,6 +201,9 @@ function TabBody({
         <Spinner label={t('读取文件…')} />
       </div>
     )
+  } else if (tab.status === 'error' && !tab.content && !tab.dirty) {
+    // 初次读取失败时没有可预览的内容，空图片也不能据此判定为二进制文件。
+    body = null
   } else if (pdfRef) {
     body = <iframe title={tab.title} ref={pdfRef} className="min-h-0 w-full flex-1 border-0" />
   } else if (tab.binary || isPdfPath(tab.path)) {
