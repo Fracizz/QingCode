@@ -523,7 +523,7 @@ export class MobileGateway {
       return sendError(res, 503, 'pairing_unavailable', '配对密码不可用，请在电脑上重新设置')
     }
     if (!password) {
-      if (hub) return sendError(res, 401, 'pair_failed', '请在电脑上重新生成公网配对码')
+      if (hub) return sendError(res, 401, 'pair_failed', '配对信息已使用或已过期，请在电脑上重新生成')
       return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
     }
     // 读取请求体和密码期间可能有其他配对请求完成，须在校验前重新读取同一来源的计数。
@@ -545,7 +545,7 @@ export class MobileGateway {
       }
       this.failures.set(ip, recordPairFailure(this.failures.get(ip), now, this.lockMs))
       if (this.rejectLockedPair(req, res, ip, now)) return
-      return sendError(res, 401, 'pair_failed', hub ? '请在电脑上重新生成公网配对码' : '配对密码错误')
+      return sendError(res, 401, 'pair_failed', hub ? '配对信息已使用或已过期，请在电脑上重新生成' : '配对密码错误')
     }
     // 校验和消耗之间不能 await，防止同一码在并发请求中配对两次。
     if (hub) this.hubCode = null

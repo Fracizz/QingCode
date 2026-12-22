@@ -2,8 +2,8 @@ import { t } from '@qn/codex-client'
 import { Check, ChevronRight, KeyRound, LogOut, Network, Pencil, Plus, ScanLine, Settings, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { browserBuild } from '../browserGateway'
-import { callDevice, getGateway } from '../client'
-import { formatConnectionAddress, isHubHost, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink } from '../link'
+import { getGateway } from '../client'
+import { formatConnectionAddress, isHubHost, isValidPairingCode, normalizeFingerprint, parseAddress } from '../link'
 import { connectionName, pageName } from '../names'
 import { getWindowNativePort } from '../native'
 import { errorCode, friendlyError } from '../state'
@@ -15,6 +15,7 @@ import { BrowserLoginForm } from './BrowserLoginForm'
 import { WorkbenchEntry } from './WorkbenchEntry'
 import { HubConnections } from './HubConnections'
 import { MobileSettings } from './MobileSettings'
+import { usePairScan } from './PairScanner'
 import { PullToRefresh } from './PullToRefresh'
 import { Badge, Button, Card, Dialog, Field, Header, Loading, Note, SheetAction, StatusDot } from './ui'
 import { WorkspaceIcon } from './WorkspaceHome'
@@ -32,26 +33,6 @@ function probeTone(status: ConnectionStatus): 'warn' | 'danger' | 'muted' {
   if (status === 'checking') return 'warn'
   if (status === 'mismatch') return 'danger'
   return 'muted'
-}
-
-/** 调起系统相机扫配对码；取消、识别失败或二维码不对时返回 null，并已提示原因。 */
-function usePairScan() {
-  const [scanning, setScanning] = useState(false)
-  const scan = async (): Promise<string | null> => {
-    setScanning(true)
-    try {
-      const link = await callDevice<string | null>('pair.scan', {}, 300_000)
-      if (!link) return null
-      if (parsePairingLink(link)) return link
-      toast(t('二维码里没有可用的 QingCode Next 配对链接。'), { tone: 'warn' })
-    } catch (err) {
-      toast(friendlyError(err, t('扫码不可用，可用系统相机或粘贴连接信息。')), { tone: 'warn' })
-    } finally {
-      setScanning(false)
-    }
-    return null
-  }
-  return { scanning, scan }
 }
 
 export function ConnectionsPage() {
@@ -86,18 +67,18 @@ export function ConnectionsPage() {
 
   const selected = connections.find((item) => item.id === menu)
   const canScan = Boolean(getWindowNativePort())
-  const { scanning, scan } = usePairScan()
+  const { scanning, scan, scanner } = usePairScan()
   const addFromScan = async () => {
     const link = await scan()
     // 扫码期间可能已从系统相机带入配对链接，不覆盖正在填写的表单。
     if (!link || useApp.getState().form) return
     openAddForm()
     useApp.getState().setFormPaste(link)
-    useApp.getState().parsePaste()
+    if (useApp.getState().parsePaste()) void useApp.getState().connectImported()
   }
-  const addFromClipboard = () => {
+  const addFromClipboard = async () => {
     openAddForm()
-    void pasteFromClipboard()
+    if (await pasteFromClipboard()) void useApp.getState().connectImported()
   }
   async function confirmRemoval(id: string) {
     if (!browserBuild) {
@@ -122,6 +103,7 @@ export function ConnectionsPage() {
   }
   return (
     <>
+      {scanner}
       <PullToRefresh className="qn-body qn-scroll qn-workspace"
         label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} connection="reuse" onRefresh={refreshStatuses}>
         <header className="qn-workspace-title">
@@ -163,7 +145,7 @@ export function ConnectionsPage() {
             {canScan && <Button variant="primary" className="qn-button-cta w-full" disabled={scanning} onClick={() => void addFromScan()}>
               <ScanLine size={17} aria-hidden />{scanning ? t('正在扫码…') : t('扫码连接')}
             </Button>}
-            <Button variant={canScan ? 'default' : 'primary'} className={canScan ? 'w-full' : 'qn-button-cta w-full'} onClick={addFromClipboard}>{t('从剪贴板导入')}</Button>
+            <Button variant={canScan ? 'default' : 'primary'} className={canScan ? 'w-full' : 'qn-button-cta w-full'} onClick={() => void addFromClipboard()}>{t('从剪贴板导入')}</Button>
             <button type="button" className="qn-empty-action qn-pressable" onClick={openAddForm}>
               <Plus size={17} aria-hidden />{t('手动添加')}
             </button>
@@ -273,8 +255,9 @@ export function ConnectionFormPage() {
   const updateDraft = useApp((s) => s.updateDraft)
   const testConnection = useApp((s) => s.testConnection)
   const pairAndSave = useApp((s) => s.pairAndSave)
+  const connectImported = useApp((s) => s.connectImported)
   const saveEdit = useApp((s) => s.saveEdit)
-  const { scanning, scan: scanPairLink } = usePairScan()
+  const { scanning, scan: scanPairLink, scanner } = usePairScan()
   const [reimport, setReimport] = useState(false)
 
   if (!form) return null
@@ -297,12 +280,20 @@ export function ConnectionFormPage() {
     const link = await scanPairLink()
     if (!link || requestForm !== useApp.getState().form) return
     setFormPaste(link)
-    parsePaste()
+    importInfo()
+  }
+  const importInfo = () => {
     setReimport(false)
+    if (parsePaste()) void connectImported()
+  }
+  const importClipboard = async () => {
+    setReimport(false)
+    if (await pasteFromClipboard()) void connectImported()
   }
 
   return (
     <>
+      {scanner}
       <Header title={title}
         subtitle={isEdit ? t('修改名称或地址') : isRepair ? t('请从同一台电脑复制新的连接信息') : t('配对到自己的电脑')}
         onBack={form.saving ? undefined : closeForm} />
@@ -316,14 +307,14 @@ export function ConnectionFormPage() {
         )}
         {!isEdit && (!imported || reimport) && (
           <Card className="mb-3">
-            <p className="mb-3 text-sm">{t('在电脑上打开「设置 → 移动端访问」，扫那里的配对二维码，或点「复制连接信息」后在这里导入。')}</p>
-            <p className="mb-3 text-xs text-qn-muted">{t('不在同一 Wi-Fi 时，在电脑的「QingCode Hub」页点「生成配对信息」。手机无需登录 Hub。')}</p>
+            <p className="mb-3 text-sm">{t('在同一 Wi-Fi 时用直连。在电脑上打开「设置 → 移动端访问 → 直连访问」，扫「Android 配对」的二维码，或点「复制连接信息」后在这里导入。')}</p>
+            <p className="mb-3 text-xs text-qn-muted">{t('不在同一 Wi-Fi 时用 Hub。在电脑的「QingCode Hub」页点「生成配对信息」，手机无需登录 Hub。两种方式选一种即可。')}</p>
             {getWindowNativePort() && (
               <Button className="mb-2 w-full" disabled={scanning} onClick={() => void scan()}>
                 {scanning ? t('正在扫码…') : t('扫码导入')}
               </Button>
             )}
-            <Button className="w-full" onClick={() => { setReimport(false); void pasteFromClipboard() }}>
+            <Button className="w-full" onClick={() => void importClipboard()}>
               {t('从剪贴板导入')}
             </Button>
             <details className="qn-details mt-1">
@@ -332,7 +323,7 @@ export function ConnectionFormPage() {
                 <textarea className="qn-textarea" rows={3} value={form.paste} placeholder={t('粘贴电脑端复制的连接信息…')}
                   onChange={(event) => setFormPaste(event.target.value)} />
               </Field>
-              <Button className="w-full" disabled={!form.paste.trim()} onClick={() => { setReimport(false); parsePaste() }}>{t('导入信息')}</Button>
+              <Button className="w-full" disabled={!form.paste.trim()} onClick={importInfo}>{t('导入信息')}</Button>
             </details>
           </Card>
         )}
@@ -395,7 +386,7 @@ export function ConnectionFormPage() {
           </Button>
           <Button className="qn-button-cta flex-1" variant="primary" disabled={form.testing || form.saving || Boolean(form.fpMismatch)}
             onClick={() => void (isEdit ? saveEdit() : pairAndSave())}>
-            {form.saving ? t('保存中…') : isEdit ? t('保存修改') : t('配对并保存')}
+            {form.saving ? isEdit ? t('保存中…') : t('正在连接…') : isEdit ? t('保存修改') : t('配对并保存')}
           </Button>
         </div>
       )}

@@ -2,8 +2,10 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as browserQr from '../browserQr'
 import * as client from '../client'
 import { useApp } from '../store'
+import { useToasts } from '../toast'
 import { ConnectionFormPage, ConnectionsPage } from './ConnectionPages'
 
 const link = `qingcode-next://pair?v=1&host=192.168.1.2&port=38500&fp=${'a'.repeat(64)}&code=secret123&name=Work%20PC`
@@ -13,7 +15,20 @@ let root: Root
 
 const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === label)
 
+/** 相机画面用假流代替，识别结果由 frames 逐帧给出。 */
+function stubCamera(...frames: Array<string | null>) {
+  const track = Object.assign(new EventTarget(), { stop: vi.fn() })
+  const getUserMedia = vi.fn().mockResolvedValue({ getTracks: () => [track], getVideoTracks: () => [track] })
+  vi.stubGlobal('QnNative', { request: vi.fn() })
+  vi.stubGlobal('navigator', Object.create(navigator, { mediaDevices: { value: { getUserMedia } } }))
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+  vi.spyOn(browserQr, 'createFrameScanner').mockReturnValue(() => frames.shift() ?? null)
+  return { track, getUserMedia }
+}
+
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true }
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false }
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   useApp.setState({ booting: false, connections: [], form: null, page: 'connections' })
   host = document.body.appendChild(document.createElement('div'))
@@ -28,31 +43,76 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-it('首次打开以扫码为主操作，扫到后直接进入可配对的表单', async () => {
-  vi.stubGlobal('QnNative', { request: vi.fn() })
-  const native = vi.spyOn(client, 'callDevice').mockResolvedValue(link)
+it('首次打开以扫码为主操作，扫到后直接配对', async () => {
+  const { track, getUserMedia } = stubCamera(link)
+  const pairAndSave = vi.fn().mockResolvedValue(undefined)
+  useApp.setState({ pairAndSave })
+  const native = vi.spyOn(client, 'callDevice').mockResolvedValue({ granted: true })
   await act(() => root.render(<ConnectionsPage />))
   expect(host.querySelectorAll('.qn-onboard-steps li')).toHaveLength(3)
   expect(host.textContent).toContain('点「二维码」，再用手机扫它')
   await act(() => button('扫码连接')!.click())
-  expect(native).toHaveBeenCalledWith('pair.scan', {}, 300_000)
+  expect(native).toHaveBeenCalledWith('camera.request', {}, 300_000)
+  expect(getUserMedia).toHaveBeenCalledOnce()
+  expect(track.stop).toHaveBeenCalled()
   expect(useApp.getState().page).toBe('form')
   expect(useApp.getState().form?.draft).toMatchObject({ host: '192.168.1.2', code: 'secret123' })
+  expect(pairAndSave).toHaveBeenCalledOnce()
 
   await act(() => root.render(<ConnectionFormPage />))
   expect(host.textContent).toContain('点下面的「配对并保存」就连上了')
   expect(button('配对并保存')).toBeTruthy()
 })
 
-it('取消扫码留在引导页，二维码不对时不进入表单', async () => {
-  vi.stubGlobal('QnNative', { request: vi.fn() })
-  const native = vi.spyOn(client, 'callDevice').mockResolvedValueOnce(null).mockResolvedValueOnce('https://example.com')
+it('导入失败或缺配对密码时不自动配对，重新配对遇到新证书须由用户确认', async () => {
+  const pairAndSave = vi.fn().mockResolvedValue(undefined)
+  const text = vi.fn<() => Promise<string>>()
+  useApp.setState({ pairAndSave })
+  vi.spyOn(client, 'getGateway').mockReturnValue({ readClipboard: text } as unknown as client.Gateway)
+  useApp.getState().openAddForm()
+  await act(() => root.render(<ConnectionFormPage />))
+  for (const value of ['无关内容', link.replace('code=secret123', 'code=abc')]) {
+    text.mockResolvedValueOnce(value)
+    await act(() => button('从剪贴板导入')!.click())
+  }
+  expect(pairAndSave).not.toHaveBeenCalled()
+
+  const saved = { id: 'pc', name: 'PC', desktopName: 'PC', host: '192.168.1.2', port: 38500, createdAt: 1 }
+  await act(() => useApp.setState({ connections: [{ ...saved, fp: 'b'.repeat(64) }], needsRepair: { pc: 'fingerprint' } }))
+  await act(() => useApp.getState().beginRepair('pc'))
+  text.mockResolvedValueOnce(link)
+  await act(() => button('从剪贴板导入')!.click())
+  expect(useApp.getState().form?.draft.code).toBe('secret123')
+  expect(pairAndSave).not.toHaveBeenCalled()
+
+  await act(() => useApp.setState({ connections: [{ ...saved, fp: 'a'.repeat(64) }] }))
+  await act(() => useApp.getState().connectImported())
+  expect(pairAndSave).toHaveBeenCalledOnce()
+})
+
+it('扫到其他二维码时提示并继续扫，关闭后释放相机并留在引导页', async () => {
+  const { track } = stubCamera('https://example.com')
+  vi.spyOn(client, 'callDevice').mockResolvedValue({ granted: true })
   await act(() => root.render(<ConnectionsPage />))
   await act(() => button('扫码连接')!.click())
-  await act(() => button('扫码连接')!.click())
-  expect(native).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('dialog')?.textContent).toContain('二维码里没有可用的 QingCode Next 配对链接')
+  expect(track.stop).not.toHaveBeenCalled()
+  await act(() => host.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click())
+  expect(track.stop).toHaveBeenCalled()
+  expect(host.querySelector('dialog')).toBeNull()
+  expect(button('扫码连接')!.disabled).toBe(false)
   expect(useApp.getState().page).toBe('connections')
   expect(useApp.getState().form).toBeNull()
+})
+
+it('没有相机权限时说明原因，不打开扫码页', async () => {
+  const { getUserMedia } = stubCamera()
+  vi.spyOn(client, 'callDevice').mockRejectedValue({ code: 'camera_denied', message: '没有相机权限' })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('扫码连接')!.click())
+  expect(getUserMedia).not.toHaveBeenCalled()
+  expect(host.querySelector('dialog')).toBeNull()
+  expect(useToasts.getState().items.at(-1)?.message).toBe('没有相机权限')
 })
 
 it('不能扫码的环境只引导复制连接信息', async () => {

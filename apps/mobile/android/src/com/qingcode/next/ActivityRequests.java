@@ -9,6 +9,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 
 final class ActivityRequests {
   private final Activity activity;
@@ -23,6 +24,15 @@ final class ActivityRequests {
   }
 
   Intent choose(Intent intent, String unavailableCode, String unavailableMessage) throws Exception {
+    return show(code -> activity.startActivityForResult(intent, code), unavailableCode, unavailableMessage);
+  }
+
+  /** 等用户处理完系统权限弹窗；是否授权由调用方重新查询。 */
+  void requestPermission(String permission) throws Exception {
+    show(code -> activity.requestPermissions(new String[] { permission }, code), "picker", "无法打开系统选择界面");
+  }
+
+  private Intent show(IntConsumer open, String unavailableCode, String unavailableMessage) throws Exception {
     CompletableFuture<Intent> result = new CompletableFuture<>();
     int code;
     synchronized (this) {
@@ -39,7 +49,7 @@ final class ActivityRequests {
           return;
         }
         try {
-          activity.startActivityForResult(intent, code);
+          open.accept(code);
         } catch (ActivityNotFoundException | SecurityException error) {
           result.completeExceptionally(new BridgeException(unavailableCode, unavailableMessage));
         } catch (RuntimeException error) {

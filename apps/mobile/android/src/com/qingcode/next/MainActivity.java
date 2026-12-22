@@ -1,8 +1,10 @@
 package com.qingcode.next;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -197,6 +199,11 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
     super.onActivityResult(requestCode, resultCode, data);
     if (bridge != null) bridge.onActivityResult(requestCode, resultCode, data);
+  }
+
+  @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+    super.onRequestPermissionsResult(requestCode, permissions, results);
+    if (bridge != null) bridge.onRequestPermissionsResult(requestCode);
   }
 
   private boolean capturePairingIntent(Intent intent) {
@@ -472,11 +479,21 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     settings.setJavaScriptCanOpenWindowsAutomatically(false);
     settings.setGeolocationEnabled(false);
     settings.setSaveFormData(false);
-    settings.setMediaPlaybackRequiresUserGesture(true);
+    // 系统权限弹窗会耗掉点击手势，扫码的相机画面须能自行播放；页面只加载应用内资源。
+    settings.setMediaPlaybackRequiresUserGesture(false);
     settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
     view.setWebChromeClient(new WebChromeClient() {
       @Override public void onPermissionRequest(PermissionRequest request) {
-        request.deny();
+        // 只向本应用页面开放相机，且须先由 camera.request 取得系统权限；麦克风等一律拒绝。
+        String[] resources = request.getResources();
+        Uri origin = request.getOrigin();
+        if (resources.length == 1 && PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resources[0])
+          && "https".equals(origin.getScheme()) && ORIGIN_HOST.equals(origin.getHost())
+          && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+          request.grant(resources);
+        } else {
+          request.deny();
+        }
       }
     });
     view.setWebViewClient(new WebViewClient() {

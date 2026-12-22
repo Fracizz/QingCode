@@ -93,7 +93,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
       onClose()
       openAddForm()
       useApp.getState().setFormPaste(code)
-      useApp.getState().parsePaste()
+      if (useApp.getState().parsePaste()) void useApp.getState().connectImported()
       return
     }
     void perform(async () => {

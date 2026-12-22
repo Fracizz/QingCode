@@ -857,7 +857,7 @@ export default {
   '无效的 Claude 会话 id': 'Invalid Claude session ID',
   '未找到 Claude 会话': 'Claude session not found',
   // 自托管 Hub
-  '请在电脑上重新生成公网配对码': 'Generate a new public pairing code on the computer.',
+  '配对信息已使用或已过期，请在电脑上重新生成': 'This pairing info was already used or has expired. Generate a new one on the computer.',
   '已退出 Hub。本机注册未撤销，请用其他客户端清理。': 'Signed out of the Hub. Remove this computer’s registration from another client.',
   'Hub 返回了无效响应。': 'The Hub returned an invalid response.',
   '请输入有效的 QingCode Hub 登录码。': 'Enter a valid QingCode Hub login code.',

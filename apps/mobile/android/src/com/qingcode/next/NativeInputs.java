@@ -42,17 +42,6 @@ final class NativeInputs {
     this.requests = requests;
   }
 
-  Object scanPairingLink() throws Exception {
-    Intent intent = new Intent("com.google.zxing.client.android.SCAN").putExtra("SCAN_MODE", "QR_CODE_MODE");
-    Intent result = requests.choose(intent, "scanner_unavailable",
-      "当前没有可调用的扫码应用。请用系统相机扫描后打开链接，或粘贴电脑端复制的连接信息");
-    if (result == null) return JSONObject.NULL;
-    String value = NativeFileRules.pairingLink(result.getStringExtra("SCAN_RESULT"));
-    if (value == null && result.getData() != null) value = NativeFileRules.pairingLink(result.getDataString());
-    if (value == null) throw new BridgeException("invalid_pair_link", "这不是 QingCode Next 的配对二维码");
-    return value;
-  }
-
   JSONObject pickImages(JSONObject params) throws Exception {
     int count = cap(params.optInt("maxCount", NativeFileRules.MAX_IMAGE_COUNT), NativeFileRules.MAX_IMAGE_COUNT);
     int remaining = cap(params.optInt("maxBytes", NativeFileRules.MAX_IMAGE_BYTES), NativeFileRules.MAX_IMAGE_BYTES);

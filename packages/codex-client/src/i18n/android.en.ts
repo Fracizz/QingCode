@@ -68,7 +68,7 @@ export default {
   '系统未提供电池优化设置': 'This system doesn’t provide battery optimization settings',
   '事件格式错误': 'Invalid event format',
 
-  // 系统选择界面与扫码
+  // 系统选择界面与相机
   '请先关闭当前系统选择界面': 'Close the current system picker first',
   '请回到 QingCode 页面后重试': 'Return to the QingCode screen and try again',
   '无法打开系统选择界面': 'Cannot open the system picker',
@@ -76,9 +76,9 @@ export default {
   '打开系统选择界面失败': 'Failed to open the system picker',
   '当前设备无法打开系统文件选择界面': 'This device cannot open the system file picker',
   '当前设备无法打开系统图片选择界面': 'This device cannot open the system photo picker',
-  '当前没有可调用的扫码应用。请用系统相机扫描后打开链接，或粘贴电脑端复制的连接信息':
-    'No scanner app is available. Scan with the system camera and open the link, or paste the connection info copied from the computer',
-  '这不是 QingCode Next 的配对二维码': 'This is not a QingCode Next pairing QR code',
+  '这台设备没有可用的相机，请粘贴电脑端复制的连接信息': 'This device has no available camera. Paste the connection info copied from the computer',
+  '没有相机权限。请在系统设置中允许 QingCode 使用相机，或粘贴电脑端复制的连接信息':
+    'Camera access is off. Allow QingCode to use the camera in system settings, or paste the connection info copied from the computer',
 
   // 项目文件下载
   '单个文件下载上限为 512 MiB': 'Each file download is limited to 512 MiB',
