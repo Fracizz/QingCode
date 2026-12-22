@@ -624,12 +624,6 @@ export const ThreadRow = memo(function ThreadRow({
               </span>
             )}
             <span data-sort-actions className="hidden shrink-0 items-center gap-0.5 group-hover/thread-row:flex group-has-focus-visible/thread-row:flex group-has-[>button[data-state$=-open]]/thread-row:flex" onClick={(e) => e.stopPropagation()}>
-              {/* 放在最左：关闭后按钮消失，置顶和归档的位置不变，避免连点误触。 */}
-              {terminalLink && (
-                <IconButton label={t('仅关闭终端')} disabled={opening || endingTerminal} className="h-6 w-6" onClick={requestEndTerminal}>
-                  <SquareX size={13} />
-                </IconButton>
-              )}
               <IconButton
                 label={pinned ? t('取消置顶') : t('置顶')}
                 className="h-6 w-6"
@@ -637,6 +631,11 @@ export const ThreadRow = memo(function ThreadRow({
               >
                 {pinned ? <PinOff size={13} /> : <Pin size={13} />}
               </IconButton>
+              {terminalLink && (
+                <IconButton label={t('仅关闭终端')} disabled={opening || endingTerminal} className="h-6 w-6" onClick={requestEndTerminal}>
+                  <SquareX size={13} />
+                </IconButton>
+              )}
               <IconButton label={t('归档')} disabled={opening} size="sm" className="enabled:hover:bg-qn-archive-active enabled:hover:text-qn-archive-text" onClick={archive}>
                 <Archive size={13} />
               </IconButton>
