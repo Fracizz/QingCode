@@ -40,6 +40,7 @@ import { ResizeHandle } from './ResizeHandle'
 import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
 import { SendQueue } from './SendQueue'
 import { ChatInputArea, ChatSideHeader } from './ChatLayout'
+import { ChatServiceButton } from './LocalServiceButton'
 import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { SideQuotes } from './SideQuotes'
@@ -274,6 +275,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             {status ?? (temporaryBranch ? null : side.forked || pendingBranch ? t('分支对话') : t('临时对话'))}
           </span>
       </>} tools={<>
+        {visible && !side.expired && <ChatServiceButton items={items} source={{ targetId: side.targetId, cwd: sideCwd }} size="icon" />}
         <ChatFindButton />
         {rpc && sideThreadId && !side.expired && (canFork || (capabilities.threadGoals && side.forked)) && (
           <Menu>

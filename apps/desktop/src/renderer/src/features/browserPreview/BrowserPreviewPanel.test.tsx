@@ -379,3 +379,48 @@ it('文件文档在网页预览中运行，地址栏只读且不提供批注', a
     vi.unstubAllGlobals()
   }
 })
+
+it('跳到目标机其他端口时另建转发，外部站点和反复跳转时提示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  let handleEvent: ((event: BrowserPreviewEvent) => void) | undefined
+  const open = vi.fn<BrowserPreviewApi['open']>().mockResolvedValue(true)
+  const none = vi.fn(async () => {})
+  const api = {
+    open, openDocument: vi.fn(async () => true), setBounds: none, setSelecting: vi.fn(async () => true), goBack: none, goForward: none,
+    reload: none, zoom: none, setMarkers: none, close: none,
+    onEvent: (listener) => { handleEvent = listener; return () => { handleEvent = undefined } },
+  } satisfies BrowserPreviewApi
+  vi.stubGlobal('qn', { browserPreview: api, requestPort: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const release = vi.fn()
+  const resolve = vi.fn(async (url: string) => ({ url: url.replace('localhost:', '127.0.0.1:2'), restrictOrigin: true, release }))
+  const leave = (url: string) => act(async () => handleEvent?.({
+    owner: open.mock.lastCall![0], type: 'error', code: 'outside-forwarded-origin', url,
+  }))
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <BrowserPreviewPanel scopeKey="project" draftKey="draft" initialUrl="http://localhost:5173/" resolveUrl={resolve} onAddAnnotation={() => true} />
+    </TooltipProvider>))
+    await leave('http://0.0.0.0:8080/login?next=1')
+    expect(resolve).toHaveBeenLastCalledWith('http://localhost:8080/login?next=1')
+    expect(open).toHaveBeenLastCalledWith(expect.any(String), 'http://127.0.0.1:28080/login?next=1', { lockOrigin: true })
+    expect(release).toHaveBeenCalledOnce()
+    expect(host.querySelector('input')!.value).toBe('http://localhost:8080/login?next=1')
+    expect(host.textContent).not.toContain('不在当前转发的站点内')
+
+    await leave('https://sso.example.com/auth?token=private')
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain('网页要跳转到 https://sso.example.com，')
+    expect(host.textContent).not.toContain('private')
+
+    for (const port of [5173, 8080, 5173, 8080]) await leave(`http://localhost:${port}/`)
+    expect(open).toHaveBeenCalledTimes(4)
+    expect(host.textContent).toContain('网页要跳转到 http://localhost:8080，')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})

@@ -2362,3 +2362,40 @@ it.each(['聊天空白处', '收起终端'])('临时终端里没做完的回退�
     vi.unstubAllGlobals()
   }
 })
+
+it('本机服务入口在终端、聊天和双窗之间切换时保留，聊天占满时移到聊天顶栏', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal('qn', { browserPreview: {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const actions = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const { urls } = useAgentTerminals.getState()
+  const info: TermInfo = {
+    termId: 'service', cwd: '/work', shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'service-session' }, terminalChat: true,
+  }
+  const press = (label: string) => act(() => [...document.querySelectorAll('button')].find((button) => button.textContent === label)!.click())
+  const entries = () => [...document.querySelectorAll('button[aria-label="在内置浏览器预览 http://localhost:5173/"]')]
+  chat.create.mockClear().mockImplementation(() => ({ start: chat.start, setVisible: chat.setVisible, dispose: chat.dispose }))
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalView targetId="host" cwd={info.cwd} info={info} ready visible actionsHost={actions} chatHeader={{ title: '对话' }} />
+    </TooltipProvider>))
+    expect(entries()).toHaveLength(0)
+    await act(() => useAgentTerminals.setState({ urls: { host: { service: ['http://localhost:5173/', 'http://localhost:5173/api'] } } }))
+    for (const view of ['终端', '聊天', '双窗']) {
+      await press(view)
+      expect(entries()).toHaveLength(1)
+      expect(!!entries()[0]!.closest('[data-terminal-chat-header]')).toBe(view === '聊天')
+      expect(actions.contains(entries()[0]!)).toBe(view !== '聊天')
+    }
+  } finally {
+    await act(() => root.unmount())
+    useAgentTerminals.setState({ urls })
+    host.remove()
+    actions.remove()
+    vi.unstubAllGlobals()
+  }
+})

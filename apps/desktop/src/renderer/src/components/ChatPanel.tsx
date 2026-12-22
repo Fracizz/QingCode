@@ -40,6 +40,7 @@ import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCom
 import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
+import { ChatServiceButton } from './LocalServiceButton'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
 import { FeedbackRow } from './FeedbackRow'
 import { MissingThreadNote } from './MissingThreadNote'
@@ -372,6 +373,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     >
       <ChatFind chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
         header={<MainHeader previewOpen={!!browserPreview}
+          services={visible && currentTargetId && currentThreadId && !openingThread
+            && <ChatServiceButton items={items} source={{ targetId: currentTargetId, cwd: currentCwd ?? '' }} size="auto" />}
           subagents={!showDeliveryCard && subagents && <ChatSubagents key={chatKey} {...subagents} />} />}
         cursor={view?.historyCursor} loadEarlier={() => loadEarlierHistory(() => {})} onJump={jumpToEntry}>
       {openingThread && targetState === 'ready' && (

@@ -790,6 +790,7 @@ export default {
   '出错': 'Error',
   '{label}：{message}': '{label}: {message}',
   '在内置浏览器预览 {url}': 'Preview {url} in the built-in browser',
+  '预览本机服务（{count}）': 'Preview local services ({count})',
   '还原终端面板': 'Restore terminal panel',
   '最大化终端面板': 'Maximize terminal panel',
   '将选中的终端输出添加到对话': 'Add selected terminal output to chat',

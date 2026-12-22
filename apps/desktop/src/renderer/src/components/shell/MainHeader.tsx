@@ -30,8 +30,9 @@ const CHAT_WIDTH_OPTIONS = [
 ] as const
 
 /** 主区顶栏：所在项目、当前对话及状态，右侧提供对话操作。 */
-export function MainHeader({ subagents, previewOpen = false }: {
+export function MainHeader({ subagents, services, previewOpen = false }: {
   subagents?: ReactNode
+  services?: ReactNode
   previewOpen?: boolean
 }) {
   const projects = useProjects((s) => s.projects)
@@ -172,6 +173,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
       <div className="flex-1" />
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
+      {services}
       <ChatHeaderTools>
         {/* 侧聊可见时，从侧聊自己的顶栏收起。 */}
         {threadId && (side || savedSideBranch) && !sideVisible && (

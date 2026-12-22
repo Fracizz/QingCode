@@ -12,6 +12,22 @@ export function browserPreviewZoomShortcut(key: string): BrowserPreviewZoomActio
   }
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0'])
+
+export function isLoopbackUrl(url: URL): boolean {
+  return LOOPBACK_HOSTS.has(url.hostname)
+}
+
+/**
+ * 开发服务常按自己的监听地址生成跳转，如 http://localhost:5173/login，不知道网页是经转发端口打开的。
+ * 指向同一服务时返回转发后的地址，其他站点返回 null。localhost、127.0.0.1 等写法视为同一台机器。
+ */
+export function forwardedPreviewUrl(url: URL, original: URL, forwardedOrigin: string): string | null {
+  const sameService = url.protocol === original.protocol && url.port === original.port &&
+    (url.hostname === original.hostname || (isLoopbackUrl(url) && isLoopbackUrl(original)))
+  return sameService ? `${forwardedOrigin}${url.pathname}${url.search}${url.hash}` : null
+}
+
 export type BrowserPickerMode = 'element' | 'region'
 
 export type BrowserPreviewSelection = {
@@ -32,7 +48,7 @@ export type BrowserPreviewSelection = {
 
 export type BrowserPreviewMarker = { label: string } & ({ selector: string } | { region: BrowserPreviewBounds })
 
-export type BrowserPreviewError = 'invalid-url' | 'navigation-blocked' | 'outside-forwarded-origin' | 'load-failed' | 'renderer-gone'
+export type BrowserPreviewError = 'invalid-url' | 'navigation-blocked' | 'load-failed' | 'renderer-gone'
 
 export type BrowserPreviewNavigation = { canGoBack: boolean; canGoForward: boolean }
 
@@ -41,6 +57,8 @@ export type BrowserPreviewEventPayload =
   | ({ type: 'loading'; loading: false } & BrowserPreviewNavigation)
   | ({ type: 'navigation'; url: string } & BrowserPreviewNavigation)
   | { type: 'error'; code: BrowserPreviewError }
+  // 网页要离开当前转发的站点，由界面决定是否为新地址另建转发。
+  | { type: 'error'; code: 'outside-forwarded-origin'; url: string }
   | { type: 'selection'; selection: BrowserPreviewSelection }
   | { type: 'selection-cancelled' }
   | { type: 'zoom'; percent: number }

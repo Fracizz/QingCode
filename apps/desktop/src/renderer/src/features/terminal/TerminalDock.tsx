@@ -1,5 +1,5 @@
 import { agentChatEnabled, type TermActivityEvt, type TermInfo } from '@qn/protocol'
-import { CircleAlert, CircleCheck, ChevronDown, Columns2, GitBranch, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, ChevronDown, Columns2, GitBranch, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
 import { AGENT_LABELS, basename, getLocale, saveTerminalDraft, t, terminalForkRequest, translateMessage, type ClaudeRateLimitSnapshot } from '@qn/codex-client'
@@ -11,7 +11,6 @@ import type { WelcomeActions } from '../../components/shell/WelcomePane'
 import { TargetStatusItems } from '../../components/TargetStatusItems'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { BackendCallError } from '../../lib/backend'
-import { openBrowserPreviewLink } from '../../lib/browserPreview'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { MOTION_MEDIUM, playEnter } from '../../lib/motion'
@@ -28,7 +27,7 @@ import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
-import { isTerminalRunning, terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
+import { isTerminalRunning, terminalStatusLabel, terminalStatusMark } from './terminalStatus'
 import {
   addSplitPane,
   equalizeSplitPair,
@@ -355,9 +354,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const agentBusy = useAgentTerminals((state) => state.busy[targetId])
   const termStatus = useAgentTerminals((state) => state.status[targetId])
   const termSeen = useAgentTerminals((state) => state.seen[targetId])
-  const termUrls = useAgentTerminals((state) => state.urls[targetId])
-  // 当前块最近发现的本地服务地址，一键在内置浏览器预览（SSH 目标由预览面板自动转发端口）。
-  const activeUrl = activeId ? termUrls?.[activeId]?.at(-1) : undefined
   // Agent 正在工作或在等用户回应时，关闭前先确认。
   const agentEngaged = (termId: string) => isTerminalRunning(termStatus?.[termId], agentBusy?.[termId]) || termStatus?.[termId]?.state === 'blocked'
   const numbers = terminalTabNumbers(tabs)
@@ -623,15 +619,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
             </div>
           ) : unit.tabs.map(renderTab))}
         </div>
-        {activeUrl && (
-          <button type="button" className="flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-md border border-qn-border px-1.5 text-ui-xs text-qn-muted hover:text-qn-text focus-visible:outline-qn-outline-hover"
-            data-qn-tip={t('在内置浏览器预览 {url}', { url: terminalPreviewUrl(activeUrl) })}
-            aria-label={t('在内置浏览器预览 {url}', { url: terminalPreviewUrl(activeUrl) })}
-            onClick={() => openBrowserPreviewLink(terminalPreviewUrl(activeUrl))}>
-            <Globe size={12} className="shrink-0" aria-hidden />
-            <span className="truncate">{terminalUrlLabel(activeUrl)}</span>
-          </button>
-        )}
         <div ref={setActionsHost} className="flex shrink-0 items-center gap-1 empty:hidden" data-terminal-input />
         {activeTab?.agent && agentChatEnabled(activeTab.agent.kind, settings.agents[targetId]?.[activeTab.agent.kind]) && (
           <IconButton size="sm" label={t('在对话中继续')} disabled={disabled} onClick={() => void continueInChat(activeTab)}>

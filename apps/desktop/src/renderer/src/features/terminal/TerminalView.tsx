@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from 'react-dom'
 import { AGENT_CAPABILITIES, preferredTerminalView, t, terminalClaudeQuota, terminalRewindStep, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
+import { LocalServiceButton } from '../../components/LocalServiceButton'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { SearchField } from '../../components/SearchField'
 import type { WelcomeActions } from '../../components/shell/WelcomePane'
@@ -133,6 +134,7 @@ export default function TerminalView({
   const infoRef = useRef(info)
   infoRef.current = info
   const { agent, termId } = info
+  const serviceUrls = useAgentTerminals((state) => state.urls[targetId]?.[termId])
   // /clear 和 /resume 的会话更新通过 term.activity 到达，早于下一次刷新终端列表。
   const liveAgent = useAgentTerminals((state) => agent
     ? state.entries[targetId]?.find((entry) => entry.termId === termId && entry.startedAt === info.startedAt && entry.kind === agent.kind)
@@ -418,6 +420,9 @@ export default function TerminalView({
       </div>
       {/* 标题栏只放针对终端内容的操作；复制、粘贴有快捷键和右键菜单，不再占工具栏位置。 */}
       {visible && focused && actionsTarget && createPortal(<>
+        {/* 与视图切换同处一组，终端、聊天和双窗之间切换时入口位置不变。 */}
+        <LocalServiceButton urls={serviceUrls} source={{ targetId, cwd }} size={compactChat ? 'icon' : fullChat ? 'auto' : 'full'}
+          className={fullChat && 'mr-1'} />
         {chatKey && agent && (compactChat ? <Menu>
           <MenuTrigger asChild><IconButton label={t('终端视图')} tooltipSide="bottom">
             <SquareTerminal size={15} aria-hidden />
