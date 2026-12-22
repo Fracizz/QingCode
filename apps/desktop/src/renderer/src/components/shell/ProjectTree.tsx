@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, typ
 import { ChevronDown, ChevronRight, ChevronsDownUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, Server, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
 import { projectAvatarSlot, projectThreadPreview, projectThreadRevealPages, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
+import { ProjectGitRemotesMenu } from '../../features/git/ProjectGitRemotesMenu'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
@@ -282,6 +283,7 @@ const ProjectBranch = memo(function ProjectBranchView({ project, target, index, 
       data-sort-row={project.id}
     >
       <ProjectRow
+        members={members}
         projectButtonRef={projectButtonRef}
         project={project}
         targetName={targetDisplayName(target)}
@@ -338,6 +340,7 @@ const ProjectBranch = memo(function ProjectBranchView({ project, target, index, 
 function ProjectRow({
   projectButtonRef,
   project,
+  members,
   targetName,
   targetKind,
   targetState,
@@ -354,6 +357,8 @@ function ProjectRow({
 }: {
   projectButtonRef: RefObject<HTMLButtonElement | null>
   project: Project
+  /** 项目组的成员项目。 */
+  members?: readonly Project[]
   targetName: string
   targetKind: Target['kind']
   targetState: TargetState
@@ -537,6 +542,7 @@ function ProjectRow({
             <MenuItem icon={<Copy size={14} />} hint="C" onSelect={copyPath}>
               {t('复制路径')}
             </MenuItem>
+            <ProjectGitRemotesMenu project={project} members={members ?? []} disabled={targetState !== 'ready'} />
             <MenuSeparator />
             <MenuItem icon={<ListChecks size={14} />} onSelect={() => setManageThreadsOpen(true)}>
               {t('批量管理')}
