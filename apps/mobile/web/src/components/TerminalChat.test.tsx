@@ -1975,6 +1975,7 @@ it.each(['permission', 'question'] as const)('用户主动在聊天内处理 %s�
 
 it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜单时临时显示原终端', async () => {
   const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const resend = vi.fn().mockResolvedValue(true)
   const methods = ['showModal', 'close'] as const
   for (const name of methods) Object.defineProperty(HTMLDialogElement.prototype, name, {
     configurable: true, value(this: HTMLDialogElement) { this.open = name === 'showModal' },
@@ -1987,7 +1988,7 @@ it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜�
   try {
     createChat.mockImplementation((_rpc, _screen, push) => {
       publish = push
-      return { start: () => push(loaded), send, dispose() {} }
+      return { start: () => push(loaded), send, resend, dispose() {} }
     })
     await mount('chat')
     flushXterm()
@@ -2006,7 +2007,12 @@ it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜�
     expect(openXterm).toHaveBeenCalledTimes(1)
     await act(() => button('收起终端').click())
     expect(host.querySelector<HTMLTextAreaElement>('.qn-revision-editor textarea')?.value).toBe('原问题')
-    await act(() => host.querySelector<HTMLButtonElement>('dialog[open] [aria-label="关闭"]')!.click())
+    // 目标支持按消息回退时，重发会替换这条消息及之后的对话。
+    await act(() => publish({ ...loaded, rewindPicker: true, canRewindTo: true }))
+    expect(host.textContent).toContain('这条消息及之后的对话将被替换，已改动的文件保持不变。')
+    await act(() => button('重新发送').click())
+    expect(resend).toHaveBeenCalledExactlyOnceWith('edit-rewind', '原问题', undefined, expect.any(Function), undefined)
+    expect(send).toHaveBeenCalledTimes(2)
     expect(chatInput().value).toBe('原聊天草稿')
   } finally {
     for (const name of methods) Reflect.deleteProperty(HTMLDialogElement.prototype, name)

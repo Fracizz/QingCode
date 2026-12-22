@@ -92,7 +92,10 @@ export function useTerminalHistory(options: HistoryOptions) {
             return false
           }
         }
-        const sent = paths ? await current.send(text, paths, onLate, previews)
+        // 与主聊一致：先退回到这条消息之前再发送，旧的一轮不留在对话里。目标不支持时仍开启新一轮。
+        const sent = action === 'edit' && item && latest.current.state?.canRewindTo && current.resend
+          ? await current.resend(item.id, text, paths, onLate, paths && previews)
+          : paths ? await current.send(text, paths, onLate, previews)
           : onLate ? await current.send(text, undefined, onLate) : await current.send(text)
         if (sent && controller.current === current && latest.current.enabled) {
           if (action === 'rewind') latest.current.onTerminal()
@@ -135,7 +138,7 @@ export function useTerminalHistory(options: HistoryOptions) {
         onEdit: canEdit && history.editable.has(item.id) && (!item.images?.length || canUpload)
           ? (text: string, input: UserInput[], removed?: readonly number[]) =>
             submit(input.find((entry) => entry.type === 'text')?.text ?? text, 'edit', item, removed) : undefined,
-        editNote: t('修改后的消息将在当前对话开启新一轮。'),
+        editNote: state.canRewindTo ? t('这条消息及之后的对话将被替换，已改动的文件保持不变。') : t('修改后的消息将在当前对话开启新一轮。'),
         continueAction: item.id === history.interruptedUserId ? continueAction : undefined,
       }
     }
@@ -144,5 +147,5 @@ export function useTerminalHistory(options: HistoryOptions) {
       continueAction,
       rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
     }
-  }, [history, scope, writable, canEdit, canUpload, enabled, state?.working, state?.rewindPicker, state?.submission, state?.canRetry, state?.sending, state?.skills])
+  }, [history, scope, writable, canEdit, canUpload, enabled, state?.working, state?.rewindPicker, state?.canRewindTo, state?.submission, state?.canRetry, state?.sending, state?.skills])
 }

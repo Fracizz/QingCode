@@ -9,7 +9,7 @@ import { claudeModelName } from './modelText'
 import type { ModelOption } from './modelSelection'
 import type {
   TerminalChatInputParams, TerminalChatInputResult, TerminalChatReadParams, TerminalChatReadResult, TerminalChatRestartParams, TerminalCommandPickerAction,
-  TerminalQueueItem, TerminalQueueParams, TerminalQueueSnapshot,
+  TerminalQueueItem, TerminalQueueParams, TerminalQueueSnapshot, TerminalRewindAction, TerminalTaskAction,
 } from '../../protocol/src/terminalChat'
 import { withoutInvisibleCharacters, type TerminalSubagent, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import type { TermChatQueueSummary } from '../../protocol/src/workspace'
@@ -28,7 +28,7 @@ import { isEffortRedrawing, terminalCommandPicker, terminalEffortLevels, termina
 import { bareCommand, isTaskPanelOpen, matchesTaskCommand, terminalTaskPanel } from './terminalTaskPanel'
 import { terminalPermissionFooter, terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
 import { claudeBypassPrompt, claudeTrustPrompt } from './terminalTrust'
-import { terminalRewindStep } from './terminalRewind'
+import { matchesRewindMessage, RESTORE_CONVERSATION, rewindBody, terminalRewindMenu, terminalRewindStep, terminalRewindWalk } from './terminalRewind'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
 
@@ -91,6 +91,8 @@ export type TerminalChatState = {
   fastMode?: boolean
   commandPicker?: boolean
   rewindPicker?: boolean
+  /** 可先把对话退回到被编辑的消息之前再重发，不恢复代码。 */
+  canRewindTo?: boolean
   forkFromReply?: boolean
   sideQuestion?: boolean
   history?: TerminalHistory
@@ -283,6 +285,9 @@ function connectionLost(error: unknown): boolean {
 
 type UserTranscriptEntry = Extract<TerminalTranscriptEntry, { kind: 'user' }>
 
+/** 没有在回退菜单里找到或核对上目标消息，菜单已收起，对话未改动。 */
+class RewindUnavailable extends Error {}
+
 function userIds(entries: readonly TerminalTranscriptEntry[]): ReadonlySet<string> {
   return new Set(entries.filter((entry) => entry.kind === 'user').map(({ id }) => id))
 }
@@ -463,6 +468,8 @@ export type TerminalChatController = {
   dispose(): void
   /** 返回 false 后仍可能收到同一提交的回执，包括销毁控制器之后。调用方仅可清除未再编辑的原草稿。 */
   send(text: string, images?: string[], onLateConfirmation?: () => void, imagePreviews?: string[]): Promise<boolean>
+  /** 编辑历史消息后重发：先经 CLI 的回退菜单把对话恢复到该消息之前，再发送新正文。回退不成功时不发送。 */
+  resend?(id: string, text: string, images?: string[], onLateConfirmation?: () => void, imagePreviews?: string[]): Promise<boolean>
   /** 重发失败气泡。成功后按原发送的迟到回执清除同一份草稿。 */
   retry?(id: string): Promise<boolean>
   steer?(text: string, onLateConfirmation?: () => void): Promise<boolean>
@@ -774,6 +781,8 @@ export function createTerminalChat(
     if (!disposed) deliveryTimer = setTimeout(() => update({ delivery: undefined }), 4000)
   }
   let pickerSession: PickerSession | undefined
+  /** 已回退到这条消息之前、但新消息还没有发出。会话记录里没有标记，重试时不再回退。 */
+  let rewoundTo: string | undefined
   let effortQueryRevision: string | undefined
   let effortRecovery: { initialRevision: number; expiresAt?: number; inputRevision?: string } | undefined
   let lastEffortStatus: { level: string; revision: string } | undefined
@@ -1270,6 +1279,7 @@ export function createTerminalChat(
             reloadHistory = true
           }
         }
+        if (replace || (!earlier && page.entries.some((entry) => entry.kind === 'user' && !entry.steering))) rewoundTo = undefined
         if (replace || page.entries.length) {
           entries = replace ? page.entries : earlier ? [...page.entries, ...entries] : [...entries, ...page.entries]
           history = terminalHistory(entries)
@@ -1511,7 +1521,8 @@ export function createTerminalChat(
       const pending = working || blocked ? pendingReply(page.liveReply, items) : undefined
       const liveReply = pending && pending.id === state.liveReply?.id && pending.text === state.liveReply.text ? state.liveReply : pending
       update({ liveReply, picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
-        history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle, forkFromReply: !!page.forkFromReply,
+        history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
+        canRewindTo: !!page.rewindPicker && !!page.rewindTo && !!rpc.screenSeq && idle && ready && !blocked, forkFromReply: !!page.forkFromReply,
         sideQuestion: !!page.sideQuestion && idle, canStopTask: !!page.stopTask && !!rpc.screenSeq && idle && ready && !blocked, pathMessages: !!page.pathMessages,
         effort, canQueue, canAutoQueue, canRetry, resumeText, resumeImages, canStashPrompt, items, submission, confirmedSteers, tokenUsage, subagents, backgroundTasks, model: page.model,
         launchModel: page.launchModel,
@@ -1818,19 +1829,16 @@ export function createTerminalChat(
 
   const hasTask = (id: string) => !!state.backgroundTasks?.some((task) => task.id === id)
 
-  /**
-   * 在刚打开的 /tasks 面板里停止用户确认的那一项。列表只显示截断的命令，因此先进详情核对完整命令再按停止键；
-   * 每次按键都带上核对过的那一帧序号，画面变了目标会拒绝。找不到或对不上时收起面板并报错，不停止其他任务。
-   */
-  async function stopTaskInPanel(task: TerminalBackgroundTask,
-    write: (action: TerminalChatInputParams['action'], body?: string, screenSeq?: number) => Promise<void>,
+  type WriteInput = (action: TerminalChatInputParams['action'], body?: string, screenSeq?: number) => Promise<void>
+
+  /** 操作本次聊天打开的 CLI 面板。每次按键都带上核对过的那一帧序号，画面变了目标会拒绝。 */
+  function panelDriver<P>(parse: (lines: string[]) => { panel: P; text: string } | undefined, write: WriteInput,
     revision: () => string, cancelled: () => boolean) {
-    const command = task.command ?? ''
     const read = () => {
       const lines = screen()
-      const panel = terminalTaskPanel(lines)
+      const parsed = lines && parse(lines)
       const seq = rpc.screenSeq?.()
-      return panel && lines && seq ? { panel, seq, text: lines.join('\n') } : undefined
+      return parsed && seq ? { ...parsed, seq } : undefined
     }
     type Frame = NonNullable<ReturnType<typeof read>>
     const waitFor = async <T,>(next: () => T | undefined): Promise<T> => {
@@ -1842,7 +1850,7 @@ export function createTerminalChat(
       }
       throw new Error()
     }
-    const press = async (action: 'taskDown' | 'taskOpen' | 'taskStop', current: () => Frame | undefined) => {
+    const press = async (action: TerminalTaskAction | TerminalRewindAction, current: () => Frame | undefined) => {
       for (let retry = 0; ; retry++) {
         const frame = await waitFor(current)
         const before = revision()
@@ -1850,13 +1858,127 @@ export function createTerminalChat(
           await write(action, undefined, frame.seq)
           return frame
         } catch (error) {
-          // 详情每秒刷新运行时长，请求途中重绘时目标会拒绝旧帧。输入版本未变说明没有发键，重新核对后再试。
+          // 请求途中重绘（如任务详情每秒刷新运行时长）时目标会拒绝旧帧。输入版本未变说明没有发键，重新核对后再试。
           if (retry >= 5 || cancelled()) throw error
           await refresh()
           if (latest?.revision !== before) throw error
         }
       }
     }
+    return { read, waitFor, press }
+  }
+
+  /**
+   * 在刚打开的回退菜单里选中用户编辑的那条消息，只恢复对话。逐条核对菜单与会话记录，确认页再核对一次正文。
+   * 对不上时收起菜单并报错，不选择其他消息，也不恢复代码。
+   */
+  async function rewindInMenu(id: string, write: WriteInput, revision: () => string, cancelled: () => boolean) {
+    const walk = terminalRewindWalk(entries, id, !before)
+    const { read, waitFor, press } = panelDriver((lines) => {
+      const panel = terminalRewindMenu(lines)
+      return panel && { panel, text: rewindBody(lines)!.join('\n') }
+    }, write, revision, cancelled)
+    const readList = () => {
+      const frame = read()
+      return frame?.panel.kind === 'list' ? { ...frame, panel: frame.panel } : undefined
+    }
+    const readConfirm = () => {
+      const frame = read()
+      return frame?.panel.kind === 'confirm' ? { ...frame, panel: frame.panel } : undefined
+    }
+    let restoring = false
+    let already = false
+    try {
+      if (!walk) throw new Error()
+      let frame = await waitFor(readList)
+      for (let steps = 0; ; steps++) {
+        const { text, panel } = frame
+        const action = walk.step(panel)
+        already = action === 'done'
+        if (already) break
+        const same = () => {
+          const current = readList()
+          return current?.text === text ? current : undefined
+        }
+        if (action === 'open') {
+          await press('rewindOpen', same)
+          break
+        }
+        // 已到最早一条仍没有对上。
+        if (!action || steps >= 200 || (panel.selected !== undefined && !panel.above.length && !panel.more)) throw new Error()
+        await press('rewindUp', same)
+        frame = await waitFor(() => {
+          const next = readList()
+          return next && next.text !== text ? next : undefined
+        })
+      }
+      if (!already) {
+        const { target } = walk
+        const checked = () => {
+          const current = readConfirm()
+          if (current && (!matchesRewindMessage(current.panel.message, target) ||
+            !current.panel.options.includes(RESTORE_CONVERSATION))) throw new Error()
+          return current
+        }
+        for (let confirm = await waitFor(checked), steps = 0; confirm.panel.option !== RESTORE_CONVERSATION; steps++) {
+          const { option } = confirm.panel
+          if (steps >= confirm.panel.options.length) throw new Error()
+          await press('rewindDown', () => {
+            const current = checked()
+            return current?.panel.option === option ? current : undefined
+          })
+          confirm = await waitFor(() => {
+            const current = checked()
+            return current && current.panel.option !== option ? current : undefined
+          })
+        }
+        await press('rewindRestore', () => {
+          const current = checked()
+          if (current?.panel.option !== RESTORE_CONVERSATION) return
+          restoring = true
+          return current
+        })
+        await waitFor(() => claudePrompt(screen()) !== null || undefined)
+      }
+    } catch (error) {
+      // 确认页还在说明回车没有生效，照常收起。若目标已写出过回车，会拒绝再按 Esc，仍按无法确认处理。
+      if (restoring && !readConfirm()) throw error
+      restoring = false
+    }
+    if (restoring) {
+      // CLI 把原文退回输入框，清掉后再发送修改后的正文。没清成时由发送前的草稿检查处理。
+      const deadline = Date.now() + 1500
+      while (!cancelled() && !claudePrompt(screen()) && Date.now() < deadline) await waitForScreen()
+      const seq = rpc.screenSeq?.()
+      if (cancelled() || !seq || !claudePrompt(screen())) return
+      await write('rewindClear', undefined, seq).then(() => waitFor(() => claudePrompt(screen()) === '' || undefined)).catch(() => {})
+      return
+    }
+    // 恢复范围里按 Esc 先回到列表，最多按两次。确认仍是本次菜单才按。
+    for (let i = 0; i < 2 && !cancelled(); i++) {
+      const open = await settledScreen(cancelled)
+      const step = terminalRewindStep(open)
+      if (!step) break
+      await write('rewindClose', undefined, rpc.screenSeq?.() || undefined)
+      await waitFor(() => {
+        const lines = screen()
+        return (lines && terminalRewindStep(lines) !== step) || undefined
+      }).catch(() => {})
+    }
+    if (!already) throw new RewindUnavailable()
+    await waitFor(() => claudePrompt(screen()) === '' || undefined)
+  }
+
+  /**
+   * 在刚打开的 /tasks 面板里停止用户确认的那一项。列表只显示截断的命令，因此先进详情核对完整命令再按停止键。
+   * 找不到或对不上时收起面板并报错，不停止其他任务。
+   */
+  async function stopTaskInPanel(task: TerminalBackgroundTask, write: WriteInput, revision: () => string, cancelled: () => boolean) {
+    const command = task.command ?? ''
+    const { read, waitFor, press } = panelDriver((lines) => {
+      const panel = terminalTaskPanel(lines)
+      return panel && { panel, text: lines.join('\n') }
+    }, write, revision, cancelled)
     try {
       const running = state.backgroundTasks ?? []
       const newer = running.slice(running.findIndex(({ id }) => id === task.id) + 1)
@@ -1914,7 +2036,7 @@ export function createTerminalChat(
     throw new Error()
   }
 
-  async function submit(text: string, { allowStash = false, images = [], imagePreviews, stop = false, permission, onWrite, onAttempt, onLateConfirmation, turn, setting, live, effortStatus = false, queued = false, task }: {
+  async function submit(text: string, { allowStash = false, images = [], imagePreviews, stop = false, permission, onWrite, onAttempt, onLateConfirmation, turn, setting, live, effortStatus = false, queued = false, task, rewind }: {
     allowStash?: boolean
     live?: 'steer' | 'insert'
     /** 来自排队：失败时正文仍留在队列，不再另显示失败气泡。 */
@@ -1931,6 +2053,8 @@ export function createTerminalChat(
     effortStatus?: boolean
     /** 经 /tasks 面板停止的后台命令。 */
     task?: TerminalBackgroundTask
+    /** 随 /rewind 提交，要退回到其之前的消息。 */
+    rewind?: string
   }) {
     const running = stop || !!live
     const canLive = () => live === 'steer' ? state.canSteer : state.canInsert
@@ -2059,6 +2183,7 @@ export function createTerminalChat(
       }
       if (side && (!start.sideQuestion || !state.sideQuestion)) throw new Error()
       if (task && (!start.stopTask || !state.canStopTask)) throw new Error()
+      if (rewind && (!start.rewindTo || !state.canRewindTo)) throw new Error()
       if (command && !skill && !side && !task && !isTerminalChatCommand(text, !!start.modelIds, !!start.effortPicker, speed,
         !!start.rewindPicker && !!state.rewindPicker, effortStatus && !!start.effortStatus && state.commandPicker,
         !!start.effortCommand && state.commandPicker)) throw new Error()
@@ -2273,6 +2398,10 @@ export function createTerminalChat(
           await stopTaskInPanel(task, writeInput, () => revision, cancelled)
           return true
         }
+        if (rewind) {
+          await rewindInMenu(rewind, writeInput, () => revision, cancelled)
+          return true
+        }
         if (!cancelled() && state.commandPicker && (effortStatus || text === '/effort' || effortLevel || text.startsWith('/model '))) {
           const now = Date.now()
           pickerSession = { command: text, revision, sendId, expires: now + (effortStatus ? 5000 : 120_000), resultUntil: now + 5000, effortTarget: effortLevel }
@@ -2328,7 +2457,7 @@ export function createTerminalChat(
         }
       }
       throw new Error()
-    } catch {
+    } catch (error) {
       if (effortStatus) return false
       const result = attempted?.check.result(latest?.submitted) ?? 'sending'
       unconfirmed = result === 'sending' || result === 'submitted' ? attempted : undefined
@@ -2358,6 +2487,7 @@ export function createTerminalChat(
         : live === 'insert' && !attempted && !entered ? t('未能安全插入，已保留草稿。请检查终端。')
         : permission ? t('未能确认权限模式切换，请在终端查看当前模式。')
         : task && entered ? t('无法确认后台任务已停止，请在终端输入 /tasks 查看。')
+        : error instanceof RewindUnavailable ? t('未能回退到这条消息，对话没有变化，修改已保留。可打开回退菜单手动选择。')
         : command && entered ? t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
         // 回车没有写出，命令一定没有执行。
         : command && !message ? t('命令尚未执行，请检查终端输入框后重试。')
@@ -2581,6 +2711,15 @@ export function createTerminalChat(
     send: (text, images = [], onLateConfirmation, imagePreviews) => {
       if (state.resumeText !== undefined) {
         return failedSend ? retry(failedSend.item.id, { text, images, confirm: onLateConfirmation }) : Promise.resolve(false)
+      }
+      return submit(text, { allowStash: true, images, onLateConfirmation, imagePreviews })
+    },
+    async resend(id, text, images = [], onLateConfirmation, imagePreviews) {
+      if (rewoundTo !== id) {
+        if (!state.canRewindTo || await submit('/rewind', { rewind: id }) !== true) return false
+        rewoundTo = id
+        // 菜单打开期间输入框不可写，重新核对后再发送。
+        await refresh()
       }
       return submit(text, { allowStash: true, images, onLateConfirmation, imagePreviews })
     },

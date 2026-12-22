@@ -85,8 +85,10 @@ export type AgentCapabilities = {
   terminalFastMode?: boolean
   /** 仅跟进聊天发起的 Claude 模型确认和思考强度选择。 */
   terminalCommandPicker?: boolean
-  /** 仅打开 Claude 的回退菜单，恢复位置和范围由用户在原终端决定。 */
+  /** 可打开 Claude 的回退菜单，由用户在原终端选择恢复位置和范围。 */
   terminalRewindPicker?: boolean
+  /** 编辑终端聊天里的消息时，可经回退菜单把对话恢复到该消息之前的最低已验证 CLI 版本。 */
+  terminalRewindToSince?: string
   /** 在同一 CLI 临时提问，不开启结构化侧聊。 */
   terminalSideQuestion?: boolean
   terminalChatDecisions?: boolean
@@ -122,7 +124,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
-    terminalRewindPicker: true, terminalSideQuestion: true, terminalChatDecisions: true,
+    terminalRewindPicker: true, terminalRewindToSince: '2.1.348', terminalSideQuestion: true, terminalChatDecisions: true,
     terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortCommand: true, terminalEffortStatusSince: '2.1.304', terminalStopTaskSince: '2.1.353', terminalFastMode: true,
     terminalCommandPicker: true, terminalChatQueue: true,
     terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalPromptStash: true, terminalForkNameSince: '2.1.76', terminalForkFromReply: true,
