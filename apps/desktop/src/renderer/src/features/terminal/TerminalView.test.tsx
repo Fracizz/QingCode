@@ -1862,7 +1862,7 @@ it('侧聊预填的引用只填一次，收起再展开不重复，发送后不�
   }
   const send = vi.fn().mockResolvedValue(true)
   chat.create.mockImplementation((_rpc, _screen, receive) => ({ start: () => receive(state), send, dispose: vi.fn() }))
-  const seed = { id: 1, text: '> 引用\n\n' }
+  const seed = { id: 1, text: '', annotations: [{ quote: '引用', comment: '' }] }
   const render = (next: typeof seed) => act(() => root.render(<TooltipProvider>
     <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact seed={next}
       visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} />
@@ -1873,25 +1873,38 @@ it('侧聊预填的引用只填一次，收起再展开不重复，发送后不�
     await render(next)
   }
   const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+  const quotes = () => [...host.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label="编辑引用文字"]')].map((item) => item.value)
   try {
     await render(seed)
-    // 引用后留出空行，接着输入的问题不会并进引用。
-    expect(input().value).toBe('> 引用\n\n')
+    // 与普通侧聊一致：引用显示为输入框内的卡片，正文留空。
+    expect(quotes()).toEqual(['引用'])
+    expect(input().value).toBe('')
     await reopen()
-    expect(input().value).toBe('> 引用\n\n')
+    expect(quotes()).toEqual(['引用'])
+    expect(input().value).toBe('')
     await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), '> 引用\n\n问题')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), '问题')
       input().dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label^="发送"]')!.click() })
     expect(send).toHaveBeenCalledOnce()
     expect(send.mock.calls[0]![0]).toBe('> 引用\n\n问题')
     expect(input().value).toBe('')
+    expect(quotes()).toEqual([])
     await reopen()
     expect(input().value).toBe('')
-    // 再次引用同一段是新的请求，照常填入。
-    await reopen({ id: 2, text: seed.text })
-    expect(input().value).toBe('> 引用\n\n')
+    expect(quotes()).toEqual([])
+    // 再次引用同一段是新的请求，照常填入，可编辑和移除。
+    await reopen({ ...seed, id: 2 })
+    expect(quotes()).toEqual(['引用'])
+    await act(() => {
+      const quote = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑引用文字"]')!
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(quote, '改过的引用')
+      quote.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(quotes()).toEqual(['改过的引用'])
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="移除引用 改过的引用"]')!.click())
+    expect(quotes()).toEqual([])
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -1924,7 +1937,7 @@ it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改�
   })
   const screenSeq = () => 0
   const screen = () => []
-  const render = (seed: { id: number; text: string; files?: { name: string; path: string }[]; send?: true }) => act(async () => root.render(<TooltipProvider>
+  const render = (seed: { id: number; text: string; annotations?: { quote: string; comment: string }[]; files?: { name: string; path: string }[]; send?: true }) => act(async () => root.render(<TooltipProvider>
     <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact seed={seed}
       visible focused ready ptyWritable screenSeq={screenSeq} screen={screen} onShowTerminal={vi.fn()} />
   </TooltipProvider>))
@@ -1974,8 +1987,8 @@ it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改�
     expect(input().value).toContain('第四条')
     await type('')
     // 划词引用只预填。
-    await render({ id: 15, text: '> 引用' })
-    expect(input().value).toContain('> 引用')
+    await render({ id: 15, text: '', annotations: [{ quote: '引用', comment: '' }] })
+    expect(host.querySelector('[aria-label="引用上下文"]')?.textContent).toContain('引用')
     expect(send).toHaveBeenCalledTimes(2)
   } finally {
     await act(() => root.unmount())

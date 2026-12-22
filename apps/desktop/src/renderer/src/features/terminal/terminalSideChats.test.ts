@@ -72,3 +72,14 @@ it('从较早内容提问时只继承到该轮，创建失败后重试沿用同�
   await open('owner', { targetId: 'local', cwd: '/p', parent: 'main' })
   expect(calls.find((call) => call.method === 'term.open')!.params.agent).toMatchObject({ from: 'main', fork: true, forkAt })
 })
+
+it('划词引用与正文分开保存，分支建好前连续引用合并保留', async () => {
+  const request = { targetId: 'local', cwd: '/p', parent: 'main' }
+  const { open } = useTerminalSideChats.getState()
+  const first = open('owner', { ...request, quote: '第一段\n第二行' })
+  await open('owner', { ...request, quote: '第二段' })
+  await first
+  expect(useTerminalSideChats.getState().chats.owner!.seed).toMatchObject({
+    text: '', annotations: [{ quote: '第一段\n第二行', comment: '' }, { quote: '第二段', comment: '' }],
+  })
+})

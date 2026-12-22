@@ -17,6 +17,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRe
 import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
 import { AnnotationBar } from '../../components/AnnotationBar'
+import { SideQuotes } from '../../components/SideQuotes'
 import { ChatHistoryWindow, ChatReadingArea } from '../../components/ChatReadingArea'
 import { CHAT_SURFACE_CLASS, CHAT_TITLE_CLASS, ChatHeaderTools, ChatInputArea, ChatMainHeaderFrame } from '../../components/ChatLayout'
 import { ContextCompactAction, ContextUsagePopover } from '../../components/ContextUsageDetails'
@@ -69,7 +70,6 @@ import { appendComposerSeed } from './terminalComposerModel'
 import { useRememberTerminalModel } from './terminalModelPrefs'
 import { useTerminalHistoryFill } from './useTerminalHistoryFill'
 import { appendTerminalDraft, awaitsTerminalAutoSend, finishTerminalAutoSend, requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
-import { terminalQuoteText } from '../composer/projectMention'
 import { terminalLocalCommands, type TerminalLocalCommand } from './terminalLocalCommands'
 import { copyText } from '../../lib/clipboard'
 import { useDock } from '../../store/dock'
@@ -166,13 +166,16 @@ export function TerminalChatPane({
     else if (next !== previous) replaceTerminalDraft(unmountedKey.current, previous, next)
   }
   const { text: draftText, attachments, annotations = [] } = draft
+  const removeAnnotation = (id: string) => setDraft((current) => ({
+    ...current, annotations: current.annotations?.filter((item) => item.id !== id),
+  }))
   // 输入框保留原文，判断和发送都用补过空格的正文。
   const text = separateTerminalSkillArgs(draftText, state?.skills)
   useEffect(() => {
     if (!seed || appliedSeeds.has(seed)) return
     appliedSeeds.add(seed)
     const { text, attachments, annotations } = draftRef.current
-    setDraft((current) => appendTerminalDraft(current, { text: seed.text, files: seed.files ?? [] }, `seed-${seed.id}-`))
+    setDraft((current) => appendTerminalDraft(current, { text: seed.text, files: seed.files ?? [], annotations: seed.annotations }, `seed-${seed.id}-`))
     // 侧聊里已有未发送的内容时只追加，不替用户一并发出。
     if (seed.send && !text.trim() && !attachments.length && !annotations?.length) requestTerminalAutoSend(draftKey, storedTerminalDraft(draftRef.current))
     textarea.current?.focus()
@@ -770,7 +773,7 @@ export function TerminalChatPane({
         <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
           onSide={canSide && ready ? (quote, itemId) => void useTerminalSideChats.getState().open(sideOwner,
-            sideRequest(terminalQuoteText(quote) + '\n\n', terminalForkPointAt(state, itemId))) : undefined}
+            { ...sideRequest(undefined, terminalForkPointAt(state, itemId)), quote }) : undefined}
           onAdd={(quote, comment) => {
             const item = { id: String(nextId.current++), quote, comment }
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
@@ -797,7 +800,10 @@ export function TerminalChatPane({
           compact={compact}
           queuedEdit={editing && { id: editing.index, canSave: queueEdit.canSave, cancel: queueEdit.cancel,
             remove: () => void queueEdit.remove(), save: () => void queueEdit.save() }}
-          value={editing?.item.text ?? draftText} annotationCount={editing ? 0 : annotations.length}
+          value={editing?.item.text ?? draftText} annotationCount={editing ? 0 : annotations.filter(({ quote }) => quote.trim()).length}
+          context={compact && !editing && <SideQuotes annotations={annotations} onRemove={removeAnnotation} onEdit={(id, quote) => {
+            setDraft((current) => ({ ...current, annotations: current.annotations?.map((item) => item.id === id ? { ...item, quote } : item) }))
+          }} />}
           onChange={(text) => editing ? queueEdit.change({ ...editing.item, text }) : setDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
           }))}
@@ -915,9 +921,7 @@ export function TerminalChatPane({
             </div>
           </div>
         </div>
-        {!editing && <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={(id) => {
-          setDraft((current) => ({ ...current, annotations: current.annotations?.filter((item) => item.id !== id) }))
-        }} />}
+        {!compact && !editing && <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={removeAnnotation} />}
       </ChatInputArea>
     </div>
     {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible} />}

@@ -1,5 +1,5 @@
 import { attachmentTextPattern, composeAttachmentText, isImagePath, loadTerminalDraft, mergeDraftInput, orderReferencedImages, saveTerminalDraft } from '@qn/codex-client'
-import { buildAnnotatedMessage, type Annotation } from '../../lib/annotations'
+import type { Annotation } from '../../lib/annotations'
 import { imagePlaceholder, stripAttachmentPlaceholders, type Attachment } from '../../lib/attachments'
 import { formatMention } from '../composer/mentions'
 import { appendComposerSeed } from './terminalComposerModel'
@@ -21,8 +21,9 @@ type StoredTerminalDraft = Parameters<typeof saveTerminalDraft>[1]
 
 export function storedTerminalDraft({ text, annotations, attachments }: TerminalChatDraft): StoredTerminalDraft {
   return {
-    text: annotations?.length ? buildAnnotatedMessage(annotations, text) : text,
+    text,
     files: attachments.flatMap(({ name, targetPath }) => targetPath ? [{ name, path: targetPath }] : []),
+    ...(annotations?.length ? { annotations: annotations.map(({ quote, comment }) => ({ quote, comment })) } : {}),
   }
 }
 
@@ -32,20 +33,26 @@ export function restoredTerminalDraft(saved: StoredTerminalDraft | undefined): T
     attachments: saved?.files.map(({ path, name }, i) => ({
       id: 'saved-' + i, name, kind: 'file', localPath: '', targetPath: path, status: 'ready',
     })) ?? [],
+    ...(saved?.annotations?.length ? { annotations: saved.annotations.map((item, i) => ({ ...item, id: 'saved-' + i })) } : {}),
   }
 }
 
-/** 把移来的正文和已上传的附件接到现有草稿后面，与现有附件重名时改名并同步正文里的标签。 */
-export function appendTerminalDraft(current: TerminalChatDraft, { text, files }: StoredTerminalDraft, idPrefix: string): TerminalChatDraft {
+/** 把移来的正文、引用和已上传的附件接到现有草稿后面，与现有附件重名时改名并同步正文里的标签。 */
+export function appendTerminalDraft(current: TerminalChatDraft, { text, files, annotations = [] }: StoredTerminalDraft, idPrefix: string): TerminalChatDraft {
   const added = restoredTerminalDraft({ text, files }).attachments.map((item, i) => ({ ...item, id: idPrefix + i }))
   const merged = mergeDraftInput({ text: '', attachments: current.attachments }, { text, attachments: added })
-  // 引用后的空行要保留，否则接着输入的问题会并进引用行。
-  const gap = text.endsWith('\n\n') ? '\n\n' : ''
-  return { ...current, text: appendComposerSeed(current.text, merged.text) + gap, attachments: merged.attachments }
+  return {
+    ...current,
+    text: appendComposerSeed(current.text, merged.text),
+    attachments: merged.attachments,
+    ...(annotations.length ? { annotations: [...(current.annotations ?? []), ...annotations.map((item, i) => ({ ...item, id: idPrefix + i }))] } : {}),
+  }
 }
 
 const sameDraft = (a: StoredTerminalDraft, b: StoredTerminalDraft) => a.text === b.text && a.files.length === b.files.length &&
-  a.files.every(({ name, path }, i) => name === b.files[i]!.name && path === b.files[i]!.path)
+  a.files.every(({ name, path }, i) => name === b.files[i]!.name && path === b.files[i]!.path) &&
+  (a.annotations?.length ?? 0) === (b.annotations?.length ?? 0) &&
+  (a.annotations ?? []).every(({ quote, comment }, i) => quote === b.annotations![i]!.quote && comment === b.annotations![i]!.comment)
 
 const matchesStored = (current: TerminalChatDraft, expected: StoredTerminalDraft) =>
   // 还在上传的附件不在存储格式里，数量不同即已改动。
