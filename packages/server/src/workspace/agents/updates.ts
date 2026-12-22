@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES } from '@qn/protocol'
 import type { AgentInstallSource, AgentKind, AgentUpdateInfo, AgentUpdatesResult } from '@qn/protocol'
+import { npmGlobalBin, withCompanionNode } from '../../nodePath'
 import { npmCandidates, parseNpmPrefix, type InstallEnv, type NpmRun } from './installLogic'
 import { runNpm } from './install'
 import {
@@ -81,6 +82,7 @@ function runVersion(file: string): Promise<VersionRun> {
       resolve(run)
     }
     const child = spawn(spec.command, spec.args, {
+      env: withCompanionNode(process.env, spec.command),
       windowsHide: true,
       shell: false,
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -180,8 +182,14 @@ export async function findInstalled(agent: AgentKind, explicit: string | undefin
   return undefined
 }
 
-export function npmCommand(deps: UpdatesDeps): string {
+/**
+ * 升级时传入已安装程序的真实路径：一台机器可能有多份 Node（nvm 多版本、独立解压的 Node），
+ * 必须用装它的那份 npm，否则新版本会装到别的全局目录，当前使用的那份不变。
+ */
+export function npmCommand(deps: UpdatesDeps, installedRealPath?: string): string {
   const name = deps.env.platform === 'win32' ? 'npm.cmd' : 'npm'
+  const owner = installedRealPath && deps.env.platform !== 'win32' ? npmGlobalBin(installedRealPath) : undefined
+  if (owner && deps.exists(`${owner}/npm`)) return `${owner}/npm`
   return npmCandidates(deps.env).find((candidate) => deps.exists(candidate)) ?? name
 }
 

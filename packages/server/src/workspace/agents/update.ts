@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { AGENT_UPDATE_TIMEOUT_MS } from '@qn/protocol'
 import type { AgentUpdateResult } from '@qn/protocol'
+import { withCompanionNode } from '../../nodePath'
 import type { NpmCommand } from './installLogic'
 import { judgeUpdate, planUpdate, tailUpdateOutput, type UpdateParams } from './updateLogic'
 import { findInstalled, npmCommand, type UpdatesChecker, type UpdatesDeps } from './updates'
@@ -53,6 +54,7 @@ export function runUpdateCommand(spec: NpmCommand, limits: UpdateRunLimits): Pro
     }
     // 继承 daemon 环境，沿用用户的代理与 npm 配置；参数只有常量，不经 shell。
     const child = spawn(spec.command, spec.args, {
+      env: withCompanionNode(process.env, spec.command),
       windowsHide: true,
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -104,7 +106,7 @@ export async function updateAgent(
   if (!installed) throw new AgentUpdateError('not_installed', '目标机未找到该 Agent，请先安装')
   const { env } = deps.updates
   const plan = planUpdate(
-    inspected.info, installed.path, npmCommand(deps.updates), params.source, env.platform,
+    inspected.info, installed.path, npmCommand(deps.updates, installed.realPath), params.source, env.platform,
     process.env['ComSpec'] ?? 'cmd.exe',
   )
   if (!plan) throw new AgentUpdateError('not_runnable', '该安装方式暂不支持自动升级，请按提示的命令手动升级')

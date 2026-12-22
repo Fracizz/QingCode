@@ -76,6 +76,15 @@ describe('planAgentLaunch', () => {
     expect(plan.info).toEqual({ kind: 'claude', sessionId: '11111111-2222-3333-4444-555555555555' })
   })
 
+  it('npm 脚本形式的 CLI 在登录 Shell 重置 PATH 后仍能找到配套 node', () => {
+    const line = (kind: 'codex' | 'pi', dir: string) => planAgentLaunch({ kind }, {
+      ...deps(), resolveExecutable: () => `${dir}/${kind}`, nodeDir: () => dir,
+    }).args[2]
+    expect(line('codex', '/home/u/.nvm/versions/node/v22.1.0/bin'))
+      .toMatch(/^env PATH=\/home\/u\/\.nvm\/versions\/node\/v22\.1\.0\/bin:"\$PATH" \/home\/u\/\.nvm\/versions\/node\/v22\.1\.0\/bin\/codex/)
+    expect(line('pi', '/opt/my node/bin')).toMatch(/^env PATH='\/opt\/my node\/bin':"\$PATH" '\/opt\/my node\/bin\/pi'/)
+  })
+
   it('接续时会话 id 沿用原会话，分支时生成新 id', () => {
     expect(planAgentLaunch({ kind: 'claude', from: 'old' }, deps()).info).toEqual({ kind: 'claude', sessionId: 'old', from: 'old' })
     const fork = planAgentLaunch({ kind: 'claude', from: 'old', fork: true }, deps())

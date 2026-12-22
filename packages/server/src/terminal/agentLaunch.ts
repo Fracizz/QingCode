@@ -2,6 +2,7 @@
 // 只用官方 CLI 的公开参数启动，之后的输入全部由用户在终端里发起（docs/agent-adapters.md §2.4）。
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import {
   AGENT_CAPABILITIES,
@@ -19,8 +20,10 @@ import {
 } from '@qn/protocol'
 import { WorkspaceError } from '../workspace/registry'
 import { agentConfigEnv, parseAgentConfigDir } from '../agentHost'
+import { expandAgentPath } from '../agentPath'
 import { claudeCandidates, defaultClaudeResolveEnv } from '../claude/resolve'
 import { codexCandidates, defaultCodexResolveEnv } from '../codexHost'
+import { companionNodeDir } from '../nodePath'
 import { piCandidates } from '../pi/resolve'
 import { compareVersions } from '../workspace/agents/updatesLogic'
 
@@ -112,6 +115,8 @@ export interface AgentLaunchDeps {
   /** 目标机上的可执行文件；找不到时返回 null，交给登录 Shell 按 PATH 查找 */
   resolveExecutable(kind: AgentKind, runtime: ScheduleRuntime): string | null
   newSessionId(): string
+  /** npm 脚本形式的 CLI 需要的 node 目录；登录 Shell 会重置 PATH（nvm 常只在交互式 Shell 生效），须在命令里补上 */
+  nodeDir?(executable: string): string | undefined
   /** 默认 Shell（POSIX 为 $SHELL，Windows 不用） */
   defaultShell: string
 }
@@ -199,7 +204,10 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   const shell = deps.defaultShell
   const nameArg = !forkName ? '' : kind === 'claude' ? ` --name="$${FORK_NAME_ENV}"` : ` --name "$${FORK_NAME_ENV}"`
   const mark = extras?.markClaudeExit ? "printf '\\033]777;qn-claude-exit\\007'; " : ''
-  const line = `${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; ${mark}exec ${quotePosix(shell)} -l`
+  const nodeDir = deps.nodeDir?.(executable)
+  // 用 env 设置，bash、zsh、fish 写法一致；env 会原地 exec 成 CLI，不多留进程。
+  const nodePrefix = nodeDir ? `env PATH=${quotePosix(nodeDir)}:"$PATH" ` : ''
+  const line = `${nodePrefix}${[executable, ...cliArgs].map(quotePosix).join(' ')}${nameArg}; ${mark}exec ${quotePosix(shell)} -l`
   return { shell, args: ['-l', '-c', line], env: configEnv, info, ...(effort ? { effort } : {}) }
 }
 
@@ -216,8 +224,8 @@ function isFile(file: string): boolean {
 export function resolveAgentExecutable(kind: AgentKind, runtime: ScheduleRuntime, exists: (file: string) => boolean = isFile): string | null {
   const explicit = kind === 'codex' ? runtime.codexPath : kind === 'claude' ? runtime.claudePath : runtime.piPath
   if (explicit?.startsWith('[')) return null
-  // 用户显式指定的路径原样使用，不存在时由 Shell 报告，便于用户看到原因。
-  if (explicit) return explicit
+  // 用户显式指定的路径不检查是否存在，由 Shell 报告，便于用户看到原因。终端在项目目录启动，须先换成绝对路径。
+  if (explicit) return expandAgentPath(explicit, homedir())
   const candidates = kind === 'codex'
     ? codexCandidates(undefined, defaultCodexResolveEnv())
     : kind === 'claude'
@@ -232,6 +240,7 @@ export function defaultAgentLaunchDeps(env: NodeJS.ProcessEnv, defaultShell: str
     env,
     resolveExecutable: (kind, runtime) => resolveAgentExecutable(kind, runtime),
     newSessionId: () => randomUUID(),
+    nodeDir: (executable) => companionNodeDir(executable, env.PATH ?? ''),
     defaultShell,
   }
 }

@@ -1,4 +1,4 @@
-import { basename, canSendTerminalQueueItem, isQueueMessage, isTerminalChatSkill, isTerminalCompactCommand, t, terminalSkillInvocation,
+import { basename, canSendTerminalQueueItem, isQueueMessage, isTerminalChatSkill, isTerminalCompactCommand, t, terminalSkillInvocation, terminalSkillSteerBlock,
   type TerminalChatController, type TerminalChatState, type TerminalQueueItem } from '@qn/codex-client'
 import { ArrowDown, ArrowUp, CornerDownRight, CornerUpLeft, GitBranch, ListStart, LoaderCircle, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from 'react'
@@ -143,16 +143,18 @@ export function TerminalQueue({ state, controller, draft, hasAttachments, setDra
           const preview = [text, ...images.map((file) => basename(file))].filter(Boolean).join(' · ')
           const liveActions = state?.working && !edit && !compact ? (['steer', 'insert'] as const).map((mode): QueueAction => {
             const steer = mode === 'steer'
+            const steerSkill = steer && !images.length && !!terminalSkillInvocation(text)
             const available = steer ? state.canSteer : state.canInsert
             const restriction = !state.queueItemDelivery ? t('当前服务仅能单独发送队列中的唯一一条消息。')
               : steer && images.length && !state.steerImages ? t('电脑上的服务版本不支持带图引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。')
-              : steer && !images.length && terminalSkillInvocation(text) ? t('技能不能引导。可用「插入」，或等本轮结束自动发送。') : undefined
+              : steerSkill ? terminalSkillSteerBlock(text, state.skills) : undefined
             const disabled = rowsLocked || !!state.queueUnverified || !!restriction || !available ||
               !canSendTerminalQueueItem(item, mode, !!state.steerImages, !!state.pathMessages)
             const reason = restriction ?? (state.queueUnverified ? t('请先在终端核对上次排队消息。')
               : rowsLocked ? t('队列正在同步，请稍候。')
               : steer ? t('Claude 正在写入或等待操作，暂时无法引导。可稍后重试，或等本轮结束自动发送。') : t('当前无法插入'))
             const hint = disabled ? reason
+              : steerSkill ? t('以「请使用 /技能名」补充到本轮，由 Claude 决定何时调用；要立即执行请用「插入」')
               : steer ? t('补充到 Claude 正在进行的一轮；Claude 已在收尾时会进入下一轮') : t('打断当前一轮后立即发送')
             const pending = delivering?.index === index && delivering.mode === mode
             return { label: pending ? (steer ? t('正在引导…') : t('正在插入…')) : steer ? t('引导') : t('插入'),

@@ -2,6 +2,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
 import { copyText } from '../../lib/clipboard'
 import { useTargets } from '../../store/targets'
 import { canRevealInExplorer, revealInExplorer } from '../explorer/revealInExplorer'
@@ -115,6 +116,33 @@ it('右键在资源管理器中定位，仅当前项目内的文件标签提供'
     expect(canRevealInExplorer).toHaveBeenCalledWith('local', '/other/b.ts')
     await act(() => items[0]!.click())
     expect(revealInExplorer).toHaveBeenCalledExactlyOnceWith('local', '/repo/a.ts')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('右键在系统文件管理器中显示，项目外的本机文件也提供，远程、沙箱和差异标签不提供', async () => {
+  const path = 'D:\\docs\\发布说明.md'
+  const tabs = [
+    createTab({ kind: 'file', targetId: 'local', path }, 'file'),
+    createTab({ kind: 'file', targetId: 'remote', path: '/repo/a.ts' }, 'remote'),
+    createTab({ kind: 'file', targetId: 'local', path: `${SANDBOX_IMAGE_ROOT}/a.md` }, 'sandbox'),
+    createTab({ kind: 'diff', targetId: 'local', cwd: '/repo', path: '/repo/a.ts' }, 'diff'),
+  ]
+  const openLocalPath = vi.fn(async () => 'revealed' as const)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('qn', { platform: 'win32', openLocalPath })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<FileTabs tabs={tabs} activeId={undefined} />))
+    const items = Array.from(host.querySelectorAll('[role="tab"]'), (tab) =>
+      Array.from(tab.parentElement!.querySelectorAll('button')).find((item) => item.textContent === '在文件资源管理器中显示'))
+    expect(items.map(Boolean)).toEqual([true, false, false, false])
+    await act(async () => items[0]!.click())
+    expect(openLocalPath).toHaveBeenCalledExactlyOnceWith(path, 'reveal')
   } finally {
     await act(() => root.unmount())
     host.remove()

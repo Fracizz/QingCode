@@ -1,7 +1,7 @@
 import { orderReferencedImages, terminalImageNames } from './attachmentText'
 import { t } from '../../protocol/src/i18n'
 import { isQueueMessage, isTerminalCompactCommand, isTerminalLiveText, terminalSkillInvocation } from '../../protocol/src/terminalChat'
-import type { TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
+import type { TerminalChatSkill, TerminalQueueItem, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
 import type { TerminalChatRpc, TerminalChatState } from './terminalChat'
 
 type Binding = { termId: string; sessionId: string }
@@ -26,12 +26,33 @@ function queueMessage(items: readonly TerminalQueueItem[]) {
   return { images, text: items.map((row) => row.text).filter(Boolean).join('\n\n') }
 }
 
-/** steerImages：目标支持带图引导。旧目标只能「插入」含图片的消息。技能须在空闲时单独提交，只能插入。 */
+/** steerImages：目标支持带图引导。旧目标只能「插入」含图片的消息。技能引导时改写成普通正文，见 terminalSkillSteerText。 */
 export function canSendTerminalQueueItem(item: TerminalQueueItem, mode: 'steer' | 'insert', steerImages = false, pathMessages = false) {
   const images = mode === 'insert' || steerImages
   if (item.images.length && images && !item.text.trim()) return true
-  if (mode === 'insert' && !item.images.length && terminalSkillInvocation(item.text)) return true
+  if (!item.images.length && terminalSkillInvocation(item.text)) return true
   return (images || !item.images.length) && isTerminalLiveText(queueMessage([item]).text, pathMessages)
+}
+
+/** 技能不能引导的原因。技能列表未加载或没有这一项时返回 undefined，由发送前重新读取的列表决定。 */
+export function terminalSkillSteerBlock(text: string, skills: readonly TerminalChatSkill[] | undefined): string | undefined {
+  const name = terminalSkillInvocation(text)
+  const skill = skills?.find((item) => item.name === name)
+  if (!skill || skill.modelInvocable) return undefined
+  return skill.modelInvocable === false
+    ? t('此技能只能由用户直接调用，不能引导。可用「插入」，或等本轮结束自动发送。')
+    : t('电脑上的服务版本不支持技能引导，更新后可用。现在可用「插入」，或等本轮结束自动发送。')
+}
+
+/**
+ * CLI 在运行中只会排队以 `/技能名` 开头的输入，本轮结束才执行。改写成普通正文才能送进当前轮，由 Claude 决定是否调用。
+ * 没有参数时在技能名后补字，避免光标停在技能名上触发 CLI 的补全。
+ */
+export function terminalSkillSteerText(text: string, skills: readonly TerminalChatSkill[] | undefined): string | undefined {
+  const name = terminalSkillInvocation(text)
+  if (!skills?.some((item) => item.name === name && item.modelInvocable)) return undefined
+  const skill = text.trim()
+  return skill === '/' + name ? t('请使用 {skill} 技能', { skill }) : t('请使用 {skill}', { skill })
 }
 
 const sameItems = (a: readonly TerminalQueueItem[], b: readonly TerminalQueueItem[]) => JSON.stringify(a) === JSON.stringify(b)

@@ -4,6 +4,7 @@ import { agentConfigEnv, parseAgentConfigDir } from '../../agentHost'
 import { asRecord } from '../../agentV2'
 import { resolveClaudeExecutable } from '../../claude/resolve'
 import { resolveCodexCliCommand, wrapCommand, type CodexHost } from '../../codexHost'
+import { withCompanionNode } from '../../nodePath'
 import { resolvePiExecutable } from '../../pi/resolve'
 
 type Command = { command: string; args: string[]; windowsVerbatimArguments?: boolean }
@@ -20,7 +21,7 @@ const RUNTIME_KEYS = {
 function run(spec: Command, env: NodeJS.ProcessEnv): Promise<Output | null> {
   return new Promise((resolve) => {
     const child = execFile(spec.command, spec.args, {
-      env,
+      env: withCompanionNode(env, spec.command),
       encoding: 'utf8',
       maxBuffer: 64 * 1024,
       timeout: TIMEOUT_MS,

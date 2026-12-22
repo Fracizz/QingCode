@@ -65,6 +65,21 @@ it('支持带图引导时发送并在按钮上显示进度，完成后恢复', a
   expect(button('引导')).toBeDefined()
 })
 
+it.each([
+  [undefined, true, ''],
+  [{ modelInvocable: true }, true, ''],
+  [{ modelInvocable: false }, false, '只能由用户直接调用'],
+  [{}, false, '不支持技能引导'],
+] as const)('技能 %j 能否引导：%s', async (skill, allowed, reason) => {
+  const sendQueuedItem = vi.fn().mockResolvedValue(true)
+  await act(() => root.render(<Harness state={working({ queueItems: [{ text: '/agent-cli-x 10.25', images: [] }],
+    skills: skill && [{ name: 'agent-cli-x', scope: 'user', description: '', ...skill }] })}
+    controller={{ sendQueuedItem } as unknown as TerminalChatController} />))
+  await act(() => button('引导').click())
+  expect(sendQueuedItem).toHaveBeenCalledTimes(allowed ? 1 : 0)
+  if (!allowed) expect(host.querySelector('[role="status"]')?.textContent).toContain(reason)
+})
+
 const menuItems = async () => {
   await act(() => host.querySelector('[aria-label="更多操作"]')!
     .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))

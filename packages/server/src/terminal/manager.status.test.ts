@@ -889,8 +889,8 @@ describe('Claude 状态 Hook', () => {
       expect(() => manager.chatInput(input)).toThrow()
       const list = await manager.chatRead({ ...binding, includeSkills: true })
       expect(list.skills).toEqual([
-        { name: 'personal', scope: 'user', description: 'test', multilineArgs: true },
-        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]', multilineArgs: true },
+        { name: 'personal', scope: 'user', description: 'test', multilineArgs: true, modelInvocable: true },
+        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]', multilineArgs: true, modelInvocable: false },
       ])
       for (const text of ['/login', '/hidden', '/unknown', '/qn-package /logout', '/qn-package\n/login', '/qn-package\x1b', '/model']) {
         expect(() => manager.chatInput({ ...input, text })).toThrow()

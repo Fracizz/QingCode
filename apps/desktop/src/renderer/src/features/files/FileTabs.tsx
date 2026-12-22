@@ -1,15 +1,17 @@
 import { useLayoutEffect, useRef } from 'react'
 import { FileDiff, FileText, Image as ImageIcon, TriangleAlert, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
-import { t } from '@qn/codex-client'
+import { sandboxRelativePath, t } from '@qn/codex-client'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { StatusDot } from '../../components/StatusDot'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
+import { isOnThisComputer } from '../../lib/webWorkbench'
 import { useTargets } from '../../store/targets'
 import { canRevealInExplorer, revealInExplorer } from '../explorer/revealInExplorer'
+import { openLocalPath, revealLabel } from '../workspace/openLocal'
 import { basename, fileKind } from './fileLinks'
 import { tabLabel, type Tab } from './filesModel'
 import { useFiles } from './filesStore'
@@ -23,6 +25,14 @@ function RevealTabItem({ tab }: { tab: Tab }) {
   if (tab.kind !== 'file' || !canRevealInExplorer(tab.targetId, tab.path)) return null
   return <ContextMenuItem onSelect={() => revealInExplorer(tab.targetId, tab.path)}>
     {t('在资源管理器中定位')}
+  </ContextMenuItem>
+}
+
+/** 在系统文件管理器中选中文件，不限当前项目；远程目标和对话沙箱里的文件不在这台电脑上，不提供。 */
+function SystemRevealTabItem({ tab }: { tab: Tab }) {
+  if (tab.kind !== 'file' || !isOnThisComputer(tab.targetId) || sandboxRelativePath(tab.path) !== null) return null
+  return <ContextMenuItem onSelect={() => void openLocalPath(tab.path, 'reveal')}>
+    {revealLabel(window.qn?.platform)}
   </ContextMenuItem>
 }
 
@@ -115,6 +125,7 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
               {!tab.review && <>
                 <ContextMenuSeparator />
                 <RevealTabItem tab={tab} />
+                <SystemRevealTabItem tab={tab} />
                 <ContextMenuItem onSelect={() => void copyWithNotice(basename(tab.path), t('已复制文件名'))}>
                   {t('复制文件名')}
                 </ContextMenuItem>

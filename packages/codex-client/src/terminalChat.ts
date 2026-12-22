@@ -1,5 +1,5 @@
 import { customAnswerEcho, decisionValueAllowed, terminalDecision, type TerminalDecisionView } from './terminalDecision'
-import { ChatQueue } from './terminalQueue'
+import { ChatQueue, terminalSkillSteerBlock, terminalSkillSteerText } from './terminalQueue'
 import { CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill,
   isTerminalDirective, isTerminalLiveText, terminalSkillInvocation, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { isTerminalForkPoint } from '../../protocol/src/agentTerminal'
@@ -2070,7 +2070,7 @@ export function createTerminalChat(
     if (live) {
       if (live === 'steer' && images.length && !state.steerImages) return false
       const imageOnly = images.length > 0 && !text.trim()
-      // 技能只能插入：中断并确认空闲后按技能单独提交，不能作为引导写进当前轮。
+      // 技能只有插入时按技能提交：中断并确认空闲后单独发送。引导排队的技能时，正文已改写成普通消息。
       const liveSkill = live === 'insert' && !images.length &&
         (queued ? !!terminalSkillInvocation(text) : isTerminalChatSkill(text, state.skills))
       if (!canLive() || (!imageOnly && !liveSkill && !isTerminalLiveText(text, state.pathMessages))) return false
@@ -2605,6 +2605,18 @@ export function createTerminalChat(
     }
   }
 
+  /** 引导排队中的技能：按最新技能列表核对后改写成普通正文，写进当前轮。 */
+  async function steerSkill(text: string, turn: string, options: Parameters<typeof submit>[1]) {
+    const writing = generation
+    await refresh(false, true)
+    if (disposed || !visible || generation !== writing || latest?.queueTurn !== turn) return false
+    const body = terminalSkillSteerText(text, state.skills)
+    if (body) return submit(body, options)
+    actionError = terminalSkillSteerBlock(text, state.skills) ?? t('技能已不可用，请重新选择或前往终端。')
+    update({ error: actionError })
+    return false
+  }
+
   function enqueue(text: string, images: string[] = []): boolean | Promise<boolean> {
     if (!state.canQueue || state.sending || queue.unverified ||
       !isQueueMessage(text, images, { allowSkill: state.queueSkills && isTerminalChatSkill(text, state.skills), allowCompact: state.queueCompact,
@@ -2774,8 +2786,12 @@ export function createTerminalChat(
     sendQueuedItem(index, version, mode) {
       const turn = latest?.queueTurn
       if (state.sending || !turn || !(mode === 'steer' ? state.canSteer : state.canInsert)) return false
-      return queue.sendItem(index, version, mode, (text, options) => latest?.queueTurn === turn
-        ? submit(text, { ...options, live: mode }) : Promise.resolve(false), !!state.steerImages, !!state.pathMessages)
+      return queue.sendItem(index, version, mode, (text, options) => {
+        if (latest?.queueTurn !== turn) return Promise.resolve(false)
+        const live = { ...options, live: mode }
+        return mode === 'steer' && !options.images.length && terminalSkillInvocation(text)
+          ? steerSkill(text, turn, live) : submit(text, live)
+      }, !!state.steerImages, !!state.pathMessages)
     },
     removeQueued(index) {
       if (!state.sending) void queue.remove(index)

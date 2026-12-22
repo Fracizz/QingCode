@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { AgentHostError } from '../agentHost'
+import { expandAgentPath } from '../agentPath'
+import { withCompanionNode } from '../nodePath'
 
 export interface ClaudeExecutable {
   path: string
@@ -46,7 +48,7 @@ export function claudeCandidates(
   explicit?: string,
   env: ClaudeResolveEnv = defaultClaudeResolveEnv(),
 ): string[] {
-  if (explicit) return [explicit]
+  if (explicit) return [expandAgentPath(explicit, env.home, env.platform)]
   const win = env.platform === 'win32'
   const p = win ? path.win32 : path.posix
   const names = win ? ['claude.exe', 'claude'] : ['claude']
@@ -88,6 +90,7 @@ export function readClaudeVersion(file: string): string {
   try {
     const result = spawnSync(file, ['--version'], {
       encoding: 'utf8',
+      env: withCompanionNode(process.env, file),
       timeout: VERSION_TIMEOUT_MS,
       windowsHide: true,
     })

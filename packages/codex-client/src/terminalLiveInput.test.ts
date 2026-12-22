@@ -206,7 +206,7 @@ it.each(['可用', '已移除', '中断后移除'])('从输入框插入技能：
   const skills = [{ name: 'agent-cli-x', scope: 'user' as const, description: '' }]
   const { chat, page, calls, state } = await working({ skills })
   await chat.loadSkills?.()
-  // 技能不能写进当前轮。
+  // 输入框里的技能不能直接写进当前轮，只有队列行会改写后引导。
   expect(await chat.steer?.(text)).toBe(false)
   if (reason === '已移除') page.skills = []
   const result = chat.insert?.(text)
@@ -223,11 +223,12 @@ it.each(['可用', '已移除', '中断后移除'])('从输入框插入技能：
   chat.dispose()
 })
 
-it('队列行可插入技能并只移除该条，不能引导', async () => {
+it('队列行可插入技能并只移除该条', async () => {
   const item = { text: '/agent-cli-x 10.25 proxy 加速', images: [] }
   const keep = { text: '保留', images: [] }
   expect(canSendTerminalQueueItem(item, 'insert')).toBe(true)
-  expect(canSendTerminalQueueItem(item, 'steer', true, true)).toBe(false)
+  expect(canSendTerminalQueueItem(item, 'steer', true, true)).toBe(true)
+  expect(canSendTerminalQueueItem({ text: '/compact', images: [] }, 'steer', true, true)).toBe(false)
   expect(canSendTerminalQueueItem({ text: '/compact', images: [] }, 'insert')).toBe(false)
   let snapshot: TerminalQueueSnapshot = { version: 'v0', items: [keep, item], turn: 'original', sharedTurn: true, itemDelivery: true, skillDelivery: true }
   const queue = async (p: TerminalQueueParams) => {
@@ -248,6 +249,42 @@ it('队列行可插入技能并只移除该条，不能引导', async () => {
   expect(calls).toEqual(['insert', 'skill', 'submit'])
   expect(state().queueItems).toEqual([keep])
   expect(state().error).toBeNull()
+  chat.dispose()
+})
+
+it.each([
+  ['/agent-cli-x 10.25 参考原始安装包', true, '请使用 /agent-cli-x 10.25 参考原始安装包'],
+  ['/agent-cli-x', true, '请使用 /agent-cli-x 技能'],
+  ['/agent-cli-x', false, '只能由用户直接调用'],
+  ['/agent-cli-x', undefined, '不支持技能引导'],
+  ['/removed', true, '技能已不可用'],
+] as const)('队列行引导技能 %s（模型可调用：%s）', async (text, modelInvocable, expected) => {
+  const { chat, page, calls, state } = await working({ skills: [{ name: 'agent-cli-x', scope: 'user', description: '',
+    ...(modelInvocable === undefined ? {} : { modelInvocable }) }],
+    queue: { version: 'v0', items: [{ text, images: [] }, { text: '保留', images: [] }], turn: 'original', sharedTurn: true, itemDelivery: true, skillDelivery: true } },
+  '', undefined, async (p) => ({ version: p.version + '1', sharedTurn: true, itemDelivery: true, skillDelivery: true,
+    items: p.action === 'complete' ? [{ text: '保留', images: [] }] : [{ text, images: [] }, { text: '保留', images: [] }],
+    turn: 'original', ...(p.action === 'claimItem' ? { busy: true as const, claimed: 0 } : {}) }))
+  const sent = chat.sendQueuedItem?.(0, state().queueVersion!, 'steer')
+  await vi.advanceTimersByTimeAsync(200)
+  if (!expected.startsWith('请使用')) {
+    expect(await sent).toBe(false)
+    expect(calls).toEqual([])
+    expect(state().error).toContain(expected)
+    // 未写入终端，仍按原轮等本轮结束自动发送。
+    expect(state().queueItems).toHaveLength(2)
+    expect(state().queuePaused).toBe(false)
+    chat.dispose()
+    return
+  }
+  expect(state().submission?.item).toMatchObject({ text: expected })
+  page.queue = undefined
+  page.after = 'queued'
+  page.enqueueDigest = 'digest'
+  await vi.advanceTimersByTimeAsync(350)
+  expect(await sent).toBe(true)
+  expect(calls).toEqual(['steer', 'submit'])
+  expect(state().queueItems).toEqual([{ text: '保留', images: [] }])
   chat.dispose()
 })
 

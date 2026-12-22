@@ -51,6 +51,8 @@ export type TerminalChatSkill = {
   argumentHint?: string
   /** 目标会把技能名与参数分开粘贴，参数可以换行。旧服务只接受单行参数。 */
   multilineArgs?: true
+  /** Claude 能否自行调用，决定技能可否改写成普通正文引导。旧服务不提供此项。 */
+  modelInvocable?: boolean
 }
 /** term.chatChanged 只唤醒绑定的终端视图，正文仍走已授权的 chatRead。 */
 export type TerminalChatChangedEvt = { termId: string; sessionId: string }
