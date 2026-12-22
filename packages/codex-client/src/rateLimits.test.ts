@@ -13,12 +13,16 @@ import {
   remainingWindowParts,
   emptySnapshot,
   formatReset,
+  formatResetShort,
   mergeSnapshot,
+  cachedQuotaReadAt,
   nextQuotaReading,
   parseQuotaReadings,
   pickAccount,
   pickClaudeSnapshot,
   pickSnapshot,
+  quotaForecastText,
+  quotaPace,
   remainingQuotaPercent,
   severity,
   severityForPercent,
@@ -297,6 +301,81 @@ describe('formatReset', () => {
   })
 })
 
+describe('formatResetShort', () => {
+  const at = (day: number, hour: number, minute: number) => new Date(2026, 0, day, hour, minute).getTime() / 1000
+  it('一天内写倒计时，更久写日期，已过或未知时不误报', () => {
+    const now = at(2, 16, 27)
+    expect(formatResetShort(at(2, 18, 40), now * 1000)).toBe('2 小时 13 分后')
+    expect(formatResetShort(at(3, 20, 0), now)).toBe('明天 20:00')
+    expect(formatResetShort(at(6, 9, 5), now)).toBe('1月6日 09:05')
+    expect(formatResetShort(at(2, 15, 40), now)).toBe('待刷新')
+    expect(formatResetShort(null, now)).toBe('')
+  })
+})
+
+describe('quotaPace', () => {
+  const start = 1_800_000_000
+  const hour = 3600
+  const reset = start + 5 * hour
+  const fiveHours = (usedPercent: number) => makeWindow(usedPercent, { windowDurationMins: 300, resetsAt: reset })
+  const at = (hours: number) => (start + hours * hour) * 1000
+
+  it('比较用量与时间进度，用得偏快时给出预计用完的时间', () => {
+    const fast = quotaPace(fiveHours(60), at(2), at(2))!
+    expect(fast).toMatchObject({ timeRemainingPercent: 60, pace: 'fast' })
+    expect(fast.exhaustsAt).toBeCloseTo(start + 2 * hour + 4800)
+    expect(quotaForecastText(fast, at(2))).toBe('按目前用量约 1 小时 20 分后用完')
+    const slow = quotaPace(fiveHours(20), at(2), at(2))
+    expect(slow).toEqual({ timeRemainingPercent: 60, pace: 'slow', exhaustsAt: null })
+    expect(quotaForecastText(slow, at(2))).toBe('按目前用量可用到重置')
+    expect(quotaPace(fiveHours(0), at(2), at(2))).toMatchObject({ pace: 'slow', exhaustsAt: null })
+  })
+
+  it('用量与时间接近时不给结论', () => {
+    for (const used of [38, 40, 42]) {
+      const pace = quotaPace(fiveHours(used), at(2), at(2))
+      expect(pace?.pace).toBe('normal')
+      expect(quotaForecastText(pace, at(2))).toBeNull()
+    }
+    expect(quotaPace(fiveHours(42), at(2), at(2))?.exhaustsAt).toBeLessThan(reset)
+    expect(quotaPace(fiveHours(40), at(2), at(2))?.exhaustsAt).toBeNull()
+  })
+
+  it('按读数时刻算速度，读数过久或没有时间时不比较', () => {
+    const later = quotaPace(fiveHours(60), at(2), at(2.25))!
+    expect(later.timeRemainingPercent).toBeCloseTo(55)
+    expect(later.exhaustsAt).toBeCloseTo(start + 2 * hour + 4800)
+    expect(quotaForecastText(later, at(2.25))).toBe('按目前用量约 1 小时 5 分后用完')
+    expect(quotaPace(fiveHours(60), at(2), at(2.6))).toBeNull()
+    expect(quotaPace(fiveHours(60), null, at(2))).toBeNull()
+    const weekly = makeWindow(30, { windowDurationMins: 10_080, resetsAt: start + 168 * hour })
+    expect(quotaPace(weekly, at(60), at(61.9))).not.toBeNull()
+    expect(quotaPace(weekly, at(60), at(62.1))).toBeNull()
+    // 推算的用完时间已过但额度还在，说明速度变了，不再预测。
+    const passed = quotaPace(fiveHours(95), at(2), at(2.2))
+    expect(passed).toMatchObject({ pace: 'fast', exhaustsAt: null })
+    expect(quotaForecastText(passed, at(2.2))).toBeNull()
+  })
+
+  it('窗口刚开始或额度用尽时只给时间进度', () => {
+    expect(quotaPace(fiveHours(10), at(0.2), at(0.2))).toEqual({ timeRemainingPercent: 96, pace: null, exhaustsAt: null })
+    expect(quotaPace(fiveHours(10), at(0.25), at(0.25))?.pace).toBe('fast')
+    const used = quotaPace(fiveHours(100), at(2), at(2))
+    expect(used).toEqual({ timeRemainingPercent: 60, pace: null, exhaustsAt: null })
+    expect(quotaForecastText(used, at(2))).toBeNull()
+  })
+
+  it('缺字段、已重置或时间超出窗口时返回 null', () => {
+    expect(quotaPace(null, at(2), at(2))).toBeNull()
+    expect(quotaPace(makeWindow(20, { resetsAt: reset }), at(2), at(2))).toBeNull()
+    expect(quotaPace(makeWindow(20, { windowDurationMins: 300 }), at(2), at(2))).toBeNull()
+    expect(quotaPace(fiveHours(20), at(4.9), at(5))).toBeNull()
+    expect(quotaPace(fiveHours(20), at(-0.5), at(-0.5))).toBeNull()
+    // 两台设备的时钟差几秒时仍按完整窗口处理。
+    expect(quotaPace(fiveHours(20), at(-0.01), at(-0.01))?.timeRemainingPercent).toBe(100)
+  })
+})
+
 describe('pickAccount', () => {
   it('提取 ChatGPT 账号邮箱与套餐', () => {
     expect(
@@ -351,6 +430,13 @@ describe('Claude 额度窗口', () => {
     expect(claudeHasWindows(snap({ limitId: 'claude', primary: makeWindow(90) }))).toBe(false)
     expect(claudeHasWindows(snap({ limitId: 'claude-sdk-windows' }))).toBe(false)
   })
+})
+
+it('缓存读数按产生时间比较，Claude 未上报时间时不比较', () => {
+  const snapshot = pickSnapshot({ primary: { usedPercent: 30 } })!
+  expect(cachedQuotaReadAt('codex', { snapshot, updatedAt: 2 })).toBe(2)
+  expect(cachedQuotaReadAt('claude', { snapshot: { ...snapshot, observedAt: 1 }, updatedAt: 2 })).toBe(1)
+  expect(cachedQuotaReadAt('claude', { snapshot, updatedAt: 2 })).toBeNull()
 })
 
 it('重置卡随额度缓存，额度推送不覆盖已读到的卡，旧缓存视为没有读过', () => {

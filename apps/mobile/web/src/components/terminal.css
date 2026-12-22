@@ -32,6 +32,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  position: relative;
 }
 
 .qn-terminal-panel > * { flex-shrink: 0; }
@@ -87,7 +88,7 @@
   min-width: 0;
   min-height: 44px;
   gap: 6px;
-  border-radius: 12px;
+  border-radius: var(--qn-radius);
   padding-inline: 6px 8px;
   font-weight: 600;
 }
@@ -132,7 +133,7 @@
   height: 34px;
   gap: 2px;
   padding-inline: 2px;
-  border-radius: 12px;
+  border-radius: 999px;
   background: var(--color-qn-segment-track);
 }
 
@@ -141,8 +142,8 @@
   min-height: 30px;
   min-width: 44px;
   gap: 5px;
-  padding: 0 10px;
-  border-radius: 10px;
+  padding: 0 11px;
+  border-radius: 999px;
   color: var(--color-qn-muted);
   font-size: 13px;
   white-space: nowrap;
@@ -161,22 +162,38 @@
   font-weight: 600;
 }
 
-/* 窄屏保留两个文字标签和项目名，去掉重复的终端图标。 */
-@media (max-width: 460px) {
-  .qn-terminal-stage > .qn-chat-header:has(> .qn-terminal-views) {
-    gap: 4px;
-    padding-inline: 8px;
-  }
-  .qn-terminal-toolbar:has(.qn-terminal-views) { gap: 2px; }
-  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker {
-    padding-inline: 4px;
-    gap: 3px;
-  }
-  .qn-terminal-toolbar:has(.qn-terminal-views) .qn-terminal-picker > svg:first-child,
-  .qn-terminal-views svg { display: none; }
-  .qn-terminal-views { grid-template-columns: repeat(2, auto); }
-  .qn-terminal-views .qn-button { padding-inline: 5px; }
+/* 窄屏的视图切换：悬浮在右上区域，可拖动，高于终端滚动条和跳转按钮。 */
+.qn-view-float {
+  position: absolute;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-qn-status-dock) 88%, transparent);
+  box-shadow: var(--qn-float-shadow);
+  color: var(--color-qn-text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized), opacity var(--qn-motion-medium) ease;
 }
+.qn-view-float:has(> span) { padding-inline: 14px; }
+.qn-view-float:active { background: var(--color-qn-status-dock); }
+.qn-view-float[data-dragging] { transition: none; }
+/* 聊天查找栏占用同一区域，查找期间收起，避免挡住它的按钮。 */
+.qn-terminal-panel:has(> .qn-terminal-stage > .qn-chat-surface:not([data-covered]) .qn-chat-find) > .qn-view-float { display: none; }
+/* 贴边时一直半隐藏，图标左移到露出的部分；滑动内容时再变淡。 */
+.qn-view-float > svg { transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized); }
+.qn-view-float[data-docked] { opacity: 0.8; }
+.qn-view-float[data-docked] > svg { transform: translateX(-8px); }
+.qn-view-float[data-tucked] { opacity: 0.45; }
 
 .qn-terminal-panel > .qn-terminal-stage {
   position: relative;

@@ -29,7 +29,7 @@
 | [T43](tasks/T43-desktop-composer-shortcuts.md) | 电脑端输入框快捷标签 | 已实现，自动化与 Electron 渲染层验收通过，待 Windows 实机验收 |
 | [T42](tasks/T42-offline-tool-plugins.md) | ripgrep、ccusage 离线包制作、导入与目标安装，ccusage 用量读取 | 已实现；待多平台安装、GitHub 附件发布和实际报表验收 |
 | [T44](tasks/T44-idle-quota.md) | Codex 按活动读取额度，Claude 优先使用推送并按需补查 | 待真机验收 |
-| [T45](tasks/T45-mobile-web.md) | iPhone Safari 手机网页版与登录 | 待实机验收局域网 HTTP 登录、键盘、换网和添加到主屏幕 |
+| [T45](tasks/T45-mobile-web.md) | iPhone Safari 手机网页版与登录、浏览器完整工作台 | 待实机验收局域网 HTTP 登录、键盘、换网和添加到主屏幕，以及经 HTTPS 和 Hub 使用完整工作台 |
 | [T46](tasks/T46-mcp-and-plugins.md) | MCP 会话详情、Codex 插件清单和离线工具状态 | 已实现；待多平台实机验收 |
 | [T47](tasks/T47-paseo-workspace-and-agent-controls.md) | 待处理、worktree、差异批注、命名预设及三种 Agent 的公开操作 | 待 Windows、SSH 和手机联动验收 |
 | [T48](tasks/T48-composer-input-history.md) | 桌面和手机的纯文本输入历史 | 已实现，待 Windows、Android、iPhone Safari 实机验收 |
@@ -69,7 +69,7 @@ Agent 交互使用厂商官方公开且适用于当前场景的能力。Claude �
 2. 文件面板实现为右侧停靠栏，与对话并排、可收起。
 3. Git 推送、拉取只用目标机已有凭据（ssh-agent、credential helper），`GIT_TERMINAL_PROMPT=0` 加 `BatchMode=yes` 快速失败，返回 `auth_required`。
 4. 终端：Linux 远端用 Python PTY 或 `script` 兜底。Windows 可用 PowerShell 宿主调用系统 ConPTY，本机 x64 Electron daemon 可优先加载随包提供的预编译模块。
-5. 手机只提供只读的文件浏览、搜索、下载及对话内查看；文件与 Git 写操作只在桌面。
+5. 手机只提供只读的文件浏览、搜索、下载及对话内查看；文件与 Git 写操作只在桌面界面，包括单独授权后在浏览器中打开的完整工作台。
 6. 桌面启动时随目标连接预取模型列表，两端复用目标服务的结果。pi 首次没有缓存时，通过官方离线 RPC 读取模型与默认推理强度，关闭工具和扩展，不创建持久会话；正式会话就绪后补齐扩展提供的模型。两端复用同一运行进程最近 15 秒内成功取得的完整模型表，进程或已知模型状态变化时重新读取。
 7. 两端运行中发送默认排队，可改为引导或打断后发送（T40）。
 

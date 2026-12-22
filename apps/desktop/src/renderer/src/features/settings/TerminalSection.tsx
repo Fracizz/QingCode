@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { AGENT_CAPABILITIES, agentConversationMode } from '@qn/protocol'
-import { preferredTerminalView, t } from '@qn/codex-client'
+import { t } from '@qn/codex-client'
 import type { AgentPrefs, SettingsAgentKind } from '../../../../shared/backendApi'
 import { Checkbox } from '../../components/ui'
 import { targetDisplayName } from '../../components/targetName'
@@ -33,7 +33,7 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
   }
 
   const gpu = resolveTerminalGpuAcceleration(settings.general.terminalGpuAcceleration)
-  const showTargetRows = visible('terminalMode') || visible('terminalView') || visible('terminalPrewarm') || visible('terminalHibernate')
+  const showTargetRows = visible('terminalMode') || visible('terminalPrewarm') || visible('terminalHibernate')
 
   return (
     <div>
@@ -75,20 +75,6 @@ export function TerminalSection({ visible }: { visible: (itemId: string) => bool
                   )
                 })}
               </div>
-            </SettingRow>
-          )}
-          {visible('terminalView') && AGENT_CAPABILITIES.claude.terminalChat && (
-            <SettingRow {...settingText('terminalView')} controlClassName="sm:w-auto">
-              <Segmented
-                ariaLabel={settingText('terminalView').title}
-                value={preferredTerminalView('claude', agentPrefs(settings, target.id, 'claude').terminalView)}
-                options={[
-                  { value: 'terminal', label: t('终端'), disabled: !settingsLoaded },
-                  { value: 'chat', label: t('终端聊天'), disabled: !settingsLoaded },
-                  { value: 'sdk', label: 'SDK', disabled: !settingsLoaded || !AGENT_CAPABILITIES.claude.sdkChat },
-                ]}
-                onChange={(value) => patchAgent(target.id, 'claude', { terminalView: value === 'sdk' || value === 'chat' ? value : 'terminal' })}
-              />
             </SettingRow>
           )}
           {visible('terminalPrewarm') && (

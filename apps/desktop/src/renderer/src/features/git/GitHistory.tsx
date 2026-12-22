@@ -12,13 +12,16 @@ import { EmptyState, ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { RefreshIcon } from '../../components/LoadingIcon'
 import { cn } from '../../lib/cn'
 import { openDiff } from '../workspace/openers'
+import { GitCommitRefs } from './GitCommitRefs'
 import { GitHistoryGraph, MAX_GRAPH_LANES } from './GitHistoryGraph'
 import {
+  commitRefLabel,
   describeGitError,
   formatRelativeTime,
   joinRepoPath,
   repoKey,
   shortHash,
+  sortCommitRefs,
   statusInfo,
   type StatusTone,
 } from './gitModel'
@@ -179,6 +182,12 @@ const CommitRow = memo(function CommitRow({
     ? t('父提交 {hashes}', { hashes: item.parents.map((hash) => shortHash(hash)).join(', ') })
     : null
   const incomplete = graphRow?.parents.some((parent) => parent.state !== 'connected')
+  // 标记可能被截断或收成 +N，键盘和读屏用户从整行的说明里获取完整名称。
+  const description = [
+    ...sortCommitRefs(item.refs ?? []).map(commitRefLabel),
+    parents,
+    parents && incomplete && t('虚线表示父提交连线尚未完整显示'),
+  ].filter(Boolean).join('\n')
   return (
     <div className="flex px-1">
       {graphRow && <GitHistoryGraph row={graphRow} laneCount={laneCount} />}
@@ -188,27 +197,26 @@ const CommitRow = memo(function CommitRow({
           className="flex w-full items-start gap-1.5 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
           onClick={() => void onToggle(item.hash)}
           aria-expanded={open}
-          aria-describedby={parents ? descriptionId : undefined}
-          data-qn-tip={[item.hash, parents, incomplete && t('虚线表示父提交连线尚未完整显示')].filter(Boolean).join('\n')}
+          aria-describedby={description ? descriptionId : undefined}
+          data-qn-tip={description ? `${item.hash}\n${description}` : item.hash}
         >
           {open ? (
             <ChevronDown size={13} className="mt-0.5 shrink-0 text-qn-dim" />
           ) : (
             <ChevronRight size={13} className="mt-0.5 shrink-0 text-qn-dim" />
           )}
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-ui-sm leading-5 text-qn-text">{item.subject}</span>
+          <span className="@container min-w-0 flex-1">
+            <span className="flex items-center gap-1.5 text-ui-sm leading-5 text-qn-text">
+              {item.refs && <GitCommitRefs refs={item.refs} />}
+              <span className="min-w-0 truncate">{item.subject}</span>
+            </span>
             <span className="mt-0.5 flex items-center justify-between gap-2 text-ui-xs leading-4 text-qn-dim">
               <span className="min-w-0 truncate">{item.author} · {formatRelativeTime(item.date)}</span>
               <span className="shrink-0 font-mono">{shortHash(item.hash)}</span>
             </span>
           </span>
         </button>
-        {parents && (
-          <span id={descriptionId} className="sr-only">
-            {parents} {incomplete && t('虚线表示父提交连线尚未完整显示')}
-          </span>
-        )}
+        {description && <span id={descriptionId} className="sr-only">{description}</span>}
 
         {open && (
           <div className="ml-5 border-l border-qn-border pl-2">

@@ -153,11 +153,14 @@ it('打开有新结果的会话后移除未读图标，同时保留当前会话�
   try {
     await act(() => render(false))
     expect(host.querySelector('[aria-label="有新结果"] svg.lucide-circle-check')).toBeTruthy()
+    // 完成通知据此判断侧栏是否已标出结果，当前行不显示标记，也就不带该属性。
+    expect(host.querySelector(`[data-result-row="${targetId}/${key}"]`)).toBeTruthy()
     expect(host.querySelector('button')?.textContent).toBe(thread.title)
 
     await act(() => host.querySelector('button')!.click())
     expect(open).toHaveBeenCalledExactlyOnceWith(thread.id, thread.agent)
     expect(host.querySelector('button[aria-current="true"]')).toBeTruthy()
+    expect(host.querySelector('[data-result-row]')).toBeNull()
     expect(host.querySelector('[role="img"]')).toBeNull()
 
     await act(() => render(false))

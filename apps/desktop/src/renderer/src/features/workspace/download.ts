@@ -2,6 +2,7 @@ import { t, translateMessage } from '@qn/codex-client'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { detectPathStyle, relativePath } from '../explorer/treeModel'
 import { useTargets } from '../../store/targets'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 
 const pending = new Set<string>()
 
@@ -14,7 +15,8 @@ export async function downloadProjectFile(targetId: string, root: string, path: 
     if (detectPathStyle(root) === 'posix' && path.includes('\\')) throw new Error(t('下载接口不支持文件名中的反斜杠'))
     const relative = relativePath(root, path).replaceAll('\\', '/')
     if (await window.qn.downloadFile(targetId, root, relative, openAfterDownload, onProgress)) {
-      useTargets.setState({ notice: openAfterDownload ? t('已下载并打开 {path}', { path: relative }) : t('已下载 {path}', { path: relative }) })
+      // 浏览器只能保存文件，由用户自己打开。
+      useTargets.setState({ notice: openAfterDownload && !isWebWorkbench() ? t('已下载并打开 {path}', { path: relative }) : t('已下载 {path}', { path: relative }) })
     }
   } catch (error) {
     // Electron 会给主进程抛出的错误加前缀，去掉后才能整句匹配译文。

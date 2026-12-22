@@ -6,7 +6,7 @@ import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPrevie
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { addMarkdownSourceLines, markdownSourceStart, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { addHeadingIds } from '@qn/codex-client/browser/markdownHeadings'
-import { markdownFileHtml } from '../markdownFileHtml'
+import { markdownFileHtml } from '@qn/codex-client/browser/markdownFileHtml'
 import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { MessageLink } from './MessageLink'
@@ -35,7 +35,7 @@ const LinkedContentContext = createContext(false)
 const MarkdownPreviewContext = createContext(false)
 const RASTER_IMAGE_URL = /^data:image\/(?:jpeg|png|gif|webp);base64,/i
 const WEB_IMAGE_URL = /^(?:https?:)?\/\//i
-const MESSAGE_IMAGE_CLASS = 'max-h-36 max-w-full rounded-lg object-contain'
+const MESSAGE_IMAGE_CLASS = 'max-h-36 max-w-full rounded-xl object-contain'
 
 export function canPreviewMessageImage(src: string): boolean {
   return WEB_IMAGE_URL.test(src) || RASTER_IMAGE_URL.test(src)
@@ -242,8 +242,9 @@ function markdownComponents(actions: FileActions | null, fileContainer?: FileCon
           <table {...props} className="my-2 w-full border-collapse text-xs">{children}</table>
         </div>
       ),
-      th: ({ children }) => <th className="border border-qn-divider px-2 py-1 text-left">{children}</th>,
-      td: ({ children }) => <td className="border border-qn-divider px-2 py-1">{children}</td>,
+      // 其余属性带着列对齐和合并单元格，丢掉后右对齐的数字列会变成左对齐。
+      th: ({ node: _node, ...props }) => <th {...props} className="border border-qn-divider px-2 py-1 text-left" />,
+      td: ({ node: _node, ...props }) => <td {...props} className="border border-qn-divider px-2 py-1" />,
     }),
   }
 }

@@ -8,7 +8,7 @@ import { useConnectionWarning } from '../calmWarning'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
-import { useApp } from '../store'
+import { syncTerminalNotifications, useApp } from '../store'
 import { backgroundTerminal, focusTerminal, openProjectTerminal, opensNewSession, useTerminalLaunch, type MobileTerminalLaunch } from '../terminalLaunch'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { queuedTerminalDraft, type TerminalChatDraft } from '../terminalChatDraft'
@@ -19,6 +19,7 @@ import { refreshTerminalWorkspace } from '../workspace'
 import { ChatHeader } from './ChatSurface'
 import { SearchField } from './SearchField'
 import { TerminalScreen } from './TerminalScreen'
+import { TerminalViewFloat, useNarrowTerminal } from './TerminalViewFloat'
 import { useSwipeAction } from './useSwipeAction'
 import { Button, Dialog, LaunchWait, Loading, LoadingIcon, Note } from './ui'
 
@@ -78,10 +79,12 @@ function TerminalOption({ item, title, shell, managing, checked, selected, seen,
   )
 }
 
-/** 全屏项目终端在聊天和原始终端的顶栏复用同一组视图切换按钮。 */
+/** 全屏项目终端的聊天和原始终端共用视图切换：窄屏用悬浮按钮，把顶栏让给标题；较宽时用顶栏分段。 */
 export function TerminalPanel({ project, launch, opening, focus, startedAt, background = false, onClosePage }: {
   project: Project; launch?: MobileTerminalLaunch; opening?: Promise<TermOpenResult>; focus?: string; startedAt?: number; background?: boolean; onClosePage?: () => void
 }) {
+  const panel = useRef<HTMLElement>(null)
+  const narrow = useNarrowTerminal()
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
   const connectionWarning = useConnectionWarning()
@@ -181,6 +184,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     const revision = openRevision.current
     setLoadingList(true)
     void projectRpc<{ terminals: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId).then((result) => {
+      if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals)
       // 重连时可能同时查列表和启动终端。较早的列表不能覆盖已打开的新终端。
       if (!current) return
       if (revision !== openRevision.current) {
@@ -436,7 +440,8 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
   const visibleIds = visibleTerms.map(({ item }) => item.termId)
   const allPicked = visibleIds.length > 0 && visibleIds.every((id) => picked.includes(id))
   const newTerminal = () => { if (launchable.length) setSheet('new'); else void open() }
-  const viewSwitch = chatKey && chatView !== 'unsupported'
+  const canSwitchView = !!chatKey && chatView !== 'unsupported'
+  const viewSwitch = canSwitchView && !narrow
     ? <div className="qn-terminal-views" role="group" aria-label={t('终端视图')}>
       <Button variant="ghost" aria-pressed={showChat} onClick={() => chooseView('chat')}>
         <MessagesSquare size={15} aria-hidden />{t('聊天')}
@@ -458,7 +463,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     </>} />
 
   return (
-    <section className="qn-terminal-panel" data-chat={showChat ? '' : undefined}>
+    <section ref={panel} className="qn-terminal-panel" data-chat={showChat ? '' : undefined}>
       {!showChat && <div className="qn-terminal-toolbar" role="group" aria-label={t('项目终端')}>
         {selected
           ? <Button variant="ghost" className="qn-terminal-picker" aria-label={t('切换终端')} aria-haspopup="dialog" aria-expanded={sheet === 'switch'}
@@ -574,7 +579,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
           sessionId: chatSessionId, visible: showChat, draft: activeDraft,
           setDraft: (update) => setChatDrafts((current) => ({ ...current, [chatKey]: update(current[chatKey] ?? seedDraft ?? restored ?? { text: '', images: [] }) })),
           onTerminal: () => chooseView('terminal'), onUnsupported: () => chooseView('unsupported'),
-          onContinueInNewChat: fork ? () => void open(fork, 'chat') : undefined,
+          onContinueInNewChat: fork ? (forkAt) => void open(forkAt ? { ...fork, forkAt } : fork, 'chat') : undefined,
           queueNewChat: {
             start: canOpen && selectedAgent && launchable.includes(selectedAgent.kind)
               ? (item) => void open(newTerminalConversation(selectedAgent.kind, 'chat'), 'chat', queuedTerminalDraft(item)) : undefined,
@@ -582,6 +587,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
           },
           onStartupSettled: newChatTermId === selected.termId ? finishChatStartup : undefined,
         } : undefined} />}
+      {canSwitchView && narrow && desktopId && !waitingForNewChat && <TerminalViewFloat key={chatKey} panel={panel} view={showChat ? 'chat' : 'terminal'} onChange={chooseView} />}
       {waitingForNewChat && <LaunchWait text={t('新建等待中')} since={newChatSince} onBack={onClosePage} />}
     </section>
   )

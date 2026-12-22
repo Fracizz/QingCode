@@ -10,6 +10,7 @@ import { friendlyError } from '../../lib/errors'
 import { AgentPluginsSection } from './AgentPluginsSection'
 import { PluginDistributionDialog, type OfflinePackage } from './PluginDistributionDialog'
 import { useTargets } from '../../store/targets'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 import { TargetPicker, useSettingsTarget } from './fields'
 
 const sourceLabel = (status: RgPluginStatus, tool: OfflinePluginTool): string => {
@@ -53,7 +54,7 @@ export function PluginsSection({ visible }: { visible: (itemId: string) => boole
   return (
     <div className="@container space-y-4">
       <TargetPicker targets={targets} value={id} onChange={select}>
-        {(showRg || showCcusage) && <button type="button" className="qn-button-subtle" disabled={importing} onClick={() => void importPackage()}>
+        {(showRg || showCcusage) && !isWebWorkbench() && <button type="button" className="qn-button-subtle" disabled={importing} onClick={() => void importPackage()}>
           {t('导入离线包')}
         </button>}
       </TargetPicker>

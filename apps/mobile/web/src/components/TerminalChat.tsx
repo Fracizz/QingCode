@@ -4,13 +4,15 @@ import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from '
 import { useTerminalHistoryFill } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalHistoryFill'
 import { useTerminalHistory } from '../../../../desktop/src/renderer/src/features/terminal/TerminalHistoryActions'
 import { useRevisionSlashDraft } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
+import { terminalDelivery } from '../../../../desktop/src/renderer/src/features/terminal/terminalDelivery'
 import { TerminalCommandPanel } from '../../../../desktop/src/renderer/src/features/terminal/TerminalCommandPanel'
+import { useTerminalBackgroundTasks } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalBackgroundTasks'
 import { Composer } from './Composer'
 import {
-  isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
+  backgroundTaskKey, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
-  isQueueMessage, isTerminalQuestion, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
-  takeTerminalDraft, terminalForkReplyId, terminalPermissionLabel, terminalSubmittingId,
+  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
+  takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
@@ -36,10 +38,12 @@ import { toast } from '../toast'
 import type { Project } from '../types'
 import { TranscriptRows } from './ChatTranscript'
 import { canPreviewMessageImage } from './MessageMarkdown'
-import { StatusButtons } from './StatusDock'
-import { usePendingAttention } from './pendingCards'
+import { BackgroundTasksSheet, BackgroundTasksStrip } from './BackgroundTasks'
+import { ApprovalDock } from './PendingApprovals'
+import { RunStrip } from './RunStrip'
+import { TurnSummary } from './TurnSummary'
 import type { FileActions } from './MessageItem'
-import { Loading, Note, ReplyProgress } from './ui'
+import { Loading, Note } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const emptyDraft: TerminalChatDraft = { text: '', images: [] }
@@ -47,7 +51,7 @@ const emptyItems: ItemView[] = []
 
 export function TerminalChat({
   desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, subscribeScreen, draft = emptyDraft, setDraft, input,
-  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, queueNewChat, onStartupSettled, uploading, pickImages, uploadImages,
+  historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, queueNewChat, onStartupSettled, uploading, pickImages, onFiles, uploadImages,
 }: {
   openFind: RefObject<(() => void) | null>
   historyScope: string
@@ -70,11 +74,13 @@ export function TerminalChat({
   onTerminal: () => void
   onUnsupported: () => void
   onHistoryReady: (sessionId: string | undefined) => void
-  onContinueInNewChat?: () => void
+  onContinueInNewChat?: (forkAt?: string) => void
   queueNewChat?: TerminalQueueNewChat
   onStartupSettled?: () => void
   uploading: boolean
   pickImages?: () => void
+  /** 浏览器里粘贴或拖入输入框的文件 */
+  onFiles?: (files: File[]) => void
   /** 编辑重发历史消息时上传原图，返回目标机路径。 */
   uploadImages?: (files: File[]) => Promise<string[]>
 }) {
@@ -172,7 +178,9 @@ export function TerminalChat({
   const submittingId = terminalSubmittingId(state)
   const active = !!(state?.working || state?.blocked || info.status?.state === 'blocked')
   const timeline = useMemo(() => terminalChatTimeline(items, active), [items, active])
-  const forkReplyId = onContinueInNewChat && ready ? terminalForkReplyId(state) : undefined
+  const gatewayForks = useApp((s) => s.agentSettings?.terminalForkFromReply === true)
+  const forkPoints = new Map(onContinueInNewChat && ready && state
+    ? terminalForkPoints(gatewayForks ? state : { ...state, forkFromReply: false }).map(({ replyId, at }) => [replyId, at]) : [])
   const firstId = timeline[0]?.key
   const hasEarlier = state?.hasEarlier === true
   const historyCursor = useMemo(() => hasEarlier ? { turns: firstId ?? sessionId } : null, [hasEarlier, firstId, sessionId])
@@ -207,7 +215,7 @@ export function TerminalChat({
     scope: historyKey, decision, state, mobile: true, latest: jumpToLatest, onTerminal,
     respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },
   })
-  const attention = usePendingAttention(scrollRef, jumpToLatest, decision && !question ? 1 : 0, isTerminalQuestion(decision))
+  const delivery = useMemo(() => active ? undefined : terminalDelivery(state).view, [active, state])
   const canInput = visible && ready && terminalWritable && !blocked
   const queueDisabled = !canInput || uploading || composing || !!action
   // 与点开图片查看走同一个只读接口，项目外的文件由电脑端网关按原规则拒绝。
@@ -420,12 +428,18 @@ export function TerminalChat({
 
   const terminalMessage = terminalStatusLabel(info.status)
   const blockedMessage = info.status?.state === 'blocked' ? terminalMessage : state?.notice
+  const [tasksOpen, setTasksOpen] = useState(false)
+  const background = useTerminalBackgroundTasks({
+    tasks: state?.backgroundTasks, items, sessionId, processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, onTerminal,
+    onStop: visible && terminalWritable && state?.canStopTask ? async (id) => await controller.current?.stopTask?.(id) ?? false : undefined,
+  })
+  const stopTask = background?.stopTask
 
   return (
     <ChatSurface surfaceRef={view} className="qn-terminal-chat" font={chatFont} inert={!visible} covered={!visible && !inline}
       reading={<ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
         cursor={state?.historyBefore} hasEarlier={hasEarlier && !filling} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
-        label={t('终端聊天')} onQuote={quote} status={<StatusButtons scrollRef={scrollRef} attention={attention} />}
+        label={t('终端聊天')} onQuote={quote}
         empty={ready && !waitingForNewChat && !!state && !state.loading && !items.length && !hasEarlier && !working && !blocked && !state.error &&
           !state.notice && !state.picker && !state.panel}>
         <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
@@ -435,22 +449,30 @@ export function TerminalChat({
               onResend: actions.onEdit, resendNote: actions.editNote, revisionScope: actions.revisionScope,
               onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction, retryAction: actions.retryAction,
               submission: item.id === submittingId ? {} : undefined,
-              onFork: item.id === forkReplyId ? onContinueInNewChat : undefined,
+              onFork: onContinueInNewChat && forkPoints.has(item.id) ? () => onContinueInNewChat(forkPoints.get(item.id)) : undefined,
               showStreamingDots: item.kind === 'agent' && item.streaming,
             }
           }}>
           {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
-          {ready && lastVisible === timeline.length && (question?.record ?? <TerminalLive mobile state={state}
+          {ready && lastVisible === timeline.length && (question?.record ?? (!decision && <TerminalLive mobile state={state}
             onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
-            onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
-            onTerminal={onTerminal}>
-            {progress && <ReplyProgress text={progress} />}
-          </TerminalLive>)}
+            onTerminal={onTerminal} />))}
+          {delivery && ready && lastVisible === timeline.length && <TurnSummary view={delivery} actions={fileActions} />}
           {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
             <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
           )}
         </TranscriptRows>
       </ChatReadingArea>}
+      status={<>
+        {progress && <RunStrip text={progress} />}
+        {background && !blocked && <BackgroundTasksStrip count={background.tasks.length} onOpen={() => setTasksOpen(true)} />}
+        {visible && tasksOpen && <BackgroundTasksSheet onClose={() => setTasksOpen(false)} state={{
+          tasks: background?.tasks ?? [], items, agent: 'claude', ready,
+          stopping: new Set(background?.tasks.filter((task) => background.stopping(task)).map(backgroundTaskKey)),
+          stop: stopTask && (async (task) => { await stopTask(task) }),
+          onTerminal: () => { setTasksOpen(false); onTerminal() },
+        }} />}
+      </>}
       queue={<QueueImageLoader value={loadQueueImage}><TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls} newChat={queueNewChat}
           hasAttachments={!!draft.images.length} editor={queueEdit}
           disabled={queueDisabled}
@@ -469,7 +491,10 @@ export function TerminalChat({
         {!blocked && <TerminalCommandPanel state={state} controller={controller}
           disabled={!canInput || uploading || composing || !!action} />}
       </>}
-      questions={question?.panel}
+      questions={question ? question.panel : decision && <ApprovalDock>
+        <TerminalLive mobile state={state} onTerminal={onTerminal}
+          onRespond={(value) => void controller.current?.respond?.(decision, value)} />
+      </ApprovalDock>}
       composer={<Composer draftKey={sessionId} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
           onChangeText={(text) => setDraft((current) => ({
             ...current, text, images: retainDraftAttachments(current.text, text, current.images),
@@ -490,7 +515,7 @@ export function TerminalChat({
             ...current, annotations: current.annotations?.filter((item) => item.id !== id),
           }))}
           historyScope={historyScope} historyDialog={closeHistory ? { onClose: closeHistory } : undefined}
-          running={working && !blocked} sending={!!sendingMessage && !submittingId} interrupting={action === 'stop'} onInterrupt={() => void stop()}
+          compact={!!decision && !question} running={working && !blocked} sending={!!sendingMessage && !submittingId} interrupting={action === 'stop'} onInterrupt={() => void stop()}
           continueAction={!hasDraft && !quoteDraft ? history.continueAction : undefined}
           canSteer={canSteer}
           planMode={state?.permissionMode === 'plan' ? {
@@ -510,7 +535,7 @@ export function TerminalChat({
                 ...current, text: removePlaceholder(current.text, image.name), images: current.images.filter((item) => item !== image),
               })),
             })),
-            pickImages, uploading,
+            pickImages, onFiles, uploading,
             commandNotice: unsupportedCommand && rejectedCommand === message && !state?.skillsLoading && !blocked && !state?.notice &&
               <Note message={t('请在终端中输入命令。')} actionLabel={t('转到终端')} onAction={onTerminal} />,
           }}

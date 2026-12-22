@@ -6,7 +6,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Component
 import { ChevronDown, GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Quote, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, sessionAccessOptions, stripUserAttachmentNotes, subagentAvatars, t, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, subagentAvatars, t, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -15,8 +15,9 @@ import { useTurnStall } from '../lib/useTurnStall'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { threadKey, type ThreadSummary } from '../lib/threads'
-import { hasPendingSubmission, needsTurnProgress, streamingReplyId } from '../lib/turnGroups'
+import { hasPendingSubmission, needsTurnProgress, showsRunningCommand, streamingReplyId } from '../lib/turnGroups'
 import { currentSideApprovals, currentSideChat, currentThreads, pendingSendKey, currentChatKey, threadListFor, useCodex } from '../store/codex'
+import { sideChatQuestionTitle } from '../store/chatTitle'
 import { sidePromotionBlock } from '../store/codexState'
 import { supportsTemporarySideFork, usesPersistentSideFork } from '../store/codexSideChats'
 import { prefsFor, useModels } from '../store/models'
@@ -33,6 +34,7 @@ import { ChatTargetNote } from './ChatTargetNote'
 import { CodexThreadActions } from './CodexThreadActions'
 import { Composer } from './Composer'
 import { TurnProgress, TurnStopped } from './MessageItem'
+import { TurnStartContext } from './TurnElapsed'
 import { ModelPicker } from './ModelPicker'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { ResizeHandle } from './ResizeHandle'
@@ -49,12 +51,6 @@ import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 
 const noItems: ItemView[] = []
 
-function sideChatQuestionTitle(text: string): string | undefined {
-  const lines = stripUserAttachmentNotes(text).split('\n').map((line) => line.trim()).filter(Boolean)
-  // 优先用自己的问题。只发送引用时，用引用首行作为标题。
-  return lines.find((line) => !line.startsWith('>')) || lines[0]?.replace(/^>+\s*/, '')
-}
-
 export function SideChat({ visible = true, onConnect }: { visible?: boolean; onConnect?: (id: string) => void }) {
   const ownerKey = useCodex(currentChatKey)
   const side = useCodex(currentSideChat)
@@ -64,8 +60,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const targets = useTargets((s) => s.targets)
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const sideCwd = side?.cwd ?? ''
-  const attachmentContext = useMemo(() => sideTargetId ? { targetId: sideTargetId, cwd: sideCwd } : undefined, [sideTargetId, sideCwd])
   const sideAgent = side?.agent
+  const attachmentContext = useMemo(() => sideTargetId ? { targetId: sideTargetId, cwd: sideCwd, agent: sideAgent } : undefined, [sideTargetId, sideCwd, sideAgent])
   const sideThreadId = side?.threadId ?? null
   const sideError = side?.error
   const endSideChat = useCodex((s) => s.endSideChat)
@@ -153,7 +149,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const untrusted = useCwdUntrusted(sideTargetId ?? null, sideCwd)
   const compactionStarting = useCodex((s) => !!chatKey && !!s.compacting[chatKey])
   const compactionQueued = useCodex((s) => !!chatKey && !!s.pendingSends[chatKey]?.some((item) => item.compact))
-  const activeItems = running ? view.turns?.find((turn) => turn.id === view.activeTurnId)?.itemIds : undefined
+  const activeTurn = running ? view.turns?.find((turn) => turn.id === view.activeTurnId) : undefined
+  const activeItems = activeTurn?.itemIds
+  const command = useMemo(() => runningCommand(items, activeItems), [items, activeItems])
+  const turnStart = visible && sideOpen ? turnStartMs(activeTurn) : undefined
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' && item.type === 'contextCompaction' &&
     item.status === 'inProgress' && activeItems?.includes(item.id))
   const offline = targetState !== 'ready' || !opened || !!openError || !!side?.expired
@@ -342,16 +341,19 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <ChatHistoryWindow history={history} latest={<>
             {interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled} />}
-            {chat && chatKey && <ChatApprovals chat={chat}
+              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled}
+              command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
+            {chat && chatKey && <MessageFileContext.Provider value={attachmentContext}><ChatApprovals chat={chat}
               chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
-              respondApproval={respondApproval} questionRecord={questions.request} />}
+              respondApproval={respondApproval} questionRecord={questions.request} /></MessageFileContext.Provider>}
           </>}>
             <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
               <SubagentAvatarsContext.Provider value={avatars}>
                 <MessageFileContext.Provider value={attachmentContext}>
-                  <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId}
-                    messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
+                  <TurnStartContext.Provider value={turnStart}>
+                    <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId}
+                      messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
+                  </TurnStartContext.Provider>
                 </MessageFileContext.Provider>
               </SubagentAvatarsContext.Provider>
             </SubagentRpcContext.Provider>

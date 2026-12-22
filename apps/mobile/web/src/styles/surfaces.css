@@ -1,5 +1,5 @@
 /* 底色接近相邻表面时，用短投影分开卡片和内容块。 */
-:is(.qn-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-usage-host, .qn-usage-card, .qn-code, .qn-terminal-surface) {
+:is(.qn-card, .qn-connection-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-attention, .qn-usage-host, .qn-usage-card, .qn-code, .qn-terminal-surface) {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--qn-composer-shadow) 65%, transparent);
 }
 
@@ -11,14 +11,19 @@
 .qn-connection-card {
   display: flex;
   align-items: center;
-  border-radius: var(--qn-radius);
+  border-radius: var(--qn-card-radius);
   background: var(--color-qn-card);
-  box-shadow: 0 5px 20px color-mix(in srgb, var(--qn-composer-shadow) 70%, transparent);
 }
 
+/* 当前电脑点亮图标底，左上角加一处淡青，其余卡片保持安静。 */
 .qn-connection-card[data-current="true"] {
-  background: linear-gradient(112deg, color-mix(in srgb, var(--color-qn-accent) 9%, var(--color-qn-card)),
-    var(--color-qn-card) 74%);
+  background:
+    radial-gradient(115% 150% at 0 0, color-mix(in srgb, var(--color-qn-ink-1) var(--qn-glow-ink), transparent), transparent 62%),
+    var(--color-qn-card);
+}
+.qn-connection-card[data-current="true"] .qn-connection-icon {
+  background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-card));
+  color: var(--color-qn-accent);
 }
 
 .qn-connection-card > .qn-dot[data-tone="ok"] {
@@ -30,7 +35,7 @@
   align-items: flex-start;
   gap: 10px;
   padding: 13px 4px 13px 12px;
-  border-radius: var(--qn-radius) 0 0 var(--qn-radius);
+  border-radius: var(--qn-card-radius) 0 0 var(--qn-card-radius);
 }
 
 .qn-connection-card .qn-row-trigger::after { border-radius: inherit; }
@@ -38,10 +43,10 @@
 .qn-connection-icon {
   display: grid;
   flex-shrink: 0;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   place-items: center;
-  border-radius: var(--radius-md);
+  border-radius: 999px;
   background: var(--color-qn-raised);
   color: var(--color-qn-muted);
 }
@@ -78,39 +83,14 @@
   margin-inline-end: 4px;
 }
 
-.qn-connection-add {
-  display: flex;
-  width: fit-content;
-  max-width: 100%;
-  min-height: 44px;
-  margin-top: 14px;
-  margin-inline-start: auto;
-  padding-inline: 12px;
-  background: color-mix(in srgb, var(--color-qn-accent) 6%, var(--color-qn-bg));
-  color: var(--color-qn-accent);
-  font-weight: 600;
-}
-
-/* 添加连接靠右，Hub 管理入口在下方独占一行，图标和文字与电脑卡片对齐。 */
-.qn-connection-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+/* Hub 和添加连接合成一组，紧接在电脑卡片下面。 */
+.qn-connection-actions { margin-top: 12px; }
+.qn-connection-actions > .qn-row-trigger {
+  width: 100%;
+  min-height: 60px;
   gap: 10px;
-  margin-top: 14px;
+  padding: 10px 14px 10px 12px;
 }
-
-.qn-connection-actions > .qn-connection-add { margin: 0; }
-
-.qn-hub-entry { width: 100%; margin-top: 6px; }
-
-.qn-connection-card.qn-hub-entry .qn-row-trigger {
-  align-items: center;
-  padding-inline-end: 12px;
-  border-radius: var(--qn-radius);
-}
-
-.qn-connection-add:active { background: color-mix(in srgb, var(--color-qn-accent) 12%, var(--color-qn-bg)); }
 
 .qn-header {
   border-bottom-color: var(--qn-edge);
@@ -125,7 +105,7 @@
 
 /*
  * 连接页背景「青墨晕」：右上角像一滴青墨落进水里慢慢化开。
- * 墨形是一张噪声位移后的 SVG，作为遮罩只算一次；遮罩下面四层色调（青、天青、雾紫、藕粉）
+ * 墨形是一张噪声位移后的 SVG，作为遮罩只算一次；遮罩下面四层色调（玉青、浅青、玉绿、湖蓝）
  * 轮流淡入，每层停留约 4 秒，每层内部再从本色渐变到下一种颜色，换色时像墨色在水里流转。
  * 整块墨形还在缓慢漂移、胀缩。动画只改 opacity 和 transform，不触发重绘。
  *

@@ -12,9 +12,8 @@ export function needsTurnProgress(thread: ThreadView, visibleEntries: readonly T
   if (thread.activity === 'input' || thread.activity === 'pending') return true
   const activeIds = thread.turns?.findLast((turn) => turn.id === thread.activeTurnId)?.itemIds
   const thinking = (item: ItemView) => item.kind === 'reasoning' && item.streaming && (activeIds?.includes(item.id) ?? true)
-  // 正在思考的行或工具组已经显示了进度，只在当前轮次缺少这个提示时补一行。
-  return !visibleEntries.some((entry) => entry.kind === 'item' ? thinking(entry.item)
-    : entry.kind === 'tools' && entry.items.some(thinking))
+  // 单独成行的思考已经显示了进度。工具组里的思考时有时无，进度行保持常驻，避免两种布局来回切换。
+  return !visibleEntries.some((entry) => entry.kind === 'item' && thinking(entry.item))
 }
 
 export function formatStoppedDuration(ms: number): string {
@@ -39,6 +38,12 @@ export function isGroupRunning(items: ItemView[]): boolean {
         ? item.streaming === true
         : false,
   )
+}
+
+/** 最新一条运行中的命令是否单独成行。收在工具组里的看不到具体命令，要由运行状态行补上。 */
+export function showsRunningCommand(entries: readonly TurnEntry[]): boolean {
+  const runs = (item: ItemView) => item.kind === 'command' && running(item.status)
+  return entries.findLast((entry) => entry.kind === 'item' ? runs(entry.item) : entry.kind === 'tools' && entry.items.some(runs))?.kind === 'item'
 }
 
 export function summarizeTools(items: ItemView[]): string {

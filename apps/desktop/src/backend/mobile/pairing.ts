@@ -19,6 +19,8 @@ export type MobileDeviceRecord = {
   pairedAt: number
   lastSeenAt: number
   lastIp: string
+  /** 用户在电脑上单独授予：可在浏览器打开完整工作台，权限等同坐在电脑前。缺省关闭。 */
+  workbench?: true
 }
 
 export type MobileDevice = Omit<MobileDeviceRecord, 'tokenHash'>
@@ -110,6 +112,7 @@ export function publicDevice(device: MobileDeviceRecord): MobileDevice {
     pairedAt: device.pairedAt,
     lastSeenAt: device.lastSeenAt,
     lastIp: device.lastIp,
+    ...(device.workbench ? { workbench: true as const } : {}),
   }
 }
 
@@ -122,7 +125,7 @@ export function parseDeviceRecords(raw: unknown): MobileDeviceRecord[] {
   const result: MobileDeviceRecord[] = []
   for (const item of list) {
     if (!isRecord(item)) continue
-    const { id, name, tokenHash, pairedAt, lastSeenAt, lastIp } = item
+    const { id, name, tokenHash, pairedAt, lastSeenAt, lastIp, workbench } = item
     if (typeof id !== 'string' || id === '' || typeof name !== 'string') continue
     if (typeof tokenHash !== 'string' || !HASH_64.test(tokenHash)) continue
     if (typeof pairedAt !== 'number' || !Number.isFinite(pairedAt)) continue
@@ -134,6 +137,7 @@ export function parseDeviceRecords(raw: unknown): MobileDeviceRecord[] {
       pairedAt,
       lastSeenAt,
       lastIp: typeof lastIp === 'string' ? lastIp : '',
+      ...(workbench === true ? { workbench: true as const } : {}),
     })
   }
   return result
@@ -239,6 +243,23 @@ export class DeviceStore {
   /** 已认证请求继续处理前，可同步核对设备是否仍在配对表中。 */
   isPaired(id: string): boolean {
     return this.cache?.some((device) => device.id === id) ?? false
+  }
+
+  /** 请求处理期间授权可能刚被收回，执行前同步核对。 */
+  canUseWorkbench(id: string): boolean {
+    return this.cache?.some((device) => device.id === id && device.workbench === true) ?? false
+  }
+
+  async setWorkbench(id: string, enabled: boolean): Promise<boolean> {
+    return this.exclusive(async (devices) => {
+      if (!devices.some((device) => device.id === id)) return false
+      await this.commit(devices.map((device) => {
+        if (device.id !== id) return device
+        const { workbench: _previous, ...rest } = device
+        return enabled ? { ...rest, workbench: true } : rest
+      }))
+      return true
+    })
   }
 
   async revoke(id: string): Promise<boolean> {

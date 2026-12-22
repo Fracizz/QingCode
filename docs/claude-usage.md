@@ -6,7 +6,7 @@
 
 **终端聊天**为目标机上的官方交互式 `claude` 提供聊天视图。QingCode 根据会话记录、官方 Hook 和终端输出显示消息、提问和审批，把你的输入送回同一个终端。切换到原始终端界面（TUI）时，CLI 进程和对话都保持不变。对话由 CLI 驱动，查询模型和历史等操作仍可使用只读 SDK 接口。
 
-**Agent SDK** 通过官方 SDK 的 `query()` 驱动结构化对话。在电脑端「设置 → 终端 → Claude 对话模式」选中目标主机的「SDK」即可启用。手机沿用电脑的选择，已打开的终端继续运行。详见[对话模式与接入边界](agent-adapters.md#21-claude-对话模式)。
+**Agent SDK** 通过官方 SDK 的 `query()` 驱动结构化对话。在电脑端「设置 → Agent → Claude 对话模式」选中目标主机的「SDK」即可启用。手机沿用电脑的选择，已打开的终端继续运行。详见[对话模式与接入边界](agent-adapters.md#21-claude-对话模式)。
 
 两种模式都由用户在官方程序中完成认证并决定审批。QingCode 不代办登录、不读取或保存 Claude 凭据，也不伪造客户端身份。不同场景的认证要求见 [Anthropic 的认证和凭据使用说明](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)。
 

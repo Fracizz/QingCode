@@ -218,6 +218,26 @@ export const useTerminalDock = create<{
   },
 }))
 
+/**
+ * 进入新对话草稿。草稿与项目终端共用作用域，终端对话最大化时会一直盖住草稿页，看起来点了没反应，
+ * 因此先隐藏面板。最大化偏好保留，从侧栏回到该终端对话时原样恢复；底部的普通面板不受影响。
+ * onOpen 在草稿状态生效后调用（收起面板时会等布局转场）。
+ */
+export function openDraft(agent?: AgentKind, onOpen?: () => void): void {
+  const { currentTargetId, currentCwd } = useCodex.getState()
+  const scope = terminalScope(currentTargetId, currentCwd)
+  const { openScopes, preferences } = useTerminalDock.getState()
+  const open = () => {
+    useCodex.getState().startDraft(agent)
+    onOpen?.()
+  }
+  if (!openScopes.has(scope) || preferences[scope]?.expanded !== true) return open()
+  transitionLayout('terminal', () => {
+    open()
+    useTerminalDock.getState().close(scope)
+  })
+}
+
 export function useTerminalDockOpen(): boolean {
   const scope = useCodex(currentTerminalScope)
   return useTerminalDock((state) => state.openScopes.has(scope))

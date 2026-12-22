@@ -46,6 +46,7 @@ import { decorationFor } from '../git/gitDecorations'
 import type { StatusTone } from '../git/gitModel'
 import { useGitDecorations } from '../git/useGitDecorations'
 import { downloadProjectFile } from '../workspace/download'
+import { isOnThisComputer } from '../../lib/webWorkbench'
 import { openFile } from '../workspace/openers'
 import { useSetting } from '../settings/settingsStore'
 import { explorerScopeKey, useExplorer } from './explorerStore'
@@ -161,6 +162,7 @@ export function FileExplorer({
   const detailFontSize = Math.max(10, fontSize - 1)
   const scope = useExplorer((state) => state.scopes[key])
   const actions = useExplorer((state) => state.actions)
+  const revealRequest = useExplorer((state) => state.revealRequest)
   const tree = scope?.tree ?? EMPTY_TREE
   const style = useMemo(() => detectPathStyle(root), [root])
   const baseRows = useMemo(() => visibleRows(tree, root, style), [tree, root, style])
@@ -249,17 +251,25 @@ export function FileExplorer({
     noticeTimer.current = setTimeout(() => setNotice(null), 1600)
   }
 
-  const locateActiveFile = async (): Promise<void> => {
-    if (!activeFilePath) return
+  const locate = async (path: string, showHidden = false): Promise<void> => {
     setLocating(true)
     try {
-      const result = await actions.locateFile(targetId, root, activeFilePath)
+      const result = await actions.locateFile(targetId, root, path, showHidden)
       if ('error' in result) showNotice(result.error)
       else setPathToSelect(result.path)
     } finally {
       setLocating(false)
     }
   }
+
+  // 从文件面板或对话链接发起的定位。请求可能早于面板打开，挂载后也要处理。
+  useEffect(() => {
+    if (revealRequest?.scopeKey !== key) return
+    actions.clearReveal()
+    void locate(revealRequest.path, true)
+    // locate 每次渲染都会重建，只在请求变化时执行。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealRequest, key, actions])
 
   const beginCreate = (parent: string, kind: 'file' | 'dir'): void => {
     if (!isSamePath(parent, root, style) && !isExpanded(tree, parent, style)) {
@@ -527,7 +537,7 @@ export function FileExplorer({
           <ChevronsDownUp size={14} />
         </IconButton>
         <IconButton label={t('在文件树中定位当前文件')} disabled={!activeFilePath || locating || !!editing}
-          onClick={() => void locateActiveFile()}>
+          onClick={() => { if (activeFilePath) void locate(activeFilePath) }}>
           <LocateFixed size={14} />
         </IconButton>
         <IconButton
@@ -597,7 +607,7 @@ export function FileExplorer({
             {t('新建文件夹')}
           </ContextMenuItem>
           <ContextMenuSeparator />
-          {targetId !== 'local' && menuPath && menuTarget.current.kind === 'file' && (
+          {!isOnThisComputer(targetId) && menuPath && menuTarget.current.kind === 'file' && (
             <ContextMenuItem icon={<Download size={14} />} onSelect={() => void downloadProjectFile(targetId, root, menuPath)}>
               {t('下载到本机')}
             </ContextMenuItem>

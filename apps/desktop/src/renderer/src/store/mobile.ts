@@ -22,6 +22,7 @@ type MobileState = {
   save: (patch: MobileSettingsInput) => Promise<MobileSettings | null>
   retry: () => Promise<MobileSettings | null>
   copyInfo: (address: string) => Promise<void>
+  setWorkbench: (id: string, enabled: boolean) => Promise<void>
   revoke: (id: string) => Promise<void>
   regenerate: () => Promise<void>
   dismissError: () => void
@@ -114,6 +115,14 @@ export const useMobile = create<MobileState>((set, get) => {
           // 剪贴板不可用时给出可手动选中的明文，不写日志、不自动持久化。
           set({ manualCopy: text, error: t('无法写入剪贴板，请手动复制下方连接信息') })
         }
+      })
+    },
+
+    setWorkbench: async (id, enabled) => {
+      await run(t('更新设备权限'), t('更新设备权限失败'), async () => {
+        await call('mobile.setDeviceWorkbench', { id, enabled })
+        await refreshDevices()
+        showNotice(enabled ? t('已允许使用完整工作台') : t('已收回完整工作台权限'))
       })
     },
 

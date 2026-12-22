@@ -1,6 +1,7 @@
 import { useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
-import { CircleAlert, RotateCw, X } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
+import { Check, CircleAlert, Copy, RotateCw, X } from 'lucide-react'
+import { errorDisplayText, t } from '@qn/codex-client'
+import { copyText } from '../lib/clipboard'
 import { cn } from '../lib/cn'
 
 export function FeedbackAction({ className, ...props }: ComponentPropsWithoutRef<'button'>) {
@@ -27,6 +28,21 @@ export function FeedbackClose({ onClose, label = t('关闭提示') }: { onClose:
   return (
     <FeedbackAction onClick={onClose} aria-label={label}>
       <X size={14} aria-hidden="true" />
+    </FeedbackAction>
+  )
+}
+
+export function CopyErrorAction({ error }: { error: string }) {
+  const [copied, setCopied] = useState<string | null>(null)
+  const done = copied === error
+  const label = done ? t('已复制') : t('复制原始错误')
+  return (
+    <FeedbackAction aria-label={label} data-qn-tip={label} onClick={async (event) => {
+      if (!await copyText(error, event.currentTarget)) return
+      setCopied(error)
+      window.setTimeout(() => setCopied(null), 1500)
+    }}>
+      {done ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
     </FeedbackAction>
   )
 }
@@ -61,7 +77,7 @@ export function FeedbackRow({
           {icon}
         </span>
       )}
-      <span role={role} className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">{translateMessage(message)}</span>
+      <span role={role} className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">{errorDisplayText(message)}</span>
       {actions}
       {dismissible && <FeedbackClose onClose={onClose ?? dismiss} label={closeLabel} />}
     </div>
@@ -83,10 +99,13 @@ export function ErrorNote({
   variant = 'default',
   className,
   actions,
+  copyable,
 }: {
   message: string | null
   /** 重试之外的下一步操作，排在重试之前。 */
   actions?: ReactNode
+  /** 提供复制原始错误的按钮。 */
+  copyable?: boolean
   onRetry?: () => void
   onClose?: () => void
   closeLabel?: string
@@ -100,8 +119,9 @@ export function ErrorNote({
       role="alert"
       icon={variant !== 'compact' && <CircleAlert size={15} />}
       className={cn('bg-qn-danger/10 text-qn-danger', errorNoteVariants[variant], className)}
-      actions={(actions || onRetry) && (
+      actions={(actions || onRetry || copyable) && (
         <>
+          {copyable && message && <CopyErrorAction error={message} />}
           {actions}
           {onRetry && (
             <FeedbackAction

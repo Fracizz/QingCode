@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalQueueSnapshot } from '../../protocol/src/terminalChat'
-import { claudePrompt, createTerminalChat, terminalCompactAction, terminalChatItems, terminalCommandOptions, terminalInputHints, terminalSubmittingId,
+import { claudePrompt, createTerminalChat, terminalCompactAction, terminalChatItems, terminalCommandOptions, terminalForkPointAt, terminalForkPoints, terminalInputHints, terminalSubmittingId,
   type TerminalChatRpc, type TerminalChatState } from './terminalChat'
 import { terminalPermissionMode } from './terminalPermissions'
 
@@ -38,6 +38,27 @@ function fixture(subscribe?: TerminalChatRpc['subscribe'], initial?: TerminalCha
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('每轮的最终回复都可指定位置分支，最近一轮继承完整会话，旧目标只保留最近一条', () => {
+  const uuid = (n: number) => `${n}0000000-0000-4000-8000-000000000000`
+  const reply = (n: number) => ({ kind: 'agent' as const, id: `${uuid(n)}:block:0`, text: `回复 ${n}`, streaming: false })
+  const user = (id: string) => ({ kind: 'user' as const, id, text: id })
+  const state = {
+    history: { hasUser: true, editable: new Set() }, loading: false, error: null, working: false, blocked: false, forkFromReply: true,
+    items: [user('u1'), reply(1), { ...user('steer'), steering: 'currentTurn' }, reply(2), user('u2'), user('u3'), reply(3)],
+  } as unknown as TerminalChatState
+  const points = (extra: Partial<TerminalChatState> = {}) => terminalForkPoints({ ...state, ...extra }).map(({ replyId, at }) => [replyId, at])
+  expect(points()).toEqual([[reply(2).id, uuid(2)], [reply(3).id, undefined]])
+  // 之后还有新提问时，最近完成的回复也要指定位置，否则会带上未完成的一轮。
+  const running = { working: true, items: [...state.items, user('u4'), reply(4)] }
+  expect(points(running)).toEqual([[reply(2).id, uuid(2)], [reply(3).id, uuid(3)]])
+  expect(points({ ...running, forkFromReply: false })).toEqual([[reply(3).id, undefined]])
+
+  const at = (id: string) => terminalForkPointAt({ ...state, ...running }, id)
+  // 引用一轮里的任意消息都从该轮的最终回复分支，没有回复的一轮取前一轮。
+  expect([at('u1'), at(reply(1).id), at('u2'), at('u3'), at(reply(4).id)]).toEqual([uuid(2), uuid(2), uuid(2), uuid(3), undefined])
+  expect(terminalForkPointAt({ ...state, forkFromReply: false }, 'u1')).toBeUndefined()
+})
 
 it('正在生成的回复先于会话文件显示，写入后在同一次更新里换成正式消息', async () => {
   vi.useFakeTimers()
@@ -3264,6 +3285,126 @@ describe('窄屏折行的图文粘贴', () => {
     expect(f.state()).toMatchObject({ submission: undefined, error: null, canRetry: false })
     expect(confirm).toHaveBeenCalledOnce()
     expect(f.input.mock.calls.some(([p]) => p.action === 'submit')).toBe(false)
+    chat.dispose()
+  })
+})
+
+describe('停止终端聊天里的后台任务', () => {
+  const top = '▔'.repeat(60)
+  const footer = '  x to stop · enter to view · esc to close'
+  /** 按 CLI 的实际表现模拟面板：新任务在前，只有一项时直接进入详情，停止后写入结束通知。 */
+  function tasks(commands: string[], { shown = (command: string) => command, rejectStop = 0 } = {}) {
+    const entries = commands.flatMap((command, index): TerminalChatReadResult['entries'] => [
+      { id: `call-${index}`, kind: 'tool', toolId: `tool-${index}`, name: 'Bash', command },
+      { id: `result-${index}`, kind: 'toolResult', toolId: `tool-${index}`, text: '已启动', backgroundTask: { id: `task-${index}`, startedAt: index + 1 } },
+    ])
+    const page: TerminalChatReadResult = { entries, after: 'end', before: 'first', writable: true, revision: '0', stopTask: true,
+      status: { state: 'idle', source: 'hook' } }
+    const running = commands.map((command, index) => ({ id: `task-${index}`, command })).reverse()
+    let view: 'prompt' | 'typed' | 'list' | 'detail' = 'prompt'
+    let cursor = 0
+    let seq = 1
+    const keys: string[] = []
+    const stopped: string[] = []
+    let draft = ''
+    const draw = () => view === 'prompt' ? lines(draft) : view === 'typed' ? lines('/tasks')
+      : view === 'list' ? [top, '  Background', `  ${running.length} shells`, '',
+        ...running.map(({ command }, index) => `  ${index === cursor ? '❯' : ' '} ● ${command.slice(0, 20)}${command.length > 20 ? '…' : ''}   running`),
+        `  ${cursor === running.length ? '❯' : ' '}   Earlier in this session (0)`, '', footer]
+      : [top, '  Run', '  shell', '', '  Status:   running', '  Runtime:  2s', `  Command:  ${shown(running[cursor]!.command)}`, '', '  Output', '', footer]
+    const input = vi.fn(async (params: TerminalChatInputParams) => {
+      const { action } = params
+      if (action.startsWith('task')) {
+        if (action === 'taskStop' && rejectStop-- > 0) { seq += 1; throw Object.assign(new Error('旧画面'), { code: 'term_chat_rejected' }) }
+        expect(params.screenSeq).toBe(seq)
+        keys.push(action)
+      }
+      if (action === 'command') view = 'typed'
+      if (action === 'submit') { page.submitted = params.sendId; view = running.length === 1 ? 'detail' : 'list'; cursor = 0 }
+      if (action === 'taskDown') cursor += 1
+      if (action === 'taskOpen') view = 'detail'
+      if (action === 'taskClose') view = 'prompt'
+      if (action === 'taskStop') {
+        const [task] = running.splice(cursor, 1)
+        stopped.push(task!.id)
+        page.taskEnds = [...page.taskEnds ?? [], { id: task!.id, status: 'stopped' }]
+        view = running.length ? 'list' : 'prompt'
+      }
+      seq += 1
+      page.revision += '1'
+      return { revision: page.revision }
+    })
+    let state!: TerminalChatState
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, draw, (next) => { state = next },
+      { termId: 't', sessionId: 's' })
+    chat.start()
+    return { chat, page, keys, stopped, state: () => state, type: (text: string) => { draft = text } }
+  }
+  const finish = async (result: Promise<boolean>) => {
+    let value: boolean | undefined
+    void result.then((next) => { value = next })
+    for (let i = 0; i < 400 && value === undefined; i++) await vi.advanceTimersByTimeAsync(50)
+    return value
+  }
+
+  it('只有一项时在详情核对后停止，旧帧被拒绝后重新核对', async () => {
+    vi.useFakeTimers()
+    const { chat, keys, stopped, state } = tasks(['pnpm dev'], { rejectStop: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(state()).toMatchObject({ canStopTask: true, backgroundTasks: [{ id: 'task-0' }] })
+    expect(await finish(chat.stopTask!('task-0'))).toBe(true)
+    expect(keys).toEqual(['taskStop'])
+    expect(stopped).toEqual(['task-0'])
+    expect(state()).toMatchObject({ error: null })
+    expect(state().backgroundTasks).toBeUndefined()
+    chat.dispose()
+  })
+
+  it('命令相同或截断后相同时按启动顺序找到用户选中的一项，停止后收起面板', async () => {
+    vi.useFakeTimers()
+    const long = 'pnpm --filter @qn/desktop'
+    const { chat, keys, stopped, state } = tasks([`${long} dev`, `${long} test`, 'pnpm dev', `${long} dev`])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(chat.stopTask!('task-0'))).toBe(true)
+    expect(stopped).toEqual(['task-0'])
+    expect(keys).toEqual(['taskDown', 'taskDown', 'taskDown', 'taskOpen', 'taskStop', 'taskClose'])
+    expect(state().backgroundTasks?.map(({ id }) => id)).toEqual(['task-1', 'task-2', 'task-3'])
+    chat.dispose()
+  })
+
+  it.each([
+    ['命令不符', () => 'rm other'],
+    ['截断后无法区分', () => 'pnpm --filter…'],
+  ])('详情%s时不停止任何任务，收起面板并提示', async (_, shown) => {
+    vi.useFakeTimers()
+    const { chat, keys, stopped, state } = tasks(['pnpm --filter a dev', 'pnpm --filter b dev'], { shown })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(chat.stopTask!('task-1'))).toBe(false)
+    expect(stopped).toEqual([])
+    expect(keys).toEqual(['taskOpen', 'taskClose'])
+    expect(state().error).toContain('/tasks')
+    chat.dispose()
+  })
+
+  it('工作中、输入框有内容或旧版目标不开放停止', async () => {
+    vi.useFakeTimers()
+    const { chat, page, keys, state, type } = tasks(['pnpm dev'])
+    await vi.advanceTimersByTimeAsync(0)
+    for (const change of [() => { page.status = { state: 'working', source: 'hook' } }, () => type('别动我的草稿')]) {
+      expect(state().canStopTask).toBe(true)
+      change()
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(state().canStopTask).toBeFalsy()
+      expect(await finish(chat.stopTask!('task-0'))).toBe(false)
+      page.status = { state: 'idle', source: 'hook' }
+      type('')
+      await vi.advanceTimersByTimeAsync(4000)
+    }
+    page.status = { state: 'idle', source: 'hook' }
+    delete page.stopTask
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(state().canStopTask).toBeFalsy()
+    expect(keys).toEqual([])
     chat.dispose()
   })
 })

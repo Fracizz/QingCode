@@ -8,7 +8,7 @@ import { shouldHighlight } from '../lib/highlight'
 import { highlightTokens } from '../lib/shiki'
 
 // shiki FontStyle 位标记：1 斜体、2 粗体、4 下划线。颜色交给 .qn-tk 按主题从两个变量里取。
-function tokenStyle(token: ThemedTokenWithVariants): CSSProperties {
+export function tokenStyle(token: ThemedTokenWithVariants): CSSProperties {
   const { dark, light } = token.variants
   const flags = dark?.fontStyle ?? 0
   return {
@@ -72,7 +72,7 @@ export function CodeBlock({ code, lang, streaming = false }: { code: string; lan
   return (
     <div ref={block} data-code-pending={highlight && tokens === undefined || undefined}
       className="group/code my-3 overflow-hidden rounded-lg bg-qn-code">
-      <div className="flex h-8 items-center justify-between border-b border-qn-border/70 pl-3.5 pr-1.5 text-ui-sm text-qn-dim">
+      <div className="flex h-8 select-none items-center justify-between border-b border-qn-border/70 pl-3.5 pr-1.5 text-ui-sm text-qn-dim">
         <span className="font-mono">{lang ?? 'text'}</span>
         <button
           type="button"

@@ -24,6 +24,11 @@ export function parseWindowsCpuMhz(output: string): number | null {
   return mhz > 0 ? mhz : null
 }
 
+/** Linux：/proc/cpuinfo 中各核心的 `cpu MHz`；ARM 等平台没有这一行，返回空数组。 */
+export function parseCpuInfoMhz(text: string): number[] {
+  return Array.from(text.matchAll(/^cpu MHz\s*:\s*([\d.]+)/gm), (match) => Number(match[1]))
+}
+
 /**
  * Linux：/proc/[pid]/stat 一行。comm 可以含空格和括号，所以从最后一个 `)` 之后切字段。
  * 返回 pid 以外的字段；utime/stime/starttime 的单位是时钟节拍，rss 是页数。

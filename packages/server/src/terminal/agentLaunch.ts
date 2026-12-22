@@ -8,6 +8,7 @@ import {
   agentTerminalArgs,
   agentTerminalPresetsSessionId,
   isAgentSessionId,
+  isTerminalForkPoint,
   isTerminalModelId,
   normalizeTerminalForkName,
   TERMINAL_EFFORT_LEVELS,
@@ -72,6 +73,12 @@ export function parseAgentLaunch(value: unknown, platform: NodeJS.Platform = pro
     const name = normalizeTerminalForkName(raw.forkName)
     if (name) launch.forkName = name
   }
+  if (raw.forkAt !== undefined) {
+    if (kind !== 'claude' || !launch.fork || !isTerminalForkPoint(raw.forkAt)) {
+      throw paramsError('agent.forkAt 只能用于 Claude 分支，且必须是消息 ID')
+    }
+    launch.forkAt = raw.forkAt
+  }
   // 模型与强度会成为 CLI 参数，只接受模型 ID 字符集和官方档位；续接与分支沿用原会话配置。
   if (raw.model !== undefined) {
     if (kind !== 'claude' || launch.from || typeof raw.model !== 'string' || !isTerminalModelId(raw.model)) {
@@ -134,18 +141,22 @@ export type AgentLaunchExtras = {
 
 const FORK_NAME_ENV = 'QINGCODE_TERMINAL_FORK_NAME'
 
-export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras, version?: string): AgentLaunchPlan {
+/** branchId：从指定回复分出、已写好历史和名称的会话。CLI 只需续接它，元数据仍记为来源会话的分支。 */
+export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, extras?: AgentLaunchExtras, version?: string,
+  branchId?: string): AgentLaunchPlan {
   const { kind, from, fork } = launch
   const runtime = launch.runtime ?? {}
-  const sessionId = agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined
+  const sessionId = branchId ?? (agentTerminalPresetsSessionId(kind, launch) ? (from && !fork ? from : deps.newSessionId()) : undefined)
   const executable = deps.resolveExecutable(kind, runtime) ?? kind
   // 旧版 CLI 不认识 --effort 会直接退出；版本未知或过低时不传，强度沿用 CLI 自身配置。
   const effortSince = AGENT_CAPABILITIES[kind].terminalEffortFlagSince
   const effort = (!from || fork) && launch.effort && version && effortSince && (compareVersions(version, effortSince) ?? -1) >= 0 ? launch.effort : undefined
-  const cliArgs = [...(extras?.args ?? []), ...agentTerminalArgs(kind, {
-    sessionId: from && !fork ? undefined : sessionId, from, fork,
-    ...(!from && launch.model ? { model: launch.model } : {}), ...(effort ? { effort } : {}),
-  })]
+  const cliArgs = [...(extras?.args ?? []), ...(branchId
+    ? [...agentTerminalArgs(kind, { from: branchId }), ...(effort ? ['--effort', effort] : [])]
+    : agentTerminalArgs(kind, {
+      sessionId: from && !fork ? undefined : sessionId, from, fork,
+      ...(!from && launch.model ? { model: launch.model } : {}), ...(effort ? { effort } : {}),
+    }))]
 
   const configEnv: Record<string, string> = {}
   if (kind === 'claude' && runtime.claudeConfigDir) {
@@ -160,7 +171,7 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   if (extras) Object.assign(configEnv, extras.env)
   const since = AGENT_CAPABILITIES[kind].terminalForkNameSince
   const supportsName = version && since && (compareVersions(version, since) ?? -1) >= 0
-  let forkName = from && fork && supportsName ? normalizeTerminalForkName(launch.forkName) : undefined
+  let forkName = from && fork && supportsName && !branchId ? normalizeTerminalForkName(launch.forkName) : undefined
   if (forkName && deps.platform === 'win32') {
     // Windows PowerShell 把参数转为原生命令行；批处理包装还会再经过 cmd 解析。
     const unsafe = /\.(cmd|bat)$/i.test(executable) ? /["%!^&|<>()]/g : /"/g
@@ -168,12 +179,13 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   }
   // 名称来自对话标题，交给 Shell 以数据展开，不能嵌入启动脚本。
   if (forkName) configEnv[FORK_NAME_ENV] = forkName
+  const savedName = branchId ? normalizeTerminalForkName(launch.forkName) : forkName
   const info: TermAgentInfo = {
     kind,
     ...(sessionId ? { sessionId } : {}),
     ...(from ? { from } : {}),
     ...(fork ? { fork: true } : {}),
-    ...(forkName ? { forkName } : {}),
+    ...(savedName ? { forkName: savedName } : {}),
   }
 
   if (deps.platform === 'win32') {

@@ -54,7 +54,9 @@
   }
 }
 
-/* 共用的问答面板在桌面源码中，手机构建也需要生成其中的工具类。 */
+/* 共用的问答面板和排队卡片在桌面源码中，手机构建也需要生成其中的工具类。 */
 @source "../../../desktop/src/renderer/src/components/QuestionPanel.tsx";
 @source "../../../desktop/src/renderer/src/components/UserInputCard.tsx";
 @source "../../../desktop/src/renderer/src/components/ChatRequestCard.tsx";
+@source "../../../desktop/src/renderer/src/components/ChatQueue.tsx";
+@source "../../../desktop/src/renderer/src/features/terminal/TerminalDecision.tsx";

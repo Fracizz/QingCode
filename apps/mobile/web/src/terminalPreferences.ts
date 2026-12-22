@@ -73,3 +73,18 @@ export function saveTerminalSeen(seen: Record<string, Record<string, true>>): vo
     localStorage.setItem(seenKey, JSON.stringify(Object.fromEntries(Object.entries(seen).map(([project, ids]) => [project, Object.keys(ids)]))))
   } catch { /* 重开应用后会再提示一次。 */ }
 }
+
+const floatKey = 'qn.mobile.terminalViewFloat'
+
+/** 「聊天 / 终端」悬浮按钮的落点，right 从屏幕右边缘量起。 */
+export function readTerminalFloat(): { top: number; right: number } | null {
+  try {
+    const saved: { top?: unknown; right?: unknown } | null = JSON.parse(localStorage.getItem(floatKey) ?? 'null')
+    if (typeof saved?.top === 'number' && typeof saved.right === 'number') return { top: saved.top, right: saved.right }
+  } catch { /* 存储不可用时回到默认位置。 */ }
+  return null
+}
+
+export function saveTerminalFloat({ top, right }: { top: number; right: number }): void {
+  try { localStorage.setItem(floatKey, JSON.stringify({ top, right })) } catch { /* 当前页面仍保留位置。 */ }
+}

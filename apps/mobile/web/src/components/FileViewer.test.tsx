@@ -135,6 +135,21 @@ it('手机分块读取超过 1 MiB 的 HTML，完整加载后显示预览', asyn
   }
 })
 
+it('文件开头的元数据显示为代码块，表格保留列对齐', async () => {
+  const state = viewer('/repo/doc.md')
+  state.file!.content = '---\nname: demo\n---\n\n| 项目 | 数量 |\n| --- | ---: |\n| a | 3 |'
+  const { host, root } = await mount(state)
+  try {
+    const preview = host.querySelector('.qn-markdown-file')!
+    expect(preview.querySelector('pre')?.textContent).toBe('name: demo\n')
+    expect(preview.querySelector('h2, hr')).toBeNull()
+    expect([...preview.querySelectorAll<HTMLElement>('th:last-child, td:last-child')].map((cell) => cell.style.textAlign))
+      .toEqual(['right', 'right'])
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
 it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可切回完整源码', async () => {
   const state = viewer('/repo/preview.html')
   const html = `<style>summary { color: purple }</style><div class="viz-carousel">

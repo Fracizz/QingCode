@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import { itemViewFromRaw } from './conversationItems'
 import { appendImageNote } from './attachmentText'
-import { terminalChatTimeline } from './terminalChat'
+import { terminalActiveTurn, terminalChatTimeline } from './terminalChat'
 import { terminalTranscriptItems } from './terminalTranscript'
 
 describe('Claude 终端聊天条目', () => {
@@ -147,6 +147,44 @@ describe('Claude 终端聊天条目', () => {
     expect(status([call, next])).toBe('interrupted')
     expect(status([call, { ...next, steering: 'currentTurn' }])).toBe('inProgress')
     expect(status([call, next, { id: 'r', kind: 'toolResult', toolId: 'sh', text: 'ok' }], true)).toBe('completed')
+  })
+
+  it('命令和其他工具带起止时间，等待用户的工具与旧数据不带', () => {
+    const timing = (name: string, at?: number, resultAt?: number, command?: string) => {
+      const item = terminalTranscriptItems([
+        { id: 'tool', kind: 'tool', toolId: 't', name, ...(command ? { command } : {}), ...(at === undefined ? {} : { at }) },
+        { id: 'result', kind: 'toolResult', toolId: 't', text: 'ok', ...(resultAt === undefined ? {} : { at: resultAt }) },
+      ])[0]!
+      return Object.fromEntries(Object.entries(item).filter(([key]) => key.endsWith('AtMs') || key === 'includesApproval'))
+    }
+    expect(timing('Bash', 1000, 3000, 'ls')).toEqual({ startedAtMs: 1000, completedAtMs: 3000, includesApproval: true })
+    expect(timing('Read', 1000, 3000)).toEqual({ startedAtMs: 1000, completedAtMs: 3000, includesApproval: true })
+    expect(timing('Read', 1000)).toEqual({ startedAtMs: 1000 })
+    for (const name of ['ExitPlanMode', 'AskUserQuestion']) expect(timing(name, 1000, 3000)).toEqual({})
+    for (const command of ['ls', undefined]) expect(timing('Bash', undefined, undefined, command)).toEqual({})
+    expect(terminalTranscriptItems([{ id: 'tool', kind: 'tool', toolId: 't', name: 'Read', at: 1000 }])[0])
+      .not.toHaveProperty('completedAtMs')
+  })
+
+  it('转入后台的命令带标记，其他命令不带', () => {
+    const items = terminalTranscriptItems([
+      { id: 'a', kind: 'tool', toolId: 'a', name: 'Bash', command: 'pnpm dev' }, { id: 'b', kind: 'tool', toolId: 'b', name: 'Bash', command: 'ls' },
+      { id: 'ar', kind: 'toolResult', toolId: 'a', text: '', backgroundTask: { id: 'task' } }, { id: 'br', kind: 'toolResult', toolId: 'b', text: '' },
+    ])
+    expect(items[0]).toMatchObject({ kind: 'command', background: true })
+    expect(items[1]).not.toHaveProperty('background')
+  })
+
+  it('本轮从最近一次提问开始，引导和回答不算，提问未加载时没有开始时间', () => {
+    const rest: Parameters<typeof terminalActiveTurn>[0] = [
+      { kind: 'reasoning', id: 'r', summary: '', streaming: false }, { kind: 'user', id: 'steer', text: '', steering: 'currentTurn', sentAt: 2000 },
+      { kind: 'user', id: 'answer', text: '', answeredQuestions: [{ questionItemId: 'q', question: 'q', answer: 'a' }] },
+    ]
+    const itemIds = ['r', 'steer', 'answer']
+    expect(terminalActiveTurn([{ kind: 'user', id: 'old', text: '' }, { kind: 'user', id: 'u', text: '', sentAt: 1000 }, ...rest]))
+      .toEqual({ startMs: 1000, itemIds })
+    expect(terminalActiveTurn(rest)).toEqual({ itemIds })
+    expect(terminalActiveTurn([])).toEqual({ itemIds: [] })
   })
 
   it('优先展示原始补丁，并保留工具失败结果、压缩和中断的时序', () => {

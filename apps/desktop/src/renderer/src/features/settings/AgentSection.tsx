@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Copy, Download, Monitor, Server } from 'lucide-react'
-import { type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesParams, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
-import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesParams, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
+import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, preferredTerminalView, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
   SettingsAgentKind,
@@ -496,6 +496,7 @@ function TargetCard({
   searching,
   showAgents,
   showDefault,
+  showClaudeMode,
   showPresets,
   settings,
   settingsLoaded,
@@ -509,6 +510,7 @@ function TargetCard({
   searching: boolean
   showAgents: boolean
   showDefault: boolean
+  showClaudeMode: boolean
   showPresets: boolean
   settings: SectionSettings
   settingsLoaded: boolean
@@ -568,12 +570,26 @@ function TargetCard({
             />
           </SettingRow>
         )}
+        {showClaudeMode && (
+          <SettingRow {...settingText('terminalView')} controlClassName="sm:w-auto">
+            <Segmented
+              ariaLabel={settingText('terminalView').title}
+              value={preferredTerminalView('claude', agentPrefs(settings, target.id, 'claude').terminalView)}
+              options={[
+                { value: 'terminal', label: t('终端'), disabled: !settingsLoaded },
+                { value: 'chat', label: t('终端聊天'), disabled: !settingsLoaded },
+                { value: 'sdk', label: 'SDK', disabled: !settingsLoaded || !AGENT_CAPABILITIES.claude.sdkChat },
+              ]}
+              onChange={(value) => onPatchAgent('claude', { terminalView: value === 'sdk' || value === 'chat' ? value : 'terminal' })}
+            />
+          </SettingRow>
+        )}
         {showPresets && <AgentPresetsSection targetId={target.id} />}
       </div>
       {showAgents && (
         // 目标级设置与逐个 Agent 设置分组，用分隔线和小标题区分层级。
         <section aria-label={t('{target} 的 Agent', { target: name })}
-          className={showDefault || showPresets ? 'border-t border-qn-card-divider pt-3' : 'pt-1'}>
+          className={showDefault || showClaudeMode || showPresets ? 'border-t border-qn-card-divider pt-3' : 'pt-1'}>
           <h4 className="mb-2 text-ui-sm font-medium text-qn-muted">{t('Agent')}</h4>
           <div className="space-y-2">
             {SETTINGS_AGENT_INFO.map((info) => (
@@ -618,6 +634,7 @@ export function AgentSection({ visible, searching, onCheckAgents }: {
   const load = useTargets((store) => store.load)
   const showAgents = visible('agents')
   const showDefault = visible('defaultAgent')
+  const showClaudeMode = visible('terminalView') && !!AGENT_CAPABILITIES.claude.terminalChat
   const showPresets = visible('agentPresets')
   const installSource: AgentInstallSource = settings.general.agentInstallSource ?? 'official'
   const setInstallSource = (source: AgentInstallSource): void => {
@@ -682,7 +699,7 @@ export function AgentSection({ visible, searching, onCheckAgents }: {
         </details>
       )}
 
-      {(showAgents || showDefault || showPresets) && (
+      {(showAgents || showDefault || showClaudeMode || showPresets) && (
         <div className="space-y-3 pt-2">
           <TargetPicker targets={targets} value={target?.id} onChange={select} />
           {target ? (
@@ -693,6 +710,7 @@ export function AgentSection({ visible, searching, onCheckAgents }: {
               searching={searching}
               showAgents={showAgents}
               showDefault={showDefault}
+              showClaudeMode={showClaudeMode}
               showPresets={showPresets}
               settings={settings}
               settingsLoaded={settingsLoaded}

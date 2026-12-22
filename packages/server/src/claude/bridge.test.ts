@@ -2545,6 +2545,32 @@ describe('Claude 计划、子代理与访问模式', () => {
     }
   })
 
+  it('经过审批的工具完成时以答复时间为开始时间', async () => {
+    const h = harness()
+    try {
+      const { query, notes } = await startedTurn(h)
+      query.emit({ type: 'assistant', message: { id: 'm1', content: [
+        { type: 'tool_use', id: 'asked', name: 'Bash', input: { command: 'ls' } },
+        { type: 'tool_use', id: 'free', name: 'Bash', input: { command: 'pwd' } },
+      ] } })
+      await until(() => notes('item/started').length === 2)
+      void query.options?.canUseTool?.('Bash', { command: 'ls' }, { signal: new AbortController().signal, toolUseID: 'asked' } as never)
+      await until(() => notes('item/commandExecution/requestApproval').length === 1)
+      const before = Date.now()
+      const approval = h.recv.find(({ msg }) => msg.method === 'item/commandExecution/requestApproval')!.msg
+      h.bridge.handleClientMessage(1, { id: approval.id, result: { decision: 'accept' } })
+      for (const id of ['asked', 'free']) {
+        query.emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } })
+      }
+      await until(() => notes('item/completed').length === 2)
+      const [asked, free] = notes('item/completed').map((params) => params.item as Json)
+      expect(asked!.startedAtMs).toBeGreaterThanOrEqual(before)
+      expect(free).not.toHaveProperty('startedAtMs')
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('Claude 自行退出 plan 模式后，下一轮按用户所选重新设置', async () => {
     const h = harness()
     try {

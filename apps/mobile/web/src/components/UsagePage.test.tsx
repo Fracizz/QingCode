@@ -164,6 +164,11 @@ it.each([
     await act(() => root.render(<UsageHome />))
     expect([...host.querySelectorAll('.qn-usage-meter-name')].map((node) => node.textContent)).toEqual(['Codex', 'Claude', 'Pi'])
     expect(host.querySelector('.qn-usage-meter:last-child .qn-usage-meter-value')?.textContent).toBe(t('不提供额度数据'))
+    // 主机卡片直接列出每个额度窗口的剩余比例。
+    const windows = host.querySelectorAll('.qn-usage-meter-window')
+    expect(windows).toHaveLength(1)
+    expect(windows[0]!.firstElementChild?.textContent).toBe(t('每周'))
+    expect(windows[0]!.querySelector('.qn-usage-meter-percent')?.textContent).toContain('97%')
     await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
     const cards = [...host.querySelectorAll('.qn-usage-card')]
     expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'Pi'])
@@ -342,6 +347,33 @@ it('用量卡片和详情均可发起目标连接，保留缓存并显示连接�
     expect(host.textContent).toContain('剩余 70%')
     expect(refreshRateLimits).not.toHaveBeenCalled()
     expect(ensureOpen).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
+it('主机卡片和详情在进度条上标出剩余时间，详情给出用量预测', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const now = Date.now()
+  useApp.setState({
+    activeId: 'usage-pace', eventsConnected: true, targets: [{ id: 'local', kind: 'local', name: '本机' }],
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+    refreshRateLimits: vi.fn(),
+    rateLimits: { local: {
+      snapshot: { ...emptySnapshot(), primary: { usedPercent: 60, windowDurationMins: 300, resetsAt: now / 1000 + 3 * 3600 } },
+      account: null, loading: false, updatedAt: now, error: null,
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const tick = () => Math.round(parseFloat(host.querySelector<HTMLElement>('.qn-bar-time')!.style.left))
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect(tick()).toBe(60)
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(tick()).toBe(60)
+    expect(host.querySelector('.qn-usage-window')?.textContent).toMatch(/已用 60%剩余时间 60%.*后重置.*按目前用量约 1 小时 (20|19) 分后用完/)
   } finally {
     await act(() => root.unmount())
     host.remove()

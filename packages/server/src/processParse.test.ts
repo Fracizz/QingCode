@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { parseProcStat, parsePsDuration, parsePsProcesses, parseWindowsProcesses } from './processParse'
+import { parseCpuInfoMhz, parseProcStat, parsePsDuration, parsePsProcesses, parseWindowsProcesses } from './processParse'
 
 describe('parseWindowsProcesses', () => {
   it('解析数字列，跳过 pid ≤ 4 与坏行，100ns 换算毫秒', () => {
     const out = parseWindowsProcesses('0 0 8192 0 0\r\n4 0 100 5 0\r\n1234 800 1048576 20000000 133500000000000000\r\nbad line\r\n\r\n')
     expect(out).toEqual([{ pid: 1234, ppid: 800, memory: 1048576, cpuMs: 2000, startMs: 13_350_000_000_000 }])
+  })
+})
+
+describe('parseCpuInfoMhz', () => {
+  it('取各核心频率，没有频率行时为空', () => {
+    expect(parseCpuInfoMhz('processor\t: 0\ncpu MHz\t\t: 2494.140\n\nprocessor\t: 1\ncpu MHz\t\t: 2600.000\n')).toEqual([2494.14, 2600])
+    expect(parseCpuInfoMhz('processor\t: 0\nBogoMIPS\t: 50.00\n')).toEqual([])
   })
 })
 

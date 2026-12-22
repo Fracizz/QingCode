@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, ChevronLeft, ChevronRight, Folder, FolderPlus, Pencil } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
+import { ArrowUp, ChevronLeft, ChevronRight, Folder, FolderPlus, HardDrive, Pencil } from 'lucide-react'
+import { defaultBrowsePath, t, translateMessage } from '@qn/codex-client'
 import { describeWorkspaceError, detectPathStyle, joinPath, validateEntryName } from '../features/explorer/treeModel'
 import { serverCall } from '../features/workspace/serverCall'
 import { BackendCallError, call } from '../lib/backend'
@@ -27,6 +27,15 @@ type DirectoryDraft = { name: string; original?: string }
 // 文件写入接口要求已加载的路径含盘符、UNC 根或 POSIX 根。
 const absolutePath = /^(?:[A-Za-z]:[\\/]|\/|\\\\)/
 const driveRelativePath = /^([A-Za-z]):(?![\\/])/
+
+async function readHome(targetId: string): Promise<{ path: string; drives: string[] }> {
+  const home = await call('server.req', { targetId, method: 'fs.home', params: {} }) as
+    { path?: unknown; drives?: unknown } | null
+  return {
+    path: typeof home?.path === 'string' ? home.path : '',
+    drives: Array.isArray(home?.drives) ? home.drives.filter((drive) => typeof drive === 'string') : [],
+  }
+}
 
 function describeDirectoryReadError(error: unknown): string {
   // 目标服务会把部分文件系统错误包装成 internal，原始错误码保留在消息开头。
@@ -58,7 +67,7 @@ export function DirectoryPicker({
 }: {
   targetId: string
   title?: string
-  /** 从这个目录开始浏览，省略时从主目录开始。 */
+  /** 从这个目录开始浏览。省略时 Windows 从 C 盘之外的第一个盘开始，其他情况从主目录开始。 */
   initialPath?: string
   onClose: () => void
   onCloseAutoFocus?: (event: Event) => void
@@ -69,7 +78,7 @@ export function DirectoryPicker({
   const [search, setSearch] = useState('')
   const [entries, setEntries] = useState<FsEntry[]>([])
   const [listedPath, setListedPath] = useState('')
-  const [selected, setSelected] = useState<string | null>(null)
+  const [drives, setDrives] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [draft, setDraft] = useState<DirectoryDraft | null>(null)
   const [saving, setSaving] = useState(false)
@@ -78,11 +87,10 @@ export function DirectoryPicker({
   const list = useRef<HTMLDivElement>(null)
 
   const loadDir = useCallback(
-    async (path: string, selectName?: string) => {
+    async (path: string) => {
       setLoading(true)
       setListedPath('')
       setError(null)
-      setSelected(null)
       setSearch('')
       try {
         const result = await call('server.req', {
@@ -96,9 +104,6 @@ export function DirectoryPicker({
         setListedPath(actual)
         setHistory((value) => navigateTo(value, actual))
         setInput(actual)
-        if (selectName && parsed.entries.some((entry) => entry.name === selectName)) {
-          setSelected(selectName)
-        }
       } catch (err) {
         setEntries([])
         setError(describeDirectoryReadError(err))
@@ -113,12 +118,18 @@ export function DirectoryPicker({
     let cancelled = false
     void (async () => {
       try {
-        const home = initialPath ? { path: initialPath } : await call('server.req', { targetId, method: 'fs.home', params: {} })
-        const path =
-          typeof (home as { path?: unknown } | null)?.path === 'string'
-            ? (home as { path: string }).path
-            : ''
-        if (cancelled) return
+        let path = initialPath
+        if (path) {
+          // 已有起点时盘符只用于切换，读取失败不影响浏览。
+          void readHome(targetId).then((home) => {
+            if (!cancelled) setDrives(home.drives)
+          }, () => {})
+        } else {
+          const home = await readHome(targetId)
+          if (cancelled) return
+          setDrives(home.drives)
+          path = defaultBrowsePath(home)
+        }
         setHistory(initHistory(path))
         setInput(path)
         if (path) await loadDir(path)
@@ -206,7 +217,7 @@ export function DirectoryPicker({
       if (original !== undefined) {
         await serverCall(targetId, 'fs.rename', { from: joinPath(listedPath, original), to })
         setDraft(null)
-        await loadDir(listedPath, name)
+        await loadDir(listedPath)
       } else {
         await serverCall(targetId, 'fs.mkdir', { path: to, recursive: false })
         setDraft(null)
@@ -237,7 +248,6 @@ export function DirectoryPicker({
     // 列表中的链接未区分目标类型，搜索只匹配已确认的子目录。
     return entry.kind === 'dir' && entry.name.toLowerCase().includes(searchTerm)
   })
-  const selectedDirectory = directories.find((entry) => entry.name === selected)
   const navigationDisabled = loading || saving || draft !== null
   const canEdit = !navigationDisabled && absolutePath.test(listedPath)
   const renaming = draft?.original !== undefined
@@ -291,6 +301,28 @@ export function DirectoryPicker({
             {t('转到')}
           </button>
         </div>
+        {drives.length > 1 && (
+          <div role="group" aria-label={t('切换磁盘')} className="flex flex-wrap gap-1">
+            {drives.map((drive) => {
+              const active = currentPath(history).slice(0, 2).toLowerCase() === drive.slice(0, 2).toLowerCase()
+              return (
+                <button
+                  key={drive}
+                  type="button"
+                  aria-current={active || undefined}
+                  disabled={navigationDisabled}
+                  className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-ui-sm ${
+                    active ? 'bg-qn-accent/20' : 'hover:bg-qn-fg/5'
+                  }`}
+                  onClick={() => goTo(drive)}
+                >
+                  <HardDrive size={13} aria-hidden />
+                  {drive.slice(0, 2)}
+                </button>
+              )
+            })}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex shrink-0 items-center gap-1">
             <IconButton
@@ -341,17 +373,6 @@ export function DirectoryPicker({
               <FolderPlus size={15} aria-hidden />
               {t('新建目录')}
             </button>
-            <button
-              className="qn-button-subtle inline-flex items-center gap-1.5"
-              type="button"
-              disabled={!canEdit || !selectedDirectory}
-              onClick={() => {
-                if (selectedDirectory) startEdit(selectedDirectory.name)
-              }}
-            >
-              <Pencil size={15} aria-hidden />
-              {t('重命名')}
-            </button>
           </div>
         </div>
         {draft && (
@@ -400,24 +421,34 @@ export function DirectoryPicker({
             <EmptyState>{searchTerm ? t('没有匹配的子目录') : t('没有子目录，可返回上级或输入完整路径。')}</EmptyState>
           )}
           {directories.map((entry) => (
-            <button
-              key={entry.name}
-              type="button"
-              aria-pressed={selected === entry.name}
-              disabled={navigationDisabled}
-              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-ui-sm ${
-                selected === entry.name ? 'bg-qn-accent/20' : 'hover:bg-qn-fg/5'
-              }`}
-              onClick={() => setSelected(entry.name)}
-              onDoubleClick={() => enter(entry.name)}
-            >
-              <Folder size={13} className="shrink-0 text-qn-warn" />
-              <span className="truncate">{entry.name}</span>
-              {entry.kind === 'symlink' && <span className="text-ui-xs text-qn-muted">{t('链接')}</span>}
-            </button>
+            <div key={entry.name} className="group flex items-center rounded-lg pr-1 hover:bg-qn-fg/5">
+              <button
+                type="button"
+                data-directory
+                disabled={navigationDisabled}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-ui-sm"
+                onClick={(event) => {
+                  // 习惯双击时，第二下可能落在刚加载出的子目录上，忽略以免连进两级。
+                  if (event.detail <= 1) enter(entry.name)
+                }}
+              >
+                <Folder size={13} className="shrink-0 text-qn-warn" />
+                <span className="truncate">{entry.name}</span>
+                {entry.kind === 'symlink' && <span className="text-ui-xs text-qn-muted">{t('链接')}</span>}
+              </button>
+              <IconButton
+                label={t('重命名 {name}', { name: entry.name })}
+                size="sm"
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                disabled={!canEdit}
+                onClick={() => startEdit(entry.name)}
+              >
+                <Pencil size={13} aria-hidden />
+              </IconButton>
+            </div>
           ))}
         </div>
-        <p className="text-ui-sm text-qn-muted">{t('单击选中、双击进入目录；也可直接在上方输入路径。')}</p>
+        <p className="text-ui-sm text-qn-muted">{t('单击进入目录，也可直接在上方输入路径。')}</p>
       </div>
     </Modal>
   )

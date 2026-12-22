@@ -42,6 +42,19 @@ export type TurnStall = { since: number; deadline: number }
 
 const inProgress = (status: string | undefined) => /progress|running|started/i.test(status ?? '')
 
+/** 最新一步正在运行的命令，供运行状态显示。压成一行，长命令由界面省略。 */
+export function runningCommand(items: readonly ItemView[], activeIds: readonly string[] | undefined): string | undefined {
+  if (!activeIds?.length) return undefined
+  const ids = new Set(activeIds)
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!
+    if (!ids.has(item.id) || item.kind === 'user' || item.kind === 'backgroundTask' || item.kind === 'notice') continue
+    if (item.kind !== 'command') return undefined
+    // 几条命令并行时，后发起的可能先结束，继续往前找还在运行的。
+    if (inProgress(item.status)) return item.command.replace(/\s+/g, ' ').trim() || undefined
+  }
+}
+
 function waitsForSubagent(item: ItemView): boolean {
   return item.kind === 'subagent' && [item.status, ...(item.agents ?? []).map(({ status }) => status)]
     .some((status) => ['active', 'warn'].includes(subagentStatusTone(status)))

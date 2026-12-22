@@ -7,6 +7,7 @@ import { useLegacy } from '../../store/legacy'
 import { useProjectSources } from '../../store/projectSources'
 import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 import type { DefaultCommandDeps } from './defaultCommands'
 import { startConversation } from '../terminal/agentConversation'
 
@@ -37,7 +38,7 @@ export function storeCommandDeps(): DefaultCommandDeps<SettingsSectionId> {
     openSettings: (section) => openSettings(section),
     settingsSections: SETTINGS_SECTIONS,
     importProjects: () => useProjectSources.getState().open(),
-    importLegacy: () => useLegacy.getState().open(),
+    ...(isWebWorkbench() ? {} : { importLegacy: () => useLegacy.getState().open() }),
     reloadWindow: () => window.location.reload(),
   }
 }

@@ -1,6 +1,7 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
 import { registerToastHost } from '../toast'
@@ -156,6 +157,12 @@ export function Empty({ children }: { children: ReactNode }) {
   )
 }
 
+/**
+ * 会重排的列表用它把行内弹窗挂到 body。行换位时 DOM 节点会被移动，浏览器随即把其中的 dialog 移出顶层，
+ * 但保留 open，弹窗就会失去遮罩、被后面的分组和底栏盖住。
+ */
+export const DetachedDialogs = createContext(false)
+
 export function Dialog({
   title,
   headerActions,
@@ -179,6 +186,7 @@ export function Dialog({
   /** 后台页：保持挂载和原尺寸，但不可见、不可交互，也不占用返回键和提示宿主。 */
   background?: boolean
 }) {
+  const detached = useContext(DetachedDialogs)
   const ref = useRef<HTMLDialogElement>(null)
   const waitingForPress = useRef(openedByLongPress)
   const close = useRef(onClose)
@@ -260,7 +268,7 @@ export function Dialog({
     },
   }
 
-  return (
+  const dialog = (
     <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-placement={placement} aria-label={title}
       // Chromium 长按松手后可能把合成点击投到刚打开的菜单或遮罩上，等下一次实际按下再接受触摸点击。
       onPointerDownCapture={openedByLongPress ? () => { waitingForPress.current = false } : undefined}
@@ -287,6 +295,7 @@ export function Dialog({
       </div>
     </dialog>
   )
+  return detached ? createPortal(dialog, document.body) : dialog
 }
 
 export function LoadingIcon({ className = '', ...props }: LucideProps) {
@@ -305,10 +314,6 @@ export function ThinkingIndicator({ size = 14, className = '' }: { size?: number
       <circle className="qn-thinking-spark" cx="2.5" cy="13.5" r="0.9" />
     </svg>
   )
-}
-
-export function ReplyProgress({ text }: { text: string }) {
-  return <div className="qn-thinking qn-replying" role="status"><ThinkingIndicator />{text}</div>
 }
 
 /**

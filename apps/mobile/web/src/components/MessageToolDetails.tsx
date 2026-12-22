@@ -1,5 +1,5 @@
 import { Check, ChevronRight, CircleStop, CircleX, FilePen, GitCompare, MessageSquarePlus } from 'lucide-react'
-import { countDiffLines, diffLineNumber, diffSelectionQuote, getLocale, isAbsolutePath, parseUnifiedDiff, projectPathKey,
+import { changeKindLabel, countDiffLines, diffLineNumber, diffSelectionQuote, isAbsolutePath, parseUnifiedDiff, projectPathKey,
   selectDiffLine, selectedDiffLine, t, type DiffSelection, type ItemView } from '@qn/codex-client'
 import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-tools'
 import { useContext, useMemo, useState, type ReactNode } from 'react'
@@ -150,18 +150,14 @@ function CommandDetails({ item, status, onQuote }: {
   )
 }
 
-const CHANGE_KIND: Record<string, { label: string; tone: string }> = {
-  add: { label: t('新增'), tone: 'text-qn-ok' },
-  create: { label: t('新增'), tone: 'text-qn-ok' },
-  update: { label: t('修改'), tone: 'text-qn-accent' },
-  modify: { label: t('修改'), tone: 'text-qn-accent' },
-  // i18n-ignore: 改动类型用过去式，同一原文在按钮上译作 Delete
-  delete: { label: getLocale() === 'en' ? 'Deleted' : '删除', tone: 'text-qn-danger' },
-  // i18n-ignore: 同上
-  remove: { label: getLocale() === 'en' ? 'Deleted' : '删除', tone: 'text-qn-danger' },
-  move: { label: t('移动'), tone: 'text-qn-warn' },
-  // i18n-ignore: 改动类型用过去式，同一原文在按钮上译作 Rename
-  rename: { label: getLocale() === 'en' ? 'Renamed' : '重命名', tone: 'text-qn-warn' },
+const KIND_TONE: Record<string, string> = {
+  add: 'text-qn-ok', create: 'text-qn-ok', update: 'text-qn-accent', modify: 'text-qn-accent',
+  delete: 'text-qn-danger', remove: 'text-qn-danger', overwrite: 'text-qn-warn', move: 'text-qn-warn', rename: 'text-qn-warn',
+}
+
+export function ChangeKind({ kind }: { kind: string }) {
+  const label = changeKindLabel(kind)
+  return label ? <span className={`shrink-0 text-2xs font-semibold ${KIND_TONE[kind.toLowerCase()]}`}>{label}</span> : null
 }
 
 /** 统计 unified diff 的增删行数，文件头不计入。 */
@@ -170,9 +166,17 @@ export function diffStat(diff: string | undefined): { added: number; removed: nu
   return added || removed ? { added, removed } : null
 }
 
-function splitPath(path: string): { dir: string; name: string } {
-  const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
-  return at < 0 ? { dir: '', name: path } : { dir: path.slice(0, at + 1), name: path.slice(at + 1) }
+export function DiffStat({ diff }: { diff: string | undefined }) {
+  const stat = diffStat(diff)
+  return stat && <span className="shrink-0 font-mono text-2xs tabular-nums">
+    <span className="text-qn-ok">+{stat.added}</span> <span className="text-qn-danger">−{stat.removed}</span>
+  </span>
+}
+
+/** 空间不够时先截断目录，文件名始终完整。 */
+export function ChangePath({ path }: { path: string }) {
+  const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1
+  return <><span className="qn-file-change-dir">{path.slice(0, at)}</span><span className="qn-file-change-name">{path.slice(at)}</span></>
 }
 
 export function FileChangeItem({
@@ -210,10 +214,7 @@ function FileChangeDetails({ item, onQuote }: {
     <div className="qn-tool-body">
       {item.changes.length === 0 && <div className="px-1 pb-1 text-qn-muted">{t('等待改动内容…')}</div>}
       <ToolPages items={item.changes} className="space-y-2" renderItem={(change, index) => {
-        const kind = CHANGE_KIND[change.kind.toLowerCase()]
         const diff = change.diff ?? undefined
-        const stat = diffStat(diff)
-        const { dir, name } = splitPath(change.path)
         const linked = Boolean(actions && change.path && change.kind !== 'output')
         const fullPath = linked && actions ? resolvePath(change.path, actions.cwd) : ''
         const root = actions?.cwd ? projectPathKey(actions.cwd) : ''
@@ -222,24 +223,18 @@ function FileChangeDetails({ item, onQuote }: {
         return (
           <div key={`${change.path}-${change.kind}-${index}`} className="qn-file-change-row">
             <div className="flex min-h-9 items-center gap-2">
-              {kind && <span className={`shrink-0 text-2xs font-semibold ${kind.tone}`}>{kind.label}</span>}
+              <ChangeKind kind={change.kind} />
               {linked && actions ? (
                 <button type="button" className="qn-file-change-path" title={change.path}
                   onClick={() => actions.openFile({ path: resolvePath(change.path, actions.cwd) })}>
-                  <span className="qn-file-change-dir">{dir}</span><span className="qn-file-change-name">{name}</span>
+                  <ChangePath path={change.path} />
                 </button>
               ) : (
-                <span className="qn-file-change-path" title={change.path}>
-                  <span className="qn-file-change-dir">{dir}</span><span className="qn-file-change-name">{name}</span>
-                </span>
+                <span className="qn-file-change-path" title={change.path}><ChangePath path={change.path} /></span>
               )}
-              {stat && (
-                <span className="shrink-0 font-mono text-2xs tabular-nums">
-                  <span className="text-qn-ok">+{stat.added}</span> <span className="text-qn-danger">−{stat.removed}</span>
-                </span>
-              )}
+              <DiffStat diff={diff} />
               {linked && actions && (
-                <Button variant="ghost" className="qn-file-change-diff" aria-label={t('查看 {name} 的差异', { name })}
+                <Button variant="ghost" className="qn-file-change-diff" aria-label={t('查看 {name} 的差异', { name: change.path.split(/[\\/]/).at(-1)! })}
                   onClick={() => actions.openDiff(resolvePath(change.path, actions.cwd), diff)}>
                   <GitCompare size={15} aria-hidden />
                 </Button>

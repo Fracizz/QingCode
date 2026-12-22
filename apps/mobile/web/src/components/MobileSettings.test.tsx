@@ -288,7 +288,7 @@ it('Android 对话通知按本机开关发送，回前台刷新授权状态，�
     await act(() => toggle.click())
     send(3)
     expect(requests.mock.calls.filter(([name]) => name === 'notifications.show')).toEqual([
-      ['notifications.show', { body: 'Codex · 等待审批' }],
+      ['notifications.show', { body: 'Codex 等待你审批' }],
     ])
   } finally {
     await act(() => root.unmount())

@@ -1,8 +1,8 @@
 import type { FsReadResult } from '@qn/protocol'
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { isHtmlPath, isMarkdownPath, projectPathKey, t, translateMessage } from '@qn/codex-client'
-import type { OpenDiffRequest, OpenRequest } from '../workspace/openers'
-import { basename, dirname } from './fileLinks'
+import type { OpenDiffRequest, OpenRequest, ReviewFile } from '../workspace/openers'
+import { basename, csvDelimiter, dirname } from './fileLinks'
 import { applyDiskText, type Eol } from './editModel'
 
 export type TabStatus = 'loading' | 'ready' | 'error'
@@ -23,6 +23,8 @@ export type Tab = {
   locationRequestId?: string
   mode?: DiffMode
   commit?: string
+  /** 有值表示这是本轮改动的审阅标签，path 为项目目录。 */
+  review?: { turn: string; files: readonly ReviewFile[]; focusPath?: string }
   status: TabStatus
   /** 每次发起 IO 自增，结果回来时比对，丢弃过期响应。 */
   revision: number
@@ -56,6 +58,12 @@ export type Tab = {
   notice?: string
 }
 
+/** 标签上显示的名称和所在目录。审阅标签的路径是项目目录。 */
+export function tabLabel(tab: Pick<Tab, 'path' | 'review'>): { name: string; directory: string } {
+  return tab.review ? { name: t('本轮改动'), directory: basename(tab.path) }
+    : { name: basename(tab.path) || tab.path, directory: basename(dirname(tab.path)) }
+}
+
 export function diffModeLabel(mode: DiffMode, commit?: string): string {
   switch (mode) {
     case 'unstaged':
@@ -64,17 +72,15 @@ export function diffModeLabel(mode: DiffMode, commit?: string): string {
       return t('暂存区对比')
     case 'commit':
       return commit ? t('提交 {hash}', { hash: commit.slice(0, 7) }) : t('提交对比')
-    case 'text':
-      return t('本轮改动')
     default:
       return t('与 HEAD 对比')
   }
 }
 
 /** 文件按 targetId+path 复用；差异再按 mode+commit 复用。 */
-export function tabKeyOf(tab: Pick<Tab, 'kind' | 'targetId' | 'path' | 'mode' | 'commit'>): string {
+export function tabKeyOf(tab: Pick<Tab, 'kind' | 'targetId' | 'path' | 'mode' | 'commit' | 'review'>): string {
   return JSON.stringify([
-    tab.kind,
+    tab.review ? 'review' : tab.kind,
     tab.targetId,
     tab.kind === 'file' && isHtmlPath(tab.path) ? projectPathKey(tab.path) : tab.path,
     tab.kind === 'diff' ? (tab.mode ?? 'worktree') : '',
@@ -83,13 +89,14 @@ export function tabKeyOf(tab: Pick<Tab, 'kind' | 'targetId' | 'path' | 'mode' | 
 }
 
 export function createTab(req: OpenRequest, id: string): Tab {
+  const path = req.kind === 'review' ? req.cwd : req.path
   const tab: Tab = {
     id,
-    kind: req.kind,
+    kind: req.kind === 'file' ? 'file' : 'diff',
     targetId: req.targetId,
-    path: req.path,
-    cwd: req.kind === 'diff' ? req.cwd : dirname(req.path),
-    title: basename(req.path) || req.path,
+    path,
+    cwd: req.kind === 'file' ? dirname(path) : req.cwd,
+    title: basename(path) || path,
     status: 'loading',
     revision: 1,
     content: '',
@@ -105,7 +112,7 @@ export function createTab(req: OpenRequest, id: string): Tab {
     truncated: false,
     binary: false,
     diff: '',
-    view: req.kind === 'file' && (isMarkdownPath(req.path) || (!req.line && (isHtmlPath(req.path) || isMermaidPath(req.path))))
+    view: req.kind === 'file' && (isMarkdownPath(req.path) || (!req.line && (isHtmlPath(req.path) || isMermaidPath(req.path) || csvDelimiter(req.path) !== null)))
       ? 'preview' : 'source',
   }
   if (req.kind === 'file') {
@@ -116,16 +123,28 @@ export function createTab(req: OpenRequest, id: string): Tab {
     if (req.column !== undefined) tab.column = req.column
     return tab
   }
+  if (req.kind === 'review') {
+    tab.title = t('本轮改动')
+    tab.status = 'ready'
+    tab.review = { turn: req.turn, files: req.files, ...(req.path ? { focusPath: req.path } : {}) }
+    tab.locationRequestId = id
+    return tab
+  }
   const mode: DiffMode = req.mode ?? 'worktree'
   tab.mode = mode
   if (req.commit) tab.commit = req.commit
   if (req.diff) tab.sourceDiff = req.diff
   tab.title = req.title ?? `${tab.title} · ${diffModeLabel(mode, req.commit)}`
-  if (mode === 'text') {
-    tab.diff = req.diff ?? ''
-    tab.status = 'ready'
-  }
   return tab
+}
+
+/** 回复流式更新时会反复汇总本轮改动，内容没变就不触发审阅重新渲染。 */
+export function sameReviewFiles(left: readonly ReviewFile[], right: readonly ReviewFile[]): boolean {
+  return left.length === right.length && left.every((file, index) => {
+    const other = right[index]!
+    return file.path === other.path && file.kind === other.kind && file.diff === other.diff
+      && file.partialDiff === other.partialDiff && file.changes === other.changes && file.numbered === other.numbered
+  })
 }
 
 export type UpsertResult = {
@@ -158,7 +177,10 @@ export function upsertTab(tabs: Tab[], incoming: Tab, forcePreview = false): Ups
       locationRequestId: incoming.locationRequestId,
     } : {}),
     sourceDiff: incoming.sourceDiff ?? existing.sourceDiff,
-    ...(incoming.kind === 'diff' && incoming.mode === 'text' ? { diff: incoming.diff } : {}),
+    // 重新打开审阅时，读取自 HEAD 的差异也要更新。
+    ...(incoming.review ? {
+      review: incoming.review, locationRequestId: incoming.locationRequestId, revision: existing.revision + 1,
+    } : {}),
     title: incoming.title || existing.title,
     ...(retry
       ? { status: 'loading' as TabStatus, revision: existing.revision + 1, error: undefined, errorCode: undefined }

@@ -10,6 +10,11 @@
 
 .qn-composer {
   --qn-input-max-height: min(220px, calc(var(--qn-viewport-height, 100dvh) * 0.35));
+  /* 与电脑版共用的编辑层按这些变量排版；textarea 和镜像层取同样的值。 */
+  --qn-composer-min-height: 42px;
+  --qn-composer-padding-top: 11px;
+  --qn-composer-padding-inline: 18px;
+  border-radius: var(--radius-input);
   transition: box-shadow var(--qn-motion-short) ease;
 }
 
@@ -125,11 +130,11 @@
 
 .qn-composer .qn-textarea {
   display: block;
-  /* 默认留出约两行的书写区；内容多时长高到约 8 行，键盘弹起时不超过可视高度的 35%，再多就内部滚动。 */
-  min-height: 56px;
+  /* 空草稿只占一行，连同工具行约 93px，给消息多留一行；内容多时长高到约 8 行，键盘弹起时不超过可视高度的 35%，再多就内部滚动。 */
+  min-height: var(--qn-composer-min-height);
   max-height: var(--qn-input-max-height);
   overflow-y: auto;
-  padding: 14px 16px 4px;
+  padding: var(--qn-composer-padding-top) var(--qn-composer-padding-inline) 4px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -193,8 +198,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  /* 左侧与缩略图、正文同为 16px，三者起始位置对齐；右侧保留 8px 给发送按钮触控区。 */
-  padding: 2px 8px 8px 16px;
+  /* 左侧贴着大圆角收进一点，右侧与发送按钮的触控区对齐。 */
+  padding: 1px 6px 6px 12px;
 }
 
 .qn-composer-tools {
@@ -211,7 +216,7 @@
   max-width: 14rem;
 }
 
-/* 权限和模型共用 36px 高的浅底，按钮本身保留 44px 的触控高度。 */
+/* 权限和模型共用 36px 高的圆形、胶囊浅底，与同一排的发送按钮一致，按钮本身保留 44px 的触控高度。 */
 .qn-composer-tools :is(.qn-access-chip, .qn-composer-model > .qn-button) {
   position: relative;
   isolation: isolate;
@@ -224,7 +229,7 @@
   position: absolute;
   z-index: -1;
   inset: 4px 0;
-  border-radius: var(--qn-radius);
+  border-radius: 999px;
   background: var(--color-qn-control-soft);
   content: '';
 }
@@ -242,9 +247,14 @@
   min-width: 0;
   justify-content: flex-start;
   gap: 4px;
-  padding: 0 8px;
+  padding: 0 11px 0 13px;
   color: var(--color-qn-text);
   font-size: 13px;
+}
+
+/* 最窄的屏幕把留白让给模型名。 */
+@media (max-width: 359px) {
+  .qn-composer-model > .qn-button { gap: 3px; padding-inline: 9px 7px; }
 }
 
 .qn-composer-effort {
@@ -293,8 +303,8 @@
   align-items: center;
   gap: 8px;
   margin: 6px 6px 0;
-  padding: 0 0 0 10px;
-  border-radius: var(--radius-md);
+  padding: 0 0 0 12px;
+  border-radius: 999px;
   background: var(--qn-accent-surface);
   color: var(--color-qn-text);
   font-size: 12.5px;
@@ -387,3 +397,13 @@
   font-size: var(--chat-font, 16px);
   line-height: 1.5;
 }
+
+/* 有待审批请求时收成一行，只留输入区和停止、发送。点进输入区后工具行恢复；点停止键不会触发展开，按钮不会在手指下移位。 */
+.qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) {
+  display: flex;
+  align-items: center;
+}
+.qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) > .qn-composer-editor { min-width: 0; flex: 1; }
+.qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) > .qn-composer-toolbar { padding: 2px 6px; }
+.qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-tools,
+.qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-actions > :not(.qn-send-button, .qn-stop-button) { display: none; }

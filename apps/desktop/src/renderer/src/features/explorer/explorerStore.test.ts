@@ -52,3 +52,14 @@ it('等待最新的目录刷新结果，保留隐藏文件过滤，并可再次�
   expect(await actions.locateFile('local', '/repo', '/repo/../other/file')).toEqual({ error: '文件不在当前项目内' })
   expect(list).toHaveBeenCalledTimes(2)
 })
+
+it('要求显示隐藏项时可定位隐藏目录里的文件夹，失败时不改变过滤', async () => {
+  list.mockResolvedValueOnce({ entries: [{ name: '.codex', kind: 'dir' }] })
+    .mockResolvedValue({ entries: [{ name: 'skills', kind: 'dir' }] })
+  actions.init('ssh', '/repo')
+  const tree = () => useExplorer.getState().scopes[explorerScopeKey('ssh', '/repo')]!.tree
+  expect(await actions.locateFile('ssh', '/repo', '/repo/.codex/missing', true)).toEqual({ error: '未在文件树中找到文件' })
+  expect(tree().showHidden).toBe(false)
+  expect(await actions.locateFile('ssh', '/repo', '/repo/.codex/skills', true)).toEqual({ path: '/repo/.codex/skills' })
+  expect(tree()).toMatchObject({ showHidden: true, expanded: ['/repo/.codex'] })
+})

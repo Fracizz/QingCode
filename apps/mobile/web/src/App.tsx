@@ -44,7 +44,6 @@ declare global {
 }
 
 export function App() {
-  useMobileAppearance()
   const currentPage = useApp((s) => s.page)
   const unanimatedNavigation = useApp((s) => s.unanimatedNavigation)
   const booting = useApp((s) => s.booting)
@@ -115,6 +114,7 @@ export function App() {
 
   const browserLogin = browserBuild && (!paired || needsRepair)
   const page = browserLogin ? 'connections' : currentPage
+  useMobileAppearance(page !== 'chat')
   const workspace = paired && page === 'workspace'
   const showConnections = page === 'connections' || (workspace && tab === 'connections')
   const showWorkspaceNav = !browserLogin && (workspace || (page === 'connections' && paired && activeId !== null))

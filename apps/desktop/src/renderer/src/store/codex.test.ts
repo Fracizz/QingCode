@@ -976,6 +976,37 @@ it('Codex 升级期间暂时不可用，装回后自动复查、补读列表并�
   }
 })
 
+it('Codex 装了但启动失败时，自动选择稳定落到 Claude，恢复后再选回 Codex', async () => {
+  const scope = { targetId: 'local', cwd: '/work' }
+  let broken = true
+  const picked: string[] = []
+  callMock.mockImplementation(async (method: string, params?: CallParams) => {
+    if (params?.method === 'codex.open' && params.params?.agent === 'codex' && broken) {
+      // 重试启动期间用户也可能点新建对话。
+      picked.push(useCodex.getState().defaultAgentFor(scope.targetId))
+      throw new Error('initialize failed')
+    }
+    return fakeCall(method, params)
+  })
+  useTargets.setState({ states: { local: { state: 'ready' } } } as never)
+  const store = useCodex.getState
+  expect(await store().ensureOpen(scope.targetId, 'codex')).toBe(false)
+  await store().probeAgents(scope.targetId)
+  expect(store().agents.local).toMatchObject({ codex: { state: 'error' }, claude: { state: 'ready' } })
+  picked.length = 0
+
+  await store().refreshThreads(scope)
+  await store().probeAgents(scope.targetId, true)
+  expect(picked.length).toBeGreaterThanOrEqual(2)
+  expect(new Set(picked)).toEqual(new Set(['claude']))
+  expect(store().defaultAgentFor(scope.targetId)).toBe('claude')
+
+  broken = false
+  await store().probeAgents(scope.targetId, true)
+  expect(store().agents.local?.codex.state).toBe('ready')
+  expect(store().defaultAgentFor(scope.targetId)).toBe('codex')
+})
+
 it.each(['codex', 'claude', 'pi'] as const)('%s 列表补页超时后保留缓存和已读页，重试成功后更新列表', async (agent) => {
   const store = useCodex.getState
   const scope = { targetId: 'local', cwd: '/work' }

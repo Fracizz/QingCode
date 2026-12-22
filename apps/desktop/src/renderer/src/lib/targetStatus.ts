@@ -1,3 +1,4 @@
+import { hostComputerName } from './webWorkbench'
 import { t, translateMessage } from '@qn/codex-client'
 import type { Target, TargetState, TargetStateEvent } from '../../../shared/backendApi'
 
@@ -43,7 +44,7 @@ export function matchTarget(
   const q = query.trim().toLowerCase()
   if (!q) return true
   // 本机目标名随语言显示，搜索按看到的名称匹配。
-  const name = target.kind === 'local' ? translateMessage(target.name) : target.name
+  const name = target.kind === 'local' ? hostComputerName(translateMessage(target.name)) : target.name
   return [name, target.host ?? '', target.username ?? '']
     .some((field) => field.toLowerCase().includes(q))
 }

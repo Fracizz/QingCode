@@ -334,3 +334,8 @@ export function findPathsInText(
   }
   return matches
 }
+
+/** 选项目目录的起点：Windows 取 C 盘之外的第一个盘，没有时（含旧版 server 和非 Windows）用主目录。 */
+export function defaultBrowsePath(home: { path: string; drives?: readonly string[] }): string {
+  return home.drives?.find((drive) => !/^c:/i.test(drive)) ?? home.path
+}

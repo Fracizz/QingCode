@@ -14,7 +14,6 @@ function makeDeps(frames: ProcSample[][], clock = { now: 0 }): ProcessSamplerDep
     cpuSample: () => { busy += 500; return { threads: 2, idle: 500 + busy, busy } },
     availableMemory: async () => 4_000,
     totalMemory: () => 10_000,
-    cores: () => 2,
     platform: 'linux',
   }
 }

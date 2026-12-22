@@ -93,7 +93,7 @@ export function ThreadsPage() {
             onToggle={() => setExpanded((value) => !value)} />
         </div>}
         <div id={listId} hidden={!expanded}>
-          {visible.length > 0 && <SearchField label={t('搜索对话')} query={query} onChange={setQuery} />}
+          {visible.length > 0 && <SearchField label={t('搜索对话标题')} query={query} onChange={setQuery} />}
           {(loading || !settled) && visible.length === 0 && !threadsError && <Loading text={t('正在读取对话…')} />}
           {(settled || visible.length > 0) && !loading && shown.length === 0 && !threadsError && (
             <Empty>{query ? t('没有匹配的对话。') : t('还没有对话。点「新建对话」开始。')}</Empty>

@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, FileDiff } from 'lucide-react'
-import { countDiffLines, t, type ItemView } from '@qn/codex-client'
+import { countDiffLines, formatStepDuration, itemDurationMs, t, type ItemView, type TimedItem } from '@qn/codex-client'
 import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-tools'
 import { FileChangeActions } from '../features/files'
+import { LineStats } from '../features/git/LineStats'
 import { cn } from '../lib/cn'
-import { diffRows, lineCount, tailLines } from '../lib/diff'
 import { motionEnabled } from '../lib/motion'
+import { CommandOutput } from './CommandOutput'
+import { ChangeKindBadge, PatchView } from './PatchView'
 import { useMessageFileContext } from './useMessageFileContext'
 import { TerminalIcon } from './TerminalIcon'
 import { Badge, IconButton } from './ui'
@@ -113,33 +115,11 @@ export function ToolRow({
   )
 }
 
-function DiffBlock({ text }: { text: string }) {
-  const rows = diffRows(text)
-  if (rows.length === 0) return null
-  const truncated = lineCount(text) > rows.length
-  return (
-    <div>
-      {truncated && <div className="px-2 py-1 text-ui-sm text-qn-dim">{t('仅显示末尾 {count} 行', { count: rows.length })}</div>}
-      <pre className="qn-scroll max-h-72 overflow-auto rounded-lg bg-qn-code py-1 font-mono text-ui-sm leading-5">
-        {rows.map((row, index) => (
-          <div
-            key={index}
-            className={`whitespace-pre px-3 ${
-              row.kind === 'add'
-                ? 'bg-qn-ok/10 text-qn-git-ok'
-                : row.kind === 'remove'
-                  ? 'bg-qn-danger/10 text-qn-git-danger'
-                  : row.kind === 'meta'
-                    ? 'text-qn-dim'
-                    : 'text-qn-text/85'
-            }`}
-          >
-            {row.text || ' '}
-          </div>
-        ))}
-      </pre>
-    </div>
-  )
+/** 步骤用时。后台命令和子代理的结果只是启动回执，用时没有意义，不显示。 */
+export function StepDuration({ item }: { item: TimedItem }) {
+  const ms = item.kind !== 'other' && item.background ? undefined : itemDurationMs(item)
+  return ms === undefined ? null : <span className="shrink-0 text-ui-sm tabular-nums text-qn-muted"
+    data-qn-tip={item.includesApproval ? t('从发起到完成，包含等待审批的时间') : undefined}>{formatStepDuration(ms)}</span>
 }
 
 export function CommandItem({ item }: { item: Extract<ItemView, { kind: 'command' }> }) {
@@ -154,9 +134,10 @@ export function CommandItem({ item }: { item: Extract<ItemView, { kind: 'command
           <code className="font-mono text-ui-sm text-qn-text/90">{item.command || t('（命令）')}</code>
         </>
       }
-      trailing={
-        failed ? <Badge tone="danger">{t('退出码 {code}', { code: item.exitCode ?? '' })}</Badge> : statusTone(item.status) === 'danger' ? <Badge tone="danger">{item.status}</Badge> : null
-      }
+      trailing={<>
+        {failed ? <Badge tone="danger">{t('退出码 {code}', { code: item.exitCode ?? '' })}</Badge> : statusTone(item.status) === 'danger' ? <Badge tone="danger">{item.status}</Badge> : null}
+        <StepDuration item={item} />
+      </>}
     >
       <CommandDetails item={item} running={running} />
     </ToolRow>
@@ -164,19 +145,15 @@ export function CommandItem({ item }: { item: Extract<ItemView, { kind: 'command
 }
 
 export function CommandDetails({ item, running }: { item: Extract<ItemView, { kind: 'command' }>; running: boolean }) {
-  const output = tailLines(item.output, 200)
-  const truncated = lineCount(item.output) > 200
+  const context = useMessageFileContext()
   return (
     <>
       {item.command && <div className="qn-scroll mb-1 max-h-36 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-sm text-qn-text">
         {item.command}
       </div>}
       {item.cwd && <div className="mb-1 font-mono text-ui-sm text-qn-dim">{item.cwd}</div>}
-      {output ? (
-        <pre className="qn-scroll max-h-72 overflow-auto whitespace-pre rounded-lg bg-qn-code px-3 py-2 font-mono text-ui-sm leading-5 text-qn-text/85">
-          {truncated && <span className="block text-qn-dim">{t('…（仅显示末尾 200 行）')}</span>}
-          {output}
-        </pre>
+      {item.output.trim() ? (
+        <CommandOutput text={item.output} targetId={context?.targetId ?? ''} cwd={item.cwd ?? context?.cwd ?? ''} />
       ) : (
         <div className="text-ui-sm text-qn-dim">{running ? t('等待输出…') : t('无输出')}</div>
       )}
@@ -193,24 +170,21 @@ export function FileChangeItem({ item }: { item: Extract<ItemView, { kind: 'file
       : tone === 'ok' ? t('编辑了 {count} 个文件', { count }) : t('文件改动（{count}），等待结果', { count })
   return (
     <ToolRow icon={<FileDiff size={14} />} summary={summary}>
-      <FileChangeDetails changes={item.changes} />
+      <FileChangeDetails changes={item.changes} running={isRunning(item.status)} />
     </ToolRow>
   )
 }
 
-function FileChangeDetails({ changes }: { changes: Extract<ItemView, { kind: 'fileChange' }>['changes'] }) {
+function FileChangeDetails({ changes, running }: { changes: Extract<ItemView, { kind: 'fileChange' }>['changes']; running: boolean }) {
   const context = useMessageFileContext()
   return (
     <ToolPages items={changes} className="space-y-2" renderItem={(change, index) => {
-      const { added: add, removed: del } = countDiffLines(change.diff)
       return (
         <div key={`${change.path}-${change.kind}-${index}`}>
           <div className="flex items-center gap-2 py-1">
             <span className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90">{change.path}</span>
-            <Badge>{change.kind}</Badge>
-            <span className="shrink-0 font-mono text-ui-sm">
-              {add > 0 && <span className="text-qn-git-ok">+{add}</span>} {del > 0 && <span className="text-qn-git-danger">−{del}</span>}
-            </span>
+            <ChangeKindBadge kind={change.kind} showUpdate />
+            <LineStats {...countDiffLines(change.diff)} />
             {context && (
               <FileChangeActions
                 targetId={context.targetId}
@@ -221,7 +195,9 @@ function FileChangeDetails({ changes }: { changes: Extract<ItemView, { kind: 'fi
               />
             )}
           </div>
-          {typeof change.diff === 'string' && change.diff !== '' && <DiffBlock text={change.diff} />}
+          {change.diff && <div className="qn-scroll max-h-72 overflow-auto rounded-lg bg-qn-code font-mono text-ui-sm leading-5">
+            <PatchView diff={change.diff} path={change.path} numbered={change.authoritativeDiff || context?.agent === 'codex'} highlight={!running} />
+          </div>}
         </div>
       )
     }} />

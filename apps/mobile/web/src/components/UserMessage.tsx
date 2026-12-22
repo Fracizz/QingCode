@@ -122,7 +122,8 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
   }
 
   return (
-    <div className="flex flex-col items-end">
+    <div className="qn-user-message">
+      <div className="flex flex-col items-end">
       {/* 说明引导何时被读取：本轮中途读到，或本轮结束后作为下一轮开场。 */}
       {item.pendingSteer ? <span role="status" className="mb-1 flex items-center gap-1.5 text-xs text-qn-muted">
         <LoadingIcon size={12} className="motion-reduce:animate-none" />{t('等待读取引导…')}
@@ -193,6 +194,7 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
           )}
         </span>
       )}
+      </div>
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
       {(submission || timestamp || body.trim() || startEdit || continueAction) && (
         <div className="qn-user-actions">

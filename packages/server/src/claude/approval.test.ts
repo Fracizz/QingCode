@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   approvalMethod,
@@ -5,6 +6,7 @@ import {
   decisionFromResponse,
   permissionResult,
   sessionSuggestions,
+  writeTarget,
 } from './approval'
 import type { Json } from '../agentV2'
 
@@ -49,6 +51,42 @@ describe('canUseTool → v2 审批请求', () => {
     })
     expect(request.method).toBe('item/fileChange/requestApproval')
     expect(Object.keys(request.params.fileChanges as Json)).toEqual(['/work/a.ts'])
+  })
+
+  const change = (toolName: string, input: Json, targetExists?: boolean) => Object.values(
+    buildApprovalRequest({ ...base, toolName, input, ...(targetExists === undefined ? {} : { targetExists }) }).params.fileChanges as Json)[0]
+
+  it('编辑类带统一 diff，新建与覆盖带完整内容', () => {
+    expect(change('Edit', { file_path: 'a', old_string: 'x\ny', new_string: 'x\nz' })).toEqual({
+      type: 'update', move_path: null, unified_diff: '--- a/a\n+++ b/a\n@@ -1,2 +1,2 @@\n x\n-y\n+z',
+    })
+    expect(change('MultiEdit', { file_path: 'a', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd' }] }))
+      .toMatchObject({ type: 'update', unified_diff: expect.stringMatching(/\+b\n[\s\S]*\+d$/) })
+    expect(change('NotebookEdit', { notebook_path: 'n.ipynb', new_source: 'cell' }))
+      .toMatchObject({ type: 'update', unified_diff: expect.stringContaining('+cell') })
+    expect(change('Write', { file_path: 'a', content: 'x\n' }, false)).toEqual({ type: 'add', content: 'x\n' })
+    expect(change('Write', { file_path: 'a', content: '' })).toEqual({ type: 'add', content: '' })
+    expect(change('Write', { file_path: 'a', content: 'x' }, true)).toEqual({ type: 'add', content: 'x', overwrite: true })
+  })
+
+  it('缺少路径或写入内容时只说明有改动', () => {
+    for (const tool of ['Edit', 'Write']) {
+      expect(buildApprovalRequest({ ...base, toolName: tool, input: { content: 'x' } }).params.fileChanges)
+        .toEqual({ '(unknown)': { type: 'update' } })
+    }
+    expect(change('Write', { file_path: 'a' })).toEqual({ type: 'update' })
+  })
+
+  it('只对 Write 检查目标，不访问会话目录之外的网络共享', () => {
+    const target = (file: unknown, cwd = 'C:\\work', tool = 'Write') => writeTarget(tool, { file_path: file }, cwd, path.win32)
+    expect(target('src\\a.ts')).toBe('C:\\work\\src\\a.ts')
+    expect(target('D:\\b.ts')).toBe('D:\\b.ts')
+    expect(target('\\\\host\\share\\a')).toBeUndefined()
+    expect(target('//host/share/a')).toBeUndefined()
+    expect(target('a', '\\\\host\\share\\repo')).toBe('\\\\host\\share\\repo\\a')
+    expect(target('a', 'C:\\work', 'Edit')).toBeUndefined()
+    expect(target(undefined)).toBeUndefined()
+    expect(writeTarget('Write', { file_path: '../a' }, '/work/x', path.posix)).toBe('/work/a')
   })
 
   it('其他工具 → commandExecution 审批，command 写成「工具名 参数摘要」', () => {

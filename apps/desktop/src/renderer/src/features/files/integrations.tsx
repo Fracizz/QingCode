@@ -1,13 +1,15 @@
 import { Fragment, useMemo, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { defaultUrlTransform } from 'react-markdown'
 import { FileText, GitCompareArrows } from 'lucide-react'
+import type { AgentKind } from '@qn/protocol'
 import { isHtmlPath, isWebLink, t, type FileLocation } from '@qn/codex-client'
 import { openDiff, openFile } from '../workspace/openers'
 import { cn } from '../../lib/cn'
 import { findPathsInText, parseFileHref } from './fileLinks'
 import { LinkMenu, WebLink } from './LinkMenu'
 
-export type LinkContext = { targetId: string; cwd: string }
+/** agent 用来判断补丁里的行号是否可靠：Codex 报告的都来自真实文件。 */
+export type LinkContext = { targetId: string; cwd: string; agent?: AgentKind }
 
 /**
  * react-markdown 默认会清空 file: 与盘符路径的 href；只放行这两种本地形式，
@@ -56,8 +58,8 @@ export function createMarkdownLink(getContext: () => LinkContext | null, { withM
         {children}
       </a>
     )
-    return withMenu && location && open
-      ? <LinkMenu link={{ kind: 'file', path: location.path, open, reference: location.line ? href : undefined }}>{anchor}</LinkMenu>
+    return withMenu && context && location && open
+      ? <LinkMenu link={{ kind: 'file', targetId: context.targetId, path: location.path, open, reference: location.line ? href : undefined }}>{anchor}</LinkMenu>
       : anchor
   }
 }
@@ -86,7 +88,7 @@ export function PathText({
     const path = (parseFileHref(match.raw, cwd) ?? parseFileHref(match.path, cwd))?.path ?? match.path
     const open = () => openLinkedFile(targetId, { path, line: match.line, column: match.column })
     parts.push(
-      <LinkMenu key={`p-${match.start}-${match.end}`} link={{ kind: 'file', path, open, reference: match.line ? match.raw : undefined }}>
+      <LinkMenu key={`p-${match.start}-${match.end}`} link={{ kind: 'file', targetId, path, open, reference: match.line ? match.raw : undefined }}>
         {/* 行内代码已有底色，路径再常驻下划线会显得过重；颜色标明可点，悬停再出下划线。 */}
         <button type="button"
           data-qn-tip={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}

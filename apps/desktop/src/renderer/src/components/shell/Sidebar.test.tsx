@@ -239,7 +239,7 @@ it.each([
   }
 })
 
-it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async () => {
+it('点击 Windows 侧栏品牌标识会打开软件更新并重新检查', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const check = vi.fn().mockResolvedValue(null)
   vi.stubGlobal('qn', { platform: 'win32', version: async () => '0.0.5-beta.2', requestPort: vi.fn(), updates: { check } })
@@ -256,11 +256,12 @@ it('点击 Windows 侧栏版本号会打开软件更新并重新检查', async (
     expect(check).toHaveBeenCalledOnce()
     expect(document.querySelector('[role="dialog"]')).toBeNull()
 
-    const version = host.querySelector<HTMLButtonElement>('button[aria-label="v0.0.5-beta.2 · 检查更新"]')!
-    expect(version.textContent).toBe('v0.0.5-beta.2')
-    await act(() => version.focus())
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('检查更新')
-    await act(() => version.click())
+    const brand = host.querySelector<HTMLButtonElement>('button[aria-label="QingCode v0.0.5-beta.2 · 检查更新"]')!
+    expect(brand.textContent).toBe('QingCode')
+    expect(brand.querySelector('svg')).not.toBeNull()
+    await act(() => brand.focus())
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('v0.0.5-beta.2 · 检查更新')
+    await act(() => brand.click())
     expect(check).toHaveBeenCalledTimes(2)
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前已是最新版本。')
   } finally {
@@ -1073,7 +1074,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   }
 })
 
-it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表时保留当前会话', async () => {
+it('点击项目图标、名称或行尾箭头切换列表时保留当前会话，主机操作收在子菜单', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalProjects = useProjects.getState()
   const originalTargets = useTargets.getState()
@@ -1107,9 +1108,9 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
     await act(() => root.render(<TooltipProvider><ProjectTree target={target} onSelectTarget={onSelectTarget} hostActions={actions} /></TooltipProvider>))
     const header = host.querySelector<HTMLElement>('[data-qn-tip="QingCode"]')!.closest('button')!
     const trigger = header.parentElement!.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!
-    const selectAction = async (label: string) => {
-      await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-      const action = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((entry) => entry.textContent?.trim() === label)
+    const menuItems = () => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    const clickItem = async (label: string) => {
+      const action = menuItems().find((entry) => entry.textContent?.trim() === label)
       expect(action).toBeTruthy()
       await act(() => action!.click())
     }
@@ -1120,18 +1121,17 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
     expect(header.parentElement?.querySelectorAll('button[aria-controls][aria-expanded]')).toHaveLength(1)
     expect(header.firstElementChild?.contains(icon)).toBe(true)
     expect(header.lastElementChild?.querySelector('.lucide-chevron-down')).toBeTruthy()
-    await selectAction('收起')
+    await act(() => header.click())
     expect(header.getAttribute('aria-expanded')).toBe('false')
     expect(header.querySelector('.lucide-chevron-right')).toBeTruthy()
     expect(list(project.name)).toBeNull()
     expect(list(other.name)).toBeTruthy()
     expect(useCodex.getState().currentThreadId).toBe('current')
 
-    await selectAction('展开')
+    await act(() => header.click())
     expect(header.getAttribute('aria-expanded')).toBe('true')
     expect(list(project.name)).toBeTruthy()
     expect(select).not.toHaveBeenCalled()
-    expect(onSelectTarget).not.toHaveBeenCalled()
     await act(() => icon.dispatchEvent(new MouseEvent('click', { bubbles: true })))
     expect(list(project.name)).toBeNull()
     expect(useCodex.getState().currentThreadId).toBe('current')
@@ -1144,7 +1144,18 @@ it('点击项目图标、名称、行尾箭头或使用项目菜单切换列表�
     expect(useCodex.getState().currentThreadId).toBe('current')
     expect(select).not.toHaveBeenCalled()
 
-    await selectAction('连接')
+    await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    expect(menuItems().map((item) => item.textContent)).toEqual([
+      '置顶P', '重命名E', '复制路径C', '批量管理', '独立工作区', '目录与项目组', '主机 · 远端', '隐藏项目', '移除项目',
+    ])
+    await clickItem('目录与项目组')
+    expect(menuItems().map((item) => item.textContent)).toEqual(expect.arrayContaining(['附加目录…', '组成项目组…']))
+    await clickItem('主机 · 远端')
+    // 子菜单里按 P 不触发上一级的置顶快捷键。
+    await act(() => menuItems().find((item) => item.textContent === '连接')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true })))
+    expect(useProjects.getState().pinned).not.toContain(project.id)
+    await clickItem('连接')
     expect(onConnect).toHaveBeenCalledWith(target.id)
     const otherHeader = host.querySelector<HTMLElement>('[data-qn-tip="其他项目"]')!.closest('button')!
     await act(() => otherHeader.click())

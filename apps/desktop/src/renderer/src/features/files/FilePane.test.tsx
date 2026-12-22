@@ -48,6 +48,9 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
+/** 源码视图还会读取 HEAD 版本作改动标记，文件读取次数单独统计。 */
+const fileReads = () => vi.mocked(serverCall).mock.calls.filter(([, method]) => method === 'fs.read')
+
 const menuItem = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
   .find((item) => item.textContent === label)!
 
@@ -151,7 +154,7 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，含脚本�
   const link = host.querySelector<HTMLButtonElement>('code button')!
   const [previewLink, sourceLink] = host.querySelectorAll<HTMLAnchorElement>('a')
   await act(() => link.click())
-  expect(serverCall).toHaveBeenCalledExactlyOnceWith('ssh-windows', 'fs.read', { path })
+  expect(fileReads()).toEqual([['ssh-windows', 'fs.read', { path }]])
   const { id } = useFiles.getState().tabs[0]!
   // 点击即运行，文件面板留在源码，不再先显示脚本停用提示。
   expect(useDock.getState().view).toBe('preview')
@@ -210,7 +213,7 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，含脚本�
   await act(() => closeBrowserPreview())
   expect(useDock.getState().view).toBe('chat')
   expect(useFiles.getState()).toMatchObject({ activeId: id, open: true, tabs: [{ id, content: content + edit, view: 'preview', dirty: true }] })
-  expect(serverCall).toHaveBeenCalledTimes(1)
+  expect(fileReads()).toHaveLength(1)
   await act(() => useFiles.getState().edit(id, content))
 })
 
@@ -394,7 +397,14 @@ it.each(['main-target', 'side-target'])('沙箱报告在 %s 右侧打开并渲�
   expect(useDock.getState().view).toBe('chat')
 })
 
-it('带行号的 Markdown 文件先显示预览，切换源码时仍定位指定行', async () => {
+it('带行号的 Markdown 文件先显示预览，切换源码时仍定位指定行', async ({ onTestFinished }) => {
+  // jsdom 不做排版，CodeMirror 在下一帧测量源码文字时需要 Range 的几何接口。
+  Range.prototype.getClientRects = () => document.body.getClientRects()
+  Range.prototype.getBoundingClientRect = () => new DOMRect()
+  onTestFinished(() => {
+    Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+  })
   const path = '/repo/README.md'
   const content = '# 标题\n\n段落内容'
   vi.mocked(serverCall).mockResolvedValueOnce({
@@ -411,7 +421,7 @@ it('带行号的 Markdown 文件先显示预览，切换源码时仍定位指定
   expect(editor.state.selection.main.head).toBe(editor.state.doc.line(3).from + 1)
   await act(() => openFile({ targetId: 'local', path }))
   expect(host.querySelector('.qn-file-preview h1')?.textContent).toBe('标题')
-  expect(serverCall).toHaveBeenCalledOnce()
+  expect(fileReads()).toHaveLength(1)
 })
 
 it('预览和源码视图均可复制全文，截断时说明，图片与差异不提供', async () => {
@@ -441,9 +451,12 @@ it('预览和源码视图均可复制全文，截断时说明，图片与差异�
   expect(button()).toBeNull()
   await show(file('/repo/a.png'))
   expect(button()).toBeNull()
-  await show(createTab({ kind: 'diff', targetId: 'local', cwd: '/repo', path: 'a.ts', mode: 'text', diff: '' }, 'diff'))
+  await show({ ...createTab({ kind: 'diff', targetId: 'local', cwd: '/repo', path: 'a.ts' }, 'diff'), status: 'error' })
   expect(button()).toBeNull()
   expect(host.querySelector('button[aria-label="复制路径"]')).not.toBeNull()
+  // 审阅标签对应整个目录，没有单个文件的路径可复制。
+  await show(createTab({ kind: 'review', targetId: 'local', cwd: '/repo', turn: 'turn', files: [] }, 'review'))
+  expect(host.querySelector('button[aria-label="复制路径"]')).toBeNull()
 })
 
 it('看图页可用工具栏、右键和 Ctrl+C 复制图片，并按原文件名和内容另存，未读完时不提供', async () => {

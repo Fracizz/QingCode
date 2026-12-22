@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { pickAccountUsage } from '@qn/codex-client'
+import { pickAccountUsage, pickClaudeSnapshot } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { sessionKey } from '../lib/agents'
 import { call } from '../lib/backend'
 import { useCodex } from '../store/codex'
-import { useRateLimits } from '../store/rateLimits'
+import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
+import { useSettings } from '../features/settings/settingsStore'
 import { useTargets } from '../store/targets'
 import { RateLimitDetails } from './RateLimitBadge'
 
@@ -95,6 +97,61 @@ it.each(['claude', 'pi'] as const)('选择 %s 后读取对应目标的历史用�
     useCodex.setState(previousCodex, true)
     request.mockReset()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 额度条标出剩余时间并预测用完时间，目标机未上报读数时间时不显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousTargets = useTargets.getState()
+  const previousLimits = useRateLimits.getState()
+  const previousSettings = useSettings.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  vi.mocked(call).mockResolvedValue({})
+  const now = Date.now()
+  const snapshot = pickClaudeSnapshot({ rateLimits: {
+    limitId: 'claude-statusline',
+    primary: { usedPercent: 60, windowDurationMins: 300, resetsAt: now / 1000 + 3 * 3600 },
+    secondary: { usedPercent: 10, windowDurationMins: 10_080, resetsAt: now / 1000 + 84 * 3600 },
+  } })
+  const show = (updatedAt: number | null) => act(() => useRateLimits.setState({ byTarget: {}, ...entry(updatedAt) }))
+  const entry = (updatedAt: number | null) => {
+    const value = { snapshot, account: null, updatedAt, loading: false, error: null, costByThread: {} }
+    return { byAgent: { [sessionKey('local', 'claude')]: value } }
+  }
+  try {
+    await show(now)
+    await act(() => root.render(<RateLimitDetails agent="claude" targetId="local" />))
+    const ticks = [...host.querySelectorAll<HTMLElement>('[data-quota-time]')].map((tick) => Math.round(parseFloat(tick.style.left)))
+    expect(ticks).toEqual([60, 50])
+    expect(host.textContent).toMatch(/剩余时间 60%按目前用量约 1 小时 (20|19) 分后用完/)
+    expect(host.textContent).toContain('剩余时间 50%按目前用量可用到重置')
+    await show(null)
+    expect(host.textContent).toContain('剩余 40%')
+    expect(host.querySelector('[data-quota-time]')).toBeNull()
+    expect(host.textContent).not.toContain('按目前用量')
+    // 没有实时读数时用缓存：5 小时窗口 30 分钟内、每周窗口 2 小时内仍标出剩余时间。
+    const showCached = (minutesAgo: number) => act(() => {
+      const observedAt = now - minutesAgo * 60_000
+      useSettings.setState({ loaded: true })
+      useRateLimits.setState({ byTarget: {}, byAgent: {}, quotaReadings: {
+        [quotaReadingKey('local', 'claude', undefined)]: { snapshot: { ...snapshot!, observedAt }, updatedAt: observedAt },
+      } })
+    })
+    await showCached(5)
+    expect(host.textContent).toContain('上次读取')
+    expect(host.querySelectorAll('[data-quota-time]')).toHaveLength(2)
+    await showCached(31)
+    expect(host.querySelectorAll('[data-quota-time]')).toHaveLength(1)
+    await showCached(121)
+    expect(host.querySelector('[data-quota-time]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    useSettings.setState(previousSettings, true)
+    useTargets.setState(previousTargets, true)
+    useRateLimits.setState(previousLimits, true)
+    vi.mocked(call).mockReset()
     vi.unstubAllGlobals()
   }
 })

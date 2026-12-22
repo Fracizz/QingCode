@@ -63,3 +63,12 @@ it('分支建好前连续移来的消息合并保留，重名图片改名；创�
   await open('owner', { ...request, draftFiles: ['/c/only.png'] })
   expect(useTerminalSideChats.getState().chats.owner!.seed).toMatchObject({ text: '', files: [{ name: 'only.png', path: '/c/only.png' }] })
 })
+
+it('从较早内容提问时只继承到该轮，创建失败后重试沿用同一位置', async () => {
+  const forkAt = '10000000-0000-4000-8000-000000000000'
+  vi.mocked(serverCall).mockRejectedValueOnce(new Error('offline'))
+  const { open } = useTerminalSideChats.getState()
+  await open('owner', { targetId: 'local', cwd: '/p', parent: 'main', forkAt, draft: '追问' })
+  await open('owner', { targetId: 'local', cwd: '/p', parent: 'main' })
+  expect(calls.find((call) => call.method === 'term.open')!.params.agent).toMatchObject({ from: 'main', fork: true, forkAt })
+})

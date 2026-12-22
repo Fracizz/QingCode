@@ -1,21 +1,22 @@
 import { memo, useCallback, useRef, useSyncExternalStore } from 'react'
 import { FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput, type WorkTime } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
 import type { LinkContext } from '../features/files'
-import { FeedbackRow } from './FeedbackRow'
 import { LoadingIcon } from './LoadingIcon'
 import { ThinkingIndicator } from './ThinkingIndicator'
+import { CurrentTurnElapsed, TurnElapsed, TurnStartContext } from './TurnElapsed'
 import { TerminalIcon } from './TerminalIcon'
 import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
 import { ReplyMarkdown } from './MessageMarkdown'
-import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, ToolPages, ToolRow } from './MessageToolDetails'
+import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, StepDuration, ToolPages, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
 import { UserMessage, type ContinueAction } from './UserMessage'
+import { WORK_TIME_MIN_MS, WorkTimeBar, WorkTimeLegend } from './WorkTime'
 import { Badge } from './ui'
 
 export { ReplyMarkdown } from './MessageMarkdown'
@@ -42,19 +43,29 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled }: {
+export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled, command, since }: {
   activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; stalled?: string | null
+  /** 正在运行的命令，压成一行。 */
+  command?: string
+  /** 本轮开始的时间。 */
+  since?: number
 }) {
   const subscribe = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
   const waiting = useSyncExternalStore(subscribe, () => quietTurnLabel(waitDeadline))
-  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? backgroundLabel ?? t('正在处理…')
+  const paused = activity === 'input' || activity === 'pending'
+  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? backgroundLabel
+  const runningCommand = message === undefined ? command : undefined
   return (
-    <FeedbackRow
-      message={message}
-      dismissible={false}
-      icon={<ThinkingIndicator paused={activity === 'input' || activity === 'pending'} />}
-      className="qn-message-activity text-ui leading-6 text-qn-muted"
-    />
+    <div className="qn-message-activity flex min-w-0 items-start gap-2 text-ui leading-6 text-qn-muted">
+      <span aria-hidden="true" className="inline-flex h-[1lh] shrink-0 items-center"><ThinkingIndicator paused={paused} /></span>
+      {/* 只播报阶段变化，命令和每秒跳动的用时不进读屏。 */}
+      <span role="status" className={runningCommand ? 'shrink-0' : 'min-w-0 whitespace-pre-wrap wrap-anywhere'}>
+        {runningCommand ? t('正在运行') : translateMessage(message ?? t('正在处理…'))}
+      </span>
+      {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
+        data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
+      {since !== undefined && !paused && <TurnElapsed since={since} />}
+    </div>
   )
 }
 
@@ -117,7 +128,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
       return (
         <ToolRow
           icon={item.streaming ? <ThinkingIndicator /> : <Lightbulb size={14} strokeWidth={1.75} />}
-          summary={item.streaming ? t('正在思考…') : t('思考过程')}
+          summary={item.streaming ? <>{t('正在思考…')}<CurrentTurnElapsed className="ml-2" /></> : t('思考过程')}
         >
           {item.summary.trim() && (
             <div className="whitespace-pre-wrap break-words border-l border-qn-border pl-3 font-(family-name:--qn-chat-font-family) text-[length:calc(var(--qn-chat-font-size,15px)_-_1px)] leading-[1.8] text-qn-muted">
@@ -153,8 +164,9 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
       )
     }
     case 'subagent':
-      return <SubagentDetails item={item} Markdown={ReplyMarkdown}
-        renderItem={(child, showDots) => <MessageItem key={child.id} item={child} showStreamingDots={showDots} />} />
+      // 子代理的对话里也会出现「正在思考」，不能沿用主对话的用时。
+      return <TurnStartContext.Provider value={undefined}><SubagentDetails item={item} Markdown={ReplyMarkdown}
+        renderItem={(child, showDots) => <MessageItem key={child.id} item={child} showStreamingDots={showDots} />} /></TurnStartContext.Provider>
     case 'other':
       if (item.type === 'contextCompaction') {
         return <p role="status" className="text-ui text-qn-muted">{item.summary}</p>
@@ -173,7 +185,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
         const label = isRunning(status) ? t('进行中') : statusTone(status) === 'danger' ? t('失败') : t('已完成')
         return (
           <ToolRow icon={<ListChecks size={14} aria-hidden />} summary={item.toolDetails.name}
-            trailing={<Badge tone={statusTone(status)}>{label}</Badge>}>
+            trailing={<><Badge tone={statusTone(status)}>{label}</Badge><StepDuration item={item} /></>}>
             <pre className="qn-scroll max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-qn-code px-3 py-2 font-mono text-ui-sm text-qn-text">
               {item.toolDetails.result || (isRunning(status) ? t('等待输出…') : t('无输出'))}
             </pre>
@@ -181,7 +193,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
         )
       }
       return (
-        <ToolRow icon={<FileText size={14} />} summary={item.type}>
+        <ToolRow icon={<FileText size={14} />} summary={item.type} trailing={<StepDuration item={item} />}>
           <div className="qn-scroll max-h-72 overflow-y-auto whitespace-pre-wrap break-words text-ui text-qn-muted">{item.summary}</div>
         </ToolRow>
       )
@@ -190,16 +202,14 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
 
 // 展开状态交给原生 details，避免步骤状态变化时打断用户查看。
 export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] }) {
-  const running = isGroupRunning(items)
   const commands = items.filter((item) => item.kind === 'command')
-  // 分组中已结束的命令不会盖住当前思考，终端光标只表示命令正在运行。
-  const thinking = items.some((item) => item.kind === 'reasoning' && item.streaming)
-  const RunningIcon = items.some((item) => item.kind === 'reasoning') ? ThinkingIndicator : LoadingIcon
+  // 实时思考和用时由下方的进度行显示，组头只反映工具步骤，免得图标和用时随思考来回切换。
+  const running = isGroupRunning(items.filter((item) => item.kind !== 'reasoning'))
   return (
     <ActivityDetails summary={
       <>
-        {thinking ? <ThinkingIndicator /> : commands.length ? <TerminalIcon running={isGroupRunning(commands)} />
-          : running ? <RunningIcon size={14} /> : <ListChecks size={14} />}
+        {commands.length ? <TerminalIcon running={isGroupRunning(commands)} />
+          : running ? <LoadingIcon size={14} /> : <ListChecks size={14} />}
         <span className="min-w-0 truncate">{summarizeTools(items)}</span>
       </>
     }>
@@ -212,18 +222,23 @@ export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] 
 /** 已结束一轮的过程折叠头（"工作了 4m 56s ⌄"），展开后按原样显示思考与工具步骤。 */
 export const WorkGroup = memo(function WorkGroup({
   durationMs,
+  time,
   entries,
   onFork,
 }: {
   durationMs: number | null
+  /** 步骤计时齐全时，按思考、命令、工具和子代理拆开的用时。 */
+  time?: WorkTime
   entries: FlowEntry[]
   onFork?: (itemId: string) => (() => void) | undefined
 }) {
+  const shown = durationMs !== null && durationMs >= WORK_TIME_MIN_MS ? time : undefined
   return (
     <ActivityDetails
       inline
-      summary={<span>{workSummaryLabel(durationMs)}</span>}
+      summary={<><span>{workSummaryLabel(durationMs)}</span>{shown && <WorkTimeBar time={shown} />}</>}
     >
+      {shown && <WorkTimeLegend time={shown} />}
       <ToolPages items={entries} className="mt-2 space-y-6" renderItem={(entry) => entry.kind === 'tools'
         ? <ToolGroup key={entry.key} items={entry.items} />
         : isEmptyReasoning(entry.item) ? null

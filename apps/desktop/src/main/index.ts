@@ -102,6 +102,7 @@ function startBackend(): void {
       QN_USER_DATA: app.getPath('userData'),
       QN_RESOURCES_PATH: resourcesPath,
       QN_MOBILE_WEB_ROOT: join(appRoot, 'out', 'main', 'mobile-web'),
+      QN_WORKBENCH_ROOT: join(appRoot, 'out', 'renderer'),
       QN_ELECTRON_PATH: process.execPath,
       QN_APP_VERSION: app.getVersion(),
     },
@@ -294,18 +295,32 @@ function updateTrayMenu(): void {
   ]))
 }
 
+/** 保留最近的通知对象：被回收后，从通知中心点击不再触发事件。 */
+const chatNotifications = new Set<Notification>()
+const MAX_CHAT_NOTIFICATIONS = 50
+
 function registerIpc(): void {
   registerAppUpdates(() => win?.webContents, smoke)
   registerBrowserPreviewIpc(() => win, preloadDirectory)
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)
   registerConfigFile(() => win)
-  ipcMain.on('chat:notify', (event, body: unknown) => {
+  ipcMain.on('chat:notify', (event, body: unknown, title: unknown, link: unknown) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
       typeof body !== 'string' || !body || body.length > 160 || !Notification.isSupported()) return
     try {
-      const notification = new Notification({ title: 'QingCode', body })
-      notification.once('click', showWindow)
+      const notification = new Notification({
+        title: typeof title === 'string' && title && title.length <= 160 ? title : 'QingCode', body,
+      })
+      chatNotifications.add(notification)
+      if (chatNotifications.size > MAX_CHAT_NOTIFICATIONS) chatNotifications.delete(chatNotifications.values().next().value!)
+      notification.once('click', () => {
+        chatNotifications.delete(notification)
+        const opened = win
+        showWindow()
+        // 位置信息由界面生成并解析，这里原样交回。窗口已重建时只显示窗口。
+        if (opened && opened === win && typeof link === 'string' && link.length <= 4096) opened.webContents.send('chat:notification-click', link)
+      })
       notification.show()
     } catch {
       // 系统通知不可用时不影响对话。

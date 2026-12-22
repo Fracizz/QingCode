@@ -68,6 +68,7 @@ import {
   type ServerRequest,
   type UserInput,
   type TerminalLaunchModel,
+  defaultBrowsePath,
   t,
   terminalLaunchModel,
   translateMessage,
@@ -216,6 +217,8 @@ export type DirectoryState = {
   path: string
   entries: FsEntry[]
   parent: string | null
+  /** Windows 目标的盘符，其他目标为空。 */
+  drives: string[]
   loading: boolean
   error: string | null
   saving: boolean
@@ -482,8 +485,11 @@ export function onWorkspaceActivity(listener: WorkspaceActivityListener): () => 
 
 export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
+const notifications = createChatNotifications()
+/** 读到目标机的终端列表后校准通知基准，列表里已有的结果不再提醒。 */
+export const syncTerminalNotifications = notifications.syncTerminals
+
 export const useApp = create<AppState>((set, get, api) => {
-  const notifications = createChatNotifications()
   const notify = (body: string | null) => {
     if (body && useMobilePreferences.getState().chatNotifications && getWindowNativePort()) {
       void callDevice('notifications.show', { body }).catch(() => undefined)
@@ -2085,15 +2091,17 @@ export const useApp = create<AppState>((set, get, api) => {
       const targetId = get().selectedTargetId
       if (!conn || !targetId) return
       const epoch = desktopConnection.desktopEpoch
-      const directory = { path: '', entries: [], parent: null, loading: true, error: null, saving: false }
+      const directory: DirectoryState = { path: '', entries: [], parent: null, drives: [], loading: true, error: null, saving: false }
       set({ directory })
       try {
-        const home = await serverRpc<{ path: string }>(conn, {
+        const home = await serverRpc<{ path: string; drives?: string[] }>(conn, {
           targetId,
           method: 'fs.home',
           params: {},
         })
-        if (epoch === desktopConnection.desktopEpoch && get().directory === directory) await get().browseDirectory(home.path)
+        if (epoch !== desktopConnection.desktopEpoch || get().directory !== directory) return
+        set({ directory: { ...directory, drives: home.drives ?? [] } })
+        await get().browseDirectory(defaultBrowsePath(home))
       } catch (err) {
         if (epoch !== desktopConnection.desktopEpoch || get().directory !== directory) return
         desktopConnection.markRepairError(conn, epoch, err)
@@ -2107,7 +2115,8 @@ export const useApp = create<AppState>((set, get, api) => {
       if (!conn || !targetId) return
       const epoch = desktopConnection.desktopEpoch
       const current = get().directory
-      const pending = { path, entries: current?.entries ?? [], parent: parentPath(path), loading: true, error: null, saving: false }
+      const drives = current?.drives ?? []
+      const pending: DirectoryState = { path, entries: current?.entries ?? [], parent: parentPath(path), drives, loading: true, error: null, saving: false }
       set({ directory: pending })
       try {
         const result = await serverRpc<FsListResult>(conn, {
@@ -2122,6 +2131,7 @@ export const useApp = create<AppState>((set, get, api) => {
             path: typeof result.path === 'string' && result.path ? result.path : path,
             entries: entries.filter((entry) => entry.kind === 'dir' || entry.kind === 'symlink'),
             parent: parentPath(path),
+            drives,
             loading: false,
             error: null,
             saving: false,
@@ -2135,6 +2145,7 @@ export const useApp = create<AppState>((set, get, api) => {
             path,
             entries: [],
             parent: parentPath(path),
+            drives,
             loading: false,
             error: friendlyError(err, t('读取目录失败')),
             saving: false,

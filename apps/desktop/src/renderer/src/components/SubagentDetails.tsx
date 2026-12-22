@@ -13,6 +13,7 @@ import {
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { friendlyError } from '../lib/errors'
 import { RefreshIcon } from './LoadingIcon'
+import { StepDuration } from './MessageToolDetails'
 import { PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { StatusDot } from './StatusDot'
 import { Badge, EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
@@ -214,6 +215,7 @@ export function SubagentDetails({ item, ...renderers }: {
           : <Bot size={16} strokeWidth={1.8} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 truncate">{item.title}{entries.length > 1 ? ` · ${entries.length}` : ''}</span>
         {item.status && <AgentBadge status={item.status} />}
+        <StepDuration item={item} />
         <ChevronRight size={15} className="shrink-0 text-qn-dim" aria-hidden />
       </button>
       {selected !== null && (

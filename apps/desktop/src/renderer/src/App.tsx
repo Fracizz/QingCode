@@ -36,7 +36,7 @@ import { useTerminalPrewarm } from './features/terminal/terminalPrewarm'
 import { useTerminalHibernate } from './features/terminal/terminalHibernate'
 import { useKeepAwake } from './lib/keepAwake'
 import { TerminalDock } from './features/terminal/TerminalDock'
-import { currentTerminalScope, useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
+import { currentTerminalScope, openDraft, useTerminalDock, useTerminalDockExpanded } from './features/terminal/dockState'
 import { AppUpdateDialog } from './features/updates/AppUpdateDialog'
 import { TerminalShortcutManagerHost } from './features/settings/TerminalShortcutManager'
 import { useWorkspaceWatch } from './hooks/useWorkspaceWatch'
@@ -49,6 +49,7 @@ import { useBootSplash } from './hooks/useBootSplash'
 import { currentSideChat, useCodex } from './store/codex'
 import { readLastConversation, restoreLastConversation, trackLastConversation } from './store/lastConversation'
 import { useLegacy } from './store/legacy'
+import { isWebWorkbench } from './lib/webWorkbench'
 import { useProjectSources } from './store/projectSources'
 import { projectListOf, useProjects } from './store/projects'
 import { useRateLimits } from './store/rateLimits'
@@ -83,8 +84,8 @@ function WorkspaceSideChat({ visible, onConnect }: { visible: boolean; onConnect
 
 /**
  * 外壳布局（docs/design/ui-shell.md，优先参考 Codex 桌面版）：
- * ┌ TitleBar：侧栏开关 + 品牌 + 对话 / 文件 + 终端 │ Agent 额度 │ 右侧面板 │ 系统窗口按钮 ┐
- * ├ Sidebar：目标切换 / 新会话 / 项目→会话树 / 底部入口 │ Main：会话顶栏 + 消息流 + 输入框 ┤
+ * ┌ TitleBar：侧栏开关 + 对话 / 文件 + 终端 │ Agent 额度 │ 右侧面板 │ 系统窗口按钮 ┐
+ * ├ Sidebar：目标切换 / 新会话 / 项目→会话树 / 底部入口与品牌 │ Main：会话顶栏 + 消息流 + 输入框 ┤
  */
 export default function App() {
   const entered = useBootSplash()
@@ -215,7 +216,7 @@ export default function App() {
   // 命令面板和设置页共用：回到工作区新对话，显示引导的「准备 AI 助手」一步。
   const openAgentCheck = () => {
     closeSettings()
-    useCodex.getState().startDraft()
+    openDraft()
     setWizard({ step: 'agents', targetId: useTargets.getState().selectedId })
   }
 
@@ -227,7 +228,7 @@ export default function App() {
           quickOpen: () => setQuickOpen(true),
           canQuickOpen: () => workspaceReadyRef.current,
           addTarget: () => setTargetForm({ open: true, editing: null }),
-          openMobile: () => openSettings('mobile'),
+          ...(isWebWorkbench() ? {} : { openMobile: () => openSettings('mobile') }),
           checkAgents: () => openAgentCheck(),
         }),
       ),

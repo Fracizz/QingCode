@@ -43,7 +43,11 @@ export type ExplorerActions = {
   setHidden(targetId: string, root: string, value: boolean): void
   collapse(targetId: string, root: string): void
   refresh(targetId: string, root: string, path?: string): Promise<void>
-  locateFile(targetId: string, root: string, path: string): Promise<{ path: string } | { error: string }>
+  /** showHidden：路径含隐藏项时自动显示隐藏文件，否则返回提示 */
+  locateFile(targetId: string, root: string, path: string, showHidden?: boolean): Promise<{ path: string } | { error: string }>
+  /** 请求在文件树中定位；面板可能尚未打开，由 FileExplorer 挂载后处理 */
+  requestReveal(targetId: string, root: string, path: string): void
+  clearReveal(): void
   createEntry(
     targetId: string,
     root: string,
@@ -61,6 +65,7 @@ export type ExplorerStore = {
   scopes: Record<string, ExplorerScope | undefined>
   /** 展开集合变化时递增，供总管重新登记 fs.watch */
   watchRevision: number
+  revealRequest: { scopeKey: string; path: string } | null
   actions: ExplorerActions
 }
 
@@ -234,13 +239,14 @@ export const useExplorer = create<ExplorerStore>((set, get) => {
 
     refresh,
 
-    async locateFile(targetId, root, path) {
+    async locateFile(targetId, root, path, showHidden = false) {
       const style = detectPathStyle(root)
       if (!isWithinPath(path, root, style)) return { error: t('文件不在当前项目内') }
       const names = relativePath(root, path, style).split(style === 'windows' ? '\\' : '/')
       if (names.some((name) => name === '.' || name === '..')) return { error: t('文件不在当前项目内') }
       const key = explorerScopeKey(targetId, root)
       const ancestors: string[] = []
+      let revealsHidden = false
       let dir = root
       for (const [index, name] of names.entries()) {
         const requestKey = dirRequestKey(key, dir)
@@ -259,19 +265,30 @@ export const useExplorer = create<ExplorerStore>((set, get) => {
         if (!tree || listing?.status !== 'ready') return { error: t('定位文件时无法读取目录') }
         const entry = listing.entries.find(matchesName)
         if (!entry) return { error: listing.truncated ? t('目录列表已截断，无法定位文件') : t('未在文件树中找到文件') }
-        if (!tree.showHidden && isHiddenName(entry.name)) return { error: t('请先显示隐藏文件再定位') }
+        if (!tree.showHidden && isHiddenName(entry.name)) {
+          if (!showHidden) return { error: t('请先显示隐藏文件再定位') }
+          revealsHidden = true
+        }
         if (index < names.length - 1 && entry.kind === 'file') return { error: t('未在文件树中找到文件') }
         dir = joinPath(dir, entry.name, style)
         if (index < names.length - 1) ancestors.push(dir)
       }
       const tree = get().scopes[key]?.tree
       if (!tree) return { error: t('未在文件树中找到文件') }
-      const next = { ...tree, expanded: [...tree.expanded, ...ancestors.filter((path) => !isExpanded(tree, path, style))] }
-      if (next.expanded.length !== tree.expanded.length) {
+      const next = { ...tree, showHidden: tree.showHidden || revealsHidden, expanded: [...tree.expanded, ...ancestors.filter((path) => !isExpanded(tree, path, style))] }
+      if (next.expanded.length !== tree.expanded.length || next.showHidden !== tree.showHidden) {
         writePersisted(targetId, root, next)
         setTree(key, next)
       }
       return { path: dir }
+    },
+
+    requestReveal(targetId, root, path) {
+      set({ revealRequest: { scopeKey: explorerScopeKey(targetId, root), path } })
+    },
+
+    clearReveal() {
+      set({ revealRequest: null })
     },
 
     async createEntry(targetId, root, parent, name, kind) {
@@ -339,7 +356,7 @@ export const useExplorer = create<ExplorerStore>((set, get) => {
     },
   }
 
-  return { scopes: {}, watchRevision: 0, actions }
+  return { scopes: {}, watchRevision: 0, revealRequest: null, actions }
 })
 
 // 只刷新受影响目录，避免每次远端变化都全量重列整棵树。

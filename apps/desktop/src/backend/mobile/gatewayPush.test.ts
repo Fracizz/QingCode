@@ -95,6 +95,9 @@ describe('网页推送', () => {
       }
       restarted.observe('codex.recv', payload, 'https://other.example.test')
       restarted.observe('codex.recv', { ...payload, agent: 'codex' }, ORIGIN)
+      restarted.observe('codex.recv', { ...payload, replay: true }, ORIGIN)
+      restarted.observe('codex.recv', { ...payload, msg: { method: 'turn/completed',
+        params: { threadId: watch.threadId, turn: { id: 'stopped', status: 'interrupted' } } } }, ORIGIN)
       restarted.observe('codex.recv', payload, ORIGIN)
       restarted.observe('codex.recv', payload, ORIGIN)
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))

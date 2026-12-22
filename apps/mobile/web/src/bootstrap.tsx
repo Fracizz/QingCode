@@ -1,5 +1,6 @@
 import { readLocalePreference } from '@qn/codex-client'
 import { trackPointerFocus } from '@qn/codex-client/browser/focusOrigin'
+import { preventFileNavigation } from '@qn/codex-client/browser/fileNavigation'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { startBrowserCapabilities } from './browserCapabilities'
@@ -17,6 +18,7 @@ if (browserBuild) {
   startBrowserCapabilities()
   document.documentElement.dataset.qnBrowser = ''
   startBrowserViewport()
+  preventFileNavigation(window)
 }
 
 const container = document.getElementById('root')

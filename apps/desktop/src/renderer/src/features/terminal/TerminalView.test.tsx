@@ -789,6 +789,15 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(host.querySelector('[data-chat-entry="sending-message"]')).toBeNull()
     expect(host.querySelector('[data-chat-entry="echo"]')?.textContent).toContain(preview.text)
     expect(host.querySelector('.qn-message-activity')).toBeNull()
+    // 命令单独成行时运行状态不再重复，收进工具组后才由它显示。
+    const command = (id: string, status: string) => ({ kind: 'command', id, command: `pnpm ${id}`, output: '', status }) as const
+    const work = (...items: ReturnType<typeof command>[]) => act(() => chat.state?.({ ...state, working: true,
+      items: [{ kind: 'user', id: 'ask', text: '检查' }, ...items] }))
+    const activity = () => [...host.querySelectorAll('.qn-message-activity')].at(-1)?.textContent?.replace(/\d+[hms].*$/u, '')
+    await work(command('test', 'inProgress'))
+    expect(activity()).toBe('正在处理…')
+    await work(command('lint', 'completed'), command('test', 'inProgress'))
+    expect(activity()).toBe('正在运行pnpm test')
     await act(() => chat.state?.({ ...state, sending: true, permissionTarget: 'plan' }))
     expect(host.textContent).toContain('正在切换到「计划模式」')
     expect(button('权限设置').disabled).toBe(true)
@@ -1372,6 +1381,48 @@ it.each([false, true])('终端历史编辑和继续保留输入框，回退只�
     expect(input.value).toBe('未发送的草稿')
     await select('创建分支对话')
     expect(open).toHaveBeenCalledExactlyOnceWith({ targetId: 'host', cwd: '/work', agent: { kind: 'claude', from: 'one', fork: true } })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    open.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('终端聊天从较早的回复新建分支时只继承到该回复', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'older-reply', cwd: '/work', shell: '/bin/sh', args: [], pid: 4,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'source' }, terminalChat: true,
+  }
+  const forkAt = '10000000-0000-4000-8000-000000000000'
+  const open = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
+    start: () => receive({
+      items: [
+        { kind: 'user', id: 'u1', text: '旧问题' }, { kind: 'agent', id: forkAt + ':block:0', text: '旧回复' },
+        { kind: 'user', id: 'u2', text: '问题' }, { kind: 'agent', id: 'a2', text: '最近回复' },
+      ],
+      forkFromReply: true, history: { hasUser: true, editable: new Set() }, loading: false, hasEarlier: false, sending: false,
+      working: false, blocked: false, writable: true, error: null, notice: null,
+    }),
+    dispose: vi.fn(),
+  }))
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="source" projectCwd={info.cwd}
+        visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={() => {}} />
+    </TooltipProvider>))
+    await act(() => host.querySelector(`[data-chat-item="${forkAt}:block:0"] button[aria-label="更多操作"]`)!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === '新建对话继续')!.click())
+    expect(open).toHaveBeenCalledExactlyOnceWith({
+      targetId: 'host', cwd: '/work', agent: { kind: 'claude', from: 'source', fork: true, forkAt }, initialView: 'chat',
+    })
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -2079,7 +2130,12 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
       options: [{ label: '先看测试', value: 'first' }] },
   }
   // 切换紧凑视图会重建控制器，每次都要返回同一状态，不能依赖前面用例留下的实现。
-  chat.create.mockImplementation((_rpc, _screen, receive) => ({ start: () => receive(state), dispose: vi.fn() }))
+  let publish!: (next: TerminalChatState) => void
+  const stopTask = vi.fn(async () => true)
+  chat.create.mockImplementation((_rpc, _screen, receive) => {
+    publish = receive
+    return { start: () => receive(state), dispose: vi.fn(), stopTask }
+  })
   const card = () => host.querySelector('aside[aria-label="本轮交付"]')
   const cardButton = (label: string) => [...card()!.querySelectorAll('button')].find((button) => button.textContent?.includes(label))!
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
@@ -2104,6 +2160,18 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
     expect([...detail.querySelectorAll('button')].some((button) => button.textContent === '停止任务')).toBe(false)
     await act(() => [...detail.querySelectorAll('button')].find((button) => button.textContent === '前往终端')!.click())
     expect(onShowTerminal).toHaveBeenCalledOnce()
+    // CLI 空闲且目标支持时可以直接停止，须先确认。
+    await act(() => publish({ ...state, canStopTask: true }))
+    await act(() => card()!.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
+    const detailButton = (label: string) => [...document.body.querySelectorAll('[role="dialog"][aria-label="后台任务详情"] button')]
+      .find((button) => button.textContent === label) as HTMLButtonElement | undefined
+    expect(detailButton('前往终端')).toBeUndefined()
+    await act(() => detailButton('停止任务')!.click())
+    expect(stopTask).not.toHaveBeenCalled()
+    await act(() => detailButton('确认停止')!.click())
+    expect(stopTask).toHaveBeenCalledExactlyOnceWith('dev')
+    await act(() => publish(state))
+    await act(() => document.body.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="后台任务详情"] [aria-label="关闭"]')!.click())
     // 详情浮层关闭后异步归还焦点，等它完成再点下一项，避免抢走待处理卡片的焦点。
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
     await act(() => cardButton('确认范围').click())

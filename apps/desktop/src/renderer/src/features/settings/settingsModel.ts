@@ -17,6 +17,7 @@ import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../share
 import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../../../shared/terminalHibernate'
 import { readTerminalPrewarm, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
 import { sanitizeTerminalShortcutBar, terminalShortcutsField } from '../../../../shared/terminalShortcuts'
+import { isWebWorkbench } from '../../lib/webWorkbench'
 
 // 设置的纯逻辑：默认值/白名单/深合并与后端 settings/appSettings.ts 同形（两层各自独立，避免 renderer 打包 Node IO）。
 // 界面元数据与搜索索引也放这里，便于单测覆盖合规文案与过滤规则。
@@ -403,13 +404,16 @@ export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal'
 // i18n-ignore: 名词“连接”与连接按钮的动词同形，英文不同，不能共用词条
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
 
+/** 配对、授权和配置文件只能在电脑上管理，浏览器工作台不显示。 */
+const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer'])
+
 export const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSectionId
   label: string
   description: string
   /** 两种语言的分区名，供命令面板搜索 */
   keywords: readonly string[]
-}> = [
+}> = ([
   { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: 'Agent', description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['agent'] },
@@ -420,7 +424,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'mobile', label: t('移动端访问'), description: t('直连、QingCode Hub 与设备配对'), keywords: ['手机连接', 'hub', '直连', '网页', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、移动端访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'about', label: t('关于'), description: t('版本、软件更新与第三方声明'), keywords: ['关于', 'about', '软件更新', 'software update'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-]
+] as const).filter(({ id }) => !isWebWorkbench() || !DESKTOP_ONLY_SECTIONS.has(id))
 
 export function isSettingsSection(value: unknown): value is SettingsSectionId {
   return SETTINGS_SECTIONS.some((section) => section.id === value)
@@ -448,7 +452,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'chatNotifications',
     section: 'general',
     title: t('是否通知消息'),
-    description: t('对话完成、失败或需要审批、回答时发送系统通知。'),
+    description: t('对话完成、失败或需要审批、回答时发送系统通知。窗口在前台且侧栏已标出新结果时，完成不再通知。'),
     keywords: ['消息通知', '提醒', '审批', '回答', 'notifications', 'approval', 'alert'], // i18n-ignore: 双语搜索关键词
   },
   {
@@ -517,7 +521,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showResourceMetrics',
     section: 'appearance',
     title: t('底栏资源占用'),
-    description: t('悬停底栏的主机名可查看目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。占用偏高时底栏直接显示数值。关闭后不再采样。'),
+    description: t('在底栏显示目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。关闭后不再采样。'),
     keywords: ['资源', 'CPU', '内存', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {
@@ -561,6 +565,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['默认', '新对话', 'codex', 'claude', 'pi', 'agent', '新对话默认 Agent', 'default agent for new sessions'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
+    id: 'terminalView',
+    section: 'agents',
+    title: t('Claude 对话模式'),
+    description: t('默认使用终端聊天。切换到终端时沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
+    keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
+  },
+  {
     id: 'agentPresets',
     section: 'agents',
     title: t('对话预设'),
@@ -583,13 +594,6 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('在终端中打开'),
     description: t('勾选的 Agent 新建对话时在项目终端里运行官方程序，输入和审批都在终端里完成。'),
     keywords: ['终端聊天', 'terminal chat', '终端模式', '对话模式', '命令行', 'agent', 'codex', 'claude', 'pi', 'open in terminal', 'terminal mode', 'cli'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  },
-  {
-    id: 'terminalView',
-    section: 'terminal',
-    title: t('Claude 对话模式'),
-    description: t('默认使用终端聊天。切换到终端时沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
-    keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
   },
   {
     id: 'terminalPrewarm',
@@ -743,7 +747,7 @@ export function filterSettings(query: string): SettingsFilter {
     id: section.id,
     itemIds: itemIds.filter((id) => SETTING_ITEMS.some((item) => item.id === id && item.section === section.id)),
   })).filter((section) => section.itemIds.length > 0)
-  return { query: normalized, sections, itemIds, empty: itemIds.length === 0 }
+  return { query: normalized, sections, itemIds, empty: sections.length === 0 }
 }
 
 /** 界面密度只提供 token 钩子，具体 CSS 由宿主在 html[data-density] 下定义。 */

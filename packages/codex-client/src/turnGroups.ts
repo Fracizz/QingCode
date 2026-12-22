@@ -1,5 +1,7 @@
 import { t } from '../../protocol/src/i18n'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
+import { isTimedItem } from './stepTiming'
+import { workTime, type WorkTime } from './workTime'
 
 type MessageEntry = { kind: 'item'; key: string; item: ItemView }
 
@@ -39,8 +41,8 @@ export type TurnEntry =
   | FlowEntry
   | StoppedTurnEntry
   | TurnErrorEntry
-  /** 已结束一轮的过程（思考、工具、中间说明）收成"工作了 4m 56s"，只露出最终回复。 */
-  | { kind: 'work'; key: string; durationMs: number | null; entries: FlowEntry[]; reply?: { id: string; completedAtMs?: number } }
+  /** 已结束一轮的过程（思考、工具、中间说明）收成"工作了 4m 56s"，只露出最终回复。time 仅在步骤计时齐全时提供。 */
+  | { kind: 'work'; key: string; durationMs: number | null; time?: WorkTime; entries: FlowEntry[]; reply?: { id: string; completedAtMs?: number } }
 
 /** 分页起点落在最终回复时，让对应的工作摘要和回复一起显示。 */
 export function includeWorkSummary(
@@ -154,22 +156,30 @@ export function groupTurns(
       else turnsByItem.set(id, [turn])
     }
   }
+  const steps = new Map(items.filter(isTimedItem).map((item) => [item.id, item]))
   const out: TurnEntry[] = []
   let itemsInSegment: ItemView[] = []
+  // 不在时间线里显示的子代理，仍要计入本段用时。
+  let hiddenInSegment: ItemView[] = []
   // 压缩、切换模型、引导和答题会把一轮切成几段。记住最初的提问时间，整轮耗时只显示在最后一个工作摘要上。
   let turnSentAt: number | undefined
   let turnWork: Extract<TurnEntry, { kind: 'work' }> | undefined
+  let turnSteps: ItemView[] = []
   const flush = (live: boolean) => {
     if (itemsInSegment.length === 0) return
     const segment = itemsInSegment
+    const hidden = hiddenInSegment
     itemsInSegment = []
+    hiddenInSegment = []
     const head = segment[0]!.kind === 'user' ? segment[0]! : null
     const rest = head ? segment.slice(1) : segment
     if (head) out.push({ kind: 'item', key: head.id, item: head })
     if (head?.kind === 'user' && head.steering !== 'currentTurn' && !head.answeredQuestions?.length) {
       turnSentAt = head.sentAt
       turnWork = undefined
+      turnSteps = []
     }
+    turnSteps.push(...segment.filter(isTimedItem))
     let finalIndex = -1
     for (let i = rest.length - 1; i >= 0; i--) {
       const item = rest[i]!
@@ -188,21 +198,36 @@ export function groupTurns(
     const elapsed = estimateDurationFromMessages && !live && finalIndex === rest.length - 1 &&
       turnSentAt !== undefined && completedAt !== undefined ? completedAt - turnSentAt : NaN
     const estimated = Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null
+    const estimate = (work: Extract<TurnEntry, { kind: 'work' }>) => {
+      work.durationMs = estimated
+      const time = estimated === null ? undefined : workTime(turnSteps, estimated, { startMs: turnSentAt!, endMs: completedAt! })
+      if (time) work.time = time
+      else delete work.time
+    }
     if (live || !process.some((item) => isTool(item) && !isEmptyReasoning(item))) {
       // 后续只有正文时没有新的工作摘要，由前一段显示整轮耗时。仍在运行时先不显示。
-      if (estimateDurationFromMessages && turnWork && rest.length) turnWork.durationMs = estimated
+      if (estimateDurationFromMessages && turnWork && rest.length) estimate(turnWork)
       out.push(...groupFlow(rest))
       return
     }
+    const matching = matchingTurns(segment, turnsByItem)
     const work: Extract<TurnEntry, { kind: 'work' }> = {
       kind: 'work',
       key: `work-${process[0]!.id}`,
-      durationMs: turnDuration(segment, turnsByItem) ?? estimated,
+      durationMs: turnDuration(matching),
       entries: groupFlow(process),
       ...(reply ? { reply } : {}),
     }
+    if (work.durationMs !== null) {
+      // 没有提问的第一段可能是翻页截断的，前面还有没加载的步骤。
+      const time = head || out.length ? turnWorkTime(matching, steps, [...segment, ...hidden], work.durationMs) : undefined
+      if (time) work.time = time
+    } else if (estimateDurationFromMessages) estimate(work)
     if (estimateDurationFromMessages) {
-      if (turnWork) turnWork.durationMs = null
+      if (turnWork) {
+        turnWork.durationMs = null
+        delete turnWork.time
+      }
       turnWork = work
     }
     out.push(work)
@@ -222,6 +247,7 @@ export function groupTurns(
         if (entry.item.persistent) {
           turnSentAt = undefined
           turnWork = undefined
+          turnSteps = []
         }
         out.push(entry)
         continue
@@ -244,22 +270,54 @@ export function groupTurns(
       }
       if (entry.item.kind === 'user' && itemsInSegment.length > 0) flushSegment()
       itemsInSegment.push(entry.item)
-    }
+    } else hiddenInSegment.push(entry.item)
   }
   flush(running)
   // 空推理等不显示的条目过滤掉后，提示也可能变成相邻。
   return mergeAdjacentStops(out)
 }
 
-function turnDuration(segment: ItemView[], turnsByItem: Map<string, TurnMeta[]>): number | null {
+function matchingTurns(segment: readonly ItemView[], turnsByItem: ReadonlyMap<string, TurnMeta[]>): Set<TurnMeta> {
   const matching = new Set<TurnMeta>()
   for (const item of segment) {
     for (const turn of turnsByItem.get(item.id) ?? []) matching.add(turn)
   }
+  return matching
+}
+
+/** 显示的是整轮用时。引导等把一轮切成几段时，单独一段的步骤不能代表整轮，不拆分。 */
+function turnWorkTime(
+  matching: ReadonlySet<TurnMeta>, steps: ReadonlyMap<string, ItemView>, segment: readonly ItemView[], totalMs: number,
+): WorkTime | undefined {
+  const own = new Set(segment.map((item) => item.id))
+  const included = new Map<string, ItemView>()
+  let startMs = Infinity
+  let endMs = -Infinity
+  for (const { itemIds, startedAtMs, durationMs } of matching) {
+    for (const id of itemIds) {
+      const step = steps.get(id)
+      if (!step) continue
+      if (!own.has(id)) return undefined
+      included.set(id, step)
+    }
+    // Codex 的轮次开始时间只有秒级精度，前后各放宽一秒。
+    startMs = startedAtMs === null ? -Infinity : Math.min(startMs, startedAtMs - 1000)
+    endMs = startedAtMs === null ? Infinity : Math.max(endMs, startedAtMs + (durationMs ?? 0) + 1000)
+  }
+  return workTime([...included.values()], totalMs, { startMs, endMs })
+}
+
+function turnDuration(matching: ReadonlySet<TurnMeta>): number | null {
   let total = 0
   // 一条用户消息可能对应多轮（重试、续跑），累加起来。
   for (const turn of matching) total += turn.durationMs ?? 0
   return matching.size ? total : null
+}
+
+/** 单个步骤常在一秒以内，按毫秒或一位小数显示。 */
+export function formatStepDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  return ms < 9950 ? `${(ms / 1000).toFixed(1)}s` : formatDuration(ms)
 }
 
 export function formatDuration(ms: number): string {
@@ -278,6 +336,9 @@ export function groupFlow(items: ItemView[]): FlowEntry[] {
   const entries: FlowEntry[] = []
   let run: ItemView[] = []
   const flush = () => {
+    // 还没有摘要的思考结束后可能整条消失。旁边有其他步骤时先不计入，免得单条命令和工具组来回切换。
+    const steps = run.filter((item) => item.kind !== 'reasoning' || item.summary.trim())
+    if (steps.length) run = steps
     if (run.length >= 2) entries.push({ kind: 'tools', key: `tools-${run[0]!.id}`, items: run })
     else for (const item of run) entries.push({ kind: 'item', key: item.id, item })
     run = []

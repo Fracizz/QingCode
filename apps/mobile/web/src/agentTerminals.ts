@@ -7,7 +7,7 @@ import { create } from 'zustand'
 import { AGENTS, isAgentKind, type MobileAgentSettings } from './agents'
 import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
-import { useApp } from './store'
+import { syncTerminalNotifications, useApp } from './store'
 import { subscribeTerminalEvents } from './terminalEvents'
 import { readTerminalSeen, saveTerminalSeen } from './terminalPreferences'
 import type { AgentKind, Project } from './types'
@@ -91,16 +91,28 @@ export function useSeenTerminals(desktopId: string | null, targetId: string | un
   return useAgentTerminals((state) => desktopId && targetId && projectId ? state.seen[projectKey(desktopId, targetId, projectId)] : undefined)
 }
 
+type TerminalProject = Pick<WorkspaceThread, 'targetId' | 'projectId'>
+export function terminalSeen(state: AgentTerminalsState, desktopId: string, { targetId, projectId }: TerminalProject, termId: string): boolean {
+  return state.seen[projectKey(desktopId, targetId, projectId)]?.[termId] === true
+}
+
+/** 手动标记终端本轮结果是否看过。 */
+export function setTerminalSeen(desktopId: string, { targetId, projectId }: TerminalProject, termId: string, seen: boolean): void {
+  const key = projectKey(desktopId, targetId, projectId)
+  useAgentTerminals.setState((state) => {
+    if ((state.seen[key]?.[termId] === true) === seen) return state
+    return { seen: seen ? { ...state.seen, [key]: { ...state.seen[key], [termId]: true } } : forgetSeen(state.seen, key, (id) => id !== termId) }
+  })
+}
+
 /** 终端或其只读对话页正在显示：本轮完成的结果记为看过。应用在后台时等回到前台再记。 */
 export function useMarkTerminalSeen(desktopId: string | null, targetId: string | undefined, projectId: string | undefined,
   termId: string | undefined, done: boolean): void {
   useEffect(() => {
     if (!desktopId || !targetId || !projectId || !termId || !done) return
-    const key = projectKey(desktopId, targetId, projectId)
     const mark = () => {
       if (document.visibilityState === 'hidden') return
-      useAgentTerminals.setState((state) => state.seen[key]?.[termId] ? state
-        : { seen: { ...state.seen, [key]: { ...state.seen[key], [termId]: true } } })
+      setTerminalSeen(desktopId, { targetId, projectId }, termId, true)
     }
     mark()
     document.addEventListener('visibilitychange', mark)
@@ -312,6 +324,7 @@ async function syncProject(desktopId: string, project: Pick<Project, 'id' | 'tar
   const previous = useAgentTerminals.getState().projects[key]?.chats
   try {
     const result = await projectRpc<{ terminals?: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId)
+    if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals)
     // 轮询发出后终端页可能刚新建或关闭终端，旧快照不能覆盖新列表。
     if (Array.isArray(result?.terminals) && watches.get(key) === watch && useAgentTerminals.getState().projects[key]?.chats === previous) {
       publishProjectTerminals(desktopId, project, result.terminals)

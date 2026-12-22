@@ -20,6 +20,7 @@ import {
   moveOptimisticUsers,
   prependThreadHistory,
   resolveServerRequest,
+  turnStartMs,
   userItemFromInput,
 } from './conversation'
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
@@ -443,6 +444,72 @@ it('记录实际回复完成时间，重读历史时保留同条回复已收到�
   expect(itemOf(reread, 'unknown')).not.toHaveProperty('completedAtMs')
   const recorded = loadThread(emptyState(), { id: 't1', turns: [{ ...turn, items: [{ ...raw, completedAtMs }] }] } as unknown as LoadableThread)
   expect(itemOf(recorded, 'reply')).toMatchObject({ completedAtMs })
+})
+
+describe('步骤计时与真实改动', () => {
+  const started = (raw: Params, startedAtMs: number) => note('item/started', { threadId: 't1', turnId: 'turn', item: raw, startedAtMs })
+  const completed = (raw: Params, completedAtMs: number) => note('item/completed', { threadId: 't1', turnId: 'turn', item: raw, completedAtMs })
+  const reload = (state: ConversationState, ...items: Params[]) =>
+    loadThread(state, { id: 't1', turns: [{ id: 'turn', status: 'inProgress', items }] } as unknown as LoadableThread)
+  const running = item('commandExecution', 'c', { command: 'ls', status: 'inProgress', durationMs: null })
+  const done = { ...running, status: 'completed' }
+
+  it('重发的开始通知不改变开始时间，答复审批后以条目自带的时间为准', () => {
+    const state = reduce(emptyState(), [started(running, 1000), started({ ...running, aggregatedOutput: 'x' }, 5000)])
+    expect(itemOf(state, 'c')).toMatchObject({ output: 'x', startedAtMs: 1000 })
+    expect(itemOf(applyNotification(state, completed(done, 9000)), 'c')).toMatchObject({ startedAtMs: 1000, completedAtMs: 9000 })
+    expect(itemOf(applyNotification(state, completed({ ...done, startedAtMs: 8000 }, 9000)), 'c')).toMatchObject({ startedAtMs: 8000 })
+  })
+
+  it('中途打开的对话不把重发的时刻当作开始时间', () => {
+    const state = applyNotification(reload(emptyState(), running), started({ ...running, aggregatedOutput: 'x' }, 5000))
+    expect(itemOf(state, 'c')).not.toHaveProperty('startedAtMs')
+  })
+
+  it('重读历史沿用已收到的计时，没收到过的不补', () => {
+    const state = reduce(emptyState(), [started(running, 1000), completed(done, 9000)])
+    expect(itemOf(reload(state, done), 'c')).toMatchObject({ startedAtMs: 1000, completedAtMs: 9000 })
+    expect(itemOf(reload(emptyState(), done), 'c')).not.toHaveProperty('completedAtMs')
+  })
+
+  it('重读历史沿用已收到的真实补丁，只按参数推算的改动以历史为准', () => {
+    const change = (path: string, kind: string, diff: string, extra: Params = {}) => ({ path, kind: { type: kind }, diff, ...extra })
+    const real = change('a', 'update', '@@ -9 +9 @@\n-x\n+y', { authoritativeDiff: true })
+    const state = applyNotification(emptyState(), completed(item('fileChange', 'f', { changes: [real, change('b', 'add', '+旧')] }), 1))
+    const loaded = reload(state, item('fileChange', 'f', { changes: [change('a', 'add', '+y'), change('b', 'add', '+新')] }))
+    expect(itemOf(loaded, 'f')).toMatchObject({ changes: [{ path: 'a', kind: 'update', diff: real.diff, authoritativeDiff: true }, { path: 'b', diff: '+新' }] })
+  })
+
+  it('转入后台的命令和子代理保留标记', () => {
+    const agent = item('dynamicToolCall', 's', { namespace: 'claude', tool: 'Agent', arguments: {}, status: 'completed' })
+    const state = reduce(emptyState(), [completed({ ...done, background: true }, 1), completed({ ...agent, background: true }, 1), completed({ ...done, id: 'd' }, 1)])
+    expect(itemOf(state, 'c')).toMatchObject({ kind: 'command', background: true })
+    expect(itemOf(state, 's')).toMatchObject({ kind: 'subagent', background: true })
+    expect(itemOf(state, 'd')).not.toHaveProperty('background')
+  })
+})
+
+it('本轮起点用实时收到开始通知的本机时间，中途打开时用目标机时间，重读不改变', () => {
+  vi.useFakeTimers({ now: 50_000 })
+  try {
+    const turn = (startedAt: number | null, status = 'inProgress') => ({ id: 'turn', status, startedAt, items: [] })
+    const load = (state: ConversationState, startedAt: number | null) =>
+      loadThread(state, { id: 't1', turns: [turn(startedAt)] } as unknown as LoadableThread)
+    const start = (state: ConversationState) => turnStartMs(threadOf(state).turns?.at(-1))
+    const live = applyNotification(emptyState(), note('turn/started', { threadId: 't1', turn: turn(20) }))
+    expect(start(live)).toBe(50_000)
+    vi.setSystemTime(90_000)
+    expect(start(load(live, 60))).toBe(50_000)
+    expect(threadOf(load(live, 60)).turns).toMatchObject([{ startedAtMs: 20_000 }])
+    const opened = load(emptyState(), 20)
+    expect(start(opened)).toBe(20_000)
+    expect(start(load(opened, 60))).toBe(20_000)
+    expect(start(load(emptyState(), null))).toBe(90_000)
+    expect(start(applyNotification(live, note('turn/completed', { threadId: 't1', turn: turn(null, 'completed') })))).toBe(20_000)
+    expect(turnStartMs(undefined)).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 const userItem = item('userMessage', 'i-user', {

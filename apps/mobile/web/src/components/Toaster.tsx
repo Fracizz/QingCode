@@ -1,7 +1,8 @@
-import { describeMissingThread, t, translateMessage } from '@qn/codex-client'
-import { X } from 'lucide-react'
+import { describeMissingThread, errorDisplayText, t, translateMessage } from '@qn/codex-client'
+import { Copy, X } from 'lucide-react'
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
+import { copyWithFeedback } from '../clipboard'
 import { useApp } from '../store'
 import { dismissToast, toast, useToasts } from '../toast'
 
@@ -45,7 +46,14 @@ export function Toaster() {
       {items.map((item) => (
         <div key={item.id} className="qn-toast" data-tone={item.tone} role={item.tone === 'error' ? 'alert' : 'status'}>
           {/* 提示可能来自电脑端、daemon 或原生层，统一在展示时翻译。 */}
-          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{translateMessage(item.message)}</span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{errorDisplayText(item.message)}</span>
+          {/* 复制失败的提示自身不再提供复制。 */}
+          {item.tone === 'error' && !item.actionLabel && item.key !== 'clipboard' && (
+            <button type="button" className="qn-note-action" aria-label={t('复制原始错误')}
+              onClick={(event) => void copyWithFeedback(item.message, { from: event.currentTarget })}>
+              <Copy size={14} aria-hidden />
+            </button>
+          )}
           {item.actionLabel && item.onAction && (
             <button type="button" className="qn-note-action" onClick={() => { item.onAction?.(); dismissToast(item.id) }}>
               {translateMessage(item.actionLabel)}

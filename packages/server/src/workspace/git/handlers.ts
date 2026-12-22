@@ -1,14 +1,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { GitBranch, GitBranchStatus, GitCommit, GitRemoteAddress, GitStatusResult } from '@qn/protocol'
+import type { GitBranch, GitBranchStatus, GitCommit, GitDiffStat, GitRemoteAddress, GitStatusResult } from '@qn/protocol'
 import { WorkspaceError } from '../registry'
 import { isEmptyRepoError, isMissingObjectError, mergeOutput } from './errors'
 import {
   BRANCH_FORMAT,
   LOG_FORMAT,
+  countAddedLines,
   parseBranchRefs,
   parseLog,
   parseNameStatus,
+  parseNumstat,
   parseRemoteAddresses,
   parseStatus,
   splitNul,
@@ -31,6 +33,11 @@ import {
 } from './run'
 
 type Params = Record<string, unknown>
+
+// 面板会反复请求行数。未跟踪文件只能逐个读取，限制数量与字节数，避免未忽略的构建产物拖慢目标机。
+const UNTRACKED_STAT_FILES = 500
+const UNTRACKED_STAT_FILE_BYTES = 1024 * 1024
+const UNTRACKED_STAT_TOTAL_BYTES = 16 * 1024 * 1024
 
 function requireString(params: Params, key: string): string {
   const value = params[key]
@@ -216,6 +223,43 @@ export async function gitDiff(params: Params): Promise<{ diff: string; truncated
   return { diff: res.stdout, truncated: res.truncated }
 }
 
+/** 未跟踪文件不在 git diff 里，整份内容都算新增。超出限制、读取失败和非普通文件不返回行数。 */
+async function untrackedStats(root: string, names: string[]): Promise<GitDiffStat[]> {
+  const stats: GitDiffStat[] = []
+  let total = 0
+  for (const name of names.slice(0, UNTRACKED_STAT_FILES)) {
+    const file = path.join(root, name)
+    try {
+      const info = await fs.promises.lstat(file)
+      if (!info.isFile() || info.size > UNTRACKED_STAT_FILE_BYTES) continue
+      total += info.size
+      if (total > UNTRACKED_STAT_TOTAL_BYTES) break
+      const added = countAddedLines(await fs.promises.readFile(file))
+      stats.push({ path: name, added, removed: added === null ? null : 0 })
+    } catch {
+      // 列出后被删除或无权读取的文件只是没有行数。
+    }
+  }
+  return stats
+}
+
+export async function gitDiffStat(params: Params): Promise<{ staged: GitDiffStat[]; unstaged: GitDiffStat[] }> {
+  const root = await gitRoot(requireCwd(params))
+  const readOnly = { readOnly: true }
+  const [staged, unstaged, untracked] = await Promise.all([
+    runGit(root, ['diff', '--cached', '--numstat', '-z'], readOnly),
+    runGit(root, ['diff', '--numstat', '-z'], readOnly),
+    runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'], readOnly),
+  ])
+  return {
+    staged: parseNumstat(pathOutput(staged)),
+    unstaged: [
+      ...parseNumstat(pathOutput(unstaged)),
+      ...(await untrackedStats(root, splitNul(pathOutput(untracked)))),
+    ],
+  }
+}
+
 export async function gitShow(
   params: Params,
 ): Promise<{ content: string; binary: boolean; exists: boolean }> {
@@ -381,6 +425,7 @@ export async function gitLog(params: Params): Promise<{ commits: GitCommit[] }> 
     'log',
     // 仓库提交图需要子提交在父提交之前，文件历史沿用默认排序和路径简化。
     ...(pathValue === undefined ? ['--topo-order'] : []),
+    '--decorate=full',
     `--format=${LOG_FORMAT}`,
     '-n',
     String(limit),

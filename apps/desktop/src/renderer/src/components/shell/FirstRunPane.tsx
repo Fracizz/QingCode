@@ -62,7 +62,7 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
         >
           <FolderOpen size={20} className="shrink-0 text-qn-accent" aria-hidden />
           <span className="min-w-0 flex-1">
-            <span className="block font-medium text-qn-text">{t('在这台电脑上')}</span>
+            <span className="block font-medium text-qn-text">{window.qn?.web ? t('在「{name}」上', { name: window.qn.web.desktopName }) : t('在这台电脑上')}</span>
             <span className="mt-0.5 block text-ui-sm text-qn-muted">{t('直接选一个文件夹。不确定选哪个，就选这个。')}</span>
           </span>
           <ArrowRight size={16} className="shrink-0 text-qn-muted group-hover:text-qn-text" aria-hidden />

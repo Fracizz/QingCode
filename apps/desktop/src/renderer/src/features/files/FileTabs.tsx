@@ -6,10 +6,25 @@ import { LoadingIcon } from '../../components/LoadingIcon'
 import { StatusDot } from '../../components/StatusDot'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { IconButton } from '../../components/ui'
+import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
-import { basename, dirname, fileKind } from './fileLinks'
-import type { Tab } from './filesModel'
+import { useTargets } from '../../store/targets'
+import { canRevealInExplorer, revealInExplorer } from '../explorer/revealInExplorer'
+import { basename, fileKind } from './fileLinks'
+import { tabLabel, type Tab } from './filesModel'
 import { useFiles } from './filesStore'
+
+async function copyWithNotice(text: string, confirmation: string): Promise<void> {
+  useTargets.setState({ notice: await copyText(text) ? confirmation : t('复制失败') })
+}
+
+/** 独立成组件，菜单打开时才按当前项目判断能否定位。 */
+function RevealTabItem({ tab }: { tab: Tab }) {
+  if (tab.kind !== 'file' || !canRevealInExplorer(tab.targetId, tab.path)) return null
+  return <ContextMenuItem onSelect={() => revealInExplorer(tab.targetId, tab.path)}>
+    {t('在资源管理器中定位')}
+  </ContextMenuItem>
+}
 
 export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | undefined }) {
   const activate = useFiles((state) => state.activate)
@@ -25,8 +40,9 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
   return (
     <div className="min-w-0 flex-1 self-stretch overflow-x-auto overflow-y-hidden [&::-webkit-scrollbar]:h-[3px] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-qn-border-strong">
       <div role="tablist" aria-label={t('文件标签')} className="flex h-[calc(var(--spacing)*9-1px)] w-max items-center gap-1">
-        {tabs.map((tab, index) => (
-          <ContextMenu.Root key={tab.id}>
+        {tabs.map((tab, index) => {
+          const { name, directory } = tabLabel(tab)
+          return <ContextMenu.Root key={tab.id}>
             <ContextMenu.Trigger asChild>
               <div
                 ref={tab.id === activeId ? activeTab : undefined}
@@ -64,10 +80,10 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
                     <TriangleAlert size={11} className="text-qn-danger" />
                   </span>
                 )}
-                <span className="truncate">{basename(tab.path) || tab.path}</span>
-                <span className="truncate text-ui-xs text-qn-dim">{basename(dirname(tab.path))}</span>
+                <span className="truncate">{name}</span>
+                <span className="truncate text-ui-xs text-qn-dim">{directory}</span>
                 <IconButton
-                  label={t('关闭 {name}', { name: basename(tab.path) })}
+                  label={t('关闭 {name}', { name })}
                   size="sm"
                   tooltip={false}
                   className="ml-auto size-4 text-qn-dim"
@@ -95,9 +111,20 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
               </ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem onSelect={() => closeTabs(tabs)}>{t('关闭全部标签')}</ContextMenuItem>
+              {/* 审阅标签对应整个目录，没有单个文件可复制。 */}
+              {!tab.review && <>
+                <ContextMenuSeparator />
+                <RevealTabItem tab={tab} />
+                <ContextMenuItem onSelect={() => void copyWithNotice(basename(tab.path), t('已复制文件名'))}>
+                  {t('复制文件名')}
+                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => void copyWithNotice(tab.path, t('已复制路径'))}>
+                  {t('复制文件路径')}
+                </ContextMenuItem>
+              </>}
             </ContextMenuContent>
           </ContextMenu.Root>
-        ))}
+        })}
       </div>
     </div>
   )

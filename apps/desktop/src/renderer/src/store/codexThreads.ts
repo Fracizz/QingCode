@@ -16,6 +16,7 @@ import { archivedThreadSummaries, isInactiveForArchive } from '../lib/threadPref
 import { agentLabel, AGENTS, sessionKey } from '../lib/agents'
 import { useDock } from './dock'
 import { restoreTargetConnection, TARGET_CONNECTION_TIMEOUT_MS, useTargets } from './targets'
+import { chatTitle } from './chatTitle'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
@@ -322,17 +323,6 @@ export function createCodexThreads({ get, set }: CodexStore, {
    * 成功后清掉本地标记，手机端随之隐藏；目标机仍找不到时保留本地标记。
    */
   const migratingArchives = new Set<string>()
-  function threadTitle({ targetId, agent, threadId }: ChatAddress): string | null {
-    const local = useThreadPrefs.getState().byTarget[targetId]?.names[threadKey(agent, threadId)]
-    if (local) return local
-    for (const list of Object.values(get().threadLists)) {
-      if (list.targetId !== targetId) continue
-      const found = list.threads.find((thread) => thread.agent === agent && thread.id === threadId)
-      if (found) return found.title
-    }
-    return null
-  }
-
   async function migrateLocalArchives(targetId: string, session: { rpc: Parameters<typeof archiveThread>[0] }, threads: readonly ThreadSummary[]) {
     const prefs = useThreadPrefs.getState()
     for (const thread of threads) {
@@ -697,7 +687,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         if (shouldLoad() && picked === 'codex' && isCodexHistoryMissing(err)) {
           if (config) loadedHistories.get(config)?.delete(threadId)
           // 重试同一目标也打不开，改在主区常驻横幅里给出归档等下一步，不用会自动消失的 Toast。
-          if (isCurrent()) set({ missingThread: { ...chat, title: threadTitle(chat) } })
+          if (isCurrent()) set({ missingThread: { ...chat, title: chatTitle(get(), chat) } })
         } else if (isCurrent()) {
           set({ notice: message })
         }

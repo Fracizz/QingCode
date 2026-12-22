@@ -5,8 +5,8 @@ self.addEventListener('push', (event) => {
   const english = data?.language === 'en'
   const approval = data?.kind === 'approval'
   const body = approval
-    ? english ? 'Open QingCode Next to respond.' : '打开 QingCode Next 处理待审批事项。'
-    : english ? 'Open QingCode Next to check your conversation.' : '打开 QingCode Next 查看对话进度。'
+    ? english ? 'An agent needs your response. Tap to open.' : 'Agent 正在等待你处理，点按打开。'
+    : english ? 'This turn has ended. Tap to view.' : '本轮对话已结束，点按查看。'
   event.waitUntil(self.registration.showNotification('QingCode Next', {
     body, icon: '/web/icon.png', tag: approval ? 'qingcode-approval' : 'qingcode-turn',
   }))

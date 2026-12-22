@@ -36,6 +36,7 @@ import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
 import { endAgentTerminal, focusAgentConversation, openAgentTerminal, openThreadInTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
 import { useSettings } from '../../features/settings/settingsStore'
+import { resultRowId, terminalRowKey } from '../../features/agentctl/viewingConversation'
 import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useAgentTerminalTitles, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { isTerminalDockExpanded, useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
@@ -256,6 +257,7 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current,
     <>
     <div
       data-term-row={entry.termId}
+      data-result-row={current ? undefined : resultRowId(targetId, terminalRowKey(entry.termId))}
       className={cn('group/thread-row flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight',
         current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text')}
       onClick={open}
@@ -551,6 +553,7 @@ export const ThreadRow = memo(function ThreadRow({
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
+            data-result-row={current ? undefined : resultRowId(targetId, key)}
             className={cn('group/thread-row flex min-h-(--qn-tree-row-height) w-full cursor-default items-center gap-(--qn-tree-row-inset) rounded-lg pl-(--qn-tree-row-start) pr-2 font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight data-[state=open]:bg-qn-hover',
               current ? 'bg-qn-nav-selected text-qn-text' : 'text-qn-text/80 hover:bg-qn-hover hover:text-qn-text',
               sortProps && 'select-none')}

@@ -42,13 +42,38 @@ remotePort = 7001
 - 本地连接数据就绪后即可操作，聊天和文件预览资源按需加载。网关按照浏览器的 `Accept-Encoding` 提供构建时压缩的脚本和样式。
 - 「应用设置」的网页通知需要受信任的 HTTPS 和 iOS 16.4 或更新版本的主屏幕网页 App，并由用户开启。推送只为最近打开的对话发送通用审批和结束提醒。屏幕常亮仅在支持 Screen Wake Lock 的 HTTPS 页面前台生效，iOS 主屏幕网页 App 需 18.4 或更新版本。
 
+- 在对话输入框粘贴或拖入图片，在终端对话和终端草稿中粘贴或拖入任意文件（单个上限 700 KB，图片会先压缩）。剪贴板同时带有文字时按文字粘贴。
+
+## 完整工作台
+
+浏览器打开 `/web/workbench/` 可使用桌面界面，包括对话、侧聊、文件编辑、Git、终端、运行配置、连接和设置。电脑上的 QingCode 需要保持运行，手机继续使用 `/web/`。
+
+1. 用 HTTPS 地址登录手机网页版。局域网可在「网页版外部地址」填写 `https://<电脑 IP>:38500`，首次打开时在浏览器中核对并信任电脑的自签证书。与电脑同机的浏览器可用 `http://localhost`。
+2. 在电脑的「设置 → 移动端访问 → 已配对设备」打开该设备的「完整工作台」。默认关闭，权限等同于坐在这台电脑前。
+3. 刷新网页，在「连接」页点「完整工作台」。入口只在窗口宽度不小于 1024 像素时显示。
+
+设计要点：
+
+- 每个页面有独立的后端会话和目标连接，由目标服务按多个客户端处理，与再开一台电脑相同。关闭页面立即释放，断线 60 秒内可续接，消息不丢不重。同时打开的页面数不限。
+- 会话方法采用白名单。移动端访问、配置导入导出、旧版导入和离线包导入只能在电脑上操作，网页不能给设备授权，也读不到配对密码。收回授权、撤销设备、关闭网关或修改网页地址会立即断开。
+- `events` 是下行长连接，优先用 WebSocket，不占浏览器对同一地址的 HTTP/1.1 连接名额。`send` 用 POST 按批次上行。代理不转发 WebSocket，或浏览器拒绝自签证书的 WebSocket 时，自动退回 HTTP 长连接，这时每个浏览器最多打开 4 个页面，超出时页面会说明原因。
+- 内置网页预览、应用更新、阻止休眠、用默认程序打开文件依赖 Electron，网页不提供。Ctrl+N、Ctrl+T、Ctrl+W 等由浏览器占用。终端粘贴文件请用拖放，浏览器不开放剪贴板中的文件列表。
+- 一端新增或修改连接后，其他已打开的窗口需要刷新才能看到。
+
 ## 反向代理
 
 如需用自定义地址访问，在「网页版外部地址」填写代理提供的 HTTP 或 HTTPS 网站地址，或直接粘贴带 `/web` 或 `/web/` 的页面链接。将 `/web` 和 `/web/` 下的请求转发至手机网关。代理需保留客户端的 `Host` 和 `Origin`，关闭响应缓冲和缓存，以便 `/web/events` 持续接收事件。网关每 20 秒发送心跳。网关按 TCP 对端限速，多个浏览器经同一代理接入时会共用代理的 IP。
 
 同一台电脑上的 Nginx 可将下面这段放入对外提供 HTTP 或 HTTPS 的 `server`，它通过 Android 网关端口与桌面通信。`proxy_ssl_trusted_certificate` 填写桌面用户数据目录下的 `mobile/cert.pem`。手机网关重新生成证书后，同步更新代理使用的证书，再重载代理。
 
+其中 `map` 放在 `http` 块，用于转发完整工作台的 WebSocket。旧配置没有这几行也能用，但最多同时打开 4 个工作台页面。
+
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      '';
+}
+
 location ~ ^/web(?:/|$) {
     proxy_pass https://127.0.0.1:38500;
     proxy_ssl_server_name on;
@@ -58,10 +83,13 @@ location ~ ^/web(?:/|$) {
     proxy_set_header Host $http_host;
     proxy_set_header Origin $http_origin;
     proxy_http_version 1.1;
-    proxy_set_header Connection "";
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 120s;
+    # 完整工作台上传附件时，单个请求最多 24 MiB。
+    client_max_body_size 24m;
 }
 ```
 

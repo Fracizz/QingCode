@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LONG_PRESS_MS } from '../sortable'
 import { SortableList } from './SortableList'
+import { Dialog } from './ui'
 
 function touch(target: Element, type: string, y: number) {
   const point = { identifier: 1, clientX: 80, clientY: y }
@@ -98,4 +99,31 @@ it.each([
   await act(() => { vi.advanceTimersByTime(100) })
   expect(scroller.scrollTop).toBe(cancelledScroll)
   expect(onMove).toHaveBeenCalledTimes(1)
+})
+
+it('行内弹窗不随行换位移动，避免被浏览器移出顶层', async () => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() {} })
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() {} })
+  const render = (items: string[]) => act(() => root.render(
+    <SortableList items={items} itemKey={(item) => item} label="项目" onMove={() => {}}>
+      {(item) => item === '乙' ? <Dialog title="新建对话" onClose={() => {}}>{item}</Dialog> : item}
+    </SortableList>,
+  ))
+  try {
+    await render(['甲', '乙'])
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.parentElement).toBe(document.body)
+    const moved: Node[] = []
+    const observer = new MutationObserver(() => {})
+    observer.observe(document.body, { childList: true, subtree: true })
+    await render(['乙', '甲'])
+    for (const record of observer.takeRecords()) moved.push(...record.removedNodes)
+    observer.disconnect()
+    expect(document.querySelector('dialog')).toBe(dialog)
+    expect(moved.some((node) => node.contains(dialog))).toBe(false)
+  } finally {
+    await act(() => root.render(null))
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+  }
 })

@@ -2,10 +2,17 @@
 // Codex 计划模式、Claude 的 AskUserQuestion 与 pi 扩展对话框（后两者由 server 映射）共用这一请求；
 // MCP elicitation 的表单也转成同一套问题。
 import type { ToolRequestUserInputResponse } from './codex-types'
+import { recommendedOptions } from './recommendedOption'
 
 export const USER_INPUT_METHOD = 'item/tool/requestUserInput'
 
-export type UserInputOption = { label: string; description: string; preview?: string }
+export type UserInputOption = {
+  label: string
+  description: string
+  preview?: string
+  /** 题目写明推荐此项，仅用于显示，回传值仍是 label。 */
+  recommended?: true
+}
 
 export type UserInputQuestion = {
   id: string
@@ -50,6 +57,8 @@ export function parseUserInputQuestions(params: unknown): UserInputQuestion[] {
           .map((option) => ({ label: text(option.label), description: text(option.description),
             ...(text(option.preview).trim() ? { preview: text(option.preview) } : {}) }))
       : []
+    const multiSelect = record.multiSelect === true
+    const recommended = recommendedOptions(question, options.map(({ label }) => label), multiSelect)
     result.push({
       id: text(record.id) || `q${index}`,
       header: text(record.header),
@@ -57,8 +66,8 @@ export function parseUserInputQuestions(params: unknown): UserInputQuestion[] {
       // 没有选项时只能自由输入。
       isOther: record.isOther === true || options.length === 0,
       isSecret: record.isSecret === true,
-      multiSelect: record.multiSelect === true,
-      options,
+      multiSelect,
+      options: options.map((option) => recommended.includes(option.label) ? { ...option, recommended: true } : option),
       ...(record.multiline === true ? { multiline: true } : {}),
       ...(text(record.prefill) ? { prefill: text(record.prefill) } : {}),
       ...(record.localizedOptions === true ? { localizedOptions: true } : {}),

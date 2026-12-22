@@ -10,6 +10,14 @@ import * as projectApi from '../projectApi'
 import type { SendMode } from '../store'
 import { Composer } from './Composer'
 
+const picture = vi.hoisted(() => ({ browser: false, prepare: vi.fn() }))
+vi.mock('../browserGateway', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../browserGateway')>(), get browserBuild() { return picture.browser },
+}))
+vi.mock('../browserImages', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../browserImages')>(), prepareBrowserImages: picture.prepare,
+}))
+
 const skill = { name: 'pdf', description: '处理 PDF', scope: 'user', path: '/skills/pdf/SKILL.md' }
 
 it('手机用上下键和底部列表回填纯文本，触屏点选保留当前草稿和图片', async () => {
@@ -223,10 +231,10 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
       commands={{ run: () => {}, unavailable: () => null }} skills={[skill]} onOpenSkill={onOpenSkill} />
   }
   const textarea = () => host.querySelector('textarea')!
-  const type = async (value: string) => {
+  const type = async (value: string, caret = value.length) => {
     const input = textarea()
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value)
-    input.setSelectionRange(value.length, value.length)
+    input.setSelectionRange(caret, caret)
     await act(() => { input.dispatchEvent(new Event('input', { bubbles: true })) })
   }
   const button = (name: string) => [...host.querySelectorAll('button')].find((item) =>
@@ -289,6 +297,16 @@ it('输入 / 列出技能，发送时保留标记位置并附带 skill 输入', 
 
     await type('/pdfx')
     expect(host.querySelector('.qn-composer-mirror')).toBeNull()
+
+    // 光标停在正文中间也能用 / 调出技能，选中后只替换光标前的片段。
+    await type('先读 /p 再总结', '先读 /p'.length)
+    await act(() => button('处理 PDF')!.click())
+    expect(textarea().value).toBe('先读 /pdf 再总结')
+    await act(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+    expect(textarea().selectionStart).toBe('先读 /pdf '.length)
+    // 光标后紧贴文字时不弹出，避免把后文当成技能名。
+    await type('先读 /p再总结', '先读 /p'.length)
+    expect(button('处理 PDF')).toBeUndefined()
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -386,6 +404,38 @@ it('外接键盘用方向键选择项目文件，Enter 或 Tab 只插入路径',
     suggest.mockRestore()
     host.remove()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([true, false])('只有浏览器版接收粘贴的图片，带文字的剪贴板按文字处理（浏览器版：%s）', async (browser) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  picture.browser = browser
+  picture.prepare.mockReset().mockResolvedValue({ images: [{ name: 'shot.png', mime: 'image/png', dataUrl: 'data:image/png;base64,AA==' }], skipped: 0 })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const change = vi.fn()
+  const file = new File(['x'], 'shot.png', { type: 'image/png' })
+  const paste = (text: string) => act(async () => {
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', { value: { files: [file], types: ['Files'], getData: () => text } })
+    host.querySelector('.qn-composer')!.dispatchEvent(event)
+  })
+  try {
+    await act(() => root.render(<Composer draftKey="paste-image" text="" images={[]} onChangeText={change} onSend={async () => false}
+      onInterrupt={() => {}} running={false} sending={false} annotations={[]} onUpdateAnnotation={() => {}} onRemoveAnnotation={() => {}}
+      quoteDraft={null} onConfirmQuote={() => {}} onCancelQuote={() => {}} canSteer={false} />))
+    await paste('单元格')
+    expect(picture.prepare).not.toHaveBeenCalled()
+    await paste('')
+    if (browser) {
+      expect(picture.prepare).toHaveBeenCalledWith([file], expect.anything())
+      expect(change).toHaveBeenCalledWith(expect.stringContaining('[shot.png]'), [expect.objectContaining({ name: 'shot.png' })])
+    } else expect(picture.prepare).not.toHaveBeenCalled()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    picture.browser = false
     vi.unstubAllGlobals()
   }
 })

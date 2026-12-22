@@ -110,7 +110,15 @@ export const useMobilePreferences = create<MobilePreferences & {
 
 let systemBarsSync = Promise.resolve()
 
-export function useMobileAppearance() {
+/** 当前页面底色，供 Android 把系统导航区涂成同色；打包压缩出的三位色值还原成六位。 */
+function pageBackground(grouped: boolean): string | undefined {
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(grouped ? '--color-qn-grouped' : '--color-qn-bg').trim()
+  const color = /^#[\da-f]{3}$/i.test(value) ? value.replace(/[\da-f]/gi, '$&$&') : value
+  return /^#[\da-f]{6}$/i.test(color) ? color : undefined
+}
+
+export function useMobileAppearance(grouped = false) {
   const theme = useMobilePreferences((state) => state.theme)
   const followSystemDark = useMobilePreferences((state) => state.followSystemDark)
   const reduceMotion = useMobilePreferences((state) => state.reduceMotion)
@@ -146,11 +154,12 @@ export function useMobileAppearance() {
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = effectiveTheme
     if (!getWindowNativePort()) return
-    // 原生桥并行处理请求，按设置顺序更新系统栏图标。
+    const background = pageBackground(grouped)
+    // 原生桥并行处理请求，按设置顺序更新系统栏图标和底色。
     systemBarsSync = systemBarsSync.then(async () => {
-      await callDevice('appearance.systemBars', { light: effectiveTheme === 'light' })
+      await callDevice('appearance.systemBars', { light: effectiveTheme === 'light', background })
     }).catch(() => undefined)
-  }, [effectiveTheme])
+  }, [effectiveTheme, grouped])
 
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute('data-reduce-motion', reduceMotion)

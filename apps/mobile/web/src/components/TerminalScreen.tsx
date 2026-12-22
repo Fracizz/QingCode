@@ -8,6 +8,7 @@ import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
 import { copyWithFeedback } from '../clipboard'
+import { fileTransferHandlers } from '../fileTransfer'
 import { isDraftImage } from '../composerLogic'
 import { isAbsolutePath } from '../fileLinks'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -51,7 +52,7 @@ type ChatView = {
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   onTerminal: () => void
   onUnsupported: () => void
-  onContinueInNewChat?: () => void
+  onContinueInNewChat?: (forkAt?: string) => void
   /** 排队消息「新对话开始 / 新对话继续」。 */
   queueNewChat?: TerminalQueueNewChat
   onStartupSettled?: () => void
@@ -230,37 +231,46 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
       setUploading(false)
     }
   }
-  const upload = (files: File[], destination?: ChatView) => {
-    if (!files.length) return
-    void uploadAll(async () => {
-      const items: UploadItem[] = []
-      for (const file of files) {
-        if (file.size > MOBILE_TERMINAL_UPLOAD_BYTES) {
-          toast(t('{name} 超过 700 KB，无法从手机上传', { name: file.name }), { tone: 'error' })
-          continue
-        }
-        const data = await readBase64(file)
-        const candidate = { name: file.name, mime: file.type, dataUrl: `data:${file.type};base64,${data}` }
-        items.push({ name: file.name, data, image: file.type.startsWith('image/'),
-          preview: destination && isDraftImage(candidate) ? candidate.dataUrl : undefined })
+  const readFiles = async (files: File[], destination?: ChatView) => {
+    const items: UploadItem[] = []
+    for (const file of files) {
+      if (file.size > MOBILE_TERMINAL_UPLOAD_BYTES) {
+        toast(t('{name} 超过 700 KB，无法从手机上传', { name: file.name }), { tone: 'error' })
+        continue
       }
-      return items
-    }, destination)
+      const data = await readBase64(file)
+      const candidate = { name: file.name, mime: file.type, dataUrl: `data:${file.type};base64,${data}` }
+      items.push({ name: file.name, data, image: file.type.startsWith('image/'),
+        preview: destination && isDraftImage(candidate) ? candidate.dataUrl : undefined })
+    }
+    return items
+  }
+  const upload = (files: File[], destination?: ChatView) => {
+    if (files.length) void uploadAll(() => readFiles(files, destination), destination)
   }
   /** 图片与对话输入框同一套选图与压缩：浏览器用系统选图，App 用原生相册（WebView 不支持文件选择框）。 */
+  const readImages = async (files?: File[]): Promise<UploadItem[]> => {
+    const options = { maxCount: TERMINAL_MAX_IMAGES, maxBytes: MOBILE_TERMINAL_UPLOAD_BYTES, compression: imageCompression }
+    const result = files
+      ? await prepareBrowserImages(files, { ...options, signal: new AbortController().signal })
+      : await callDevice<{ images?: unknown[]; skipped?: number; overLimit?: number; heifUnsupported?: number }>('images.pick', options, 300_000)
+    const images = Array.isArray(result?.images) ? result.images.filter(isDraftImage) : []
+    if (result?.overLimit) toast(t('一次最多上传 {max} 张图片，已忽略多出的 {count} 张', { max: TERMINAL_MAX_IMAGES, count: result.overLimit }), { tone: 'warn' })
+    if (result?.heifUnsupported) toast(t('有 {count} 张 HEIF 照片无法添加，请选择 JPEG 或 PNG', { count: result.heifUnsupported }), { tone: 'warn' })
+    if (result?.skipped) toast(t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', { count: result.skipped }), { tone: 'warn' })
+    return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, ''), image: true, preview: image.dataUrl }))
+  }
   const uploadImages = (files?: File[], destination?: ChatView) => {
-    if (files && !files.length) return
-    void uploadAll(async () => {
-      const options = { maxCount: TERMINAL_MAX_IMAGES, maxBytes: MOBILE_TERMINAL_UPLOAD_BYTES, compression: imageCompression }
-      const result = files
-        ? await prepareBrowserImages(files, { ...options, signal: new AbortController().signal })
-        : await callDevice<{ images?: unknown[]; skipped?: number; overLimit?: number; heifUnsupported?: number }>('images.pick', options, 300_000)
-      const images = Array.isArray(result?.images) ? result.images.filter(isDraftImage) : []
-      if (result?.overLimit) toast(t('一次最多上传 {max} 张图片，已忽略多出的 {count} 张', { max: TERMINAL_MAX_IMAGES, count: result.overLimit }), { tone: 'warn' })
-      if (result?.heifUnsupported) toast(t('有 {count} 张 HEIF 照片无法添加，请选择 JPEG 或 PNG', { count: result.heifUnsupported }), { tone: 'warn' })
-      if (result?.skipped) toast(t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', { count: result.skipped }), { tone: 'warn' })
-      return images.map((image) => ({ name: image.name, data: image.dataUrl.replace(/^data:[^,]*,/, ''), image: true, preview: image.dataUrl }))
-    }, destination)
+    if (!files || files.length) void uploadAll(() => readImages(files), destination)
+  }
+  /** 粘贴或拖入的内容可能混有图片和其他文件，图片先压缩，一并上传。 */
+  const uploadTransferred = (files: File[], destination?: ChatView) => {
+    const isImage = (file: File) => file.type.startsWith('image/') || /\.hei[cf]$/i.test(file.name)
+    const images = files.filter(isImage)
+    void uploadAll(async () => [
+      ...images.length ? await readImages(images) : [],
+      ...await readFiles(files.filter((file) => !isImage(file)), destination),
+    ], destination)
   }
   /** 历史图片可能超过手机网关的单个上限，超出时先压缩。返回数量不足由调用方按失败处理。 */
   const uploadHistoryImages = async (files: File[]) => {
@@ -517,7 +527,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
                 onClick={() => setExtra('keys')}><Ellipsis size={18} aria-hidden /></Button>
             </div>
             {/* 单行起步，按钮与书写区同排，草稿增高时按钮留在右下角。 */}
-            {!inline && composerOpen && <div className="qn-composer qn-terminal-composer">
+            {!inline && composerOpen && <div className="qn-composer qn-terminal-composer" {...fileTransferHandlers(canUpload && status.writable ? (files) => uploadTransferred(files) : undefined)}>
               <textarea ref={draftInput} className="qn-textarea" rows={1} aria-label={t('终端草稿')} value={draft} enterKeyHint={enterSends ? 'send' : 'enter'}
                 onChange={(event) => setDraft(event.target.value)} onKeyDown={sendWithKeyboard} placeholder={t('输入命令后发送')} />
               <div className="qn-composer-actions">
@@ -598,6 +608,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           onContinueInNewChat={chat.onContinueInNewChat} queueNewChat={chat.queueNewChat}
           onStartupSettled={onStartupSettled}
           pickImages={canUpload ? () => pickImages(chat) : undefined}
+          onFiles={canUpload ? (files) => uploadTransferred(files, chat) : undefined}
           uploadImages={canUpload ? uploadHistoryImages : undefined} />}
       </div>
     </>

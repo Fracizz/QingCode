@@ -113,6 +113,26 @@ export function MenuRadioItem({
   )
 }
 
+/** 多选菜单项：勾选后菜单保持打开，便于连续选择，读屏读作 menuitemcheckbox。 */
+export function MenuCheckboxItem({
+  className,
+  hint,
+  children,
+  ...props
+}: ComponentProps<typeof DropdownMenu.CheckboxItem> & Pick<MenuItemProps, 'hint'>) {
+  return (
+    <DropdownMenu.CheckboxItem className={cn(menuItemClass, 'text-qn-text', className)}
+      onSelect={(event) => event.preventDefault()} {...props}>
+      <MenuItemContent hint={hint}>{children}</MenuItemContent>
+      <span className="flex w-4 shrink-0 justify-center">
+        <DropdownMenu.ItemIndicator>
+          <Check size={14} aria-hidden />
+        </DropdownMenu.ItemIndicator>
+      </span>
+    </DropdownMenu.CheckboxItem>
+  )
+}
+
 export function MenuLabel({ className, ...props }: ComponentProps<typeof DropdownMenu.Label>) {
   return <DropdownMenu.Label className={cn('px-2.5 pb-1 pt-1.5 text-ui-sm text-qn-dim', className)} {...props} />
 }

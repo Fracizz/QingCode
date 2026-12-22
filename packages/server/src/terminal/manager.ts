@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, TERMINAL_EFFORT_LEVELS, isAgentSessionId, type AgentKind } from '@qn/protocol'
+import { AGENT_CAPABILITIES, TERM_HIBERNATE_DEFAULT_MS, TERM_HIBERNATE_MIN_MS, TERMINAL_EFFORT_LEVELS, isAgentSessionId, isTerminalTaskAction, type AgentKind } from '@qn/protocol'
 import type { TermPrewarmParams, TermPrewarmResult } from '@qn/protocol/src/workspace'
 import type {
   TermActivityEvt,
@@ -33,6 +33,7 @@ import { ClaudeLiveReply } from './claudeLiveReply'
 import type { ClaudeHookChannel, ClaudeHookLease } from './claudeHookServer'
 import { TranscriptWatch } from './transcriptWatch'
 import type { TerminalChatChangedEvt, TerminalChatReadParams, TerminalChatReadResult, TerminalChatInputParams, TerminalChatRestartParams } from '@qn/protocol'
+import { isolatedClaudeSessionReader } from '../claude/sessionReader'
 import { captureTerminalForkTranscript, readTerminalModel, readTerminalTaskEnds, readTerminalTranscript, type TerminalForkTranscript, type TerminalTaskEndCursor } from '../claude/terminalTranscript'
 import { AUTO_COMPACT_DEFAULT_SINCE } from '../claude/contextWindows'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
@@ -201,6 +202,20 @@ export interface TerminalManagerOptions {
   claudeHooks?: ClaudeHookChannel
   /** 读取 Claude CLI 版本，决定登记哪些 Hook（测试注入）；缺省按可执行文件探测并缓存 */
   claudeVersion?: (file: string | null) => Promise<string | undefined>
+  /** 从指定回复分出 Claude 会话，返回新会话 id（测试注入）；缺省使用官方 SDK 的 forkSession */
+  forkClaudeSession?: ForkClaudeSession
+}
+
+type ForkClaudeSession = (sessionId: string, options: { upToMessageId: string; title?: string }, configDir?: string) => Promise<string>
+
+/** 只在本地复制会话记录，不启动 CLI，也不发送提示词。 */
+const defaultForkClaudeSession: ForkClaudeSession = async (sessionId, options, configDir) => {
+  const reader = isolatedClaudeSessionReader(configDir)
+  try {
+    return (await reader.forkSession!(sessionId, options)).sessionId
+  } finally {
+    reader.close()
+  }
 }
 
 interface Terminal {
@@ -305,7 +320,7 @@ async function defaultCheckCwd(cwd: string): Promise<void> {
 
 /** 状态的比较键；无状态为空串。 */
 function statusKey(status: TermAgentStatus | undefined): string {
-  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0]) : ''
+  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0, !!status.repeat]) : ''
 }
 
 function confirmedIdle(status: TermAgentStatus | undefined): boolean {
@@ -344,6 +359,7 @@ export class TerminalManager {
   private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
   private readonly claudeHooks: ClaudeHookChannel | null
   private readonly claudeVersion: (file: string | null) => Promise<string | undefined>
+  private readonly forkClaudeSession: ForkClaudeSession
   private readonly piVersion = createTerminalVersionProbe(undefined, wrapPiCommand)
   private stopped = false
   private onWorkEnded?: () => void
@@ -363,6 +379,7 @@ export class TerminalManager {
     this.ensureRoamingDir = options.ensureRoamingDir ?? defaultEnsureRoamingDir
     this.claudeHooks = options.claudeHooks ?? null
     this.claudeVersion = options.claudeVersion ?? createTerminalVersionProbe()
+    this.forkClaudeSession = options.forkClaudeSession ?? defaultForkClaudeSession
     this.hibernateMs = options.hibernateMs ?? TERM_HIBERNATE_DEFAULT_MS
   }
 
@@ -587,7 +604,10 @@ export class TerminalManager {
       effortCommand: AGENT_CAPABILITIES.claude.terminalEffortCommand,
       ...(chat.effortStatus ? { effortStatus: true as const } : {}),
       commandPicker: AGENT_CAPABILITIES.claude.terminalCommandPicker,
+      // 分支写出自己的记录前，页面里是来源会话的消息，不能按它们再分支。
+      ...(AGENT_CAPABILITIES.claude.terminalForkFromReply && !inherited ? { forkFromReply: true as const } : {}),
       rewindPicker: AGENT_CAPABILITIES.claude.terminalRewindPicker, sideQuestion: chat.sideQuestion,
+      ...(chat.stopTask ? { stopTask: true as const } : {}),
       decision: current.answerable && chat.acceptsNewInput ? chat.decision?.current(status, term.buffer.lastSeq) : undefined,
       ...(term.agent?.newChat ? { newChat: true as const } : {}),
       ...(liveReply ? { liveReply } : {}),
@@ -701,7 +721,8 @@ export class TerminalManager {
     if (term.program.root?.state === 'blocked') {
       throw termError('params', '终端暂时无法输入，请切到终端检查')
     }
-    if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt') this.flush(term)
+    if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt' ||
+      isTerminalTaskAction(params.action)) this.flush(term)
     const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
     // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
     this.notifyChat(term)
@@ -761,6 +782,8 @@ export class TerminalManager {
     term.cols = cols
     term.rows = rows
     term.passiveAt = this.now()
+    // 连续拖动面板会让 CLI 不停重绘，不能当成在工作，否则停手后会误报完成。
+    term.activity.input(this.now())
     const evt: TermResizedEvt = { termId, cols, rows, by: ctx.clientId }
     this.broadcast(term, 'term.resized', evt)
     return { applied: true, cols, rows }
@@ -860,6 +883,7 @@ export class TerminalManager {
     const version = namedFork || (agent?.kind === 'claude' && this.claudeHooks)
       ? await versionProbe(executable).catch(() => undefined) : undefined
     const effortStatusSince = AGENT_CAPABILITIES.claude.terminalEffortStatusSince
+    const stopTaskSince = AGENT_CAPABILITIES.claude.terminalStopTaskSince
     // 启动快时 SessionStart 可能先于 spawn 返回，聊天输入仍需这次会话确认。
     let startup: ClaudeHookEvent | undefined
     let hookTarget: Terminal | null = null
@@ -874,7 +898,15 @@ export class TerminalManager {
         }).catch(() => null)
         : null
     let plan
+    let branchId: string | undefined
     try {
+      // CLI 的 --fork-session 和 /branch 只能复制整个会话。从较早的回复分支时先分出会话，再由 CLI 续接；失败时不改为完整分支。
+      if (agent?.fork && agent.from && agent.forkAt) {
+        branchId = await this.forkClaudeSession(agent.from, { upToMessageId: agent.forkAt, ...(agent.forkName ? { title: agent.forkName } : {}) },
+          agent.runtime?.claudeConfigDir ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR).catch(() => {
+          throw termError('term_spawn_failed', '无法从这条回复创建分支，请重新打开对话后重试')
+        })
+      }
       const cliArgs = prewarmEntry?.cliArgs ?? []
       const extras = hookLease || restart || cliArgs.length ? {
         args: [...(hookLease?.args ?? []), ...cliArgs, ...(restart ? ['--dangerously-skip-permissions'] : [])],
@@ -882,7 +914,7 @@ export class TerminalManager {
       } : undefined
       const presetId = restart?.sessionId
       plan = agent ? planAgentLaunch(agent, { ...launchDeps, resolveExecutable: () => executable,
-        ...(presetId ? { newSessionId: () => presetId } : {}) }, extras, version) : null
+        ...(presetId ? { newSessionId: () => presetId } : {}) }, extras, version, branchId) : null
     } catch (error) {
       hookLease?.release()
       throw error
@@ -890,7 +922,7 @@ export class TerminalManager {
     const shell = plan?.shell ?? req.shell ?? defaultShell(this.env)
     const args = plan?.args ?? req.args
     const claudeConfigDir = plan?.env.CLAUDE_CONFIG_DIR ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR
-    const forkTranscript = agent?.kind === 'claude' && agent.fork && agent.from
+    const forkTranscript = agent?.kind === 'claude' && agent.fork && agent.from && !branchId
       ? await captureTerminalForkTranscript(agent.from, claudeConfigDir) : undefined
     let proc: PtyProcess
     try {
@@ -964,6 +996,7 @@ export class TerminalManager {
         AGENT_CAPABILITIES.claude.terminalPromptStash && claudeVersionReaches(version, '2.1.331') === true,
         // 续接或分支沿用原会话配置，只有新建会话才知道本次启动用的模型。
         agent.from ? undefined : agent.model ?? CLAUDE_DEFAULT_MODEL,
+        !!stopTaskSince && claudeVersionReaches(version, stopTaskSince) === true,
       ) } : {}),
       forkTranscript,
       hookLease,
@@ -1841,7 +1874,8 @@ export class TerminalManager {
 
   /** 可用于本次打开的跨项目条目；条件与同目录领取一致，再加上目录能安全写进切换命令。 */
   private roamingCandidate(req: OpenRequest): RoamingCandidate | null {
-    if (this.stopped || !this.roamingDir || !isRoamingAgent(req.agent)) return null
+    // 预热的 CLI 只能用 /branch 复制整个会话，从较早的回复分支时不领取。
+    if (this.stopped || !this.roamingDir || !isRoamingAgent(req.agent) || req.agent?.forkAt) return null
     if (req.shell !== undefined || req.args.length > 0 || Object.keys(req.env).length > 0 || req.backend !== 'auto') return null
     const resumeSpec = roamingResumeSpec(req.agent)
     const spec = claimSpec(req.agent) ?? resumeSpec

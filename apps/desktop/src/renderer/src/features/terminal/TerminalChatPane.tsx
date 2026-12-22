@@ -8,8 +8,8 @@ import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type Agent
 import {
   basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
-  accessOptions, agentLabel, effortLabel, t, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
-  takeTerminalDraft, terminalForkReplyId, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
+  accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
+  takeTerminalDraft, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -24,6 +24,7 @@ import { Composer } from '../../components/Composer'
 import { ChatTranscript } from '../../components/ChatTranscript'
 import { ChatFindButton } from '../../components/ChatFindButton'
 import { MessageItem, ReplyMarkdown, TurnProgress } from '../../components/MessageItem'
+import { showsRunningCommand } from '../../lib/turnGroups'
 import { BackgroundTasksPanel } from '../../components/BackgroundTasksPanel'
 import { SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
@@ -45,7 +46,9 @@ import { useModels } from '../../store/models'
 import { AccessOptionsMenu } from '../access/AccessMenu'
 import { useSetting } from '../settings/settingsStore'
 import { TurnDeliveryCard } from '../turnDelivery/TurnDeliveryCard'
+import { useFiles } from '../files/filesStore'
 import { useDeliveryFits } from '../turnDelivery/useDeliveryFits'
+import { useReviewSync } from '../turnDelivery/useReviewSync'
 import { terminalDelivery } from './terminalDelivery'
 import { useTerminalBackgroundTasks } from './useTerminalBackgroundTasks'
 import { buildAnnotatedMessage } from '../../lib/annotations'
@@ -225,6 +228,11 @@ export function TerminalChatPane({
     [state?.items, state?.submission, state?.confirmedSteers, state?.liveReply])
   const timeline = useMemo(() => terminalChatTimeline(items, !!(state?.working || state?.blocked)),
     [items, state?.working, state?.blocked])
+  const progress = useMemo(() => {
+    if (!state?.working) return undefined
+    const { startMs, itemIds } = terminalActiveTurn(items)
+    return { since: startMs, command: runningCommand(items, itemIds) }
+  }, [items, state?.working])
   const submittingId = terminalSubmittingId(state)
   const reading = useChatHistory({
     chatKey: sessionId, flow: timeline, visible: visible && !showWelcome, hasEarlier: state?.hasEarlier,
@@ -365,9 +373,9 @@ export function TerminalChatPane({
   const waitingForUser = !decision && (state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question')
   const forkTitle = useCallback(() => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
     .find((thread) => thread.id === sessionId && thread.agent === agent)?.title, [targetId, projectCwd, cwd, sessionId, agent])
-  const openFork = useCallback((initialView?: 'chat', draft?: TerminalQueueItem) => {
+  const openFork = useCallback((initialView?: 'chat', draft?: TerminalQueueItem, forkAt?: string) => {
     const seed = draft ? { draft: draft.text, draftFiles: draft.images } : {}
-    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true }, forkTitle(),
+    openAgentTerminal(targetId, projectCwd || cwd, { kind: agent, from: sessionId, fork: true, ...(forkAt ? { forkAt } : {}) }, forkTitle(),
       initialView || draft ? { ...seed, ...(initialView ? { initialView } : {}) } : undefined)
   }, [targetId, projectCwd, cwd, agent, sessionId, forkTitle])
   const fork = ready && AGENT_CAPABILITIES[agent].fork && isAgentSessionId(sessionId) ? () => openFork() : undefined
@@ -377,17 +385,19 @@ export function TerminalChatPane({
       { draft: item.text, draftFiles: item.images, initialView: 'chat' }),
     continue: fork ? (item) => openFork('chat', item) : undefined,
   } : undefined
-  const forkReplyId = fork && terminalForkReplyId(state)
-  const forkFromMessage = useCallback((id: string) => {
-    if (id === forkReplyId) return () => openFork('chat')
-  }, [forkReplyId, openFork])
+  // 序列化后作依赖：运行中每次更新都会重建列表，位置没变时不重渲染所有消息。
+  const forkPoints = JSON.stringify(fork ? terminalForkPoints(state).map(({ replyId, at }) => [replyId, at]) : [])
+  const forkFromMessage = useMemo(() => {
+    const points = new Map(JSON.parse(forkPoints) as [string, string | null][])
+    return (id: string) => points.has(id) ? () => openFork('chat', undefined, points.get(id) ?? undefined) : undefined
+  }, [forkPoints, openFork])
   // 与主聊侧聊对齐：从当前会话分出 Claude 终端，在右侧以聊天视图打开。
   const sideOwner = JSON.stringify([targetId, termId, sessionId])
   const canSide = sideChat && agent === 'claude' && !!fork
   const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
   const sideExists = useTerminalSideChats((s) => !!s.chats[sideOwner])
-  const sideRequest = (draft?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
-    ...(draft ? { draft } : {}) })
+  const sideRequest = (draft?: string, forkAt?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
+    ...(draft ? { draft } : {}), ...(forkAt ? { forkAt } : {}) })
   // 与主聊一致的 QingCode 本地命令：在客户端执行，不写入 CLI。
   const localCommands = terminalLocalCommands.filter(({ name }) => name !== 'fork' || !!fork)
   const localCommand = (value: string) => !attachments.length && !annotations.length
@@ -681,15 +691,19 @@ export function TerminalChatPane({
   }, [])
 
   const subagents = useMemo(() => terminalSubagentEntries(state?.subagents ?? []), [state?.subagents])
-  const delivery = useMemo(() => deliveryFits ? terminalDelivery(state) : null, [deliveryFits, state])
-  const showDeliveryCard = !!delivery && !!state && !showWelcome
+  // 打开审阅会让对话变窄、卡片隐藏，这时仍要继续汇总本轮改动。
+  const reviewing = useFiles((files) => files.tabs.some((tab) => tab.review))
+  const delivery = useMemo(() => deliveryFits || reviewing ? terminalDelivery(state) : null, [deliveryFits, reviewing, state])
+  useReviewSync({ targetId, agent, threadId: sessionId }, delivery?.view, cwd)
+  const showDeliveryCard = deliveryFits && !!delivery && !!state && !showWelcome
   const backgroundTasks = useTerminalBackgroundTasks({
     tasks: state?.backgroundTasks, items: state?.items, sessionId,
     processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, onTerminal: onShowTerminal,
+    onStop: visible && ptyWritable && state?.canStopTask ? async (id) => await controller.current?.stopTask?.(id) ?? false : undefined,
   })
-  const subagentLauncher = !!subagents.length && <SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
+  const subagentLauncher = !!subagents.length && <MessageFileContext.Provider value={context}><SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
-    renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} />
+    renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} /></MessageFileContext.Provider>
   const pendingCard = decision && { key: decision.revision, label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
   const question = useTerminalQuestion({
     scope: JSON.stringify([targetId, info.termId, info.startedAt, sessionId]), decision, state, width,
@@ -699,7 +713,8 @@ export function TerminalChatPane({
   const live = question?.record ?? (ready && <TerminalLive state={state}
     onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
     onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
-    onTerminal={onShowTerminal}><TurnProgress /></TerminalLive>)
+    onTerminal={onShowTerminal}><TurnProgress
+      command={showsRunningCommand(reading.visibleFlow) ? undefined : progress?.command} since={visible ? progress?.since : undefined} /></TerminalLive>)
   const tools = visible && <>
     {/* 与主聊一致：默认不占顶栏，从「对话操作」开启；侧聊已收起时才显示展开按钮，可见时由侧聊顶栏收起。 */}
     {canSide && sideExists && !sideOpen && <IconButton size="sm" label={t('展开侧边对话')} tooltipSide="bottom" aria-expanded={false}
@@ -754,7 +769,8 @@ export function TerminalChatPane({
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
         <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
-          onSide={canSide && ready ? (quote) => void useTerminalSideChats.getState().open(sideOwner, sideRequest(terminalQuoteText(quote) + '\n\n')) : undefined}
+          onSide={canSide && ready ? (quote, itemId) => void useTerminalSideChats.getState().open(sideOwner,
+            sideRequest(terminalQuoteText(quote) + '\n\n', terminalForkPointAt(state, itemId))) : undefined}
           onAdd={(quote, comment) => {
             const item = { id: String(nextId.current++), quote, comment }
             setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))

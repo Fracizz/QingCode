@@ -91,7 +91,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     if (!context) return undefined
     const resolved = isAbsolutePath(path) ? path : context.cwd && path.trim() && !/^[\w+.-]+:/.test(path)
       ? joinPath(context.cwd, path) : null
-    return resolved ? { kind: 'file' as const, path: resolved, open: () => openFile({ targetId: context.targetId, path: resolved }) } : undefined
+    return resolved ? { kind: 'file' as const, targetId: context.targetId, path: resolved, open: () => openFile({ targetId: context.targetId, path: resolved }) } : undefined
   }
   const pathAttachments = [
     ...named.map((entry) => ({ ...entry, Icon: ImageIcon })),

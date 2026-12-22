@@ -19,6 +19,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { gotoLine, highlightSelectionMatches, openSearchPanel, search, searchKeymap } from '@codemirror/search'
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
 import { extname, fileKind } from '../fileLinks'
+import { changeGutter } from './changeGutter'
 import { qnEditorTheme, qnHighlightStyle } from './theme'
 import { getEditorHooks, languageCompartment, readOnlyCompartment } from './stateCache'
 
@@ -85,6 +86,8 @@ export function createEditorState(doc: string, readOnly: boolean, path: string):
   return EditorState.create({
     doc,
     extensions: [
+      // 排在最前，标记列显示在行号左侧。
+      changeGutter(),
       ...coreExtensions(),
       readOnlyCompartment.of(readOnlyExtension(readOnly)),
       // CodeMirror 默认关闭拼写检查，只给正在编辑的文档开启。

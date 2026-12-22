@@ -1,18 +1,22 @@
 import { create } from 'zustand'
 import type { FsChangedEvt, GitBranch, GitBranchStatus, GitCommit, GitStatusResult } from '@qn/protocol'
 import { t } from '@qn/codex-client'
+import { on } from '../../lib/backend'
 import { isSamePath, isWithinPath } from '../explorer/treeModel'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import {
   branchesStale,
   describeGitError,
+  mergeCommitRefs,
   mergeLogFirstPage,
   needsLiteralPath,
   repoKey,
   sameBranchStatus,
   sameBranches,
   sameCommitTopology,
+  sameDiffStats,
   sameStatus,
+  type DiffStats,
 } from './gitModel'
 
 // 面板可见期间轮询与窗口聚焦刷新在模块级维护，组件挂载/卸载只登记与注销。
@@ -23,6 +27,9 @@ const CHANGE_DELAY_MS = 1_000
 // 构建或安装依赖时文件持续变化，限制由此触发的 git status 频率。
 const CHANGE_MIN_GAP_MS = 5_000
 const LOG_PAGE = 30
+// 与服务端 git.log 的单次上限一致。
+const LOG_MAX = 500
+const UNSUPPORTED_CODES = ['method', 'unknown_method', 'not_implemented']
 
 export type GitCommitFile = { path: string; origPath?: string; status: string }
 export type GitBranches = {
@@ -35,6 +42,8 @@ export type GitRepoState = {
   status: GitStatusResult | null
   branchStatus: GitBranchStatus | null
   branches: GitBranches | null
+  /** 增删行数，晚于 status 到达。空表示尚未读取、没有改动或目标不支持。 */
+  diffStats: DiffStats | null
   commits: GitCommit[]
   commitFiles: Record<string, GitCommitFile[]>
   hasMore: boolean
@@ -55,6 +64,7 @@ const emptyRepo = (): GitRepoState => ({
   status: null,
   branchStatus: null,
   branches: null,
+  diffStats: null,
   commits: [],
   commitFiles: {},
   hasMore: false,
@@ -74,6 +84,8 @@ export type GitStore = {
   /** includeLog=false 时只刷 status/branches，供高频轮询使用。 */
   refresh: (targetId: string, cwd: string, includeLog?: boolean) => Promise<void>
   refreshBranch: (targetId: string, cwd: string) => Promise<void>
+  /** again：已有读取在途时，等它结束后再读一次。 */
+  refreshStats: (targetId: string, cwd: string, again?: boolean) => Promise<void>
   loadMore: (targetId: string, cwd: string) => Promise<void>
   loadCommitFiles: (targetId: string, cwd: string, commit: string) => Promise<GitCommitFile[]>
   stage: (targetId: string, cwd: string, paths: string[]) => Promise<boolean>
@@ -97,6 +109,12 @@ const refreshing = new Map<string, Promise<void>>()
 const readingBranch = new Map<string, Promise<void>>()
 // 合并在途刷新时保留「强度」：整刷请求搭上轮询的车也要带上 log。
 const refreshWithLog = new Map<string, boolean>()
+const readingStats = new Map<string, Promise<void>>()
+const statsAgain = new Set<string>()
+// 改动很多的仓库统计一次要几秒。轮询按上次耗时的十倍错开，手动刷新和暂存、提交等操作不受限制。
+const statsDue = new Map<string, number>()
+// 旧版 daemon 没有 git.diffStat。按目标记住，重新连接后再试，升级后无需重启应用。
+const statsUnsupported = new Set<string>()
 const paging = new Set<string>()
 const readingFiles = new Map<string, Promise<GitCommitFile[]>>()
 
@@ -210,7 +228,7 @@ async function readBranch(targetId: string, cwd: string): Promise<GitBranchStatu
   try {
     return await serverCall(targetId, 'git.branchStatus', { cwd })
   } catch (err) {
-    if (!['method', 'unknown_method', 'not_implemented'].includes(describeGitError(err).code ?? '')) throw err
+    if (!UNSUPPORTED_CODES.includes(describeGitError(err).code ?? '')) throw err
     // 尚未升级的目标仍可显示原有徽标，仅在该目标回退状态读取。
     return branchFields(await serverCall(targetId, 'git.status', { cwd }))
   }
@@ -290,6 +308,39 @@ export const useGit = create<GitStore>((set, get) => {
       return task
     },
 
+    refreshStats: (targetId, cwd, again = false) => {
+      const key = repoKey(targetId, cwd)
+      const active = readingStats.get(key)
+      if (active) {
+        if (again) statsAgain.add(key)
+        return active
+      }
+      if (!again && performance.now() < (statsDue.get(key) ?? 0)) return Promise.resolve()
+      const task = (async () => {
+        do {
+          statsAgain.delete(key)
+          let diffStats: DiffStats | null = null
+          if (repo(key).status?.files.length && !statsUnsupported.has(targetId)) {
+            const started = performance.now()
+            try {
+              diffStats = await serverCall(targetId, 'git.diffStat', { cwd })
+            } catch (err) {
+              // 行数只是辅助信息，读取失败不提示，保留已有数字等下次刷新。
+              if (!UNSUPPORTED_CODES.includes(describeGitError(err).code ?? '')) continue
+              statsUnsupported.add(targetId)
+            } finally {
+              const pause = (performance.now() - started) * 10
+              if (pause > POLL_MS) statsDue.set(key, performance.now() + pause)
+              else statsDue.delete(key)
+            }
+          }
+          patch(key, (prev) => sameDiffStats(prev.diffStats, diffStats) ? {} : { diffStats })
+        } while (statsAgain.has(key))
+      })().finally(() => { readingStats.delete(key) })
+      readingStats.set(key, task)
+      return task
+    },
+
     refresh: async (targetId, cwd, includeLog = true) => {
       const key = repoKey(targetId, cwd)
       const active = refreshing.get(key)
@@ -336,21 +387,30 @@ export const useGit = create<GitStore>((set, get) => {
             loading: false,
             error: info.message,
             errorCode: info.code,
-            ...(stale ? { status: null, branchStatus: null, branches: null } : {}),
+            ...(stale ? { status: null, branchStatus: null, branches: null, diffStats: null } : {}),
           })
           return
+        }
+        // 先显示文件列表，行数随后补上。文件树和徽标用不到行数，不触发读取。
+        if (visibleRepos.get(key)?.panel && !isHidden()) {
+          void get().refreshStats(targetId, cwd, refreshWithLog.get(key) ?? includeLog)
         }
         // log 单独失败只影响历史列表，不能挡住工作区状态。
         if (!(refreshWithLog.get(key) ?? includeLog)) return
         try {
-          const log = await serverCall(targetId, 'git.log', { cwd, limit: LOG_PAGE, skip: 0 })
+          // 按已加载的数量重读，后续分页里的引用标记才能一并更新。
+          const limit = Math.min(LOG_MAX, Math.max(LOG_PAGE, repo(key).commits.length))
+          const log = await serverCall(targetId, 'git.log', { cwd, limit, skip: 0 })
           patch(key, (prev) => {
             const next: Partial<GitRepoState> = {}
-            const fullPage = log.commits.length >= LOG_PAGE
+            const fullPage = log.commits.length >= limit
             const merged = mergeLogFirstPage(prev.commits, log.commits, fullPage)
             if (merged) {
               next.commits = merged
               next.hasMore = fullPage
+            } else {
+              const commits = mergeCommitRefs(prev.commits, log.commits)
+              if (commits !== prev.commits) next.commits = commits
             }
             if (prev.historyError !== null) next.historyError = null
             return next
@@ -479,6 +539,10 @@ onServerEvt<FsChangedEvt>('fs.changed', (targetId, payload) => {
       scheduleChangedRefresh(key, context)
     }
   }
+})
+
+on('target.state', ({ id, state }) => {
+  if (state === 'ready') statsUnsupported.delete(id)
 })
 
 /** 供对话在 turn 结束时调用；目标与 cwd 决定刷新哪个分仓。 */

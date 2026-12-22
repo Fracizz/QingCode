@@ -133,7 +133,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                 spellCheck={false} placeholder="qnhub://login?…" maxLength={2048} value={code} disabled={pending}
                 onChange={(event) => setCode(event.target.value)} />
             </Field>
-            <Button type="submit" variant="primary" className="w-full" disabled={pending || !code.trim()}>
+            <Button type="submit" variant="primary" className="qn-button-cta w-full" disabled={pending || !code.trim()}>
               {busy ? t('正在登录…') : t('登录')}
             </Button>
           </form>

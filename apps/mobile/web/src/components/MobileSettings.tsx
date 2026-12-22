@@ -3,7 +3,7 @@ import {
   readUpdateChecks, saveUpdateCheck, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
-  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, ExternalLink, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -68,11 +68,10 @@ function changeLanguage(preference: LocalePreference) {
   window.location.reload()
 }
 
-/** 设置分组：小标题 + 一个圆角容器，同组各行共用背景，不逐行描边。 */
+/** 设置分组：一个圆角容器，同组各行共用背景，不逐行描边。title 不显示，只供读屏。 */
 function SettingGroup({ title, footnote, children }: { title: string; footnote?: string; children: ReactNode }) {
   return (
     <section className="qn-settings-section" aria-label={title}>
-      <h3 className="qn-settings-group-title">{title}</h3>
       <div className="qn-settings-group">{children}</div>
       {footnote && <p className="qn-settings-footnote">{footnote}</p>}
     </section>
@@ -510,7 +509,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             </a>
           ))}
           <a className="qn-setting-row qn-setting-link" href={githubRepositoryUrl} target={native ? undefined : '_blank'} rel="noreferrer">
-            <RowIcon icon={ExternalLink} />
+            <RowIcon icon={Globe} />
             <RowText title={t('访问 GitHub')} />
             <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
           </a>

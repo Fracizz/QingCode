@@ -484,6 +484,35 @@ export function forkThread(
   })
 }
 
+/** Codex 拒绝用没有结束记录的轮次作分叉点。 */
+export function isUnfinishedForkPoint(message: string): boolean {
+  return /\blastTurnId '[^']*' identifies an in-progress turn\b/.test(message)
+}
+
+/** 错误在状态里保留原文，展示时换成说明，复制时仍能拿到原始错误。 */
+export function errorDisplayText(message: string): string {
+  return isUnfinishedForkPoint(message)
+    ? t('Codex 没有找到这一轮的结束记录，暂时不能从这里创建分支。请等这一轮结束后重试，或从更早的回复创建分支。')
+    : translateMessage(message)
+}
+
+/**
+ * 从最近结束的轮次继续已有历史。进程中途退出或由另一个 Codex 进程运行时，历史里显示已中断的轮次可能没有结束记录，
+ * Codex 会拒绝用它作分叉点。此时省略分叉点再试一次，复制全部已保存的历史。lastTurnId 返回实际使用的分叉点。
+ */
+export async function forkLatestHistory(
+  rpc: CodexRpcLike, threadId: string, lastTurnId?: string, options?: Parameters<typeof forkThread>[3],
+): Promise<{ thread: ThreadForkResponse['thread']; lastTurnId?: string }> {
+  try {
+    const { thread } = await forkThread(rpc, threadId, lastTurnId, options)
+    return { thread, lastTurnId }
+  } catch (error) {
+    if (!lastTurnId || !(error instanceof Error) || !isUnfinishedForkPoint(error.message)) throw error
+    const { thread } = await forkThread(rpc, threadId, undefined, options)
+    return { thread }
+  }
+}
+
 /** turn/start 的覆盖项：对本次及之后的 turn 生效；未设置的字段不发送，沿用会话当前配置。 */
 export type TurnOverrides = {
   model?: string | null

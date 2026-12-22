@@ -148,7 +148,7 @@ const editMessage = (text: string) => {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
-it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览、审批和结束时收起', async () => {
+it('运行中的终端聊天沿用普通聊天的状态条和阶段文案，预览、审批和结束时收起', async () => {
   let publish!: (value: TerminalChatState) => void
   const busy = { ...state, working: true, hasEarlier: false }
   const user = { kind: 'user', id: 'u', text: '检查项目' } as const
@@ -158,12 +158,11 @@ it('运行中的终端聊天沿用普通聊天的星芒和阶段文案，预览�
     return { start: () => push({ ...busy, items: [command] }), dispose() {} }
   })
   await mount('chat')
-  const progress = () => host.querySelector('.qn-thinking.qn-replying[role="status"]')
+  const progress = () => host.querySelector('.qn-run-strip')
   expect(progress()).toBeNull()
   await act(() => publish({ ...busy, items: [user] }))
   expect(progress()?.textContent).toBe('Claude 正在思考…')
-  expect(progress()?.querySelector('.qn-thinking-indicator')).not.toBeNull()
-  expect(progress()?.querySelector('.qn-spin')).toBeNull()
+  expect(host.querySelector('.qn-body .qn-run-strip')).toBeNull()
   await act(() => publish({ ...busy, items: [user, command] }))
   expect(progress()?.textContent).toBe('Claude 正在执行命令…')
   await act(() => publish({ ...busy, items: [user, { ...command, status: 'completed' }] }))
@@ -852,6 +851,34 @@ it('聊天默认偏好生效，图片以原始绝对路径发送，普通文件�
   expect(button('移除图片 a.png')).toBeUndefined()
 })
 
+it('粘贴和拖入的文件上传后放进输入框，剪贴板带文字时按文字粘贴', async () => {
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), dispose() {} }))
+  await mount()
+  flushXterm()
+  const transfer = (type: string, key: 'clipboardData' | 'dataTransfer', files: File[], text = '') => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, key, { value: { files, types: files.length ? ['Files'] : [], getData: () => text } })
+    host.querySelector('.qn-composer')!.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const uploads = () => request.mock.calls.filter(([, method]) => method === 'mobile.term.upload')
+  await act(async () => {
+    expect(transfer('paste', 'clipboardData', [new File(['x'], 'cell.png', { type: 'image/png' })], '表格文字')).toBe(false)
+  })
+  expect(uploads()).toHaveLength(0)
+  await act(async () => {
+    expect(transfer('paste', 'clipboardData', [new File(['x'], 'a.txt')])).toBe(true)
+    await vi.waitFor(() => expect(uploads()).toHaveLength(1))
+  })
+  await act(async () => {
+    expect(transfer('dragover', 'dataTransfer', [new File(['x'], 'b.txt')])).toBe(true)
+    expect(transfer('drop', 'dataTransfer', [new File(['x'], 'b.txt')])).toBe(true)
+    await vi.waitFor(() => expect(uploads()).toHaveLength(2))
+  })
+  expect(chatInput().value).toContain('a.txt')
+  expect(chatInput().value).toContain('b.txt')
+})
+
 it('多张图片按正文引用顺序发送，预览顺序一致，正文不追加附图编号', async () => {
   const send = vi.fn().mockResolvedValue(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
@@ -871,6 +898,77 @@ it('多张图片按正文引用顺序发送，预览顺序一致，正文不追�
   await act(() => button('发送').click())
   expect(send).toHaveBeenCalledWith('先看 [b.png] 再看 [a.png]', ['/work/pasted files/b.png', '/work/pasted files/a.png'],
     expect.any(Function), ['data:image/png;base64,Yg==', 'data:image/png;base64,YQ=='])
+})
+
+it('窄屏用悬浮按钮切换视图，拖动只移动并记住落点，不触发切换', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 460px)', addEventListener() {}, removeEventListener() {},
+  }))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(360)
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue({ top: 0, right: 360, height: 800 } as DOMRect)
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), dispose() {}, setVisible() {}, setConnection() {} }))
+  try {
+    await mount('chat')
+    const float = () => host.querySelector<HTMLButtonElement>('.qn-view-float')!
+    expect(host.querySelector('[aria-label="终端视图"]')).toBeNull()
+    expect(float().getAttribute('aria-label')).toBe('切换到终端')
+    expect([float().style.top, float().style.right]).toEqual(['60px', '0px'])
+
+    const pointer = (type: string, clientX: number, clientY: number) => act(() => {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY })
+      Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } })
+      float().dispatchEvent(event)
+    })
+    const click = () => act(() => { float().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+    await pointer('pointerdown', 340, 80)
+    await pointer('pointermove', 280, 180)
+    await pointer('pointerup', 280, 180)
+    await click()
+    expect(float().getAttribute('aria-label')).toBe('切换到终端')
+    expect([float().style.top, float().style.right]).toEqual(['160px', '60px'])
+
+    // 手指轻微抖动仍算点按，切换后落点不变。
+    await pointer('pointerdown', 280, 180)
+    await pointer('pointermove', 283, 182)
+    await pointer('pointerup', 283, 182)
+    await click()
+    expect(float().getAttribute('aria-label')).toBe('切换到聊天')
+    expect([float().style.top, float().style.right]).toEqual(['160px', '60px'])
+
+    await pointer('pointerdown', 280, 180)
+    await pointer('pointermove', 350, 180)
+    await pointer('pointerup', 350, 180)
+    expect(float().style.right).toBe('0px')
+    expect(JSON.parse(localStorage.getItem('qn.mobile.terminalViewFloat')!)).toEqual({ top: 160, right: 0 })
+    await click()
+
+    // 贴边后保持半隐藏，滑动内容前后都不动；点一下滑出，再点才切换，切换后仍贴边。
+    const docked = () => float().hasAttribute('data-docked')
+    expect(docked()).toBe(true)
+    expect(float().style.transform).toBe('translateX(18px)')
+    const touch = (type: string) => act(() => { host.querySelector('.qn-terminal-stage')!.dispatchEvent(new Event(type, { bubbles: true })) })
+    vi.useFakeTimers()
+    await touch('touchmove')
+    await touch('touchend')
+    await act(() => { vi.advanceTimersByTime(1000) })
+    expect(docked()).toBe(true)
+    await click()
+    expect(docked()).toBe(false)
+    expect(float().getAttribute('aria-label')).toBe('切换到聊天')
+    await act(() => { vi.advanceTimersByTime(3000) })
+    expect(docked()).toBe(true)
+    await click()
+    await click()
+    expect(float().getAttribute('aria-label')).toBe('切换到终端')
+    expect(float().style.right).toBe('0px')
+    expect(docked()).toBe(true)
+    expect(float().style.transform).toBe('translateX(18px)')
+  } finally {
+    vi.useRealTimers()
+    rect.mockRestore()
+    vi.restoreAllMocks()
+  }
 })
 
 it('终端回放超出缓冲时只在终端视图提示，聊天仍可翻阅历史', async () => {
@@ -1965,7 +2063,7 @@ it('终端聊天使用主聊编辑器和运行中发送偏好，长按菜单可�
   }
 })
 
-it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时保留阅读位置，点待处理入口只定位', async (kind) => {
+it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时固定在输入框上方，保留阅读位置', async (kind) => {
   const respond = vi.fn()
   const decision = {
     revision: 'rev', kind, title: '请选择', detail: '等待操作', singleChoice: kind === 'question',
@@ -1996,11 +2094,8 @@ it.each(['permission', 'question'] as const)('聊天里出现 %s 卡片时保留
     expect(panel.querySelector('button')!.getAttribute('aria-expanded')).toBe('true')
     expect(scroll.scrollTop).toBe(100)
   } else {
-    const card = scroll.querySelector<HTMLElement>('.qn-card.qn-approval[data-pending-card]')!
-    expect(card.textContent).toContain('请选择')
-    card.scrollIntoView = vi.fn()
-    await act(() => button('1 项待审批').click())
-    expect(card.scrollIntoView).toHaveBeenCalledOnce()
+    expect(host.querySelector('.qn-approval-dock .qn-approval')!.textContent).toContain('请选择')
+    expect(scroll.querySelector('.qn-approval')).toBeNull()
   }
   expect(respond).not.toHaveBeenCalled()
   await act(() => button('选项二').click())
@@ -2116,4 +2211,35 @@ it('移到新对话的排队消息在就绪前改动过时不自动发送', asyn
   await act(() => publish({ ...booting, writable: true, starting: undefined }))
   expect(chatInput().value).toBe('原文，再补充')
   expect(send).not.toHaveBeenCalled()
+})
+
+it('终端聊天列出后台任务，空闲时确认后停止，不可停止时转到终端', async () => {
+  let finish!: (stopped: boolean) => void
+  const stopTask = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+  const task = { id: 'dev', type: 'local_bash', description: '启动开发服务', startedAt: 2 }
+  const view: TerminalChatState = { ...state, canStopTask: true, backgroundTasks: [task, { ...task, id: 'stale', description: '上个进程的任务', startedAt: 0 }] }
+  let publish!: (next: TerminalChatState) => void
+  createChat.mockImplementation((_rpc, _screen, receive) => {
+    publish = receive
+    return { start: () => receive(view), setVisible: vi.fn(), dispose: vi.fn(), stopTask }
+  })
+  await mount('chat')
+  const find = (text: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === text)
+  await act(() => find('后台任务（1）')!.click())
+  expect(document.body.textContent).not.toContain('上个进程的任务')
+  await act(() => document.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
+  await act(() => find('停止任务')!.click())
+  expect(stopTask).not.toHaveBeenCalled()
+  await act(() => find('确认停止')!.click())
+  expect(stopTask).toHaveBeenCalledExactlyOnceWith('dev')
+  // CLI 面板打开期间聊天不可写，仍显示正在停止。
+  await act(() => publish({ ...view, canStopTask: false, sending: true }))
+  expect(find('正在停止…')?.disabled).toBe(true)
+  await act(async () => { finish(false); await Promise.resolve() })
+  await act(() => publish({ ...view, canStopTask: false, working: true }))
+  expect(find('停止任务')).toBeUndefined()
+  expect(find('前往终端')).toBeDefined()
+  await act(() => publish({ ...view, backgroundTasks: undefined }))
+  expect(find('后台任务（1）')).toBeUndefined()
+  expect(find('停止任务')).toBeUndefined()
 })

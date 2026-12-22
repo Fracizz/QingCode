@@ -24,6 +24,7 @@ const IMAGE_STYLES = `
 .qn-message-image *, .qn-message-image *::before, .qn-message-image *::after { animation: none !important; transition: none !important; }
 .qn-message-image :is(.qn-pre, .qn-message-table-scroll) { overflow: visible; }
 .qn-message-image .qn-message-table-scroll th { position: static; }
+.qn-message-image[data-wrap] .qn-table-chart-axes > svg { min-width: 0 !important; }
 .qn-message-image[data-wrap] .qn-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .qn-message-image[data-wrap] :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
 `

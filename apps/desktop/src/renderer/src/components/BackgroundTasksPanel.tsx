@@ -9,24 +9,10 @@ import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { useCodex } from '../store/codex'
 import type { ChatAddress } from '../store/codexState'
+import type { BackgroundTasksState } from './backgroundTasksState'
 import { LoadingIcon } from './LoadingIcon'
 import { PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { Badge, IconButton } from './ui'
-
-export type BackgroundTasksState = {
-  tasks: BackgroundTaskView[]
-  items: ItemView[] | undefined
-  scope: string
-  agent: ChatAddress['agent']
-  connected: boolean
-  selectedKey: string | null
-  selectedTask: BackgroundTaskView | undefined
-  choose: (task: BackgroundTaskView | null) => void
-  stopping: (task: BackgroundTaskView) => boolean
-  stopTask?: (task: BackgroundTaskView) => Promise<boolean>
-  /** 任务由终端里的 CLI 管理，不能在这里停止时提供前往终端的入口。 */
-  onTerminal?: () => void
-}
 
 export function useBackgroundTasks(chat: ChatAddress | null, view: ThreadView | undefined): BackgroundTasksState | null {
   const key = chat ? sessionKey(chat.targetId, chat.agent) : null
@@ -117,7 +103,7 @@ export function BackgroundTasksPanel({ state, compact, inDeliveryCard, contentWi
             <PopoverRoot open={selectedKey === id} onOpenChange={(open) => choose(open ? task : null)}>
               <PopoverTrigger asChild>
                 <button type="button" className="flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md bg-qn-elevated px-2 py-1 text-start hover:bg-qn-hover focus-visible:outline-qn-outline-hover"
-                  data-qn-tip={label} aria-label={t('查看任务 {name}', { name: label })}>
+                  data-qn-tip-size="compact" data-qn-tip={label} aria-label={t('查看任务 {name}', { name: label })}>
                   {active && state.connected && <LoadingIcon size={11} />}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate" dir="auto">{label}</span>
@@ -153,7 +139,7 @@ function BackgroundTaskDetails({ state, task, active }: {
   const { label, tone, progress, output, finished } = backgroundTaskDetails(task, state.items, state.agent, {
     active, connected: state.connected, stopping,
   })
-  const canStop = state.connected && active && !finished && !stopping
+  const canStop = state.connected && active && !finished && !stopping && !state.busy
   const showConfirmation = confirming && canStop
   return <div className="space-y-2 text-ui-sm">
     <div className="flex items-center justify-between gap-2">
@@ -179,7 +165,7 @@ function BackgroundTaskDetails({ state, task, active }: {
         {backgroundTaskOutputPreview(output)}
       </pre>
     </details>}
-    {active && !finished && state.onTerminal && <div className="space-y-2 border-t border-qn-border pt-2">
+    {active && !finished && !state.stopTask && state.onTerminal && <div className="space-y-2 border-t border-qn-border pt-2">
       <p className="text-qn-muted">{t('在终端输入 /tasks 可查看输出或停止任务。')}</p>
       <div className="flex justify-end">
         <button type="button" className="qn-button-subtle" onClick={() => {

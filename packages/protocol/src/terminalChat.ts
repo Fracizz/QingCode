@@ -100,7 +100,11 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 目标允许在原命令的输入版本和发送 ID 下继续选择或确认。 */
   commandPicker?: boolean
   rewindPicker?: boolean
+  /** `term.open` 接受 `agent.forkAt`，可从较早的回复创建分支。旧服务会忽略该字段并继承全部历史，因此须先核对。 */
+  forkFromReply?: true
   sideQuestion?: boolean
+  /** 目标允许在空闲时打开 CLI 的 /tasks 面板，停止用户点选的一项后台命令。 */
+  stopTask?: true
   /** 只允许操作已经由本端 xterm 绘制完成的同一帧。 */
   decision?: { kind: 'question' | 'permission' | 'mode' | 'binary' | 'menu'; seq: number }
   writable: boolean
@@ -129,6 +133,14 @@ export type TerminalChatReadResult = TerminalTranscriptPage & {
   /** 插入所发的中断请求，接管、审批或换轮即失效。 */
   insertId?: string
   queue?: TerminalQueueSnapshot
+}
+
+/** 仅操作本次聊天打开的 /tasks 面板：下移、查看详情、停止详情里的任务和关闭面板。 */
+export const TERMINAL_TASK_ACTIONS = ['taskDown', 'taskOpen', 'taskStop', 'taskClose'] as const
+export type TerminalTaskAction = typeof TERMINAL_TASK_ACTIONS[number]
+
+export function isTerminalTaskAction(action: unknown): action is TerminalTaskAction {
+  return (TERMINAL_TASK_ACTIONS as readonly unknown[]).includes(action)
 }
 
 export type TerminalCommandPickerAction = 'effortLeft' | 'effortRight' | 'effortSession' | 'confirmSwitch' | 'cancelPicker'
@@ -164,10 +176,10 @@ export function claudeResumeMenu(text: string): { age: string; tokens: string } 
 export type TerminalChatInputParams = Binding & {
   revision: string
   decisionSeq?: number
-  /** 清除回填或暂存草稿前客户端已解析的终端输出序号。 */
+  /** 清除回填、暂存草稿或操作 /tasks 面板前客户端已解析的终端输出序号。 */
   screenSeq?: number
   /** steerImage：引导时先逐张粘贴的图片路径，同一发送 ID 再接 steer 正文或直接回车。 */
-  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'steerImage' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'clearSentPrompt' | 'cyclePermission' | TerminalCommandPickerAction
+  action: 'respond' | 'command' | 'skill' | 'paste' | 'image' | 'submit' | 'stop' | 'steer' | 'steerImage' | 'insert' | 'clearRestoredPrompt' | 'stashPrompt' | 'clearSentPrompt' | 'cyclePermission' | TerminalCommandPickerAction | TerminalTaskAction
   text?: string
   sendId: string
 }

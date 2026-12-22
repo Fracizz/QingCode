@@ -1,5 +1,5 @@
 import {
-  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkThread, isActiveThread,
+  addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkLatestHistory, isActiveThread,
   isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
@@ -690,7 +690,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           const source = get().sessions[session.key]?.state.threads[chat.threadId]
           const lastTurnId = source?.turns?.findLast((turn) => turn.outcome)?.id
             ?? ((!source || source.historyCursor) ? await readLatestEndedTurnId(session.rpc, chat.threadId) : null)
-          ;({ thread } = await forkThread(session.rpc, chat.threadId, lastTurnId ?? undefined))
+          ;({ thread } = await forkLatestHistory(session.rpc, chat.threadId, lastTurnId ?? undefined))
           if (thread?.id && thread.id !== chat.threadId) {
             useThreadPrefs.getState().setForkedFrom(chat.targetId, threadKey(chat.agent, thread.id), chat.threadId)
             // 持久分支沿用原标题并加 (n) 后缀，改名失败不影响发送。
