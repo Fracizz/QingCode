@@ -2,7 +2,7 @@ import {
   asyncQuestionReply, chatQuestions, t, translateMessage, USER_INPUT_METHOD, type ApprovalView, type ItemView, type QuestionGroup, type ThreadView,
 } from '@qn/codex-client'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, LocateFixed, MessageCircleQuestion } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ChatRequestButton } from './ChatRequestCard'
 import { discardResolvedDrafts } from './questionDraft'
 import { UserInputCard } from './UserInputCard'
@@ -43,7 +43,16 @@ export function QuestionPanel({ mobile, width, title, summary, collapsed, toggle
   children: ReactNode
 }) {
   const Chevron = collapsed ? ChevronUp : ChevronDown
+  // 手机填写时面板会展开并收起输入框。点按钮先保留焦点，等点击生效后再收键盘，否则布局在手指下移位会丢掉这次点击。
+  const keepFocus = (event: MouseEvent<HTMLElement>) => {
+    if ((event.target as Element).closest('button')) event.preventDefault()
+  }
+  const releaseFocus = (event: MouseEvent<HTMLElement>) => {
+    const field = document.activeElement
+    if ((event.target as Element).closest('button') && field instanceof HTMLElement && event.currentTarget.contains(field)) field.blur()
+  }
   return <section data-question-panel="" aria-label={t('待回答')}
+    onMouseDown={mobile ? keepFocus : undefined} onClick={mobile ? releaseFocus : undefined}
     className={`flex max-h-[40cqh] min-h-0 w-full flex-col pb-1 ${mobile ? 'px-3 text-sm' : 'px-6 text-ui-sm @max-[28rem]:px-4'}`}>
     {/* 与输入框同宽同底，琥珀色只留给状态图标和文字。 */}
     <div className={`mx-auto flex min-h-0 w-full flex-col overflow-hidden bg-qn-composer forced-colors:border ${width ?? ''} ${

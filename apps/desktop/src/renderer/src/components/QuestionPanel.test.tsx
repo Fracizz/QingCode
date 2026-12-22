@@ -188,3 +188,16 @@ it.each([false, true])('异步提问可关闭，不向 Agent 发消息，失败�
   expect(send).toHaveBeenCalledOnce()
   expect(reply).not.toHaveBeenCalled()
 })
+
+it.each([false, true])('手机填写时点按钮不会先失焦，点击生效后再收起键盘，手机 %s', async (mobile) => {
+  await act(() => root.render(<Chat scope={'focus-' + mobile} mobile={mobile} />))
+  await act(() => field().focus())
+  const option = [...host.querySelectorAll('button')].find((node) => node.textContent?.includes('乙'))!
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+  await act(() => option.dispatchEvent(press))
+  expect(press.defaultPrevented).toBe(mobile)
+  expect(document.activeElement).toBe(field())
+  await act(() => option.click())
+  expect(option.getAttribute('aria-checked')).toBe('true')
+  expect(document.activeElement === field()).toBe(!mobile)
+})
