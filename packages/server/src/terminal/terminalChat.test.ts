@@ -714,3 +714,55 @@ describe('经 /tasks 面板停止后台任务', () => {
     expect([...taken.written, ...late.written]).toEqual([])
   })
 })
+
+describe('经回退菜单退回到用户编辑的消息之前', () => {
+  const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+  const idle: TermAgentStatus = { source: 'hook', state: 'idle' }
+  function open(rewindTo = true) {
+    const chat = new ClaudeTerminalChat(undefined, false, false, false, false, false, false, undefined, false, rewindTo)
+    chat.hook({ name: 'SessionStart', sessionId })
+    const written: string[] = []
+    const send = (action: TerminalChatInputParams['action'], patch: Partial<TerminalChatInputParams> = { screenSeq: 5 }, seq = 5) =>
+      chat.input(parseChatInput({ termId: 'term-1', sessionId, action, sendId: 'owner', revision: chat.revision, ...patch }),
+        idle, (bytes) => written.push(bytes.toString()), seq)
+    send('command', { text: '/rewind' })
+    send('submit', {})
+    chat.output('▔'.repeat(20))
+    written.length = 0
+    return { chat, send, written }
+  }
+
+  it('打开范围和恢复各只许一次，恢复后只能清除退回的原文', () => {
+    const { send, written } = open()
+    expect(() => send('rewindUp', {})).toThrow()
+    expect(() => send('rewindUp', { screenSeq: 4 })).toThrow()
+    for (const action of ['rewindDown', 'rewindRestore', 'rewindClear', 'taskStop'] as const) expect(() => send(action)).toThrow()
+    send('rewindUp')
+    send('rewindOpen')
+    // 第二次回车会直接确认默认范围，可能恢复代码。
+    expect(() => send('rewindOpen')).toThrow()
+    expect(() => send('rewindUp')).toThrow()
+    send('rewindDown')
+    send('rewindRestore')
+    for (const action of ['rewindRestore', 'rewindClose', 'rewindDown'] as const) expect(() => send(action)).toThrow()
+    send('rewindClear')
+    expect(() => send('rewindClear')).toThrow()
+    expect(written).toEqual(['\x1b[A', '\r', '\x1b[B', '\r', '\x03'])
+  })
+
+  it('收起后不再接受其他按键；接管、其他发起方和旧版 CLI 都不能操作', () => {
+    const closing = open()
+    closing.send('rewindOpen')
+    closing.send('rewindClose', {})
+    closing.send('rewindClose', {})
+    expect(() => closing.send('rewindRestore')).toThrow()
+    expect(closing.written).toEqual(['\r', '\x1b', '\x1b'])
+    const taken = open()
+    expect(() => taken.send('rewindUp', { screenSeq: 5, sendId: 'other' })).toThrow()
+    taken.chat.takeOver()
+    expect(() => taken.send('rewindUp')).toThrow()
+    const old = open(false)
+    expect(() => old.send('rewindUp')).toThrow()
+    expect([...taken.written, ...old.written]).toEqual([])
+  })
+})

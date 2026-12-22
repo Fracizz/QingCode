@@ -2054,9 +2054,11 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
     error: null, notice: null,
   }
   const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(true)
+  let publish!: (next: TerminalChatState) => void
   const onHandleHere = vi.fn()
   chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
-    start: () => receive(state), send, dispose: vi.fn(), loadSkills: vi.fn().mockResolvedValue(undefined),
+    start: () => { publish = receive; receive(state) }, send, resend, dispose: vi.fn(), loadSkills: vi.fn().mockResolvedValue(undefined),
   }))
   const bubble = (label: string) => host.querySelector<HTMLButtonElement>(`[data-chat-item="u"] button[aria-label="${label}"]`)
   const press = (label: string) => act(() => [...document.querySelectorAll('button')]
@@ -2071,7 +2073,7 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
       <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd}
         visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={vi.fn()} onHandleHere={onHandleHere} />
     </TooltipProvider>))
-    // 与主聊同位置的回退入口：终端没有按轮回滚，点开的是 CLI 自己的回退菜单。
+    // 与主聊同位置的回退入口：点开的是 CLI 自己的回退菜单，由用户选择。
     expect(bubble('打开回退菜单')).not.toBeNull()
     await act(() => bubble('打开回退菜单')!.click())
     expect(send).toHaveBeenLastCalledWith('/rewind')
@@ -2087,6 +2089,14 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
     await press('重新发送')
     expect(send).toHaveBeenLastCalledWith('/commit-push all 再打包', undefined, expect.any(Function))
     expect(edit()).toBeNull()
+    // 目标支持时先退回到这条消息之前，不再在后面追加一轮。
+    send.mockClear()
+    await act(() => publish({ ...state, canRewindTo: true }))
+    await press('编辑消息')
+    expect(host.textContent).toContain('这条消息及之后的对话将被替换，已改动的文件保持不变。')
+    await press('重新发送')
+    expect(resend).toHaveBeenCalledExactlyOnceWith('u', '/commit-push all', undefined, expect.any(Function), undefined)
+    expect(send).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()

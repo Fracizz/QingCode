@@ -843,6 +843,10 @@ export default {
   '当前 Git 仓库未配置远端地址': 'This Git repository has no remote URL',
   '读取 Git 远端地址失败': 'Failed to read Git remote URLs',
   '选择要复制的 Git 远端地址': 'Choose a Git remote URL to copy',
+  '未配置远端地址': 'No remote URL',
+  '正在查找 Git 仓库…': 'Looking for Git repositories…',
+  '此项目中没有 Git 仓库': 'No Git repositories in this project',
+  '目录较大，可能还有仓库未列出': 'This folder is large. Some repositories may not be listed.',
   // 工作区信任
   '此项目未信任，运行配置已停用。': 'This project is not trusted, so run configurations are disabled.',
   '信任此项目': 'Trust this project',

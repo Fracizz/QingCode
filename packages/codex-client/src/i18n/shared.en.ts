@@ -418,6 +418,9 @@ export default {
   '待审批': 'Needs approval',
   '待回答': 'Awaiting answer',
   '这条消息及之后的旧对话将被替换。': 'This message and the conversation after it will be replaced.',
+  '这条消息及之后的对话将被替换，已改动的文件保持不变。': 'This message and the conversation after it will be replaced. Files already changed stay as they are.',
+  '未能回退到这条消息，对话没有变化，修改已保留。可打开回退菜单手动选择。':
+    'Could not rewind to this message. The conversation is unchanged and your edit is kept. You can open the rewind menu to choose manually.',
   '修改后的消息将在当前对话开启新一轮。': 'The edited message will start a new turn in this conversation.',
   '已完成': 'Completed',
   '失败': 'Failed',
