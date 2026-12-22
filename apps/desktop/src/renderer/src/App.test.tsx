@@ -921,7 +921,7 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     await act(() => connections.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
-    expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('连接')
+    expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('远程连接')
     const [localRow, remoteRow, directRow] = [...settings.querySelectorAll('section ul li')]
     expect(findButton(localRow!, '强制更新 Server')?.disabled).toBe(true)
     expect(findButton(localRow!, '连接')).toBeUndefined()

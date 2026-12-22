@@ -491,7 +491,7 @@ export function Sidebar({
 
       <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
         <div className="flex shrink-0 gap-0.5">
-          {!isWebWorkbench() && <IconButton label={t('移动端访问')} size="sm" onClick={onMobile}>
+          {!isWebWorkbench() && <IconButton label={t('远程访问')} size="sm" onClick={onMobile}>
             <Smartphone size={14} aria-hidden />
           </IconButton>}
           <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>

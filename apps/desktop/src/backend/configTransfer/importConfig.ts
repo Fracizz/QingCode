@@ -310,7 +310,7 @@ export async function importConfig(deps: ConfigImportDeps, params: ConfigImportP
     }
   }
   if (has('mobile') && mobile) {
-    await attempt('mobile', '移动端访问', async () => {
+    await attempt('mobile', '远程访问', async () => {
       const { pairingPassword } = secrets
       const saved = await deps.invoke('mobile.saveSettings', {
         enabled: mobile.settings.enabled,
@@ -324,7 +324,7 @@ export async function importConfig(deps: ConfigImportDeps, params: ConfigImportP
       result.applied.push('mobile')
       if (pairingPassword) result.secrets++
       // 设置已保存但网关没能启动，例如端口被占用或缺少配对密码。
-      if (saved.enabled && !saved.running && saved.error) skipped.push({ kind: 'mobile', name: '移动端访问', reason: saved.error })
+      if (saved.enabled && !saved.running && saved.error) skipped.push({ kind: 'mobile', name: '远程访问', reason: saved.error })
     })
   }
   if (has('preferences')) result.preferences = config.preferences

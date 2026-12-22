@@ -241,7 +241,7 @@ export default {
   '对话功能说明': 'Chat feature guide',
   '下一条提示词建议': 'Suggested next prompt',
   '回复结束后，如果空输入框里出现建议，点击建议或按 Tab 即可填入。你可以修改后再发送。': 'If a suggestion appears in the empty message box after a reply, click it or press Tab to insert it. You can edit it before sending.',
-  '在运行 Pi 的目标机安装扩展，再到电脑端「设置 → Agent → Pi」，将可执行文件路径设为带 {flag} 参数的启动脚本。生成建议会额外调用模型。': 'Install the extension on the host running Pi. In desktop Settings → Agent → Pi, set the executable path to a launcher script that passes {flag}. Suggestions make an additional model request.',
+  '在运行 Pi 的目标机安装扩展，再到电脑端「设置 → 智能体 → Pi」，将可执行文件路径设为带 {flag} 参数的启动脚本。生成建议会额外调用模型。': 'Install the extension on the host running Pi. In desktop Settings → Agent → Pi, set the executable path to a launcher script that passes {flag}. Suggestions make an additional model request.',
   '提示词建议扩展说明': 'Prompt suggestion extension guide',
   '需要 Codex CLI 0.172.0 或更新版本。在电脑端为目标启用建议并重启 Codex 后生效。每次生成会额外调用模型。': 'Requires Codex CLI 0.172.0 or later. Enable suggestions for the host in desktop settings and restart Codex to apply. Each suggestion makes an additional model request.',
   '启用 Codex 提示词建议（实验性）': 'Enable Codex prompt suggestions (experimental)',

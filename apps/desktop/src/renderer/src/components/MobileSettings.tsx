@@ -280,7 +280,7 @@ export function MobileSettings() {
 
       <form onSubmit={(event) => void submit(event)}>
         <TabsRoot value={tab} onValueChange={setTab}>
-          <TabsList aria-label={t('移动端访问设置')} className="mb-4 mt-2 flex-wrap border-b border-qn-border pb-2">
+          <TabsList aria-label={t('远程访问设置')} className="mb-4 mt-2 flex-wrap border-b border-qn-border pb-2">
             <TabsTrigger value="settings">{t('直连访问')}</TabsTrigger>
             <TabsTrigger value="hub">QingCode Hub</TabsTrigger>
             <TabsTrigger value="addresses">{t('连接地址')}</TabsTrigger>

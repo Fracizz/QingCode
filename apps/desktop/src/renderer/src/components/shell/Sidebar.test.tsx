@@ -162,16 +162,16 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onMobile={onMobile} onRemoteConnections={onRemoteConnections} onImport={onImport} onSettings={onSettings}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
 
-    const mobileButton = host.querySelector('button[aria-label="移动端访问"]')!
+    const mobileButton = host.querySelector('button[aria-label="远程访问"]')!
     await act(() => {
       mobileButton.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
       vi.advanceTimersByTime(tooltipDelay)
     })
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('移动端访问')
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('远程访问')
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
-    for (const [label, onClick] of [['移动端访问', onMobile], ['远程连接', onRemoteConnections], ['导入旧版', onImport], ['设置', onSettings]] as const) {
+    for (const [label, onClick] of [['远程访问', onMobile], ['远程连接', onRemoteConnections], ['导入旧版', onImport], ['设置', onSettings]] as const) {
       const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
       expect(button.textContent).toBe('')
       expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull()

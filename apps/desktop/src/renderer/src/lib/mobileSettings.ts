@@ -1,4 +1,4 @@
-// 移动端访问面板的校验与展示纯逻辑；规则与 backend/mobile/link.ts、settings.ts 保持一致。
+// 远程访问面板的校验与展示纯逻辑；规则与 backend/mobile/link.ts、settings.ts 保持一致。
 // 后端会再次校验，这里只做即时反馈，避免渲染层反向依赖 backend 目录。
 import { t, translateMessage } from '@qn/codex-client'
 import type { MobileSettings, MobileSettingsInput } from '../../../shared/backendApi'
@@ -220,7 +220,7 @@ export function deviceSource(lastIp: string): string {
 }
 
 export function gatewayStatus(settings: MobileSettings | null): GatewayStatus {
-  if (!settings) return { label: t('加载中'), tone: 'muted', detail: t('正在读取移动端访问设置…') }
+  if (!settings) return { label: t('加载中'), tone: 'muted', detail: t('正在读取远程访问设置…') }
   if (settings.error) return { label: t('启动失败'), tone: 'danger', detail: translateMessage(settings.error) }
   if (!settings.enabled) return { label: t('已停用'), tone: 'muted', detail: t('局域网和手动转发连接已停用。') }
   if (settings.running) return { label: t('运行中'), tone: 'ok', detail: '' }

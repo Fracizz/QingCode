@@ -21,7 +21,7 @@ import { useSettings } from './settingsStore'
 const SECTION_LABELS: Record<ConfigSection, string> = {
   connections: CONNECTIONS_LABEL,
   projects: t('项目'),
-  mobile: t('移动端访问'),
+  mobile: t('远程访问'),
   settings: t('应用设置'),
   preferences: t('界面偏好'),
   usage: t('用量报表'),
@@ -271,7 +271,7 @@ function ExportPanel() {
                 {t('包含已保存的密码（{count} 条）', { count: overview.secrets })}
               </Checkbox>
               <p className="pl-6 text-ui-sm leading-5 text-qn-muted">
-                {t('包括 SSH 密码与私钥口令、直连令牌和手机配对密码，仅随所选的连接和移动端访问导出，并用下面的口令加密。口令不会保存，忘记后无法恢复。')}
+                {t('包括 SSH 密码与私钥口令、直连令牌和手机配对密码，仅随所选的连接和远程访问导出，并用下面的口令加密。口令不会保存，忘记后无法恢复。')}
               </p>
               {includeSecrets && (
                 <div className="grid gap-3 pl-6 sm:grid-cols-2">
@@ -422,7 +422,7 @@ function ImportPanel() {
               options={[...CONFLICT_OPTIONS]} onValueChange={(value) => setConflict(value === 'replace' ? 'replace' : 'skip')} />
           </div>
           <p className="text-ui-sm leading-5 text-qn-muted">
-            {t('应用设置、界面偏好和移动端访问选中后以文件为准。已保存的主机指纹不会被覆盖。')}
+            {t('应用设置、界面偏好和远程访问选中后以文件为准。已保存的主机指纹不会被覆盖。')}
           </p>
           <div>
             <Checkbox checked={keepTrust} disabled={busy !== null} onChange={setKeepTrust}>

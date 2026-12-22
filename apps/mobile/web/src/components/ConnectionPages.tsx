@@ -134,7 +134,7 @@ export function ConnectionsPage() {
               <button type="button" aria-pressed={viaHub} onClick={() => setViaHub(true)}>{t('不在一起')}</button>
             </div>}
             {viaHub ? <ol className="qn-onboard-steps">
-              <li><span>1</span>{t('打开「设置 → 移动端访问 → QingCode Hub」，粘贴登录码登录')}</li>
+              <li><span>1</span>{t('打开「设置 → 远程访问 → QingCode Hub」，粘贴登录码登录')}</li>
               <li><span>2</span>{t('打开「通过 Hub 共享这台电脑」，再点「生成配对信息」')}</li>
               <li><span>3</span>{t('5 分钟内用手机扫二维码，手机无需登录 Hub')}</li>
             </ol> : <ol className="qn-onboard-steps">
@@ -307,7 +307,7 @@ export function ConnectionFormPage() {
         )}
         {!isEdit && (!imported || reimport) && (
           <Card className="mb-3">
-            <p className="mb-3 text-sm">{t('在同一 Wi-Fi 时用直连。在电脑上打开「设置 → 移动端访问 → 直连访问」，扫「Android 配对」的二维码，或点「复制连接信息」后在这里导入。')}</p>
+            <p className="mb-3 text-sm">{t('在同一 Wi-Fi 时用直连。在电脑上打开「设置 → 远程访问 → 直连访问」，扫「Android 配对」的二维码，或点「复制连接信息」后在这里导入。')}</p>
             <p className="mb-3 text-xs text-qn-muted">{t('不在同一 Wi-Fi 时用 Hub。在电脑的「QingCode Hub」页点「生成配对信息」，手机无需登录 Hub。两种方式选一种即可。')}</p>
             {getWindowNativePort() && (
               <Button className="mb-2 w-full" disabled={scanning} onClick={() => void scan()}>

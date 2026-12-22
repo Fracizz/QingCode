@@ -458,7 +458,7 @@ export default {
   '打开设置': 'Open settings',
   '打开设置: {section}': 'Open settings: {section}',
   '设置': 'Settings',
-  '移动端访问': 'Mobile access',
+  '远程访问': 'Mobile access',
   '应用': 'App',
   '导入 Codex 和 Cursor 项目': 'Import Codex and Cursor projects',
   '导入旧版 QingCode 数据': 'Import legacy QingCode data',

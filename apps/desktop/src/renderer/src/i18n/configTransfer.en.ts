@@ -1,7 +1,7 @@
 // 「设置 → 导入与导出」。backend 与 main 共用的提示在 node.en.ts。
 export default {
   '导入与导出': 'Import and export',
-  '备份或迁移连接、项目、移动端访问和应用设置': 'Back up or move connections, projects, mobile access, and app settings',
+  '备份或迁移连接、项目、远程访问和应用设置': 'Back up or move connections, projects, mobile access, and app settings',
   '把所选内容保存为一个 JSON 文件，可在这台或另一台电脑上导入。': 'Save the selected items to a JSON file that you can import on this or another computer.',
   '导入配置': 'Import configuration',
   '选择文件后先显示明细，确认后才写入。': 'Review the contents of the file before anything is written.',
@@ -30,7 +30,7 @@ export default {
   '导出配置失败': 'Failed to export the configuration',
   '正在读取当前配置…': 'Reading the current configuration…',
   '包含已保存的密码（{count} 条）': 'Include saved passwords ({count})',
-  '包括 SSH 密码与私钥口令、直连令牌和手机配对密码，仅随所选的连接和移动端访问导出，并用下面的口令加密。口令不会保存，忘记后无法恢复。':
+  '包括 SSH 密码与私钥口令、直连令牌和手机配对密码，仅随所选的连接和远程访问导出，并用下面的口令加密。口令不会保存，忘记后无法恢复。':
     'Covers SSH passwords and key passphrases, direct connection tokens, and the mobile pairing password. They are exported only with the selected connections and mobile access, and are encrypted with the passphrase below. The passphrase is not stored and cannot be recovered.',
   '加密口令': 'Encryption passphrase',
   '再次输入口令': 'Confirm passphrase',
@@ -51,7 +51,7 @@ export default {
   '正在读取配置文件…': 'Reading the configuration file…',
   '{file} · 由 {computer}（{platform}，v{version}）于 {time} 导出': '{file} · Exported from {computer} ({platform}, v{version}) on {time}',
   '已存在的连接、项目、密码和用量报表': 'Existing connections, projects, passwords, and usage reports',
-  '应用设置、界面偏好和移动端访问选中后以文件为准。已保存的主机指纹不会被覆盖。':
+  '应用设置、界面偏好和远程访问选中后以文件为准。已保存的主机指纹不会被覆盖。':
     'App settings, interface preferences, and mobile access are replaced by the file when selected. Saved host fingerprints are never overwritten.',
   '沿用文件中的信任与权限': 'Keep trust and permissions from the file',
   '包括项目信任、默认权限、预设的访问模式、Agent 程序路径和 AI 项目管理授权。仅对自己导出的文件开启；不开启时新项目为未信任。':
