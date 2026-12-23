@@ -11,7 +11,7 @@ import { friendlyError } from '../lib/errors'
 import type { ModelPrefs } from '../lib/models'
 import { screenFiles, useImageSupport } from '../features/composer'
 import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
-import { composerDraftKey, currentChatKey, useCodex, type SendMode } from '../store/codex'
+import { composerDraftKey, currentSideKey, useCodex, type SendMode } from '../store/codex'
 
 type Draft = {
   text: string
@@ -54,7 +54,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   const attachmentKey = sideDraft?.id ?? draftKey
   const isCurrentDraft = () => {
     const state = useCodex.getState()
-    return sideDraft ? currentChatKey(state) === draftKey && state.sideChats[draftKey]?.draftId === sideDraft.id && state.sideChats[draftKey]?.open
+    return sideDraft ? currentSideKey(state) === draftKey && state.sideChats[draftKey]?.draftId === sideDraft.id && state.sideChats[draftKey]?.open
       : draftKey === composerDraftKey(state)
   }
   const updateDraft = (change: (previous: Draft) => Draft) => {

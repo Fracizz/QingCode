@@ -10,7 +10,7 @@ import { turnInputSizeProblem } from '../features/composer/images'
 import { overridesFor, prefsFor, useModels } from './models'
 import { markThreadUnread } from './unreadSync'
 import {
-  currentChatKey, isMainChat, isOpeningChat, parentAddress, pendingSendKey, type ChatAddress,
+  currentSideKey, isMainChat, isOpeningChat, parentAddress, pendingSendKey, type ChatAddress,
   type CodexState, type CodexStore, type PendingSend,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
@@ -50,7 +50,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
       const active = current.sideChats[sideKey]
       return !!active?.open && !active.expired && !active.ending && !active.restoring &&
         active.targetId === targetId && active.agent === agent && active.threadId === threadId &&
-        active.draftId === side?.draftId && sideKey === currentChatKey(current) && !isOpeningChat(current, parentAddress(active))
+        active.draftId === side?.draftId && sideKey === currentSideKey(current) && !isOpeningChat(current, parentAddress(active))
     }
     if (!isCurrent() || side?.busy || !input.length || state.sending || submitting.has(key) ||
       state.threadChanges.has(key) || (side && state.threadChanges.has(pendingSendKey(parentAddress(side))))) return false

@@ -632,13 +632,13 @@ it.each([
     annotations: [], open: false, busy: false, firstMessage: '', expired: false, error: null,
   }
   const threads = { parent: view(main === 'running' ? 'running' : 'idle', main === 'pending'), side: view('running') }
-  const openSideChat = vi.fn()
+  const selectSideChat = vi.fn()
   const openThread = vi.fn(async () => {
     useCodex.setState({ currentTargetId: targetId, currentCwd: '/project', currentAgent: 'claude', currentThreadId: 'parent', openingThread: null })
   })
   const onActivate = vi.fn()
   useCodex.setState({
-    openThread, openSideChat, sideChats: { [key]: side },
+    openThread, selectSideChat, sideChats: { [key]: side },
     sessions: { [sessionKey(targetId, 'claude')]: { state: { threads } } } as never,
   })
   const host = document.body.appendChild(document.createElement('div'))
@@ -658,7 +658,7 @@ it.each([
     await act(() => indicator.click())
     expect(onActivate).toHaveBeenCalledOnce()
     expect(openThread).toHaveBeenCalledExactlyOnceWith('parent', 'claude')
-    expect(openSideChat).toHaveBeenCalledOnce()
+    expect(selectSideChat).toHaveBeenCalledExactlyOnceWith(key)
 
     // 侧聊停下后提示消失。
     await act(() => useCodex.setState({ sessions: { [sessionKey(targetId, 'claude')]: { state: { threads: { ...threads, side: view('idle') } } } } as never }))
@@ -667,7 +667,7 @@ it.each([
     await act(() => root.unmount())
     host.remove()
     useCodex.setState({
-      openThread: before.openThread, openSideChat: before.openSideChat, sideChats: before.sideChats, sessions: before.sessions,
+      openThread: before.openThread, selectSideChat: before.selectSideChat, sideChats: before.sideChats, sessions: before.sessions,
       currentTargetId: before.currentTargetId, currentCwd: before.currentCwd, currentAgent: before.currentAgent,
       currentThreadId: before.currentThreadId, openingThread: before.openingThread,
     })

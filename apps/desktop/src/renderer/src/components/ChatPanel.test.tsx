@@ -534,7 +534,10 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     })
 
     expect(detail()).toBeNull()
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看任务 运行验证"]')!.click())
+    // 消息末尾的后台任务提示可直接打开详情，交付卡片收起时先展开。
+    await act(() => useUi.setState({ turnDeliveryCollapsed: true }))
+    await act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === '查看任务')!.click())
+    expect(useUi.getState().turnDeliveryCollapsed).toBe(false)
     expect(detail()?.textContent).toContain('正在检查')
     expect(detail()?.textContent?.includes('进程原始输出')).toBe(agent === 'codex')
     await act(() => detailButton('停止任务').click())

@@ -118,7 +118,7 @@ export function trackLastConversation(): () => void {
       if (next.currentTargetId !== previous.currentTargetId || next.currentCwd !== previous.currentCwd ||
         next.currentThreadId !== previous.currentThreadId || next.currentAgent !== previous.currentAgent ||
         next.composerDraftRevision !== previous.composerDraftRevision || next.openingThread !== previous.openingThread ||
-        (next.sideChats !== previous.sideChats && openSideThreadId(next) !== openSideThreadId(previous))) save()
+        ((next.sideChats !== previous.sideChats || next.activeSides !== previous.activeSides) && openSideThreadId(next) !== openSideThreadId(previous))) save()
     }),
     useTerminalDock.subscribe((next, previous) => {
       if (next.openScopes !== previous.openScopes || next.preferences !== previous.preferences ||
@@ -183,8 +183,8 @@ export async function restoreLastConversation({ targetId, cwd, thread, terminal 
         return
       }
       const key = agentThreadKey(thread.agent, thread.threadId)
-      if (thread.sideThreadId && useThreadPrefs.getState().byTarget[targetId]?.sideBranches?.[key] === thread.sideThreadId &&
-        !currentSideChat(state)) state.openSideChat()
+      if (thread.sideThreadId && useThreadPrefs.getState().byTarget[targetId]?.sideBranches?.[key]?.includes(thread.sideThreadId) &&
+        !currentSideChat(state)) state.openSideChat(undefined, thread.sideThreadId)
     }
     if (!terminal) return
     const scope = currentTerminalScope(useCodex.getState())

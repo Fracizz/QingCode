@@ -286,6 +286,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       : view.activity === 'pending' ? t('等待审批…')
         : stalled ?? waiting ?? (waitingForTurnItems ? null : replyProgressLabel(agentLabel(selectedAgent), items, activeItemIds))
     : backgroundWorkLabel(relatedThreads, selectedThreadId) ?? null
+  // 点状态条打开对应的面板：运行中看任务清单，本轮结束后看仍在运行的子代理或后台任务。
+  const progressSheet: DockSheet | undefined = running ? view.plan?.steps.length ? 'plan' : undefined
+    : subagents.length && progress === t('子代理仍在处理…') ? 'subagents'
+      : view?.backgroundTasks?.length ? 'tasks' : undefined
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
   const canSteer = !cached && eventsConnected && running && turnSteerBlock(selectedAgent, view, compactionStarting) === null
@@ -717,7 +721,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </ChatReadingArea>}
         status={progress && <RunStrip key={`run:${chatKey}:${view?.activeTurnId}`} text={progress} command={runningCommand(items, activeItemIds)}
           since={turnStartMs(activeTurn)}
-          onOpen={running && view.plan?.steps.length ? () => changeDockSheet('plan') : undefined} />}
+          onOpen={progressSheet && (() => changeDockSheet(progressSheet))}
+          openLabel={progressSheet === 'tasks' ? t('后台任务') : progressSheet === 'subagents' ? t('子代理') : undefined} />}
         queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />}
         notices={<>
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (

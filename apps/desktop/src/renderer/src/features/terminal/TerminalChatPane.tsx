@@ -78,7 +78,7 @@ import { useDock } from '../../store/dock'
 import { TerminalSideChatPanel } from './TerminalSideChat'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { TerminalConversationMenu } from './TerminalConversationMenu'
-import { useTerminalSideChats, type TerminalSideSeed } from './terminalSideChats'
+import { currentTerminalSideKey, useTerminalSideChats, type TerminalSideSeed } from './terminalSideChats'
 import { useTerminalStatus } from './agentTerminals'
 
 export type TerminalChatHeader = {
@@ -180,7 +180,8 @@ export function TerminalChatPane({
     setDraft((current) => appendTerminalDraft(current, { text: seed.text, files: seed.files ?? [], annotations: seed.annotations }, `seed-${seed.id}-`))
     // 侧聊里已有未发送的内容时只追加，不替用户一并发出。
     if (seed.send && !text.trim() && !attachments.length && !annotations?.length) requestTerminalAutoSend(draftKey, storedTerminalDraft(draftRef.current))
-    textarea.current?.focus()
+    else seed.onSettled?.()
+    if (focused) textarea.current?.focus()
     // setDraft 每次渲染重建，只按新的 id 触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seed?.id])
@@ -401,8 +402,8 @@ export function TerminalChatPane({
   // 与主聊侧聊对齐：从当前会话分出 Claude 终端，在右侧以聊天视图打开。
   const sideOwner = JSON.stringify([targetId, termId, sessionId])
   const canSide = sideChat && agent === 'claude' && !!fork
-  const sideOpen = useTerminalSideChats((s) => !!s.chats[sideOwner]?.open)
-  const sideExists = useTerminalSideChats((s) => !!s.chats[sideOwner])
+  const sideOpen = useTerminalSideChats((s) => !!s.chats[currentTerminalSideKey(s, sideOwner)]?.open)
+  const sideExists = useTerminalSideChats((s) => !!s.chats[currentTerminalSideKey(s, sideOwner)])
   const sideRequest = (draft?: string, forkAt?: string) => ({ targetId, cwd: projectCwd || cwd, parent: sessionId, title: forkTitle(),
     ...(draft ? { draft } : {}), ...(forkAt ? { forkAt } : {}) })
   // 与主聊一致的 QingCode 本地命令：在客户端执行，不写入 CLI。
@@ -683,11 +684,14 @@ export function TerminalChatPane({
   // 「侧边栏继续」「新对话开始」「新对话继续」与主聊一致直接发送。新 CLI 启动要几秒，正文先显示在输入框，可写后再发出；侧聊正在运行时加入它的队列。
   const autoSendReady = connected && !pending && !unsupported && (state?.working ? canQueue : writable || !!canStash)
   const autoSend = useEffectEvent(() => {
-    if (!awaitsTerminalAutoSend(draftKey, draftRef.current)) return
+    if (!awaitsTerminalAutoSend(draftKey, draftRef.current)) {
+      if (seed && appliedSeeds.has(seed) && !submitting.current) seed.onSettled?.()
+      return
+    }
     // 刚填入时本次渲染仍是旧草稿，等下一次渲染。
     if (!autoSendReady || draft !== draftRef.current || submitting.current || document.hidden) return
     finishTerminalAutoSend(draftKey)
-    void send(draftText, 'queue')
+    void send(draftText, 'queue').finally(() => seed?.onSettled?.())
   })
   useEffect(() => { autoSend() }, [draftKey, autoSendReady, draft])
   useEffect(() => {
@@ -732,7 +736,7 @@ export function TerminalChatPane({
   </>
   const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} termId={termId} sessionId={sessionId} title={forkTitle}
     fork={state?.history?.hasUser ? fork : undefined} rewind={compact || state?.history?.hasUser ? history.rewind : undefined}
-    side={canSide && !sideExists ? () => void useTerminalSideChats.getState().open(sideOwner, sideRequest()) : undefined}
+    side={canSide ? () => void useTerminalSideChats.getState().open(sideOwner, { ...sideRequest(), add: true }) : undefined} sideExists={sideExists}
     widthOptions={!compact} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
   const activity = state?.blocked ? (isTerminalQuestion(decision) || state.panel?.kind === 'question' || state.panel?.kind === 'menu' ? 'input' : 'pending')
@@ -917,7 +921,7 @@ export function TerminalChatPane({
               <TerminalQueue state={state} controller={controller} editor={queueEdit} draft={text}
                 hasAttachments={!!attachments.length || !!annotations.length} disabled={!connected}
                 sideContinue={canSide ? (item) => void useTerminalSideChats.getState().open(sideOwner,
-                  { ...sideRequest(item.text), draftFiles: item.images, send: true }) : undefined}
+                  { ...sideRequest(item.text), draftFiles: item.images, send: true, add: true }) : undefined}
                 newChat={queueNewChat}
                 renderImages={(item) => <TerminalQueueImages targetId={targetId} item={item} />}
                 setDraft={(value) => {
@@ -930,7 +934,8 @@ export function TerminalChatPane({
         {!compact && !editing && <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={removeAnnotation} />}
       </ChatInputArea>
     </div>
-    {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible} />}
+    {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible}
+      onAdd={ready ? () => void useTerminalSideChats.getState().open(sideOwner, { ...sideRequest(), add: true }) : undefined} />}
     {launch && (launch.newChat ? waitingForNewChat : !items.length) &&
       <TerminalLaunchOverlay agent={launch.agent} startedAt={launch.startedAt} newChat={launch.newChat} phase="booting" className="z-20" />}
     </div>

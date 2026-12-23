@@ -7,7 +7,7 @@ import { agentLabel, sessionKey } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
 import { threadKey } from '../../lib/threads'
-import { currentSideChat, currentThreads, useCodex } from '../../store/codex'
+import { currentChatKey, currentSideChat, currentThreads, sideChatStatus, sideKeysOf, useCodex } from '../../store/codex'
 import { isOpeningChat } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
 import { useThreadPrefs } from '../../store/threadPrefs'
@@ -63,11 +63,11 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
   const savedSideBranch = useThreadPrefs((s) => !!targetId && !!threadId && AGENT_CAPABILITIES[agent].sideChatFork === 'persistent'
     && !!s.byTarget[targetId]?.sideBranches?.[threadKey(agent, threadId)])
   const sideStatus = useCodex((s) => {
-    if (!side || sideVisible || side.restoring) return null
-    if (side.expired) return t('侧聊已结束')
-    if (!side.threadId) return null
-    const threads = s.sessions[sessionKey(side.targetId, side.agent)]?.state.threads
-    const status = threadDisplayStatus(threads, side.threadId)
+    if (!side || sideVisible) return null
+    const statuses = sideKeysOf(s, currentChatKey(s)).map((key) => sideChatStatus(s, s.sideChats[key]!))
+    // 任一侧聊需要处理都提示，展开后由切换条标出是哪一个。
+    const status = statuses.find((item) => item === 'input' || item === 'pending')
+    if (!status && side.expired && !side.restoring) return t('侧聊已结束')
     // 运行中由侧栏所属主聊行尾的转圈提示，顶栏只标出需要处理的状态。
     return status === 'input' ? t('侧聊待回答') : status === 'pending' ? t('侧聊待审批') : null
   })
@@ -123,6 +123,11 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
   const showSideChat = () => {
     if (previewOpen) closeBrowserPreview()
     if (!side?.open) useCodex.getState().toggleSideChat()
+  }
+
+  const addSideChat = () => {
+    if (previewOpen) closeBrowserPreview()
+    useCodex.getState().addSideChat()
   }
 
   // 与侧栏右键菜单一致：会话已在终端运行时转过去，否则分出新会话在终端里继续，不与对话进程同写一个会话。
@@ -211,8 +216,8 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
                 {t('创建分支对话')}
               </MenuItem>
             )}
-            {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={showSideChat}>
-              {t('开启侧边对话')}
+            {threadId && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={side ? addSideChat : showSideChat}>
+              {side ? t('新建侧边对话') : t('开启侧边对话')}
             </MenuItem>}
             <MenuSeparator />
             <MenuItem icon={<RotateCw size={14} />} onSelect={() => void refreshThreads()}>

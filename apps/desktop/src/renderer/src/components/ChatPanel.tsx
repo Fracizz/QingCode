@@ -37,7 +37,7 @@ import { AnnotationBar } from './AnnotationBar'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
-import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
+import { BackgroundTasksPanel, useBackgroundTasks, viewBackgroundTask } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
 import { ChatServiceButton } from './LocalServiceButton'
@@ -422,7 +422,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           <ChatHistoryWindow history={history} disabled={confirmingCurrentThread} latest={<>
             {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled}
+              backgroundLabel={running ? undefined : backgroundLabel} onBackground={viewBackgroundTask(backgroundTasks, showDeliveryCard)} waitDeadline={waitDeadline} stalled={stalled}
               command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} questionRecord={questions.request} anchored />}

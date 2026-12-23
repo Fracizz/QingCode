@@ -1380,6 +1380,9 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
     expect(host.querySelector('header')?.textContent).toContain('运行中')
     expect(host.querySelector('.qn-body')?.textContent).toContain('本轮已中断')
     expect(host.querySelector('.qn-run-strip')?.textContent).toBe('子代理仍在处理…')
+    await act(() => host.querySelector<HTMLButtonElement>('button.qn-run-strip')!.click())
+    expect(dialog()?.textContent).toContain('2 个子代理')
+    await act(() => { expect(closeTopSheet()).toBe(true) })
     const dockButton = '.qn-status-dock[data-state="open"] button[aria-label="子代理"]'
     expect(host.querySelector(`${dockButton} svg.lucide-bot`)).toBeTruthy()
     expect(host.querySelector('header button[aria-label="子代理"]')).toBeNull()

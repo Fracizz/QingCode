@@ -44,8 +44,10 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled, command, since }: {
+export function TurnProgress({ activity, backgroundLabel, onBackground, waitDeadline, stalled, command, since }: {
   activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; stalled?: string | null
+  /** 打开后台任务详情，只在显示 backgroundLabel 时可点。 */
+  onBackground?: () => void
   /** 正在运行的命令，压成一行。 */
   command?: string
   /** 本轮开始的时间。 */
@@ -63,6 +65,9 @@ export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled,
       <span role="status" className={runningCommand ? 'shrink-0' : 'min-w-0 whitespace-pre-wrap wrap-anywhere'}>
         {runningCommand ? t('正在运行') : translateMessage(message ?? t('正在处理…'))}
       </span>
+      {onBackground && message !== undefined && message === backgroundLabel && <button type="button"
+        className="qn-button-subtle qn-button-xs shrink-0"
+        onClick={onBackground}>{t('查看任务')}</button>}
       {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
         data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
       {since !== undefined && !paused && <TurnElapsed since={since} />}

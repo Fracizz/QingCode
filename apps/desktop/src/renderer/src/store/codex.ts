@@ -19,7 +19,7 @@ import { useModels } from './models'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
-  currentChatKey, currentSideChat, currentThreads, failureFor, forkedThreadTitle, isMainChat, isOpeningChat,
+  currentChatKey, currentSideChat, currentSideKey, currentThreads, failureFor, forkedThreadTitle, isMainChat, isOpeningChat,
   parentAddress, pendingSendKey, threadListFor, viewingThread, type ChatAddress, type CodexState,
   type TargetSession, type ThreadRemovalFailure, type ThreadRemovalOptions,
 } from './codexState'
@@ -31,8 +31,8 @@ import { createCodexSending } from './codexSending'
 export type { SendMode } from '@qn/codex-client'
 export type { PendingDraftThread } from './codexState'
 export {
-  composerDraftKey, currentChatKey, currentSideApprovals, currentSideChat, currentThreadApprovals,
-  currentThreads, isMainChat, pendingDraftFor, pendingSendKey, sideChatRunning, threadListFor,
+  composerDraftKey, currentChatKey, currentSideApprovals, currentSideChat, currentSideKey, currentThreadApprovals,
+  currentThreads, isMainChat, pendingDraftFor, pendingSendKey, runningSideKey, sideChatRunning, sideChatStatus, sideKeysOf, threadListFor,
 } from './codexState'
 
 export const useCodex = create<CodexState>((set, get) => {
@@ -119,7 +119,7 @@ export const useCodex = create<CodexState>((set, get) => {
     // 旧卡片可能在切换会话后才触发事件，审批仍须来自当前可见会话。
     if (state.openingThread || (!main && !inSide)) return false
 
-    const sideKey = currentChatKey(state)
+    const sideKey = currentSideKey(state)
     const report = (error: string | null) => {
       if (main) {
         if (isMainChat(get(), chat) && !get().openingThread) set({ error })
@@ -306,6 +306,7 @@ export const useCodex = create<CodexState>((set, get) => {
     error: null,
     notice: null,
     sideChats: {},
+    activeSides: {},
 
     openingThread: null,
     missingThread: null,
@@ -365,7 +366,7 @@ export const useCodex = create<CodexState>((set, get) => {
       set((state) => {
         const { targetId, agent, threadId } = address
         const session = state.sessions[sessionKey(targetId, agent)]
-        const side = sideKey === currentChatKey(state) ? state.sideChats[sideKey] : undefined
+        const side = sideKey === currentSideKey(state) ? state.sideChats[sideKey] : undefined
         const activeSide = side?.open && !side.expired && !side.busy && side.targetId === targetId &&
           side.agent === agent && side.threadId === threadId
         if (

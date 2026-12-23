@@ -8,6 +8,7 @@ import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { useCodex } from '../store/codex'
+import { useUi } from '../store/ui'
 import type { ChatAddress } from '../store/codexState'
 import type { BackgroundTasksState } from './backgroundTasksState'
 import { LoadingIcon } from './LoadingIcon'
@@ -68,6 +69,18 @@ export function useBackgroundTasks(chat: ChatAddress | null, view: ThreadView | 
     selectedKey, selectedTask: selectedTask ?? selected?.task,
     choose: (task: BackgroundTaskView | null) => setSelection(task ? { scope, task } : null),
     stopTask, stopping: (task: BackgroundTaskView) => stopping.has(requestKey(task)),
+  }
+}
+
+/** 消息末尾「后台任务仍在运行」的点击动作：打开第一项任务的详情，可在详情里停止。 */
+export function viewBackgroundTask(state: BackgroundTasksState | null, inDeliveryCard = false): (() => void) | undefined {
+  const first = state && backgroundTaskRows(state.tasks)[0]?.task
+  if (!first) return undefined
+  return () => {
+    // 详情挂在任务行上，交付卡片收起时先展开。
+    const ui = useUi.getState()
+    if (inDeliveryCard && ui.turnDeliveryCollapsed) ui.toggleTurnDelivery()
+    state.choose(first)
   }
 }
 

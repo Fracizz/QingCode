@@ -1,17 +1,28 @@
-import { t } from '@qn/codex-client'
-import { PanelRightClose, X } from 'lucide-react'
+import { t, terminalThreadStatus } from '@qn/codex-client'
+import { PanelRightClose, Plus, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { ChatSideHeader } from '../../components/ChatLayout'
+import { SideChatTabs } from '../../components/SideChatTabs'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../../lib/layout'
 import { useTargets } from '../../store/targets'
-import { useTerminalSideChats } from './terminalSideChats'
+import { useAgentTerminals } from './agentTerminals'
+import { currentTerminalSideKey, terminalSideKeys, useTerminalSideChats } from './terminalSideChats'
 import TerminalView from './TerminalView'
 
 /** Claude 终端聊天的侧边对话面板：外观与主聊侧聊一致，内容是分支终端的聊天视图，可切到终端查看。 */
-export function TerminalSideChatPanel({ owner, visible }: { owner: string; visible: boolean }) {
-  const chat = useTerminalSideChats((state) => state.chats[owner])
+export function TerminalSideChatPanel({ owner, visible, onAdd }: { owner: string; visible: boolean; onAdd?: () => void }) {
+  const chats = useTerminalSideChats((state) => state.chats)
+  const chatKey = useTerminalSideChats((state) => currentTerminalSideKey(state, owner))
+  const chat = chats[chatKey]
+  const keys = terminalSideKeys(chats, owner)
+  const statuses = useAgentTerminals(useShallow((state) => keys.map((key) => {
+    const { targetId, info } = chats[key]!
+    // 选中的侧聊就在眼前，不再提示有新结果。
+    return info ? terminalThreadStatus(state.status[targetId]?.[info.termId], key === chatKey || state.seen[targetId]?.[info.termId]) : null
+  })))
   const ready = useTargets((state) => chat ? state.states[chat.targetId]?.state === 'ready' : false)
   const panelRef = useRef<HTMLElement>(null)
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
@@ -19,6 +30,7 @@ export function TerminalSideChatPanel({ owner, visible }: { owner: string; visib
   const [preferredWidth, setPreferredWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH)
   const [availableWidth, setAvailableWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH + 48)
   const [confirmEnd, setConfirmEnd] = useState(false)
+  useLayoutEffect(() => setConfirmEnd(false), [chatKey])
   const [ending, setEnding] = useState(false)
   const { docked, min, max, width } = sideChatLayout(preferredWidth, availableWidth)
   const open = !!chat?.open
@@ -41,7 +53,7 @@ export function TerminalSideChatPanel({ owner, visible }: { owner: string; visib
   const end = async () => {
     setEnding(true)
     try {
-      await useTerminalSideChats.getState().end(owner)
+      await useTerminalSideChats.getState().end(chatKey)
     } finally {
       setEnding(false)
       setConfirmEnd(false)
@@ -64,6 +76,9 @@ export function TerminalSideChatPanel({ owner, visible }: { owner: string; visib
       </>} tools={<>
           <div ref={setActionsHost} className="flex shrink-0 items-center empty:hidden" />
           <div ref={setChatToolsHost} className="flex shrink-0 items-center empty:hidden" />
+          {onAdd && <IconButton label={t('新建侧边对话')} tooltipSide="bottom" onClick={onAdd}>
+            <Plus size={16} />
+          </IconButton>}
           <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={() => useTerminalSideChats.getState().collapse(owner)}>
             <PanelRightClose size={16} />
           </IconButton>
@@ -71,14 +86,23 @@ export function TerminalSideChatPanel({ owner, visible }: { owner: string; visib
             <X size={16} />
           </IconButton>
       </>} />
+      <SideChatTabs activeKey={chatKey} onSelect={(key) => useTerminalSideChats.getState().select(key)}
+        tabs={keys.map((key, index) => ({ key, title: chats[key]!.label?.split('\n')[0] || null, status: statuses[index] ?? null }))} />
       <div className="relative min-h-0 flex-1">
         {chat.opening && <div className="flex h-full items-center justify-center"><Spinner label={t('正在创建分支对话…')} /></div>}
         {chat.error && <ErrorNote className="m-4" message={chat.error} />}
-        {chat.info && (
-          <TerminalView key={chat.info.termId} targetId={chat.targetId} cwd={chat.cwd} info={chat.info} ready={ready}
-            visible={visible} focused={visible} actionsHost={actionsHost} chatToolsHost={chatToolsHost}
-            initialView="chat" chatSeed={chat.seed} sideChat={false} compactChat />
-        )}
+        {keys.map((key) => {
+          const { info, targetId, cwd, seed, awaitingSend } = chats[key]!
+          const selected = key === chatKey
+          // 移来的消息要等 CLI 就绪才能发出，切到别的侧聊后先在背后保持挂载。
+          return info && (selected || awaitingSend) && (
+            <div key={info.termId} className={selected ? 'contents' : 'pointer-events-none absolute inset-0 opacity-0'} inert={!selected} aria-hidden={!selected}>
+              <TerminalView targetId={targetId} cwd={cwd} info={info} ready={ready}
+                visible={visible} focused={visible && selected} actionsHost={selected ? actionsHost : null} chatToolsHost={selected ? chatToolsHost : null}
+                initialView="chat" chatSeed={seed} sideChat={false} compactChat />
+            </div>
+          )
+        })}
       </div>
       {confirmEnd && (
         <Modal title={t('关闭分支对话？')} onClose={() => setConfirmEnd(false)}

@@ -29,7 +29,7 @@ import { friendlyError } from '../../lib/errors'
 import { formatTime, terminalRowKey, threadKey, threadPreviewText, type ThreadSummary } from '../../lib/threads'
 import { formatRelative } from '../../lib/time'
 import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
-import { currentSideChat, isMainChat, pendingSendKey, sideChatRunning, useCodex } from '../../store/codex'
+import { currentSideKey, isMainChat, pendingSendKey, runningSideKey, sideChatRunning, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
@@ -460,13 +460,15 @@ export const ThreadRow = memo(function ThreadRow({
     onActivate()
     await openThread(thread.id, thread.agent)
     const state = useCodex.getState()
-    const side = currentSideChat(state)
+    // 行尾图标表示有侧聊在运行，优先展开正在运行的那一个。
+    const sideKey = runningSideKey(state, { targetId, agent: thread.agent, threadId: thread.id }) ?? currentSideKey(state)
+    const side = state.sideChats[sideKey]
     if (state.openingThread || !isMainChat(state, { targetId, agent: thread.agent, threadId: thread.id })) return
     // 只展开已有的那份侧聊，项目目录还没切过来时不新建空侧聊。
     if (side?.parentThreadId !== thread.id || side.agent !== thread.agent) return
     // 浏览器面板占着右侧时先关掉，侧聊才会露出。
     if (useBrowserPreview.getState().request) closeBrowserPreview()
-    if (!side.open) state.openSideChat()
+    if (!side.open) state.selectSideChat(sideKey)
   }
 
   const beginRename = (): void => {

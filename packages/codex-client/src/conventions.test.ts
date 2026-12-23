@@ -75,6 +75,7 @@ const rules: Rule[] = [
       [`${desktopUi}/components/shell/SessionStatusBadge.tsx`]: '顶栏徽标，空闲、运行中和已完成时不显示',
       [`${desktopUi}/components/shell/MainHeader.tsx`]: '主聊顶栏放置徽标',
       [`${desktopUi}/features/terminal/TerminalChatPane.tsx`]: '终端聊天顶栏放置徽标',
+      [`${desktopUi}/components/SideChatTabs.tsx`]: '未显示的侧聊不在侧栏单独成行，由切换条的悬停提示和读屏名称说明圆点含义',
       [`${mobileUi}/components/WorkspaceThreadRow.tsx`]: '工作台会话行是手机版显示会话状态的固定位置',
       [`${mobileUi}/components/ChatPage.tsx`]: '手机一次只显示一个页面，对话页看不到会话行，由顶栏显示',
     },

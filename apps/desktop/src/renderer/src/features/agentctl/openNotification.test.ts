@@ -11,7 +11,7 @@ const initial = [useCodex, useProjects, useTargets, useAgentTerminals, useTermin
 const openThread = vi.fn(async (threadId: string, agent = useCodex.getState().currentAgent) => {
   useCodex.setState({ currentThreadId: threadId, currentAgent: agent })
 })
-const openSideChat = vi.fn()
+const selectSideChat = vi.fn()
 const select = vi.fn(async (project: { targetId: string; path: string }) => {
   useCodex.setState({ currentTargetId: project.targetId, currentCwd: project.path, currentThreadId: null })
 })
@@ -30,7 +30,7 @@ beforeEach(() => {
   })
   useProjects.setState({ select, byTarget: { host: { projects: [{ id: 'p', targetId: 'host', name: 'p', path: '/work' }] } } } as never)
   useCodex.setState({
-    openThread, openSideChat, currentTargetId: 'host', currentCwd: '/other', currentThreadId: null,
+    openThread, selectSideChat, currentTargetId: 'host', currentCwd: '/other', currentThreadId: null,
     threadLists: { [threadListKey({ targetId: 'host', cwd: '/work' })]: {
       targetId: 'host', cwd: '/work', loading: false, error: null,
       // 会话自己的目录是子目录，仍应回到列出它的项目。
@@ -49,13 +49,13 @@ it('点击对话通知先切到所在项目再打开对话', async () => {
   await click({ targetId: 'host', agent: 'codex', threadId: 'main' })
   expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: 'p' }))
   expect(openThread).toHaveBeenCalledExactlyOnceWith('main', 'codex')
-  expect(openSideChat).not.toHaveBeenCalled()
+  expect(selectSideChat).not.toHaveBeenCalled()
 })
 
 it('侧聊通知打开主聊并展开侧聊', async () => {
   await click({ targetId: 'host', agent: 'codex', threadId: 'side' })
   expect(openThread).toHaveBeenCalledExactlyOnceWith('main', 'codex')
-  expect(openSideChat).toHaveBeenCalledOnce()
+  expect(selectSideChat).toHaveBeenCalledExactlyOnceWith(JSON.stringify(['host', '/work', 'codex', 'main']))
 })
 
 it('终端仍在时切到终端，已退出时改为打开关联的对话', async () => {

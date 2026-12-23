@@ -119,13 +119,13 @@ it('只记录打开着的持久侧聊，重启后核对本机分支再接回', a
   stop()
   const openSideChat = vi.fn()
   useCodex.setState({ currentThreadId: null, sideChats: {}, openSideChat })
-  useThreadPrefs.getState().setSideBranch(targetId, 'pi:main', 'other')
+  useThreadPrefs.getState().addSideBranch(targetId, 'pi:main', 'other')
   await restoreLastConversation(saved)
   expect(openSideChat).not.toHaveBeenCalled()
   useCodex.setState({ currentThreadId: null })
-  useThreadPrefs.getState().setSideBranch(targetId, 'pi:main', 'branch')
+  useThreadPrefs.getState().addSideBranch(targetId, 'pi:main', 'branch')
   await restoreLastConversation(saved)
-  expect(openSideChat).toHaveBeenCalledOnce()
+  expect(openSideChat).toHaveBeenCalledExactlyOnceWith(undefined, 'branch')
 })
 
 it('恢复主聊时并行读取终端，升级换连接后丢弃旧列表，按会话接回新终端', async () => {

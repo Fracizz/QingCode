@@ -1947,7 +1947,7 @@ describe.each(['claude', 'pi'] as const)('%s 持久分支侧聊的本机记录',
     store().openSideChat()
     await expect(store().sendSide('侧问题', 'queue')).resolves.toBe(true)
     emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
-    expect(sideBranches()?.[branchKey]).toBe('t1')
+    expect(sideBranches()?.[branchKey]).toEqual(['t1'])
   }
 
   it('重启后打开侧聊接回同一分支，保留并关闭后清除记录', async () => {
@@ -1979,6 +1979,22 @@ describe.each(['claude', 'pi'] as const)('%s 持久分支侧聊的本机记录',
     // 记录清除后再打开侧聊，回到首发时创建新分支。
     store().toggleSideChat()
     expect(store().sideChats[owner]).toMatchObject({ threadId: null, open: true })
+  })
+
+  it('重启后接回全部分支，只读取当前显示的那个，切换时再读取', async () => {
+    const store = useCodex.getState
+    useThreadPrefs.getState().addSideBranch('local', branchKey, 't1')
+    useThreadPrefs.getState().addSideBranch('local', branchKey, 't2')
+    store().openSideChat()
+    const keys = Object.keys(store().sideChats)
+    expect(keys.map((key) => store().sideChats[key]!.threadId)).toEqual(['t1', 't2'])
+    await vi.waitFor(() => expect(store().sideChats[keys[0]!]?.restoring).toBeUndefined())
+    expect(requests('thread/resume')).toEqual([expect.objectContaining({ threadId: 't1' })])
+    expect(store().sideChats[keys[1]!]).toMatchObject({ open: false, restoring: true })
+    store().selectSideChat(keys[1]!)
+    await vi.waitFor(() => expect(store().sideChats[keys[1]!]?.restoring).toBeUndefined())
+    expect(store().sideChats[keys[1]!]?.open).toBe(true)
+    expect(requests('thread/resume')).toContainEqual(expect.objectContaining({ threadId: 't2' }))
   })
 
   it('关闭时选择移除分支，按 Agent 能力删除或归档', async () => {

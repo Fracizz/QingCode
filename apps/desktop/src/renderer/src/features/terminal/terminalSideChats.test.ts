@@ -12,13 +12,13 @@ vi.mock('../workspace/serverCall', () => ({
   }),
 }))
 
-const { terminalSideScope, useTerminalSideChats } = await import('./terminalSideChats')
+const { currentTerminalSideKey, terminalSideScope, useTerminalSideChats } = await import('./terminalSideChats')
 const { useTerminalDock } = await import('./dockState')
 const { serverCall } = await import('../workspace/serverCall')
 
 beforeEach(() => {
   calls.length = 0
-  useTerminalSideChats.setState({ chats: {} })
+  useTerminalSideChats.setState({ chats: {}, active: {} })
 })
 
 it('从主会话分出 Claude 终端，归属侧聊作用域，再次打开只追加草稿', async () => {
@@ -82,4 +82,41 @@ it('划词引用与正文分开保存，分支建好前连续引用合并保留'
   expect(useTerminalSideChats.getState().chats.owner!.seed).toMatchObject({
     text: '', annotations: [{ quote: '第一段\n第二行', comment: '' }, { quote: '第二段', comment: '' }],
   })
+})
+
+it('「侧边栏继续」每次另开一个侧聊，切换和关闭只影响选中的那个', async () => {
+  const request = { targetId: 'local', cwd: '/p', parent: 'main', send: true as const, add: true as const }
+  const store = useTerminalSideChats.getState
+  await store().open('owner', { ...request, draft: '第一条' })
+  await store().open('owner', { ...request, draft: '第二条' })
+  await store().open('owner', { ...request, draft: '第三条' })
+  expect(calls.filter((call) => call.method === 'term.open')).toHaveLength(3)
+  const keys = Object.keys(store().chats)
+  expect(keys.map((key) => store().chats[key]!.label)).toEqual(['第一条', '第二条', '第三条'])
+  expect(keys.map((key) => store().chats[key]!.open)).toEqual([false, false, true])
+
+  // 前两条仍等着自动发送，发出后才可以卸下视图。
+  expect(store().chats[keys[0]!]!.awaitingSend).toBe(true)
+  store().chats[keys[0]!]!.seed!.onSettled!()
+  expect(store().chats[keys[0]!]!.awaitingSend).toBeUndefined()
+
+  store().select(keys[1]!)
+  expect(keys.map((key) => store().chats[key]!.open)).toEqual([false, true, false])
+  const { termId } = store().chats[keys[1]!]!.info!
+  await store().end(keys[1]!)
+  expect(calls.at(-1)).toMatchObject({ method: 'term.close', params: { termId } })
+  expect(currentTerminalSideKey(store(), 'owner')).toBe(keys[2])
+  expect(store().chats[keys[2]!]!.open).toBe(true)
+  expect(store().chats[keys[0]!]!.open).toBe(false)
+})
+
+it('另开的侧聊创建失败时沿用同一个重试，不留下失败的标签', async () => {
+  const request = { targetId: 'local', cwd: '/p', parent: 'main', add: true as const }
+  vi.mocked(serverCall).mockRejectedValueOnce(new Error('offline'))
+  const store = useTerminalSideChats.getState
+  await store().open('owner', request)
+  expect(Object.values(store().chats)[0]!.error).toBeTruthy()
+  await store().open('owner', request)
+  expect(Object.values(store().chats)).toHaveLength(1)
+  expect(Object.values(store().chats)[0]!.info).toBeDefined()
 })

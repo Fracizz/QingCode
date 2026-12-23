@@ -14,11 +14,12 @@ function Elapsed({ since }: { since: number }) {
 }
 
 /** 输入框上方的运行状态条，翻看历史时也能看到正在做什么。有任务清单时点一下打开。 */
-export function RunStrip({ text, command, since, onOpen }: {
+export function RunStrip({ text, command, since, onOpen, openLabel = t('任务清单') }: {
   text: string
   command?: string
   since?: number | null
   onOpen?: () => void
+  openLabel?: string
 }) {
   const content = <>
     <ThinkingIndicator size={16} className="text-qn-accent" />
@@ -29,6 +30,6 @@ export function RunStrip({ text, command, since, onOpen }: {
     {onOpen && <ChevronRight size={15} className="shrink-0 text-qn-muted" aria-hidden />}
   </>
   return onOpen
-    ? <button type="button" className="qn-run-strip" aria-haspopup="dialog" title={t('任务清单')} onClick={onOpen}>{content}</button>
+    ? <button type="button" className="qn-run-strip" aria-haspopup="dialog" title={openLabel} onClick={onOpen}>{content}</button>
     : <div className="qn-run-strip">{content}</div>
 }
