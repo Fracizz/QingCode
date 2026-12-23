@@ -37,8 +37,8 @@ const diffReq = (mode: 'worktree' | 'staged' | 'commit' = 'worktree'): OpenReque
   ...(mode === 'commit' ? { commit: 'abcdef1234567890' } : {}),
 })
 
-const reviewReq = (turn: string, files: ReviewFile[], path?: string): OpenRequest =>
-  ({ kind: 'review', targetId: 'local', cwd: '/repo', turn, files, path })
+const reviewReq = (chat: string, files: ReviewFile[], path?: string): OpenRequest =>
+  ({ kind: 'review', targetId: 'local', cwd: '/repo', chat, files, path })
 
 const readResult = (overrides: Partial<FsReadResult> = {}): FsReadResult => ({
   path: '/repo/src/a.ts',
@@ -54,18 +54,18 @@ const readResult = (overrides: Partial<FsReadResult> = {}): FsReadResult => ({
 })
 
 it('同一目录只保留一个审阅标签，再次打开时换成新的内容并重新定位', () => {
-  const previous = createTab(reviewReq('turn-1', [{ path: '/repo/a.ts', diff: 'old' }]), 'existing')
+  const previous = createTab(reviewReq('chat-1', [{ path: '/repo/a.ts', diff: 'old' }]), 'existing')
   const files: ReviewFile[] = [{ path: '/repo/b.ts', kind: 'add', diff: 'new' }]
-  const result = upsertTab([previous], createTab(reviewReq('turn-2', files, '/repo/b.ts'), 'new'))
+  const result = upsertTab([previous], createTab(reviewReq('chat-2', files, '/repo/b.ts'), 'new'))
   expect(result).toMatchObject({
     id: 'existing', created: false,
-    tabs: [{ review: { turn: 'turn-2', files, focusPath: '/repo/b.ts' }, locationRequestId: 'new' }],
+    tabs: [{ review: { chat: 'chat-2', files, focusPath: '/repo/b.ts' }, locationRequestId: 'new' }],
   })
   // 读取自 HEAD 的差异跟着刷新。
   expect(result.tabs[0]!.revision).toBeGreaterThan(previous.revision)
   // 与同目录的普通差异、其他目录的审阅互不影响。
   expect(upsertTab([previous], createTab(diffReq(), 'diff')).created).toBe(true)
-  expect(upsertTab([previous], createTab({ ...reviewReq('turn-1', files), cwd: '/other' } as OpenRequest, 'other')).created).toBe(true)
+  expect(upsertTab([previous], createTab({ ...reviewReq('chat-1', files), cwd: '/other' } as OpenRequest, 'other')).created).toBe(true)
 })
 
 it('审阅内容没变时不算更新', () => {
@@ -81,7 +81,7 @@ describe('标签工厂与去重', () => {
   it('文件标签带行号、父目录 cwd；审阅标签直接就绪，以项目目录为路径', () => {
     const file = createTab(fileReq(), 'f1')
     expect(file).toMatchObject({ id: 'f1', kind: 'file', title: 'a.ts', cwd: '/repo/src', line: 12, status: 'loading' })
-    const review = createTab(reviewReq('turn', []), 'f2')
+    const review = createTab(reviewReq('chat', []), 'f2')
     expect(review).toMatchObject({ kind: 'diff', status: 'ready', path: '/repo', cwd: '/repo', title: '本轮改动' })
     expect(tabLabel(review)).toEqual({ name: '本轮改动', directory: 'repo' })
     expect(tabLabel(file)).toEqual({ name: 'a.ts', directory: 'src' })

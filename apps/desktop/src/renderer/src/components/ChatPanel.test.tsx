@@ -394,7 +394,7 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const card = () => host.querySelector('aside[aria-label="本轮交付"]')
+  const card = () => host.querySelector('aside[aria-label="对话概览"]')
   const cardButton = (label: string) => [...(card()?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.includes(label))!
   const setEnabled = (value: boolean) => useSettings.setState({ settings: { ...settings, general: { ...settings.general, showTurnDelivery: value } } })
 
@@ -425,17 +425,19 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
     expect(document.activeElement).toBe(host.querySelector('[data-chat-entry="question"]'))
     await act(() => cardButton('chat.ts').click())
     expect(open).toHaveBeenCalledExactlyOnceWith({
-      kind: 'review', targetId, cwd: '/repo', turn: JSON.stringify([targetId, 'codex', threadId, 'file']), path: '/repo/src/chat.ts',
+      kind: 'review', targetId, cwd: '/repo', chat: JSON.stringify([targetId, 'codex', threadId]), path: '/repo/src/chat.ts',
       files: [{ path: '/repo/src/chat.ts', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new', numbered: true }],
     })
     await act(() => cardButton('pnpm check').click())
     expect(document.body.querySelector('[aria-label="命令输出"]')?.textContent).toContain('验证命令输出')
 
     await act(() => document.body.querySelector<HTMLElement>('[aria-label="命令输出"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    await act(() => cardButton('本轮交付').click())
-    expect(cardButton('本轮交付').getAttribute('aria-expanded')).toBe('false')
-    expect(card()?.textContent).toBe('本轮交付2 项待处理')
-    await act(() => cardButton('本轮交付').click())
+    const toggle = () => card()!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(toggle().getAttribute('aria-label')).toBe('收起')
+    await act(() => toggle().click())
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(card()?.textContent).toBe('1 个文件改动2 项待处理')
+    await act(() => toggle().click())
     expect(card()?.textContent).toContain('文件改动 · 1')
     await act(() => cardButton('pnpm check').click())
 
@@ -503,7 +505,7 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const card = () => host.querySelector('aside[aria-label="本轮交付"]')
+  const card = () => host.querySelector('aside[aria-label="对话概览"]')
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
   const detail = () => document.body.querySelector('[role="dialog"][aria-label="后台任务详情"]')
   const detailButton = (label: string) => [...detail()!.querySelectorAll('button')].find((button) => button.textContent === label)!
@@ -572,8 +574,7 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     expect(detailButton('停止任务')).toBeUndefined()
     await act(() => detail()?.querySelector<HTMLButtonElement>('[aria-label="关闭"]')?.click())
     expect(tasks()).toHaveLength(0)
-    // 本轮没有可列的内容时保留卡片并说明。
-    expect(card()?.textContent).toBe('本轮交付本轮暂无文件改动或验证记录')
+    expect(card()).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

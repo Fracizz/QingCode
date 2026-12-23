@@ -2165,7 +2165,7 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
   }
 })
 
-it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变窄后子代理入口回到顶栏', async () => {
+it('终端聊天足够宽时显示对话概览，可收起、定位提问，变窄后子代理入口回到顶栏', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const observers = new Map<Element, () => void>()
   vi.stubGlobal('ResizeObserver', class {
@@ -2207,7 +2207,7 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
     publish = receive
     return { start: () => receive(state), dispose: vi.fn(), stopTask }
   })
-  const card = () => host.querySelector('aside[aria-label="本轮交付"]')
+  const card = () => host.querySelector('aside[aria-label="对话概览"]')
   const cardButton = (label: string) => [...card()!.querySelectorAll('button')].find((button) => button.textContent?.includes(label))!
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
   const onShowTerminal = vi.fn()
@@ -2248,10 +2248,11 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
     await act(() => cardButton('确认范围').click())
     expect(host.querySelector('[data-chat-attention="pending"]')).toBe(document.activeElement)
 
-    await act(() => cardButton('本轮交付').click())
-    expect(card()?.textContent).toBe('本轮交付1 项待处理1 项失败')
+    const toggle = () => card()!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    await act(() => toggle().click())
+    expect(card()?.textContent).toBe('1 个文件改动1 项待处理1 项失败')
     expect(JSON.parse(localStorage.getItem('qn-layout')!).turnDeliveryCollapsed).toBe(true)
-    await act(() => cardButton('本轮交付').click())
+    await act(() => toggle().click())
 
     const area = card()!.parentElement!
     await act(() => { width = 1200; observers.get(area)?.() })
@@ -2263,10 +2264,14 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
     expect(card()).toBeTruthy()
     await act(() => { width = 1600; observers.get(area)?.() })
     expect(card()).toBeTruthy()
-    // 新一轮没有改动或验证时不沿用上一轮的结果，也不隐藏卡片。
+    // 新一轮没有改动或验证时，仍列出对话之前的改动。
     await act(() => publish({ ...state, items: [...state.items, { kind: 'user', id: 'next', text: '提交' }],
       subagents: [], backgroundTasks: [], blocked: false, decision: undefined }))
-    expect(card()?.textContent).toBe('本轮交付本轮暂无文件改动或验证记录')
+    expect(card()?.textContent).toContain('文件改动 · 1')
+    expect(cardButton('pnpm test').textContent).toContain('失败')
+    expect(card()?.textContent).not.toContain('更早的消息尚未加载')
+    await act(() => publish({ ...state, hasEarlier: true }))
+    expect(card()?.textContent).toContain('更早的消息尚未加载，未计入')
     // 对话还没有内容时不显示空卡片。
     await act(() => publish({ ...state, items: [], subagents: [], backgroundTasks: [], blocked: false, decision: undefined }))
     expect(card()).toBeNull()

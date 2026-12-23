@@ -64,8 +64,8 @@ export type FilesState = {
   loadMore: (id: string) => void
   /** 仅供打开请求总线回调使用。 */
   handleOpen: (req: OpenRequest) => void
-  /** 同一轮又有新改动时更新已打开的审阅，不切换标签。 */
-  updateReview: (turn: string, files: readonly ReviewFile[]) => void
+  /** 同一对话又有新改动时更新已打开的审阅，不切换标签。 */
+  updateReview: (chat: string, files: readonly ReviewFile[]) => void
   edit: (id: string, text: string) => void
   save: (id: string, options?: SaveOptions) => Promise<boolean>
   requestClose: (id: string) => void
@@ -157,8 +157,8 @@ export const useFiles = create<FilesState>((set, get) => ({
     else updateFileDock(!get().open, openTab)
   },
 
-  updateReview: (turn, files) => set((state) => {
-    const current = state.tabs.find((tab) => tab.review?.turn === turn)
+  updateReview: (chat, files) => set((state) => {
+    const current = state.tabs.find((tab) => tab.review?.chat === chat)
     if (!current?.review || sameReviewFiles(current.review.files, files)) return state
     const review = { ...current.review, files }
     return { tabs: state.tabs.map((tab) => tab === current ? { ...tab, review } : tab) }

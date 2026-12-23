@@ -171,7 +171,7 @@ const viewOf = (turns: ItemView[][]): DeliveryView => ({
 })
 const chat = { targetId: 'local', agent: 'codex', threadId: 't' } as const
 
-it('审阅打开后补进同一轮的新改动，进入下一轮或切到其他对话时保持不变', async () => {
+it('审阅打开后补进同一对话各轮的新改动，切到其他对话时保持不变', async () => {
   const Sync = ({ view, threadId = 't' }: { view: DeliveryView; threadId?: string }) => {
     useReviewSync({ ...chat, threadId }, view, '/repo')
     return null
@@ -182,16 +182,18 @@ it('审阅打开后补进同一轮的新改动，进入下一轮或切到其他�
   await render(<Sync view={viewOf([[first]])} />)
   expect(useFiles.getState().tabs).toEqual([])
 
-  await act(() => openReview({ targetId: 'local', cwd: '/repo', turn: JSON.stringify(['local', 'codex', 't', 'one']), files: [] }))
+  await act(() => openReview({ targetId: 'local', cwd: '/repo', chat: JSON.stringify(['local', 'codex', 't']), files: [] }))
   expect(shown()).toEqual([['/repo/a.ts', true]])
   await render(<Sync view={viewOf([[first, second]])} />)
   expect(shown()).toEqual([['/repo/b.ts', true], ['/repo/a.ts', true]])
 
+  const third = edit('three', 'c.ts', patch('c'))
+  await render(<Sync view={viewOf([[first, second], [third]])} />)
+  expect(shown()).toEqual([['/repo/c.ts', true], ['/repo/b.ts', true], ['/repo/a.ts', true]])
   const tab = useFiles.getState().tabs[0]
-  await render(<Sync view={viewOf([[first, second], [edit('three', 'c.ts', patch('c'))]])} />)
   await render(<Sync view={viewOf([[edit('one', 'other.ts', patch('x'))]])} threadId="other" />)
   // 内容相同的重复汇总也不产生更新。
-  await render(<Sync view={viewOf([[first, { ...second }]])} />)
+  await render(<Sync view={viewOf([[first, { ...second }], [third]])} />)
   expect(useFiles.getState().tabs[0]).toBe(tab)
 })
 
@@ -228,7 +230,7 @@ it('交付卡片显示改动类型和行数，有文件缺少记录时不显示�
   expect(heading()).toBe('文件改动 · 2审阅')
 })
 
-it.each(['codex', 'claude', 'pi'] as const)('%s 清单与 Git 核对后补入本轮改动，新增文件直接进入审阅', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 清单与 Git 核对后补入改动，新增文件直接进入审阅，下一轮重新核对', async (agent) => {
   const address = { ...chat, agent }
   const text = '文件在 `docs/internal/reports/` 下：\n\n- `notes.md`\n- `notes.html`\n- `assets/cli-flow.svg`\n- `unchanged.md`'
   const reply: ItemView = { id: 'answer', kind: 'agent', text, streaming: false }
@@ -259,8 +261,8 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 清单与 Git 核对后补入本
       { path, kind: 'add' },
     ] })
     await render(<Card view={viewOf([[reply], [{ kind: 'user', id: 'next', text }]])} />)
-    expect(host.querySelector('aside')).toBeNull()
-    expect(serverCall).toHaveBeenCalledOnce()
+    expect(host.textContent).toContain('文件改动 · 3')
+    expect(serverCall).toHaveBeenCalledTimes(2)
   } finally {
     stop()
   }

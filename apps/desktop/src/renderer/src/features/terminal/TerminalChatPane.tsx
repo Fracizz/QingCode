@@ -52,7 +52,7 @@ import { TurnDeliveryCard } from '../turnDelivery/TurnDeliveryCard'
 import { useFiles } from '../files/filesStore'
 import { useDeliveryFits } from '../turnDelivery/useDeliveryFits'
 import { useReviewSync } from '../turnDelivery/useReviewSync'
-import { terminalDelivery } from './terminalDelivery'
+import { terminalConversationDelivery } from './terminalDelivery'
 import { useTerminalBackgroundTasks } from './useTerminalBackgroundTasks'
 import { buildAnnotatedMessage } from '../../lib/annotations'
 import { readImage } from '../../lib/attachmentIo'
@@ -704,9 +704,9 @@ export function TerminalChatPane({
   }, [])
 
   const subagents = useMemo(() => terminalSubagentEntries(state?.subagents ?? []), [state?.subagents])
-  // 打开审阅会让对话变窄、卡片隐藏，这时仍要继续汇总本轮改动。
+  // 打开审阅会让对话变窄、卡片隐藏，这时仍要继续汇总对话的改动。
   const reviewing = useFiles((files) => files.tabs.some((tab) => tab.review))
-  const delivery = useMemo(() => deliveryFits || reviewing ? terminalDelivery(state) : null, [deliveryFits, reviewing, state])
+  const delivery = useMemo(() => deliveryFits || reviewing ? terminalConversationDelivery(state) : null, [deliveryFits, reviewing, state])
   const summary = useReviewSync({ targetId, agent, threadId: sessionId }, delivery?.view, cwd, deliveryFits)
   const showDeliveryCard = deliveryFits && !!delivery && !!state && !showWelcome
   const backgroundTasks = useTerminalBackgroundTasks({
@@ -754,7 +754,7 @@ export function TerminalChatPane({
       else if (decision) reading.jumpToAttention(key)
       else handleHere()
     }}
-    showEmpty={!!state.items.length || !!state.submission} onQuestion={reading.jumpToEntry} subagents={subagentLauncher || undefined}
+    partial={state.hasEarlier} onQuestion={reading.jumpToEntry} subagents={subagentLauncher || undefined}
     backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
   const conversationHeader = header && (
     <ChatMainHeaderFrame terminal project={header.project}>

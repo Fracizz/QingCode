@@ -101,7 +101,7 @@ function ReviewSection({ file, shown, root, layout, targetId, cwd, referencePath
         </button>
         <ChangeKindBadge kind={file.kind} />
         {!recorded && <span className="shrink-0 text-ui-xs text-qn-muted"
-          data-qn-tip={t('缺少完整改动记录，可能包含本轮之前未提交的内容')}>{t('与 HEAD 对比')}</span>}
+          data-qn-tip={t('缺少完整改动记录，可能包含本次对话之前未提交的内容')}>{t('与 HEAD 对比')}</span>}
         <LineStats added={added} removed={removed} />
         {file.kind !== 'delete' && isAbsolutePath(file.path) && <IconButton size="sm" label={t('打开文件')} onClick={() => openFile({ targetId, path: file.path })}>
           <FileText size={13} />
@@ -122,7 +122,7 @@ function ReviewSection({ file, shown, root, layout, targetId, cwd, referencePath
   )
 }
 
-/** 连续查看一轮的全部改动：上一个、下一个文件，可切并排，逐行批注。 */
+/** 连续查看对话的全部改动：上一个、下一个文件，可切并排，逐行批注。 */
 export function TurnReview({ targetId, cwd, files, revision, focusPath, focusRequest, referencePathOf, beginAnnotation, annotationScopeKey }: {
   targetId: string
   cwd: string

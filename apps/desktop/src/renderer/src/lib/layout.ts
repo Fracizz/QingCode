@@ -37,7 +37,7 @@ export type LayoutPrefs = {
   sidebarWidth: number
   sidebarCollapsed: boolean
   chatWidth: ChatWidth
-  /** 「本轮交付」卡片只留标题行，主聊与终端聊天共用。 */
+  /** 对话概览卡片收起为一行，主聊与终端聊天共用。 */
   turnDeliveryCollapsed: boolean
   /** 用户拖出的输入框高度，null 为随内容自动增高。主聊与终端聊天共用，侧聊单独记。 */
   composerHeight: number | null

@@ -19,7 +19,7 @@ import { LineStats } from '../git/LineStats'
 import { openReview } from '../workspace/openers'
 import { unansweredDeliveryQuestions, type DeliverySummary, type DeliveryAttention, type DeliveryView } from './turnDeliveryModel'
 import { deliveryCardStyle } from './useDeliveryFits'
-import { reviewFiles, reviewTurn } from './useReviewSync'
+import { reviewChat, reviewFiles } from './useReviewSync'
 
 const rowClass = 'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-start text-ui-sm hover:bg-qn-hover'
 const checkTones = { running: 'accent', passed: 'ok', failed: 'danger' } as const
@@ -34,7 +34,8 @@ function DeliverySection({ label, trailing, children }: { label: string; trailin
   </section>
 }
 
-export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks, showEmpty }: {
+/** 对话概览卡片。卡片上不写名称，设置里用「对话概览卡片」。 */
+export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks, partial }: {
   chat: ChatAddress
   view?: DeliveryView
   delivery: DeliverySummary
@@ -45,8 +46,8 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
   onQuestion: (itemId: string) => void
   subagents?: ReactNode
   backgroundTasks?: ReactNode
-  /** 对话已有内容时，本轮没有记录也保留卡片并说明，避免看起来像没加载出来。 */
-  showEmpty?: boolean
+  /** 还有更早的消息没加载，文件和验证不完整。 */
+  partial?: boolean
 }) {
   const chatWidth = useUi((state) => state.chatWidth)
   const collapsed = useUi((state) => state.turnDeliveryCollapsed)
@@ -67,14 +68,16 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
   const attentionCount = attention.length + questions.length + (turnError ? 1 : 0)
   const hasAttention = attentionCount > 0
   const failedChecks = checks.filter(({ status }) => status === 'failed').length
-  const empty = !hasAttention && files.length === 0 && checks.length === 0 && !subagents && !backgroundTasks
-  if (empty && !showEmpty) return null
+  if (!hasAttention && files.length === 0 && checks.length === 0 && !subagents && !backgroundTasks) return null
+  // 收起后没有名称，用最主要的一项内容说明卡片里有什么。
+  const outline = files.length ? t('{count} 个文件改动', { count: files.length }) : checks.length ? t('验证')
+    : subagents ? t('子代理') : backgroundTasks ? t('后台任务') : ''
 
   const review = (path?: string) => openReview({
-    targetId: chat.targetId, cwd, turn: reviewTurn(chat, view) ?? '', path, files: reviewFiles(chat, files),
+    targetId: chat.targetId, cwd, chat: reviewChat(chat), path, files: reviewFiles(chat, files),
   })
 
-  // 整体审阅后通常接着暂存、提交，直接进源代码管理。读不到 Git 状态时面板是空的，仍打开本轮改动。
+  // 整体审阅后通常接着暂存、提交，直接进源代码管理。读不到 Git 状态时面板是空的，仍打开改动审阅。
   const reviewAll = async () => {
     // 底栏和文件树都没查过时，状态为空不代表不是仓库，先查一次。
     if (!inRepo) await useGit.getState().refreshBranch(chat.targetId, cwd)
@@ -95,20 +98,20 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
     </li>
   }
 
-  return <aside aria-label={t('本轮交付')} style={deliveryCardStyle(chatWidth)} className={cn('qn-scroll absolute top-4 z-10 overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow) [interpolate-size:allow-keywords] [max-height:calc(100%_-_2rem)] motion-safe:transition-[width,padding] motion-safe:duration-(--qn-motion-medium)',
+  return <aside aria-label={t('对话概览')} style={deliveryCardStyle(chatWidth)} className={cn('qn-scroll absolute top-4 z-10 overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow) [interpolate-size:allow-keywords] [max-height:calc(100%_-_2rem)] motion-safe:transition-[width,padding] motion-safe:duration-(--qn-motion-medium)',
     collapsed ? 'w-max max-w-(--qn-delivery-width) p-1' : 'w-(--qn-delivery-width) p-2.5')}>
-    <h2 className={cn('text-ui-sm font-semibold text-qn-text', !collapsed && 'mb-1')}>
-      <button type="button" className={rowClass} aria-expanded={!collapsed} data-qn-tip={collapsed ? t('展开') : t('收起')} onClick={toggleCollapsed}>
-        <span className="flex-1 truncate">{t('本轮交付')}</span>
+    <div className="flex justify-end">
+      <button type="button" className={cn(rowClass, !collapsed && 'min-h-5 w-auto')} aria-expanded={!collapsed}
+        aria-label={collapsed ? undefined : t('收起')} data-qn-tip={collapsed ? t('展开') : t('收起')} onClick={toggleCollapsed}>
+        {collapsed && outline && <span className="flex-1 truncate">{outline}</span>}
         {/* 收起后仍要看得到需要处理的事项。 */}
         {collapsed && hasAttention && <Badge tone="warn">{t('{count} 项待处理', { count: attentionCount })}</Badge>}
         {collapsed && failedChecks > 0 && <Badge tone="danger">{t('{count} 项失败', { count: failedChecks })}</Badge>}
         <ChevronRight size={12} className={cn('shrink-0 text-qn-muted transition-transform', !collapsed && 'rotate-90')} aria-hidden />
       </button>
-    </h2>
+    </div>
     {/* 内容不参与收起后的宽度计算，卡片宽度与高度一起过渡。 */}
     <Collapse open={!collapsed} className="w-0 min-w-full"><div className="space-y-2.5">
-      {empty && <p className="px-1.5 text-ui-sm text-qn-muted">{t('本轮暂无文件改动或验证记录')}</p>}
       {hasAttention && <DeliverySection label={t('待处理')}>
         {attention.map(({ key, question, title: source }) => {
           const label = question ? t('待回答') : t('待审批')
@@ -164,6 +167,7 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
           </PopoverContent>
         </PopoverRoot>)}
       </DeliverySection>}
+      {partial && files.length + checks.length > 0 && <p className="px-1.5 text-ui-xs text-qn-muted">{t('更早的消息尚未加载，未计入')}</p>}
     </div></Collapse>
   </aside>
 }

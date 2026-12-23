@@ -510,9 +510,9 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'showTurnDelivery',
     section: 'appearance',
-    title: t('本轮交付卡片'),
-    description: t('主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本轮文件改动和验证结果。点卡片标题可收起。'),
-    keywords: ['本轮', '交付', '待处理', '后台任务', '文件改动', '验证', '布局', 'turn', 'delivery', 'background tasks', 'summary', 'verification', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    title: t('对话概览卡片'),
+    description: t('主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本次对话的文件改动和最近的验证结果。点卡片顶部可收起。'),
+    keywords: ['对话', '概览', '本轮', '交付', '待处理', '后台任务', '文件改动', '验证', '布局', 'conversation overview', 'turn', 'delivery', 'background tasks', 'summary', 'verification', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'sessionPreviewCount',

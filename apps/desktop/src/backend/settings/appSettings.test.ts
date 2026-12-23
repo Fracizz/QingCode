@@ -228,7 +228,7 @@ describe('sanitizeSettingsPatch', () => {
 })
 
 describe('mergeAppSettings', () => {
-  it('本轮交付卡片默认开启，保存关闭后重新读取仍关闭', () => {
+  it('对话概览卡片默认开启，保存关闭后重新读取仍关闭', () => {
     const saved = mergeAppSettings(defaultAppSettings(), { general: { showTurnDelivery: false } })
     expect(sanitizeAppSettings(JSON.parse(JSON.stringify(saved))).general.showTurnDelivery).toBe(false)
     expect(sanitizeSettingsPatch({ general: { showTurnDelivery: 'false' } })).toEqual({})

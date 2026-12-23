@@ -38,18 +38,18 @@ export type ReviewFile = {
   diff?: string
   /** 只记录到一部分时的内容，读不到 HEAD 差异时显示。 */
   partialDiff?: string
-  /** 没有 diff 时给出本轮改动它的次数，变化后重新读取与 HEAD 的差异。 */
+  /** 没有 diff 时给出改动它的次数，变化后重新读取与 HEAD 的差异。 */
   changes?: number
   /** diff 里的行号来自真实文件。 */
   numbered?: boolean
 }
 
-/** 在一个标签里连续查看一轮的全部改动。同一目录只保留一个审阅标签。 */
+/** 在一个标签里连续查看一个对话的全部改动。同一目录只保留一个审阅标签。 */
 export type OpenReviewRequest = {
   targetId: string
   cwd: string
-  /** 对话与轮次的标识。审阅打开期间，同一轮的新改动会补进来。 */
-  turn: string
+  /** 对话的标识。审阅打开期间，该对话的新改动会补进来。 */
+  chat: string
   files: readonly ReviewFile[]
   /** 先定位到这个文件 */
   path?: string

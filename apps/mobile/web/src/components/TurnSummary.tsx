@@ -11,7 +11,7 @@ function DiffCount({ added, removed }: { added: number; removed: number }) {
   </span>
 }
 
-/** 最近一轮结束后的改动与验证结果，平时只占一行。数据与电脑版的本轮交付卡片相同。 */
+/** 最近一轮结束后的改动与验证结果，平时只占一行。规则与电脑版的对话概览卡片相同，但只统计这一轮。 */
 export function TurnSummary({ view, actions }: { view: DeliveryView | undefined; actions: FileActions }) {
   const { files, checks } = useMemo(() => turnDelivery(view, actions.cwd), [view, actions.cwd])
   const finished = checks.filter((check) => check.status !== 'running')
