@@ -10,7 +10,7 @@ import { useTerminalBackgroundTasks } from '../../../../desktop/src/renderer/src
 import { Composer } from './Composer'
 import {
   backgroundTaskKey, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
-  composeAttachmentText, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
+  composeAttachmentText, inlineAttachmentPaths, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
@@ -109,13 +109,17 @@ export function TerminalChat({
   useLayoutEffect(() => () => reportSending?.(sendToken, false), [reportSending, sendToken])
   const [actionError, setActionError] = useState<string | null>(null)
   const [rejectedCommand, setRejectedCommand] = useState<string>()
+  const [skillRetry, setSkillRetry] = useState<TerminalChatDraft>()
   const [quoteDraft, quote] = useState<string | null>(null)
   const [composing, setComposing] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
   const actionPending = useRef(false)
   // CLI 把图片依次放在正文前面，并附上各自的文件路径。按引用顺序粘贴，模型直接对应，不追加附图编号。
   const orderedImages = orderReferencedImages(draft.text, draft.images)
-  const imagePaths = orderedImages.map(({ path }) => path)
+  // 技能的图片写成正文里的路径引用，保证 /技能名 位于开头。
+  const skillBody = separateTerminalSkillArgs(inlineAttachmentPaths(draft.text, draft.images), state?.skills)
+  const skill = !draft.annotations?.length && isTerminalChatSkill(skillBody, state?.skills)
+  const imagePaths = skill ? [] : orderedImages.map(({ path }) => path)
   const unsupported = useRef(onUnsupported)
   unsupported.current = onUnsupported
   const view = useRef<HTMLDivElement>(null)
@@ -243,18 +247,17 @@ export function TerminalChat({
   const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
   // 图片标签还原为完整文件名。
-  const message = separateTerminalSkillArgs(
+  const message = skill ? skillBody : separateTerminalSkillArgs(
     joinDraftQuotes(draft.annotations ?? [], composeAttachmentText(draft.text, draft.images, []), []), state?.skills)
   // 以 `/目录/文件` 开头的正文是普通消息，CLI 不会当成命令。
   const directive = isTerminalDirective(message, state?.pathMessages)
-  const slashDraft = directive && message.trimStart().startsWith('/') && !draft.images.length
+  const slashDraft = directive && message.trimStart().startsWith('/')
   // 编辑稿也可能是技能调用，重发前同样要拿到当前 PTY 的技能列表。
   const revisionSlash = useRevisionSlashDraft(revisionScope)
   const loadSkills = visible && ready && (slashDraft || canCompleteTerminalSkill(draft.text, state?.pathMessages) || revisionSlash) && !state?.sending
   useEffect(() => {
     if (loadSkills) void controller.current?.loadSkills?.()
   }, [loadSkills, desktopId, id, targetId, termId, sessionId, info.agentCwd, readScreen])
-  const skill = !draft.images.length && isTerminalChatSkill(message, state?.skills)
   const command = skill || (!draft.images.length && isTerminalComposerCommand(message.trim(), state))
   const unsupportedCommand = !command && directive
   // 技能和压缩与普通消息一样，终端留有草稿时由 CLI 先暂存再恢复。
@@ -374,6 +377,34 @@ export function TerminalChat({
       actionPending.current = false
     }
   }
+
+  // 技能列表可能还没读到或已过期。先重读再判断，是技能就接着发送，避免当成未知命令。
+  async function submitUnknownCommand() {
+    const current = controller.current
+    if (!current || actionPending.current) return
+    if (slashDraft) {
+      actionPending.current = true
+      let skills: TerminalChatState['skills']
+      try {
+        skills = await current.loadSkills?.()
+      } finally {
+        actionPending.current = false
+      }
+      if (controller.current !== current) return
+      if (!draft.annotations?.length &&
+        isTerminalChatSkill(separateTerminalSkillArgs(inlineAttachmentPaths(draft.text, draft.images), skills), skills)) {
+        return setSkillRetry(draft)
+      }
+    }
+    setRejectedCommand(message)
+  }
+  // 新列表渲染后才能按技能发送。只试一次，等待期间改过草稿就不再代发。
+  const retrySkill = useEffectEvent(() => {
+    if (!skillRetry) return
+    setSkillRetry(undefined)
+    if (skillRetry === draft && skill && !document.hidden) void submit()
+  })
+  useEffect(() => { retrySkill() }, [skillRetry])
 
   // 排队消息「新对话开始 / 新对话继续」与主聊一致直接发送。新 CLI 启动要几秒，正文先显示在输入框，可写后再发出。
   const autoSendReady = canSend || canQueue
@@ -529,7 +560,7 @@ export function TerminalChat({
             input, desktopId, state, onComposition: setComposing, available: canInput,
             busy: !!action || !!state?.sending, canSend: unsupportedCommand ? canInput && !composing && !action && !state?.sending : working ? canQueue : !!canSend, canInsert,
             submit: async (mode) => {
-              if (unsupportedCommand) return setRejectedCommand(message)
+              if (unsupportedCommand) return submitUnknownCommand()
               await (working ? sendDuringTurn(mode === 'immediate' ? 'insert' : mode) : submit())
             },
             images: draft.images.map((image) => ({

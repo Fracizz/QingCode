@@ -188,6 +188,7 @@ export default {
   '批准，逐次确认编辑': 'Approve and review each edit',
   '请先在终端查看完整计划。': 'Review the full plan in the terminal first.',
   '未能重启对话，请在终端查看当前状态。': 'Could not restart the chat. Check its current state in the terminal.',
+  '上一条消息刚发出就已停止，Claude 不会回复。需要时可编辑后重新发送。': 'Your last message was stopped right after sending, so Claude will not reply. Edit and resend it if needed.',
   '终端输入框里保留了上一条消息，请先在终端处理。': 'Your previous message is still in the terminal input. Review it there first.',
   '尚未读到对话记录，可在终端查看实时输出。': 'No chat history yet. Open the terminal to see live output.',
   '读取终端聊天失败，正在重试。': 'Could not load terminal chat. Retrying…',

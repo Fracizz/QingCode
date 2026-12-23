@@ -1345,7 +1345,7 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
-  it.each(['正常', '旧版本', '接管', '待刷出'])('输入框里的旧消息只允许在最新空闲画面清除一次：%s', async (reason) => {
+  it.each(['正常', '旧版本', '接管', '贴入图片', '待刷出'])('输入框里的旧消息只允许在最新空闲画面清除一次：%s', async (reason) => {
     const { manager, handlers } = hookManager({ version: reason === '旧版本' ? '2.1.330' : '2.1.341' })
     const c = makeCtx(1)
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
@@ -1368,6 +1368,10 @@ describe('Claude 状态 Hook', () => {
     const clear = { ...binding, revision: page.revision, action: 'clearSentPrompt', screenSeq }
     expect(() => parseChatInput({ ...clear, screenSeq: undefined })).toThrow()
     if (reason === '接管') manager.write(termId, Buffer.from('修改'))
+    if (reason === '贴入图片') {
+      manager.write(termId, Buffer.from('\x16'))
+      expect((await manager.chatRead(binding)).clearSentPrompt).toBeUndefined()
+    }
     if (reason === '待刷出') pty.emitData('新画面')
     if (reason === '正常') {
       manager.chatInput(parseChatInput(clear))

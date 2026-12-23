@@ -442,6 +442,28 @@ it('终端按需刷新技能，提交前再检查一次，禁止未知命令、�
   chat.dispose()
 })
 
+it('技能列表读取失败后随下一次轮询补上，读取途中再次请求会重新读取', async () => {
+  vi.useFakeTimers()
+  const { chat, page, read, state } = fixture()
+  await vi.advanceTimersByTimeAsync(0)
+  page.skills = [{ name: 'agent-cli-x', description: '', scope: 'user' }]
+  read.mockRejectedValueOnce(new Error('timeout'))
+  expect(await chat.loadSkills?.()).toBeUndefined()
+  expect(state().skillsLoading).toBe(false)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(state().skills).toEqual(page.skills)
+  const requests = () => read.mock.calls.filter(([params]) => params.includeSkills).length
+  const before = requests()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(requests()).toBe(before)
+  // 工作目录在读取途中变化时，第一份列表可能属于旧目录。
+  const first = chat.loadSkills?.()
+  const second = chat.loadSkills?.()
+  await Promise.all([first, second])
+  expect(requests()).toBe(before + 2)
+  chat.dispose()
+})
+
 it('以路径开头的正文按普通消息发送，旧目标仍拦下', async () => {
   vi.useFakeTimers()
   const { chat, page, input, state } = fixture()
@@ -3431,6 +3453,111 @@ describe('停止终端聊天里的后台任务', () => {
     expect(state().canStopTask).toBeFalsy()
     expect(keys).toEqual([])
     chat.dispose()
+  })
+})
+
+describe('刚发出就停止，CLI 把消息退回输入框', () => {
+  /** 按 CLI 2.1.356 的实际表现：退回时不写中断记录；Ctrl+C 清空后底栏约 0.8 秒显示退出提示。 */
+  function returned(draft: string, entry: { text: string; imageCount?: number }, extra: Partial<TerminalChatReadResult> = {}) {
+    const page: TerminalChatReadResult = { revision: '0', after: 'end', writable: true, stashPrompt: true, clearSentPrompt: true,
+      deliveryCheck: true, modelIds: true, permissionCycle: true, rewindPicker: true, rewindTo: true, model: 'claude-sonnet-5-6',
+      entries: [{ id: 'a0', kind: 'assistant', text: '之前的回复' }, { id: 'u1', kind: 'user', ...entry }],
+      status: { state: 'idle', source: 'hook' }, ...extra }
+    let prompt = draft
+    let clearedAt = 0
+    let mode = 0
+    let seq = 8
+    const modes = ['⏵⏵ auto mode on (shift+tab to cycle)', '⏸ manual mode on']
+    const draw = () => ['❯ old', rule, '❯\u00a0' + prompt, rule,
+      Date.now() - clearedAt < 800 ? '  ctrl+c again to exit' : '  ' + modes[mode]]
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      expect(p.revision).toBe(page.revision)
+      if (p.action === 'clearSentPrompt') { expect(p.screenSeq).toBe(seq); prompt = ''; clearedAt = Date.now() }
+      if (p.action === 'command' || p.action === 'paste') prompt += p.text
+      if (p.action === 'cyclePermission') mode = 1
+      if (p.action === 'submit') {
+        if (!prompt.startsWith('/')) {
+          page.submitted = p.sendId
+          page.entries = [{ id: 'u2', kind: 'user', text: prompt }]
+          page.after = 'u2'
+        }
+        prompt = ''
+      }
+      seq++
+      page.revision += '1'
+      return { revision: page.revision }
+    })
+    let state!: TerminalChatState
+    const chat = createTerminalChat({ input, screenSeq: () => seq,
+      read: async ({ after }) => after === page.after ? { ...page, entries: [] } : { ...page } },
+    draw, (next) => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    return { chat, page, state: () => state, calls: () => input.mock.calls.map(([p]) => p.action), prompt: () => prompt }
+  }
+  const image = { text: '[Image #1]', imageCount: 1 }
+
+  it.each([
+    ['纯图片', '[Image #1]', image],
+    ['带正文', '[Image #2] 继续', { text: '[Image #2] 继续', imageCount: 1 }],
+    ['纯文本', '继续', { text: '继续' }],
+  ])('%s：说明已停止，切换模型前自动清除，不必去终端处理', async (_, draft, entry) => {
+    vi.useFakeTimers()
+    const f = returned(draft, entry)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.state()).toMatchObject({ writable: true, canCyclePermission: true, notice: expect.stringContaining('刚发出就已停止') })
+    expect(f.calls()).toEqual([])
+    const sent = f.chat.send('/model claude-opus-5-6')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await sent).toBe(true)
+    expect(f.calls()).toEqual(['clearSentPrompt', 'command', 'submit'])
+    expect(f.state()).toMatchObject({ error: null, notice: null })
+    f.chat.dispose()
+  })
+
+  it('切换权限等退出提示消失、档位重新画出后才按键', async () => {
+    vi.useFakeTimers()
+    const f = returned('[Image #1]', image)
+    await vi.advanceTimersByTimeAsync(0)
+    const switched = f.chat.setPermissionMode('default')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(f.calls()).toEqual(['clearSentPrompt'])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await switched).toBe(true)
+    expect(f.calls()).toEqual(['clearSentPrompt', 'cyclePermission'])
+    expect(f.state()).toMatchObject({ permissionMode: 'default', error: null })
+    f.chat.dispose()
+  })
+
+  it.each(['发送新消息', '编辑重发', '切换模型后编辑重发'])('%s时清除退回的图片，不再暂存，也不打开回退菜单', async (scenario) => {
+    vi.useFakeTimers()
+    const f = returned('[Image #1]', image)
+    await vi.advanceTimersByTimeAsync(0)
+    if (scenario.startsWith('切换')) {
+      void f.chat.send('/model claude-opus-5-6')
+      await vi.advanceTimersByTimeAsync(3000)
+    }
+    const before = f.calls().length
+    const sent = scenario === '发送新消息' ? f.chat.send('新消息') : f.chat.resend!('u1', '新消息')
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await sent).toBe(true)
+    expect(f.calls().slice(before)).toEqual([...(before ? [] : ['clearSentPrompt']), 'paste', 'submit'])
+    expect(f.prompt()).toBe('')
+    f.chat.dispose()
+  })
+
+  it.each([
+    ['编号不同的图片', '[Image #2]', image, {}],
+    ['正文改过', '[Image #1] 改过', image, {}],
+    ['用户在终端打过字', '[Image #1]', image, { clearSentPrompt: undefined }],
+  ])('%s仍是用户的草稿，不清除，命令和切换权限须先处理', async (_, draft, entry, extra) => {
+    vi.useFakeTimers()
+    const f = returned(draft, entry, extra)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.state()).toMatchObject({ writable: false, canCyclePermission: false, canStashPrompt: true, notice: null })
+    expect(await f.chat.send('/model claude-opus-5-6')).toBe(false)
+    expect(await f.chat.setPermissionMode('default')).toBe(false)
+    expect(f.calls()).toEqual([])
+    f.chat.dispose()
   })
 })
 

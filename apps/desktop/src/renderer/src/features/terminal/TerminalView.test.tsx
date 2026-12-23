@@ -2046,6 +2046,66 @@ it('「侧边栏继续」的消息等侧聊可写后只自动发送一次，改�
   }
 })
 
+it('技能可带图片发送；列表还没读到时先重读再发送，确实未知才提示去终端', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const info: TermInfo = {
+    termId: 'skill-image', cwd: '/work', shell: '/bin/sh', args: [], pid: 8,
+    backend: 'python', supportsResize: true, alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1,
+    agent: { kind: 'claude', sessionId: 'one' }, terminalChat: true,
+  }
+  const skills = [{ name: 'agent-cli-x', description: '', scope: 'user' as const }]
+  const state: TerminalChatState = {
+    items: [], loading: false, hasEarlier: false, sending: false, working: false, blocked: false, writable: true,
+    error: null, notice: null, skills,
+  }
+  const send = vi.fn().mockResolvedValue(true)
+  const loadSkills = vi.fn(async (): Promise<typeof skills | undefined> => undefined)
+  let push!: (next: TerminalChatState) => void
+  chat.create.mockImplementation((_rpc, _screen, receive) => {
+    push = receive
+    return { start: () => receive(state), send, loadSkills, dispose: vi.fn() }
+  })
+  const screenSeq = () => 0
+  const screen = () => []
+  const render = (id: number, text: string) => act(async () => root.render(<TooltipProvider>
+    <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="one" projectCwd={info.cwd} compact
+      seed={{ id, text, files: [{ name: 'image.png', path: '/tmp/image.png' }] }}
+      visible focused ready ptyWritable screenSeq={screenSeq} screen={screen} onShowTerminal={vi.fn()} />
+  </TooltipProvider>))
+  const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')!
+  const submit = () => act(async () => host.querySelector<HTMLButtonElement>('.qn-composer-surface button[aria-label="发送"]')!.click())
+  const body = '/agent-cli-x 10.25 @"/tmp/image.png" fix'
+  try {
+    await render(31, '/agent-cli-x 10.25 [image.png] fix')
+    await submit()
+    expect(send).toHaveBeenLastCalledWith(body, undefined, expect.any(Function))
+    expect(input().value).toBe('')
+
+    await act(async () => push({ ...state, skills: undefined }))
+    await render(32, '/agent-cli-x 10.25 [image.png] fix')
+    loadSkills.mockImplementation(async () => { push(state); return skills })
+    await submit()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenLastCalledWith(body, undefined, expect.any(Function))
+    expect(input().value).toBe('')
+    expect(host.textContent).not.toContain('请在终端中输入命令。')
+
+    await render(33, '/unknown [image.png]')
+    await submit()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(host.textContent).toContain('请在终端中输入命令。')
+    expect(input().value).toBe('/unknown [image.png]')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    chat.create.mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('刚发出就停止、原文退回终端输入框时，仍可编辑这条消息重发', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })

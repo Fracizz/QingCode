@@ -14,7 +14,7 @@ import type {
 import { withoutInvisibleCharacters, type TerminalSubagent, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
 import type { TermChatQueueSummary } from '../../protocol/src/workspace'
 import type { ItemView } from './conversationState'
-import { matchesPromptBody, panelIdentity, readTerminalPanel, replyFrame, stablePreview, type TerminalPanel } from './terminalLive'
+import { matchesPromptBody, matchesSentPrompt, panelIdentity, readTerminalPanel, replyFrame, stablePreview, type TerminalPanel } from './terminalLive'
 import { groupTurns } from './turnGroups'
 import { terminalHistory, type TerminalHistory } from './terminalHistory'
 import {
@@ -509,7 +509,8 @@ export type TerminalChatController = {
   /** 不再等待正在发送的消息。回车未写出时放弃发送；已写出时按未确认处理，后台继续对账。不向终端发任何按键。 */
   stopWaiting?(): void
   earlier(): Promise<void>
-  loadSkills?(): Promise<void>
+  /** 重新读取当前终端的技能并返回最新列表，读取失败时为空。 */
+  loadSkills?(): Promise<readonly TerminalChatSkill[] | undefined>
   enqueue?(text: string, images?: string[]): boolean | Promise<boolean>
   replaceQueue?(items: TerminalQueueItem[], version: string): boolean | Promise<boolean>
   finishQueueEdit?(items: TerminalQueueItem[] | undefined, version: string): boolean | Promise<boolean>
@@ -985,6 +986,17 @@ export function createTerminalChat(
     }
   }
 
+  /** 输入框里是本会话已发出的消息。正文已在会话记录里，可以直接清除，不必当成草稿保留。 */
+  function isSentPrompt(prompt: string | null | undefined): boolean {
+    return !!prompt && !!latest?.clearSentPrompt && entries.some((entry) => matchesSentPrompt(prompt, entry))
+  }
+
+  /** 刚发出就被停止、CLI 已退回输入框的最后一条提问。CLI 不写中断记录，模型上下文里也不再有它。 */
+  function returnedPrompt(prompt: string | null | undefined): string | undefined {
+    const last = entries.findLast((entry) => entry.kind !== 'thinking')
+    return prompt && last?.kind === 'user' && !last.steering && latest?.clearSentPrompt && matchesSentPrompt(prompt, last) ? last.id : undefined
+  }
+
   function decisionFailed() {
     actionError = t('未确认本次操作，请核对最新面板。')
     errorResolved = (page) => page.status?.state !== 'blocked' && !state.panel
@@ -1240,6 +1252,10 @@ export function createTerminalChat(
     }
   }
 
+  /** 界面需要技能但还没读到。 */
+  let skillsWanted = false
+  let skillsLoad: Promise<void> | undefined
+
   async function read(earlier = false, includeSkills = false) {
     if (disposed) return
     const readGeneration = generation
@@ -1284,6 +1300,7 @@ export function createTerminalChat(
       const known = !latest && !earlier && historyKey ? knownEfforts.get(historyKey) : undefined
       if (!effort && known && page.effortRevision === known.revision && page.model === known.model) effort = known.effort
       latest = page
+      if (includeSkills) skillsWanted = false
       if (liveCommand && liveCommand.revision !== page.revision) liveCommand = undefined
       let submission = state.submission
       const observed = unconfirmed
@@ -1533,7 +1550,9 @@ export function createTerminalChat(
       const inputReady = page.writable && !awaitingHook
       const canStashPrompt = !!(inputReady && idle && page.stashPrompt && prompt && !unconfirmed &&
         rpc.screenSeq?.() && promptStashed(lines) === false)
-      const ready = inputReady && (working || prompt === '')
+      // 退回输入框的已发消息会在下一次操作写入前清除，模型、权限等操作不必等用户到终端处理。
+      const canClearPrompt = canStashPrompt && isSentPrompt(prompt)
+      const ready = inputReady && (working || prompt === '' || canClearPrompt)
       if (ready) inputReadyOnce = true
       // CLI 通常在首发后才创建会话文件。不能据空列表推断是新对话，续接失败时仍需提示。
       const waitingForFirstMessage = page.newChat && ready && idle && !entries.length && !after
@@ -1541,8 +1560,8 @@ export function createTerminalChat(
       if (!idle) restoredPromptUntil = 0
       else if (state.working) restoredPromptUntil = Date.now() + 6000
       const last = entries.findLast((entry) => entry.kind !== 'user' || !entry.steering)
-      const restored = prompt && Date.now() < restoredPromptUntil && last?.kind === 'user' && !last.imageCount &&
-        !state.sending && !actionError && matchesPromptBody(prompt, last.text)
+      const restored = prompt && Date.now() < restoredPromptUntil && last?.kind === 'user' &&
+        !state.sending && !actionError && matchesSentPrompt(prompt, last)
       // 未信任的项目先停在信任菜单，会话不会确认。立即结束启动等待并提示到终端选择，不等满启动宽限。
       const trustPrompt = !ready && !inputReadyOnce && claudeTrustPrompt(lines)
       const bypassPrompt = !ready && !trustPrompt && claudeBypassPrompt(lines)
@@ -1559,6 +1578,10 @@ export function createTerminalChat(
       else if (bypassPrompt && !actionError) notice = t('Claude 正在确认是否接受完全访问的风险，请到终端选择。')
       // 终端草稿会由 CLI 自动暂存和恢复，聊天可照常发送，不必提示。
       else if (restored && !canStashPrompt) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
+      // 气泡看起来已正常发出，但 CLI 已把它退回，需要说明为什么没有回复。
+      else if (canClearPrompt && idle && !state.sending && !actionError && returnedPrompt(prompt)) {
+        notice = t('上一条消息刚发出就已停止，Claude 不会回复。需要时可编辑后重新发送。')
+      }
       else if (!prompt && !picker && !readSidePanel(lines, page)) {
         if (!blocked && !state.sending && !ready && !actionError) {
           if (!starting && !menuPrompt && notReadySince !== undefined && Date.now() - notReadySince >= LIVE_PROMPT_GRACE_MS) notice = t('请到终端检查提示或未发送的输入。')
@@ -1654,7 +1677,11 @@ export function createTerminalChat(
       subagentCursor = undefined
       latest = undefined
       update({ canSteer: false, canInsert: false })
-      if (includeSkills) update({ skills: undefined })
+      if (includeSkills) {
+        // 界面只在开始输入命令时请求一次技能。读取失败后由下一次轮询补上，不必清空重输。
+        skillsWanted = true
+        update({ skills: undefined })
+      }
       pickerSession = effortQueryRevision = undefined
       if (readGeneration === generation) effortRecovery = undefined
       // 断线期间无法核对，只挂起。重连后排队标识未变（无人接管或换轮）即自动继续，与主聊一致不显示暂停。
@@ -1681,12 +1708,13 @@ export function createTerminalChat(
   async function refresh(earlier = false, includeSkills = false) {
     while (reading) await reading
     if (disposed || (earlier && !before)) return
-    reading = read(earlier, includeSkills).finally(() => { reading = undefined })
+    reading = read(earlier, includeSkills || (skillsWanted && !earlier)).finally(() => { reading = undefined })
     await reading
     if (!effortQueryRevision || state.sending) return
     const revision = effortQueryRevision
     effortQueryRevision = undefined
-    if (visible && latest?.revision === revision && state.writable && state.commandPicker) {
+    // 自动查询只用空输入框，不为它清除退回的消息。
+    if (visible && latest?.revision === revision && state.writable && !state.canStashPrompt && state.commandPicker) {
       void submit('/effort status', { effortStatus: true })
     }
   }
@@ -1844,7 +1872,8 @@ export function createTerminalChat(
       await refresh()
       if (disposed || !visible || generation !== current || !latest || !state.writable || latest.fullAccess !== 'restart') throw new Error()
       // 重启会清空 CLI 输入框和后台状态，用户确认后出现草稿或另一端操作时放弃。
-      if (claudePrompt(await settledScreen(() => disposed || !visible)) !== '') throw new Error()
+      const prompt = claudePrompt(await settledScreen(() => disposed || !visible))
+      if (prompt !== '' && !isSentPrompt(prompt)) throw new Error()
       await rpc.restart({ ...binding, revision: latest.revision, access: 'fullAccess' })
       return true
     } catch {
@@ -2191,7 +2220,9 @@ export function createTerminalChat(
     const canWrite = () => state.writable || (manualMessage && state.canStashPrompt && !state.blocked)
     if (disposed || !(visible || (queued && background)) || state.sending || !canWrite() || state.working !== running) return false
     // 原终端按键会先改变版本，聊天轮询可能还未读到。只允许处理点击时已经显示的同一份草稿。
-    const draft = manualMessage && latest?.stashPrompt ? claudePrompt(screen()) : undefined
+    // 命令和切换权限不能暂存草稿，只允许清除已发出又被退回的消息。
+    const leftover = !running && !effortStatus && latest?.stashPrompt ? claudePrompt(screen()) : undefined
+    const draft = manualMessage || isSentPrompt(leftover) ? leftover : undefined
     const draftSeq = draft ? rpc.screenSeq?.() : undefined
     if (live) {
       if (live === 'steer' && images.length && !state.steerImages) return false
@@ -2334,6 +2365,37 @@ export function createTerminalChat(
         if (cancelled() || !(await settledScreen(cancelled)) || cancelled() || state.blocked) throw new Error()
         await writeInput(action)
       }
+      if (draft && state.canStashPrompt) {
+        const frame = await settledScreen(cancelled)
+        const seq = rpc.screenSeq?.()
+        if (cancelled() || state.blocked || !seq || claudePrompt(frame) !== draft || promptStashed(frame) !== false) throw new Error()
+        // 停止后退回或反复恢复的旧消息已在会话记录里，直接清除。其余内容可能是没写完的草稿，交给 CLI 暂存。
+        const sent = isSentPrompt(draft)
+        if (!sent && !manualMessage) throw new Error()
+        const returned = returnedPrompt(draft)
+        await writeInput(sent ? 'clearSentPrompt' : 'stashPrompt', undefined, seq)
+        const emptied = (lines: string[] | null) => claudePrompt(lines) === '' && (sent || !!promptStashed(lines))
+        // CLI 负责保存并在提交后恢复原文和光标。不自行清空、重建草稿或重复按 Ctrl+S。
+        const patience = screenPatience(3000)
+        while (!cancelled() && !state.blocked && patience.waiting(claudePrompt(screen()) === draft)) {
+          const next = screen()
+          if ((rpc.screenSeq?.() ?? 0) > seq && emptied(next)) break
+          await waitForScreen()
+        }
+        // CLI 已把这条消息撤出上下文，之后编辑重发时不必再经回退菜单。
+        if (returned && emptied(screen())) rewoundTo = returned
+        if (permission) {
+          // Ctrl+C 后底栏约一秒内显示退出提示，权限档位随后才重新画出。
+          const footer = screenPatience(3000)
+          while (!cancelled() && !state.blocked && terminalPermissionMode(screen()) !== initialMode && footer.waiting(false)) await waitForScreen()
+        }
+        // 暂存或清除换了输入版本，技能须按新版本重新核对。
+        await refresh(false, skill)
+        if (cancelled() || latest?.revision !== revision || !state.writable || (skill && !isTerminalChatSkill(text, latest.skills)) || latest.status?.source !== 'hook' ||
+          (latest.status.state !== 'idle' && latest.status.state !== 'done') ||
+          (rpc.screenSeq?.() ?? 0) <= seq || !emptied(screen())) throw new Error()
+        start = latest
+      }
       if (permission) {
         if (!initialMode || !state.canCyclePermission || initialMode !== state.permissionMode) throw new Error()
         const reached = await switchPermission(permission, initialMode, () => writeKey('cyclePermission'), cancelled)
@@ -2415,29 +2477,6 @@ export function createTerminalChat(
             latest.status.state !== 'idle' || !isTerminalChatSkill(text, latest.skills)) throw new Error()
           start = latest
         }
-      }
-      if (draft && state.canStashPrompt) {
-        const frame = await settledScreen(cancelled)
-        const seq = rpc.screenSeq?.()
-        if (cancelled() || state.blocked || !seq || claudePrompt(frame) !== draft || promptStashed(frame) !== false) throw new Error()
-        // 停止后退回或反复恢复的旧消息已在会话记录里，直接清除。其余内容可能是没写完的草稿，交给 CLI 暂存。
-        const sent = !!latest.clearSentPrompt && entries.some((entry) => entry.kind === 'user' && !entry.imageCount &&
-          !entry.bodyDigest && matchesPromptBody(draft, entry.text))
-        await writeInput(sent ? 'clearSentPrompt' : 'stashPrompt', undefined, seq)
-        const emptied = (lines: string[] | null) => claudePrompt(lines) === '' && (sent || !!promptStashed(lines))
-        // CLI 负责保存并在提交后恢复原文和光标。不自行清空、重建草稿或重复按 Ctrl+S。
-        const patience = screenPatience(3000)
-        while (!cancelled() && !state.blocked && patience.waiting(claudePrompt(screen()) === draft)) {
-          const next = screen()
-          if ((rpc.screenSeq?.() ?? 0) > seq && emptied(next)) break
-          await waitForScreen()
-        }
-        // 暂存或清除换了输入版本，技能须按新版本重新核对。
-        await refresh(false, skill)
-        if (cancelled() || latest?.revision !== revision || !state.writable || (skill && !isTerminalChatSkill(text, latest.skills)) || latest.status?.source !== 'hook' ||
-          (latest.status.state !== 'idle' && latest.status.state !== 'done') ||
-          (rpc.screenSeq?.() ?? 0) <= seq || !emptied(screen())) throw new Error()
-        start = latest
       }
       const initial = screen() ?? []
       const panelCommand = side ? text : command && /^\/(?:usage|compact|context)(?: |$)/u.test(text) ? text.split(' ', 1)[0] : undefined
@@ -2798,7 +2837,7 @@ export function createTerminalChat(
         // 空闲终端的手动输入不一定触发 Hook。输入框从空变为非空或清空时尽快刷新一次。
         if (visible && latest?.stashPrompt && latest.writable && !state.sending && !state.working && !state.blocked) {
           const prompt = claudePrompt(screen())
-          if (prompt !== null && (state.writable ? !!prompt : state.canStashPrompt && !prompt)) scheduleRead(50)
+          if (prompt !== null && (state.canStashPrompt ? !prompt : state.writable && !!prompt)) scheduleRead(50)
         }
         // 画面已经解析，只需合并一帧内的连续输出。预览仍由两次采样确认。
         if (state.working || state.blocked || liveCommand) scheduleSample(16)
@@ -2874,6 +2913,8 @@ export function createTerminalChat(
       return submit(text, { allowStash: true, images, onLateConfirmation, imagePreviews })
     },
     async resend(id, text, images = [], onLateConfirmation, imagePreviews) {
+      // 刚发出就停止的消息已由 CLI 自行撤回，清除输入框后直接发送。
+      if (state.canStashPrompt && returnedPrompt(claudePrompt(screen())) === id) rewoundTo = id
       if (rewoundTo !== id) {
         if (!state.canRewindTo || await submit('/rewind', { rewind: id }) !== true) return false
         rewoundTo = id
@@ -2911,9 +2952,20 @@ export function createTerminalChat(
     stopWaiting() { activeWait?.stop() },
     earlier: () => refresh(true),
     async loadSkills() {
-      if (disposed || !visible || state.sending || state.skillsLoading) return
+      // 工作目录可能在上一次读取途中变化，等它结束后再读，不能沿用旧目录的列表。
+      while (skillsLoad) await skillsLoad
+      if (disposed) return undefined
+      if (!visible || state.sending) {
+        skillsWanted = true
+        return state.skills
+      }
       update({ skillsLoading: true })
-      try { await refresh(false, true) } finally { update({ skillsLoading: false }) }
+      skillsLoad = refresh(false, true).finally(() => {
+        skillsLoad = undefined
+        update({ skillsLoading: false })
+      })
+      await skillsLoad
+      return state.skills
     },
     enqueue,
     replaceQueue(items, version) {

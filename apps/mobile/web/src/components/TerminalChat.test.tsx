@@ -1742,6 +1742,32 @@ async function attachPictures(...names: string[]) {
   })
 }
 
+it('技能可带图片发送；列表还没读到时先重读再发送', async () => {
+  const skills = [{ name: 'agent-cli-x', description: '', scope: 'user' as const }]
+  const send = vi.fn().mockResolvedValue(true)
+  let publish!: (value: TerminalChatState) => void
+  let loaded = false
+  const loadSkills = vi.fn(async () => {
+    if (!loaded) return undefined
+    publish({ ...state, skills })
+    return skills
+  })
+  createChat.mockImplementation((_rpc, _screen, push) => {
+    publish = push
+    return { start: () => push(state), send, loadSkills, dispose() {} }
+  })
+  await mount('chat')
+  flushXterm()
+  await attachPictures('a')
+  await act(() => editMessage('/agent-cli-x 10.25 [a.png] fix'))
+  loaded = true
+  await act(async () => button('发送').click())
+  const body = '/agent-cli-x 10.25 @"/work/pasted files/a.png" fix'
+  expect(send).toHaveBeenCalledExactlyOnceWith(body, undefined, expect.any(Function))
+  expect(chatInput().value).toBe('')
+  expect(host.textContent).not.toContain('请在终端中输入命令。')
+})
+
 it('等待发送期间重新输入的相同文字也作为新草稿保留', async () => {
   let resolve!: (sent: boolean) => void
   const send = () => new Promise<boolean>((done) => { resolve = done })
