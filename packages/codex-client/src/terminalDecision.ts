@@ -85,6 +85,11 @@ const planChoices: Record<string, () => string> = {
   'Yes, manually approve edits': () => t('批准，逐次确认编辑'),
 }
 
+// CLI 局部重绘后，「Yes」「No」右侧可能残留上一帧的一个字符。逗号引出限定语，有续行说明时选项并不完整，均保留原文。
+function withoutResidue({ label, description }: TerminalDecisionView['options'][number]): string {
+  return (!description && /^(Yes|No)\s*[^\s,]$/u.exec(label)?.[1]) || label
+}
+
 const dashes = /^\s*╌+\s*$/u
 
 /**
@@ -182,6 +187,7 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
       cancel: t('继续规划') }
   }
   if (!ask) {
+    for (const option of [options[0]!, options.at(-1)!]) option.label = withoutResidue(option)
     if (options[0]?.label !== 'Yes' || !/^No\b/u.test(options.at(-1)!.label) || options.some((o) => o.checked != null)) return
     options[0]!.label = t('允许本次操作')
     if (options.at(-1)!.label === 'No') options.at(-1)!.label = t('拒绝')

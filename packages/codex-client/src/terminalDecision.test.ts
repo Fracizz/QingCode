@@ -532,3 +532,21 @@ it('完整命令晚于面板到达时换上完整卡片，倒计时期间不再�
   expect(current.decision).toBe(card)
   chat.dispose()
 })
+
+it('审批选项行尾留有上一帧的单个字符时仍可在聊天里点选', () => {
+  // 取自实机截图：CLI 局部重绘后，「1. Yes」右侧残留一个「-」。
+  const rows = (yes: string, no: string) => [divider, ' Bash command', '  Run shell command', '╌'.repeat(195),
+    ' │ cd /d/code/demo; T="C:/Temp/scratchpad"', ' │ ls -la "$T"; rm -f "$T"/{seed.sql.gz,src.tgz}; ls "$T"', '╌'.repeat(195),
+    ' │ Dangerous rm operation on possibly-empty variable path: "$T"/{seed.sql.gz,src.tgz} (rewrite it as "${T:?}"/{seed.sql.gz,src.tgz} or use a literal path)',
+    ' ⚠ Claude Code will automatically block this request in 1:51, to avoid holding up an unattended session',
+    ' Do you want to proceed?', ' ❯ 1. ' + yes, '   2. ' + no, ' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel']
+  const data = page('permission')
+  const clean = view(rows('Yes', 'No'), data)!
+  expect(clean.options.map(({ value, label }) => [value, label])).toEqual([['1', '允许本次操作'], ['2', '拒绝']])
+  for (const [yes, no] of [['Yes-', 'No'], ['Yes', 'No-'], ['Yes   s', 'No  │']] as const) {
+    expect(view(rows(yes, no), data)).toEqual(clean)
+  }
+  // 限定语不是残留，不能简化成「允许本次操作」。
+  for (const yes of ['Yes,', 'Yes, and', 'Yes to all']) expect(view(rows(yes, 'No'), data)).toBeUndefined()
+  expect(view(rows('Yes-\n      for this session', 'No').flatMap((row) => row.split('\n')), data)).toBeUndefined()
+})
