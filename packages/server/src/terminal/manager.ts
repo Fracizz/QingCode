@@ -107,7 +107,6 @@ const FLUSH_DELAY_MS = 8
 /** 合并终端按键、分段粘贴等输入变化后通知聊天补读的间隔。 */
 const CHAT_NOTIFY_MS = 100
 const EXITED_RETENTION_MS = 10 * 60 * 1000
-const MAX_TERMINALS = 32
 /** 有 Agent 终端运行中时，按此间隔检查是否转为空闲。 */
 const ACTIVITY_TICK_MS = 1000
 /** 只有后台任务在跑时，多久读一次会话记录里新增的结束通知 */
@@ -186,7 +185,6 @@ export interface TerminalManagerOptions {
   flushDelayMs?: number
   /** 退出后保留缓冲供接回的时长 */
   retentionMs?: number
-  maxTerminals?: number
   bufferBytes?: number
   /** cwd 不存在或不是目录时抛 WorkspaceError */
   checkCwd?: (cwd: string) => Promise<void>
@@ -350,7 +348,6 @@ export class TerminalManager {
   private readonly randomId: () => string
   private readonly flushDelayMs: number
   private readonly retentionMs: number
-  private readonly maxTerminals: number
   private readonly bufferBytes: number | undefined
   private readonly checkCwd: (cwd: string) => Promise<void>
   private readonly agentLaunch: Partial<AgentLaunchDeps>
@@ -371,7 +368,6 @@ export class TerminalManager {
     this.randomId = options.randomId ?? (() => randomBytes(6).toString('hex'))
     this.flushDelayMs = options.flushDelayMs ?? FLUSH_DELAY_MS
     this.retentionMs = options.retentionMs ?? EXITED_RETENTION_MS
-    this.maxTerminals = options.maxTerminals ?? MAX_TERMINALS
     this.bufferBytes = options.bufferBytes
     this.checkCwd = options.checkCwd ?? defaultCheckCwd
     this.agentLaunch = options.agentLaunch ?? {}
@@ -412,7 +408,7 @@ export class TerminalManager {
     return count
   }
 
-  /** 仅用于升级。断线保活、终端数量上限等仍按实际存活进程计算。 */
+  /** 仅用于升级。断线保活等仍按实际存活进程计算。 */
   get blocksUpgrade(): boolean {
     if (this.opening.size) return true
     const now = this.now()
@@ -464,9 +460,6 @@ export class TerminalManager {
     const claimed = this.claimPrewarmed(req, ctx)
     if (claimed) return { ...claimed, created: true }
     // 从这里到 opening.set 之间不能有 await，否则同 termId 的并发 open 会各起一个终端。
-    if (this.activeCount >= this.maxTerminals) {
-      throw termError('term_limit', `同时运行的终端已达上限 ${this.maxTerminals}`)
-    }
     let id = req.termId ?? generateTermId(this.randomId)
     while (!req.termId && (this.terminals.has(id) || this.opening.has(id))) id = generateTermId(this.randomId)
     const pending = this.openRoamingOrSpawn(id, req)
@@ -1793,7 +1786,7 @@ export class TerminalManager {
   /** 领取同 cwd 同规格的存活隐藏终端；任何失败都返回 null，由 open 走正常 spawn。 */
   private claimPrewarmed(req: OpenRequest, ctx: WorkspaceContext): TermInfo | null {
     // 自定义 shell/args/env/backend 改变启动计划；from/fork 是一次性会话，都不领取。
-    if (this.stopped || this.activeCount >= this.maxTerminals) return null
+    if (this.stopped) return null
     if (req.shell !== undefined || req.args.length > 0 || Object.keys(req.env).length > 0 || req.backend !== 'auto') return null
     const spec = claimSpec(req.agent)
     if (!spec) return null

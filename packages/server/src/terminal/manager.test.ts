@@ -354,11 +354,11 @@ describe('TerminalManager', () => {
     expect(attached.chunks.map((c) => c.seq)).toEqual([3, 4])
   })
 
-  it('终端数上限、启动失败不占位、cwd 校验错误原样返回', async () => {
-    const m = makeManager({ maxTerminals: 1 })
+  it('不限制终端数、启动失败不占位、cwd 校验错误原样返回', async () => {
+    const m = makeManager()
     const a = makeCtx(1)
-    await m.open(req(), a.ctx)
-    expect(await codeOf(() => m.open(req(), a.ctx))).toBe('term_limit')
+    for (let i = 0; i < 40; i++) await m.open(req(), a.ctx)
+    expect(m.activeCount).toBe(40)
 
     const failing = makeManager({
       resolveBackend: async () => {
