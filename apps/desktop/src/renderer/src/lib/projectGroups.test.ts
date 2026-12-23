@@ -50,6 +50,8 @@ describe('用已有项目组成项目组', () => {
   it('跨盘符没有公共目录', () => {
     expect(commonParentPath(['C:\\work\\a', 'D:\\work\\b'])).toBeNull()
     expect(projectGroupDraft(['C:\\work\\a', 'D:\\work\\b'])).toEqual({ ok: false, reason: 'noCommonParent' })
+    expect(commonParentPath(['/C:/work/a', '/D:/work/b'])).toBeNull()
+    expect(commonParentPath(['/D:/a', '/D:/b'])).toBe('/D:')
   })
 
   it('少于两个项目或项目互相包含时不能组成', () => {

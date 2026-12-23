@@ -979,6 +979,7 @@ export default {
   '分别添加': 'Separately',
   '只添加此目录': 'This folder only',
   '勾选的仓库会加入项目组，已在组内的仓库保持不变。': 'Checked repositories join the group. Repositories already in the group stay as they are.',
+  '已添加的项目默认不勾选，勾选后会移到这个项目组下面。': 'Projects you already added are unchecked by default. Check one to move it into this group.',
   '要添加的仓库': 'Repositories to add',
   '仓库较多，只列出了前 {count} 个。': 'Too many repositories. Only the first {count} are listed.',
   '信任选择只用于新加入的项目，已添加的项目保持原来的信任状态。未信任的项目不能启动运行配置，Agent 只能以「请求批准」模式工作。': 'Your trust choice applies only to newly added projects. Existing projects keep their trust setting. Untrusted projects cannot start run configurations, and agents can only work in Ask for approval mode.',

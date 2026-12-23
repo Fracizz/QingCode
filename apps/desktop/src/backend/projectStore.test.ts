@@ -236,6 +236,7 @@ describe('项目组', () => {
     expect(isPathWithin('D:\\Code', 'd:\\code\\fe')).toBe(true)
     expect(isPathWithin('D:\\', 'D:\\code')).toBe(true)
     expect(isPathWithin('D:\\code', 'D:\\codex')).toBe(false)
+    expect(isPathWithin('D:\\code', '/D:/code/api')).toBe(true)
   })
 
   it('导入时保存项目组和成员，已有项目沿用 ID、信任和打开时间', () => {

@@ -534,7 +534,7 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
   }
 })
 
-it('选中包含多个仓库的目录时可作为项目组导入，成员显示在项目组下面', async () => {
+it.each([false, true])('选中包含多个仓库的目录时可作为项目组导入，其中已有项目（%s）时默认只添加新仓库', async (hasProject) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const originalTargets = useTargets.getState()
@@ -545,9 +545,17 @@ it('选中包含多个仓库的目录时可作为项目组导入，成员显示�
   const stored = Object.entries(localStorage)
   const rpc = vi.mocked(call)
   const fallback = rpc.getMockImplementation()!
-  let projects: Project[] = []
+  let projects: Project[] = hasProject
+    ? [{ id: 'api', targetId: LOCAL_TARGET.id, name: 'api', path: '/projects/api', lastOpenedAt: 1, trusted: true }]
+    : []
   rpc.mockClear().mockImplementation(async (method, params) => {
     const request = params as { method?: string; params?: { path?: string } } | undefined
+    if (method === 'projects.save') {
+      const input = params as Pick<Project, 'targetId' | 'path' | 'trusted'>
+      const saved: Project = { ...input, id: 'web', name: 'web', lastOpenedAt: 2 }
+      projects = [...projects, saved]
+      return saved
+    }
     if (method === 'server.req' && request?.method === 'fs.findRepos') {
       return { path: '/projects', isRepo: false, truncated: false, repos: [
         { path: '/projects/api', name: 'api', depth: 1 },
@@ -590,6 +598,12 @@ it('选中包含多个仓库的目录时可作为项目组导入，成员显示�
     const groupDialog = dialog('添加项目组？')
     expect(groupDialog.textContent).toContain('api')
     await act(() => button(groupDialog, '信任').click())
+    if (hasProject) {
+      expect(rpc.mock.calls.filter(([method]) => method === 'projects.importGroup')).toEqual([])
+      expect(rpc.mock.calls.filter(([method]) => method === 'projects.save').map(([, params]) => params))
+        .toEqual([expect.objectContaining({ path: '/projects/web' })])
+      return
+    }
     expect(rpc).toHaveBeenCalledWith('projects.importGroup', {
       targetId: LOCAL_TARGET.id, path: '/projects', trusted: true, memberPaths: ['/projects/api', '/projects/web'],
     })
