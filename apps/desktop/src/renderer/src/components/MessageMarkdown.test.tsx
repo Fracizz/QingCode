@@ -6,6 +6,7 @@ import * as markdownWorker from '@qn/codex-client/browser/markdownWorker'
 import { subscribeOpen } from '../features/workspace/openers'
 import { useSettingsDialog } from '../features/settings/dialogState'
 import { serverCall } from '../features/workspace/serverCall'
+import * as imageClipboard from '../features/composer/imageClipboard'
 import * as clipboard from '../lib/clipboard'
 import { browserPreviewScope, closeBrowserPreview, useBrowserPreview } from '../store/browserPreview'
 import { ReplyMarkdown } from './MessageMarkdown'
@@ -333,6 +334,42 @@ it('对话图片右键可查看大图、复制和另存为，沙箱图片另存�
   expect(items.map((item) => item.textContent)).toEqual(['查看大图', '复制图片', '图片另存为…', '复制路径'])
   await act(() => items[2]!.click())
   expect(downloadFile).toHaveBeenCalledWith('ssh-target', '/mnt/data', '报告/侧栏 预览.png', false, undefined)
+})
+
+it('看图窗口右键菜单挂在弹窗内，可复制和按原文件另存，方向键不翻页', async () => {
+  vi.mocked(serverCall).mockResolvedValue(imageFile)
+  const downloadFile = vi.fn(async () => true)
+  vi.stubGlobal('qn', { downloadFile })
+  const copy = vi.spyOn(imageClipboard, 'copyImage').mockResolvedValue(true)
+  const proto = HTMLDialogElement.prototype
+  const show = Object.getOwnPropertyDescriptor(proto, 'showModal')
+  Object.defineProperty(proto, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true } })
+  try {
+    await act(() => root.render(<TooltipProvider><ReplyMarkdown text={`${markdown}\n\n${markdown}`} streaming={false} /></TooltipProvider>))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!.click())
+    const dialog = host.querySelector('dialog[open]')!
+    const openMenu = async () => {
+      await act(() => {
+        dialog.querySelector('img')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+      })
+      return [...dialog.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    }
+    const items = await openMenu()
+    expect(items.map((item) => item.textContent)).toEqual(['复制图片', '图片另存为…', '复制路径'])
+    await act(() => {
+      items[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    expect(dialog.querySelector('[aria-label="图片位置"]')?.textContent).toBe('1 / 2')
+    await act(async () => items[0]!.click())
+    expect(copy.mock.lastCall![0].src).toBe(imageUrl)
+    expect(dialog.querySelector('header [role="status"]')?.textContent).toBe('已复制图片')
+    await act(async () => (await openMenu())[1]!.click())
+    expect(downloadFile).toHaveBeenCalledWith('ssh-target', '/mnt/data', '报告/侧栏 预览.png', false, undefined)
+  } finally {
+    host.querySelector('dialog')?.removeAttribute('open')
+    if (show) Object.defineProperty(proto, 'showModal', show)
+    else Reflect.deleteProperty(proto, 'showModal')
+  }
 })
 
 it('Mermaid 在流式阶段保留代码，完成后渲染，仍能切回原文', async () => {

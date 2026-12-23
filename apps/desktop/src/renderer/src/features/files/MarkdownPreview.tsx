@@ -9,13 +9,14 @@ import { addMarkdownSourceLines, scrollToMarkdownLine } from '@qn/codex-client/b
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
 import { CodeBlock } from '../../components/CodeBlock'
 import { MarkdownTable, MarkdownTaskCheckbox } from '../../components/MarkdownElements'
+import { ImageMenuItems, saveImageUrl } from '../../components/ImageMenu'
 import { MermaidBlock } from '../../components/MermaidBlock'
 import { copyText } from '../../lib/clipboard'
 import { cn } from '../../lib/cn'
 import { langFromClassName } from '../../lib/highlight'
 import { addHeadingIds } from '@qn/codex-client/browser/markdownHeadings'
 import { openFile } from '../workspace/openers'
-import { parseFileHref } from './fileLinks'
+import { basename, parseFileHref } from './fileLinks'
 import { createMarkdownLink, qnUrlTransform } from './integrations'
 import { CopyLinkTextItem, LinkMenuItems } from './LinkMenu'
 import { MarkdownFileImage } from './MarkdownFileImage'
@@ -70,7 +71,7 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
   onViewSource: () => void
 }) {
   const preview = useRef<HTMLDivElement>(null)
-  const [menu, setMenu] = useState({ selection: '', href: '', label: '', reference: '' })
+  const [menu, setMenu] = useState({ selection: '', href: '', label: '', reference: '', image: null as { src: string; label: string; path?: string } | null })
   const addedToChat = useRef(false)
   const located = useRef<string | number>(undefined)
   useLayoutEffect(() => {
@@ -122,6 +123,7 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
             const withinPreview = selection && !selection.isCollapsed &&
               event.currentTarget.contains(selection.anchorNode) && event.currentTarget.contains(selection.focusNode)
             const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+            const image = event.target instanceof HTMLImageElement ? event.target : null
             const lines = withinPreview && referencePath ? markdownSelectionLines(selection.getRangeAt(0)) : null
             const reference = lines
               ? `${referencePath}#L${lines.start}${lines.start === lines.end ? '' : `-L${lines.end}`}`
@@ -131,6 +133,10 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
               href: link?.getAttribute('href') ?? '',
               label: link?.textContent?.trim() ?? '',
               reference,
+              // 外站图片受跨域限制，无法复制或直接另存。
+              image: image?.src.startsWith('data:')
+                ? { src: image.src, label: image.alt || t('图片'), path: image.dataset.qnImagePath }
+                : null,
             })
           }}
           className="qn-scroll qn-markdown qn-file-preview min-w-0 flex-1 overflow-auto wrap-anywhere px-4 py-3 group-has-[[data-qn-outline]]/markdown:pr-11 @2xl:group-has-[[data-qn-outline-open]]/markdown:pr-4 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
@@ -145,6 +151,11 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
       <ContextMenuContent aria-label={t('Markdown 预览操作')} onCloseAutoFocus={(event) => {
         if (addedToChat.current) event.preventDefault()
       }}>
+        {menu.image && <>
+          <ImageMenuItems {...menu.image} onSave={menu.image.path
+            ? () => saveImageUrl(menu.image!.src, basename(menu.image!.path!)) : undefined} />
+          <ContextMenuSeparator />
+        </>}
         <ContextMenuItem icon={<MessageSquarePlus size={14} />} disabled={!menu.reference} onSelect={() => {
           if (menu.reference) addedToChat.current = onAddReference(menu.reference)
         }}>{t('添加到对话')}</ContextMenuItem>

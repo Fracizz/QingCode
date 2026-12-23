@@ -136,6 +136,11 @@ it('相对路径图片从文档所在目标机读取，刷新后更新，读取�
     const image = host.querySelector('a img')!
     expect(image.getAttribute('src')).toBe('data:image/png;base64,AAAA')
     expect(host.textContent).toContain('缺失（图片加载失败）')
+    // 图片外层有链接时，图片操作与链接操作同时提供。
+    const labels = () => [...host.querySelectorAll('button')].map((button) => button.textContent)
+    expect(labels()).not.toContain('复制图片')
+    await act(() => image.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+    expect(labels()).toEqual(expect.arrayContaining(['复制图片', '图片另存为…', '复制路径', '打开文件']))
     content = 'BBBB'
     await render(2)
     expect(host.querySelector('a img')).toBe(image)

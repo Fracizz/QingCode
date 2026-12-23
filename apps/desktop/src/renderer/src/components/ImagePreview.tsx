@@ -1,14 +1,15 @@
 import { t } from '@qn/codex-client'
 import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection } from '@qn/codex-client/browser/image-preview'
 import { Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, Maximize2, Minimize2, X } from 'lucide-react'
-import { createContext, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { copyImage } from '../features/composer/imageClipboard'
 import { useWindowScrim } from '../lib/theme'
+import { ImageMenu } from './ImageMenu'
 import { ResizeHandle } from './ResizeHandle'
 import { IconButton } from './ui'
 import { ZoomableImage } from './ZoomableImage'
 
-type PreviewImage = { src: string; alt: string; label: string }
+type PreviewImage = { src: string; alt: string; label: string; onSave?: () => void; path?: string }
 type ImageButtonRef = (button: HTMLButtonElement | null) => void
 type Size = { width: number; height: number }
 type CornerDrag = { pointerId: number; x: number; y: number; size: Size }
@@ -76,6 +77,14 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
   const resizeLabel = expanded ? t('还原图片预览窗口') : t('最大化图片预览窗口')
   const [measurements, setMeasurements] = useState<Partial<Record<number, Size>>>({})
   const size = measurements[index]
+  const [menuContainer, setMenuContainer] = useState<HTMLDialogElement | null>(null)
+  // 应用通知被模态弹窗遮住，右键操作的结果显示在标题栏。
+  const [notice, setNotice] = useState<{ index: number; text: string }>()
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(undefined), 2500)
+    return () => window.clearTimeout(timer)
+  }, [notice])
   const panelStyle = {
     '--qn-preview-image-width': size && `${size.width}px`,
     '--qn-preview-image-height': size && `${size.height}px`,
@@ -86,6 +95,7 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
   useLayoutEffect(() => {
     const dialog = dialogRef.current!
     dialog.showModal()
+    setMenuContainer(dialog)
     // 预览打开时先聚焦弹窗本身，按 Tab 再进入工具按钮。
     dialog.focus({ preventScroll: true })
     return () => { if (dialog.open) dialog.close() }
@@ -160,6 +170,8 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
       onKeyDown={(event) => {
         if (event.defaultPrevented || !multiple || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
             (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+        // 右键菜单打开时，方向键不翻页。
+        if (event.target instanceof Element && event.target.closest('[role="menu"]')) return
         event.preventDefault()
         event.stopPropagation()
         step(event.key === 'ArrowLeft' ? -1 : 1)
@@ -171,6 +183,7 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
             <ImageIcon size={14} aria-hidden />
           </span>
           <h2 className="min-w-0 flex-1 truncate text-ui font-semibold text-qn-text" data-qn-tip={image.alt}>{image.alt}</h2>
+          <span role="status" className="shrink-0 text-ui-xs text-qn-muted">{notice?.index === index ? notice.text : ''}</span>
           {size && <span className="hidden shrink-0 text-ui-xs text-qn-muted tabular-nums sm:inline">{size.width} × {size.height}</span>}
           <CopyPreviewButton key={index} imageRef={imageRef} />
           <IconButton label={resizeLabel} tooltip={false} data-qn-tip={resizeLabel} onClick={() => {
@@ -183,26 +196,31 @@ function ImagePreviewDialog({ images, index, onClose, onStep }: {
             <X size={16} aria-hidden />
           </IconButton>
         </header>
-        <ZoomableImage key={index} src={image.src} alt={image.alt} imageRef={imageRef} onBlankClick={onClose}
-          className="flex-auto overflow-hidden rounded-b-xl bg-qn-code" viewportClassName="flex-[1_1_var(--qn-preview-viewport-basis)]"
-          onImageLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) => {
-            if (!size && width && height) setMeasurements((current) => ({ ...current, [index]: { width, height } }))
-          }} actions={multiple && (
-            <div ref={navigation} tabIndex={-1} role="group" aria-label={t('切换图片')}
-              className="flex shrink-0 items-center gap-0.5">
-              <IconButton ref={previousButton} label={t('上一张图片')} tooltip={false} size="sm"
-                aria-disabled={index === 0} className="aria-disabled:opacity-40" onClick={() => step(-1)}>
-                <ChevronLeft size={16} aria-hidden />
-              </IconButton>
-              <output aria-label={t('图片位置')} className="min-w-9 px-1 text-center text-ui-xs font-medium text-qn-muted tabular-nums">
-                {index + 1} / {images.length}
-              </output>
-              <IconButton ref={nextButton} label={t('下一张图片')} tooltip={false} size="sm"
-                aria-disabled={index === images.length - 1} className="aria-disabled:opacity-40" onClick={() => step(1)}>
-                <ChevronRight size={16} aria-hidden />
-              </IconButton>
-            </div>
-          )} />
+        <ImageMenu src={image.src} label={image.alt} onSave={image.onSave} path={image.path} container={menuContainer}
+          notify={(text) => setNotice({ index, text })}>
+          <div className="contents">
+            <ZoomableImage key={index} src={image.src} alt={image.alt} imageRef={imageRef} onBlankClick={onClose}
+              className="flex-auto overflow-hidden rounded-b-xl bg-qn-code" viewportClassName="flex-[1_1_var(--qn-preview-viewport-basis)]"
+              onImageLoad={({ currentTarget: { naturalWidth: width, naturalHeight: height } }) => {
+                if (!size && width && height) setMeasurements((current) => ({ ...current, [index]: { width, height } }))
+              }} actions={multiple && (
+                <div ref={navigation} tabIndex={-1} role="group" aria-label={t('切换图片')}
+                  className="flex shrink-0 items-center gap-0.5">
+                  <IconButton ref={previousButton} label={t('上一张图片')} tooltip={false} size="sm"
+                    aria-disabled={index === 0} className="aria-disabled:opacity-40" onClick={() => step(-1)}>
+                    <ChevronLeft size={16} aria-hidden />
+                  </IconButton>
+                  <output aria-label={t('图片位置')} className="min-w-9 px-1 text-center text-ui-xs font-medium text-qn-muted tabular-nums">
+                    {index + 1} / {images.length}
+                  </output>
+                  <IconButton ref={nextButton} label={t('下一张图片')} tooltip={false} size="sm"
+                    aria-disabled={index === images.length - 1} className="aria-disabled:opacity-40" onClick={() => step(1)}>
+                    <ChevronRight size={16} aria-hidden />
+                  </IconButton>
+                </div>
+              )} />
+          </div>
+        </ImageMenu>
         {!expanded && panelBounds && (
           <>
             {RESIZE_EDGES.map(({ axis, direction, className }) => {

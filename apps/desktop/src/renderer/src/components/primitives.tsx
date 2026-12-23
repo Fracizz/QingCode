@@ -142,9 +142,11 @@ export function MenuSeparator({ className, ...props }: ComponentProps<typeof Dro
   return <DropdownMenu.Separator className={cn(menuSeparatorClass, className)} {...props} />
 }
 
-export function ContextMenuContent({ className, ...props }: ComponentProps<typeof ContextMenu.Content>) {
+export function ContextMenuContent({ className, container, ...props }: ComponentProps<typeof ContextMenu.Content> & {
+  container?: HTMLElement | null
+}) {
   return (
-    <ContextMenu.Portal>
+    <ContextMenu.Portal container={container}>
       <ContextMenu.Content className={cn(floatSurface, 'min-w-48 p-1', className)} {...props} />
     </ContextMenu.Portal>
   )

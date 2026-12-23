@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from '../../components/MermaidBlock'
-import { copyImageSource, saveImageUrl } from '../../components/MessageImage'
+import { copyImageSource, saveImageUrl } from '../../components/ImageMenu'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
 import { isHtmlPath, MAX_HTML_PREVIEW_BYTES, isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, projectPathKey, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
