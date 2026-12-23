@@ -38,7 +38,8 @@ import { captureTerminalForkTranscript, readTerminalModel, readTerminalTaskEnds,
 import { AUTO_COMPACT_DEFAULT_SINCE } from '../claude/contextWindows'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
 import type { StatusLineContext } from '../claude/statusLine'
-import { terminalSkills } from '../claude/skills'
+import type { ClaudeAgentsSkills } from '../claude/agentsSkills'
+import { terminalSkills, type SkillEntry } from '../claude/skills'
 import type { TermChatQueueSummary, TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
 import { ClaudeTerminalChat } from './terminalChat'
@@ -199,6 +200,8 @@ export interface TerminalManagerOptions {
   ensureRoamingDir?: (dir: string) => Promise<void>
   /** Claude 终端的状态 Hook 通道；不设则只靠 OSC 7501 与输出推断 */
   claudeHooks?: ClaudeHookChannel
+  /** 把 .agents/skills 以本地插件交给 Claude CLI；不设则只有 CLI 自己读取的技能 */
+  agentsSkills?: ClaudeAgentsSkills
   /** 读取 Claude CLI 版本，决定登记哪些 Hook（测试注入）；缺省按可执行文件探测并缓存 */
   claudeVersion?: (file: string | null) => Promise<string | undefined>
   /** 从指定回复分出 Claude 会话，返回新会话 id（测试注入）；缺省使用官方 SDK 的 forkSession */
@@ -266,6 +269,8 @@ interface Terminal {
   hookLease: ClaudeHookLease | null
   /** 本次启动探测到的 Claude CLI 版本；跨项目领取按它判断可用的斜杠命令 */
   claudeVersion?: string
+  /** 启动时经插件交给 CLI 的 .agents 技能；运行中不变，新增的技能要等下次启动 */
+  agentsSkills?: readonly SkillEntry[]
   chat?: ClaudeTerminalChat
   forkTranscript?: TerminalForkTranscript
   queue?: TerminalChatQueue
@@ -361,6 +366,7 @@ export class TerminalManager {
   private readonly ensureRoamingDir: (dir: string) => Promise<void>
   private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
   private readonly claudeHooks: ClaudeHookChannel | null
+  private readonly agentsSkills: ClaudeAgentsSkills | undefined
   private readonly claudeVersion: (file: string | null) => Promise<string | undefined>
   private readonly forkClaudeSession: ForkClaudeSession
   private readonly piVersion = createTerminalVersionProbe(undefined, wrapPiCommand)
@@ -380,6 +386,7 @@ export class TerminalManager {
     this.roamingDir = options.roamingDir
     this.ensureRoamingDir = options.ensureRoamingDir ?? defaultEnsureRoamingDir
     this.claudeHooks = options.claudeHooks ?? null
+    this.agentsSkills = options.agentsSkills
     this.claudeVersion = options.claudeVersion ?? createTerminalVersionProbe()
     this.forkClaudeSession = options.forkClaudeSession ?? defaultForkClaudeSession
     this.hibernateMs = options.hibernateMs ?? TERM_HIBERNATE_DEFAULT_MS
@@ -525,7 +532,7 @@ export class TerminalManager {
     const { term, chat } = this.chatTarget(params)
     const cwd = term.agentCwd ?? term.cwd
     const skills = params.includeSkills && AGENT_CAPABILITIES.claude.terminalChatSkills
-      ? await terminalSkills(cwd, chat.configDir) : undefined
+      ? await terminalSkills(cwd, chat.configDir, term.agentsSkills) : undefined
     let file: string | undefined
     let children: string | undefined
     const readOwnTranscript = () => {
@@ -893,6 +900,8 @@ export class TerminalManager {
     const effortStatusSince = AGENT_CAPABILITIES.claude.terminalEffortStatusSince
     const stopTaskSince = AGENT_CAPABILITIES.claude.terminalStopTaskSince
     const rewindToSince = AGENT_CAPABILITIES.claude.terminalRewindToSince
+    const agentsPlugin = agent?.kind === 'claude'
+      ? await this.agentsSkills?.plugin(version, req.cwd, [], agent.runtime?.claudeConfigDir ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR) : undefined
     // 启动快时 SessionStart 可能先于 spawn 返回，聊天输入仍需这次会话确认。
     let startup: ClaudeHookEvent | undefined
     let hookTarget: Terminal | null = null
@@ -917,8 +926,8 @@ export class TerminalManager {
         })
       }
       const cliArgs = prewarmEntry?.cliArgs ?? []
-      const extras = hookLease || restart || cliArgs.length ? {
-        args: [...(hookLease?.args ?? []), ...cliArgs, ...(restart ? ['--dangerously-skip-permissions'] : [])],
+      const extras = hookLease || agentsPlugin || restart || cliArgs.length ? {
+        args: [...(hookLease?.args ?? []), ...(agentsPlugin ? ['--plugin-dir', agentsPlugin.dir] : []), ...cliArgs, ...(restart ? ['--dangerously-skip-permissions'] : [])],
         env: hookLease?.env ?? {}, markClaudeExit: agent?.kind === 'claude',
       } : undefined
       const presetId = restart?.sessionId
@@ -1011,6 +1020,7 @@ export class TerminalManager {
       forkTranscript,
       hookLease,
       ...(version ? { claudeVersion: version } : {}),
+      ...(agentsPlugin ? { agentsSkills: agentsPlugin.skills } : {}),
       statusKey: '',
       lastActiveAt: this.now(),
       urls: new LocalUrlTracker(),
@@ -1924,6 +1934,12 @@ export class TerminalManager {
   private async openRoamingOrSpawn(id: string, req: OpenRequest): Promise<Terminal> {
     let candidate = this.roamingCandidate(req)
     if (!candidate || this.roamingWaiters.has(candidate.spec)) return this.spawn(id, req)
+    // 插件只在启动时加载，跨项目预热的 CLI 没有目标项目的 .agents 技能，改为在项目里直接启动。
+    if (this.agentsSkills && req.agent?.kind === 'claude') {
+      if (await this.agentsSkills.hasProjectSkills(req.cwd)) return this.spawn(id, req)
+      candidate = this.roamingCandidate(req)
+      if (!candidate || this.roamingWaiters.has(candidate.spec)) return this.spawn(id, req)
+    }
     const reserved = this.reserveRoaming(candidate)
     if (reserved) return this.relocateOrSpawn(id, req, reserved)
     // 新终端聊天直接启动项目里的 CLI，避免等跨项目预热超时后才启动。

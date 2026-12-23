@@ -104,6 +104,8 @@ export type AgentCapabilities = {
   terminalForkFromReply?: boolean
   /** 新建终端会话可用 --effort 指定本次会话思考强度的最低已验证 CLI 版本。 */
   terminalEffortFlagSince?: string
+  /** Agent 不读 `.agents/skills` 时，由 server 以本地插件补上的最低已验证 CLI 版本；Codex 和 pi 自行读取，不声明。 */
+  agentsSkillsSince?: string
 }
 
 export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
@@ -128,7 +130,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortCommand: true, terminalEffortStatusSince: '2.1.304', terminalStopTaskSince: '2.1.353', terminalFastMode: true,
     terminalCommandPicker: true, terminalChatQueue: true,
     terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalPromptStash: true, terminalForkNameSince: '2.1.76', terminalForkFromReply: true,
-    terminalEffortFlagSince: '2.1.346',
+    terminalEffortFlagSince: '2.1.346', agentsSkillsSince: '2.1.356',
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TermPrewarmParams } from '@qn/protocol/src/workspace'
 import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
+import type { ClaudeAgentsSkills } from '../claude/agentsSkills'
 import type { ClaudeHookChannel } from './claudeHookServer'
 import type { ClaudeHookEvent } from './claudeHookStatus'
 import type { OpenRequest, PrewarmRequest } from './logic'
@@ -174,6 +175,7 @@ function makeManager(
   ensureRoamingDir: (dir: string) => Promise<void> = async () => {},
   windows = false,
   cliVersion = '2.1.340',
+  agentsSkills?: ClaudeAgentsSkills,
 ): TerminalManager {
   const backend: PtyBackendImpl = {
     name: windows ? 'conpty' : 'python',
@@ -195,6 +197,7 @@ function makeManager(
     roamingDir: DIR,
     ensureRoamingDir,
     ...(hooks ? { claudeHooks: hooks, claudeVersion: async () => cliVersion } : {}),
+    ...(agentsSkills ? { agentsSkills } : {}),
   })
 }
 
@@ -344,6 +347,22 @@ describe('TerminalManager 跨项目预热', () => {
     expect(m.list().terminals[0]?.agent?.newChat).toBe(true)
     handlers[0]!({ name: 'SessionStart', source: 'resume', sessionId: 'existing' })
     expect(m.list().terminals[0]?.agent).toEqual({ kind: 'claude', sessionId: 'existing' })
+  })
+
+  it.each([true, false])('目标项目带 .agents 技能（%s）时在项目里直接启动，否则照常领取', async (hasSkills) => {
+    const agentsSkills = { plugin: async () => undefined, hasProjectSkills: async () => hasSkills } as unknown as ClaudeAgentsSkills
+    const m = makeManager(undefined, undefined, false, undefined, agentsSkills)
+    m.prewarm(declare())
+    await advance(0)
+    const warm = ptys[0]!
+    warm.onSubmit = () => MOVED_A
+    await warmUp(warm)
+    const opened = m.open(req({ cwd: '/a' }), makeCtx())
+    await advance(ROAMING_SUBMIT_DELAY_MS)
+    const result = await opened
+    expect(result.prewarmed === true).toBe(!hasSkills)
+    expect(ptys.some((pty) => pty.options.cwd === '/a')).toBe(hasSkills)
+    expect(warm.written).toEqual(hasSkills ? [] : ['/cd /a', '\r'])
   })
 
   it('按手机的模型与强度声明后，同规格的新建聊天直接领取', async () => {

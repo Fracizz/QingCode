@@ -31,6 +31,7 @@ import { CodexHost, isCodexAvailable } from './codexHost'
 import { applyAgentEnv, installShim, newAgentToken } from './agentctl/env'
 import { AGENT_REQ_METHODS } from './agentctl/policy'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
+import { ClaudeAgentsSkills } from './claude/agentsSkills'
 import { ClaudeBridge, createClaudeHost, CLAUDE_CHAT_UNAVAILABLE, metadataMethod, UNAVAILABLE } from './claude/bridge'
 import { statusLineContext } from './claude/statusLine'
 import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
@@ -274,7 +275,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     }
     if (agent === 'pi') return createPiHost(hub, hostOptions)
     return options.createClaudeHost?.(hub)
-      ?? createClaudeHost(hub, hostOptions)
+      ?? createClaudeHost(hub, { ...hostOptions, agentsSkills: new ClaudeAgentsSkills() })
   }
   const hosts: Record<AgentKind, AgentHost> = {
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),

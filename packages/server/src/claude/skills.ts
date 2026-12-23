@@ -146,7 +146,7 @@ async function readDirents(dir: string): Promise<import('node:fs').Dirent[]> {
   }
 }
 
-async function scanSkillDirs(
+export async function scanSkillDirs(
   root: string,
   scope: 'user' | 'repo',
   entries: SkillEntry[],
@@ -223,9 +223,9 @@ export async function scanSkills(cwd: string, home: string = homedir(), extraDir
 }
 
 /** 终端只展示用户能点选的命令。先按名称去重，避免用同名低优先级文件绕过禁止手动调用的声明。 */
-export async function terminalSkills(cwd: string, configDir?: string): Promise<TerminalChatSkill[]> {
+export async function terminalSkills(cwd: string, configDir?: string, agentsSkills: readonly SkillEntry[] = []): Promise<TerminalChatSkill[]> {
   const { skills } = await scanSkills(cwd, undefined, [], configDir)
-  return skills.filter(({ name, userInvocable }) =>
+  return [...skills, ...agentsSkills].filter(({ name, userInvocable }) =>
     userInvocable !== false && isTerminalSkillName(name) && !isLocalSlashCommand('/' + name),
   ).slice(0, 512).map(({ name, description, scope, argumentHint, modelInvocable }) => ({
     name, description, scope, ...(argumentHint ? { argumentHint } : {}), multilineArgs: true as const,
@@ -239,7 +239,9 @@ export class SkillsCatalog {
 
   constructor(private readonly home: string = homedir()) {}
 
-  async list(cwds: string[], forceReload = false, extrasFor: (cwd: string) => string[] = () => []): Promise<Json> {
+  /** agentsFor 返回经插件交给 Claude 的 `.agents/skills`，名称已带前缀，与扫描结果一起缓存。 */
+  async list(cwds: string[], forceReload = false, extrasFor: (cwd: string) => string[] = () => [],
+    agentsFor: (cwd: string, extras: string[]) => Promise<readonly SkillEntry[]> = async () => []): Promise<Json> {
     const data: Json[] = []
     for (const cwd of cwds) {
       const extras = extrasFor(cwd)
@@ -247,7 +249,8 @@ export class SkillsCatalog {
       const key = [cwd, ...extras].join('\0')
       let result = forceReload ? undefined : this.cache.get(key)
       if (!result) {
-        result = await scanSkills(cwd, this.home, extras)
+        const scanned = await scanSkills(cwd, this.home, extras)
+        result = { ...scanned, skills: [...scanned.skills, ...await agentsFor(cwd, extras)] }
         this.cache.set(key, result)
       }
       data.push({

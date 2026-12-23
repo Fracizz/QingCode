@@ -9,6 +9,7 @@ import type { OpenRequest } from './logic'
 import { TerminalManager } from './manager'
 import { PROGRAM_STATUS_QUERY_REPLY } from './programStatus'
 import type { TermActivityEvt, TermUrlEvt } from './types'
+import type { ClaudeAgentsSkills } from '../claude/agentsSkills'
 import type { ClaudeHookChannel } from './claudeHookServer'
 import { parseClaudeHookBody, type ClaudeHookEvent } from './claudeHookStatus'
 import { parseChatInput } from './terminalChat'
@@ -338,7 +339,7 @@ describe('本地地址检测', () => {
 })
 
 describe('Claude 状态 Hook', () => {
-  function hookManager(options: { hibernateMs?: number; version?: string; sessionId?: string; forkClaudeSession?: () => Promise<string> } = {}) {
+  function hookManager(options: { agentsSkills?: ClaudeAgentsSkills; hibernateMs?: number; version?: string; sessionId?: string; forkClaudeSession?: () => Promise<string> } = {}) {
     const handlers: Array<(event: ClaudeHookEvent) => void> = []
     const released: number[] = []
     const versions: Array<string | undefined> = []
@@ -374,6 +375,7 @@ describe('Claude 状态 Hook', () => {
       agentLaunch: { newSessionId: () => options.sessionId ?? 'session-1', resolveExecutable: () => '/usr/bin/claude' },
       claudeHooks: channel,
       claudeVersion: async (file) => (file === '/usr/bin/claude' ? options.version ?? '2.1.337' : undefined),
+      ...(options.agentsSkills ? { agentsSkills: options.agentsSkills } : {}),
       ...(options.hibernateMs !== undefined ? { hibernateMs: options.hibernateMs } : {}),
       ...(options.forkClaudeSession ? { forkClaudeSession: options.forkClaudeSession } : {}),
     })
@@ -1750,6 +1752,26 @@ describe('Claude 状态 Hook', () => {
     expect((await manager.chatRead(binding)).writable).toBe(false)
     handlers[0]!({ name: 'SessionStart', sessionId: 'session-2' })
     await expect(manager.chatRead(binding)).rejects.toThrow()
+    manager.shutdown()
+  })
+
+  it('.agents 技能经 --plugin-dir 交给 Claude CLI，并列入聊天技能；Codex 不受影响', async () => {
+    const plugin = vi.fn(async () => ({
+      dir: '/state/agents-plugin',
+      skills: [{ name: 'agents:deploy', description: '发布', path: '/x/deploy/SKILL.md', scope: 'repo' as const }],
+    }))
+    const agentsSkills = { plugin, hasProjectSkills: async () => true } as unknown as ClaudeAgentsSkills
+    const { manager, handlers } = hookManager({ agentsSkills, version: '2.1.356' })
+    const { ctx } = makeCtx(1)
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), ctx)
+    expect(ptys[0]!.options.args.at(-1)?.replace(/['&]/g, '')).toContain('--settings /tmp/hooks.json --plugin-dir /state/agents-plugin --session-id session-1')
+    handlers[0]!({ name: 'SessionStart', sessionId: 'session-1' })
+    const read = await manager.chatRead({ termId, sessionId: 'session-1', includeSkills: true })
+    expect(read.skills).toContainEqual(expect.objectContaining({ name: 'agents:deploy', scope: 'repo' }))
+
+    await manager.open(req({ agent: { kind: 'codex' } }), ctx)
+    expect(plugin).toHaveBeenCalledTimes(1)
+    expect(ptys[1]!.options.args.at(-1)).not.toContain('--plugin-dir')
     manager.shutdown()
   })
 

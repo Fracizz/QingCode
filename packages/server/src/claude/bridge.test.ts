@@ -12,6 +12,7 @@ import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
 import type { Json } from '../agentV2'
 import { ProjectExtraDirs } from '../projectDirs'
+import type { ClaudeAgentsSkills } from './agentsSkills'
 
 const mockSdk = vi.hoisted(() => ({ query: vi.fn<ClaudeDeps['query']>() }))
 vi.mock('@anthropic-ai/claude-agent-sdk', () => mockSdk)
@@ -152,6 +153,7 @@ function harness(options: {
   idleTimeoutMs?: number
   commands?: unknown[]
   extraDirs?: ProjectExtraDirs
+  agentsSkills?: ClaudeAgentsSkills
 } = {}): Harness {
   const sent: Harness['sent'] = []
   const recv: Harness['recv'] = []
@@ -197,6 +199,7 @@ function harness(options: {
     },
     idleTimeoutMs: options.idleTimeoutMs ?? 60_000,
     extraDirs: options.extraDirs,
+    agentsSkills: options.agentsSkills,
   })
   return { bridge, sent, recv, events, queries }
 }
@@ -2189,6 +2192,21 @@ describe('Claude 会话空闲状态', () => {
     } finally {
       h.bridge.shutdown()
       rmSync(extra, { recursive: true, force: true })
+    }
+  })
+
+  it('.agents 技能以本地插件交给 SDK，并出现在技能列表中', async () => {
+    const skill = { name: 'agents:deploy', description: '发布', path: '/work/.agents/skills/deploy/SKILL.md', scope: 'repo' as const }
+    const plugin = vi.fn(async () => ({ dir: '/state/agents-plugin', skills: [skill] }))
+    const h = harness({ agentsSkills: { plugin } as unknown as ClaudeAgentsSkills })
+    try {
+      const { query } = await startedTurn(h)
+      expect(query.options?.plugins).toEqual([{ type: 'local', path: '/state/agents-plugin' }])
+      request(h, 'r-agents-skills', 'skills/list', { cwds: ['/definitely/not/here'] })
+      const [entry] = ((await response(h, 'r-agents-skills')).result as { data: { skills: Json[] }[] }).data
+      expect(entry?.skills).toContainEqual(expect.objectContaining({ name: 'agents:deploy', path: skill.path, enabled: true }))
+    } finally {
+      h.bridge.shutdown()
     }
   })
 

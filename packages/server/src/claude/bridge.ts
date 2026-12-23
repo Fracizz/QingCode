@@ -43,6 +43,7 @@ import {
 import { ClaudeModelCatalog } from './modelCatalog'
 import { probeClaudeModels } from './modelProbe'
 import { recentClaudeModels } from './recentModels'
+import type { ClaudeAgentsSkills } from './agentsSkills'
 import { commandMetadata, SkillsCatalog } from './skills'
 import type { ProjectExtraDirs } from '../projectDirs'
 import { isolatedClaudeSessionReader, type ClaudeSessionReader, type IsolatedClaudeSessionReader } from './sessionReader'
@@ -128,6 +129,8 @@ export interface ClaudeBridgeOptions {
   probeModels?: (directory?: string) => Promise<unknown[]>
   /** 目标机保存的项目附加目录，按会话 cwd 交给 additionalDirectories。 */
   extraDirs?: ProjectExtraDirs
+  /** 把 .agents/skills 以本地插件交给 Claude；不设则只有 Claude 自己读取的技能。 */
+  agentsSkills?: ClaudeAgentsSkills
 }
 
 interface BridgeSession extends ClaudeHistorySession {
@@ -736,7 +739,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   }
 
   private async listSkills(scope: ClaudeScope, cwds: string[], force: boolean): Promise<Json> {
-    if (!scope.directory) return this.skills.list(cwds, force, (cwd) => this.options.extraDirs?.dirsFor(cwd) ?? [])
+    if (!scope.directory) return this.skills.list(cwds, force, (cwd) => this.options.extraDirs?.dirsFor(cwd) ?? [],
+      async (cwd, extras) => (await this.options.agentsSkills?.plugin(this.claude?.version, cwd, extras))?.skills ?? [])
     // 自定义配置的技能通过用户已打开的 query 枚举，避免直接读配置目录或后台启动会话。
     const data = await Promise.all(cwds.map(async (cwd) => {
       const query = [...scope.sessions.values()].find((session) =>
@@ -1168,9 +1172,14 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     }
     // 附加目录只在启动 Claude 进程时生效，设置变化后由下次启动的会话使用。
     const extraDirs = this.options.extraDirs?.dirsFor(session.meta.cwd) ?? []
+    const agentsPlugin = await this.options.agentsSkills?.plugin(this.claude?.version, session.meta.cwd, extraDirs, session.scope.directory || undefined)
+    if (this.isClosed) throw new AgentHostError('agent_unavailable', 'Agent 已退出')
+    // 等待期间另一个请求可能已经启动了本会话的进程。
+    if (session.query && session.input) return
     const options: Options = {
       ...queryOverrides(settings),
       cwd: session.meta.cwd,
+      ...(agentsPlugin ? { plugins: [{ type: 'local' as const, path: agentsPlugin.dir }] } : {}),
       ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}),
       includePartialMessages: true,
       // 官方回显可在引导被取用时返回原 UUID，常规轮次的回复可能要等到 result 才带这个 UUID。
