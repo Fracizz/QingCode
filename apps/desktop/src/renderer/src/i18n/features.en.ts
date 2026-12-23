@@ -761,6 +761,7 @@ export default {
   '正在加载终端…': 'Loading terminal…',
   '读取终端列表失败': 'Failed to list terminals',
   '此目标的 Server 版本不支持终端，请更新目标 Server 后重新连接。': 'This target’s server version does not support terminals. Update the target server and reconnect.',
+  '此目标暂不支持终端聊天，消息已保留在新对话草稿中': 'This target does not support terminal chat yet. Your message is still in the new chat draft.',
   '新建终端失败': 'Failed to create a terminal',
   '关闭终端失败': 'Failed to close the terminal',
   '关闭终端？': 'Close terminal?',

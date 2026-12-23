@@ -756,7 +756,7 @@ it('终端标签从当前运行的会话创建分支，使用切换后的 ID 并
   }
 })
 
-it('排队消息「新对话继续」在分支终端就绪后自动发送一次，未就绪时先显示在输入框', async () => {
+it.each(['排队消息', '欢迎页首条消息', '旧目标首条消息'])('%s在终端就绪后自动发送一次，未就绪时先显示在输入框', async (source) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const codex = useCodex.getState()
@@ -768,7 +768,7 @@ it('排队消息「新对话继续」在分支终端就绪后自动发送一次�
   const scope = terminalScope(targetId, cwd)
   const info: TermInfo = {
     termId: 'forked-chat', cwd, shell: '/bin/sh', args: [], pid: 1, backend: 'python', supportsResize: true,
-    alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, terminalChat: true,
+    alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, terminalChat: source !== '旧目标首条消息',
     agent: { kind: 'claude', sessionId: 'forked-session', from: 'source', fork: true },
   }
   request.mockImplementation(async (_target, method) => method === 'term.list' ? { terminals: [] } : method === 'term.open' ? info : {})
@@ -793,9 +793,18 @@ it('排队消息「新对话继续」在分支终端就绪后自动发送一次�
   const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')
   try {
     await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
-    await act(() => openAgentTerminal(targetId, cwd, { kind: 'claude', from: 'source', fork: true }, undefined,
-      { draft: '接着做下一步', draftFiles: [], initialView: 'chat' }))
+    const onAccepted = vi.fn()
+    await act(() => openAgentTerminal(targetId, cwd, { kind: 'claude', from: 'source', fork: true }, undefined, source === '排队消息'
+      ? { draft: '接着做下一步', draftFiles: [], initialView: 'chat' }
+      : { firstMessage: { draft: { text: '接着做下一步', files: [] }, onAccepted }, initialView: 'chat' }))
     await act(() => vi.dynamicImportSettled())
+    if (source === '旧目标首条消息') {
+      expect(onAccepted).not.toHaveBeenCalled()
+      expect(useCodex.getState().notice).toContain('消息已保留')
+      expect(input()).toBeNull()
+      return
+    }
+    expect(onAccepted).toHaveBeenCalledTimes(source === '欢迎页首条消息' ? 1 : 0)
     expect(input()?.value).toBe('接着做下一步')
     expect(inputs).toEqual([])
     await act(() => read.resolve({ entries: [], writable: true, revision: '0', status: { state: 'idle', source: 'hook' } }))

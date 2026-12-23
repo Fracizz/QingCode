@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
   currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, runningCommand, sessionAccessOptions, t,
-  canSendAfterInterruption, messageRevisionModes, messageRevisionNote, turnOpeningMessages, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+  canSendAfterInterruption, messageRevisionModes, messageRevisionNote, preferredTerminalView, turnOpeningMessages, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { useTurnStall } from '../lib/useTurnStall'
@@ -63,7 +63,7 @@ import { useChatDraft } from './useChatDraft'
 import { useAutoAgentFallback } from '../features/terminal/useAutoAgentFallback'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
 import { useQueuedMessageEdit } from './useQueuedMessageEdit'
-import { useActiveAgentTerminalId } from '../features/terminal/dockState'
+import { useActiveAgentTerminalId, useTerminalDock } from '../features/terminal/dockState'
 import { startConversation, threadOpensInTerminal } from '../features/terminal/agentConversation'
 import { TerminalChatNote } from '../features/terminal/TerminalChatNote'
 import { useTerminalChatLock } from '../features/terminal/terminalChatLock'
@@ -273,7 +273,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   const { draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation,
-    submit, attach } = useChatDraft({
+    submit, submitToTerminal, startingTerminal, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
   const draftEmpty = !draft && !annotations.length && !skills.length && !attach.attachments.length && !attach.blockedReason
@@ -365,6 +365,16 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const terminalDraft = useSetting((settings) => isDraft && !!currentTargetId &&
     threadOpensInTerminal(currentAgent, settings.agents[currentTargetId]?.[currentAgent]))
   const unavailable = useCodex((s) => terminalDraft && !!currentTargetId && s.agents[currentTargetId]?.[currentAgent]?.state === 'unavailable')
+  // 默认使用终端聊天时直接在欢迎页写首条消息；偏好原始终端时只提供启动按钮。
+  const terminalChatDraft = useSetting((settings) => terminalDraft && !!currentTargetId &&
+    preferredTerminalView(currentAgent, settings.agents[currentTargetId]?.[currentAgent]?.terminalView) === 'chat')
+  const terminalInput = useRef<HTMLTextAreaElement>(null)
+  // term.open 返回前不重复启动，失败时启动记录移除，输入框随即恢复。
+  const terminalStarting = useTerminalDock((dock) => terminalChatDraft && dock.launches.some((launch) => !launch.termId && launch.newChat
+    && launch.targetId === currentTargetId && launch.cwd === currentCwd && launch.agent === currentAgent))
+  const terminalBlocked = targetState !== 'ready' ? t('请先连接目标')
+    : unavailable ? t('{agent} 不可用', { agent: agentLabel(currentAgent) })
+      : openingThread ? t('正在加载对话历史…') : null
   const picker = <AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />
   const targetStatus = <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} cliUpdates />
   const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
@@ -440,7 +450,40 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       </ChatReadingArea>
       </ChatFind>
 
-      <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={terminalDraft ? (!firstRun && (
+      <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={terminalChatDraft && currentTargetId ? (!firstRun && <Composer
+        key={`terminal:${draftKey}`}
+        agent={currentAgent}
+        terminalScope={{ targetId: currentTargetId, cwd: currentCwd ?? '', canStop: false, draft: true, inputRef: terminalInput }}
+        suggestionBoundaryRef={scrollRef}
+        contentWidthClassName={contentWidthClassName}
+        onSend={submitToTerminal}
+        onInterrupt={() => {}}
+        running={false}
+        sending={sending || startingTerminal || terminalStarting}
+        disabled={!currentCwd}
+        placeholder={currentCwd ? undefined : t('请先选择项目')}
+        error={error}
+        onClearError={clearError}
+        value={draft}
+        onChange={setDraft}
+        annotationCount={annotations.length}
+        onProjectQuote={(quote, comment) => addAnnotation(quote, comment ?? '')}
+        projectQuoteKey={draftKey}
+        shortcuts={{ entries: shortcuts, sendBlocked: !!terminalBlocked, queued: false }}
+        attach={{ ...attach, blockedReason: terminalBlocked ?? attach.blockedReason }}
+        slash={{
+          // 会话命令要等终端启动后才能执行，这里只补全技能。
+          items: slashItems.filter((item) => item.kind === 'skill'),
+          loading: skillList?.loading,
+          skills,
+          knownSkills,
+          onSkillsChange: setSkills,
+          onCommand: () => {},
+        }}
+        leading={picker}
+        model={<ModelPicker targetId={currentTargetId} agent={currentAgent} threadId={null} speed={false} />}
+        footer={targetStatus}
+      />) : terminalDraft ? (!firstRun && (
         <div className="qn-vt-composer shrink-0 px-6 pb-3 pt-1">
           <div className={cn('mx-auto', contentWidthClassName)}>
             <ErrorNote message={error} copyable className="mb-2" onClose={clearError} />

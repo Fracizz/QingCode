@@ -23,7 +23,7 @@ import { useSettings } from '../settings/settingsStore'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
 import { agentTerminalEntries, agentThreadKey, knownSessionId, listTerminals, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
-import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, useTerminalLaunch, type TerminalFocusRequest } from './dockState'
+import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, useTerminalLaunch, type TerminalFirstMessage, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
@@ -171,7 +171,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   }, [targetId, ready, open])
 
   /** splitFrom 不为空时，新终端与该终端分屏并排。 */
-  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string, draft?: string, initialView?: 'chat', draftFiles: string[] = []) => {
+  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string, draft?: string, initialView?: 'chat', draftFiles: string[] = [], firstMessage?: TerminalFirstMessage) => {
     setBusy(true)
     setWarning(null)
     const dock = useTerminalDock.getState()
@@ -191,6 +191,17 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
         const message = { text: draft ?? '', files: draftFiles.map((path) => ({ name: basename(path), path })) }
         saveTerminalDraft(key, message)
         requestTerminalAutoSend(key, message)
+      }
+      if (firstMessage) {
+        if (info.terminalChat && info.agent?.sessionId) {
+          const key = terminalDraftKey(targetId, info.termId, info.agent.sessionId, info.startedAt)
+          saveTerminalDraft(key, firstMessage.draft)
+          requestTerminalAutoSend(key, firstMessage.draft)
+          firstMessage.onAccepted()
+        } else {
+          // 旧版目标服务没有终端聊天，消息留在欢迎页草稿里，不写入原始终端。
+          useCodex.setState({ notice: t('此目标暂不支持终端聊天，消息已保留在新对话草稿中') })
+        }
       }
       if (launchId) dock.bindLaunch(launchId, info.termId)
       dock.remember(scope, { activeId: info.termId })
@@ -231,7 +242,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
     useTerminalDock.setState({ newRequest: null })
     if (!ready || (unsupported && !newRequest.agent?.newChat)) return dock.finishLaunch(newRequest.launchId)
     // 点击时侧栏可能还没有关联，面板读完 term.list 后再检查一次，避免重复启动同一会话。
-    const { agent, launchId, draft, draftFiles, initialView } = newRequest
+    const { agent, launchId, draft, draftFiles, firstMessage, initialView } = newRequest
     if (agent?.from && !agent.fork) {
       const live = useAgentTerminals.getState()
       const link = live.links[targetId]?.[agentThreadKey(agent.kind, agent.from)]
@@ -241,7 +252,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
         return
       }
     }
-    void create(agent, null, launchId, draft, initialView, draftFiles)
+    void create(agent, null, launchId, draft, initialView, draftFiles, firstMessage)
   }, [open, newRequest, scope, ready, loading, busy, unsupported, create, targetId, cwd])
 
   useEffect(() => {

@@ -437,7 +437,7 @@ export function Composer({
                   ? t('请先连接目标')
                   : slash
                     ? terminalScope
-                      ? t('{placeholder}，输入 / 使用命令，@ 引用文件', { placeholder: agentPlaceholder(agent) })
+                      ? t(terminalScope.draft ? '{placeholder}，输入 / 使用技能，@ 引用文件' : '{placeholder}，输入 / 使用命令，@ 引用文件', { placeholder: agentPlaceholder(agent) })
                       : targetId && root
                         ? t('{placeholder}，输入 / 使用命令和技能，@ 引用文件', { placeholder: agentPlaceholder(agent) })
                         : t('{placeholder}，输入 / 使用命令和技能', { placeholder: agentPlaceholder(agent) })

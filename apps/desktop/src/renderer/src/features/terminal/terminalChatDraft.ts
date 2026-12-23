@@ -17,7 +17,7 @@ export function terminalDraftKey(targetId: string, termId: string, sessionId: st
   return JSON.stringify([targetId, termId, sessionId, startedAt])
 }
 
-type StoredTerminalDraft = Parameters<typeof saveTerminalDraft>[1]
+export type StoredTerminalDraft = Parameters<typeof saveTerminalDraft>[1]
 
 export function storedTerminalDraft({ text, annotations, attachments }: TerminalChatDraft): StoredTerminalDraft {
   return {

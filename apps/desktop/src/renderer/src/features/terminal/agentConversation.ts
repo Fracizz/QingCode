@@ -13,7 +13,7 @@ import { useTargets } from '../../store/targets'
 import { serverCall } from '../workspace/serverCall'
 import { agentThreadKey, useAgentTerminals } from './agentTerminals'
 import { useAutoAgent } from './autoAgent'
-import { openDraft, useTerminalDock } from './dockState'
+import { openDraft, useTerminalDock, type TerminalFirstMessage } from './dockState'
 import { terminalNewSessionModel } from './terminalModelPrefs'
 
 /** 终端里要启动的 Agent；runtime 由 Dock 按当前设置补齐，客户端不拼命令行。 */
@@ -90,7 +90,7 @@ export function terminalResumeRequest(
 
 /** 打开终端面板并在其中启动 Agent；终端全屏界面较大，默认最大化面板，用户可以还原。 */
 export function openAgentTerminal(
-  targetId: string, cwd: string, agent: TerminalAgentRequest, sourceTitle?: string, options?: { draft?: string; draftFiles?: string[]; initialView?: 'chat' },
+  targetId: string, cwd: string, agent: TerminalAgentRequest, sourceTitle?: string, options?: { draft?: string; draftFiles?: string[]; firstMessage?: TerminalFirstMessage; initialView?: 'chat' },
 ): void {
   const forkName = agent.fork && AGENT_CAPABILITIES[agent.kind].terminalForkNameSince ? terminalForkTitle(sourceTitle) : undefined
   useTerminalDock.getState().openNew({ targetId, cwd, agent: forkName ? { ...agent, forkName } : agent, ...options })
@@ -100,7 +100,7 @@ export function openAgentTerminal(
  * 新建对话的统一入口：默认对话方式为终端时改为打开终端对话，否则进入草稿。
  * 项目切换是异步的，调用方可显式传入目标与目录，避免用到切换前的旧项目。
  */
-export function startConversation(options: { agent?: AgentKind; targetId?: string | null; cwd?: string | null } = {}): 'terminal' | 'draft' {
+export function startConversation(options: { agent?: AgentKind; targetId?: string | null; cwd?: string | null; firstMessage?: TerminalFirstMessage } = {}): 'terminal' | 'draft' {
   useAutoAgent.setState({ request: null })
   const codex = useCodex.getState()
   const targetId = options.targetId ?? codex.currentTargetId
@@ -108,7 +108,8 @@ export function startConversation(options: { agent?: AgentKind; targetId?: strin
   const agent = options.agent ?? (targetId ? codex.defaultAgentFor(targetId) : codex.currentAgent)
   const { settings, loaded } = useSettings.getState()
   if (targetId && cwd && prefersTerminal(settings, targetId, agent)) {
-    openAgentTerminal(targetId, cwd, newTerminalConversation(agent, agentPrefs(settings, targetId, agent).terminalView))
+    openAgentTerminal(targetId, cwd, newTerminalConversation(agent, agentPrefs(settings, targetId, agent).terminalView), undefined,
+      options.firstMessage && { firstMessage: options.firstMessage })
     return 'terminal'
   }
   // 未选项目时先显示欢迎页，选定项目后再启动终端。

@@ -30,12 +30,14 @@ const modelTriggerClass = 'qn-composer-control inline-flex h-8 min-w-0 max-w-[16
  * 输入框里的模型选择器（参考 Codex）：搜索模型 → 选模型 → 推理强度分段 → 速度档位。
  * 选择按 agent 记在本机，发送时作为 turn/start 的 model / effort / serviceTier 覆盖项。
  */
-export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, onOpenChange, draftSelection }: {
+export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, onOpenChange, draftSelection, speed = true }: {
   targetId: string
   agent: AgentKind
   threadId: string | null
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** 终端启动参数不含速度档位，此时不显示。 */
+  speed?: boolean
   draftSelection?: { prefs: ModelPrefs; onChange: (prefs: ModelPrefs) => void }
 }) {
   const key = sessionKey(targetId, agent)
@@ -110,7 +112,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   }, [rpc, failedEmpty, models.length, load, targetId, agent])
 
   const selection = useMemo(() => resolveSelection(models, prefs), [models, prefs])
-  const speeds = modelSpeedOptions(agent, selection.model)
+  const speeds = speed ? modelSpeedOptions(agent, selection.model) : []
   const selectedSpeed = speeds.find((speed) => speed.id === selection.serviceTier)
   // Claude 快速模式会额外计费，开启前单独确认。换会话或模型后作废。
   const [confirmFast, setConfirmFast] = useState(false)

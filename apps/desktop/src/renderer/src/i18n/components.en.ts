@@ -111,6 +111,7 @@ export default {
   '· 工具直接执行': '· tools run directly',
   '{reason}，图片附件已禁用': '{reason}. Image attachments are disabled',
   '请先连接目标': 'Connect to a target first',
+  '{placeholder}，输入 / 使用技能，@ 引用文件': '{placeholder}. Type / for skills, @ to reference files',
   '{placeholder}，输入 / 使用命令，@ 引用文件': '{placeholder} · / for commands, @ for files',
   '{placeholder}，输入 / 使用命令和技能，@ 引用文件': '{placeholder} · / for commands and skills, @ for files',
   '{placeholder}，输入 / 使用命令和技能': '{placeholder} · / for commands and skills',

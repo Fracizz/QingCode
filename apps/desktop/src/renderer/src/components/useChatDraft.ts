@@ -9,6 +9,7 @@ import {
 import { readImage, uploadToTarget } from '../lib/attachmentIo'
 import { friendlyError } from '../lib/errors'
 import type { ModelPrefs } from '../lib/models'
+import { startConversation } from '../features/terminal/agentConversation'
 import { screenFiles, useImageSupport } from '../features/composer'
 import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
 import { composerDraftKey, currentSideKey, useCodex, type SendMode } from '../store/codex'
@@ -42,6 +43,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
 }) {
   const annotationCounter = useRef(0)
   const sendingDraftKeys = useRef(new Set<string>())
+  const [startingTerminal, setStartingTerminal] = useState(false)
   const [readingImages, setReadingImages] = useState(0)
   const attachmentReads = useRef(new Map<string | symbol, Map<string, PendingImage>>())
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
@@ -166,6 +168,42 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       return next
     })
     return accepted
+  }
+
+  /** 首条消息交给新的终端聊天。终端接收前草稿原样保留，上传或启动失败时可直接重试。 */
+  const submitToTerminal = async (text: string): Promise<boolean> => {
+    if (!currentTargetId || !currentCwd || sendingDraftKeys.current.has(draftKey)) return false
+    if (!text.trim() && !attachments.length && !annotations.length) return false
+    const targetId = currentTargetId
+    const revision = useCodex.getState().access.draftRevision
+    sendingDraftKeys.current.add(draftKey)
+    setStartingTerminal(true)
+    try {
+      const files = await Promise.all(attachments.map(async (item) => {
+        if (item.kind === 'file' && item.targetPath) return { name: item.name, path: item.targetPath }
+        if (!item.sourceFile) throw new Error(t('附件上传失败'))
+        const local = targets.find((target) => target.id === targetId)?.kind === 'local' && window.qn?.pathForFile?.(item.sourceFile)
+        return { name: item.name, path: local || await uploadToTarget(targetId, item.sourceFile) }
+      }))
+      const state = useCodex.getState()
+      // 上传期间切换了项目、对话或 Agent，不再替用户启动。
+      if (!isCurrentDraft() || state.currentAgent !== currentAgent || state.access.draftRevision !== revision) return false
+      return startConversation({ agent: currentAgent, targetId, cwd: currentCwd, firstMessage: {
+        draft: { text, files, ...(annotations.length ? { annotations: annotations.map(({ quote, comment }) => ({ quote, comment })) } : {}) },
+        onAccepted: () => updateDraft((current) => ({
+          text: current.text === text ? '' : stripAttachmentPlaceholders(current.text, attachments),
+          annotations: current.annotations.filter((item) => !annotations.includes(item)),
+          attachments: current.attachments.filter((item) => !attachments.includes(item)),
+          skills: { ...current.skills, [currentAgent]: undefined },
+        })),
+      } }) === 'terminal'
+    } catch (error) {
+      if (isCurrentDraft()) useCodex.setState({ error: friendlyError(error, t('附件上传失败')) })
+      return false
+    } finally {
+      sendingDraftKeys.current.delete(draftKey)
+      setStartingTerminal(false)
+    }
   }
 
   const notify = (message: string) => useCodex.setState({ notice: message })
@@ -321,7 +359,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   }, [draftKey, attachmentKey, side?.open])
 
   return {
-    draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation, submit,
+    draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation, submit, submitToTerminal, startingTerminal,
     attach: {
       attachments, imageSupport,
       onAddFiles: (files: File[]) => addAttachments(files.map((file) => ({ file, name: file.name }))).map(({ name }) => name),

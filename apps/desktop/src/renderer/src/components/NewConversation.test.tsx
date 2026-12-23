@@ -60,7 +60,16 @@ it('项目欢迎页和侧栏新对话使用默认的 Claude 终端聊天，不�
     </TooltipProvider>))
     const picker = () => host.querySelector<HTMLButtonElement>('button[aria-label="选择 Agent"]')!
     expect(picker().textContent).toBe('Claude')
-    expect(host.querySelector('main textarea')).toBeNull()
+    const input = () => host.querySelector<HTMLTextAreaElement>('main textarea')!
+    const type = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), value)
+      input().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const send = () => host.querySelector<HTMLButtonElement>('main button[aria-label="发送"]')!
+    // 与普通对话相同的输入框，权限只能在终端启动后切换。
+    expect(input().placeholder).toContain('和 Claude 一起工作')
+    expect(host.querySelector('main button[aria-label="添加附件"]')).not.toBeNull()
+    expect(send().disabled).toBe(true)
     expect(openNew).not.toHaveBeenCalled()
     await act(() => picker().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
@@ -75,11 +84,26 @@ it('项目欢迎页和侧栏新对话使用默认的 Claude 终端聊天，不�
     expect(newChat.hasAttribute('aria-current')).toBe(false)
     expect(newChat.classList.contains('bg-qn-nav-selected')).toBe(false)
     expect(newChat.classList.contains('hover:bg-qn-hover')).toBe(true)
-    const start = [...host.querySelectorAll('main button')].find((button) => button.textContent === '开始对话') as HTMLButtonElement
-    await act(() => start.click())
     await act(() => newChat.click())
     const request = { targetId, cwd, agent: { kind: 'claude', newChat: true } }
-    expect(openNew.mock.calls).toEqual([[request], [request], [request]])
+    expect(openNew.mock.calls).toEqual([[request], [request]])
+
+    // 首条消息随新终端启动，终端接收后才清空草稿，启动失败时原文仍在。
+    await type('修复登录问题')
+    await act(async () => send().click())
+    const sent = openNew.mock.calls[2]![0]
+    expect(sent).toEqual({ ...request, firstMessage: { draft: { text: '修复登录问题', files: [] }, onAccepted: expect.any(Function) } })
+    expect(input().value).toBe('修复登录问题')
+    await act(() => sent.firstMessage!.onAccepted())
+    expect(input().value).toBe('')
+
+    // 偏好原始终端时没有聊天界面接收消息，仍只提供启动按钮。
+    await act(() => useSettings.setState({ settings: mergeAppSettings(settings, { agents: { [targetId]: { claude: { terminalView: 'terminal' } } } }) }))
+    expect(input()).toBeNull()
+    const start = [...host.querySelectorAll('main button')].find((button) => button.textContent === '开始对话') as HTMLButtonElement
+    await act(() => start.click())
+    expect(openNew).toHaveBeenLastCalledWith({ targetId, cwd, agent: { kind: 'claude' } })
+    await act(() => useSettings.setState({ settings }))
 
     // Pi 装好后允许手选。回到项目欢迎页时，保留此前在普通对话中输入的内容。
     await act(() => useCodex.setState({ agents: { [targetId]: {
@@ -87,14 +111,10 @@ it('项目欢迎页和侧栏新对话使用默认的 Claude 终端聊天，不�
     } } }))
     await act(() => chat().setDraftAgent('pi'))
     expect(picker().textContent).toBe('Pi')
-    const input = host.querySelector('main textarea')!
-    await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '保留这段文字')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    await type('保留这段文字')
     await act(() => chat().startDraft())
     expect(picker().textContent).toBe('Claude')
-    expect(host.textContent).toContain('已保留普通对话草稿')
+    expect(input().value).toBe('保留这段文字')
     await act(() => chat().setDraftAgent('pi'))
     expect(host.querySelector<HTMLTextAreaElement>('main textarea')?.value).toBe('保留这段文字')
     await act(() => chat().startDraft())
