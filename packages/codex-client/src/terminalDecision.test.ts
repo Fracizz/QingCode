@@ -426,7 +426,7 @@ it('光标没有移到 Yes 时不确认信任，提示用户核对', async () =>
   const { chat, input, out } = trustChat({ moves: false })
   await vi.advanceTimersByTimeAsync(3000)
   const answered = chat.respond!(out.state!.decision!, 'yes')
-  await vi.advanceTimersByTimeAsync(5000)
+  await vi.advanceTimersByTimeAsync(19_000)
   await answered
   expect(input.mock.calls.map(([p]) => p.text)).toEqual(['down'])
   expect(out.state!.error).toBe('未确认本次操作，请核对最新面板。')

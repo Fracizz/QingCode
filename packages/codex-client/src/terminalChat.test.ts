@@ -1544,7 +1544,8 @@ describe('Claude 终端权限模式', () => {
       chat.setVisible?.(true)
       show([...lines(), manual])
     }
-    await vi.advanceTimersByTimeAsync(3500)
+    // 画面一直没有反应时可能只是延迟大，多等一会儿才放弃。
+    await vi.advanceTimersByTimeAsync(reason === '超时' ? 19_000 : 3500)
     expect(await result).toBe(false)
     expect(input).toHaveBeenCalledTimes(1)
     chat.dispose()
@@ -1850,7 +1851,7 @@ describe('终端聊天', () => {
     if (frame === '原回显') show(echoed)
     if (frame === '已被修改') show(lines('另一端的草稿'))
     if (frame === '审批面板') show([...echoed, '❯ 1. Yes', 'Enter to confirm'])
-    await vi.advanceTimersByTimeAsync(2500)
+    await vi.advanceTimersByTimeAsync(4000)
     const sent = frame === '原回显'
     expect(await result).toBe(sent)
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(sent ? ['paste', 'submit'] : ['paste'])
@@ -3264,7 +3265,7 @@ describe('窄屏折行的图文粘贴', () => {
     await vi.advanceTimersByTimeAsync(0)
     const confirm = vi.fn()
     const sending = chat.send(text, images, confirm)
-    await vi.advanceTimersByTimeAsync(7000)
+    await vi.advanceTimersByTimeAsync(21_000)
     expect(await sending).toBe(false)
     const id = f.state().submission!.item.id
     // 已开始运行但转录未到，还分不清是不是这条消息。
@@ -3519,5 +3520,97 @@ describe('编辑终端聊天的历史消息', () => {
     expect(await finish(old.chat.resend!('u0', '改后'))).toBe(false)
     expect(old.keys).toEqual([])
     old.chat.dispose()
+  })
+})
+
+describe('输入框到终端延迟较大', () => {
+  /** 按键写入 PTY 后，过 lag 毫秒 CLI 才处理并画出；每次请求往返 rtt 毫秒。目标在 CLI 收下回车前不可写。 */
+  function slow({ lag = 0, rtt = 0, draft = '' }: { lag?: number; rtt?: number; draft?: string }) {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'a', writable: true, deliveryCheck: true, stashPrompt: true,
+      status: { state: 'done', source: 'hook' } }
+    const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+    let frame = lines(draft)
+    let seq = 1
+    let body = ''
+    let state!: TerminalChatState
+    const cli = { onEnter: undefined as (() => void) | undefined }
+    const show = (next: string[]) => { frame = next; seq++ }
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      await wait(rtt / 2)
+      expect(p.revision).toBe(page.revision)
+      page.revision += '1'
+      page.writable = false
+      if (p.action === 'stashPrompt') {
+        page.writable = true
+        setTimeout(() => show(['● high · /effort · draft stashed', ...lines().slice(1)]), lag)
+      }
+      if (p.action === 'paste') {
+        body = p.text!
+        setTimeout(() => show(lines(body)), lag)
+      }
+      if (p.action === 'submit') setTimeout(() => {
+        if (cli.onEnter) return cli.onEnter()
+        show(lines())
+        Object.assign(page, { revision: 'hook', writable: true, submitted: p.sendId, after: 'b', status: { state: 'working', source: 'hook' },
+          entries: [{ kind: 'user', id: 'sent', text: body }] })
+      }, lag)
+      const revision = page.revision
+      await wait(rtt / 2)
+      return { revision }
+    })
+    const read = async () => {
+      await wait(rtt / 2)
+      const result = { ...page }
+      await wait(rtt / 2)
+      return result
+    }
+    const chat = createTerminalChat({ input, read, screenSeq: () => seq }, () => frame, (next) => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    return { chat, cli, page, show, state: () => state, actions: () => input.mock.calls.map(([p]) => p.action) }
+  }
+
+  it.each<[string, Parameters<typeof slow>[0]]>([
+    ['CLI 4 秒后才处理', { lag: 4000 }],
+    ['CLI 9 秒后才处理', { lag: 9000 }],
+    ['请求往返 4 秒', { rtt: 4000 }],
+    ['往返和处理都慢', { lag: 4000, rtt: 3000 }],
+    ['终端留有草稿', { lag: 5000, draft: '终端草稿' }],
+  ])('%s时保持发送中，只写入一次并确认送达', async (_name, options) => {
+    const f = slow(options)
+    await vi.advanceTimersByTimeAsync(5000)
+    const sent = f.chat.send('你好')
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(f.state()).toMatchObject({ sending: true, error: null })
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(await sent).toBe(true)
+    expect(f.actions()).toEqual([...(options.draft ? ['stashPrompt'] : []), 'paste', 'submit'])
+    expect(f.state()).toMatchObject({ sending: false, error: null, submission: undefined })
+    f.chat.dispose()
+  })
+
+  it('回车没有提交、输入框内容已变时仍及时提示，不等满慢速时限', async () => {
+    const f = slow({})
+    await vi.advanceTimersByTimeAsync(100)
+    f.cli.onEnter = () => f.show(lines('你好\n  第二行'))
+    const sent = f.chat.send('你好')
+    await vi.advanceTimersByTimeAsync(4500)
+    expect(await sent).toBe(false)
+    expect(f.state().error).toContain('未确认')
+    f.chat.dispose()
+  })
+
+  it('CLI 始终没有反应时最终停止等待并保留草稿，不重复写回车', async () => {
+    const f = slow({})
+    await vi.advanceTimersByTimeAsync(100)
+    f.cli.onEnter = () => {}
+    const sent = f.chat.send('你好')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(f.state().sending).toBe(true)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await sent).toBe(false)
+    expect(f.state().submission?.item.sendError).toBe('unconfirmed')
+    expect(f.actions()).toEqual(['paste', 'submit'])
+    f.chat.dispose()
   })
 })

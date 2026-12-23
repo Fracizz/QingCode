@@ -88,6 +88,23 @@ it('输入框短暂读不出时引导和插入保持可用，持续读不出才�
   chat.dispose()
 })
 
+it.each([true, false])('CLI 数秒后才处理引导的回车时继续等待，只写一次（最终入队：%s）', async (handled) => {
+  const { chat, page, calls, state, draft } = await working()
+  const result = chat.steer?.('补充')
+  await vi.advanceTimersByTimeAsync(200)
+  expect(calls).toEqual(['steer', 'submit'])
+  // 回车已写入 PTY，但正文还留在输入框。
+  draft('补充')
+  await vi.advanceTimersByTimeAsync(8000)
+  expect(state()).toMatchObject({ sending: true, error: null })
+  draft('')
+  if (handled) Object.assign(page, { after: 'queued', enqueueDigest: 'digest' })
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(await result).toBe(handled)
+  expect(calls).toEqual(['steer', 'submit'])
+  chat.dispose()
+})
+
 it('引导直接开启新轮时必须同时核对新增正文和对应提交，不能仅凭相同正文清稿', async () => {
   const { chat, page, state, calls } = await working()
   expect(await chat.insert?.('大'.repeat(350_000))).toBe(false)
