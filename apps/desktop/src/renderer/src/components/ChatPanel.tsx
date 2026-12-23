@@ -309,6 +309,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     if (confirmingCurrentThread || !currentThreadId || !turnId || turnId === activeTurnId) return
     return () => void forkThread(currentThreadId, currentAgent, turnId)
   }, [turnByItem, confirmingCurrentThread, currentThreadId, activeTurnId, currentAgent, forkThread])
+  const { allowed: imagesAllowed, reason: imagesReason } = attach.imageSupport
+  const imageSupport = useMemo(() => ({ allowed: imagesAllowed, reason: imagesReason }), [imagesAllowed, imagesReason])
   const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
     const turnId = turnOpeners.get(item.id)
     const mode = confirmingCurrentThread ? undefined : revisions.get(item.id)
@@ -316,13 +318,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       availableSkills: skillList?.items,
       continueAction: item.id === continueUserId ? continueAction : undefined,
       onEdit: mode && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input, { mode }) : undefined,
+      imageSupport: mode ? imageSupport : undefined,
       revisionScope: messageChat ? pendingSendKey(messageChat) : undefined,
       editNote: mode ? messageRevisionNote(mode) : undefined,
       onRewind: !confirmingCurrentThread && rewindFiles && !running && turnId && item.kind === 'user'
         ? () => setRewinding({ key: chatKey, turnId })
         : undefined,
     }
-  }, [turnOpeners, revisions, confirmingCurrentThread, messageChat, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey])
+  }, [turnOpeners, revisions, confirmingCurrentThread, messageChat, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey, imageSupport])
 
   const project = projects.find((item) => item.id === selectedProjectId)
   const isDraft = !currentThreadId

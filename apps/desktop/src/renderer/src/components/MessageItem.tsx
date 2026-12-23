@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useSyncExternalStore } from 'react'
 import { FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput, type WorkTime } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
@@ -15,7 +15,8 @@ import { MessageImage } from './MessageImage'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, StepDuration, ToolPages, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
-import { UserMessage, type ContinueAction } from './UserMessage'
+import type { ImageSupport } from '../features/composer/images'
+import { UserMessage, type ContinueAction, type EditMessage } from './UserMessage'
 import { WORK_TIME_MIN_MS, WorkTimeBar, WorkTimeLegend } from './WorkTime'
 import { Badge } from './ui'
 
@@ -89,7 +90,8 @@ type MessageItemProps = {
   availableSkills?: readonly SkillRef[]
   showStreamingDots?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
-  onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
+  onEdit?: EditMessage
+  imageSupport?: ImageSupport
   revisionScope?: string
   continueAction?: ContinueAction
   retryAction?: ContinueAction
@@ -113,11 +115,11 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, onFork, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, onFork, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
-        onEdit={onEdit} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
+        onEdit={onEdit} imageSupport={imageSupport} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
         retryAction={retryAction} onRewind={item.pending ? undefined : onRewind} onOpenRewindMenu={onOpenRewindMenu} />
     case 'agent':
       return item.text.trim()

@@ -14,6 +14,7 @@ import { deliverTerminalEvent } from '../terminalEvents'
 import type { MobileTerminalLaunch } from '../terminalLaunch'
 import { saveTerminalPreferences } from '../terminalPreferences'
 import { useToasts } from '../toast'
+import * as browserImages from '../browserImages'
 import { TerminalPanel } from './TerminalPanel'
 
 const { createChat, parsedWrites, openXterm, terminalScreen } = vi.hoisted(() => ({
@@ -1384,6 +1385,39 @@ it('编辑带图的已发消息时显示缩略图和图片标签，移除后只�
   await act(() => button('重新发送').click())
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
   expect(send).toHaveBeenCalledWith(`只看 [${long}]`, [`/work/pasted files/${long}`], expect.any(Function), [urls[1]])
+})
+
+it('编辑已发消息时粘贴的图片显示缩略图和标签，与正文一起上传重发，也可移除', async () => {
+  const send = vi.fn().mockResolvedValue(true)
+  const urls = ['data:image/png;base64,YQ==', 'data:image/png;base64,Yg==']
+  const prepare = vi.spyOn(browserImages, 'prepareBrowserImages').mockResolvedValue({ skipped: 1, heifUnsupported: 0, overLimit: 0,
+    images: [{ name: 'a.png', mime: 'image/png', dataUrl: urls[0]! }, { name: 'b.png', mime: 'image/png', dataUrl: urls[1]! }] })
+  createChat.mockImplementation((_rpc, _screen, push) => ({
+    start: () => push({ ...state, history: { hasUser: true, editable: new Set(['u']) }, items: [{ kind: 'user', id: 'u', text: 'fix' }] }),
+    send, dispose() {},
+  }))
+  await mount('chat')
+  flushXterm()
+  await act(() => button('编辑消息').click())
+  const dialog = host.querySelector('dialog[aria-label="编辑并重发"]')!
+  const field = dialog.querySelector<HTMLTextAreaElement>('.qn-revision-editor textarea')!
+  try {
+    await act(async () => {
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', { value: { files: [new File(['x'], 'a.png')], getData: () => '' } })
+      field.dispatchEvent(event)
+    })
+    expect(field.value).toContain('[a.png] [b.png]')
+    expect(dialog.textContent).toContain('有 1 张图片无法添加')
+    expect([...dialog.querySelectorAll('.qn-composer-image img')].map((image) => image.getAttribute('src'))).toEqual(urls)
+    await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="移除图片 a.png"]')!.click())
+    expect(field.value).not.toContain('a.png')
+    await act(() => button('重新发送').click())
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(send).toHaveBeenCalledWith(expect.stringMatching(/fix.*\[b\.png\]|\[b\.png\].*fix/), ['/work/pasted files/b.png'], expect.any(Function), [urls[1]])
+  } finally {
+    prepare.mockRestore()
+  }
 })
 
 it('手机发送途中切到其他终端，之后收到送达确认时清除原终端的草稿', async () => {

@@ -447,6 +447,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         if (sent) jumpToLatest()
         return sent
       },
+      imageSupport: { allowed: !imageUnavailable, reason: imageUnavailable ?? null },
       resendNote: messageRevisionNote(mode),
     }
   }

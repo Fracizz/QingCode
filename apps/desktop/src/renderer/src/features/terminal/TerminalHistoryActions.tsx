@@ -2,7 +2,8 @@ import {
   embeddedImageName, isTerminalChatSkill, isTerminalLiveText, orderReferencedImages, separateTerminalSkillArgs, splitUserText, stripImageNote, t, translateMessage, type ItemView, type UserInput, type TerminalChatController, type TerminalChatState,
 } from '@qn/codex-client'
 import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
-import { lateRevisionConfirmation } from '../composer/useMessageRevision'
+import type { ImageSupport } from '../composer/images'
+import { lateRevisionConfirmation, type AddedImage } from '../composer/useMessageRevision'
 
 type HistoryOptions = {
   state: TerminalChatState | null
@@ -10,7 +11,7 @@ type HistoryOptions = {
   pending: RefObject<boolean>
   scope: string
   enabled: boolean
-  /** 重新上传历史图片，返回目标机路径。未提供时带图消息不可编辑。 */
+  /** 上传历史图片和编辑时新加的图片，返回目标机路径。未提供时带图消息不可编辑，也不能加图。 */
   uploadImages?: (files: File[]) => Promise<string[]>
   onSent: () => void
   onTerminal: () => void
@@ -18,6 +19,9 @@ type HistoryOptions = {
 }
 
 type UserItem = Extract<ItemView, { kind: 'user' }>
+
+// 终端发送的是文件路径，能否看图由 CLI 判断。
+const IMAGE_SUPPORT: ImageSupport = { allowed: true, reason: null }
 
 /** 转录只保存图片内容，原文件可能已被清理，重发前还原成文件。扩展名以实际格式为准。 */
 export function historyImageFiles(item: UserItem): File[] | null {
@@ -50,11 +54,12 @@ export function useTerminalHistory(options: HistoryOptions) {
   const latest = useRef(options)
   useLayoutEffect(() => { latest.current = options })
   return useMemo(() => {
-    const submit = async (value: string, action: 'edit' | 'continue' | 'rewind', item?: UserItem, removed: readonly number[] = []) => {
+    const submit = async (value: string, action: 'edit' | 'continue' | 'rewind', item?: UserItem, removed: readonly number[] = [],
+      added: readonly AddedImage[] = []) => {
       const text = action === 'edit' ? separateTerminalSkillArgs(stripImageNote(value), latest.current.state?.skills) : value
       const { controller, pending, onError, uploadImages } = latest.current
-      const kept = item?.images?.filter((_, index) => !removed.includes(index))
-      let previews = kept?.length ? kept : undefined
+      const images = [...item?.images?.filter((_, index) => !removed.includes(index)) ?? [], ...added.map(({ dataUrl }) => dataUrl)]
+      let previews = images.length ? images : undefined
       const current = controller.current
       if (!(action === 'edit' ? canEdit : writable) || !current || pending.current || document.hidden) return false
       // 与输入框同一套准入：普通正文，或当前 PTY 已发现的技能加参数。其余命令仍只能从输入框发起。
@@ -70,10 +75,12 @@ export function useTerminalHistory(options: HistoryOptions) {
         let paths: string[] | undefined
         if (item && previews) {
           // 文件名按原消息的顺序对应，先还原全部图片再去掉已移除的。
-          let files = historyImageFiles(item)?.filter((_, index) => !removed.includes(index))
+          const kept = historyImageFiles(item)?.filter((_, index) => !removed.includes(index))
+          // 新图片按正文里的标签命名，不沿用本机路径。
+          let files = kept && [...kept, ...added.map(({ name, file }) => new File([file], name, { type: file.type }))]
           if (files) {
             // 改过正文后引用顺序可能变化，与输入框发送一样重新排图。
-            const ordered = orderReferencedImages(text, files.map((file, index) => ({ name: file.name, file, preview: kept![index]! })))
+            const ordered = orderReferencedImages(text, files.map((file, index) => ({ name: file.name, file, preview: images[index]! })))
             files = ordered.map(({ file }) => file)
             previews = ordered.map(({ preview }) => preview)
           }
@@ -136,8 +143,9 @@ export function useTerminalHistory(options: HistoryOptions) {
         revisionScope: scope,
         // 编辑器单独给出的正文不含附图编号，优先用带编号的完整正文，图片与文件名才能对应。
         onEdit: canEdit && history.editable.has(item.id) && (!item.images?.length || canUpload)
-          ? (text: string, input: UserInput[], removed?: readonly number[]) =>
-            submit(input.find((entry) => entry.type === 'text')?.text ?? text, 'edit', item, removed) : undefined,
+          ? (text: string, input: UserInput[], removed?: readonly number[], added?: readonly AddedImage[]) =>
+            submit(input.find((entry) => entry.type === 'text')?.text ?? text, 'edit', item, removed, added) : undefined,
+        imageSupport: canUpload ? IMAGE_SUPPORT : undefined,
         editNote: state.canRewindTo ? t('这条消息及之后的对话将被替换，已改动的文件保持不变。') : t('修改后的消息将在当前对话开启新一轮。'),
         continueAction: item.id === history.interruptedUserId ? continueAction : undefined,
       }

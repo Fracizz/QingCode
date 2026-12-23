@@ -447,7 +447,7 @@ export function TerminalChat({
           lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} messageOptions={(item) => {
             const actions = history.message(item)
             return {
-              onResend: actions.onEdit, resendNote: actions.editNote, revisionScope: actions.revisionScope,
+              onResend: actions.onEdit, imageSupport: actions.imageSupport, resendNote: actions.editNote, revisionScope: actions.revisionScope,
               onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction, retryAction: actions.retryAction,
               submission: item.id === submittingId ? {} : undefined,
               onFork: onContinueInNewChat && forkPoints.has(item.id) ? () => onContinueInNewChat(forkPoints.get(item.id)) : undefined,

@@ -6,6 +6,9 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { useSettings } from '../features/settings/settingsStore'
+import { writeDraftClipboard } from '../features/composer/draftClipboard'
+import * as attachmentIo from '../lib/attachmentIo'
+import { TooltipProvider } from './primitives'
 import { subscribeOpen } from '../features/workspace/openers'
 import { ChatTranscript } from './ChatTranscript'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
@@ -456,6 +459,82 @@ it('不改内容也能直接重发原文和附件', async () => {
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('编辑已发送的消息时可粘贴图片，标签插入光标处，读完才能发送，删掉标签同时移除图片', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ClipboardEvent', class extends Event {
+    readonly clipboardData: DataTransfer | null
+    constructor(type: string, init: ClipboardEventInit) {
+      super(type, init)
+      this.clipboardData = init.clipboardData ?? null
+    }
+  })
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const dataUrl = 'data:image/png;base64,cG5n'
+  let finish!: () => void
+  const readImage = vi.spyOn(attachmentIo, 'readImage')
+    .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ dataUrl, size: 3 }) }))
+    .mockResolvedValue({ dataUrl, size: 3 })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onEdit = vi.fn().mockResolvedValue(true)
+  const render = (allowed: boolean) => act(() => root.render(<TooltipProvider><MessageItem item={{ kind: 'user', id: 'paste', text: 'fix 按钮' }}
+    onEdit={onEdit} revisionScope="paste" imageSupport={{ allowed, reason: allowed ? null : '当前模型不支持图片输入' }} /></TooltipProvider>))
+  const area = () => host.querySelector('textarea')!
+  const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  const paste = (file?: File, data = new Map<string, string>()) => act(async () => {
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', { value: { files: file ? [file] : [], getData: (type: string) => data.get(type) ?? '' } })
+    host.querySelector('.cm-content')!.dispatchEvent(event)
+  })
+  const png = () => new File(['png'], 'image.png', { type: 'image/png' })
+  try {
+    await render(true)
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    await act(() => area().setSelectionRange(3, 3))
+    await paste(png())
+    expect(submit().disabled).toBe(true)
+    expect(host.textContent).toContain('正在读取图片…')
+    await act(async () => finish())
+    expect(area().value).toBe('fix [image.png] 按钮')
+    expect(area().selectionStart).toBe('fix [image.png]'.length)
+    expect(host.querySelector('[data-composer-reference="[image.png]"]')).not.toBeNull()
+    await paste(png())
+    expect(area().value).toBe('fix [image.png] [image-2.png] 按钮')
+    expect(host.querySelectorAll('[aria-label^="查看图片"]')).toHaveLength(2)
+    await act(() => { deleteCharBackward(EditorView.findFromDOM(host.querySelector('.cm-content')!)!) })
+    expect(host.querySelectorAll('[aria-label^="查看图片"]')).toHaveLength(1)
+    // 从输入框复制的图文，粘贴时一并带回原图，重名标签重新编号。
+    const copied = new Map<string, string>()
+    writeDraftClipboard({ setData: (type: string, value: string) => copied.set(type, value) } as unknown as DataTransfer,
+      'local', '对比 [image.png]', 0, 14, [{ name: 'image.png', file: png() }])
+    await paste(undefined, copied)
+    expect(area().value).toContain('对比 [image-2.png]')
+    expect(host.querySelectorAll('[aria-label^="查看图片"]')).toHaveLength(2)
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="移除 image-2.png"]')!.click())
+    expect(area().value).not.toContain('image-2.png')
+    expect(host.querySelectorAll('[aria-label^="查看图片"]')).toHaveLength(1)
+    // 不支持图片或不是图片时说明原因，正文不变。
+    const text = area().value
+    await paste(new File(['x'], 'a.txt', { type: 'text/plain' }))
+    expect(host.textContent).toContain('a.txt：编辑消息时只能添加图片')
+    await render(false)
+    await paste(png())
+    expect(host.textContent).toContain('当前模型不支持图片输入')
+    expect(area().value).toBe(text)
+    await act(() => submit().click())
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(text, [{ type: 'text', text, text_elements: [] }, { type: 'image', url: dataUrl }],
+      undefined, [expect.objectContaining({ name: 'image.png', dataUrl })])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    readImage.mockRestore()
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
     vi.unstubAllGlobals()
   }
 })

@@ -125,6 +125,7 @@ export function insertImagePlaceholders(
   names: readonly string[],
   selection = { start: value.length, end: value.length },
   pastedText = '',
+  label: (name: string) => string = imagePlaceholder,
 ): { value: string; caret: number } {
   const { start, end } = selection
   // 剪贴板同时有文件和文字时，先插入文字，再接上图片名。
@@ -132,7 +133,7 @@ export function insertImagePlaceholders(
   const nextText = plain ? value.slice(0, start) + plain + value.slice(end) : value
   const position = start + plain.length
   if (!names.length) return { value: nextText, caret: position }
-  return insertAtSelection(nextText, position, plain ? position : end, names.map(imagePlaceholder).join(' '))
+  return insertAtSelection(nextText, position, plain ? position : end, names.map(label).join(' '))
 }
 
 /** 最后一个可见标签删掉时，同步移除它代表的附件。 */

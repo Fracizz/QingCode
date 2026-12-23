@@ -61,6 +61,7 @@ export default {
   '粘贴的图片': 'Pasted image',
   '图片': 'Image',
   '读取失败': 'Read failed',
+  '编辑消息时只能添加图片': 'Only images can be added while editing a message',
   '{name} 超过 {size} MB，未添加': '{name} is over {size} MB and was not added',
   '上传失败': 'Upload failed',
   '开始新对话': 'Start a new chat',

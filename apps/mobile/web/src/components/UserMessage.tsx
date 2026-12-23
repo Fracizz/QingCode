@@ -1,11 +1,18 @@
 import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
-import { useMessageRevision } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
+import { imageFile } from '../../../../desktop/src/renderer/src/features/composer/draftClipboard'
+import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
+import { useMessageRevision, type AddedImage, type AddedImages } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
+import { useRevisionImages } from '../../../../desktop/src/renderer/src/features/composer/useRevisionImages'
 import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
 import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, removePlaceholder,
-  sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userMessageDraft,
+  sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userImageNames, userMessageDraft,
   type ItemView, type UserInput } from '@qn/codex-client'
+import { prepareBrowserImages } from '../browserImages'
+import { attachmentBytes, IMAGE_BYTES, MAX_IMAGES } from '../composerLogic'
+import { fileTransferHandlers } from '../fileTransfer'
+import { useMobilePreferences } from '../mobilePreferences'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
 import { ComposerImages } from './ComposerImages'
 import { ImagePreviewGroup } from './ImageThumbnail'
@@ -13,7 +20,8 @@ import { MessageActions, MessageCopyButton } from './MessageActions'
 import { canPreviewMessageImage, FileActionsContext, MessageImage } from './MessageMarkdown'
 import { Button, Dialog, LoadingIcon } from './ui'
 
-export type Resend = (text: string, attachments: UserInput[], removedImages?: readonly number[]) => Promise<boolean>
+export type Resend = (text: string, attachments: UserInput[], removedImages?: readonly number[],
+  addedImages?: readonly AddedImage[]) => Promise<boolean>
 export type ContinueAction = { disabled: boolean; onClick: () => void }
 
 /** 用户消息超过 8 行或 600 字时折叠（参考 Orca 手机版），粘贴的大段日志不再占满屏幕。 */
@@ -21,10 +29,33 @@ export function isLongUserText(text: string): boolean {
   return text.length > 600 || text.split('\n').length > 8
 }
 
-export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendNote, revisionScope, submission, continueAction, retryAction }: {
+/** 编辑时粘贴或拖入的图片，与输入框同一套压缩和额度。 */
+async function readAddedImages(files: File[], support: ImageSupport, count: number, bytes: number): Promise<AddedImages> {
+  if (!support.allowed) return { images: [], problem: support.reason ?? t('当前模型不支持图片') }
+  const { images, overLimit, heifUnsupported, skipped } = await prepareBrowserImages(files, {
+    maxCount: MAX_IMAGES - count, maxBytes: IMAGE_BYTES - bytes,
+    compression: useMobilePreferences.getState().imageCompression, signal: new AbortController().signal,
+  })
+  const problem = [
+    overLimit > 0 && t('一条消息最多 {max} 张图片，已忽略多出的 {count} 张', { max: MAX_IMAGES, count: overLimit }),
+    heifUnsupported > 0 && t('有 {count} 张 HEIF 照片无法添加，请在浏览器中选择 JPEG 或 PNG', { count: heifUnsupported }),
+    skipped > 0 && t('有 {count} 张图片无法添加，请检查图片格式或选择较小的图片', { count: skipped }),
+  ].filter(Boolean).join(' ')
+  return {
+    images: images.flatMap(({ name, dataUrl }) => {
+      const file = imageFile(dataUrl, name)
+      return file ? [{ name, dataUrl, file }] : []
+    }),
+    problem: problem || undefined,
+  }
+}
+
+export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewindMenu, resendNote, revisionScope, submission, continueAction, retryAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   onQuote?: (text: string) => void
   onResend?: Resend
+  /** 编辑时能否粘贴图片。未提供时不接收图片。 */
+  imageSupport?: ImageSupport
   onOpenRewindMenu?: () => void
   resendNote?: string
   revisionScope?: string
@@ -34,7 +65,7 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
   retryAction?: ContinueAction
 }) {
   const [expanded, setExpanded] = useState(false)
-  const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
+  const { draft: revisionDraft, begin, cancel, setBody, setQuotes, addImages, submit } = useMessageRevision(revisionScope, item.id)
   const edit = onResend || revisionDraft?.saving ? revisionDraft : null
   const saving = edit?.saving === true
   const [menu, setMenu] = useState(false)
@@ -67,21 +98,33 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
   const hasBody = Boolean(body)
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
-  const revision = edit === null ? null : editUserMessage(item, joinDraftQuotes(edit.quotes, edit.body, parsed.skills), edit.removedImages)
+  const revision = edit === null ? null : editUserMessage(item, joinDraftQuotes(edit.quotes, edit.body, parsed.skills), edit.removedImages, edit.addedImages)
+  const addedImages = edit?.addedImages ?? []
+  const { addFiles, editor } = useRevisionImages({
+    addImages, names: userImageNames(item),
+    read: imageSupport && ((files) => {
+      const kept = (revision?.attachments ?? []).flatMap((entry) => entry.type === 'image' && 'url' in entry && entry.url.startsWith('data:')
+        ? [{ name: '', mime: '', dataUrl: entry.url }] : [])
+      return readAddedImages(files, imageSupport, editImages.length, attachmentBytes(kept))
+    }),
+  })
   const localImage = (revision?.attachments ?? attachments).some((item) => item.type === 'localImage')
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
-  const canSave = Boolean(onResend && revision && !localImage && (revision.text.trim() || revision.attachments.length))
+  const canSave = Boolean(onResend && revision && !localImage && !edit?.readingImages?.length && (revision.text.trim() || revision.attachments.length))
   const removedImages = edit?.removedImages ?? []
-  const editImages = images.flatMap(({ src, name, preview }, index) => removedImages.includes(index) ? []
-    : [{ index, name: name || t('附件图片 {index}', { index: index + 1 }), preview: preview ? src : undefined }])
+  const editImages: { index?: number; name: string; preview?: string }[] = [
+    ...images.flatMap(({ src, name, preview }, index) => removedImages.includes(index) ? []
+      : [{ index, name: name || t('附件图片 {index}', { index: index + 1 }), preview: preview ? src : undefined }]),
+    ...addedImages.map(({ name, dataUrl }) => ({ name, preview: dataUrl })),
+  ]
   const changeBody = (next: string) => {
     if (!edit) return
     // 与输入框一致：删掉最后一个标签，同时移除它代表的图片。
-    const gone = editImages.filter(({ name }) => {
+    const gone = editImages.flatMap(({ index, name }) => {
       const label = attachmentReferenceText(name)
-      return edit.body.includes(label) && !next.includes(label)
+      return index !== undefined && edit.body.includes(label) && !next.includes(label) ? [index] : []
     })
-    setBody(next, gone.length ? [...removedImages, ...gone.map(({ index }) => index)] : undefined)
+    setBody(next, gone.length ? [...removedImages, ...gone] : undefined)
   }
   const startEdit = onResend ? () => begin(parsed.text, parsed.skills) : undefined
 
@@ -117,7 +160,8 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
 
   async function resend() {
     if (!onResend || !revision || !canSave) return
-    await submit(() => removedImages.length ? onResend(revision.text, revision.attachments, removedImages)
+    await submit(() => addedImages.length ? onResend(revision.text, revision.attachments, removedImages, addedImages)
+      : removedImages.length ? onResend(revision.text, revision.attachments, removedImages)
       : onResend(revision.text, revision.attachments))
   }
 
@@ -245,14 +289,16 @@ export function UserMessage({ item, onQuote, onResend, onOpenRewindMenu, resendN
             ))}
             {editImages.length > 0 && <div className="mb-2">
               <ComposerImages triggers={editPreviewTriggers} disabled={saving} images={editImages.map(({ index, name, preview }) => ({
-                key: index, name, preview, removeLabel: t('移除图片 {name}', { name }),
-                remove: () => setBody(removePlaceholder(attachmentDraftText(edit.body, [{ name }]), name), [...removedImages, index]),
+                key: index ?? name, name, preview, removeLabel: t('移除图片 {name}', { name }),
+                remove: () => setBody(removePlaceholder(attachmentDraftText(edit.body, [{ name }]), name), index === undefined ? undefined : [...removedImages, index]),
               }))} />
             </div>}
-            <RevisionEditor images={editImages.map(({ name, preview }) => ({
+            <div {...fileTransferHandlers(imageSupport && !saving ? addFiles : undefined)}><RevisionEditor paste={{ area: editor.area, caret: editor.caret }} images={editImages.map(({ name, preview }) => ({
               name, label: t('查看图片：{alt}', { alt: name }), open: preview ? () => editPreviewTriggers.current.get(name)?.click() : undefined,
             }))} className="qn-input" label={t('修改消息')} value={edit.body} skills={skillTokens}
-              disabled={saving} onChange={changeBody} />
+              disabled={saving} onChange={changeBody} /></div>
+            {edit.readingImages?.length ? <p className="mt-2 text-xs text-qn-muted" role="status">{t('正在读取图片…')}</p>
+              : edit.imageProblem && <p className="mt-2 text-xs text-qn-warn" role="status">{edit.imageProblem}</p>}
             {resendNote && <p className="mt-2 text-xs text-qn-muted">{resendNote}</p>}
             {localImage && <p className="mt-2 text-xs text-qn-warn">{t('此消息含目标机本地图片，请在电脑上重发。')}</p>}
             {edit.failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}

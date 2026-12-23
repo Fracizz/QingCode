@@ -3,12 +3,16 @@ import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
-import { attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, sentMessageParts,
-  splitComposerTokens, splitSentInlineCode, t,
+import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, removePlaceholder, sentMessageParts,
+  splitComposerTokens, splitSentInlineCode, t, userImageNames,
   userFileReferences, userMessageDraft, type ItemView, type UserInput } from '@qn/codex-client'
 import { copySentMessage } from '../features/composer/draftClipboard'
 import { RevisionEditor } from '../features/composer/RevisionEditor'
-import { useMessageRevision } from '../features/composer/useMessageRevision'
+import { ImageAttachmentChip } from '../features/composer/ImageAttachmentChip'
+import type { ImageSupport } from '../features/composer/images'
+import { useMessageRevision, type AddedImage } from '../features/composer/useMessageRevision'
+import { readRevisionImages } from '../features/composer/readRevisionImages'
+import { useRevisionImages } from '../features/composer/useRevisionImages'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import type { LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
@@ -25,14 +29,18 @@ import { useMessageFileContext } from './useMessageFileContext'
 import { IconButton } from './ui'
 
 export type ContinueAction = { disabled: boolean; onClick: () => void }
+/** input 已含新加的图片；addedImages 另给出文件，供终端聊天上传。 */
+export type EditMessage = (text: string, input: UserInput[], removedImages?: readonly number[], addedImages?: readonly AddedImage[]) => Promise<boolean>
 
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-export function UserMessage({ item, attachmentContext, availableSkills, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: {
+export function UserMessage({ item, attachmentContext, availableSkills, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
   /** 回退原对话后发送修改后的消息。 */
-  onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
+  onEdit?: EditMessage
+  /** 编辑时能否粘贴图片。未提供时不接收图片。 */
+  imageSupport?: ImageSupport
   editNote?: string
   revisionScope?: string
   onRewind?: () => void
@@ -41,7 +49,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   /** 发送失败（未写出回车）时原样重发。 */
   retryAction?: ContinueAction
 }) {
-  const { draft: revisionDraft, begin, cancel, setBody, setQuotes, submit } = useMessageRevision(revisionScope, item.id)
+  const { draft: revisionDraft, begin, cancel, setBody, setQuotes, addImages, submit } = useMessageRevision(revisionScope, item.id)
   const edit = onEdit || revisionDraft?.saving ? revisionDraft : null
   const editing = edit !== null
   const revisionFormRef = useRef<HTMLFormElement>(null)
@@ -76,6 +84,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const currentContext = useMessageFileContext()
   const context = attachmentContext ?? currentContext
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
+  const addedPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills, item.images?.length, item.imageNames)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
@@ -108,9 +117,14 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   })
   const parts = sentMessageParts(parsed.text, skills, item.answeredQuestions)
   const draft = edit === null ? null : joinDraftQuotes(edit.quotes, edit.body, skills)
-  const revision = draft === null ? null : editUserMessage(item, draft)
+  const addedImages = edit?.addedImages ?? []
+  const revision = draft === null ? null : editUserMessage(item, draft, undefined, addedImages)
+  const { editor: paste } = useRevisionImages({
+    addImages, names: userImageNames(item),
+    read: imageSupport && ((files) => readRevisionImages(files, imageSupport, images.length + addedImages.length)),
+  })
   const hasText = Boolean(revision?.text.trim())
-  const canSave = Boolean(onEdit && revision && (hasText || revision.attachments.length))
+  const canSave = Boolean(onEdit && revision && !edit?.readingImages?.length && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
   // 发出后、记录确认前在时间旁显示发送中，与主聊一致。
   const pendingSteerLabel = item.pendingSteer ? t('等待读取引导…') : item.pending ? t('正在发送…') : undefined
@@ -154,7 +168,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     if (!onEdit || draft === null || !revision || !canSave || saving) return
     const input: UserInput[] = [...revision.attachments]
     if (hasText) input.unshift({ type: 'text', text: revision.text, text_elements: [] })
-    await submit(() => onEdit(draft, input))
+    await submit(() => addedImages.length ? onEdit(draft, input, undefined, addedImages) : onEdit(draft, input))
   }
 
   const onRevisionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -260,8 +274,24 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
                 </label>
               </div>
             ))}
+            {addedImages.length > 0 && <ImagePreviewGroup>
+              <div className="mb-2 flex flex-wrap gap-2 px-1 pt-1.5">
+                {addedImages.map(({ name, dataUrl, file }) => (
+                  <ImageAttachmentChip key={name} item={{ id: name, kind: 'image', name, size: file.size, dataUrl }}
+                    onRemove={() => { if (!saving) setBody(removePlaceholder(attachmentDraftText(edit.body, [{ name }]), name)) }}
+                    previewButtonRef={(button) => {
+                      if (button) addedPreviewTriggers.current.set(name, button)
+                      else addedPreviewTriggers.current.delete(name)
+                    }} />
+                ))}
+              </div>
+            </ImagePreviewGroup>}
             <RevisionEditor
               autoFocus
+              paste={paste}
+              images={addedImages.map(({ name }) => ({
+                name, label: t('预览 {name}', { name }), open: () => addedPreviewTriggers.current.get(name)?.click(),
+              }))}
               label={t('编辑已发送的消息')}
               className="qn-message-edit rounded-md px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]"
               value={edit.body}
@@ -271,6 +301,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               onKeyDownCapture={onRevisionKeyDown}
             />
             {editNote && <div className="px-1 text-ui-sm text-qn-muted">{editNote}</div>}
+            {edit.readingImages?.length ? <div role="status" className="px-1 text-ui-sm text-qn-muted">{t('正在读取图片…')}</div>
+              : edit.imageProblem && <div role="status" className="px-1 text-ui-sm text-qn-warn">{edit.imageProblem}</div>}
             {edit.failed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}
           </div>
           <div className="mt-2 flex shrink-0 flex-wrap justify-end gap-1.5 text-ui-sm">

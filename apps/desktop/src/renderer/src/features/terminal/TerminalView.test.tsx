@@ -2306,6 +2306,21 @@ it('终端聊天带图的引用消息显示引用卡片，编辑后重新上传�
     expect(chat.upload.mock.calls.at(-1)![2][0].file).toMatchObject({ name: 'shot.jpg', type: 'image/jpeg', size: 3 })
     expect(send).toHaveBeenCalledExactlyOnceWith('> 原回复\n\n[shot.png]改成圆角', ['/work/shot.jpg'], expect.any(Function), [image])
     expect(edit()).toBeNull()
+    // 编辑时粘贴的图片与原图一起上传，按正文里的标签命名。
+    await press('编辑消息')
+    await act(async () => {
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      const file = new File(['png'], 'shot.png', { type: 'image/png' })
+      Object.defineProperty(paste, 'clipboardData', { value: { files: [file], getData: () => '' } })
+      edit()!.dispatchEvent(paste)
+    })
+    await vi.waitFor(() => expect(edit()?.value).toContain('[shot-2.png]'))
+    chat.upload.mockResolvedValueOnce({ paths: ['/work/shot.jpg', '/work/shot-2.png'], skipped: [], pasted: [false, false], sourceIndices: [0, 1] })
+    await press('重新发送')
+    expect(chat.upload.mock.calls.at(-1)![2].map(({ file }: { file: File }) => file.name)).toEqual(['shot.jpg', 'shot-2.png'])
+    expect(send).toHaveBeenLastCalledWith(expect.stringContaining('[shot-2.png]'), ['/work/shot.jpg', '/work/shot-2.png'],
+      expect.any(Function), [image, 'data:image/png;base64,cA=='])
+    expect(edit()).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

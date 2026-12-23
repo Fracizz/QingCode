@@ -184,16 +184,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     }),
   } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey, questions.guard])
   const revisions = useMemo(() => messageRevisionModes(view, capabilities, !side?.forked), [view, capabilities, side?.forked])
-  const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
-    const mode = interrupted && item.id === continueUserId && !side?.ending && !side?.restoring ? revisions.get(item.id) : undefined
-    return {
-      availableSkills: skillList?.items,
-      continueAction: item.id === continueUserId ? continueAction : undefined,
-      onEdit: mode && chat ? (_text, input) => sendRevision(chat, item.id, input, { mode, sideKey: ownerKey }) : undefined,
-      editNote: mode ? messageRevisionNote(mode) : undefined,
-      revisionScope: chatKey ?? undefined,
-    }
-  }, [interrupted, continueUserId, continueAction, side?.ending, side?.restoring, revisions, skillList?.items, chat, chatKey, sendRevision, ownerKey])
   const draftModel = useModels((state) => sideOpen && side && !sideThreadId
     ? side.draftModel ?? prefsFor(state, side.targetId, side.agent, side.parentThreadId) : undefined)
   const { draft, skills, knownSkills, setDraft, setSkills, submit, attach } = useChatDraft({
@@ -201,6 +191,19 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     currentThreadId: sideThreadId, currentAgent: agent, currentCwd: side?.cwd ?? null, skillList, targets, sending: sendPending,
     sideDraft: side && { id: side.draftId, model: draftModel, follow: scrollToBottom },
   })
+  const { allowed: imagesAllowed, reason: imagesReason } = attach.imageSupport
+  const imageSupport = useMemo(() => ({ allowed: imagesAllowed, reason: imagesReason }), [imagesAllowed, imagesReason])
+  const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
+    const mode = interrupted && item.id === continueUserId && !side?.ending && !side?.restoring ? revisions.get(item.id) : undefined
+    return {
+      availableSkills: skillList?.items,
+      continueAction: item.id === continueUserId ? continueAction : undefined,
+      onEdit: mode && chat ? (_text, input) => sendRevision(chat, item.id, input, { mode, sideKey: ownerKey }) : undefined,
+      imageSupport: mode ? imageSupport : undefined,
+      editNote: mode ? messageRevisionNote(mode) : undefined,
+      revisionScope: chatKey ?? undefined,
+    }
+  }, [interrupted, continueUserId, continueAction, side?.ending, side?.restoring, revisions, skillList?.items, chat, chatKey, sendRevision, ownerKey, imageSupport])
   const commands = useChatCommands({
     draftKey: JSON.stringify([ownerKey, sideThreadId]), currentTargetId: sideTargetId ?? null, currentAgent: agent,
     currentThreadId: sideThreadId, currentCwd: side?.cwd ?? null, sessionId, view, items, running,

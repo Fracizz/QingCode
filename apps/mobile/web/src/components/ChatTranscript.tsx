@@ -1,10 +1,12 @@
-import { type ApprovalView, interruptedContinueUserId, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry, type UserInput } from '@qn/codex-client'
+import { type ApprovalView, interruptedContinueUserId, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry } from '@qn/codex-client'
 import { useId, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
 import { copyWithFeedback } from '../clipboard'
 import { formatTurnError } from '../state'
 import type { AgentKind } from '../types'
+import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
+import type { Resend } from './UserMessage'
 import { FileActionsContext, MessageItem, ToolGroup, WorkGroup, type FileActions } from './MessageItem'
 import { TurnSummary } from './TurnSummary'
 import { NoteClose, useNoticeDismissal } from './ui'
@@ -32,7 +34,7 @@ type ChatTranscriptProps = {
   turnError: string | undefined
   retry?: TurnRetry
   onQuote: (text: string) => void
-  revisionFor: (itemId: string) => { onResend?: (text: string, attachments: UserInput[], removedImages?: readonly number[]) => Promise<boolean>; resendNote?: string; revisionScope?: string }
+  revisionFor: (itemId: string) => { onResend?: Resend; imageSupport?: ImageSupport; resendNote?: string; revisionScope?: string }
   forkAction: (itemId: string) => (() => void) | undefined
 }
 
