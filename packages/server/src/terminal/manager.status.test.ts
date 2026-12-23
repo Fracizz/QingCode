@@ -1877,6 +1877,31 @@ describe('Claude 状态 Hook', () => {
     expect(manager.list().terminals[0]?.agent).toEqual({ kind: 'claude', sessionId: 'session-2' })
   })
 
+  it.each(['Stop', 'StopFailure'] as const)('%s 后 CLI 自行刷新界面不重新计时，工作中的输出仍计时', async (name) => {
+    vi.useFakeTimers()
+    try {
+      const { manager, handlers } = hookManager({ hibernateMs: 30 * 60_000 })
+      await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+      const elapse = (minutes: number): void => {
+        for (let i = 0; i < minutes; i++) {
+          clock += 60_000
+          vi.advanceTimersByTime(60_000)
+          ptys[0]!.emitData('status line')
+        }
+      }
+      handlers[0]!({ name: 'UserPromptSubmit', sessionId: 'session-1' })
+      elapse(40)
+      expect(ptys[0]!.killed).toBe(false)
+      handlers[0]!({ name, sessionId: 'session-1' })
+      elapse(28)
+      expect(ptys[0]!.killed).toBe(false)
+      elapse(3)
+      expect(ptys[0]!.killed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('/clear 结束旧会话、新 id 未到前不休眠，到了之后照常休眠', async () => {
     vi.useFakeTimers()
     try {

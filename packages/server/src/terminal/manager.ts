@@ -25,7 +25,7 @@ import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendResolver, PtyExit, PtyProcess } from './backend'
 import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
-import { HIBERNATE_TICK_MS, PASSIVE_REPAINT_MS, isPassiveTerminalInput, shouldHibernate } from './hibernate'
+import { HIBERNATE_TICK_MS, isHibernateState, isPassiveRepaint, isPassiveTerminalInput, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, claudeVersionReaches, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
@@ -273,7 +273,7 @@ interface Terminal {
   chatNotify?: ReturnType<typeof setTimeout>
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
-  /** 最近一次用户输入、CLI 自身输出、状态变化或对外可见启动的时刻：空闲休眠按它计时 */
+  /** 最近一次用户输入、CLI 工作时的输出、状态变化或对外可见启动的时刻：空闲休眠按它计时 */
   lastActiveAt: number
   /** 升级只依据明确的 Agent 状态与输入，状态栏重绘不能让已完成的 CLI 永久占用旧版。 */
   upgradeIdleSince?: number
@@ -324,6 +324,11 @@ function statusKey(status: TermAgentStatus | undefined): string {
 function confirmedIdle(status: TermAgentStatus | undefined): boolean {
   // 后台任务随 CLI 进程结束，还在运行时不能当成空闲。
   return !!status && status.source !== 'output' && !status.backgroundTasks && (status.state === 'done' || status.state === 'idle')
+}
+
+/** CLI 经 Hook 或自报确认已停下（含报错）；按输出节奏推断的空闲不算，输出本身就是它的依据。 */
+function confirmedStopped(status: TermAgentStatus | undefined): boolean {
+  return !!status && status.source !== 'output' && isHibernateState(status.state)
 }
 
 export class TerminalManager {
@@ -1044,7 +1049,6 @@ export class TerminalManager {
     if (seen.query) this.answerProgramQuery(term)
     let changed = seen.changed
     if (!term.hidden) {
-      if (term.passiveAt === undefined || this.now() - term.passiveAt >= PASSIVE_REPAINT_MS) term.lastActiveAt = this.now()
       if (term.agent) {
         if (term.activity.output(this.now()) !== null) changed = true
         if (term.activity.busy) this.ensureActivityTimer()
@@ -1053,6 +1057,8 @@ export class TerminalManager {
       for (const found of term.urls.feed(text)) this.emitUrl(term, found)
     }
     if (changed) this.refreshStatus(term)
+    // 状态更新后再判断：CLI 明确停下后自己刷新界面（状态栏、更新提示等）不算有人在用，否则永远等不到休眠。
+    if (!term.hidden && !isPassiveRepaint(term.passiveAt, this.now()) && !confirmedStopped(this.status(term))) term.lastActiveAt = this.now()
   }
 
   /** 应答终端能力查询。直接写 PTY，不经 write()：应答不是用户输入，不能计入 activity.input。 */
