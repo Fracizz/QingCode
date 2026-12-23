@@ -20,6 +20,6 @@ export function configuredAgentOpen(agent: AgentKind, preferences: AgentPreferen
     agent, ...configuredAgentRuntime(agent, preferences),
     ...(agent === 'claude' && preferences.terminalView === 'sdk' ? { claudeSdk: true } : {}),
     ...(agent === 'codex' && preferences.promptSuggestions ? { codexPromptSuggestions: true } : {}),
-    ...(agent === 'codex' && preferences.backgroundTasks ? { codexBackgroundTasks: true } : {}),
+    ...(agent === 'codex' && preferences.backgroundTasks !== false ? { codexBackgroundTasks: true } : {}),
   }
 }

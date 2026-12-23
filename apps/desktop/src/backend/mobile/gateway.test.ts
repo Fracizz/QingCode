@@ -511,7 +511,7 @@ describe('手机网关纯逻辑', () => {
   it('codex.open 以电脑设置指定可执行文件和配置目录', () => {
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open', params: { agent: 'codex' } }, APP_SETTINGS))
       .toEqual({ targetId: 'local', method: 'codex.open', params: {
-        agent: 'codex', codexPath: 'C:\\tools\\codex.exe', codexHome: 'C:\\Users\\me\\.codex',
+        agent: 'codex', codexPath: 'C:\\tools\\codex.exe', codexHome: 'C:\\Users\\me\\.codex', codexBackgroundTasks: true,
       } })
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open', params: { agent: 'claude' } }, APP_SETTINGS))
       .toEqual({
@@ -526,7 +526,7 @@ describe('手机网关纯逻辑', () => {
       } },
       APP_SETTINGS,
     )).toEqual({ targetId: 'local', method: 'codex.open', params: {
-      codexPath: 'C:\\tools\\codex.exe', codexHome: 'C:\\Users\\me\\.codex',
+      codexPath: 'C:\\tools\\codex.exe', codexHome: 'C:\\Users\\me\\.codex', codexBackgroundTasks: true,
     } })
     // 设置里路径为空或没有该目标：不补路径，由 server 自动解析；手机路径同样丢弃。
     expect(injectAgentPath(
@@ -536,12 +536,11 @@ describe('手机网关纯逻辑', () => {
     expect(injectAgentPath({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude' } }, APP_SETTINGS))
       .toEqual({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude' } })
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open' }, null))
-      .toEqual({ targetId: 'local', method: 'codex.open', params: {} })
+      .toEqual({ targetId: 'local', method: 'codex.open', params: { codexBackgroundTasks: true } })
+    // 后台任务默认开启，电脑上关闭后手机也不能自行开启。
     const taskOpen = { targetId: 'local', method: 'codex.open', params: { codexBackgroundTasks: true } }
-    expect(injectAgentPath(taskOpen, null)).toMatchObject({ params: {} })
-    expect(injectAgentPath(taskOpen, null)).not.toHaveProperty('params.codexBackgroundTasks')
-    expect(injectAgentPath(taskOpen, { agents: { local: { codex: { backgroundTasks: true } } } }))
-      .toHaveProperty('params.codexBackgroundTasks', true)
+    expect(injectAgentPath(taskOpen, { agents: { local: { codex: { backgroundTasks: false } } } }))
+      .not.toHaveProperty('params.codexBackgroundTasks')
     // 其他方法原样透传。
     const attach = { targetId: 'local', method: 'codex.attach', params: { agent: 'claude', sinceSeq: 3 } }
     expect(injectAgentPath(attach, APP_SETTINGS)).toBe(attach)

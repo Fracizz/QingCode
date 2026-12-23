@@ -330,7 +330,7 @@ export type AgentPrefs = {
   configDir?: string
   /** 仅 Codex：启动时协商官方实验预测接口。 */
   promptSuggestions?: boolean
-  /** 仅 Codex：启动时协商官方实验后台终端接口。 */
+  /** 仅 Codex：启动时协商官方实验后台终端接口，缺省为开启。 */
   backgroundTasks?: boolean
   /** 该目标上新建对话的默认入口；缺省为 chat，terminal 表示在终端里运行官方交互式 CLI。 */
   conversationMode?: AgentConversationMode

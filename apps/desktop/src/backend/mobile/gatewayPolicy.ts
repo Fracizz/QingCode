@@ -279,7 +279,7 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   const preferences = configuredAgentOpen(agent, {
     terminalView: prefs?.terminalView === 'sdk' ? 'sdk' : undefined,
     promptSuggestions: prefs?.promptSuggestions === true,
-    backgroundTasks: prefs?.backgroundTasks === true,
+    backgroundTasks: prefs?.backgroundTasks !== false,
   })
   return { ...serverReqParams, params: {
     ...inner, ...runtime,

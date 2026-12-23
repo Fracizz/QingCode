@@ -272,7 +272,7 @@ function AgentRow({
           <>
             <SwitchField label={t('启用 Codex 提示词建议（实验性）')} checked={prefs.promptSuggestions === true}
               disabled={!restartAllowed || !settingsLoaded} onChange={(value) => onPatch({ promptSuggestions: value })} />
-            <SwitchField label={t('启用 Codex 后台任务（实验性，重启后生效）')} checked={prefs.backgroundTasks === true}
+            <SwitchField label={t('启用 Codex 后台任务（实验性，重启后生效）')} checked={prefs.backgroundTasks !== false}
               disabled={!restartAllowed || !settingsLoaded} onChange={(value) => onPatch({ backgroundTasks: value })} />
           </>
         )}

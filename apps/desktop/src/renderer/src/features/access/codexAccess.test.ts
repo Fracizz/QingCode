@@ -137,7 +137,7 @@ describe('桌面会话访问模式和配置目录', () => {
     expect(await ensureOpen(targetId, agent)).toBe(true)
     expect(session()?.openedConfig?.directory).toBe('/old')
     expect(backend.call).toHaveBeenCalledWith('server.req', {
-      targetId, method: 'codex.open', params: { agent, codexHome: '/old' },
+      targetId, method: 'codex.open', params: { agent, codexHome: '/old', codexBackgroundTasks: true },
     })
     const queueKey = pendingSendKey(address)
     const otherAgentKey = pendingSendKey({ ...address, agent: 'claude' })
@@ -158,6 +158,6 @@ describe('桌面会话访问模式和配置目录', () => {
     configure('')
     expect(await ensureOpen(targetId, agent)).toBe(true)
     expect(session()?.openedConfig?.directory).toBeUndefined()
-    expect(backend.call).toHaveBeenCalledWith('server.req', { targetId, method: 'codex.open', params: { agent } })
+    expect(backend.call).toHaveBeenCalledWith('server.req', { targetId, method: 'codex.open', params: { agent, codexBackgroundTasks: true } })
   })
 })

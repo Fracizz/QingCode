@@ -101,7 +101,8 @@ export function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): Agen
     enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
   }
   if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
-  if (agent === 'codex' && record.backgroundTasks === true) prefs.backgroundTasks = true
+  // 默认开启，只保存用户关闭的选择。
+  if (agent === 'codex' && record.backgroundTasks === false) prefs.backgroundTasks = false
   // 缺省取该 Agent 的默认入口，只保存与默认不同的值。
   if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
     && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode

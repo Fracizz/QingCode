@@ -12,6 +12,7 @@ import {
   sanitizeSettingsPatch,
 } from './appSettings'
 import { configuredAgentOpen } from '../../shared/agentOpenConfig'
+import type { AppSettings } from '../../shared/backendApi'
 import { injectAgentPath } from '../mobile/gatewayPolicy'
 
 it('Claude 的三种模式按目标存储，旧偏好、其他 Agent 和无效值不能开启 SDK', () => {
@@ -34,13 +35,25 @@ it('Codex 建议默认关闭，按目标保存并由电脑向手机网关注入'
   const updated = mergeAppSettings(defaults, { agents: { local: {
     codex: { promptSuggestions: true }, claude: { promptSuggestions: true },
   } } })
-  expect(configuredAgentOpen('codex', updated.agents.local!.codex!)).toEqual({ agent: 'codex', codexPromptSuggestions: true })
+  expect(configuredAgentOpen('codex', updated.agents.local!.codex!)).toEqual({ agent: 'codex', codexPromptSuggestions: true, codexBackgroundTasks: true })
   expect(updated.agents.local?.claude?.promptSuggestions).toBeUndefined()
-  const request = { targetId: 'local', method: 'codex.open', params: { agent: 'codex', codexPromptSuggestions: true } }
-  expect(injectAgentPath(request, defaults)).toEqual({ ...request, params: { agent: 'codex' } })
+  const request = { targetId: 'local', method: 'codex.open', params: { agent: 'codex', codexPromptSuggestions: true, codexBackgroundTasks: true } }
+  expect(injectAgentPath(request, defaults)).toEqual({ ...request, params: { agent: 'codex', codexBackgroundTasks: true } })
   expect(injectAgentPath(request, updated)).toEqual(request)
   const disabled = mergeAppSettings(updated, { agents: { local: { codex: { promptSuggestions: false } } } })
-  expect(injectAgentPath(request, disabled)).toEqual({ ...request, params: { agent: 'codex' } })
+  expect(injectAgentPath(request, disabled)).toEqual({ ...request, params: { agent: 'codex', codexBackgroundTasks: true } })
+})
+
+it('Codex 后台任务默认开启，只保存关闭的选择，可重新开启', () => {
+  const save = (current: AppSettings, backgroundTasks: boolean) =>
+    mergeAppSettings(current, { agents: { local: { codex: { backgroundTasks }, claude: { backgroundTasks } } } })
+  const off = save(defaultAppSettings(), false)
+  expect(off.agents.local?.codex?.backgroundTasks).toBe(false)
+  expect(off.agents.local?.claude?.backgroundTasks).toBeUndefined()
+  expect(sanitizeAgentPrefs('codex', JSON.parse(JSON.stringify(off.agents.local!.codex))).backgroundTasks).toBe(false)
+  const request = { targetId: 'local', method: 'codex.open', params: { agent: 'codex' } }
+  expect(injectAgentPath(request, off)).toEqual(request)
+  expect(injectAgentPath(request, save(off, true))).toHaveProperty('params.codexBackgroundTasks', true)
 })
 
 it('按目标和 Agent 保存默认对话方式，只存与默认不同的值', () => {
