@@ -77,7 +77,7 @@ const button = (label: string) => [...document.querySelectorAll('button')].find(
 const checkbox = (name: string) => [...document.querySelectorAll('label')].find((item) => item.textContent?.startsWith(name))!
   .querySelector<HTMLButtonElement>('button[role="checkbox"]')!
 
-describe('组合已有项目创建项目组', () => {
+describe('用已有项目创建项目组', () => {
   it('只列出可见的普通项目，选够两个后以公共上级目录创建', () => {
     const onCreateGroup = render(['D:\\code\\qingcode-next'])
     const labels = [...document.querySelectorAll('label')].map((item) => item.textContent)
@@ -90,7 +90,7 @@ describe('组合已有项目创建项目组', () => {
 
     act(() => checkbox('orca').closest('label')!.click())
     expect(document.querySelector('[role="status"]')?.textContent).toBe('已选 2 项')
-    const directoryLabel = [...document.querySelectorAll('p')].find((item) => item.textContent === '对话工作目录')
+    const directoryLabel = [...document.querySelectorAll('p')].find((item) => item.textContent === '项目组文件夹')
     expect(directoryLabel?.nextElementSibling?.textContent).toBe('D:\\code')
     expect(button('创建项目组').disabled).toBe(false)
     act(() => button('创建项目组').click())
@@ -114,6 +114,6 @@ describe('组合已有项目创建项目组', () => {
     act(() => useProjects.setState({
       byTarget: { [LOCAL_TARGET.id]: { loading: false, error: null, projects: [] } },
     }))
-    expect(document.body.textContent).toContain('这台主机上至少要有两个已添加的项目才能组合。')
+    expect(document.body.textContent).toContain('这台主机上至少要有两个已添加的项目，才能创建项目组。')
   })
 })

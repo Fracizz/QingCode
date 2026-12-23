@@ -14,20 +14,16 @@ import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi } from '../../store/ui'
 import { ChatFindButton } from '../ChatFindButton'
 import { CHAT_TITLE_CLASS, ChatHeaderTools, ChatMainHeaderFrame } from '../ChatLayout'
+import { ChatWidthMenuGroup } from '../ChatWidthMenuGroup'
 import { LoadingIcon } from '../LoadingIcon'
 import { McpStatusDialog } from '../McpStatusDialog'
-import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
 import { useSetting } from '../../features/settings/settingsStore'
 import { openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
 import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
 import { useTerminalDock } from '../../features/terminal/dockState'
-
-const CHAT_WIDTH_OPTIONS = [
-  { value: 'default', label: t('默认') },
-  { value: 'wide', label: t('宽屏') },
-] as const
 
 /** 主区顶栏：所在项目、当前对话及状态，右侧提供对话操作。 */
 export function MainHeader({ subagents, services, previewOpen = false }: {
@@ -77,8 +73,6 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
   })
   const threads = useCodex(currentThreads)
   const refreshThreads = useCodex((s) => s.refreshThreads)
-  const chatWidth = useUi((s) => s.chatWidth)
-  const setChatWidth = useUi((s) => s.setChatWidth)
   const key = threadId ? threadKey(agent, threadId) : null
   const localName = useThreadPrefs((s) => targetId && key ? s.byTarget[targetId]?.names[key] : undefined)
   const project = projects.find((item) => item.id === projectId && item.targetId === targetId && item.path === cwd)
@@ -233,21 +227,7 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
             {mcpRpc && actionKey && <MenuItem icon={<Plug size={14} />} onSelect={() => setMcpOpen(actionKey)}>
               {t('MCP 服务状态')}
             </MenuItem>}
-            <MenuSeparator />
-            <MenuGroup aria-label={t('聊天宽度')}>
-              <MenuLabel>{t('聊天宽度')}</MenuLabel>
-              {CHAT_WIDTH_OPTIONS.map(({ value, label }) => (
-                <MenuItem
-                  key={value}
-                  role="menuitemradio"
-                  aria-checked={chatWidth === value}
-                  hint={chatWidth === value ? <Check size={14} aria-hidden /> : undefined}
-                  onSelect={() => setChatWidth(value)}
-                >
-                  {label}
-                </MenuItem>
-              ))}
-            </MenuGroup>
+            <ChatWidthMenuGroup />
           </MenuContent>
         </Menu>
       </ChatHeaderTools>

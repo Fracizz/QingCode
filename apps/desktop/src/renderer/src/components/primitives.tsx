@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronRight } from 'lucide-react'
 import { ContextMenu, DropdownMenu, Popover, Select as RadixSelect, Tabs, Tooltip } from 'radix-ui'
+import { flushSync } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import { TITLEBAR_HEIGHT } from '../lib/layout'
@@ -260,6 +261,17 @@ export function Tip({
   const open = openRevision === activity.revision
   const requestRevision = useRef(-1)
   const hovering = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open || !trigger.current || typeof ResizeObserver === 'undefined') return
+    const anchor = trigger.current
+    // 行内操作按钮会随悬停结束而隐藏，失去锚点的提示会被定位到窗口左上角，须在绘制前收起。
+    const observer = new ResizeObserver(() => {
+      if (anchor.getClientRects().length === 0) flushSync(() => setOpenRevision(null))
+    })
+    observer.observe(anchor)
+    return () => observer.disconnect()
+  }, [open])
   useEffect(() => {
     if (!open) return
     const close = () => setOpenRevision(null)
@@ -283,7 +295,7 @@ export function Tip({
       tooltipEvents.dispatchEvent(new Event('tip-open'))
       setOpenRevision(activity.revision)
     }}>
-      <Tooltip.Trigger asChild data-qn-tip-trigger=""
+      <Tooltip.Trigger ref={trigger} asChild data-qn-tip-trigger=""
         onPointerMove={(event) => {
           if (!activity.active) event.preventDefault()
           else if (event.pointerType !== 'touch' && !hovering.current) {

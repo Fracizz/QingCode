@@ -1148,7 +1148,7 @@ it('点击项目图标、名称或行尾箭头切换列表时保留当前会话�
       '置顶P', '重命名E', '复制路径C', '复制 Git 地址', '批量管理', '独立工作区', '目录与项目组', '主机 · 远端', '隐藏项目', '移除项目',
     ])
     await clickItem('目录与项目组')
-    expect(menuItems().map((item) => item.textContent)).toEqual(expect.arrayContaining(['附加目录…', '组成项目组…']))
+    expect(menuItems().map((item) => item.textContent)).toEqual(expect.arrayContaining(['附加目录…', '创建项目组…']))
     await clickItem('主机 · 远端')
     // 子菜单里按 P 不触发上一级的置顶快捷键。
     await act(() => menuItems().find((item) => item.textContent === '连接')!

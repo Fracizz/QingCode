@@ -544,7 +544,7 @@ it('宽屏左栏拖动时限制宽度，松手保存，窄屏继续使用抽屉'
   let stopViewport: (() => void) | undefined
   let restoreLayoutWidth: (() => void) | undefined
   const layout = () => host.querySelector<HTMLElement>('.qn-chat-layout')!
-  const handle = () => host.querySelector<HTMLElement>('[role="separator"]')!
+  const handle = () => host.querySelector<HTMLElement>('.qn-session-resizer')!
   const width = () => layout().style.getPropertyValue('--qn-chat-sidebar-width')
   const preview = () => layout().style.getPropertyValue('--qn-chat-sidebar-preview-width')
   const pointer = (type: string, clientX: number, pointerId = 1) => act(() => {

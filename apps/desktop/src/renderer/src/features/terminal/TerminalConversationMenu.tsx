@@ -3,6 +3,7 @@ import { readConversationStoragePath, readTerminalConversationMarkdown, t, type 
 import { Copy, FileText, GitBranch, MessageSquarePlus, MoreHorizontal, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
+import { ChatWidthMenuGroup } from '../../components/ChatWidthMenuGroup'
 import { IconButton } from '../../components/ui'
 import { agentLabel, sessionKey } from '../../lib/agents'
 import { call } from '../../lib/backend'
@@ -11,7 +12,7 @@ import { friendlyError } from '../../lib/errors'
 import { useCodex } from '../../store/codex'
 
 /** 与主聊「对话操作」一致的复制入口。只读会话记录和存储路径，未启用 SDK 时同样可用。 */
-export function TerminalConversationMenu({ targetId, agent, termId, sessionId, title, fork, rewind, side }: {
+export function TerminalConversationMenu({ targetId, agent, termId, sessionId, title, fork, rewind, side, widthOptions = false }: {
   targetId: string
   agent: AgentKind
   termId: string
@@ -21,6 +22,8 @@ export function TerminalConversationMenu({ targetId, agent, termId, sessionId, t
   rewind?: () => void
   /** 开启侧边对话；已有侧聊时由顶栏的展开按钮或侧聊顶栏负责。 */
   side?: () => void
+  /** 显示聊天宽度选项。侧聊沿用主聊设置，不提供入口。 */
+  widthOptions?: boolean
 }) {
   const [busy, setBusy] = useState(false)
   const copy = async (format: 'markdown' | 'storagePath') => {
@@ -62,6 +65,7 @@ export function TerminalConversationMenu({ targetId, agent, termId, sessionId, t
       <MenuItem icon={<Copy size={14} />} disabled={busy} onSelect={() => void copy('markdown')}>{t('复制完整对话为 Markdown')}</MenuItem>
       {AGENT_CAPABILITIES[agent].sessionStoragePath && <MenuItem icon={<FileText size={14} />} disabled={busy}
         onSelect={() => void copy('storagePath')}>{t('复制对话存储路径')}</MenuItem>}
+      {widthOptions && <ChatWidthMenuGroup />}
     </MenuContent>
   </Menu>
 }

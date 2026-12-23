@@ -559,10 +559,10 @@ function ProjectRow({
                   {!project.group && (
                     <MenuItem
                       icon={<FolderTree size={14} />}
-                      data-qn-tip={t('选择同一主机上的其他项目，一起组成项目组')}
+                      data-qn-tip={t('与同一主机上的其他项目放在一起，在同一个对话里处理')}
                       onSelect={() => useUi.getState().requestProjectGroup(project.targetId, project.path)}
                     >
-                      {t('组成项目组…')}
+                      {t('创建项目组…')}
                     </MenuItem>
                   )}
                   {project.groupId && (

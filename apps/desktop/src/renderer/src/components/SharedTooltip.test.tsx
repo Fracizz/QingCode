@@ -156,3 +156,25 @@ it('普通控件的 Tip 和共享列表提示互相收起', async () => {
   expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
   expect(tooltip()?.textContent).toBe('连接详情')
 })
+
+it('触发按钮隐藏后收起提示，不留在窗口左上角', async () => {
+  const callbacks = new Set<() => void>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe() { callbacks.add(this.callback) }
+    unobserve() {}
+    disconnect() { callbacks.delete(this.callback) }
+  })
+  const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects')
+    .mockReturnValue([new DOMRect(20, 30, 24, 24)] as unknown as DOMRectList)
+  // 浮层定位库也会注册尺寸监听，并读取回调参数。
+  const resize = () => act(() => { for (const callback of [...callbacks]) (callback as (entries: unknown[]) => void)([]) })
+  await render(<TooltipProvider><Tip label="置顶"><button>置顶</button></Tip></TooltipProvider>)
+  await act(() => host.querySelector('button')!.focus())
+  await resize()
+  expect(tooltip()?.textContent).toBe('置顶')
+
+  rects.mockReturnValue([] as unknown as DOMRectList)
+  await resize()
+  expect(tooltip()).toBeNull()
+})

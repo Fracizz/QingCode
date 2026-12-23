@@ -1,5 +1,7 @@
 // 键为中文原文，值为英文。
 export default {
+  '调整输入框高度（双击复位）': 'Resize message box (double-click to reset)',
+  '恢复默认高度': 'Reset height',
   '{count} 项待回答': '{count} questions awaiting answer',
   '去回答': 'Answer',
   '上一组问题': 'Previous set of questions',

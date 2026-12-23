@@ -1,3 +1,4 @@
+import { parseComposerHeight } from '../../../desktop/src/renderer/src/features/composer/composerHeight'
 import {
   DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, DEFAULT_RUNNING_SEND, isCodexQuotaRefreshMinutes, parseRunningSend,
   type RunningSendPreference,
@@ -25,6 +26,8 @@ type MobilePreferences = {
   sessionPreviewCount: SessionPreviewCount
   codexQuotaRefreshMinutes: number
   chatSidebarWidth: number
+  /** 用户拖出的输入框高度，null 为随内容自动增高。 */
+  composerHeight: number | null
   sendKey: 'newline' | 'send'
   /** 会话运行中点发送键的默认处理。 */
   runningSend: RunningSendPreference
@@ -43,7 +46,7 @@ const defaults: MobilePreferences = {
   chatNotifications: false,
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
   codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
-  chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
+  chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, composerHeight: null, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
   terminalGpu: 'auto', terminalSendKey: 'newline',
 }
 
@@ -79,6 +82,7 @@ function readPreferences(): MobilePreferences {
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(value?.codexQuotaRefreshMinutes)
         ? value.codexQuotaRefreshMinutes : defaults.codexQuotaRefreshMinutes,
       chatSidebarWidth: parseChatSidebarWidth(value?.chatSidebarWidth),
+      composerHeight: parseComposerHeight(value?.composerHeight),
       sendKey: value?.sendKey === 'send' ? 'send' : defaults.sendKey,
       runningSend: parseRunningSend(value?.runningSendMode),
       imageCompression: parseImageCompression(value?.imageCompression),

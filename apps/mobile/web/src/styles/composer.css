@@ -407,3 +407,39 @@
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) > .qn-composer-toolbar { padding: 2px 6px; }
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-tools,
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-actions > :not(.qn-send-button, .qn-stop-button) { display: none; }
+
+/* 上边缘拖拽条：触控区向上伸出卡片，不挡第一行文字；平时显示一条短横线，触屏没有悬停也能看到。 */
+.qn-composer { position: relative; }
+.qn-composer-resizer {
+  position: absolute;
+  z-index: 1;
+  top: -14px;
+  left: 50%;
+  display: flex;
+  width: 96px;
+  height: 24px;
+  align-items: end;
+  justify-content: center;
+  padding-bottom: 4px;
+  transform: translateX(-50%);
+  outline: none;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.qn-composer-resizer > .qn-resizer-line {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-qn-outline);
+}
+.qn-composer-resizer > .qn-resizer-grip { display: none; }
+.qn-composer-resizer:is([data-active="true"], :focus-visible) > .qn-resizer-line { background: var(--color-qn-accent); }
+.qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) :is(.qn-composer-resizer, .qn-composer-height-reset) { display: none; }
+.qn-composer-height-reset {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 2px;
+  min-width: 40px;
+  min-height: 44px;
+}

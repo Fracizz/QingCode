@@ -16,7 +16,7 @@ type UiState = LayoutPrefs & {
   /** 目录选择器要把项目加到哪个目标；为空时用当前活动目标。 */
   directoryPickerTarget: string | null
   threadListReveal: ThreadListReveal | null
-  /** 项目菜单「组成项目组」的一次性请求，由 App 打开创建项目对话框的组合模式。 */
+  /** 项目菜单「创建项目组」的一次性请求，由 App 打开创建项目对话框的项目组模式。 */
   projectGroupRequest: { targetId: string; path: string } | null
   /** 侧栏收起再展开时沿用已经应用的最近更新顺序。 */
   recentProjectRecency: ReadonlyMap<string, number> | null
@@ -26,6 +26,7 @@ type UiState = LayoutPrefs & {
   finishThreadListReveal: (request: ThreadListReveal) => void
   setChatWidth: (width: ChatWidth) => void
   toggleTurnDelivery: () => void
+  setComposerHeight: (key: 'composerHeight' | 'sideComposerHeight', height: number | null) => void
   openDirectoryPicker: (targetId?: string) => void
   closeDirectoryPicker: () => void
   requestProjectGroup: (targetId: string, path: string) => void
@@ -39,9 +40,11 @@ const readLayout = (): LayoutPrefs => {
   }
 }
 
-const saveLayout = ({ sidebarWidth, sidebarCollapsed, chatWidth, turnDeliveryCollapsed }: LayoutPrefs): void => {
+const saveLayout = ({ sidebarWidth, sidebarCollapsed, chatWidth, turnDeliveryCollapsed, composerHeight, sideComposerHeight }: LayoutPrefs): void => {
   try {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ sidebarWidth, sidebarCollapsed, chatWidth, turnDeliveryCollapsed }))
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({
+      sidebarWidth, sidebarCollapsed, chatWidth, turnDeliveryCollapsed, composerHeight, sideComposerHeight,
+    }))
   } catch {
     // 存储不可用时只影响下次启动的布局记忆。
   }
@@ -80,6 +83,11 @@ export const useUi = create<UiState>((set, get) => ({
 
   finishThreadListReveal: (request) => {
     if (get().threadListReveal === request) set({ threadListReveal: null })
+  },
+
+  setComposerHeight: (key, height) => {
+    set({ [key]: height })
+    saveLayout(get())
   },
 
   setChatWidth: (chatWidth) => {

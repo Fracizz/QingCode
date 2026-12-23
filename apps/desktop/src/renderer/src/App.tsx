@@ -165,7 +165,7 @@ export default function App() {
     scan: FsRepoScan
     regroup: boolean
   } | null>(null)
-  // 组合已有项目时组目录是新目录，先询问信任再保存；已保存的目录沿用原状态。
+  // 用已有项目创建项目组时，组目录是新目录，先询问信任再保存；已保存的目录沿用原状态。
   const [pendingWorkspace, setPendingWorkspace] = useState<{
     project: NonNullable<typeof pendingProject>
     memberPaths: string[]
@@ -549,7 +549,7 @@ export default function App() {
     else setPendingWorkspace({ project, memberPaths })
   }
 
-  // 项目菜单「组成项目组」：打开创建项目对话框的组合模式，并预选该项目。
+  // 项目菜单「创建项目组」：打开创建项目对话框的项目组模式，并预选该项目。
   useEffect(() => {
     if (!projectGroupRequest) return
     useUi.setState({ projectGroupRequest: null })
