@@ -115,7 +115,7 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
     <div className="@container group/markdown relative flex min-h-0 flex-1">
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
-        <div ref={preview} tabIndex={0}
+        <div ref={preview} tabIndex={0} role="region" aria-label={t('Markdown 预览')}
           onContextMenuCapture={(event) => {
             addedToChat.current = false
             const selection = window.getSelection()
