@@ -163,6 +163,17 @@ export function claudeSwitchPrompt(setting: 'effort' | 'model', target: string):
     `❯ 1. Yes, switch to ${target} 2. No, go back enter to confirm · esc to cancel`
 }
 
+/** 整张重读历史确认框完整时返回要切换的设置和目标。空白按 CLI 的折行忽略，光标可在任一选项上。 */
+export function claudeSwitchMenu(text: string): { setting: 'effort' | 'model'; target: string } | undefined {
+  const line = text.trim().replace(/\s+/gu, ' ')
+  const target = /1\. Yes, switch to ([^❯]{1,256}?) (?:❯ )?2\. No, go back/u.exec(line)?.[1]
+  if (!target) return
+  const setting = line.startsWith('Switch') ? 'model' : 'effort'
+  if (setting === 'effort' && !TERMINAL_EFFORT_LEVELS.includes(target)) return
+  const normalize = (value: string) => value.replace(/[\s❯]/gu, '').toLowerCase()
+  if (line.split('❯').length === 2 && normalize(line) === normalize(claudeSwitchPrompt(setting, target))) return { setting, target }
+}
+
 const resumeOptions = String.raw`❯?1\.Resumefromsummary(?:\([^()]{1,40}\))?❯?2\.Resumefullsessionas-is❯?3\.Don['’]taskagainentertoconfirm·esctocancel$`
 const resumeOptionsPattern = new RegExp(resumeOptions, 'iu')
 const resumeMenuPattern = new RegExp(String.raw`^Thissessionis([\da-z]{1,16})oldand([\d.,]+[km]?)tokens\.[^❯]{1,300}` + resumeOptions, 'iu')

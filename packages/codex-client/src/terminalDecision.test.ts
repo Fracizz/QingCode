@@ -550,3 +550,60 @@ it('审批选项行尾留有上一帧的单个字符时仍可在聊天里点选'
   for (const yes of ['Yes,', 'Yes, and', 'Yes to all']) expect(view(rows(yes, 'No'), data)).toBeUndefined()
   expect(view(rows('Yes-\n      for this session', 'No').flatMap((row) => row.split('\n')), data)).toBeUndefined()
 })
+
+const switchModel = (target = 'Opus 5.6', cursor = 1) => [divider, '  Switch model?', '  Your next response will be slower and use more tokens', '',
+  `  This conversation is cached for the current model. Switching to ${target} means the full`, '  history gets re-read.', '',
+  `${cursor === 1 ? '❯' : ' '} 1. Yes, switch to ${target}`, `${cursor === 2 ? '❯' : ' '} 2. No, go back`, '', '  enter to confirm · esc to cancel']
+
+it('重读历史确认框逐字核对后提供确认和不切换，光标位置和折行不影响识别', () => {
+  const data = idle({ kind: 'menu', seq: 7 })
+  const options = [{ value: '1', label: '确认切换' }, { value: '2', label: '不切换' }]
+  expect(view(switchModel(), data)).toMatchObject({ kind: 'menu', screenSeq: 7, title: '切换到模型 Opus 5.6？', options })
+  expect(view(switchModel('Opus 5.6 (1M context)', 2), data)).toMatchObject({ title: '切换到模型 Opus 5.6 (1M context)？', options })
+  const effort = [divider, '  Change effort level?', '  Your next response will be slower and use', '  more tokens', '  This conversation is cached for the',
+    '  current effort level. Switching to', '  high means the full history', '  gets re-read.', '❯ 1. Yes, switch to high', '  2. No, go back', '  Enter to confirm · Esc to cancel']
+  expect(view(effort, data)).toMatchObject({ title: '将思考强度切换为「高」？', options })
+  expect(view(effort.map((row) => row.replace('high', 'auto')), data)).toBeUndefined()
+  expect(view(switchModel(), idle())).toBeUndefined()
+  expect(view(switchModel().map((row) => row.replace('Yes, switch', 'Yes, allow')), data)).toBeUndefined()
+  expect(view(switchModel().map((row) => row.replace('1. Yes, switch to Opus 5.6', '1. Yes, switch to Haiku 5.5')), data)).toBeUndefined()
+  expect(view([...switchModel(), divider, '❯ ', divider], data)).toBeUndefined()
+})
+
+it.each(['Opus 5.6', 'Opus 5.6 (1M context)'])('切换命令确认失败或名称认不出时，仍可从卡片选择 %s，并撤下无法确认的提示', async (target) => {
+  vi.useFakeTimers()
+  let lines = [divider, '❯ ', divider]
+  let seq = 1
+  let revision = 1
+  let asking = false
+  const show = (next: string[]) => { lines = next; seq++ }
+  const input = vi.fn(async ({ action, text }: { action: string; text?: string }) => {
+    if (action === 'confirmSwitch') throw new Error('rejected')
+    if (action === 'command') show([divider, '❯ ' + text, divider])
+    if (action === 'submit') { asking = true; show(switchModel(target)) }
+    if (action === 'respond') { asking = false; show([divider, '❯ ', divider]) }
+    return { revision: 'r' + ++revision }
+  })
+  let current!: TerminalChatState
+  const chat = createTerminalChat({ input, screenSeq: () => seq, read: async () => ({ ...idle(asking ? { kind: 'menu', seq } : undefined),
+    revision: 'r' + revision, commandPicker: true, modelIds: true }) }, () => lines, (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(0)
+  const sent = chat.send('/model opus')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(await sent).toBe(true)
+  if (target === 'Opus 5.6') {
+    expect(current.picker).toMatchObject({ kind: 'confirm', target })
+    expect(current.decision).toBeUndefined()
+    const picked = chat.pickCommand('confirm')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await picked).toBe(false)
+  }
+  expect(current).toMatchObject({ error: null, picker: undefined, decision: { kind: 'menu', title: `切换到模型 ${target}？` } })
+  const answered = chat.respond!(current.decision!, '1')
+  await vi.advanceTimersByTimeAsync(1000)
+  await answered
+  expect(input).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'respond', text: '1' }))
+  expect(current).toMatchObject({ blocked: false, writable: true, decision: undefined, panel: undefined, error: null })
+  chat.dispose()
+})

@@ -622,6 +622,8 @@ export class ClaudeTerminalChat {
       this.invalidate()
       throw error
     }
+    // 写出的按键可能已回应 CLI 的菜单，旧菜单不能再从聊天卡片作答一次。
+    this.decision?.closeMenu()
     if (action === 'submit') this.written = p.sendId
     const result = (action === 'paste' || action === 'steer' || action === 'skill') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
     this.last = action === 'paste' || action === 'image' || action === 'skill' ? { request: p, result } : undefined

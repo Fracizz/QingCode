@@ -2,6 +2,7 @@ import { claudeTrustCursor, endsWithClaudeResumeOptions } from '@qn/protocol'
 import type { TermAgentStatus, TerminalChatInputParams, TerminalChatReadResult } from '@qn/protocol'
 import { visibleText } from './agentInference'
 import type { ClaudeHookEvent } from './claudeHookStatus'
+import { claudeSwitchTarget } from './commandPicker'
 
 type Gate = NonNullable<TerminalChatReadResult['decision']>
 
@@ -18,15 +19,17 @@ export class ClaudeDecision {
   private output = ''
   /** CLI 自行弹出的恢复方式菜单没有 Hook。输出以完整选项结尾时打开，有人作答或会话继续后关闭。 */
   private resumeOpen = false
+  /** 切换模型或思考强度前的重读历史确认框，同样没有 Hook。可能由终端里的命令打开，或聊天发起的命令已失去后续操作资格。 */
+  private switchOpen = false
   /** CLI 启动时的信任菜单，值为光标所在选项。聊天移动光标后先记为 moving，看到重绘才更新。 */
   private trust?: 'no' | 'yes' | 'moving'
 
   get menuOpen(): boolean {
-    return this.resumeOpen || !!this.trust
+    return this.resumeOpen || this.switchOpen || !!this.trust
   }
 
   closeMenu() {
-    this.resumeOpen = false
+    this.resumeOpen = this.switchOpen = false
     this.trust = undefined
     this.output = ''
   }
@@ -66,6 +69,8 @@ export class ClaudeDecision {
       const visible = visibleText(this.output)
       this.resumeOpen = endsWithClaudeResumeOptions(visible)
       this.trust = claudeTrustCursor(visible)
+      const compact = visible.replace(/\s/gu, '')
+      this.switchOpen ||= !!(claudeSwitchTarget(compact, 'model') ?? claudeSwitchTarget(compact, 'effort'))
     }
     if (!this.tool) return
     this.tail = (this.tail + visibleText(text).replace(/\s/gu, '')).slice(-8192)
@@ -77,7 +82,7 @@ export class ClaudeDecision {
     const asking = status?.state === 'blocked' && status.source === 'hook'
     // 信任菜单出现在会话开始之前，移动光标的重绘可能被推断成运行中，只排除 Hook 报告的状态。
     if (this.trust && !asking && !(status?.state === 'working' && status.source === 'hook')) return { kind: 'trust', seq }
-    if (this.resumeOpen && status?.state !== 'working' && !asking) return { kind: 'menu', seq }
+    if ((this.resumeOpen || this.switchOpen) && status?.state !== 'working' && !asking) return { kind: 'menu', seq }
     if (status?.source !== 'hook') return
     if (status.state === 'blocked' && status.kind === 'question' && this.question) return { kind: 'question', seq }
     const permission = status.state === 'blocked' && status.kind === 'permission'
@@ -96,7 +101,7 @@ export class ClaudeDecision {
     const value = p.text
     if (!value || gate.seq !== p.decisionSeq || gate.seq <= this.used) return
     let key: string | undefined
-    if (gate.kind === 'menu') key = /^[1-3]$/u.test(value) ? value : undefined
+    if (gate.kind === 'menu') key = (this.resumeOpen ? /^[1-3]$/u : /^[12]$/u).test(value) ? value : undefined
     else if (gate.kind === 'trust') {
       // 默认选中「No, exit」。只有重绘确认光标已在「Yes」上才接受回车，移动和确认各写一次。
       if (value === 'cancel') key = '\x1b'

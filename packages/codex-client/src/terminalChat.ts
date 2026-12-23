@@ -1,6 +1,6 @@
 import { customAnswerEcho, decisionValueAllowed, terminalDecision, type TerminalDecisionView } from './terminalDecision'
 import { ChatQueue, terminalSkillSteerBlock, terminalSkillSteerText } from './terminalQueue'
-import { CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill,
+import { claudeSwitchMenu, CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill,
   isTerminalDirective, isTerminalLiveText, terminalSkillInvocation, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { isTerminalForkPoint } from '../../protocol/src/agentTerminal'
 import { t, translateMessage } from '../../protocol/src/i18n'
@@ -900,6 +900,17 @@ export function createTerminalChat(
       page.revision !== revision && page.revision !== seen
   }
 
+  /** 命令未确认时，输入框清空，或 CLI 的重读历史确认框仍完整可答，都说明结果已清楚。后者改由聊天卡片继续选择。 */
+  function commandSettled(revision: string | undefined) {
+    const cleared = inputCleared(revision)
+    return (page: TerminalChatReadResult, prompt: string | null) => {
+      if (cleared(page, prompt)) return true
+      if (page.decision?.kind !== 'menu' || rpc.screenSeq?.() !== page.decision.seq) return false
+      const panel = readTerminalPanel(screen() ?? [], page.status)
+      return panel?.kind === 'menu' && !!claudeSwitchMenu(panel.text)
+    }
+  }
+
   function decisionFailed() {
     actionError = t('未确认本次操作，请核对最新面板。')
     errorResolved = (page) => page.status?.state !== 'blocked' && !state.panel
@@ -931,7 +942,10 @@ export function createTerminalChat(
     if (panel?.kind !== 'menu') return panel
     // 目标支持在聊天里选择信任时显示卡片，旧目标和认不出的信任询问仍提示到终端。
     if (claudeTrustPrompt(lines) && !(latest?.decision?.kind === 'trust' && claudeTrustMenu(panel.text))) return
-    return pickerSession || state.picker || state.sending || terminalRewindStep(lines) || claudeBypassPrompt(lines)
+    // 命令面板认不出的目标名称（如带说明的模型名）不能一直藏着确认框，仍由聊天卡片选择。
+    const picking = pickerSession && !(claudeSwitchMenu(panel.text) &&
+      !terminalCommandPicker(lines, pickerSession.command, pickerSession.effortTarget))
+    return picking || state.picker || state.sending || terminalRewindStep(lines) || claudeBypassPrompt(lines)
       ? undefined : panel
   }
 
@@ -1831,7 +1845,7 @@ export function createTerminalChat(
     } catch {
       pickerSession = undefined
       actionError = t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
-      errorResolved = inputCleared(active.revision)
+      errorResolved = commandSettled(active.revision)
       return false
     } finally {
       // 从模型菜单直接切档时，外层 submit 负责解除发送锁并回读最终结果。
@@ -2514,7 +2528,7 @@ export function createTerminalChat(
       errorResolved = stop ? (page) => page.status?.source === 'hook' && (page.status.state === 'idle' || page.status.state === 'done')
         // 回车可能已写出的消息不看输入框：是否送达仍未知，提示留到用户另起提问或重新操作。
         : task && entered ? () => !hasTask(task.id)
-        : attempted || (message && entered) ? undefined : inputCleared(lastRevision)
+        : attempted || (message && entered) ? undefined : command && entered ? commandSettled(lastRevision) : inputCleared(lastRevision)
       return false
     } finally {
       update({ sending: false, delivery: state.delivery === 'sending' ? undefined : state.delivery,

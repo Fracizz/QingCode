@@ -441,6 +441,32 @@ describe('Claude 命令面板输入保护', () => {
     expect(written.slice(2)).toEqual(['\x1b'])
   })
 
+  it('边框没有重绘、确认框重画过一次时仍可确认切换模型', () => {
+    const { chat, written, send } = setup('/model opus')
+    const dialog = confirm(true).replace(/▔+/u, 'Worked for 8s')
+    chat.output(dialog + '\r\n' + dialog)
+    send('confirmSwitch')
+    expect(written.slice(2)).toEqual(['1'])
+  })
+
+  it('命令面板写过按键后，同一确认框不能再从聊天卡片作答', () => {
+    const chat = new ClaudeTerminalChat(undefined, false, false, false, true)
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    chat.hook({ name: 'SessionStart', sessionId })
+    const written: string[] = []
+    const status: TermAgentStatus = { source: 'hook', state: 'idle' }
+    const send = (action: TerminalChatInputParams['action'], patch: Partial<TerminalChatInputParams> = {}) => chat.input(parseChatInput({
+      termId: 'term-1', sessionId, action, sendId: 'owner', revision: chat.revision, ...patch }), status, (bytes) => written.push(bytes.toString()), 9)
+    send('command', { text: '/model opus' })
+    send('submit')
+    chat.output(confirm(true))
+    expect(chat.decision!.current(status, 9)).toEqual({ kind: 'menu', seq: 9 })
+    send('confirmSwitch')
+    expect(chat.decision!.current(status, 10)).toBeUndefined()
+    expect(() => send('respond', { text: '1', decisionSeq: 9 })).toThrow()
+    expect(written.slice(2)).toEqual(['1'])
+  })
+
   it('模型确认需要命令、选项、状态和用户动作一致，分块输出完整后只写一次数字', () => {
     const { chat, written, send } = setup('/model opus')
     const dialog = confirm(true).replace('Switch model?', 'Switch\x1b[10Gmodel?')

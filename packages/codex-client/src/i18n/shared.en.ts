@@ -99,6 +99,7 @@ export default {
   '选择后立即生效，并作为之后新会话的默认档位。': 'Your choice applies now and becomes the default for new sessions.',
   '切换后需要重新读取对话历史，下一次回复会更慢，并消耗更多 token。': 'Switching requires rereading the conversation. The next response will be slower and use more tokens.',
   '确认切换': 'Confirm switch',
+  '不切换': 'Keep current',
   '在终端中调整思考强度': 'Adjust effort in the terminal',
   '权限模式已切换为{mode}': 'Permission mode changed to {mode}',
   '请在终端中切换权限模式': 'Switch permission modes in the terminal',

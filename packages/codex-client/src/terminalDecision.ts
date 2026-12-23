@@ -1,6 +1,7 @@
 import { t } from '../../protocol/src/i18n'
-import { claudeResumeMenu, type TerminalChatReadResult } from '../../protocol/src/terminalChat'
+import { claudeResumeMenu, claudeSwitchMenu, type TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { normalizeTerminalPrompt, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { effortLabel } from './modelText'
 import { matchesPromptBody, panelIdentity, type TerminalPanel } from './terminalLive'
 import { claudeTrustMenu } from './terminalTrust'
 
@@ -65,6 +66,17 @@ function resumeDecision(panel: TerminalPanel, page: TerminalChatReadResult): Ter
     ] }
 }
 
+// 切换模型或思考强度会让缓存的历史失效时由 CLI 弹出。聊天发起的切换由命令面板接着确认，这里处理终端里发起或命令面板已失效的情况。
+function switchDecision(panel: TerminalPanel, page: TerminalChatReadResult): TerminalDecisionView | undefined {
+  const menu = page.decision?.kind === 'menu' ? claudeSwitchMenu(panel.text) : undefined
+  if (!menu) return
+  return { revision: page.revision, screenSeq: page.decision!.seq, kind: 'menu',
+    title: menu.setting === 'model' ? t('切换到模型 {model}？', { model: menu.target })
+      : t('将思考强度切换为「{effort}」？', { effort: effortLabel(menu.target) }),
+    detail: t('切换后需要重新读取对话历史，下一次回复会更慢，并消耗更多 token。'),
+    options: [{ value: '1', label: t('确认切换') }, { value: '2', label: t('不切换') }] }
+}
+
 // CLI 单独保存信任，不读取 QingCode 的项目信任。只转发用户的点选，不因项目已受信任而代选。
 function trustDecision(panel: TerminalPanel, page: TerminalChatReadResult): TerminalDecisionView | undefined {
   const menu = page.decision?.kind === 'trust' ? claudeTrustMenu(panel.text) : undefined
@@ -115,7 +127,7 @@ function clippedDetail(rows: string[], hidden: number, entries: readonly Termina
 export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadResult, planText?: string,
   entries: readonly TerminalTranscriptEntry[] = []): TerminalDecisionView | undefined {
   const kind = panel.kind
-  if (kind === 'menu') return resumeDecision(panel, page) ?? trustDecision(panel, page)
+  if (kind === 'menu') return resumeDecision(panel, page) ?? trustDecision(panel, page) ?? switchDecision(panel, page)
   const gate = page.decision
   if (!gate || !page.writable || (kind !== 'question' && kind !== 'permission' && kind !== 'mode')) return
   const base = { revision: page.revision, screenSeq: gate.seq, kind, cancel: t('取消') } as const
