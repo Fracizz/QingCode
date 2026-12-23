@@ -80,6 +80,8 @@ export type ComposerProps = ({
   compacting?: boolean
   /** 有待审批请求时收成一行，把高度让给审批卡片；开始输入后恢复。 */
   compact?: boolean
+  /** 新对话进入时闪烁顶部拖拽条，提示输入框高度可调。 */
+  resizeHint?: boolean
   disabled?: boolean
   imageUnavailable?: string
   project?: Project
@@ -137,7 +139,7 @@ function fitTextarea(input: HTMLTextAreaElement) {
 }
 
 export function Composer({
-  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, compact, disabled, imageUnavailable,
+  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, compact, resizeHint, disabled, imageUnavailable,
   project, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog, terminal,
@@ -629,7 +631,7 @@ export function Composer({
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
       <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}
-        {...fileTransferHandlers(receiveFiles)}>
+        data-resize-hint={resizeHint || undefined} {...fileTransferHandlers(receiveFiles)}>
         {!queuedEdit && <MobileComposerResize />}
         {planMode && (
           <div className="qn-plan-mode" role="status">

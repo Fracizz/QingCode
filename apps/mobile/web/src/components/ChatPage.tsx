@@ -749,6 +749,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           piExtensionUi={view?.piExtensionUi}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
           draftKey={chatKey}
+          resizeHint={!selectedThreadId}
           historyScope={historyScope}
           historyDialog={historyDialogKey === chatKey ? { onClose: () => setHistoryDialogKey(null) } : undefined}
           onChangeText={setDraftText}

@@ -436,13 +436,14 @@ export function TerminalChat({
   })
   const stopTask = background?.stopTask
 
+  const empty = ready && !waitingForNewChat && !!state && !state.loading && !items.length && !hasEarlier && !working && !blocked && !state.error &&
+    !state.notice && !state.picker && !state.panel
   return (
     <ChatSurface surfaceRef={view} className="qn-terminal-chat" font={chatFont} inert={!visible} covered={!visible && !inline}
       reading={<ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
         cursor={state?.historyBefore} hasEarlier={hasEarlier && !filling} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
         label={t('终端聊天')} onQuote={quote}
-        empty={ready && !waitingForNewChat && !!state && !state.loading && !items.length && !hasEarlier && !working && !blocked && !state.error &&
-          !state.notice && !state.picker && !state.panel}>
+        empty={empty}>
         <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
           lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} messageOptions={(item) => {
             const actions = history.message(item)
@@ -496,7 +497,7 @@ export function TerminalChat({
         <TerminalLive mobile state={state} onTerminal={onTerminal}
           onRespond={(value) => void controller.current?.respond?.(decision, value)} />
       </ApprovalDock>}
-      composer={<Composer draftKey={sessionId} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
+      composer={<Composer draftKey={sessionId} resizeHint={empty} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
           onChangeText={(text) => setDraft((current) => ({
             ...current, text, images: retainDraftAttachments(current.text, text, current.images),
           }))}
