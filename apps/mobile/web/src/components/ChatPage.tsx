@@ -387,6 +387,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     if (commandThreadId && skillRpc && eventsConnected) {
       void slashCommandCache.load(skillRpc, commandThreadId, commandPhase)
     }
+    // 刚加入的项目可能还在写入技能文件，每次打开菜单都重新扫描。
+    if (skillKey && readSkillsRpc) void loadSkills(skillKey, cwd || null, readSkillsRpc, true)
   }
   useEffect(() => {
     if (commandThreadId && skillRpc && eventsConnected) {

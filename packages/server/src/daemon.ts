@@ -908,7 +908,11 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return
         }
         const agent = parsed.agent ?? 'codex'
-        const msg = asRecord(parsed.msg)
+        let msg = asRecord(parsed.msg)
+        // 同一个桥同时服务 SDK 和终端两种客户端，由 daemon 标明按哪种方式列技能，不采信客户端自带的值。
+        if (agent === 'claude' && msg?.method === 'skills/list') {
+          msg = { ...msg, params: { ...asRecord(msg.params), qingcodeTerminal: !session.claudeSdk } }
+        }
         const turn = isJsonRpcRequest(msg) ? turnLogFields(msg) : undefined
         if (isJsonRpcRequest(msg)) attention.submitting(agent, session.id, msg)
         if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${origin}`)
@@ -919,7 +923,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
             id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
           } })
-        } else hosts[agent].handleClientMessage(session.id, parsed.msg, origin === 'direct', parsed.historyPageSize)
+        } else hosts[agent].handleClientMessage(session.id, msg ?? parsed.msg, origin === 'direct', parsed.historyPageSize)
       },
       onClose() {
         clients.delete(id)

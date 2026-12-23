@@ -223,11 +223,15 @@ export async function scanSkills(cwd: string, home: string = homedir(), extraDir
 }
 
 /** 终端只展示用户能点选的命令。先按名称去重，避免用同名低优先级文件绕过禁止手动调用的声明。 */
-export async function terminalSkills(cwd: string, configDir?: string, agentsSkills: readonly SkillEntry[] = []): Promise<TerminalChatSkill[]> {
+export async function terminalSkillEntries(cwd: string, configDir?: string, agentsSkills: readonly SkillEntry[] = []): Promise<SkillEntry[]> {
   const { skills } = await scanSkills(cwd, undefined, [], configDir)
   return [...skills, ...agentsSkills].filter(({ name, userInvocable }) =>
     userInvocable !== false && isTerminalSkillName(name) && !isLocalSlashCommand('/' + name),
-  ).slice(0, 512).map(({ name, description, scope, argumentHint, modelInvocable }) => ({
+  ).slice(0, 512)
+}
+
+export async function terminalSkills(cwd: string, configDir?: string, agentsSkills: readonly SkillEntry[] = []): Promise<TerminalChatSkill[]> {
+  return (await terminalSkillEntries(cwd, configDir, agentsSkills)).map(({ name, description, scope, argumentHint, modelInvocable }) => ({
     name, description, scope, ...(argumentHint ? { argumentHint } : {}), multilineArgs: true as const,
     modelInvocable: modelInvocable !== false,
   }))

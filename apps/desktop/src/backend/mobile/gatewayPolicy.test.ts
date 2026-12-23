@@ -32,13 +32,13 @@ it('手机只能为指定目标一键安装 ccusage，工具和下载来源不�
   for (const method of ['plugins.install', 'plugins.remove', 'plugins.import']) expect(checkRpcWhitelist(method, params).ok).toBe(false)
 })
 
-it('手机可查询 pi 技能列表，并只转发工作目录', () => {
+it('手机可查询 pi 技能列表并要求重新扫描，其他参数不转发', () => {
   const request = (params: object) => ({
     targetId: 'local', agent: 'pi', msg: { id: 's', method: 'skills/list', params },
   })
-  const source = request({ cwds: ['/project'], forceReload: true })
+  const source = request({ cwds: ['/project'], forceReload: true, qingcodeTerminal: true })
   expect(checkRpcWhitelist('codex.send', source).ok).toBe(true)
-  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request({ cwds: ['/project'] }))
+  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request({ cwds: ['/project'], forceReload: true }))
 })
 
 it('手机对话目标只转给 Codex，目标写入需声明用户来源', () => {

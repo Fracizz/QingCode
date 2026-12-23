@@ -333,6 +333,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const terminalLock = useTerminalChatLock(currentTargetId, currentAgent, currentThreadId)
 
   const skillRpc = opened ? rpc : undefined
+  // Agent 启动完才能读技能，这段时间同样提示正在加载。
+  const skillsLoading = skillList?.loading || (!opened && opening)
   const showDeliveryCard = deliveryFits && !!messageChat && !openingThread
   const subagents = messageChat && sessionId ? {
     sessionId, threadId: messageChat.threadId, items: view?.items ?? noItems, rpc: skillRpc ?? null, visible,
@@ -474,11 +476,12 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         slash={{
           // 会话命令要等终端启动后才能执行，这里只补全技能。
           items: slashItems.filter((item) => item.kind === 'skill'),
-          loading: skillList?.loading,
+          loading: skillsLoading,
           skills,
           knownSkills,
           onSkillsChange: setSkills,
           onCommand: () => {},
+          onOpen: refreshCommands,
         }}
         leading={picker}
         model={<ModelPicker targetId={currentTargetId} agent={currentAgent} threadId={null} speed={false} />}
@@ -534,7 +537,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         attach={editing ? queueEdit.attach : attach}
         slash={editing ? undefined : {
           items: slashItems,
-          loading: skillList?.loading,
+          loading: skillsLoading,
           skills,
           knownSkills,
           onSkillsChange: setSkills,

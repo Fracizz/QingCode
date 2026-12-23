@@ -27,7 +27,7 @@ export const useSkills = create<SkillsState>((set, get) => ({
     const finish = (result: SkillList) => set((state) => state.lists[key] === pending
       ? { lists: { ...state.lists, [key]: result } } : state)
     try {
-      const skills = await listSkills(rpc, cwd)
+      const skills = await listSkills(rpc, cwd, force)
       const items: SkillList['items'] = skills.map((skill) => ({
         id: `skill:${skill.name}`,
         kind: 'skill',
@@ -40,7 +40,8 @@ export const useSkills = create<SkillsState>((set, get) => ({
     } catch (err) {
       // 旧版 Codex / 桥接不支持 skills/list 时只是没有技能可选，不算错误打扰用户。
       const error = err instanceof Error ? translateMessage(err.message) : t('加载技能失败')
-      finish({ items: [], loading: false, error })
+      // 重读失败时保留已读到的技能，下次打开菜单再试。
+      finish({ items: pending.items, loading: false, error })
     }
   },
 }))

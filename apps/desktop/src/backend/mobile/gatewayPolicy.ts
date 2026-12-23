@@ -39,7 +39,7 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['turn/steer', ['threadId', 'expectedTurnId', 'input', 'clientUserMessageId']],
   ['turn/interrupt', ['threadId', 'turnId']],
   ['model/list', ['cursor']],
-  ['skills/list', ['cwds']],
+  ['skills/list', ['cwds', 'forceReload']],
   ['account/read', []],
   ['account/rateLimits/read', []],
   ['qingcode/claude/quota/read', ['mode']],

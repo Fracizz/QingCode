@@ -579,9 +579,12 @@ export function interruptTurn(
   return rpc.request('turn/interrupt', { threadId, turnId })
 }
 
-/** 列出 cwd 下可用的技能（用户级 + 项目级）；服务端不支持时由调用方兜底为空。 */
-export async function listSkills(rpc: CodexRpcLike, cwd?: string | null): Promise<SkillMetadata[]> {
-  const result: SkillsListResponse = await rpc.request('skills/list', cwd ? { cwds: [cwd] } : {})
+/**
+ * 列出 cwd 下可用的技能（用户级 + 项目级）；服务端不支持时由调用方兜底为空。
+ * Codex 和 Claude SDK 桥都按 cwd 缓存首次结果，forceReload 才会重新扫描，否则看不到之后加入的技能。
+ */
+export async function listSkills(rpc: CodexRpcLike, cwd?: string | null, forceReload = false): Promise<SkillMetadata[]> {
+  const result: SkillsListResponse = await rpc.request('skills/list', { ...(cwd ? { cwds: [cwd] } : {}), ...(forceReload ? { forceReload } : {}) })
   const seen = new Set<string>()
   const skills: SkillMetadata[] = []
   for (const entry of Array.isArray(result?.data) ? result.data : []) {

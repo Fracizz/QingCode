@@ -44,8 +44,9 @@ import { ClaudeModelCatalog } from './modelCatalog'
 import { probeClaudeModels } from './modelProbe'
 import { recentClaudeModels } from './recentModels'
 import type { ClaudeAgentsSkills } from './agentsSkills'
-import { commandMetadata, SkillsCatalog } from './skills'
+import { commandMetadata, skillMetadata, SkillsCatalog, terminalSkillEntries } from './skills'
 import type { ProjectExtraDirs } from '../projectDirs'
+import { createTerminalVersionProbe } from '../terminal/agentVersion'
 import { isolatedClaudeSessionReader, type ClaudeSessionReader, type IsolatedClaudeSessionReader } from './sessionReader'
 import { listClaudeThreads, readClaudeThread, type ClaudeHistorySession } from './sessionHistory'
 import { ClaudeStatusLine, statusLineProfile } from './statusLine'
@@ -112,7 +113,7 @@ export const UNAVAILABLE = { code: -32021, data: 'chat_unavailable', message: CL
 export function metadataMethod(method: string, params: Json): boolean {
   // 归档只更新目标机上的 QingCode 标记，不改写 Claude 会话，也无需启用 SDK 对话。
   if (method === 'thread/archive' || method === 'thread/unarchive') return true
-  return method === 'model/list' || method === 'thread/list' || method === 'account/read' ||
+  return method === 'model/list' || method === 'skills/list' || method === 'thread/list' || method === 'account/read' ||
     method === 'account/rateLimits/read' || method === 'qingcode/claude/quota/read' ||
     (method === 'thread/read' && params.includeTurns === false && params.qingcodeStoragePathOnly === true)
 }
@@ -276,6 +277,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private readonly contextWindows: ContextWindowStore
   private readonly modelCache: ModelCache
   private readonly skills = new SkillsCatalog()
+  private readonly cliVersion = createTerminalVersionProbe()
   private readonly pendingCommandLists = new WeakMap<QueryLike, Promise<unknown[]>>()
   private configuredPath: string | undefined
 
@@ -619,6 +621,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           ? params.cwds.filter((c): c is string => typeof c === 'string' && c.length > 0)
           : []
         const cwds = requested.length > 0 ? requested : [scope.sessions.values().next().value?.meta.cwd ?? process.cwd()]
+        if (params.qingcodeTerminal === true) return this.listTerminalSkills(scope, cwds)
         return this.listSkills(scope, cwds, params.forceReload === true)
       }
       case 'turn/interrupt': {
@@ -736,6 +739,21 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     })).finally(() => { this.pendingCommandLists.delete(query) })
     this.pendingCommandLists.set(query, result)
     return result
+  }
+
+  /** 终端启动前的新对话页也要能补全技能，直接扫描目录，与启动后终端聊天列出的一致，不启动 Claude。 */
+  private async listTerminalSkills(scope: ClaudeScope, cwds: string[]): Promise<Json> {
+    const directory = scope.directory ?? process.env.CLAUDE_CONFIG_DIR
+    let version: string | undefined
+    try {
+      if (this.options.agentsSkills) version = await this.cliVersion(resolveClaudeExecutable(this.configuredPath, { versionOf: () => 'unknown' }).path)
+    } catch {
+      // 找不到 CLI 时仍列出 .claude 里的技能，只是不含需要核对版本的 .agents 技能。
+    }
+    return { data: await Promise.all(cwds.map(async (cwd) => {
+      const plugin = await this.options.agentsSkills?.plugin(version, cwd, [], directory)
+      return { cwd, skills: (await terminalSkillEntries(cwd, directory, plugin?.skills)).map(skillMetadata), errors: [] }
+    })) }
   }
 
   private async listSkills(scope: ClaudeScope, cwds: string[], force: boolean): Promise<Json> {

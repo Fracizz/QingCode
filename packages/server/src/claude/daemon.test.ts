@@ -165,6 +165,29 @@ describe('Claude daemon 的元数据与结构化对话边界', () => {
     }
   })
 
+  it('终端启动前即可列出项目和用户技能，只含终端里能调用的', async () => {
+    const client = new Client(endpoint)
+    const cwd = path.join(root, 'fresh-project')
+    const config = path.join(root, 'skills-config')
+    const write = (dir: string, name: string, extra = '') => {
+      fs.mkdirSync(path.join(dir, name), { recursive: true })
+      fs.writeFileSync(path.join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${name} 说明\n${extra}---\n正文\n`)
+    }
+    write(path.join(cwd, '.claude', 'skills'), 'deploy')
+    write(path.join(cwd, '.claude', 'skills'), 'background', 'user-invocable: false\n')
+    write(path.join(config, 'skills'), 'notes')
+    try {
+      await client.hello(token)
+      await client.req('codex.open', { agent: 'claude', claudePath: '/missing/claude', claudeConfigDir: config })
+      const listed = await client.rpc('skills/list', { cwds: [cwd], qingcodeTerminal: false })
+      expect(listed).toMatchObject({ result: { data: [{ cwd, skills: [
+        { name: 'deploy', scope: 'repo', enabled: true }, { name: 'notes', scope: 'user', enabled: true },
+      ] }] } })
+    } finally {
+      client.close()
+    }
+  })
+
   it('握手返回 chat:false，模型、状态栏额度和拒绝对话均无需启动 Claude', async () => {
     const client = new Client(endpoint)
     try {

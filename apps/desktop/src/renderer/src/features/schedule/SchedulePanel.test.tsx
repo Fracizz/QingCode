@@ -153,7 +153,7 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     const skillOption = () => option('/emop-backfill')
     prompt.focus()
     await enter(prompt, '检查进展 /emop')
-    expect(request).toHaveBeenCalledWith('skills/list', { cwds: ['/other'] })
+    expect(request).toHaveBeenCalledWith('skills/list', { cwds: ['/other'], forceReload: true })
     expect(skillOption()).toBeDefined()
     expect(document.activeElement).toBe(prompt)
     await press('Escape')

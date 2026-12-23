@@ -650,7 +650,10 @@ export class PiHost extends JsonRpcAgentHost {
           this.hub.log(`pi 技能列表读取失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
         }
       }
-      return { cwd: requested, skills: this.cachedSkills.get(cwd) ?? [], errors: [] }
+      // 新项目还没有 pi 进程时，先给出其他项目里读到的用户级技能，项目技能等会话启动后补上。
+      const skills = this.cachedSkills.get(cwd) ?? [...new Map([...this.cachedSkills.values()].flat()
+        .filter((skill) => skill.scope === 'user').map((skill) => [skill.name, skill])).values()]
+      return { cwd: requested, skills, errors: [] }
     }))
     return { data }
   }

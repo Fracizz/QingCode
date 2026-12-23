@@ -83,6 +83,8 @@ export function useChatCommands({
     () => commandThreadId && skillRpc ? slashCommandCache.items(skillRpc, commandThreadId) : undefined)
   const refreshCommands = () => {
     if (commandThreadId && skillRpc) void slashCommandCache.load(skillRpc, commandThreadId, commandPhase)
+    // 刚加入的项目可能还在写入技能文件，每次打开菜单都重新扫描。
+    if (skillKey && skillRpc) void loadSkills(skillKey, currentCwd, skillRpc, true)
   }
   useEffect(() => {
     if (commandThreadId && skillRpc) void slashCommandCache.load(skillRpc, commandThreadId, commandPhase, true)
