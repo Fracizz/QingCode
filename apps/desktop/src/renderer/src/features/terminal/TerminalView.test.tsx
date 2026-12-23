@@ -287,10 +287,12 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
   }
   const other: TermInfo = { ...info, termId: 'other', agent: { kind: 'codex', sessionId: 'other-session' } }
   const focusOther = vi.fn()
+  const setConnection = vi.fn()
+  const stopWaiting = vi.fn()
   chat.create.mockImplementation((_rpc, _screen, receive: typeof chat.state) => {
     chat.state = receive
     return {
-      start: chat.start, setVisible: chat.setVisible, dispose: chat.dispose, stop: chat.stop,
+      start: chat.start, setVisible: chat.setVisible, setConnection, stopWaiting, dispose: chat.dispose, stop: chat.stop,
       send: chat.send, earlier: chat.earlier, pickCommand: chat.pickCommand, setModelOption: chat.setModelOption, setPermissionMode: chat.setPermissionMode,
     }
   })
@@ -391,9 +393,17 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await render(true)
     expect(document.activeElement).toBe(input())
 
+    await act(() => chat.state?.({ ...state, writable: false, sending: true, slowSend: true }))
+    await press('停止等待')
+    expect(stopWaiting).toHaveBeenCalledOnce()
+    await act(() => chat.state?.(state))
+    expect(button('停止等待')).toBeUndefined()
+
     await render(false)
     expect(screen()).toBeNull()
     expect(chat.setVisible).toHaveBeenLastCalledWith(false, expect.any(Boolean))
+    // 断线不等于离开聊天，正在发送的消息可等连接恢复。
+    expect(setConnection).toHaveBeenLastCalledWith(true, false)
     expect(button('发送').disabled).toBe(true)
     expect(input().value).toBe('保留我的草稿')
     await render(true)
@@ -2248,21 +2258,11 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
     expect(host.querySelectorAll('button[aria-label="子代理"]')).toHaveLength(1)
-    await act(() => { width = 1600; observers.get(area)?.() })
-    expect(card()).toBeTruthy()
-    await pane(true)
-    expect(card()).toBeNull()
-  } finally {
-    await act(() => root.unmount())
-    host.remove()
-    useUi.setState(ui)
-    clientWidth.mockRestore()
-    clientHeight.mockRestore()
     // 打开源代码管理后留白略窄，卡片收窄后仍放得下。
     await act(() => { width = 1435; observers.get(area)?.() })
     expect(card()).toBeTruthy()
-    vi.unstubAllGlobals()
-  }
+    await act(() => { width = 1600; observers.get(area)?.() })
+    expect(card()).toBeTruthy()
     // 新一轮没有改动或验证时不沿用上一轮的结果，也不隐藏卡片。
     await act(() => publish({ ...state, items: [...state.items, { kind: 'user', id: 'next', text: '提交' }],
       subagents: [], backgroundTasks: [], blocked: false, decision: undefined }))
@@ -2271,6 +2271,16 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
     await act(() => publish({ ...state, items: [], subagents: [], backgroundTasks: [], blocked: false, decision: undefined }))
     expect(card()).toBeNull()
     await act(() => publish(state))
+    await pane(true)
+    expect(card()).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useUi.setState(ui)
+    clientWidth.mockRestore()
+    clientHeight.mockRestore()
+    vi.unstubAllGlobals()
+  }
 })
 
 it('终端聊天带图的引用消息显示引用卡片，编辑后重新上传原图，上传失败时保留编辑稿', async () => {

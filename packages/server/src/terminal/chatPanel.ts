@@ -21,12 +21,21 @@ const steps = {
 } satisfies Record<string, { start: PanelAction[] } & { [K in PanelAction]?: PanelAction[] }>
 /** 回退要逐条上移到较早的消息，比停止任务多留一些时间。 */
 const HOLD_MS = { tasks: 30_000, rewind: 60_000 }
+/**
+ * 任务详情每秒只改写运行时长的几位数字，链路往返超过一秒时客户端核对的画面总会落后几帧。
+ * 其间的输出全是移动光标和时长时，面板内容没有变，停止键仍可放行。清行、清屏或其他文字都不算。
+ */
+export function isTaskClockRedraw(output: string): boolean {
+  return /^[\d hms]*$/u.test(output.replace(/\x1b\[(?:[\d;]*[A-Hfdm]|\?\d+[hl])|[\b\r\n]/gu, ''))
+}
+
 /** CLI 面板的上边框，输入框和消息正文不使用这个字符画线。 */
 const PANEL_BORDER = '▔'.repeat(8)
 
 /**
  * 用户在聊天里停止后台任务时打开的 /tasks 面板，或编辑消息时打开的回退菜单。仅原发起人可在有限时间内操作。
  * 选中的是哪一项由客户端按完整画面核对，目标要求该画面仍是最新一帧（screenSeq），面板一变就拒绝旧按键。
+ * 唯一例外是停止键：其后只有运行时长在跳动时仍算同一帧。
  */
 export class ChatPanel {
   private readonly expires: number

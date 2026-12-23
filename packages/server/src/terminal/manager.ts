@@ -42,6 +42,7 @@ import { terminalSkills } from '../claude/skills'
 import type { TermChatQueueSummary, TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
 import { ClaudeTerminalChat } from './terminalChat'
+import { isTaskClockRedraw } from './chatPanel'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
@@ -702,6 +703,13 @@ export class TerminalManager {
     }
   }
 
+  /** 客户端核对过的那一帧之后，是否只有任务详情里的运行时长在变。 */
+  private onlyTaskClockSince(term: Terminal, seq: number | undefined): seq is number {
+    if (!seq || seq >= term.buffer.lastSeq) return false
+    const { chunks, truncated } = term.buffer.since(seq)
+    return !truncated && isTaskClockRedraw(Buffer.concat(chunks.map(({ data }) => Buffer.from(data, 'base64'))).toString())
+  }
+
   private writeChatInput(params: TerminalChatInputParams) {
     const { term, chat, writable, answerable } = this.chatTarget(params)
     if (!(params.action === 'respond' ? answerable : writable)) throw termError('params', '终端暂时无法输入，请切到终端检查')
@@ -722,7 +730,8 @@ export class TerminalManager {
     }
     if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt' ||
       isTerminalPanelAction(params.action)) this.flush(term)
-    const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
+    const seq = params.action === 'taskStop' && this.onlyTaskClockSince(term, params.screenSeq) ? params.screenSeq : term.buffer.lastSeq
+    const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), seq)
     // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
     this.notifyChat(term)
     return result

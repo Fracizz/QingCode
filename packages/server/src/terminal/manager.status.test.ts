@@ -863,6 +863,43 @@ describe('Claude 状态 Hook', () => {
     }
   })
 
+  // 取自 Claude Code 2.1.356（Windows ConPTY）与 2.1.341（Linux）任务详情的实际输出。
+  it.each<[string, string[], boolean]>([
+    ['只有运行时长在变', ['\b9', '\b10s', '\x1b[24;14H1', '\x1b[24;13H1m 0s', '\x1b[H\r\x1b[12C\x1b[23B4\x1b[30;1H'], true],
+    ['任务已结束', ['\b9', '\x1b[23;13Hcompleted'], false],
+    ['面板已收起', ['\x1b[20;1H\x1b[J'], false],
+    ['输出有更新', ['\b9', '\x1b[26;3Hready'], false],
+  ])('核对详情后%s时，停止键按画面是否改变放行', async (_, redraws, accepted) => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager({ sessionId, version: '2.1.356' })
+    try {
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+      handlers[0]!({ name: 'SessionStart', sessionId })
+      const binding = { termId, sessionId, sendId: 'stop' }
+      let { revision } = await manager.chatRead(binding)
+      revision = manager.chatInput({ ...binding, revision, action: 'command', text: '/tasks' }).revision
+      revision = manager.chatInput({ ...binding, revision, action: 'submit' }).revision
+      // 等输出按合并时限落入缓冲，每次重绘各占一帧。
+      const draw = async (data: string) => {
+        ptys[0]!.emitData(data)
+        await vi.advanceTimersByTimeAsync(20)
+        return (await manager.attach(termId, 0, makeCtx(1).ctx)).lastSeq
+      }
+      const screenSeq = await draw('▔'.repeat(20) + '\r\n  Runtime:  8s')
+      let latest = screenSeq
+      for (const data of redraws) latest = await draw(data)
+      expect(screenSeq).toBeGreaterThan(0)
+      expect(latest).toBe(screenSeq + redraws.length)
+      const press = (action: 'taskStop' | 'taskOpen') => manager.chatInput({ ...binding, revision, action, screenSeq })
+      // 其他按键仍只认最新一帧。
+      expect(() => press('taskOpen')).toThrow()
+      if (accepted) press('taskStop')
+      else expect(() => press('taskStop')).toThrow()
+    } finally {
+      manager.shutdown()
+    }
+  })
+
   it('技能仅按绑定项目和配置目录发现，隐藏同名禁用项、认证与保留命令，接管后旧清单失效', async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), 'qn-terminal-skills-'))
     const config = path.join(cwd, 'custom')

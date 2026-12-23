@@ -28,7 +28,7 @@ import { isEffortRedrawing, terminalCommandPicker, terminalEffortLevels, termina
 import { bareCommand, isTaskPanelOpen, matchesTaskCommand, terminalTaskPanel } from './terminalTaskPanel'
 import { terminalPermissionFooter, terminalPermissionLabel, terminalPermissionMode, terminalPermissionModes, type TerminalPermissionMode } from './terminalPermissions'
 import { claudeBypassPrompt, claudeTrustDeclined, claudeTrustMenu, claudeTrustMoved, claudeTrustPrompt } from './terminalTrust'
-import { matchesRewindMessage, RESTORE_CONVERSATION, rewindBody, terminalRewindMenu, terminalRewindStep, terminalRewindWalk } from './terminalRewind'
+import { matchesRewindMessage, RESTORE_CONVERSATION, rewindBody, rewindListPosition, terminalRewindMenu, terminalRewindStep, terminalRewindWalk } from './terminalRewind'
 
 export type { TerminalCommandPicker } from './terminalCommandPicker'
 
@@ -131,6 +131,8 @@ export type TerminalChatState = {
   hasEarlier: boolean
   historyBefore?: string
   sending: boolean
+  /** 本次消息已等了几秒仍无结果。界面说明仍在等待，并允许 stopWaiting。 */
+  slowSend?: boolean
   working: boolean
   blocked: boolean
   writable: boolean
@@ -251,6 +253,9 @@ const ECHO_LIMIT_MS = 25_000
 /** 回车写出后等 CLI 收下的上限，略长于目标端 20 秒的待确认期限，由目标先给出结论。 */
 const RECEIPT_WAIT_MS = 25_000
 
+/** 发送多久仍无结果才提示响应较慢并允许停止等待。 */
+const SLOW_NOTICE_MS = 4000
+
 export function terminalSpeedConfirmation(fast: boolean) {
   return fast
     ? t('开启快速模式可能额外计费，Claude 可能切换模型并记住此设置。')
@@ -335,6 +340,14 @@ type FailedSend = {
 /** 技能回车写出后只等转录回显替换气泡。CLI 不发提交 Hook，按降级提交处理。 */
 function skillEcho(sendId: string, start: TerminalChatReadResult, text: string, seen: ReadonlySet<string>, digest?: string): PendingSubmission {
   return { check: new TerminalDeliveryCheck(sendId, { ...start, deliveryCheck: false }, text, 0, digest), echoOnly: true, seen }
+}
+
+/** 用户主动停止等待：说明回车是否写出，避免在可能已送达时重复发送。 */
+function stoppedWaitError(entered: boolean, wrote: boolean, result: TerminalDelivery) {
+  if (entered && result !== 'sending') return deliveryError(result)
+  return entered ? t('已停止等待，尚未确认是否送达，后台会继续核对。草稿已保留，请避免重复发送。')
+    : wrote ? t('已停止等待，消息没有提交，草稿已保留。终端输入框里可能留有正文。')
+    : t('已停止等待，消息尚未发出，草稿已保留。')
 }
 
 function deliveryError(result: TerminalDelivery) {
@@ -493,6 +506,8 @@ export type TerminalChatController = {
   stopTask?(id: string): Promise<boolean>
   respond?(decision: TerminalDecisionView, value: string): Promise<void>
   stop(): Promise<void>
+  /** 不再等待正在发送的消息。回车未写出时放弃发送；已写出时按未确认处理，后台继续对账。不向终端发任何按键。 */
+  stopWaiting?(): void
   earlier(): Promise<void>
   loadSkills?(): Promise<void>
   enqueue?(text: string, images?: string[]): boolean | Promise<boolean>
@@ -624,6 +639,23 @@ function screenPatience(budget: number) {
     extend(until: number) { deadline = Math.max(deadline, until) },
   }
 }
+
+/** 用户可随时停止等待的一次发送。进行中的请求不撤回，只是不再等它的结果。 */
+function createSendWait() {
+  let halt!: () => void
+  const halted = new Promise<never>((_, reject) => { halt = () => reject(new Error()) })
+  halted.catch(() => {})
+  const wait = {
+    stopped: false,
+    stop() {
+      wait.stopped = true
+      halt()
+    },
+    race: <T,>(request: Promise<T>) => Promise.race([request, halted]),
+  }
+  return wait
+}
+type SendWait = ReturnType<typeof createSendWait>
 
 async function waitForSignal(ms: number, subscribe: (wake: () => void) => () => void) {
   let timeout: ReturnType<typeof setTimeout> | undefined
@@ -807,6 +839,17 @@ export function createTerminalChat(
     update({ delivery: result, error: null })
     clearTimeout(deliveryTimer)
     if (!disposed) deliveryTimer = setTimeout(() => update({ delivery: undefined }), 4000)
+  }
+  let activeWait: SendWait | undefined
+  let slowTimer: ReturnType<typeof setTimeout> | undefined
+  function beginWait() {
+    clearTimeout(slowTimer)
+    slowTimer = setTimeout(() => update({ slowSend: true }), SLOW_NOTICE_MS)
+    return (activeWait = createSendWait())
+  }
+  function endWait() {
+    clearTimeout(slowTimer)
+    activeWait = undefined
   }
   let pickerSession: PickerSession | undefined
   /** 已回退到这条消息之前、但新消息还没有发出。会话记录里没有标记，重试时不再回退。 */
@@ -1649,10 +1692,10 @@ export function createTerminalChat(
   }
 
   // 提交 Hook 与转录通知都只触发补读。合并同一批事件，旧服务和漏通知仍按原间隔回读。
-  async function waitForDelivery(pending: PendingSubmission) {
+  async function waitForDelivery(pending: PendingSubmission, wait?: SendWait) {
     awaitingDelivery = pending
     try {
-      return await pollDelivery(pending)
+      return await pollDelivery(pending, wait)
     } finally {
       if (awaitingDelivery === pending) awaitingDelivery = undefined
     }
@@ -1667,7 +1710,7 @@ export function createTerminalChat(
     return !current && !latest.writable && latest.steerId !== check.sendId
   }
 
-  async function pollDelivery(pending: PendingSubmission) {
+  async function pollDelivery(pending: PendingSubmission, wait?: SendWait) {
     let nextFallback = Date.now() + 250
     let fallbacks = 0
     const offlineDeadline = Date.now() + CONNECTION_WAIT_MS
@@ -1685,11 +1728,11 @@ export function createTerminalChat(
       // Hook 可能先于转录写入。提前补读不能推迟原有的轮询时间。
       const fallback = Date.now() >= nextFallback
       deliveryDirty = false
-      await refresh()
+      await (wait ? wait.race(refresh()).catch(() => {}) : refresh())
       // 一次读取失败（如 SSH 抖动）只算一次轮询，不立即判为未确认。
       const result = latest ? pending.check.result(latest.submitted) : 'sending'
       if (result === 'accepted' || result === 'verified' || result === 'queued') return true
-      if (result === 'unknown' || result === 'mismatch') return false
+      if (result === 'unknown' || result === 'mismatch' || wait?.stopped) return false
       if (fallback && !latest && Date.now() < offlineDeadline) {
         // 断线期间读不到回执，不计入核对次数。
         nextFallback = Date.now() + CONNECTION_RETRY_MS
@@ -1916,9 +1959,17 @@ export function createTerminalChat(
       return parsed && seq ? { ...parsed, seq } : undefined
     }
     type Frame = NonNullable<ReturnType<typeof read>>
+    // 计时和额度等数字会自行跳动，不算对按键的反应。
+    const stamp = () => screen()?.join('\n').replace(/\d+/gu, '#')
+    // 刚写出命令时，只有命令仍留在输入框里才算还没处理到。
+    let origin = claudePrompt(screen()) ? stamp() : undefined
+    const send: WriteInput = (action, body, screenSeq) => {
+      origin = stamp()
+      return write(action, body, screenSeq)
+    }
     const waitFor = async <T,>(next: () => T | undefined): Promise<T> => {
-      const deadline = Date.now() + SLOW_SCREEN_MS
-      while (!cancelled() && !state.blocked && Date.now() < deadline) {
+      const patience = screenPatience(3000)
+      while (!cancelled() && !state.blocked && patience.waiting(origin !== undefined && stamp() === origin)) {
         const found = next()
         if (found) return found
         await waitForScreen()
@@ -1930,7 +1981,7 @@ export function createTerminalChat(
         const frame = await waitFor(current)
         const before = revision()
         try {
-          await write(action, undefined, frame.seq)
+          await send(action, undefined, frame.seq)
           return frame
         } catch (error) {
           // 请求途中重绘（如任务详情每秒刷新运行时长）时目标会拒绝旧帧。输入版本未变说明没有发键，重新核对后再试。
@@ -1940,7 +1991,7 @@ export function createTerminalChat(
         }
       }
     }
-    return { read, waitFor, press }
+    return { read, waitFor, press, send }
   }
 
   /**
@@ -1949,9 +2000,9 @@ export function createTerminalChat(
    */
   async function rewindInMenu(id: string, write: WriteInput, revision: () => string, cancelled: () => boolean) {
     const walk = terminalRewindWalk(entries, id, !before)
-    const { read, waitFor, press } = panelDriver((lines) => {
+    const { read, waitFor, press, send } = panelDriver((lines) => {
       const panel = terminalRewindMenu(lines)
-      return panel && { panel, text: rewindBody(lines)!.join('\n') }
+      return panel && { panel, text: panel.kind === 'list' ? rewindListPosition(lines) : rewindBody(lines)!.join('\n') }
     }, write, revision, cancelled)
     const readList = () => {
       const frame = read()
@@ -2026,7 +2077,7 @@ export function createTerminalChat(
       while (!cancelled() && !claudePrompt(screen()) && Date.now() < deadline) await waitForScreen()
       const seq = rpc.screenSeq?.()
       if (cancelled() || !seq || !claudePrompt(screen())) return
-      await write('rewindClear', undefined, seq).then(() => waitFor(() => claudePrompt(screen()) === '' || undefined)).catch(() => {})
+      await send('rewindClear', undefined, seq).then(() => waitFor(() => claudePrompt(screen()) === '' || undefined)).catch(() => {})
       return
     }
     // 恢复范围里按 Esc 先回到列表，最多按两次。确认仍是本次菜单才按。
@@ -2034,7 +2085,7 @@ export function createTerminalChat(
       const open = await settledScreen(cancelled)
       const step = terminalRewindStep(open)
       if (!step) break
-      await write('rewindClose', undefined, rpc.screenSeq?.() || undefined)
+      await send('rewindClose', undefined, rpc.screenSeq?.() || undefined)
       await waitFor(() => {
         const lines = screen()
         return (lines && terminalRewindStep(lines) !== step) || undefined
@@ -2050,7 +2101,7 @@ export function createTerminalChat(
    */
   async function stopTaskInPanel(task: TerminalBackgroundTask, write: WriteInput, revision: () => string, cancelled: () => boolean) {
     const command = task.command ?? ''
-    const { read, waitFor, press } = panelDriver((lines) => {
+    const { read, waitFor, press, send } = panelDriver((lines) => {
       const panel = terminalTaskPanel(lines)
       return panel && { panel, text: lines.join('\n') }
     }, write, revision, cancelled)
@@ -2100,11 +2151,10 @@ export function createTerminalChat(
       const open = screen()
       const seq = rpc.screenSeq?.()
       if (!open || !seq || claudePrompt(open) !== null || !isTaskPanelOpen(open)) break
-      await write('taskClose', undefined, seq)
+      await send('taskClose', undefined, seq)
       await waitFor(() => claudePrompt(screen()) === '' || undefined).catch(() => {})
     }
-    const deadline = Date.now() + SLOW_SCREEN_MS
-    for (let i = 0; (i < 12 || Date.now() < deadline) && !cancelled(); i++) {
+    for (let i = 0; i < 12 && !cancelled(); i++) {
       await refresh()
       if (!hasTask(task.id)) return
       await delay(250)
@@ -2196,11 +2246,13 @@ export function createTerminalChat(
     // 普通消息和技能的手动发送可跨过短暂断线。
     const patient = !stop && !permission && (!command || skill) && !live && !queued
     const left = leftChat()
-    const cancelled = () => patient ? left() : disposed || (queued
+    let wait: SendWait | undefined
+    const cancelled = () => wait?.stopped || (patient ? left() : disposed || (queued
       ? !(visible || background) || writeGeneration !== writing
-      : !visible || generation !== current)
+      : !visible || generation !== current))
     const sendDeadline = Date.now() + CONNECTION_WAIT_MS
-    const reread = () => patient ? refreshForSend(canWrite, cancelled, sendDeadline, skill) : refresh(false, skill)
+    const orStopped = <T,>(request: Promise<T>) => wait ? wait.race(request) : request
+    const reread = () => orStopped(patient ? refreshForSend(canWrite, cancelled, sendDeadline, skill) : refresh(false, skill))
     // 用户已发起新操作，上一条未确认的发送不再锁住输入，但继续对账，迟到确认仍清除原稿或通知队列。
     if (unconfirmed && unconfirmed !== awaitingDelivery) lateChecks = [...lateChecks, unconfirmed].slice(-LATE_CHECK_LIMIT)
     unconfirmed = undefined
@@ -2219,7 +2271,10 @@ export function createTerminalChat(
         images: images.length ? imagePreviews ?? images : undefined,
         ...(images.length > 1 ? { imageNames: images.map((path) => basename(path) || path) } : {}), pending: true }
       : undefined
-    if (message) submissionCheck = failedSend = undefined
+    if (message) {
+      submissionCheck = failedSend = undefined
+      wait = beginWait()
+    }
     clearTimeout(deliveryTimer)
     update({ sending: true, delivery: message ? 'sending' : undefined,
       ...(message ? { submission: { item: message } } : {}), permissionTarget: permission, error: null })
@@ -2271,7 +2326,7 @@ export function createTerminalChat(
         onWrite?.()
         const params = { ...binding, revision, sendId, action, text: body, ...(screenSeq === undefined ? {} : { screenSeq }) }
         // 暂存和清除草稿只认当时那一帧画面，不重发。
-        const result = await (patient && action !== 'stashPrompt' && action !== 'clearSentPrompt' ? sendInput(params, cancelled) : rpc.input(params))
+        const result = await orStopped(patient && action !== 'stashPrompt' && action !== 'clearSentPrompt' ? sendInput(params, cancelled) : rpc.input(params))
         if (action === 'paste' || action === 'steer' || action === 'skill') bodyDigest = result.bodyDigest
         revision = lastRevision = result.revision
       }
@@ -2533,7 +2588,7 @@ export function createTerminalChat(
       // 只接受官方提交或本次引导的入队记录。回执丢失时保留草稿，禁止自动重发。
       if (attempted) {
         attempted.revision = revision
-        if (await waitForDelivery(attempted)) {
+        if (await waitForDelivery(attempted, wait)) {
           if (queued || continueQueueVersion) attempted.confirm?.()
           return true
         }
@@ -2563,9 +2618,12 @@ export function createTerminalChat(
       }
       if (attempted || message) update({ writable: false, canCyclePermission: false,
         ...(attempted ? { delivery: result === 'mismatch' ? 'mismatch' : 'unknown' } : {}) })
+      // 用户停止等待后，队列不能马上自动再发一次。
+      if (wait?.stopped && queued) pauseQueue()
       // 排队消息尚未写入终端就放弃时（如回合收尾时读屏未就绪），由队列在原轮自动重试，不打扰用户。
       if (queued && turn && !wrote && !attempted) return false
-      actionError = stop ? t('无法确认停止，请切到终端检查。')
+      actionError = wait?.stopped ? stoppedWaitError(entered, wrote, result)
+        : stop ? t('无法确认停止，请切到终端检查。')
         : live === 'insert' && !attempted && !entered ? t('未能安全插入，已保留草稿。请检查终端。')
         : permission ? t('未能确认权限模式切换，请在终端查看当前模式。')
         : task && entered ? t('无法确认后台任务已停止，请在终端输入 /tasks 查看。')
@@ -2582,7 +2640,8 @@ export function createTerminalChat(
         : attempted || (message && entered) ? undefined : command && entered ? commandSettled(lastRevision) : inputCleared(lastRevision)
       return false
     } finally {
-      update({ sending: false, delivery: state.delivery === 'sending' ? undefined : state.delivery,
+      if (wait) endWait()
+      update({ sending: false, slowSend: undefined, delivery: state.delivery === 'sending' ? undefined : state.delivery,
         permissionTarget: undefined, error: actionError ?? state.error })
       if (!disposed && visible && (!permission || actionError)) void refresh()
     }
@@ -2613,7 +2672,9 @@ export function createTerminalChat(
       return sent
     }
     // 完整回显与目标版本仍匹配时，沿用原发送 ID 补按回车。
-    const cancelled = leftChat()
+    const left = leftChat()
+    const wait = beginWait()
+    const cancelled = () => wait.stopped || left()
     const item = { ...failed.item, sendError: undefined, sentAt: Date.now() }
     const pending: PendingSubmission = {
       check: new TerminalDeliveryCheck(failed.sendId, resume.start, failed.text, failed.images.length, resume.bodyDigest, false),
@@ -2628,10 +2689,10 @@ export function createTerminalChat(
     update({ sending: true, delivery: 'sending', submission: { item }, resumeText: undefined, resumeImages: undefined, error: null })
     try {
       const deadline = Date.now() + CONNECTION_WAIT_MS
-      await refresh()
+      await wait.race(refresh())
       while (!latest && !cancelled() && Date.now() < deadline) {
         await delay(CONNECTION_RETRY_MS)
-        await refresh()
+        await wait.race(refresh())
       }
       const frame = await settledScreen(cancelled)
       const status = latest?.status
@@ -2642,7 +2703,7 @@ export function createTerminalChat(
       if (resume.command) {
         // 技能没有提交 Hook：回车写出即算发出，之后只等转录回显替换气泡。
         attempted = true
-        await sendInput({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' }, cancelled)
+        await wait.race(sendInput({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' }, cancelled))
         submissionCheck = skillEcho(failed.sendId, resume.start, failed.text, userIds(entries), resume.bodyDigest)
         update({ submission: { item: { ...item, pending: false } } })
         failed.confirm?.()
@@ -2656,9 +2717,9 @@ export function createTerminalChat(
       unconfirmed = submissionCheck = pending
       attempted = true
       if (historyKey && interruptedPastes.get(historyKey)?.sendId === failed.sendId) interruptedPastes.delete(historyKey)
-      const result = await sendInput({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' }, cancelled)
+      const result = await wait.race(sendInput({ ...binding, revision: resume.revision, sendId: failed.sendId, action: 'submit' }, cancelled))
       pending.revision = result.revision
-      if (await waitForDelivery(pending)) {
+      if (await waitForDelivery(pending, wait)) {
         if (!draft) failed.confirm?.()
         return true
       }
@@ -2678,12 +2739,14 @@ export function createTerminalChat(
       if (attempted) update({ writable: false, ...(skill ? {} : { delivery: outcome === 'mismatch' ? 'mismatch' : 'unknown' }) })
       // 回车没写出时仍可再试。
       else failedSend = { ...failed, item }
-      actionError = attempted && skill ? t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
+      actionError = wait.stopped ? stoppedWaitError(attempted, true, outcome)
+        : attempted && skill ? t('无法确认命令是否已执行，请先检查终端，避免重复操作。')
         : attempted ? deliveryError(outcome) : t('终端输入未能核对，草稿已保留。请检查终端输入框。')
       errorResolved = attempted ? undefined : inputCleared(resume.revision)
       return false
     } finally {
-      update({ sending: false, delivery: state.delivery === 'sending' ? undefined : state.delivery, error: actionError ?? state.error })
+      endWait()
+      update({ sending: false, slowSend: undefined, delivery: state.delivery === 'sending' ? undefined : state.delivery, error: actionError ?? state.error })
       if (!disposed && visible) void refresh()
     }
   }
@@ -2800,6 +2863,7 @@ export function createTerminalChat(
       clearLive()
       clearTimeout(timer)
       clearTimeout(deliveryTimer)
+      clearTimeout(slowTimer)
       clearTimeout(prefetchTimer)
       void settleAfterDispose([...lateChecks, ...(unconfirmed ? [unconfirmed] : [])].filter(({ settle }) => settle))
     },
@@ -2844,6 +2908,7 @@ export function createTerminalChat(
     setPermissionMode: (mode) => mode === 'fullAccess' && state.fullAccessRestart && state.canCyclePermission
       ? restartFullAccess() : submit('', { permission: mode }),
     async stop() { await submit('', { stop: true }) },
+    stopWaiting() { activeWait?.stop() },
     earlier: () => refresh(true),
     async loadSkills() {
       if (disposed || !visible || state.sending || state.skillsLoading) return

@@ -282,6 +282,8 @@ export function TerminalChatPane({
   }, [showWelcome, temporaryTerminal, visible, scroll])
   const context = useMemo(() => ({ targetId, cwd }), [targetId, cwd])
   const syncChatVisibility = useEffectEvent((chat: TerminalChatController) => {
+    // 断线或终端正在接回时，用户仍停留在聊天，正在发送的消息等恢复并重新核对后继续，与手机一致。
+    chat.setConnection?.(visible && !document.hidden, ready && ptyWritable)
     // 切到终端、其他标签或窗口最小化后仍连着可写的 PTY，排队消息照常在原轮结束时发出，与主聊一致。
     chat.setVisible?.(visible && ready && !document.hidden, ready && ptyWritable)
   })
@@ -328,7 +330,7 @@ export function TerminalChatPane({
   }, [targetId, termId, sessionId, draftKey, screen, screenSeq, subscribeScreen])
 
   useEffect(() => {
-    // 即使迅速重连，也不能把断线前的剩余按键写入恢复后的终端。
+    // 停止、切换权限等操作断线即放弃，迅速重连也不补发剩余按键。只有普通消息和技能会等重连后核对再继续。
     const current = controller.current
     if (!current) return
     const sync = () => syncChatVisibility(current)
@@ -900,6 +902,10 @@ export function TerminalChatPane({
               <button type="button" className="qn-button-subtle" onClick={onShowTerminal}>{t('前往终端')}</button>
             )} />}
             {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
+            {state?.slowSend && <div role="status" className="flex flex-wrap items-center gap-2 text-ui-xs text-qn-muted">
+              <span>{t('终端响应较慢，仍在等待…')}</span>
+              <button type="button" className="qn-button-subtle" onClick={() => controller.current?.stopWaiting?.()}>{t('停止等待')}</button>
+            </div>}
             {compact && hints && <p className="break-words text-ui-xs text-qn-muted">{hints}</p>}
             {state?.notice && <div role="status" className="flex flex-wrap items-center gap-2 text-ui-xs text-qn-muted">
               <span className="whitespace-pre-wrap break-words">{state.notice}</span>

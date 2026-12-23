@@ -20,6 +20,23 @@ export function terminalRewindStep(lines: readonly string[] | null): RewindStep 
   if (/\besc to cancel$/iu.test(footer)) return 'list'
 }
 
+/**
+ * 比较两帧列表的光标位置时使用的内容，不含每条消息下方的文件改动。
+ * CLI 先画出列表，稍后才补上这些说明，不能把它们的出现当成光标已移动。
+ */
+export function rewindListPosition(lines: readonly string[]): string {
+  let detail = false
+  return (rewindBody(lines) ?? []).filter((line) => {
+    if (!line.trim() || /^\s*[↑↓]\s+\d+ more$/u.test(line)) {
+      detail = false
+      return !!line.trim()
+    }
+    const skip = detail && /^\s{4}\S/u.test(line)
+    detail = !skip && /^(?:\s{4}|\s*❯\s+)\S/u.test(line)
+    return !skip
+  }).join('\n')
+}
+
 export type TerminalRewindMenu =
   /** selected：光标所在的消息，停在 (current) 时留空。above：光标上方依次向上的可见消息，more 表示上方还有未显示的。 */
   | { kind: 'list'; selected?: string; above: string[]; more: boolean }

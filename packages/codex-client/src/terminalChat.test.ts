@@ -3294,7 +3294,7 @@ describe('停止终端聊天里的后台任务', () => {
   const top = '▔'.repeat(60)
   const footer = '  x to stop · enter to view · esc to close'
   /** 按 CLI 的实际表现模拟面板：新任务在前，只有一项时直接进入详情，停止后写入结束通知。 */
-  function tasks(commands: string[], { shown = (command: string) => command, rejectStop = 0 } = {}) {
+  function tasks(commands: string[], { shown = (command: string) => command, rejectStop = 0, lag = 0, absent = false } = {}) {
     const entries = commands.flatMap((command, index): TerminalChatReadResult['entries'] => [
       { id: `call-${index}`, kind: 'tool', toolId: `tool-${index}`, name: 'Bash', command },
       { id: `result-${index}`, kind: 'toolResult', toolId: `tool-${index}`, text: '已启动', backgroundTask: { id: `task-${index}`, startedAt: index + 1 } },
@@ -3321,7 +3321,7 @@ describe('停止终端聊天里的后台任务', () => {
         keys.push(action)
       }
       if (action === 'command') view = 'typed'
-      if (action === 'submit') { page.submitted = params.sendId; view = running.length === 1 ? 'detail' : 'list'; cursor = 0 }
+      if (action === 'submit') { page.submitted = params.sendId; view = absent ? 'prompt' : running.length === 1 ? 'detail' : 'list'; cursor = 0 }
       if (action === 'taskDown') cursor += 1
       if (action === 'taskOpen') view = 'detail'
       if (action === 'taskClose') view = 'prompt'
@@ -3331,12 +3331,14 @@ describe('停止终端聊天里的后台任务', () => {
         page.taskEnds = [...page.taskEnds ?? [], { id: task!.id, status: 'stopped' }]
         view = running.length ? 'list' : 'prompt'
       }
-      seq += 1
+      if (lag) setTimeout(() => { frame = draw(); seq += 1 }, lag)
+      else seq += 1
       page.revision += '1'
       return { revision: page.revision }
     })
     let state!: TerminalChatState
-    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, draw, (next) => { state = next },
+    let frame = draw()
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq }, () => lag ? frame : draw(), (next) => { state = next },
       { termId: 't', sessionId: 's' })
     chat.start()
     return { chat, page, keys, stopped, state: () => state, type: (text: string) => { draft = text } }
@@ -3358,6 +3360,28 @@ describe('停止终端聊天里的后台任务', () => {
     expect(stopped).toEqual(['task-0'])
     expect(state()).toMatchObject({ error: null })
     expect(state().backgroundTasks).toBeUndefined()
+    chat.dispose()
+  })
+
+  it('每步按键 5 秒后才有反应时继续等待，只停止一次', async () => {
+    vi.useFakeTimers()
+    const { chat, keys, state } = tasks(['pnpm dev'], { lag: 5000 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(chat.stopTask!('task-0'))).toBe(true)
+    expect(keys).toEqual(['taskStop'])
+    expect(state()).toMatchObject({ error: null })
+    chat.dispose()
+  })
+
+  it('命令已执行但面板没有出现时按原时限提示，不等满慢速时限', async () => {
+    vi.useFakeTimers()
+    const { chat, keys, state } = tasks(['pnpm dev'], { absent: true })
+    await vi.advanceTimersByTimeAsync(0)
+    const result = chat.stopTask!('task-0')
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(await result).toBe(false)
+    expect(keys).toEqual([])
+    expect(state().error).toContain('/tasks')
     chat.dispose()
   })
 
@@ -3414,7 +3438,8 @@ describe('编辑终端聊天的历史消息', () => {
   const border = '▔'.repeat(60)
   /** 按 CLI 2.1.354 的实际表现模拟回退菜单：恢复后把原文退回输入框，新提问写入后才在记录里标出回退点。 */
   function rewinding(texts: string[], { options = ['Restore code and conversation', 'Restore conversation', 'Never mind'],
-    message = (text: string) => text, listed = texts, reject = 0 } = {}) {
+    message = (text: string) => text, listed = texts, reject = 0, detailAfter = 0 } = {}) {
+    let opened = 0
     const entries = texts.flatMap((text, index): TerminalChatReadResult['entries'] => [
       { id: `u${index}`, kind: 'user', text }, { id: `a${index}`, kind: 'assistant', text: `回复 ${index}` }])
     const page: TerminalChatReadResult = { entries, after: 'end', writable: true, revision: '0', rewindPicker: true, rewindTo: true,
@@ -3428,7 +3453,8 @@ describe('编辑终端聊天的历史消息', () => {
     const keys: string[] = []
     const draw = () => view === 'prompt' ? lines(draft) : view === 'list'
       ? [border, '  Rewind', '', '  Restore the code and/or conversation to the point before…', '',
-        ...live.flatMap((text, index) => [`  ${index === cursor ? '❯' : ' '} ${text}`, '    No code changes', '']),
+        ...live.flatMap((text, index) => [`  ${index === cursor ? '❯' : ' '} ${text}`,
+          ...(Date.now() - opened >= detailAfter ? ['    No code changes'] : []), '']),
         `  ${cursor === live.length ? '❯' : ' '} (current)`, '', '  ↑/↓ to navigate · enter to continue · esc to cancel']
       : [border, '  Rewind', '', '  Restore to the point before you sent this message:', '', `  │ ${message(live[cursor]!)}`, '  │ (31s ago)', '',
         ...options.map((text, index) => `  ${index === option ? '❯' : ' '} ${index + 1}. ${text}`), '', '  enter to confirm · esc to go back']
@@ -3443,7 +3469,7 @@ describe('编辑终端聊天的历史消息', () => {
       if (action === 'command' || action === 'paste') draft += params.text
       if (action === 'submit') {
         keys.push(`submit ${draft}`)
-        if (draft === '/rewind') { view = 'list'; cursor = live.length } else {
+        if (draft === '/rewind') { view = 'list'; cursor = live.length; opened = Date.now() } else {
           page.submitted = params.sendId
           page.entries = [{ id: 'edited', kind: 'user', text: draft }]
           page.after = 'edited'
@@ -3488,6 +3514,15 @@ describe('编辑终端聊天的历史消息', () => {
     await vi.advanceTimersByTimeAsync(4000)
     expect(f.texts()).toEqual(['甲', '回复 0', '改后'])
     expect(f.state().error).toBeNull()
+    f.chat.dispose()
+  })
+
+  it('列表先画出、文件改动说明稍后补上时照常选中', async () => {
+    vi.useFakeTimers()
+    const f = rewinding(['甲', '乙'], { detailAfter: 120 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(f.chat.resend!('u1', '改后'))).toBe(true)
+    expect(f.keys.slice(0, 3)).toEqual(['submit /rewind', 'rewindUp', 'rewindOpen'])
     f.chat.dispose()
   })
 
@@ -3586,6 +3621,66 @@ describe('输入框到终端延迟较大', () => {
     expect(await sent).toBe(true)
     expect(f.actions()).toEqual([...(options.draft ? ['stashPrompt'] : []), 'paste', 'submit'])
     expect(f.state()).toMatchObject({ sending: false, error: null, submission: undefined })
+    f.chat.dispose()
+  })
+
+  it('回车写出后可停止等待，不再写入，迟到的回执仍确认送达', async () => {
+    const f = slow({ lag: 3000 })
+    await vi.advanceTimersByTimeAsync(100)
+    const confirmed = vi.fn()
+    const sent = f.chat.send('你好', [], confirmed)
+    await vi.advanceTimersByTimeAsync(3800)
+    expect(f.actions()).toEqual(['paste', 'submit'])
+    expect(f.state().slowSend).toBeFalsy()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(f.state()).toMatchObject({ sending: true, slowSend: true })
+    f.chat.stopWaiting?.()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await sent).toBe(false)
+    expect(f.state()).toMatchObject({ sending: false, slowSend: undefined, writable: false, submission: { item: { sendError: 'unconfirmed' } } })
+    expect(f.state().error).toContain('已停止等待，尚未确认')
+    // 目标仍在等回执，此时不能再发一次。
+    expect(await f.chat.send('你好')).toBe(false)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(confirmed).toHaveBeenCalledOnce()
+    expect(f.actions()).toEqual(['paste', 'submit'])
+    expect(f.state()).toMatchObject({ error: null, submission: undefined, working: true })
+    f.chat.dispose()
+  })
+
+  it.each([['回显未到', { lag: 9000 }], ['请求未返回', { rtt: 30_000 }]] as const)('%s时停止等待立即放弃，之后不写回车', async (reason, options) => {
+    const f = slow(options)
+    await vi.advanceTimersByTimeAsync(reason === '请求未返回' ? 31_000 : 100)
+    const sent = f.chat.send('你好')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.state().slowSend).toBe(true)
+    f.chat.stopWaiting?.()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await sent).toBe(false)
+    expect(f.state()).toMatchObject({ sending: false, submission: { item: { sendError: 'failed' } } })
+    expect(f.state().error).toContain(reason === '请求未返回' ? '消息尚未发出' : '消息没有提交')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.actions()).not.toContain('submit')
+    f.chat.dispose()
+  })
+
+  it('排队消息代发时停止等待，转为暂停，不自动再发一次', async () => {
+    const f = slow({ lag: 20_000 })
+    Object.assign(f.page, { queueTurn: 'turn', status: { state: 'working', source: 'hook' } })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await f.chat.enqueue?.('排队')).toBe(true)
+    f.page.status = { state: 'done', source: 'hook' }
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(f.actions()).toEqual(['paste'])
+    expect(f.state()).toMatchObject({ sending: true, slowSend: true })
+    f.chat.stopWaiting?.()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(f.state()).toMatchObject({ sending: false, queuePaused: true, queueItems: [{ text: '排队', images: [] }] })
+    // 目标归属到期后重新可写，原轮标识仍在。
+    f.show(lines())
+    Object.assign(f.page, { revision: 'released', writable: true })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(f.actions()).toEqual(['paste'])
     f.chat.dispose()
   })
 

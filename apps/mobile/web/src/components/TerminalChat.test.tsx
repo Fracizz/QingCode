@@ -720,10 +720,11 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
   const dispose = vi.fn()
   const setVisible = vi.fn()
   const setConnection = vi.fn()
+  const stopWaiting = vi.fn()
   let publish!: (value: TerminalChatState) => void
   createChat.mockImplementation((_rpc: TerminalChatRpc, _screen: () => string[] | null, push: typeof publish) => {
     publish = push
-    return { start: () => publish(state), send, stop, earlier, dispose, setVisible, setConnection }
+    return { start: () => publish(state), send, stop, earlier, dispose, setVisible, setConnection, stopWaiting }
   })
 
   await mount('terminal')
@@ -799,6 +800,10 @@ it('同一 PTY 在两种视图切换时保留 xterm、草稿和滚动，等回�
 
   await act(() => button('聊天').click())
   await act(() => editMessage('只给 A 的草稿'))
+  await act(() => publish({ ...state, writable: false, sending: true, slowSend: true }))
+  await act(() => button('停止等待').click())
+  expect(stopWaiting).toHaveBeenCalledOnce()
+  await act(() => publish(state))
   await act(() => useApp.setState({ eventsConnected: false }))
   expect(screen()).toBeNull()
   expect(setVisible).toHaveBeenLastCalledWith(false, expect.any(Boolean))
