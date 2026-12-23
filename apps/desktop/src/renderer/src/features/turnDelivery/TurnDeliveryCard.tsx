@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react'
-import { ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, FileDiff, MessageCircleMore, ShieldAlert } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, CircleAlert, FileDiff, MessageCircleMore, ShieldAlert } from 'lucide-react'
 import { AGENT_CAPABILITIES, basename, changeKindLabel, countDiffLines, t, translateMessage } from '@qn/codex-client'
+import { Collapse } from '../../components/Collapse'
 import { CommandDetails } from '../../components/MessageToolDetails'
 import { ChangeKindBadge } from '../../components/PatchView'
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/primitives'
@@ -89,19 +90,19 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
     </li>
   }
 
-  return <aside aria-label={t('本轮交付')} className={cn('qn-scroll absolute right-6 top-4 z-10 overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow) [max-height:calc(100%_-_2rem)]',
-    collapsed ? 'max-w-60 p-1' : 'w-60 p-2.5')}>
+  return <aside aria-label={t('本轮交付')} className={cn('qn-scroll absolute right-6 top-4 z-10 overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow) [interpolate-size:allow-keywords] [max-height:calc(100%_-_2rem)] motion-safe:transition-[width,padding] motion-safe:duration-(--qn-motion-medium)',
+    collapsed ? 'w-max max-w-60 p-1' : 'w-60 p-2.5')}>
     <h2 className={cn('text-ui-sm font-semibold text-qn-text', !collapsed && 'mb-1')}>
       <button type="button" className={rowClass} aria-expanded={!collapsed} data-qn-tip={collapsed ? t('展开') : t('收起')} onClick={toggleCollapsed}>
         <span className="flex-1 truncate">{t('本轮交付')}</span>
         {/* 收起后仍要看得到需要处理的事项。 */}
         {collapsed && hasAttention && <Badge tone="warn">{t('{count} 项待处理', { count: attentionCount })}</Badge>}
         {collapsed && failedChecks > 0 && <Badge tone="danger">{t('{count} 项失败', { count: failedChecks })}</Badge>}
-        {collapsed ? <ChevronRight size={12} className="shrink-0 text-qn-muted" aria-hidden />
-          : <ChevronDown size={12} className="shrink-0 text-qn-muted" aria-hidden />}
+        <ChevronRight size={12} className={cn('shrink-0 text-qn-muted transition-transform', !collapsed && 'rotate-90')} aria-hidden />
       </button>
     </h2>
-    {!collapsed && <div className="space-y-2.5">
+    {/* 内容不参与收起后的宽度计算，卡片宽度与高度一起过渡。 */}
+    <Collapse open={!collapsed} className="w-0 min-w-full"><div className="space-y-2.5">
       {hasAttention && <DeliverySection label={t('待处理')}>
         {attention.map(({ key, question, title: source }) => {
           const label = question ? t('待回答') : t('待审批')
@@ -136,7 +137,7 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
         <ul>{files.slice(0, 3).map(renderFile)}</ul>
         {files.length > 3 && <details className="qn-details">
           <summary className={`${rowClass} list-none text-qn-muted [&::-webkit-details-marker]:hidden`}>
-            <ChevronRight size={12} className="shrink-0 [[open]>&]:rotate-90" aria-hidden />{t('其余 {count} 个文件', { count: files.length - 3 })}
+            <ChevronRight size={12} className="shrink-0 transition-transform [[open]>&]:rotate-90" aria-hidden />{t('其余 {count} 个文件', { count: files.length - 3 })}
           </summary>
           <ul>{files.slice(3).map(renderFile)}</ul>
         </details>}
@@ -157,6 +158,6 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
           </PopoverContent>
         </PopoverRoot>)}
       </DeliverySection>}
-    </div>}
+    </div></Collapse>
   </aside>
 }

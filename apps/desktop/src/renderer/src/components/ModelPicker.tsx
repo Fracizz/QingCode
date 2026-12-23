@@ -460,7 +460,7 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
         </div>
         <div className="h-1.5 overflow-hidden rounded-full bg-qn-text/10" role="progressbar"
           aria-label={t('上下文占用')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={usage.percent}>
-          <div className={cn('h-full rounded-full transition-[width] duration-300', fill)} style={{ width: `${usage.percent}%` }} />
+          <div className={cn('h-full rounded-full transition-[width] duration-(--qn-motion-medium)', fill)} style={{ width: `${usage.percent}%` }} />
         </div>
       </div>
     )

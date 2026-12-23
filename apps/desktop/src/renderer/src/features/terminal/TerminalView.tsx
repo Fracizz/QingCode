@@ -430,7 +430,7 @@ export default function TerminalView({
           <MenuContent align="end" className="qn-chat-float">
             {([
               ['chat', MessagesSquare, t('聊天')],
-              ['terminal', SquareTerminal, 'CLI'],
+              ['terminal', SquareTerminal, t('终端')],
               ['split', Columns2, t('双窗')],
             ] as const).map(([view, Icon, label]) => <MenuItem key={view} icon={<Icon size={14} aria-hidden />}
               aria-current={view === selectedView || undefined} hint={view === selectedView ? <Check size={14} aria-hidden /> : undefined}
@@ -442,7 +442,7 @@ export default function TerminalView({
               aria-label={t('终端视图')} data-qn-tip={t('右键设置此目标机的默认视图')}>
               {([
                 ['chat', MessagesSquare, t('聊天')],
-                ['terminal', SquareTerminal, 'CLI'],
+                ['terminal', SquareTerminal, t('终端')],
                 ['split', Columns2, t('双窗')],
               ] as const).map(([view, Icon, label]) => (
                 <button key={view} type="button" aria-pressed={selectedView === view}
@@ -461,7 +461,7 @@ export default function TerminalView({
                 aria-current={view === preferredView || undefined}
                 hint={view === preferredView && <Check size={14} aria-hidden className="text-qn-accent" />}
                 onSelect={() => void useSettings.getState().update({ agents: { [targetId]: { [agent.kind]: { terminalView: view } } } })}>
-                {view === 'sdk' ? t('默认使用 SDK 对话') : view === 'chat' ? t('默认打开聊天视图') : t('默认打开 CLI 视图')}
+                {view === 'sdk' ? t('默认使用 SDK 对话') : view === 'chat' ? t('默认打开聊天视图') : t('默认打开终端视图')}
               </ContextMenuItem>
             ))}
           </ContextMenuContent>

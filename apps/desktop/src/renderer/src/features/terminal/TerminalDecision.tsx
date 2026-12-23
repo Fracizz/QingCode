@@ -3,6 +3,7 @@ import { t, type TerminalDecisionView } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChatAnswerField, ChatApprovalDetail, ChatQuestionOption, ChatRequestButton, ChatRequestCard } from '../../components/ChatRequestCard'
+import { Collapse } from '../../components/Collapse'
 import { twoColumnOptions } from '../../components/userInputLayout'
 
 type Props = {
@@ -66,7 +67,7 @@ function NumberedTerminalApproval({ decision, busy, mobile, onRespond, onTermina
     <ChatRequestCard mobile={mobile} kind="approval" title={decision.title} status={busy ? mobile ? t('正在提交') : t('提交中…') : undefined}
       busy={busy} pending compact={mobile} headingAction={hasOverflow && <ChatRequestButton mobile={mobile} variant="ghost"
         aria-expanded={showDetail} aria-controls={detailId} onClick={() => setShowDetail(!showDetail)}>
-        {showDetail ? t('收起') : t('详情')}<ChevronDown size={14} className={showDetail ? 'rotate-180' : undefined} aria-hidden />
+        {showDetail ? t('收起') : t('详情')}<ChevronDown size={14} className={`transition-transform ${showDetail ? 'rotate-180' : ''}`} aria-hidden />
       </ChatRequestButton>}>
       {decision.detail && (mobile ? <div className="qn-pre qn-compact-approval-body">
         <pre id={detailId} ref={detail} className="qn-scroll qn-compact-approval-detail"
@@ -76,13 +77,14 @@ function NumberedTerminalApproval({ decision, busy, mobile, onRespond, onTermina
         {renderOption(decision.options[0]!, 'primary')}
         {renderOption(decision.options.at(-1)!, 'danger')}
       </div>
-      {extras.length > 0 && <div id={choicesId} hidden={!showChoices}>
-        <div className="mt-1.5 grid gap-1.5">{showChoices && extras.map((option) => renderOption(option))}</div>
-      </div>}
+      {/* 手机版没有折叠过渡样式，直接切换。 */}
+      {extras.length > 0 && <Collapse id={choicesId} open={showChoices} animate={!mobile}>
+        <div className="mt-1.5 grid gap-1.5">{extras.map((option) => renderOption(option))}</div>
+      </Collapse>}
       <div className={mobile ? 'qn-compact-approval-footer' : 'mt-2 flex flex-wrap justify-end gap-2'}>
         {extras.length > 0 && <ChatRequestButton mobile={mobile} variant="ghost" className="mr-auto" disabled={busy}
           aria-expanded={showChoices} aria-controls={choicesId} onClick={() => setShowChoices(!showChoices)}>
-          {t('其他授权选项')}<ChevronDown size={14} className={showChoices ? 'rotate-180' : undefined} aria-hidden />
+          {t('其他授权选项')}<ChevronDown size={14} className={`transition-transform ${showChoices ? 'rotate-180' : ''}`} aria-hidden />
         </ChatRequestButton>}
         <ChatRequestButton mobile={mobile} variant="ghost" disabled={busy} onClick={onTerminal}>{t('前往终端')}</ChatRequestButton>
         {decision.cancel && <ChatRequestButton mobile={mobile} variant="ghost" disabled={busy}

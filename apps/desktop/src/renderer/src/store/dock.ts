@@ -137,7 +137,7 @@ export const useDock = create<DockState>((set, get) => {
         setTool(requestedTool() === tool ? null : tool)
       } else {
         pendingTool = undefined
-        transitionLayout('view', () => update({ view: 'chat', tool, picker: false }))
+        transitionLayout('content', () => update({ view: 'chat', tool, picker: false }))
       }
     },
     showTool: setTool,

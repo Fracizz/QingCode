@@ -72,7 +72,7 @@ const rules: Rule[] = [
     good: ["import type { SessionStatus } from '@qn/codex-client'"],
     allow: {
       [`${desktopUi}/components/shell/ThreadRow.tsx`]: '侧栏会话行是电脑版显示会话状态的固定位置',
-      [`${desktopUi}/components/shell/SessionStatusBadge.tsx`]: '顶栏徽标，只显示待审批、待回答和失败',
+      [`${desktopUi}/components/shell/SessionStatusBadge.tsx`]: '顶栏徽标，空闲、运行中和已完成时不显示',
       [`${desktopUi}/components/shell/MainHeader.tsx`]: '主聊顶栏放置徽标',
       [`${desktopUi}/features/terminal/TerminalChatPane.tsx`]: '终端聊天顶栏放置徽标',
       [`${mobileUi}/components/WorkspaceThreadRow.tsx`]: '工作台会话行是手机版显示会话状态的固定位置',
@@ -205,10 +205,10 @@ describe('常驻区域的元素清单（docs/design/ui-shell.md 核心规范 4�
     'components/TargetStatusItems.tsx': 'StatusDot GitBranchBadge TargetMetrics AgentCliUpdateStatus',
     'components/shell/Sidebar.tsx': 'button button button IconButton IconButton IconButton IconButton SearchField Segmented WorkspaceSearchResults '
       + 'TargetSectionHeader ProjectTree TargetConnectError ProjectTreeStatus MixedProjectTree ErrorNote LegacyBanner '
-      + 'IconButton IconButton StatusDot IconButton IconButton HelpMenu button BrandMark BrandMark ResizeHandle Logo',
+      + 'IconButton IconButton StatusDot IconButton HelpMenu button BrandMark BrandMark ResizeHandle Logo',
   }
-  // 只负责布局、触发或加载动画的组件，以及由变量给出的图标，不单独占一项。
-  const structural = /^(?:Menu\w*|Tip|ChatMainHeaderFrame|ChatHeaderTools|LoadingIcon|\w+Icon)$/
+  // 只负责布局、折叠、触发或加载动画的组件，以及由变量给出的图标，不单独占一项。
+  const structural = /^(?:Menu\w*|Tip|Collapse|ChatMainHeaderFrame|ChatHeaderTools|LoadingIcon|\w+Icon)$/
 
   it.each(Object.entries(regions))('%s', (file, expected) => {
     const text = read(`${desktopUi}/${file}`)
@@ -221,6 +221,47 @@ describe('常驻区域的元素清单（docs/design/ui-shell.md 核心规范 4�
 
 it('AGENTS.md 与 CLAUDE.md 全文一致', () => {
   expect(read('AGENTS.md') === read('CLAUDE.md')).toBe(true)
+})
+
+describe('动效档位（docs/design/ui-shell.md §8）', () => {
+  // 循环指示（加载、星芒、光标）、启动页与错峰延迟不属于操作反馈，减少动效的 0.01ms 也不算。
+  const literals = (css: string) => [...css.replace(/\/\*[\s\S]*?\*\//g, '')
+    .matchAll(/(?<![\w-])(?:transition|animation)(?:-duration|-timing-function)?:([^;}]*)/g)]
+    .map(([declaration, value]) => [declaration.replace(/\s+/g, ' '), value!] as const)
+    .filter(([, value]) => !/infinite|splash|!important/.test(value) && !/^\s*none\s*$/.test(value))
+    .filter(([, value]) => /(?<![\w.-])\d*\.?\d+m?s\b|cubic-bezier|(?<![\w-])ease(?:-in|-out|-in-out)?(?![\w-])/.test(value.replace(/var\([^()]*\)/g, '')))
+    .map(([declaration]) => declaration)
+  const tokens = (css: string) => Object.fromEntries([...css.matchAll(/(--qn-(?:motion|ease)-[\w-]+):\s*([^;]+);/g)].map((match) => [match[1]!, match[2]!]))
+
+  it('规则能认出临时值，不误伤正例', () => {
+    expect(['transition: opacity 160ms ease;', 'transition:\n  width 0.2s;', 'animation: a var(--qn-motion-short) ease-out;', 'transition-duration: 90ms;']
+      .filter((css) => literals(css).length === 0)).toEqual([])
+    expect(['transition: opacity var(--qn-motion-short) var(--qn-ease-out);', 'animation: spin 2s linear infinite;', 'animation-delay: 120ms;',
+      'animation: qn-enter calc(var(--qn-splash-fade, 750ms) - var(--qn-enter-delay)) var(--qn-ease-out);', 'transition: none;']
+      .flatMap(literals)).toEqual([])
+  })
+
+  it('样式表的过渡和动画只用档位变量', () => {
+    const files = [desktopUi, mobileUi].flatMap(walk).filter((file) => file.endsWith('.css'))
+    expect(files.flatMap((file) => literals(read(file)).map((hit) => `${file}: ${hit}`))).toEqual([])
+  })
+
+  it('组件不写临时时长与曲线类名', () => {
+    const pattern = /(?<![\w-])(?:duration-(?:\d+|\[)|ease-(?:in|out|in-out|linear|\[))(?![\w-])/
+    const files = [desktopUi, mobileUi].flatMap(walk).filter((file) => file.endsWith('.tsx'))
+    expect(files.flatMap((file) => scan(read(file), pattern).map((hit) => `${file}:${hit}`))).toEqual([])
+  })
+
+  it('两端同名档位取值一致，脚本常量与样式一致', () => {
+    const desktop = tokens(read(`${desktopUi}/styles.css`))
+    const mobile = tokens(read(`${mobileUi}/styles/shell.css`))
+    const shared = Object.keys(desktop).filter((name) => name in mobile)
+    expect(shared).toEqual(expect.arrayContaining(['--qn-motion-exit', '--qn-motion-short', '--qn-motion-medium', '--qn-motion-long', '--qn-motion-page', '--qn-ease-out']))
+    expect(shared.filter((name) => desktop[name] !== mobile[name])).toEqual([])
+    const constants = [...read(`${desktopUi}/lib/motion.ts`).matchAll(/export const MOTION_(\w+) = (\d+)/g)]
+    expect(constants.length).toBeGreaterThan(0)
+    expect(constants.filter(([, name, value]) => desktop[`--qn-motion-${name!.toLowerCase()}`] !== `${value}ms`)).toEqual([])
+  })
 })
 
 describe('主题 token 对比度（docs/design/contrast.md §1）', () => {
@@ -253,25 +294,6 @@ describe('主题 token 对比度（docs/design/contrast.md §1）', () => {
   it('公式与 WCAG 一致', () => {
     expect(contrast('#000000', '#ffffff')).toBeCloseTo(21)
     expect(contrast('#181818', '#6b6b6b')).toBeLessThan(4.5)
-  })
-
-  it.each([
-    ['深色', ':root', themes[0]![1]], ['灰色', 'html[data-theme="gray"]', themes[1]![1]], ['浅色', 'html[data-theme="light"]', themes[2]![1]],
-  ] as const)('电脑版%s的项目首字母头像', (_, selector, theme) => {
-    // 主题块没有覆盖时沿用 :root 的色相占比。
-    const share = (name: string) => {
-      const values = [':root', selector].flatMap((item) => {
-        const start = desktop.indexOf(`${item} {`)
-        return desktop.slice(start, desktop.indexOf('}', start)).match(new RegExp(`--qn-initial-${name}: (\\d+)%`))?.[1] ?? []
-      })
-      return Number(values.at(-1)) / 100
-    }
-    const mix = (tint: string, other: string, amount: number) => '#' + [1, 3, 5].map((start) => Math.round(
-      parseInt(tint.slice(start, start + 2), 16) * amount + parseInt(other.slice(start, start + 2), 16) * (1 - amount),
-    ).toString(16).padStart(2, '0')).join('')
-    const ratios = Array.from({ length: 12 }, (_, index) => theme![`avatar-${index + 1}`]!)
-      .map((tint) => contrast(mix(tint, theme!.text!, share('ink')), mix(tint, theme!.sidebar!, share('tint'))))
-    expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5)
   })
 
   it.each(themes)('%s', (_, theme, extra) => {

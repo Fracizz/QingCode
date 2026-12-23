@@ -182,7 +182,7 @@ function McpServerRow({ agent, server, onControl, controlDisabled }: {
       {toolNames?.length ? (
         <details className="qn-details group">
           <summary className="group/disclosure flex list-none items-center gap-1 rounded px-1 py-1 text-ui-sm text-qn-muted focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
-            <ChevronDown size={14} className="shrink-0 group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
+            <ChevronDown size={14} className="shrink-0 transition-transform group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
             {count}
           </summary>
           <ul className="space-y-1 py-1 pl-6 font-mono text-ui-sm">

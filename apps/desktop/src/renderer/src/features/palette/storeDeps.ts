@@ -3,7 +3,6 @@ import { SETTINGS_SECTIONS, openSettings, type SettingsSectionId } from '../sett
 import { TERMINAL_SHORTCUT, useTerminalDock } from '../terminal/dockState'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
-import { useLegacy } from '../../store/legacy'
 import { useProjectSources } from '../../store/projectSources'
 import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
@@ -38,7 +37,6 @@ export function storeCommandDeps(): DefaultCommandDeps<SettingsSectionId> {
     openSettings: (section) => openSettings(section),
     settingsSections: SETTINGS_SECTIONS,
     importProjects: () => useProjectSources.getState().open(),
-    ...(isWebWorkbench() ? {} : { importLegacy: () => useLegacy.getState().open() }),
     reloadWindow: () => window.location.reload(),
   }
 }

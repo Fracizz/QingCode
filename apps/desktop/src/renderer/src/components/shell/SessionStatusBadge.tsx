@@ -1,10 +1,12 @@
 import { sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
 
-// 顶栏只标出需要用户处理的状态。运行中已有侧栏转圈和消息流末尾的提示，完成与空闲是常态，都不重复。
+// 运行中由侧栏转圈、消息流末尾的提示和停止按钮表达，完成与空闲是常态，顶栏都不重复。
 const color: Partial<Record<SessionStatus, string>> = {
   pending: 'bg-qn-warn/10 text-qn-git-warn',
   input: 'bg-qn-warn/10 text-qn-git-warn',
   failed: 'bg-qn-danger/10 text-qn-danger',
+  interrupted: 'text-qn-muted',
+  unread: 'bg-qn-brand/10 text-qn-brand',
 }
 
 export function SessionStatusBadge({ status }: { status: SessionStatus | null }) {

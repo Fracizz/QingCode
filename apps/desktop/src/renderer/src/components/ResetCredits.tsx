@@ -49,7 +49,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
           aria-expanded={expanded} aria-controls={cardsId} onClick={() => setShowCards(!expanded)}>
           <span>{t('重置卡')}</span>
           <span className="flex items-center gap-1.5 text-qn-muted">
-            {count}<ChevronDown size={14} className="group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
+            {count}<ChevronDown size={14} className="transition-transform group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
           </span>
         </button>
       ) : (

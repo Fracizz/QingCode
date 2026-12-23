@@ -14,21 +14,25 @@
 /* 标题栏、侧栏和对话区用中性底色分层；卡片、输入框和浮层沿用手机版的填充与柔和投影。
    brand 青色表达产品身份与当前上下文，accent 蓝色用于主操作和链接，边框与焦点轮廓使用中性色。 */
 @theme {
+  /* transition-* 工具类的默认时长与曲线，同动效档位。 */
+  --default-transition-duration: var(--qn-motion-short);
+  --default-transition-timing-function: var(--qn-ease-out);
   /* 圆角档位（两端一致，见 docs/design/ui-shell.md §6）：用 px 固定，不随根字号缩放。 */
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-xl: 12px;
-  --color-qn-chrome: #141414;
+  /* 标题栏与侧栏同色，连成一圈比主区暗的外框，靠明度区分大区域，不加分隔线。 */
+  --color-qn-chrome: #101010;
   --color-qn-bg: #181818;
-  --color-qn-sidebar: #1b1b1b;
+  --color-qn-sidebar: #101010;
   --color-qn-panel: #222222;
   --color-qn-card: #232323;
   /* 分组页（设置）的页面底。深色和石墨灰与主区同色，浅色用浅灰衬出白卡片。 */
   --color-qn-grouped: var(--color-qn-bg);
   --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 12%, var(--color-qn-card));
-  --color-qn-elevated: #272729;
-  --color-qn-float: #29292b;
+  --color-qn-elevated: #272727;
+  --color-qn-float: #292929;
   --color-qn-hover: #262626;
   --color-qn-active: #2c2c2c;
   --color-qn-nav-selected: #353535;
@@ -41,9 +45,9 @@
   --color-qn-outline: #7a7a7a;
   --color-qn-outline-hover: #929292;
   /* 对话输入框靠底色和投影分层，键盘导航时显示聚焦轮廓。 */
-  --color-qn-composer: #212226;
+  --color-qn-composer: #222222;
   /* 输入框工具按钮的悬停与展开填充，默认不显示底色。 */
-  --color-qn-composer-control: #3e3f43;
+  --color-qn-composer-control: #3f3f3f;
   --color-qn-text: #f3f3f5;
   /* 对话正文：原 #d0d0d0 在 #181818 上偏灰、发虚，提亮到接近界面文字，只比 qn-text 暗一点避免纯白刺眼。 */
   --color-qn-prose: #e2e2e2;
@@ -75,11 +79,11 @@
   /* 内嵌凹槽（日志、指纹、列表框）：比所在卡片暗一点。 */
   --color-qn-inset: rgb(0 0 0 / 0.2);
   /* 代码面（代码块、编辑器、差异、图片预览） */
-  --color-qn-code: #141414;
+  --color-qn-code: #101010;
   --color-qn-image-scrim: rgb(0 0 0 / 0.60);
   /* 表单字段底 */
   --color-qn-field: #181818;
-  /* 头像与图表共用的 12 种色相，深浅主题通用。项目首字母头像按 .qn-project-initial 混成低饱和底色和彩色字母。 */
+  /* 项目首字母头像实色底：配白字对比度均 ≥ 4.5:1，深浅主题通用，让项目行像分组标题、与会话行的状态点区分开。 */
   --color-qn-avatar-1: #3f72af;
   --color-qn-avatar-2: #2f8466;
   --color-qn-avatar-3: #a8622f;
@@ -112,9 +116,6 @@
   --qn-float-active: #383838;
   --qn-float-border: #454545;
   --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.24), 0 4px 14px rgb(0 0 0 / 0.14);
-  /* 项目首字母头像：底色与字母各取多少色相，其余分别混入侧栏底色和正文色，字母对比度 ≥ 4.5:1。 */
-  --qn-initial-tint: 26%;
-  --qn-initial-ink: 45%;
   /* 用量图表与额度、统计卡片同底。 */
   --qn-usage-surface: var(--color-qn-inset);
   --qn-float-shadow: 0 3px 8px rgb(0 0 0 / 0.28), 0 10px 28px rgb(0 0 0 / 0.38);
@@ -186,9 +187,10 @@
    * hover 只用于悬停进入，离开用 short，底色淡出得慢一点更柔和。
    */
   --qn-motion-hover: 80ms;
+  --qn-motion-exit: 120ms;
   --qn-motion-short: 150ms;
-  --qn-motion-medium: 260ms;
-  --qn-motion-long: 380ms;
+  --qn-motion-medium: 200ms;
+  --qn-motion-long: 220ms;
   --qn-motion-page: 300ms;
   --qn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --qn-ease-exit: cubic-bezier(0.4, 0, 1, 1);
@@ -214,9 +216,9 @@
  */
 /* 灰色（护眼）：中性灰低对比底色（去掉 GitHub Dark Dimmed 的蓝色偏色，亮度按原值保持），正文不用纯白、彩色降饱和，长时间看不刺眼。 */
 html[data-theme="gray"] {
-  --color-qn-chrome: #202020;
+  --color-qn-chrome: #1e1e1e;
   --color-qn-bg: #262626;
-  --color-qn-sidebar: #292929;
+  --color-qn-sidebar: #1e1e1e;
   --color-qn-panel: #2d2d2d;
   --color-qn-card: #2f2f2f;
   --color-qn-elevated: #323232;
@@ -241,7 +243,7 @@ html[data-theme="gray"] {
   --color-qn-brand: #5fd0b8;
   --color-qn-accent: #539bf5;
   --color-qn-inset: rgb(0 0 0 / 0.16);
-  --color-qn-code: #202020;
+  --color-qn-code: #1e1e1e;
   --color-qn-field: #222222;
   --qn-float-hover: #3b3b3b;
   --qn-float-active: #424242;
@@ -287,7 +289,7 @@ html[data-theme="light"] {
   --color-qn-float: #ffffff;
   --color-qn-hover: #ebebee;
   --color-qn-active: #e1e1e5;
-  --color-qn-nav-selected: #e4e4e8;
+  --color-qn-nav-selected: #dadae0;
   --color-qn-segment-track: #dedee2;
   --color-qn-segment-thumb: var(--color-qn-bg);
   --color-qn-border: #d1d1d6;
@@ -310,14 +312,12 @@ html[data-theme="light"] {
   --color-qn-quota-danger: #a5443d;
   --color-qn-fg: #000000;
   --color-qn-inset: rgb(0 0 0 / 0.035);
-  --color-qn-code: #f6f8fa;
+  --color-qn-code: #f2f2f5;
   --color-qn-field: #ffffff;
   --qn-float-hover: #efefef;
   --qn-float-active: #e6e6e6;
   --qn-float-border: #dedede;
   --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.04);
-  --qn-initial-tint: 16%;
-  --qn-initial-ink: 74%;
   --qn-float-shadow: 0 2px 8px rgb(0 0 0 / 0.09), 0 10px 28px rgb(0 0 0 / 0.14);
   --qn-chat-float-shadow: 0 2px 6px rgb(0 0 0 / 0.08), 0 8px 24px rgb(0 0 0 / 0.12);
   --qn-segment-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
@@ -343,7 +343,7 @@ html[data-theme="light"] {
   --qn-syn-function: #8250df;
   --qn-syn-constant: #0550ae;
   --qn-syn-string: #0a3069;
-  --qn-syn-comment: #6e7781;
+  --qn-syn-comment: #656d76;
   --qn-syn-operator: #953800;
   --qn-syn-inserted: #116329;
   --qn-syn-deleted: #82071e;
@@ -865,10 +865,9 @@ button:disabled {
   }
 }
 
-/* 色相由 text-qn-avatar-N 提供。底色混入侧栏底而非透明，悬停和选中行上的字母对比度不变。 */
-.qn-project-initial {
-  background: color-mix(in srgb, currentColor var(--qn-initial-tint), var(--color-qn-sidebar));
-  fill: color-mix(in srgb, currentColor var(--qn-initial-ink), var(--color-qn-text));
+/* 占满文件面板的代码页（编辑器、差异、JSON 树）用主区底色，与两侧的目录树和侧栏分开。嵌在正文里的代码块仍用暗面。 */
+.qn-code-page {
+  --color-qn-code: var(--color-qn-bg);
 }
 
 .qn-toolbar {
@@ -1025,7 +1024,7 @@ button:disabled {
   background: color-mix(in srgb, var(--color-qn-border) 50%, transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
   pointer-events: none;
-  transition: background-color 150ms;
+  transition: background-color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-host-group:hover .qn-project-tree[data-host-guide]::before,
@@ -1135,7 +1134,7 @@ body.qn-selecting [data-qn-select-scope] {
 
 .qn-shell[data-entered="true"] .qn-enter {
   --qn-enter-delay: calc(var(--qn-enter-order, 0) * 85ms);
-  animation: qn-enter calc(var(--qn-splash-fade, 750ms) - var(--qn-enter-delay)) cubic-bezier(0.22, 1, 0.36, 1) var(--qn-enter-delay) backwards;
+  animation: qn-enter calc(var(--qn-splash-fade, 750ms) - var(--qn-enter-delay)) var(--qn-ease-out) var(--qn-enter-delay) backwards;
 }
 
 @keyframes qn-enter {
@@ -1149,7 +1148,7 @@ body.qn-selecting [data-qn-select-scope] {
   }
 }
 
-/* 非 Radix 浮层（Toast、斜杠菜单、划词工具条、命令面板）出现：淡入同时从锚点方向轻微放大回弹。 */
+/* 非 Radix 浮层（通知、斜杠菜单、划词工具条）出现：淡入同时从锚点方向轻微放大回弹。 */
 .qn-pop {
   animation:
     qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
@@ -1222,7 +1221,7 @@ body.qn-resizing webview {
   background: var(--color-qn-border-strong);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 160ms ease, background 160ms ease;
+  transition: opacity var(--qn-motion-short) var(--qn-ease-out), background var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-resizer[data-orientation="vertical"] .qn-resizer-line {
@@ -1249,7 +1248,7 @@ body.qn-resizing webview {
   background: var(--color-qn-elevated);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 160ms ease;
+  transition: opacity var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-resizer[data-orientation="vertical"] .qn-resizer-grip {
@@ -1266,7 +1265,7 @@ body.qn-resizing webview {
   height: 4px;
   border-radius: 50%;
   background: var(--color-qn-muted);
-  transition: background 120ms ease;
+  transition: background var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-resizer:hover .qn-resizer-line,
@@ -1471,8 +1470,13 @@ body.qn-resizing webview {
 .qn-markdown h4,
 .qn-markdown h5,
 .qn-markdown h6 {
-  margin: 0.7rem 0 0.3rem;
+  margin: 1rem 0 0.375rem;
   font-weight: 600;
+}
+
+/* 标题紧跟标题时属于同一段开头，不再重复留出分段间距。 */
+.qn-markdown :is(h1, h2, h3, h4, h5, h6) + :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: 0.5rem;
 }
 
 /* 加粗只略提亮、字重 600：避免中文粗体在深色底上发糊、过重。 */
@@ -1546,12 +1550,12 @@ body.qn-resizing webview {
 /* ---------- Radix 浮层动效（读 data-state / data-side） ---------- */
 
 /*
- * 遮罩只淡入淡出；对话框淡入并从 0.96 弹簧放大，关闭时快速缩回淡出。
+ * 遮罩只淡入淡出；对话框淡入并从 0.96 减速放大、不回弹，关闭时快速缩回淡出。
  * 菜单、弹出面板、下拉选择从触发点长出：原点取 Radix 计算的 --radix-popper-transform-origin，
- * 打开 0.95 → 1 弹簧放大，关闭 100ms 缩回淡出。提示只淡入并轻微放大，连续悬停切换（instant-open）不播动画。
+ * 打开 0.95 → 1 弹簧放大，关闭时更快地缩回淡出。提示只淡入并轻微放大，连续悬停切换（instant-open）不播动画。
  */
 .qn-overlay[data-state="open"] {
-  animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) both;
+  animation: qn-fade-in var(--qn-motion-long) var(--qn-ease-out) both;
 }
 
 .qn-overlay[data-state="closed"] {
@@ -1561,7 +1565,7 @@ body.qn-resizing webview {
 .qn-dialog[data-state="open"] {
   animation:
     qn-fade-in var(--qn-motion-short) var(--qn-ease-out) both,
-    qn-dialog-in var(--qn-motion-long) var(--qn-ease-spring) both;
+    qn-dialog-in var(--qn-motion-long) var(--qn-ease-out) both;
 }
 
 .qn-dialog[data-state="closed"] {
@@ -1585,7 +1589,7 @@ body.qn-resizing webview {
 }
 
 .qn-float[data-state="closed"] {
-  animation: qn-shrink-out 100ms var(--qn-ease-exit) both;
+  animation: qn-shrink-out var(--qn-motion-exit) var(--qn-ease-exit) both;
 }
 
 @keyframes qn-fade-in {
@@ -1600,7 +1604,8 @@ body.qn-resizing webview {
  * 刚点击时延迟淡入，启动很快时不闪。
  */
 .qn-launch-fresh {
-  animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) 120ms backwards;
+  animation: qn-fade-in var(--qn-motion-medium) var(--qn-ease-out) backwards;
+  animation-delay: 120ms;
 }
 
 .qn-launch-bar {
@@ -1682,9 +1687,10 @@ body.qn-resizing webview {
   }
 }
 
-/* 命令面板等用 qn-pop 的 Radix 对话框，关闭时同样缩回淡出，否则内容会先于遮罩消失。 */
-.qn-pop[data-state="closed"] {
-  animation: qn-shrink-out var(--qn-motion-short) var(--qn-ease-exit) both;
+/* 非 Radix 浮层没有 data-state，由组件在卸载前加上（Notice.tsx）。 */
+.qn-pop-closing {
+  animation: qn-shrink-out var(--qn-motion-exit) var(--qn-ease-exit) both;
+  pointer-events: none;
 }
 
 /* 后出现的悬浮按钮（回到底部）：只用 scale，不和定位用的 translate 工具类冲突。 */
@@ -1747,8 +1753,11 @@ body.qn-resizing webview {
 /*
  * 只在转场期间给分区命名（<html data-qn-vt>），平时不产生额外的层叠上下文。
  * 工作区只捕捉参与转场的分区。主区按原尺寸裁切，放大的空间用工作区底色填充。
- * settings-*：仿 iOS 导航栈，设置页从右侧推入、工作区向左退后变暗；返回时反向。
+ * settings-*：设置页在静止的工作区上方从右侧 16px 处淡入，返回时反向。
+ * 有面板收起时带 data-qn-vt-closing，整段转场改用较短的时长。
  */
+html { --qn-vt-duration: var(--qn-motion-long); }
+html[data-qn-vt-closing] { --qn-vt-duration: var(--qn-motion-short); }
 html[data-qn-vt]:not([data-qn-vt^="settings"]) { view-transition-name: none; }
 html[data-qn-vt^="settings"] .qn-vt-titlebar { view-transition-name: qn-titlebar; }
 html[data-qn-vt="layout"] .qn-vt-sidebar { view-transition-name: qn-sidebar; }
@@ -1766,7 +1775,7 @@ html[data-qn-vt^="settings"] .qn-vt-workspace { view-transition-name: qn-workspa
 html[data-qn-vt^="settings"] .qn-vt-settings { view-transition-name: qn-settings; }
 
 ::view-transition-group(*) {
-  animation-duration: var(--qn-motion-medium);
+  animation-duration: var(--qn-vt-duration);
   animation-timing-function: var(--qn-ease-sheet);
 }
 
@@ -1845,42 +1854,38 @@ html[data-qn-vt="view"]::view-transition-new(qn-main),
 }
 
 ::view-transition-new(qn-sidebar):only-child {
-  animation: qn-vt-from-left var(--qn-motion-medium) var(--qn-ease-sheet) both;
+  animation: qn-vt-from-left var(--qn-vt-duration) var(--qn-ease-sheet) both;
 }
 
 ::view-transition-old(qn-sidebar):only-child {
-  animation: qn-vt-to-left var(--qn-motion-medium) var(--qn-ease-sheet) both;
+  animation: qn-vt-to-left var(--qn-vt-duration) var(--qn-ease-sheet) both;
 }
 
 ::view-transition-new(qn-dock):only-child,
 ::view-transition-new(qn-dock-tool):only-child,
 ::view-transition-new(qn-dock-files):only-child,
 ::view-transition-new(qn-side-chat):only-child {
-  animation: qn-vt-from-right var(--qn-motion-medium) var(--qn-ease-sheet) both;
+  animation: qn-vt-from-right var(--qn-vt-duration) var(--qn-ease-sheet) both;
 }
 
 ::view-transition-old(qn-dock):only-child,
 ::view-transition-old(qn-dock-tool):only-child,
 ::view-transition-old(qn-dock-files):only-child,
 ::view-transition-old(qn-side-chat):only-child {
-  animation: qn-vt-to-right var(--qn-motion-medium) var(--qn-ease-sheet) both;
+  animation: qn-vt-to-right var(--qn-vt-duration) var(--qn-ease-sheet) both;
 }
 
 ::view-transition-new(qn-terminal):only-child {
-  animation: qn-vt-from-bottom var(--qn-motion-medium) var(--qn-ease-sheet) both;
+  animation: qn-vt-from-bottom var(--qn-vt-duration) var(--qn-ease-sheet) both;
 }
 
 ::view-transition-old(qn-terminal):only-child {
-  animation: qn-vt-to-bottom var(--qn-motion-medium) var(--qn-ease-sheet) both;
+  animation: qn-vt-to-bottom var(--qn-vt-duration) var(--qn-ease-sheet) both;
 }
 
 /* 进出时都把设置页叠在工作区上，避免返回时工作区快照盖住退出动画。 */
 ::view-transition-group(qn-settings) {
   z-index: 1;
-}
-
-html[data-qn-vt="settings-close"]::view-transition-group(*) {
-  animation-duration: var(--qn-motion-short);
 }
 
 html[data-qn-vt="settings-open"]::view-transition-old(qn-workspace),
@@ -1889,11 +1894,11 @@ html[data-qn-vt="settings-close"]::view-transition-new(qn-workspace) {
 }
 
 html[data-qn-vt="settings-open"]::view-transition-new(qn-settings) {
-  animation: qn-vt-settings-enter var(--qn-motion-medium) var(--qn-ease-out) both;
+  animation: qn-vt-settings-enter var(--qn-vt-duration) var(--qn-ease-out) both;
 }
 
 html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
-  animation: qn-vt-settings-enter var(--qn-motion-short) var(--qn-ease-out) reverse both;
+  animation: qn-vt-settings-enter var(--qn-vt-duration) var(--qn-ease-out) reverse both;
 }
 
 @keyframes qn-vt-from-left {
@@ -1928,12 +1933,13 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 
 @media (prefers-reduced-motion: reduce) {
   .qn-appear,
-  .qn-pop[data-state="closed"] {
+  .qn-pop-closing {
     animation: none;
   }
 
   .qn-details::details-content,
-  .qn-collapse-animate {
+  .qn-collapse-animate,
+  .transition-transform {
     transition: none;
   }
 }
@@ -1993,7 +1999,7 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 .qn-project-tree [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"],
 .qn-host-group [aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"] { user-select: none; }
 .qn-project-tree[data-sort-compact] > [data-sort-row] > .qn-collapse { display: none; }
-.qn-workspace-project-list[data-sort-compact] > .qn-host-group > .qn-project-tree,
+.qn-workspace-project-list[data-sort-compact] > .qn-host-group > .qn-collapse,
 .qn-workspace-project-list[data-sort-compact] > .qn-host-group > .qn-target-section > [role="alert"] { display: none; }
 [data-sorting] > [data-dragging] {
   z-index: 2;
@@ -2005,7 +2011,7 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   [data-sorting] > [data-dragging] { outline: 1px solid Highlight; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-sorting] > [data-sort-row]:not([data-dragging]) { transition: transform 160ms ease; }
+  [data-sorting] > [data-sort-row]:not([data-dragging]) { transition: transform var(--qn-motion-short) var(--qn-ease-out); }
 }
 
 .qn-atomic-host {

@@ -155,12 +155,12 @@ function isAllowedNavigation(url: string): boolean {
 }
 
 // 与渲染进程 styles.css 的 --color-qn-chrome / 标题栏高度保持一致，否则系统窗口按钮与自绘标题栏会出现色差或错位。
-const CHROME_COLOR = '#141414'
+const CHROME_COLOR = '#101010'
 const CHROME_SYMBOL = '#a1a1aa'
 // 与 styles.css 各主题的 --color-qn-chrome 保持一致，系统窗口按钮区才不会出现色块。
 const THEME_CHROME: Record<string, { color: string; symbolColor: string }> = {
   dark: { color: CHROME_COLOR, symbolColor: CHROME_SYMBOL },
-  gray: { color: '#202020', symbolColor: '#a4a4a4' },
+  gray: { color: '#1e1e1e', symbolColor: '#a4a4a4' },
   light: { color: '#f5f5f7', symbolColor: '#4a4a4a' },
 }
 const TITLEBAR_HEIGHT = 38
@@ -368,10 +368,8 @@ function registerIpc(): void {
   // kind 只接受预设值，渲染进程不能传任意过滤器/标题。
   ipcMain.handle('dialog:openFile', async (_event, kind: unknown) => {
     const preset =
-      kind === 'legacyDb'
-        ? { title: t('选择旧版 QingCode 数据库'), filters: [{ name: t('SQLite 数据库'), extensions: ['db'] }] }
-        : kind === 'plugin'
-          ? { title: t('选择离线插件包'), filters: [{ name: t('QingCode 插件包'), extensions: ['qnplugin'] }] }
+      kind === 'plugin'
+        ? { title: t('选择离线插件包'), filters: [{ name: t('QingCode 插件包'), extensions: ['qnplugin'] }] }
         : { title: t('选择 SSH 私钥文件'), filters: [{ name: t('私钥文件'), extensions: ['pem', 'key', 'ppk'] }] }
     const result = await dialog.showOpenDialog({
       title: preset.title,

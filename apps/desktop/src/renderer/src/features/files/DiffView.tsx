@@ -76,7 +76,7 @@ function UnifiedDiffBody({
   }
   return (
     <DiffAnnotator diff={diff} referencePath={referencePath} numbered={numbered} beginAnnotation={beginAnnotation}
-      className={cn('qn-scroll min-h-0 flex-1 overflow-auto', DIFF_TEXT_CLASS)}>
+      className={cn('qn-code-page qn-scroll min-h-0 flex-1 overflow-auto', DIFF_TEXT_CLASS)}>
       {diff.trim() ? <PatchView diff={diff} path={path} numbered={numbered} limit={DIFF_ROWS} />
         : <EmptyState>{t('没有改动 · {path}', { path })}</EmptyState>}
     </DiffAnnotator>
@@ -133,7 +133,7 @@ function MergeDiffBody({
         modified={sides.modified}
         path={request.path}
         layout={layout}
-        className="min-h-0 flex-1"
+        className="qn-code-page min-h-0 flex-1"
       />
     </>
   )

@@ -1,4 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { cn } from '../lib/cn'
+import { MOTION_EXIT, motionEnabled } from '../lib/motion'
 import { useCodex } from '../store/codex'
 import { useTargets } from '../store/targets'
 import { FeedbackRow } from './FeedbackRow'
@@ -19,10 +21,21 @@ export function Notice() {
     return () => clearTimeout(timer)
   }, [message, dismissTargets, dismissCodex])
 
+  // 提示清空后先留着原文播完退出动画再卸载。
+  const [shown, setShown] = useState(message)
+  if (message && message !== shown) setShown(message)
+  const closing = !message && !!shown && motionEnabled()
+  useEffect(() => {
+    if (!closing) return
+    const timer = setTimeout(() => setShown(null), MOTION_EXIT)
+    return () => clearTimeout(timer)
+  }, [closing])
+
   return (
     <FeedbackRow
-      message={message}
-      className="qn-no-drag qn-pop qn-surface-float fixed right-4 bottom-4 z-40 max-w-sm px-3.5 py-2.5 text-ui leading-5"
+      message={message ?? (closing ? shown : null)}
+      className={cn('qn-no-drag qn-surface-float fixed right-4 bottom-4 z-40 max-w-sm px-3.5 py-2.5 text-ui leading-5',
+        closing ? 'qn-pop-closing' : 'qn-pop')}
       onClose={() => {
         dismissTargets()
         dismissCodex()

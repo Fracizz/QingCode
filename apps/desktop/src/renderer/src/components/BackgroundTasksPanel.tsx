@@ -159,7 +159,7 @@ function BackgroundTaskDetails({ state, task, active }: {
     </div>
     {output && <details className="qn-details group">
       <summary className="flex list-none items-center gap-1 rounded-md py-1 [&::-webkit-details-marker]:hidden">
-        <ChevronRight size={14} className="shrink-0 group-open:rotate-90" aria-hidden />{t('查看原始输出')}
+        <ChevronRight size={14} className="shrink-0 transition-transform group-open:rotate-90" aria-hidden />{t('查看原始输出')}
       </summary>
       <pre className="qn-scroll mt-1 max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-qn-code p-2 text-ui-xs">
         {backgroundTaskOutputPreview(output)}

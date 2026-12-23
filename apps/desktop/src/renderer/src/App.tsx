@@ -578,7 +578,6 @@ export default function App() {
               setProjectSaveError(null)
               setProjectDraft({ targetId: LOCAL_TARGET.id, path: '' })
             }}
-            onImport={() => useLegacy.getState().open()}
             onMobile={() => openSettings('mobile')}
             onRemoteConnections={() => openSettings('connections')}
             onSettings={() => openSettings()}

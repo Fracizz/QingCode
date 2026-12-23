@@ -132,7 +132,7 @@ On desktop, click the question mark at the bottom of the left sidebar to open th
 
 The old QingCode was built with Tauri and Rust around a multi-project terminal workbench. It is archived on the [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) branch. Its last stable release is v0.1.23 and it receives no further updates. QingCode is a chat-first reimplementation that keeps SSH remotes, terminals, run configurations, and mobile access in the new architecture.
 
-- Windows: when the installer finds the old version, it installs over it and keeps the old data. After the first launch, import the old connections and projects with **Import** in the sidebar or **Import legacy QingCode data** in the command palette.
+- Windows: when the installer finds the old version, it installs over it and keeps the old data. On launch, QingCode detects old connections and projects and offers to import them at the bottom of the sidebar. The prompt goes away once you import or dismiss it.
 - Android: the package name stays `com.qingcode.companion`, so the APK installs over the old app.
 
 ## Compliance

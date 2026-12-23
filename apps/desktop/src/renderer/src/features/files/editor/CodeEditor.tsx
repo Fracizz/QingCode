@@ -175,7 +175,7 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, onShowC
     <div className={cn('relative flex min-h-0 flex-1 flex-col', className)}>
       <ContextMenu.Root onOpenChange={(open) => { if (!open) setMenu(null) }}>
         <ContextMenu.Trigger asChild>
-          <div ref={hostRef} onContextMenuCapture={captureMenu} className="qn-editor-host min-h-0 flex-1 overflow-hidden bg-qn-code" />
+          <div ref={hostRef} onContextMenuCapture={captureMenu} className="qn-editor-host qn-code-page min-h-0 flex-1 overflow-hidden bg-qn-code" />
         </ContextMenu.Trigger>
         <ContextMenuContent aria-label={t('文件内容操作')} onCloseAutoFocus={(event) => {
           // 添加成功后焦点已移到对话，关闭菜单时不恢复编辑器焦点。

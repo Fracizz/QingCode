@@ -31,7 +31,7 @@
   letter-spacing: 0.02em;
   line-height: 1.2;
   -webkit-font-smoothing: antialiased;
-  transition: color var(--qn-motion-short) ease;
+  transition: color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-nav-button span {
@@ -50,7 +50,7 @@
   content: "";
   opacity: 0;
   transform: scaleX(0.3);
-  transition: opacity var(--qn-motion-short) ease, transform var(--qn-motion-medium) var(--qn-ease-emphasized);
+  transition: opacity var(--qn-motion-short) var(--qn-ease-out), transform var(--qn-motion-medium) var(--qn-ease-emphasized);
 }
 
 /* 未选中用细线条图标显得轻，选中加粗一档，靠线宽与颜色共同表达状态。 */
@@ -58,7 +58,7 @@
   width: 22px;
   height: 22px;
   stroke-width: 1.6;
-  transition: stroke-width var(--qn-motion-short) ease, transform var(--qn-motion-medium) var(--qn-ease-spring);
+  transition: stroke-width var(--qn-motion-short) var(--qn-ease-out), transform var(--qn-motion-medium) var(--qn-ease-spring);
 }
 .qn-nav-button:active span svg { transform: scale(0.92); }
 
@@ -616,7 +616,7 @@
   position: relative;
   -webkit-touch-callout: none;
   user-select: none;
-  transition: transform 160ms ease;
+  transition: transform var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-sortable[data-sorting="true"] {
@@ -690,7 +690,7 @@
 
 .qn-session-more + .qn-session-more { flex: 0 0 72px; }
 
-.qn-session-more svg { transition: transform var(--qn-motion-short) ease-out; }
+.qn-session-more svg { transition: transform var(--qn-motion-short) var(--qn-ease-out); }
 
 .qn-session-more[aria-expanded="true"] svg {
   transform: rotate(180deg);
@@ -712,7 +712,7 @@
   position: relative;
   z-index: 1;
   background: var(--color-qn-card);
-  transition: transform 160ms ease-out;
+  transition: transform var(--qn-motion-short) var(--qn-ease-out);
   user-select: none;
 }
 
@@ -894,7 +894,7 @@
   line-height: 1.2;
   text-align: center;
   overflow-wrap: anywhere;
-  transition: background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
+  transition: background-color var(--qn-motion-short) var(--qn-ease-out), color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 /* 长档位名随按钮整体换行，避免英文单词在等宽格内断开。 */

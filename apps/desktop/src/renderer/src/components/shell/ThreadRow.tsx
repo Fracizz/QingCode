@@ -289,7 +289,7 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current,
       <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
         <SquareTerminal size={12} aria-hidden />
       </span>
-      <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted tabular-nums', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
+      <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] tabular-nums', current ? 'text-qn-muted' : 'text-qn-dim', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
         <RelativeTime at={entry.startedAt} />
       </span>
       {showAgent && <AgentIcon agent={entry.kind} size={12} className={ROW_AGENT_CLASS} />}
@@ -660,7 +660,7 @@ export const ThreadRow = memo(function ThreadRow({
             )}
             {/* 时间紧邻固定宽度的 Agent 图标，各行右对齐成一列；终端和分支标记排在时间之前。 */}
             {thread.updatedAt > 0 && (
-              <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] text-qn-muted tabular-nums', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
+              <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] tabular-nums', current ? 'text-qn-muted' : 'text-qn-dim', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
                 <RelativeTime at={thread.updatedAt} />
               </span>
             )}

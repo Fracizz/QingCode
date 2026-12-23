@@ -54,7 +54,7 @@ it('项目欢迎页和侧栏新对话使用默认的 Claude 终端聊天，不�
     expect(chat().error).toContain('终端')
     chat().clearError()
     await act(() => root.render(<TooltipProvider>
-      <Sidebar onMobile={noop} onRemoteConnections={noop} onImport={noop} onSettings={noop}
+      <Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
         onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} />
       <ChatPanel onConnect={noop} onAddTarget={noop} />
     </TooltipProvider>))

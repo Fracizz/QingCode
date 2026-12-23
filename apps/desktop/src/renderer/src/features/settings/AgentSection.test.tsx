@@ -252,7 +252,7 @@ it('按目标机保存 Claude 对话模式，未设置时选中终端聊天', as
     await act(() => root.render(<AgentSection visible={(id) => id === 'terminalView'} searching={false} />))
     const group = host.querySelector<HTMLElement>('[aria-label="Claude 对话模式"]')!
     const options = Array.from(group.querySelectorAll('button'))
-    expect(options.map((item) => item.textContent)).toEqual(['CLI', '终端聊天', 'SDK'])
+    expect(options.map((item) => item.textContent)).toEqual(['终端', '终端聊天', 'SDK'])
     expect(options.map((item) => item.getAttribute('aria-checked') ?? item.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false'])
     await act(() => options[2]!.click())
     expect(update).toHaveBeenCalledExactlyOnceWith({ agents: { local: { claude: { terminalView: 'sdk' } } } })

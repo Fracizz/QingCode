@@ -157,7 +157,7 @@
   user-select: none;
 }
 .qn-queue-grip[aria-disabled="true"] { opacity: 0.4; }
-.qn-queue-list[data-sorting] > .qn-queue-item:not([data-dragging]) { transition: transform 160ms ease; }
+.qn-queue-list[data-sorting] > .qn-queue-item:not([data-dragging]) { transition: transform var(--qn-motion-short) var(--qn-ease-out); }
 .qn-queue-list > .qn-queue-item[data-dragging] {
   z-index: 2;
   border-radius: var(--qn-radius);

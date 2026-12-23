@@ -72,8 +72,8 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
     if (!side.threadId) return null
     const threads = s.sessions[sessionKey(side.targetId, side.agent)]?.state.threads
     const status = threadDisplayStatus(threads, side.threadId)
-    return status === 'input' ? t('侧聊待回答') : status === 'pending' ? t('侧聊待审批')
-      : status === 'running' ? t('侧聊运行中') : null
+    // 运行中由侧栏所属主聊行尾的转圈提示，顶栏只标出需要处理的状态。
+    return status === 'input' ? t('侧聊待回答') : status === 'pending' ? t('侧聊待审批') : null
   })
   const threads = useCodex(currentThreads)
   const refreshThreads = useCodex((s) => s.refreshThreads)

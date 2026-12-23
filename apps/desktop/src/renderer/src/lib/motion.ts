@@ -19,8 +19,11 @@ export function cssEase(name: '--qn-ease-out' | '--qn-ease-sheet' | '--qn-ease-s
   return value || FALLBACK_EASE[name]!
 }
 
+export const MOTION_EXIT = 120
 export const MOTION_SHORT = 150
-export const MOTION_MEDIUM = 260
+export const MOTION_MEDIUM = 200
+export const MOTION_LONG = 220
+export const MOTION_PAGE = 300
 
 /** 元素入场：淡入并轻微上浮回弹。用独立的 translate/scale 属性，不覆盖元素自身的 transform。 */
 export function playEnter(element: Element | null, {
@@ -40,6 +43,29 @@ export function playEnter(element: Element | null, {
 }
 
 /**
+ * 打开着的对话框被直接卸载时，用不可交互的静态副本播完退出动画（styles.css 的 data-state="closed"）。
+ * 在布局副作用的清理阶段调用，此时原节点还在文档里；已在播退出动画的不重复。
+ */
+export function playExitCopy(overlay: HTMLElement | null): void {
+  if (!overlay?.isConnected || overlay.dataset.state !== 'open' || !motionEnabled()) return
+  const copy = overlay.cloneNode(true) as HTMLElement
+  const originals = overlay.querySelectorAll('*')
+  const scrolled = [...copy.querySelectorAll('*')].map((node, index) => [node, originals[index]!.scrollTop] as const).filter(([, top]) => top > 0)
+  // StrictMode 会空跑一次清理，原节点仍在时不需要副本。
+  queueMicrotask(() => {
+    if (overlay.isConnected) return
+    copy.inert = true
+    copy.setAttribute('aria-hidden', 'true')
+    copy.style.pointerEvents = 'none'
+    for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id')
+    for (const node of [copy, ...copy.querySelectorAll<HTMLElement>('.qn-dialog')]) node.dataset.state = 'closed'
+    document.body.append(copy)
+    for (const [node, top] of scrolled) node.scrollTop = top
+    setTimeout(() => copy.remove(), MOTION_SHORT)
+  })
+}
+
+/**
  * 平滑滚动到目标位置，target 每帧重新计算（流式输出时底部仍在增长）。
  * 距离超过 1.5 屏先跳到目标附近再滑动，长对话也只滑一小段；用户滚轮、按下或按键时立即停止。
  * 返回取消函数；不播放动画时直接定位并同步回调 onDone。
@@ -47,7 +73,7 @@ export function playEnter(element: Element | null, {
 export function smoothScroll(
   element: HTMLElement,
   target: () => number,
-  { duration = 300, onDone }: { duration?: number; onDone?: () => void } = {},
+  { duration = MOTION_PAGE, onDone }: { duration?: number; onDone?: () => void } = {},
 ): () => void {
   if (!motionEnabled() || typeof requestAnimationFrame !== 'function') {
     element.scrollTop = target()

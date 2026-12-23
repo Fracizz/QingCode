@@ -94,7 +94,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊顶栏依次显示项目�
     expect(projectLabel.textContent).toBe(project.name)
     expect(titleButton.textContent).toBe(title)
     expect(titleButton.getAttribute('data-qn-tip')).toContain(title)
-    // 运行中和已完成不占顶栏，只标出需要用户处理的状态。
+    // 运行中和已完成不占顶栏。
     const badge = () => host.querySelector('[role="status"]')
     const setActivity = (activity: ThreadActivity) => act(() => useCodex.setState(({ threadLists }) => {
       const key = threadListKey(scope)
@@ -103,7 +103,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊顶栏依次显示项目�
     }))
     expect(badge()).toBeNull()
     for (const [activity, label] of [
-      ['pending', '待审批'], ['input', '待回答'], ['failed', '失败'], ['completed', undefined], ['interrupted', undefined],
+      ['pending', '待审批'], ['input', '待回答'], ['failed', '失败'], ['completed', undefined], ['interrupted', '已中断'],
     ] as const) {
       await setActivity(activity)
       expect(badge()?.textContent).toBe(label)

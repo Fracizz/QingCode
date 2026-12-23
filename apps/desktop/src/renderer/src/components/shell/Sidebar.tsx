@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
@@ -20,6 +20,7 @@ import { mixedProjectsOf, projectListOf, useProjects, type WorkspaceLayout } fro
 import { hasUnseenSshFailure, sidebarTargets, useTargets } from '../../store/targets'
 import { startThreadAttention } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
+import { Collapse } from '../Collapse'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
 import { SearchField } from '../SearchField'
@@ -80,14 +81,12 @@ function readCollapsed(): string[] {
  * 同时操作多台远程机器时不用来回切换：点哪个目标下的项目，主区就切到那个目标。
  */
 export function Sidebar({
-  onImport,
   onMobile,
   onRemoteConnections,
   onSettings,
   onAddProject,
   ...targetActions
 }: TargetActions & {
-  onImport: () => void
   onMobile: () => void
   onRemoteConnections: () => void
   onSettings: () => void
@@ -453,7 +452,7 @@ export function Sidebar({
                   onToggle={() => setTargetCollapsed(target.id, !isCollapsed)}
                   sortProps={keyword ? undefined : hostSort.handle(index)}
                 />
-                {!isCollapsed && (
+                <Collapse open={!isCollapsed} animate={!revealTargetId}>
                   <ProjectTree
                     target={target}
                     onSelectTarget={projectActions.onSelect}
@@ -462,7 +461,7 @@ export function Sidebar({
                     onManualSort={() => changeSort('manual')}
                     hostGuide
                   />
-                )}
+                </Collapse>
               </section>
             )
           }) : (
@@ -500,9 +499,6 @@ export function Sidebar({
               <StatusDot className={`pointer-events-none absolute right-0.5 top-0.5 forced-colors:outline ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
             )}
           </IconButton>
-          {!isWebWorkbench() && <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>
-            <Upload size={14} aria-hidden />
-          </IconButton>}
           <IconButton label={t('设置')} size="sm" onClick={onSettings}>
             <Settings size={14} aria-hidden />
           </IconButton>

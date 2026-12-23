@@ -35,7 +35,7 @@ function SideQuote({ annotation, disabled, onEdit, onRemove }: {
           <Quote size={13} className="shrink-0" aria-hidden />
           <span className="shrink-0 font-medium text-qn-text">{t('引用')}</span>
           <span className="flex-1 truncate">{excerpt}</span>
-          <ChevronDown size={13} className="ml-auto shrink-0 group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
+          <ChevronDown size={13} className="ml-auto shrink-0 transition-transform group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
         </summary>
         <div className="border-t border-qn-border p-2">
           <textarea

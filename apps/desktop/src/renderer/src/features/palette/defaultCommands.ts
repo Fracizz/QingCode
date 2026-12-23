@@ -42,8 +42,6 @@ export type DefaultCommandDeps<S extends string = string> = {
   addTarget?: () => void
   /** 导入本机 Codex 与 Cursor 用过的项目 */
   importProjects?: () => void
-  /** 导入旧版 QingCode 数据 */
-  importLegacy?: () => void
   /** 打开远程访问设置 */
   openMobile?: () => void
   /** 重新进入首次使用引导的「准备 AI 助手」一步 */
@@ -221,15 +219,6 @@ export function defaultCommands<S extends string = string>(deps: DefaultCommandD
       category: t('应用'),
       keywords: ['import', 'codex', 'cursor', 'project', '迁移', '项目', '导入 Codex 和 Cursor 项目', 'import Codex and Cursor projects', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
       run: deps.importProjects,
-    },
-  )
-  push(
-    deps.importLegacy && {
-      id: 'app.importLegacy',
-      title: t('导入旧版 QingCode 数据'),
-      category: t('应用'),
-      keywords: ['import', 'legacy', '迁移', '导入旧版 QingCode 数据', 'import legacy QingCode data', '应用', 'app'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
-      run: deps.importLegacy,
     },
   )
   push(

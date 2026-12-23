@@ -39,18 +39,16 @@ it('刷新目标机指标，窗口隐藏时暂停并在恢复可见后立即刷�
   await act(() => root.render(metrics('remote')))
 
   expect(request).toHaveBeenCalledExactlyOnceWith('server.req', { targetId: 'remote', method: 'system.metrics' })
-  // 占用不高时只留图标，读数在悬停提示和读屏说明里。
-  const button = host.querySelector('button')!
-  expect(host.textContent).toBe('')
-  expect(button.querySelector('svg')).toBeTruthy()
-  expect(button.getAttribute('data-qn-tip')).toBe('CPU 占用率 23.4% · 8 个逻辑核心\n内存已用 12.5/32 GiB · 39.1%')
-  expect(button.getAttribute('aria-description')).toBe(button.getAttribute('data-qn-tip'))
+  // 占用不高时数值也常驻底栏。
+  expect(host.textContent).toContain('CPU 23.4%')
+  expect(host.textContent).toContain('内存 12.5/32 GiB')
+  expect([...host.querySelectorAll('[data-qn-tip]')].map((item) => item.getAttribute('data-qn-tip')))
+    .toEqual(['CPU 占用率 · 8 个逻辑核心', '内存已用 12.5/32 GiB · 39.1%'])
 
   request.mockResolvedValue({ ...snapshot, cpuUsage: 95 })
   // 默认每 5 秒采样一次。
   await act(() => vi.advanceTimersByTimeAsync(5_000))
-  expect(host.textContent).toBe('CPU 95.0%')
-  expect(host.querySelector('span.text-qn-danger')?.textContent).toBe('95.0%')
+  expect(host.querySelector('.text-qn-danger')?.textContent).toBe('95.0%')
 
   hidden.mockReturnValue(true)
   document.dispatchEvent(new Event('visibilitychange'))
@@ -60,21 +58,6 @@ it('刷新目标机指标，窗口隐藏时暂停并在恢复可见后立即刷�
   hidden.mockReturnValue(false)
   await act(() => { document.dispatchEvent(new Event('visibilitychange')) })
   expect(request).toHaveBeenCalledTimes(3)
-})
-
-it.each([
-  { cpuUsage: 69.9, memory: 0.699, text: [], tone: null },
-  { cpuUsage: 70, memory: 0.5, text: ['CPU 70.0%'], tone: '.text-qn-warn' },
-  { cpuUsage: null, memory: 0.7, text: ['内存', '70.0%'], tone: '.text-qn-warn' },
-  { cpuUsage: 10, memory: 0.9, text: ['内存', '90.0%'], tone: '.text-qn-danger' },
-])('只显示达到 70% 的指标（CPU $cpuUsage，内存 $memory）', async ({ cpuUsage, memory, text, tone }) => {
-  request.mockResolvedValue({ cpuThreads: 8, cpuUsage, memoryUsed: memory * 1000 * GiB, memoryTotal: 1000 * GiB })
-  await act(() => root.render(metrics('remote')))
-  if (!tone) expect(host.textContent).toBe('')
-  for (const part of text) expect(host.textContent).toContain(part)
-  expect(host.textContent!.includes('CPU')).toBe(text[0]?.startsWith('CPU') ?? false)
-  expect(host.textContent!.includes('内存')).toBe(text[0] === '内存')
-  if (tone) expect(host.querySelector(`span${tone}`)).toBeTruthy()
 })
 
 it('切换到较旧的目标机后丢弃前一台的响应并停止轮询', async () => {

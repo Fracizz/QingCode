@@ -133,7 +133,7 @@ function JsonTree({ root }: { root: JsonNode }) {
 
   return (
     <div role="tree" tabIndex={0} aria-label={t('JSON 树形视图')} aria-activedescendant={activeRowId} onKeyDown={onKeyDown}
-      className="group/tree qn-scroll min-h-0 flex-1 overflow-auto bg-qn-code py-2 [font-family:var(--qn-editor-font-family,var(--font-mono))] text-[length:var(--qn-editor-font-size,13px)] leading-[1.6] text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover">
+      className="group/tree qn-code-page qn-scroll min-h-0 flex-1 overflow-auto bg-qn-code py-2 [font-family:var(--qn-editor-font-family,var(--font-mono))] text-[length:var(--qn-editor-font-size,13px)] leading-[1.6] text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover">
       {rows.map((row, index) =>
         <TreeRow key={row.id} row={row} id={rowId(row)} active={index === activeIndex} onActivate={activate} />)}
     </div>

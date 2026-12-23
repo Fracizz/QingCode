@@ -1,5 +1,5 @@
 /* ===== 按下反馈 ===== */
-/* 整行可点：只叠一层淡状态色，按下 150ms 淡入、松手 260ms 淡出，不缩放、不做涟漪。 */
+/* 整行可点：只叠一层淡状态色，按下 150ms 淡入、松手 200ms 淡出，不缩放、不做涟漪。 */
 .qn-list-row,
 .qn-row-trigger,
 .qn-pressable {
@@ -16,7 +16,7 @@
   background: var(--qn-press);
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--qn-motion-medium) ease;
+  transition: opacity var(--qn-motion-medium) var(--qn-ease-out);
   content: "";
 }
 
@@ -34,8 +34,8 @@
 /* 小按钮：0.97 缩放回弹；与行的状态层不叠加。 */
 .qn-button,
 .qn-chip {
-  transition: transform var(--qn-motion-short) var(--qn-ease-spring), background-color var(--qn-motion-short) ease,
-    border-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
+  transition: transform var(--qn-motion-short) var(--qn-ease-spring), background-color var(--qn-motion-short) var(--qn-ease-out),
+    border-color var(--qn-motion-short) var(--qn-ease-out), color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-button:not(:disabled):active,
@@ -74,9 +74,9 @@
 .qn-message-enter { animation: qn-rise var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
 
 /* ===== 弹层 ===== */
-.qn-dialog[open][data-entering]::backdrop { animation: qn-fade var(--qn-motion-medium) ease backwards; }
-.qn-dialog[open][data-entering] > .qn-dialog-panel { animation: qn-sheet-up 340ms var(--qn-ease-sheet) backwards; }
-.qn-dialog[data-placement="full"][open][data-entering] > .qn-dialog-panel { animation: qn-push-in var(--qn-motion-long) var(--qn-ease-emphasized) backwards; }
+.qn-dialog[open][data-entering]::backdrop { animation: qn-fade var(--qn-motion-medium) var(--qn-ease-out) backwards; }
+.qn-dialog[open][data-entering] > .qn-dialog-panel { animation: qn-sheet-up var(--qn-motion-page) var(--qn-ease-sheet) backwards; }
+.qn-dialog[data-placement="full"][open][data-entering] > .qn-dialog-panel { animation: qn-push-in var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
 
 .qn-dialog-panel {
   border: 0;
@@ -94,8 +94,8 @@
   content: "";
 }
 
-.qn-viewer { animation: qn-push-in var(--qn-motion-long) var(--qn-ease-emphasized) backwards; }
-.qn-viewer[data-image] { animation: qn-fade var(--qn-motion-short) ease-out backwards; }
+.qn-viewer { animation: qn-push-in var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
+.qn-viewer[data-image] { animation: qn-fade var(--qn-motion-short) var(--qn-ease-out) backwards; }
 
 @keyframes qn-fade { from { opacity: 0; } }
 @keyframes qn-sheet-up { from { transform: translateY(100%); } }

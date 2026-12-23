@@ -576,7 +576,7 @@ function TargetCard({
               ariaLabel={settingText('terminalView').title}
               value={preferredTerminalView('claude', agentPrefs(settings, target.id, 'claude').terminalView)}
               options={[
-                { value: 'terminal', label: 'CLI', disabled: !settingsLoaded },
+                { value: 'terminal', label: t('终端'), disabled: !settingsLoaded },
                 { value: 'chat', label: t('终端聊天'), disabled: !settingsLoaded },
                 { value: 'sdk', label: 'SDK', disabled: !settingsLoaded || !AGENT_CAPABILITIES.claude.sdkChat },
               ]}

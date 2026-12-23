@@ -65,7 +65,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
               type="button"
               aria-pressed={view === mode || (view === 'preview' && mode === 'chat')}
               className="qn-press flex items-center gap-1.5 rounded-md px-2.5 py-0.5"
-              onClick={() => transitionLayout('view', () => {
+              onClick={() => transitionLayout('content', () => {
                 if (terminalExpanded) {
                   collapseTerminal()
                   useDock.getState().setView(mode)

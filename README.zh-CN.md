@@ -132,7 +132,7 @@ Windows 和 Android 默认开启启动检查和定期检查。可在「设置 �
 
 旧版 QingCode 基于 Tauri 和 Rust，以多项目终端工作台为中心。它已归档到 [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) 分支，最后的稳定版为 v0.1.23，之后不再更新。QingCode 以 Agent 对话为中心重新实现，SSH 远程、终端、运行配置和手机连接在新架构中继续提供。
 
-- Windows：安装器检测到旧版时直接覆盖安装，并保留旧版数据。首次启动后，可在侧栏「导入旧版」或命令面板中导入旧版的连接与项目。
+- Windows：安装器检测到旧版时直接覆盖安装，并保留旧版数据。启动时会自动检测旧版的连接与项目，并在侧栏底部提示导入，导入完成或选择「不再提示」后不再显示。
 - Android：沿用包名 `com.qingcode.companion`，可直接覆盖安装旧版 APK。
 
 ## 合规边界

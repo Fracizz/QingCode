@@ -15,7 +15,7 @@
   --qn-composer-padding-top: 11px;
   --qn-composer-padding-inline: 18px;
   border-radius: var(--radius-input);
-  transition: box-shadow var(--qn-motion-short) ease;
+  transition: box-shadow var(--qn-motion-short) var(--qn-ease-out);
 }
 
 /* 对话页底栏与页面同底、去掉分隔线：输入框直接浮在对话上，不再是「灰带里套灰框」。 */
@@ -370,7 +370,7 @@
 .qn-stop-button[aria-busy="true"] { opacity: 1; }
 
 .qn-send-button,
-.qn-stop-button { transition: transform var(--qn-motion-short) ease, background-color var(--qn-motion-short) ease; }
+.qn-stop-button { transition: transform var(--qn-motion-short) var(--qn-ease-out), background-color var(--qn-motion-short) var(--qn-ease-out); }
 .qn-send-button:not(:disabled):active,
 .qn-stop-button:not(:disabled):active { transform: scale(0.94); }
 

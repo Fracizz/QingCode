@@ -1,4 +1,7 @@
 @theme {
+  /* transition-* 工具类的默认时长与曲线，同动效档位（shell.css）。 */
+  --default-transition-duration: var(--qn-motion-short);
+  --default-transition-timing-function: var(--qn-ease-out);
   /* 圆角档位（两端一致，见 docs/design/ui-shell.md §6）：用 px 固定，不随根字号缩放。 */
   --radius-sm: 4px;
   --radius-md: 6px;

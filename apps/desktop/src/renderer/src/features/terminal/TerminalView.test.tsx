@@ -319,14 +319,14 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     useSettings.setState({ settings: { ...settings, agents: { host: { claude: { enabled: true, terminalView: 'terminal' } } } } })
     await render(true)
     const raw = host.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea')!
-    expect(button('CLI').getAttribute('aria-pressed')).toBe('true')
+    expect(button('终端').getAttribute('aria-pressed')).toBe('true')
     expect(chat.create).not.toHaveBeenCalled()
 
     await act(() => useSettings.setState({ loaded: true, update: save }))
     await act(() => button('聊天').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
     const defaults = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
     expect(defaults.some((item) => item.textContent === '默认使用 SDK 对话')).toBe(true)
-    expect(defaults.find((item) => item.textContent === '默认打开 CLI 视图')?.getAttribute('aria-disabled')).toBe('true')
+    expect(defaults.find((item) => item.textContent === '默认打开终端视图')?.getAttribute('aria-disabled')).toBe('true')
     await act(() => defaults.find((item) => item.textContent === '默认打开聊天视图')!.click())
     expect(save).toHaveBeenCalledExactlyOnceWith({ agents: { host: { claude: { terminalView: 'chat' } } } })
     await act(() => useSettings.setState({ settings: { ...settings, agents: { host: { claude: { enabled: true, terminalView: 'chat' } } } } }))
@@ -504,7 +504,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     await act(() => chat.state?.({ ...state, working: true, blocked: true }))
     await press('前往终端')
     expect(document.activeElement).toBe(raw)
-    expect(button('CLI').getAttribute('aria-pressed')).toBe('true')
+    expect(button('终端').getAttribute('aria-pressed')).toBe('true')
 
     await act(() => chat.state?.(state))
     await press('聊天')
@@ -1254,7 +1254,7 @@ it('双窗复用原终端，按焦点接收引用，调整大小和前往终端�
     await act(() => { addProjectTerminalQuote('host', '/work', '终端引用') })
     expect(session.fillText).toHaveBeenCalledExactlyOnceWith('> 终端引用')
     expect(input.value).not.toContain('终端引用')
-    await press('CLI')
+    await press('终端')
     expect(input.closest('[inert]')).not.toBeNull()
     await press('双窗')
     expect(document.activeElement).toBe(input)
@@ -2385,7 +2385,7 @@ it('本机服务入口在终端、聊天和双窗之间切换时保留，聊天�
     </TooltipProvider>))
     expect(entries()).toHaveLength(0)
     await act(() => useAgentTerminals.setState({ urls: { host: { service: ['http://localhost:5173/', 'http://localhost:5173/api'] } } }))
-    for (const view of ['CLI', '聊天', '双窗']) {
+    for (const view of ['终端', '聊天', '双窗']) {
       await press(view)
       expect(entries()).toHaveLength(1)
       expect(!!entries()[0]!.closest('[data-terminal-chat-header]')).toBe(view === '聊天')

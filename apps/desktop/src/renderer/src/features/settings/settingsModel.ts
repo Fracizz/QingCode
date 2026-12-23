@@ -524,7 +524,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showResourceMetrics',
     section: 'appearance',
     title: t('底栏资源占用'),
-    description: t('在底栏显示目标机的资源占用图标，CPU 或内存达到 70% 时显示数值。点开可查看各项目与 Agent 的明细。关闭后不再采样。'),
+    description: t('在底栏显示目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。关闭后不再采样。'),
     keywords: ['资源', 'CPU', '内存', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {
@@ -571,7 +571,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'terminalView',
     section: 'agents',
     title: t('Claude 对话模式'),
-    description: t('默认使用终端聊天。切换到 CLI 时沿用同一个进程，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
+    description: t('默认使用终端聊天。切换到终端时沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
     keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
   },
   {
