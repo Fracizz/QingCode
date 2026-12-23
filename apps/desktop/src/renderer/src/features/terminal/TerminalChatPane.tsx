@@ -752,7 +752,7 @@ export function TerminalChatPane({
       else if (decision) reading.jumpToAttention(key)
       else handleHere()
     }}
-    onQuestion={reading.jumpToEntry} subagents={subagentLauncher || undefined}
+    showEmpty={!!state.items.length || !!state.submission} onQuestion={reading.jumpToEntry} subagents={subagentLauncher || undefined}
     backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
   const conversationHeader = header && (
     <ChatMainHeaderFrame terminal project={header.project}>

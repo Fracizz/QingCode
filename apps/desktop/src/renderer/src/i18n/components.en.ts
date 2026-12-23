@@ -43,6 +43,7 @@ export default {
   '删除注释': 'Delete annotation',
   '等待处理': 'Pending',
   '本轮交付': 'Turn delivery',
+  '本轮暂无文件改动或验证记录': 'No file changes or checks recorded this turn',
   '本轮失败': 'Turn failed',
   '文件改动 · {count}': 'Changed files · {count}',
   '其余 {count} 个文件': '{count} more files',

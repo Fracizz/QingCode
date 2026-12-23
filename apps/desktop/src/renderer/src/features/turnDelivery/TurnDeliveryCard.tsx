@@ -18,6 +18,7 @@ import { useGit } from '../git/gitStore'
 import { LineStats } from '../git/LineStats'
 import { openReview } from '../workspace/openers'
 import { unansweredDeliveryQuestions, type DeliverySummary, type DeliveryAttention, type DeliveryView } from './turnDeliveryModel'
+import { deliveryCardStyle } from './useDeliveryFits'
 import { reviewFiles, reviewTurn } from './useReviewSync'
 
 const rowClass = 'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-start text-ui-sm hover:bg-qn-hover'
@@ -33,7 +34,7 @@ function DeliverySection({ label, trailing, children }: { label: string; trailin
   </section>
 }
 
-export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks }: {
+export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnError, onAttention, onQuestion, subagents, backgroundTasks, showEmpty }: {
   chat: ChatAddress
   view?: DeliveryView
   delivery: DeliverySummary
@@ -44,7 +45,10 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
   onQuestion: (itemId: string) => void
   subagents?: ReactNode
   backgroundTasks?: ReactNode
+  /** 对话已有内容时，本轮没有记录也保留卡片并说明，避免看起来像没加载出来。 */
+  showEmpty?: boolean
 }) {
+  const chatWidth = useUi((state) => state.chatWidth)
   const collapsed = useUi((state) => state.turnDeliveryCollapsed)
   const toggleCollapsed = useUi((state) => state.toggleTurnDelivery)
   const gitKey = repoKey(chat.targetId, cwd)
@@ -63,7 +67,8 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
   const attentionCount = attention.length + questions.length + (turnError ? 1 : 0)
   const hasAttention = attentionCount > 0
   const failedChecks = checks.filter(({ status }) => status === 'failed').length
-  if (!hasAttention && files.length === 0 && checks.length === 0 && !subagents && !backgroundTasks) return null
+  const empty = !hasAttention && files.length === 0 && checks.length === 0 && !subagents && !backgroundTasks
+  if (empty && !showEmpty) return null
 
   const review = (path?: string) => openReview({
     targetId: chat.targetId, cwd, turn: reviewTurn(chat, view) ?? '', path, files: reviewFiles(chat, files),
@@ -90,8 +95,8 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
     </li>
   }
 
-  return <aside aria-label={t('本轮交付')} className={cn('qn-scroll absolute right-6 top-4 z-10 overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow) [interpolate-size:allow-keywords] [max-height:calc(100%_-_2rem)] motion-safe:transition-[width,padding] motion-safe:duration-(--qn-motion-medium)',
-    collapsed ? 'w-max max-w-60 p-1' : 'w-60 p-2.5')}>
+  return <aside aria-label={t('本轮交付')} style={deliveryCardStyle(chatWidth)} className={cn('qn-scroll absolute top-4 z-10 overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow) [interpolate-size:allow-keywords] [max-height:calc(100%_-_2rem)] motion-safe:transition-[width,padding] motion-safe:duration-(--qn-motion-medium)',
+    collapsed ? 'w-max max-w-(--qn-delivery-width) p-1' : 'w-(--qn-delivery-width) p-2.5')}>
     <h2 className={cn('text-ui-sm font-semibold text-qn-text', !collapsed && 'mb-1')}>
       <button type="button" className={rowClass} aria-expanded={!collapsed} data-qn-tip={collapsed ? t('展开') : t('收起')} onClick={toggleCollapsed}>
         <span className="flex-1 truncate">{t('本轮交付')}</span>
@@ -103,6 +108,7 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
     </h2>
     {/* 内容不参与收起后的宽度计算，卡片宽度与高度一起过渡。 */}
     <Collapse open={!collapsed} className="w-0 min-w-full"><div className="space-y-2.5">
+      {empty && <p className="px-1.5 text-ui-sm text-qn-muted">{t('本轮暂无文件改动或验证记录')}</p>}
       {hasAttention && <DeliverySection label={t('待处理')}>
         {attention.map(({ key, question, title: source }) => {
           const label = question ? t('待回答') : t('待审批')

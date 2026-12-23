@@ -2258,8 +2258,19 @@ it('终端聊天足够宽时显示本轮交付，可收起、定位提问，变�
     useUi.setState(ui)
     clientWidth.mockRestore()
     clientHeight.mockRestore()
+    // 打开源代码管理后留白略窄，卡片收窄后仍放得下。
+    await act(() => { width = 1435; observers.get(area)?.() })
+    expect(card()).toBeTruthy()
     vi.unstubAllGlobals()
   }
+    // 新一轮没有改动或验证时不沿用上一轮的结果，也不隐藏卡片。
+    await act(() => publish({ ...state, items: [...state.items, { kind: 'user', id: 'next', text: '提交' }],
+      subagents: [], backgroundTasks: [], blocked: false, decision: undefined }))
+    expect(card()?.textContent).toBe('本轮交付本轮暂无文件改动或验证记录')
+    // 对话还没有内容时不显示空卡片。
+    await act(() => publish({ ...state, items: [], subagents: [], backgroundTasks: [], blocked: false, decision: undefined }))
+    expect(card()).toBeNull()
+    await act(() => publish(state))
 })
 
 it('终端聊天带图的引用消息显示引用卡片，编辑后重新上传原图，上传失败时保留编辑稿', async () => {

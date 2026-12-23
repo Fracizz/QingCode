@@ -572,7 +572,8 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     expect(detailButton('停止任务')).toBeUndefined()
     await act(() => detail()?.querySelector<HTMLButtonElement>('[aria-label="关闭"]')?.click())
     expect(tasks()).toHaveLength(0)
-    expect(card()).toBeNull()
+    // 本轮没有可列的内容时保留卡片并说明。
+    expect(card()?.textContent).toBe('本轮交付本轮暂无文件改动或验证记录')
   } finally {
     await act(() => root.unmount())
     host.remove()
