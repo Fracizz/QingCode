@@ -1,5 +1,5 @@
 import type { ItemView } from './conversationState'
-import { isTimedItem, itemDurationMs, isUserPaced } from './stepTiming'
+import { isTimedItem, itemDurationMs, isUserPaced, type TimedItem } from './stepTiming'
 
 type StepKind = 'command' | 'tool' | 'subagent'
 
@@ -8,6 +8,10 @@ export type WorkTime = Record<'thinking' | StepKind, number> & {
   /** 步骤用时里含等待审批的时间，见 StepTiming。 */
   includesApproval?: true
 }
+
+/** 时间线上的一步。起止时间从本轮开始算起。 */
+export type WorkStep = { item: TimedItem; kind: StepKind; startMs: number; endMs: number }
+export type WorkTimeline = { totalMs: number; steps: WorkStep[] }
 
 type Span = readonly [start: number, end: number]
 
@@ -79,4 +83,37 @@ export function workTime(items: readonly ItemView[], totalMs: number | null, tur
   const tool = take(toolMs - commandMs + loose.tool)
   const subagent = take(coveredMs([...spans.command, ...spans.tool, ...spans.subagent]) - toolMs + loose.subagent)
   return { thinking: left, command, tool, subagent, ...(includesApproval ? { includesApproval } : {}) }
+}
+
+/**
+ * 把一轮的步骤按开始时间排到同一条时间轴上，用来看并行和耗时长的步骤。
+ * 少于两步，或有步骤只知道用时、不知道何时开始时不返回，否则画出来的先后关系是错的。
+ */
+export function workTimeline(items: readonly ItemView[], turn?: { startMs: number; endMs: number }): WorkTimeline | undefined {
+  const spans: { item: TimedItem; kind: StepKind; from: number; to: number }[] = []
+  for (const item of items) {
+    const kind = stepKind(item)
+    if (!kind || !isTimedItem(item)) continue
+    const duration = itemDurationMs(item)
+    if (duration === undefined) {
+      if (item.kind === 'other' && !item.toolDetails) continue
+      return undefined
+    }
+    const end = item.completedAtMs ?? (item.startedAtMs === undefined ? undefined : item.startedAtMs + duration)
+    if (end === undefined) return undefined
+    // 与 workTime 相同，只画落在本轮里的部分。Codex 的轮次时间只有秒级精度，相差一秒以内仍算本轮。
+    if (turn && (end < turn.startMs - 1000 || end - duration > turn.endMs + 1000)) continue
+    const to = Math.min(end, turn?.endMs ?? Infinity)
+    const from = Math.min(to, Math.max(end - duration, turn?.startMs ?? -Infinity))
+    spans.push({ item, kind, from, to })
+  }
+  if (spans.length < 2) return undefined
+  const start = Math.min(...spans.map(({ from }) => from), turn && Number.isFinite(turn.startMs) ? turn.startMs : Infinity)
+  const finish = Math.max(...spans.map(({ to }) => to), turn && Number.isFinite(turn.endMs) ? turn.endMs : -Infinity)
+  if (finish <= start) return undefined
+  return {
+    totalMs: finish - start,
+    steps: spans.sort((a, b) => a.from - b.from || a.to - b.to)
+      .map(({ item, kind, from, to }) => ({ item, kind, startMs: from - start, endMs: to - start })),
+  }
 }

@@ -88,17 +88,17 @@ function DetailedMark() {
           <stop offset="1" stopColor="#C9D6D3" />
         </linearGradient>
         <radialGradient id={`${id}-ambient`} cx="215" cy="290" r="270" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#2FBFA6" stopOpacity="0.34" />
+          <stop offset="0" stopColor="#2FBFA6" stopOpacity="0.12" />
           <stop offset="1" stopColor="#2FBFA6" stopOpacity="0" />
         </radialGradient>
         <filter id={`${id}-glow`} x="-60" y="-60" width="632" height="632" filterUnits="userSpaceOnUse" colorInterpolationFilters="sRGB">
-          <feGaussianBlur stdDeviation="34" />
+          <feGaussianBlur stdDeviation="26" />
         </filter>
       </defs>
       <g clipPath={`url(#${id}-clip)`}>
         <rect width="512" height="512" fill={`url(#${id}-face)`} />
         <rect width="512" height="512" fill={`url(#${id}-ambient)`} />
-        <path fill="#4ECDB5" opacity="0.5" filter={`url(#${id}-glow)`} d={RING} />
+        <path fill="#4ECDB5" opacity="0.4" filter={`url(#${id}-glow)`} d={RING} />
         <rect width="512" height="512" fill={`url(#${id}-rim)`} mask={`url(#${id}-falloff)`} />
       </g>
       <path fill={`url(#${id}-moon)`} d={RING} />

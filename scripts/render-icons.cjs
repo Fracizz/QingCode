@@ -21,9 +21,9 @@ const PNG_OUT = [
 // 32px 以下把圆环光晕和环境光收弱，否则圆环只有两三个像素宽，边缘会发虚。
 function softenGlow(svg) {
   const next = svg
-    .replace('opacity="0.5" filter="url(#glow)"', 'opacity="0.15" filter="url(#glow)"')
-    .replace('stop-opacity="0.34"', 'stop-opacity="0.12"')
-  if (!next.includes('opacity="0.15" filter') || !next.includes('stop-opacity="0.12"')) throw new Error('icon-desktop.svg 的光晕写法已变，请同步 softenGlow')
+    .replace('opacity="0.4" filter="url(#glow)"', 'opacity="0.15" filter="url(#glow)"')
+    .replace('"#2FBFA6" stop-opacity="0.12"', '"#2FBFA6" stop-opacity="0.06"')
+  if (!next.includes('opacity="0.15" filter') || !next.includes('"#2FBFA6" stop-opacity="0.06"')) throw new Error('icon-desktop.svg 的光晕写法已变，请同步 softenGlow')
   return next
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Layers, Square, X } from 'lucide-react'
 import {
   AGENT_CAPABILITIES, backgroundTaskDetails, backgroundTaskKey, backgroundTaskOutputPreview, backgroundTaskRows, backgroundTaskStatus,
-  backgroundTaskTypeLabel, t, type BackgroundTaskView, type ItemView, type ThreadView,
+  backgroundTaskTypeLabel, subagentUsageLabel, t, type BackgroundTaskView, type ItemView, type ThreadView,
 } from '@qn/codex-client'
 import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
@@ -120,7 +120,9 @@ export function BackgroundTasksPanel({ state, compact, inDeliveryCard, contentWi
                   {active && state.connected && <LoadingIcon size={11} />}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate" dir="auto">{label}</span>
-                    <span className="block truncate text-ui-xs text-qn-muted">{status} · {backgroundTaskTypeLabel(task.type)}</span>
+                    <span className="block truncate text-ui-xs text-qn-muted">
+                      {[status, backgroundTaskTypeLabel(task.type), subagentUsageLabel(task.progress)].filter(Boolean).join(' · ')}
+                    </span>
                   </span>
                   <ChevronRight size={14} className="shrink-0 text-qn-muted" aria-hidden />
                 </button>

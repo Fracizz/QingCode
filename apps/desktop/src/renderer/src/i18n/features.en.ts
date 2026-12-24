@@ -289,6 +289,8 @@ export default {
   '{reason}，只显示记录到的部分改动': '{reason}. Showing only the edits that were recorded.',
   '与 HEAD 对比': 'Compare with HEAD',
   '文件不存在': 'File not found',
+  '会话目录中没有该文件，已打开同一仓库另一个工作区中的文件：{path}':
+    'Not found in the conversation folder. Opened the file from another worktree of the same repository: {path}',
   '没有权限读取该文件': 'No permission to read this file',
   '文件过大，无法完整读取': 'The file is too large to read completely',
   '文件已被外部修改，请刷新': 'The file was changed externally. Refresh it',

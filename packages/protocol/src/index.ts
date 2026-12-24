@@ -13,6 +13,7 @@ export { agentInteractionFields, isRemoteAgentEvent, remoteAgentReply } from './
 export { mcpFormFields } from './mcpForm'
 export { CODEX_THREAD_ACTION_FIELDS, isCodexThreadActionMethod, validCodexThreadActionParams } from './codexThreadActions'
 export { asyncQuestionId, parseAsyncQuestionReply } from './asyncQuestions'
+export { toolTarget } from './toolTarget'
 export type {
   JsonRpcId,
   JsonRpcRequest,

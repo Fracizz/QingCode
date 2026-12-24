@@ -1,5 +1,5 @@
 import {
-  mergeSubagentHistory, prependThreadHistory, readSubagentThread, readThreadHistoryPage, streamingReplyId, t,
+  mergeSubagentHistory, prependThreadHistory, readSubagentThread, readThreadHistoryPage, streamingReplyId, subagentUsageLabel, t,
   type CodexRpcLike, type ItemView, type SubagentEntry, type ThreadView,
 } from '../src'
 
@@ -61,7 +61,7 @@ export function createUseSubagentHistory(
     const name = history?.data.name || entry.name
     const role = history?.data.role || entry.role
     const model = history?.data.model || entry.model
-    const metadata = [role !== name && role, model].filter(Boolean).join(' · ')
+    const metadata = [role !== name && role, model, subagentUsageLabel(entry.usage)].filter(Boolean).join(' · ')
     const task = entry.task || history?.data.task
     const liveHasOutcome = live?.activity === 'completed' || live?.activity === 'interrupted'
     const turnError = live && (live.status !== 'idle' || liveHasOutcome) ? live.error : view?.error

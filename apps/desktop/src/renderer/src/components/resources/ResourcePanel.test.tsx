@@ -108,3 +108,15 @@ it('远程目标不读应用进程；旧目标服务提示升级', async () => {
   expect(request).not.toHaveBeenCalledWith('app.metrics')
   expect(host.textContent).toContain('目标服务版本较旧')
 })
+
+it('有两次以上采样时在 CPU 和内存下方画走势', async () => {
+  respond()
+  const history = [{ at: 0, cpu: 10, memory: 40 }, { at: 5000, cpu: 30, memory: 42 }]
+  const render = (samples: typeof history) => act(() => root.render(<TooltipProvider>
+    <ResourcePanel targetId="local" local titleId="title" history={samples} /></TooltipProvider>))
+  await render(history)
+  expect([...host.querySelectorAll('[role="img"]')].map((item) => item.getAttribute('aria-label')).filter((label) => label?.includes('最近')))
+    .toEqual(['CPU最近 5s：最低 10.0%，最高 30.0%', '内存最近 5s：最低 40.0%，最高 42.0%'])
+  await render(history.slice(0, 1))
+  expect(host.querySelector('[aria-label*="最近"]')).toBeNull()
+})

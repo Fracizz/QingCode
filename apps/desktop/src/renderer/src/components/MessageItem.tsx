@@ -1,10 +1,11 @@
-import { memo, useCallback, useRef, useSyncExternalStore } from 'react'
-import { ChevronRight, FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime } from '@qn/codex-client'
+import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks, Webhook } from 'lucide-react'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
 import type { LinkContext } from '../features/files'
+import { Collapse } from './Collapse'
 import { LoadingIcon } from './LoadingIcon'
 import { ThinkingIndicator } from './ThinkingIndicator'
 import { CurrentTurnElapsed, TurnElapsed, TurnStartContext } from './TurnElapsed'
@@ -17,7 +18,9 @@ import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, St
 import { SubagentDetails } from './SubagentDetails'
 import type { ImageSupport } from '../features/composer/images'
 import { UserMessage, type ContinueAction, type EditMessage } from './UserMessage'
+import { useMessageFileContext } from './useMessageFileContext'
 import { WORK_TIME_MIN_MS, WorkTimeBar, WorkTimeLegend } from './WorkTime'
+import { WorkTimelineChart } from './WorkTimelineChart'
 import { Badge } from './ui'
 
 export { ReplyMarkdown } from './MessageMarkdown'
@@ -151,7 +154,17 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
       return <CommandItem item={item} />
     case 'fileChange':
       return <FileChangeItem item={item} />
-    case 'notice':
+    case 'notice': {
+      // Hook 每次发送都可能附带大段说明，收成一行；警告和错误仍直接显示。
+      const hook = item.tone === 'info' && !item.images?.length ? parseHookNotice(item.text) : null
+      if (hook) return (
+        <ToolRow icon={<Webhook size={14} aria-hidden />} summary={`${t('Hook 提示')} · ${hook.summary}`}>
+          <div className="qn-scroll max-h-72 min-w-0 overflow-y-auto border-l border-qn-border pl-3 text-ui-sm text-qn-muted">
+            <div className="mb-1 wrap-anywhere font-mono">{hook.event}</div>
+            <div className="whitespace-pre-wrap wrap-anywhere">{hook.body}</div>
+          </div>
+        </ToolRow>
+      )
       if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-panel px-3 py-2 text-ui-sm ${
         item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>
         {item.text}
@@ -161,6 +174,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
       </div>
       // 本机提示（如中途切换模型）：居中小字，不当作消息或工具步骤。
       return <div role="status" className="truncate text-center text-ui-sm text-qn-muted">{item.text}</div>
+    }
     case 'backgroundTask': {
       const label = backgroundTaskLabel(item.status)
       return (
@@ -194,7 +208,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
         const status = item.status ?? ''
         const label = isRunning(status) ? t('进行中') : statusTone(status) === 'danger' ? t('失败') : t('已完成')
         return (
-          <ToolRow icon={<ListChecks size={14} aria-hidden />} summary={item.toolDetails.name}
+          <ToolRow icon={<ListChecks size={14} aria-hidden />} summary={<ToolName {...item.toolDetails} />}
             trailing={<><Badge tone={statusTone(status)}>{label}</Badge><StepDuration item={item} /></>}>
             <pre className="qn-scroll max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-qn-code px-3 py-2 font-mono text-ui-sm text-qn-text">
               {item.toolDetails.result || (isRunning(status) ? t('等待输出…') : t('无输出'))}
@@ -208,6 +222,11 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
         </ToolRow>
       )
   }
+}
+
+function ToolName({ name, target }: { name: string; target?: string }) {
+  const label = toolTargetLabel(target, useMessageFileContext()?.cwd)
+  return <>{name}{label && <> <code className="font-mono text-ui-sm text-qn-text/90">{label}</code></>}</>
 }
 
 // 展开状态交给原生 details，避免步骤状态变化时打断用户查看。
@@ -233,6 +252,7 @@ export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] 
 export const WorkGroup = memo(function WorkGroup({
   durationMs,
   time,
+  timeline,
   entries,
   onReply,
   onFork,
@@ -240,17 +260,26 @@ export const WorkGroup = memo(function WorkGroup({
   durationMs: number | null
   /** 步骤计时齐全时，按思考、命令、工具和子代理拆开的用时。 */
   time?: WorkTime
+  timeline?: WorkTimeline
   entries: FlowEntry[]
   onReply?: (text: string) => void
   onFork?: (itemId: string) => (() => void) | undefined
 }) {
   const shown = durationMs !== null && durationMs >= WORK_TIME_MIN_MS ? time : undefined
+  const [chart, setChart] = useState(false)
   return (
     <ActivityDetails
       inline
       summary={<><span>{workSummaryLabel(durationMs)}</span>{shown && <WorkTimeBar time={shown} />}</>}
     >
-      {shown && <WorkTimeLegend time={shown} />}
+      {shown && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <WorkTimeLegend time={shown} />
+        {timeline && <button type="button" aria-expanded={chart} onClick={() => setChart(!chart)}
+          className="qn-button-subtle qn-button-quiet qn-button-xs inline-flex items-center gap-1 text-qn-muted">
+          <ChartNoAxesGantt size={13} aria-hidden />{chart ? t('收起时间线') : t('步骤时间线')}
+        </button>}
+      </div>}
+      {shown && timeline && <Collapse open={chart}><WorkTimelineChart timeline={timeline} /></Collapse>}
       <ToolPages items={entries} className="mt-2 space-y-6" renderItem={(entry) => entry.kind === 'tools'
         ? <ToolGroup key={entry.key} items={entry.items} />
         : isEmptyReasoning(entry.item) ? null

@@ -442,7 +442,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             open={activeCommand === 'model'} onOpenChange={(open) => open ? showCommand('model') : closeCommand()}
             draftSelection={draftModel && { prefs: draftModel, onChange: (prefs) =>
               updateSideDraft(ownerKey, side.draftId, (current) => current.busy ? {} : { draftModel: prefs }) }} />}
-          trailing={<ChatContextUsage commands={commands} currentAgent={agent} currentThreadId={sideThreadId} compacting={compacting} view={view} />}
+          trailing={<ChatContextUsage commands={commands} currentAgent={agent} currentThreadId={sideThreadId} compacting={compacting} view={view}
+            rpc={opened ? rpc : undefined} />}
         />}>
         {backgroundTasks && (
           <BackgroundTasksPanel state={backgroundTasks} compact contentWidthClassName={contentWidthClassName} />

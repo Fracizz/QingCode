@@ -9,7 +9,7 @@ const METHODS = new Set([
   'turn/start', 'turn/steer', 'turn/interrupt',
   'model/list', 'skills/list', 'mcpServerStatus/list',
   'qingcode/backgroundTasks/list', 'qingcode/backgroundTasks/stop', 'qingcode/commands/list',
-  'qingcode/mcp/status', 'qingcode/files/rewind',
+  'qingcode/mcp/status', 'qingcode/contextUsage/read', 'qingcode/files/rewind',
   'account/read', 'account/rateLimits/read', 'account/usage/read', 'account/rateLimitResetCredit/consume',
   'qingcode/claude/quota/read',
 ])

@@ -521,6 +521,8 @@ export default {
   '无法加载图片': 'Can’t load image',
   '在浏览器中打开图片': 'Open image in browser',
   '正在加载图片…': 'Loading image…',
+  '会话目录中没有该文件，已打开同一仓库另一个工作区中的文件':
+    'Not found in the conversation folder. Opened the file from another worktree of the same repository.',
   '文件不存在或已被删除': 'The file doesn’t exist or was deleted',
   '没有权限读取该文件': 'No permission to read this file',
   '该目录不在 Git 仓库中': 'This folder isn’t in a Git repository',
@@ -820,8 +822,6 @@ export default {
   '已运行 {count} 条命令': 'Ran {count} commands',
   '改动 1 个文件': 'Changed 1 file',
   '改动 {count} 个文件': 'Changed {count} files',
-  '1 个其它步骤': '1 other step',
-  '{count} 个其它步骤': '{count} other steps',
   '{count} 个失败': '{count} failed',
   '1 个步骤': '1 step',
   '{count} 个步骤': '{count} steps',

@@ -12,6 +12,10 @@ const KINDS = [
   ['subagent', 'bg-[color-mix(in_srgb,var(--color-qn-avatar-11)_85%,var(--color-qn-text))]'],
 ] as const satisfies readonly (readonly [keyof WorkTime, string])[]
 
+export function workKindTone(kind: (typeof KINDS)[number][0]): string {
+  return KINDS.find(([name]) => name === kind)![1]
+}
+
 function kindLabel(kind: (typeof KINDS)[number][0]): string {
   switch (kind) {
     // 工具之外的时间分不清是在思考、写回复还是等用户审批。
@@ -45,7 +49,7 @@ export function WorkTimeBar({ time }: { time: WorkTime }) {
 /** 展开后在顶部列出各类用时，颜色与时间条对应。 */
 export function WorkTimeLegend({ time }: { time: WorkTime }) {
   return (
-    <ul className="mt-2 flex w-fit flex-wrap gap-x-4 gap-y-1 text-ui-sm text-qn-muted" aria-label={t('本轮用时')} data-qn-tip={approvalNote(time)}>
+    <ul className="flex w-fit flex-wrap gap-x-4 gap-y-1 text-ui-sm text-qn-muted" aria-label={t('本轮用时')} data-qn-tip={approvalNote(time)}>
       {parts(time).map(({ kind, tone, label, duration }) => (
         <li key={kind} className="inline-flex items-center gap-1.5">
           <span className={cn('size-2 shrink-0 rounded-sm', tone)} aria-hidden />

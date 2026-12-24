@@ -41,6 +41,8 @@ export type TerminalTranscriptEntry = { id: string } & (
       kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange
       /** 发起调用的时间（目标机毫秒时间戳）。旧 daemon 不返回。 */
       at?: number
+      /** 读取的文件、搜索的内容等操作对象，命令和改文件除外。旧 daemon 不返回。 */
+      target?: string
       /** 模型给命令写的简短说明。 */
       description?: string
       /** ExitPlanMode 提交或写入计划文件的完整计划（Markdown），供审批卡片展示。 */

@@ -215,8 +215,6 @@ export default {
   '编辑了 {count} 个文件': 'Edited {count} files',
   '思考了 1 次': 'Thought once',
   '思考了 {count} 次': 'Thought {count} times',
-  '1 个其他步骤': '1 other step',
-  '{count} 个其他步骤': '{count} other steps',
   '1 个步骤': '1 step',
   '{count} 个步骤': '{count} steps',
 

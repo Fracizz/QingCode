@@ -97,6 +97,14 @@ describe('summarizeTools', () => {
     )
   })
 
+  it('读取、搜索等步骤按种类说明，排在命令、失败和改动之后', () => {
+    const tool = (name: string, target: string): ItemView =>
+      ({ kind: 'other', id: target, type: 'dynamicToolCall', summary: name, status: 'completed', toolDetails: { name, target, result: '' } })
+    expect(summarizeTools([think('a'), tool('Read', 'a.ts'), tool('Read', 'b.ts'), tool('Grep', 'foo'), cmd('1', 1), file('f', 1)]))
+      .toBe('已运行 1 条命令 · 1 个失败 · 编辑了 1 个文件 · 读取了 2 个文件 · 搜索了 1 次')
+    expect(summarizeTools([think('a'), tool('Read', 'a.ts')])).toBe('思考了 1 次 · 读取了 1 个文件')
+  })
+
   it('只有思考时显示思考次数', () => {
     expect(summarizeTools([think('a'), think('b')])).toBe('思考了 2 次')
     expect(summarizeTools([think('a'), cmd('c')])).toBe('已运行 1 条命令')

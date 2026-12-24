@@ -1,6 +1,6 @@
 import {
   AGENT_CAPABILITIES, backgroundTaskDetails, backgroundTaskKey, backgroundTaskOutputPreview, backgroundTaskRows, backgroundTaskStatus,
-  backgroundTaskTypeLabel, t, type AgentKind, type BackgroundTaskView, type ItemView,
+  backgroundTaskTypeLabel, subagentUsageLabel, t, type AgentKind, type BackgroundTaskView, type ItemView,
 } from '@qn/codex-client'
 import { ChevronLeft, ChevronRight, Layers, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -105,7 +105,9 @@ export function BackgroundTasksSheet({ state, onClose }: {
               {state.ready && <LoadingIcon size={13} />}
               <span className="min-w-0 flex-1 py-1">
                 <span className="block truncate" dir="auto">{name}</span>
-                <span className="block truncate text-xs text-qn-muted">{status} · {backgroundTaskTypeLabel(task.type)}</span>
+                <span className="block truncate text-xs text-qn-muted">
+                  {[status, backgroundTaskTypeLabel(task.type), subagentUsageLabel(task.progress)].filter(Boolean).join(' · ')}
+                </span>
               </span>
               <ChevronRight size={16} className="shrink-0 text-qn-muted" aria-hidden />
             </button>

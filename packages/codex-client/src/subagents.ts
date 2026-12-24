@@ -1,7 +1,8 @@
 import { t } from '../../protocol/src/i18n'
 import type { UserInput } from './codex-types'
 import type { ItemView, ThreadView } from './conversation'
-import type { StepTiming } from './stepTiming'
+import { formatTokens } from './contextUsage'
+import { formatStepDuration, type StepTiming } from './stepTiming'
 import { sessionStatus, sessionStatusLabels } from './threadStatus'
 
 // i18n-ignore: 发给模型的委派请求
@@ -23,6 +24,9 @@ export function requestSubagents(input: UserInput[]): UserInput[] {
   return result
 }
 
+/** 子代理一次运行的消耗，由 Agent 报告。 */
+export type SubagentUsage = { tokens?: number; toolCalls?: number; durationMs?: number }
+
 export type SubagentItemView = {
   kind: 'subagent'
   id: string
@@ -38,6 +42,7 @@ export type SubagentItemView = {
   agents?: { threadId: string; label: string; status: string; result: string }[]
   /** Agent 在委派条目里直接给出的内部调用记录（没有独立子会话时，如 Claude）。 */
   activity?: SubagentEntry['activity']
+  usage?: SubagentUsage
   /** 已转入后台。结果只是启动回执，计时不代表子代理的运行时长。 */
   background?: true
 } & StepTiming
@@ -59,7 +64,38 @@ export type SubagentEntry = {
   status: string
   task: string
   result: string
+  usage?: SubagentUsage
   activity: { id: string; title: string; status: string; detail?: string }[]
+}
+
+export function subagentUsageLabel(usage: SubagentUsage | undefined): string {
+  if (!usage) return ''
+  return [
+    usage.toolCalls ? usage.toolCalls === 1 ? t('1 次工具调用') : t('{count} 次工具调用', { count: usage.toolCalls }) : '',
+    usage.tokens ? `${formatTokens(usage.tokens)} tokens` : '',
+    usage.durationMs ? formatStepDuration(usage.durationMs) : '',
+  ].filter(Boolean).join(' · ')
+}
+
+/** Codex 的子代理有独立会话，累计用量和各轮用时取自该会话。 */
+function threadUsage(thread: ThreadView | undefined): SubagentUsage | undefined {
+  const tokens = record(record(thread?.tokenUsage).total).totalTokens
+  const durationMs = thread?.turns?.reduce((sum, turn) => sum + (turn.durationMs ?? 0), 0) ?? 0
+  const usage: SubagentUsage = {
+    ...(typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0 ? { tokens } : {}),
+    ...(durationMs > 0 ? { durationMs } : {}),
+  }
+  return usage.tokens || usage.durationMs ? usage : undefined
+}
+
+function reportedUsage(value: unknown): SubagentUsage | undefined {
+  const source = record(value)
+  const usage: SubagentUsage = {}
+  for (const key of ['tokens', 'toolCalls', 'durationMs'] as const) {
+    const count = source[key]
+    if (typeof count === 'number' && Number.isFinite(count) && count >= 0) usage[key] = count
+  }
+  return Object.keys(usage).length ? usage : undefined
 }
 
 // 图形数量与主题的配色数量独立，增加形状时沿用现有的颜色。
@@ -174,6 +210,7 @@ export function collectSubagents(
       entry.task = item.detail
       entry.status = item.status
       entry.result = item.result || ''
+      if (item.usage) entry.usage = item.usage
       entry.activity.push(event, ...(item.activity ?? []))
     }
   }
@@ -188,8 +225,10 @@ export function collectSubagents(
     const live = entry.threadId ? findThread(entry.threadId) : undefined
     const identity = live?.subagent
     const status = sessionStatus(live)
+    const usage = entry.usage ?? threadUsage(live)
     return {
       ...entry,
+      ...(usage ? { usage } : {}),
       name: identity?.name || entry.name || identity?.role || entry.role || t('子代理 {index}', { index: index + 1 }),
       role: identity?.role || entry.role,
       model: identity?.model || entry.model,
@@ -300,8 +339,10 @@ export function describeSubagentItem(
         status: label(callStatuses, call.status), ...(summary ? { detail: summary } : {}),
       }
     })
+    const usage = reportedUsage(item.agentUsage)
     return {
       kind: 'subagent', id, toolCall: true, title: t('委派给子代理'), status: label(callStatuses, item.status), detail,
+      ...(usage ? { usage } : {}),
       ...(item.background === true ? { background: true } : {}),
       ...(string(args.description) ? { name: string(args.description) } : {}),
       ...(string(args.subagent_type) ? { role: string(args.subagent_type) } : {}),

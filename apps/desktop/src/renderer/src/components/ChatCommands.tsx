@@ -226,12 +226,13 @@ export function useChatCommands({
   }
 }
 
-export function ChatContextUsage({ commands, currentAgent, currentThreadId, compacting, view }: {
+export function ChatContextUsage({ commands, currentAgent, currentThreadId, compacting, view, rpc }: {
   commands: ReturnType<typeof useChatCommands>
   currentAgent: AgentKind
   currentThreadId: string | null
   compacting: boolean
   view?: ThreadView
+  rpc?: CodexRpcLike
 }) {
   const [instructions, setInstructions] = useState('')
   const { activeCommand, showCommand, closeCommand, compactBlocked, compactWillQueue, confirmCommand } = commands
@@ -239,7 +240,7 @@ export function ChatContextUsage({ commands, currentAgent, currentThreadId, comp
   const supportsInstructions = AGENT_CAPABILITIES[currentAgent].compactInstructions && view?.compactInstructions
   useEffect(() => { if (!open) setInstructions('') }, [open, currentThreadId])
   return (
-    <ContextUsagePopover agent={currentAgent} thread={view} interactive={!!currentThreadId}
+    <ContextUsagePopover agent={currentAgent} thread={view} rpc={rpc} interactive={!!currentThreadId}
       open={open} onOpenChange={(value) => value ? showCommand('context') : closeCommand()}>
       {currentThreadId && (
         <ContextCompactAction blocked={compactBlocked} willQueue={compactWillQueue} compacting={compacting}

@@ -64,9 +64,63 @@ export function updateBackgroundTasks(message: Json, current: readonly Backgroun
   // 只为当前快照里的同一次运行补充进度，旧运行迟到的通知不会覆盖下一次运行。
   const summary = scalarText(message.summary) || task.progress?.summary
   const lastTool = scalarText(message.last_tool_name) || task.progress?.lastTool
-  const toolCalls = finite(asRecord(message.usage)?.tool_uses) ?? task.progress?.toolCalls
-  if (summary === task.progress?.summary && lastTool === task.progress?.lastTool && toolCalls === task.progress?.toolCalls) return null
-  return current.map((entry) => entry === task ? { ...entry, progress: { summary, lastTool, toolCalls } } : entry)
+  const usage = agentRunUsage(message.usage)
+  const toolCalls = usage?.toolCalls ?? task.progress?.toolCalls
+  const tokens = usage?.tokens ?? task.progress?.tokens
+  // 用时每次都会变，只随其他进展一起更新。
+  if (summary === task.progress?.summary && lastTool === task.progress?.lastTool && toolCalls === task.progress?.toolCalls &&
+    tokens === task.progress?.tokens) return null
+  const durationMs = usage?.durationMs ?? task.progress?.durationMs
+  return current.map((entry) => entry === task ? { ...entry, progress: { summary, lastTool, toolCalls,
+    ...(tokens !== undefined ? { tokens } : {}), ...(durationMs !== undefined ? { durationMs } : {}) } } : entry)
+}
+
+const MAX_CONTEXT_DETAILS = 5
+
+/** 同名的合计后取占用最多的几项。 */
+function largestParts(entries: { name: string; tokens: number }[]): { name: string; tokens: number }[] {
+  const totals = new Map<string, number>()
+  for (const { name, tokens } of entries) if (name && tokens > 0) totals.set(name, (totals.get(name) ?? 0) + tokens)
+  return [...totals].map(([name, tokens]) => ({ name, tokens })).sort((a, b) => b.tokens - a.tokens).slice(0, MAX_CONTEXT_DETAILS)
+}
+
+/** SDK getContextUsage 的分类占用。只保留名称和数量，不转发各项的内容。 */
+export function contextBreakdown(raw: unknown): Json | null {
+  const usage = asRecord(raw)
+  if (!usage || !Array.isArray(usage.categories)) return null
+  const list = (value: unknown, name: string) => (Array.isArray(value) ? value : []).flatMap((entry) => {
+    const part = asRecord(entry)
+    // 按需加载、还没有载入的工具不占窗口。
+    return part && part.isLoaded !== false ? [{ name: scalarText(part[name]).slice(0, 300), tokens: finite(part.tokens) ?? 0 }] : []
+  })
+  const details: Record<string, { name: string; tokens: number }[]> = {
+    mcp_tools: largestParts(list(usage.mcpTools, 'serverName')),
+    mcp_instructions: largestParts(list(usage.mcpInstructions, 'serverName')),
+    memory_files: largestParts(list(usage.memoryFiles, 'path')),
+    custom_agents: largestParts(list(usage.agents, 'agentType')),
+  }
+  const categories = usage.categories.flatMap((value) => {
+    const entry = asRecord(value)
+    const tokens = finite(entry?.tokens)
+    if (!entry || tokens === null || tokens <= 0) return []
+    const id = scalarText(entry.id)
+    const parts = Object.hasOwn(details, id) ? details[id]! : []
+    return [{ id, name: scalarText(entry.name), kind: scalarText(entry.kind), tokens, ...(parts.length ? { details: parts } : {}) }]
+  })
+  return categories.length ? { window: finite(usage.rawMaxTokens) ?? finite(usage.maxTokens), categories } : null
+}
+
+/** 子代理一次运行的消耗。工具结果和任务通知的字段名不同。 */
+export function agentRunUsage(raw: unknown): { tokens?: number; toolCalls?: number; durationMs?: number } | undefined {
+  const usage = asRecord(raw)
+  if (!usage) return undefined
+  const read = (...keys: string[]) => keys.map((key) => finite(usage[key])).find((value) => value !== null && value >= 0) ?? undefined
+  const tokens = read('totalTokens', 'total_tokens')
+  const toolCalls = read('totalToolUseCount', 'tool_uses')
+  const durationMs = read('totalDurationMs', 'duration_ms')
+  if (tokens === undefined && toolCalls === undefined && durationMs === undefined) return undefined
+  return { ...(tokens !== undefined ? { tokens } : {}), ...(toolCalls !== undefined ? { toolCalls } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}) }
 }
 
 export function slashCommandList(raw: unknown[]): SlashCommandInfo[] {

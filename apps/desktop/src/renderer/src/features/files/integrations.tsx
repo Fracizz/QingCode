@@ -26,7 +26,7 @@ type AnchorProps = ComponentPropsWithoutRef<'a'> & { node?: unknown }
 
 function openLinkedFile(targetId: string, location: FileLocation, previewHtml = true): void {
   const preview = previewHtml && isHtmlPath(location.path)
-  openFile({ targetId, ...location, ...(preview ? { preview } : {}) })
+  openFile({ targetId, ...location, searchWorktrees: true, ...(preview ? { preview } : {}) })
 }
 
 /** 传给 ReactMarkdown 的 components.a；预览可把链接操作合并到自己的菜单里。 */

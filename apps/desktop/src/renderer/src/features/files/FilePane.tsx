@@ -268,6 +268,11 @@ function TabBody({
           <ErrorNote message={tab.error ?? t('读取文件失败')} onRetry={onRefresh} />
         </div>
       )}
+      {tab.kind === 'file' && tab.status === 'ready' && tab.notice && (
+        <div role="note" className="shrink-0 break-all px-3 py-1.5 text-ui-sm text-qn-muted">
+          {tab.notice}
+        </div>
+      )}
       {tab.status === 'ready' && isHtmlPath(tab.path) && tab.size > MAX_HTML_PREVIEW_BYTES && (
         <div role="note" className="shrink-0 px-3 py-1.5 text-ui-sm text-qn-muted">
           {t('文件超过 10 MiB，无法预览 HTML，已显示源码')}

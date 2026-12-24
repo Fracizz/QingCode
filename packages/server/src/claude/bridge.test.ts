@@ -1055,6 +1055,30 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     }
   })
 
+  it('按分类读取上下文占用，会话进程未运行时不启动 Claude', async () => {
+    const read = vi.fn(async () => ({ rawMaxTokens: 200_000, categories: [{ id: 'messages', name: 'Messages', tokens: 1200, kind: 'used', color: 'x' }] }))
+    Object.assign(FakeQuery.prototype, { getContextUsage: read })
+    const h = harness()
+    try {
+      await h.bridge.open({})
+      request(h, 'idle', 'qingcode/contextUsage/read', { threadId: 'old-1' })
+      expect((await response(h, 'idle')).result).toEqual({ available: false })
+      expect(h.queries).toHaveLength(0)
+      request(h, 'turn', 'turn/start', { threadId: 'old-1', input: [{ type: 'text', text: '你好' }] })
+      await response(h, 'turn')
+      request(h, 'usage', 'qingcode/contextUsage/read', { threadId: 'old-1' })
+      expect((await response(h, 'usage')).result).toEqual({ available: true, window: 200_000,
+        categories: [{ id: 'messages', name: 'Messages', tokens: 1200, kind: 'used' }] })
+      expect(read).toHaveBeenLastCalledWith({ detail: 'summary' })
+      read.mockRejectedValueOnce(new Error('busy'))
+      request(h, 'failed', 'qingcode/contextUsage/read', { threadId: 'old-1' })
+      expect((await response(h, 'failed')).error).toMatchObject({ code: -32603, message: '无法读取上下文占用' })
+    } finally {
+      h.bridge.shutdown()
+      delete (FakeQuery.prototype as Partial<QueryLike>).getContextUsage
+    }
+  })
+
   it('元数据预读一次历史以回报会话模型，分页从最近轮次回读并复用同一份 SDK 快照', async () => {
     const readMessages = vi.fn(async () => [0, 1, 2].flatMap((index) => [
       { message: { id: `u${index}`, role: 'user', content: [{ type: 'text', text: `问题 ${index}` }] } },

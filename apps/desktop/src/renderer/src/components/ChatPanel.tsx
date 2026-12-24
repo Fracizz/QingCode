@@ -570,7 +570,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           />
         )}
         trailing={currentTargetId && <ChatContextUsage commands={commands} currentAgent={currentAgent}
-          currentThreadId={currentThreadId} compacting={compacting} view={view} />}
+          currentThreadId={currentThreadId} compacting={compacting} view={view} rpc={opened ? rpc : undefined} />}
         footer={
           <>
             {targetStatus}

@@ -17,17 +17,17 @@
       <stop offset="1" stop-color="#C9D6D3"/>
     </linearGradient>
     <radialGradient id="ambient" cx="215" cy="290" r="270" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2FBFA6" stop-opacity="0.34"/>
+      <stop offset="0" stop-color="#2FBFA6" stop-opacity="0.12"/>
       <stop offset="1" stop-color="#2FBFA6" stop-opacity="0"/>
     </radialGradient>
     <filter id="glow" x="-60" y="-60" width="632" height="632" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="34"/>
+      <feGaussianBlur stdDeviation="26"/>
     </filter>
   </defs>
   <rect width="512" height="512" fill="url(#face)"/>
   <g transform="translate(256 256) scale(0.9) translate(-256 -256)">
     <circle cx="215" cy="290" r="270" fill="url(#ambient)"/>
-    <path fill="#4ECDB5" opacity="0.5" filter="url(#glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
+    <path fill="#4ECDB5" opacity="0.4" filter="url(#glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
     <path fill="url(#moon)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
     <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="url(#cursor)"/>
   </g>

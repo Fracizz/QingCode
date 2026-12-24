@@ -10,6 +10,8 @@ export type OpenFileRequest = {
   column?: number
   /** 从预览入口打开文件时优先显示预览。 */
   preview?: boolean
+  /** 来自对话链接：文件不存在时到同一仓库的其他工作区查找。 */
+  searchWorktrees?: boolean
 }
 
 export type OpenDiffRequest = {
