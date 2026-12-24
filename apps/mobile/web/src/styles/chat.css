@@ -64,6 +64,10 @@
   letter-spacing: -0.01em;
 }
 .qn-chat-header .qn-subtitle { margin-top: 1px; font-size: 12px; }
+.qn-chat-status[data-tone] { font-weight: 600; }
+.qn-chat-status[data-tone="accent"] { color: var(--color-qn-accent); }
+.qn-chat-status[data-tone="warn"] { color: var(--color-qn-warn); }
+.qn-chat-status[data-tone="danger"] { color: var(--color-qn-danger); }
 .qn-chat-header { -webkit-font-smoothing: antialiased; }
 
 /*

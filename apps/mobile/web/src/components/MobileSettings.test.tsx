@@ -49,10 +49,11 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
       .find((item) => item.querySelector('.qn-setting-title')?.textContent === title)
     if (!(row instanceof HTMLButtonElement)) throw new Error(`缺少设置行 ${title}`)
     await act(() => row.click())
-    const radio = [...document.querySelectorAll('[role="radio"]')].find((item) => item.textContent === option)
+    const options = `[role="radiogroup"][aria-label="${title}"] [role="radio"]`
+    const radio = [...document.querySelectorAll(options)].find((item) => item.textContent === option)
     if (!(radio instanceof HTMLButtonElement)) throw new Error(`缺少选项 ${option}`)
     await act(() => radio.click())
-    expect(document.querySelector('[role="radio"]')).toBeNull()
+    expect(document.querySelector(options)).toBeNull()
     expect(row.querySelector('.qn-setting-value')?.textContent).toBe(option)
   }
 
@@ -63,7 +64,13 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await click('放大对话字号')
     expect(host.querySelector('output')?.textContent).toBe('22 px')
     expect(readChatFont()).toBe(22)
-    await choose('主题', '浅色')
+    // 主题直接铺在设置行里，点一下即生效，不打开弹层。
+    const theme = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="主题"] [role="radio"]')]
+      .find((item) => item.textContent === label)!
+    expect(theme('深色').getAttribute('aria-checked')).toBe('true')
+    await act(() => theme('浅色').click())
+    expect(theme('浅色').getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('dialog[aria-label="主题"]')).toBeNull()
     await choose('界面动效', '减少动效')
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(document.documentElement.hasAttribute('data-reduce-motion')).toBe(true)
@@ -228,7 +235,7 @@ it('Android 软件更新可选每三天，关闭定期检查后保留频率', as
     const frequency = section.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!
     expect(frequency.textContent).toContain('每天')
     await act(() => frequency.click())
-    const choices = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="radio"]'))
+    const choices = Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="检查频率"] [role="radio"]'))
     expect(choices.map((item) => item.textContent)).toEqual(['每天', '每三天', '每周'])
     await act(() => choices[1]!.click())
     await act(() => section.querySelector<HTMLButtonElement>('[aria-label="定期检查更新"]')!.click())

@@ -1,5 +1,5 @@
 import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
-import { FolderOpen, PlugZap, Unplug } from 'lucide-react'
+import { ChevronRight, FolderOpen, PlugZap, Unplug } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { formatAddress } from '../link'
 import { connectionName } from '../names'
@@ -57,7 +57,10 @@ export function TargetsPage() {
                         {target.kind === 'direct' && t('直连 · ')}{formatAddress(target.host, target.port)}
                       </span>}
                     </span>
-                    <Badge tone={targetStateTone[state]}>{disabled ? t('已禁用') : canOpen ? t('查看项目') : busy ? targetStateLabel[state] : t('连接')}</Badge>
+                    {disabled || busy ? <Badge tone={targetStateTone[state]}>{disabled ? t('已禁用') : targetStateLabel[state]}</Badge>
+                      : <span className={`qn-target-open${canOpen ? '' : ' text-qn-accent'}`}>
+                        {canOpen ? t('查看项目') : t('连接')}<ChevronRight size={16} className="shrink-0" aria-hidden />
+                      </span>}
                   </button>
                   <Button variant="ghost" className="qn-list-action" onClick={() => setMenu(target.id)}
                     aria-label={t('{name} 的目标操作', { name: target.name })}><WorkspaceIcon name="more" /></Button>

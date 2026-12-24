@@ -80,6 +80,10 @@
   --color-qn-splash-ambient: #2fbfa6;
   --color-qn-splash-cursor: #ffffff;
   --color-qn-splash-cursor-shade: #c9d6d3;
+  /* 设置里主题选项的色块：固定展示各主题的页面底色，不随当前主题变化。 */
+  --color-qn-swatch-dark: #0e1110;
+  --color-qn-swatch-gray: #4a4b4f;
+  --color-qn-swatch-light: #ffffff;
   /* 列表当前项、按下态的叠加底色（半透明，随所在表面自动适配）。 */
   --color-qn-hover: rgb(255 255 255 / 7%);
   --color-qn-danger: #ff9d8c;

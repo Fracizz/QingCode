@@ -81,6 +81,19 @@
   padding-inline-start: 4px;
 }
 
+/* 新建入口紧挨搜索框和范围切换，沿用同样的高度和胶囊外形，用普通按钮的填充。 */
+.qn-switcher-new.qn-button {
+  width: 100%;
+  min-height: 44px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--color-qn-control);
+}
+.qn-switcher-new.qn-button:enabled:active { background: var(--color-qn-control-active); }
+
+/* 列表和面板同底，卡片投影会浮成一道阴影，这里去掉。 */
+.qn-switcher-list .qn-list-group { box-shadow: none; }
+
 .qn-switcher-scope,
 .qn-switcher-back {
   flex-shrink: 0;

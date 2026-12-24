@@ -199,11 +199,11 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
           </span>
           {/* 本机目标的名称就是「本机」，再加来源标签只是重复。 */}
           {target.kind !== 'local' && <span className="qn-source-tag" data-kind={target.kind}>{targetKindLabel(target)}</span>}
-          <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
         </button>
         {canConnect && <Button className="qn-usage-host-connect" aria-label={t('连接 {name}', { name: target.name })}
           onClick={() => useApp.getState().requestConnect(target.id)}>{t('连接')}</Button>}
         {(disabled || progress) && <span className="qn-usage-note shrink-0" role="status">{disabled ? t('已禁用') : progress}</span>}
+        <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
       </div>
       {agents.length > 0 ? (
         <div className="qn-usage-host-meters">

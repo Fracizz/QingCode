@@ -76,6 +76,8 @@
   display: block;
   font-size: 15px;
   font-weight: 500;
+  /* 折行时两行长度接近，不留单个字在第二行。 */
+  text-wrap: balance;
 }
 
 .qn-setting-hint {
@@ -188,6 +190,50 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+
+/* 主题：三档并排，色块直接给出各主题的底色。放不下时整组换到下一行，不撑宽卡片。 */
+.qn-theme-row { flex-wrap: wrap; row-gap: 6px; }
+.qn-theme-row > .qn-setting-text { flex: 1 0 auto; }
+.qn-theme-options {
+  display: flex;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--color-qn-segment-track);
+}
+
+.qn-theme-options > button {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 8px 10px;
+  border-radius: 999px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background-color var(--qn-motion-short) var(--qn-ease-out), color var(--qn-motion-short) var(--qn-ease-out);
+}
+
+.qn-theme-options > button:active { background: var(--qn-press); }
+.qn-theme-options > button[aria-checked="true"] {
+  background: var(--color-qn-segment-thumb);
+  color: var(--color-qn-segment-text);
+  font-weight: 600;
+}
+
+.qn-theme-swatch {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border: 1px solid var(--color-qn-outline);
+  border-radius: 50%;
+}
+.qn-theme-swatch[data-swatch="dark"] { background: var(--color-qn-swatch-dark); }
+.qn-theme-swatch[data-swatch="gray"] { background: var(--color-qn-swatch-gray); }
+.qn-theme-swatch[data-swatch="light"] { background: var(--color-qn-swatch-light); }
 
 /* 选项面板：标题下一行说明，选项整行可点，当前项强调色 + 对勾。 */
 .qn-select-hint {

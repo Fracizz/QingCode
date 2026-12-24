@@ -5,7 +5,7 @@ import { claudeModelName, replyQuote, t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import { Button, Dialog, SheetAction } from './ui'
 
-export function MessageCopyButton({ text, label, className }: { text: string; label: string; className: string }) {
+export function MessageCopyButton({ text, label, className }: { text: string | (() => string); label: string; className: string }) {
   const [copied, setCopied] = useState(0)
   const latestCopy = useRef(0)
   useEffect(() => {
@@ -16,7 +16,7 @@ export function MessageCopyButton({ text, label, className }: { text: string; la
 
   async function copy() {
     const request = ++latestCopy.current
-    const ok = await copyWithFeedback(text)
+    const ok = await copyWithFeedback(typeof text === 'string' ? text : text())
     if (request === latestCopy.current) setCopied(ok ? request : 0)
   }
 

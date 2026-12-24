@@ -116,7 +116,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const newSession = (iconOnly: boolean) => (
     <NewSessionButton project={scope === 'project' ? currentProject : undefined}
       projects={[...projectsByKey.values()]} iconOnly={iconOnly}
-      className={iconOnly ? 'qn-header-icon' : 'w-full shrink-0'} onCreated={onClose} />
+      className={iconOnly ? 'qn-header-icon' : 'qn-switcher-new'} onCreated={onClose} />
   )
   const sessions = (
     <>

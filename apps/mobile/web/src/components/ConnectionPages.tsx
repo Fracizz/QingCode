@@ -149,9 +149,10 @@ export function ConnectionsPage() {
             <button type="button" className="qn-empty-action qn-pressable" onClick={openAddForm}>
               <Plus size={17} aria-hidden />{t('手动添加')}
             </button>
-            <p className="qn-onboard-hint">{viaHub
+            <p className="qn-onboard-hint">{(viaHub
               ? t('通过自托管的 QingCode Hub 中转，登录码由 Hub 管理员提供。电脑上的 QingCode 需要一直开着。')
-              : t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。')}</p>
+              : t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。'))
+              .split(/(?<=[，。])/).map((part) => <span key={part}>{part}</span>)}</p>
           </div>
         ) : (
           <>

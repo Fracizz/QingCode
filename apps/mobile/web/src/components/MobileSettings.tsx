@@ -157,6 +157,25 @@ function SwitchRow({ icon, title, hint, checked, onChange, disabled }: {
   )
 }
 
+/** 主题直接铺开：点一下立即看到效果，不必进弹层。 */
+function ThemeRow({ value, onChange }: { value: MobileTheme; onChange: (value: MobileTheme) => void }) {
+  return (
+    <div className="qn-setting-row qn-theme-row">
+      <RowIcon icon={Palette} />
+      <RowText title={t('主题')} />
+      <div className="qn-theme-options" role="radiogroup" aria-label={t('主题')}>
+        {themes.map((theme) => (
+          <button type="button" role="radio" key={theme.value} aria-checked={theme.value === value}
+            onClick={() => { if (theme.value !== value) onChange(theme.value) }}>
+            <span className="qn-theme-swatch" data-swatch={theme.value} aria-hidden />
+            {theme.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function TelemetrySettings() {
   const [checks, setChecks] = useState(readUpdateChecks)
   const [error, setError] = useState(false)
@@ -363,8 +382,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           {/* i18n-ignore: 语言入口固定双语，看不懂当前语言时也能找到 */}
           <ChoiceRow icon={Languages} title="语言 / Language" value={readLocalePreference()} options={languages}
             onChange={changeLanguage} />
-          <ChoiceRow icon={Palette} title={t('主题')} value={theme} options={themes}
-            onChange={(value) => reportLocalSave(update({ theme: value }))} />
+          <ThemeRow value={theme} onChange={(value) => reportLocalSave(update({ theme: value }))} />
           <SwitchRow icon={Moon} title={t('跟随系统深色模式')} checked={followSystemDark}
             hint={t('系统退出深色模式后，恢复上面选的主题。')}
             onChange={(value) => reportLocalSave(update({ followSystemDark: value }))} />
@@ -385,7 +403,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
         <SettingGroup title={t('对话')}>
           <div className="qn-setting-row">
             <RowIcon icon={ALargeSmall} />
-            <RowText title={t('对话字号')} hint={t('同时调整消息与输入框的字号。')} />
+            <RowText title={t('对话字号')} hint={t('消息和输入框一起调整。')} />
             <div className="flex shrink-0 flex-col items-end">
               <div className="qn-stepper">
                 <button type="button" aria-label={t('缩小对话字号')} disabled={chatFont <= MIN_CHAT_FONT}

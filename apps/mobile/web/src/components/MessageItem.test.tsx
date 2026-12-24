@@ -592,6 +592,29 @@ it('在回复上方显示完成时间，跨午夜后补上本地日期', async (
   }
 })
 
+it('代码块写明语言并可单独复制，语言名和按钮不进入回复的纯文本', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const text = '说明\n\n```ts\nconst a = 1\n  a + 1\n```\n\n```\n无语言\n```\n\n> 引用'
+  try {
+    await act(() => root.render(<Markdown text={text} streaming={false} />))
+    const heads = [...host.querySelectorAll<HTMLElement>('.qn-code-block-head')]
+    expect(heads.map((head) => head.dataset.lang)).toEqual(['ts', '代码'])
+    expect(heads.map((head) => head.textContent)).toEqual(['', ''])
+    await act(async () => heads[0]!.querySelector('button')!.click())
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('const a = 1\n  a + 1')
+    expect(heads[0]!.querySelector('button')?.getAttribute('aria-label')).toBe('已复制')
+    expect(heads[1]!.querySelector('button')?.getAttribute('aria-label')).toBe('复制代码')
+  } finally {
+    await act(() => root.unmount())
+    clearToasts()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己的消息另有编辑入口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers()
