@@ -1,7 +1,7 @@
 import { encodeAccountInvite, type AccountMember, type AccountStatement } from '@qn/codex-client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { accountConnectionId, joinAccount, leaveAccount, resetAccountForTest, syncRoster } from './account'
-import { useAccount } from './accountState'
+import { accountConnectionId, joinAccount, joinByPairing, leaveAccount, resetAccountForTest, startAccount, syncRoster } from './account'
+import { announceAccountReady, useAccount } from './accountState'
 import { GatewayClient, setGateway } from './client'
 import { NativeRequestError, type NativeClient } from './native'
 import { parseConnections, serializeConnections } from './state'
@@ -28,6 +28,7 @@ let tokens: Map<string, string>
 let statements: AccountStatement[]
 let issued: number
 let revoked: boolean
+let enrollError: NativeRequestError | null
 let signed: string[]
 let calls: { method: string; params: Params }[]
 
@@ -52,6 +53,10 @@ async function native(method: string, params: Params = {}): Promise<unknown> {
       }
       return { statements, lan: [] }
     case 'rpc':
+      if (params.method === 'mobile.account.enroll') {
+        if (enrollError) throw enrollError
+        return { ok: true, result: { accountPublicKey: 'cHVi', memberId: PHONE, statements } }
+      }
       if (tokens.get(params.host!) !== params.token) throw new NativeRequestError('expired', 'unauthorized')
       return { ok: true, result: params.token }
     default: return null
@@ -66,6 +71,7 @@ beforeEach(() => {
   statements = [phone, nodeA, nodeB]
   issued = 0
   revoked = false
+  enrollError = null
   signed = []
   calls = []
   setGateway(new GatewayClient({ call: native, onStream: () => () => undefined } as unknown as NativeClient))
@@ -138,9 +144,76 @@ it('手机被撤销后清空机器，保留单独配对的电脑，并可重新�
   revoked = false
   await joinAccount(link)
   expect(useApp.getState().connections).toHaveLength(3)
-  await expect(joinAccount(link)).rejects.toThrow('已加入账户')
+  // 再扫同一账户的加入码直接沿用，其他账户的才拒绝。
+  await expect(joinAccount(link)).resolves.toBeUndefined()
+  await expect(joinAccount(encodeAccountInvite({ host: 'c.example', port: 443, fp: '3'.repeat(64), name: 'C', code: 'join-code' }))).rejects.toThrow('已加入账户')
   await leaveAccount()
   expect(useApp.getState().connections).toEqual([paired])
   expect(storage.get('account')).toBeNull()
   expect(calls.some(({ method }) => method === 'account.reset')).toBe(true)
+})
+
+const pairedPc = (pairingId: string) => ({
+  id: 'pc', name: 'PC', host: 'pc.example', port: 1, fp: '9'.repeat(64), token: 'pair', desktopName: 'PC', createdAt: 1, pairingId,
+})
+const enrolls = () => calls.filter(({ params }) => params.method === 'mobile.account.enroll').map(({ params }) => params.params)
+
+it('已配对的电脑能管理账户时免扫码加入，当前电脑不变', async () => {
+  const pc = pairedPc('p1')
+  useApp.setState({ connections: [pc], activeId: 'pc' })
+  await joinByPairing(pc)
+  expect(useAccount.getState()).toMatchObject({ accountId: ACCOUNT, memberId: PHONE })
+  expect(useApp.getState().connections.map((item) => item.accountNode)).toEqual([undefined, NODE_A, NODE_B])
+  expect(useApp.getState().activeId).toBe('pc')
+  await joinByPairing(pc)
+  expect(enrolls()).toEqual([{ name: 'Pixel', publicKey: 'cGhvbmU' }])
+})
+
+it('电脑没有账户时保持原样，之后可以再试', async () => {
+  const pc = pairedPc('p1')
+  useApp.setState({ connections: [pc] })
+  enrollError = new NativeRequestError('none', 'not_found')
+  await expect(joinByPairing(pc)).rejects.toThrow('none')
+  expect(useAccount.getState().accountId).toBeNull()
+  enrollError = null
+  await joinByPairing(pc)
+  expect(useAccount.getState().accountId).toBe(ACCOUNT)
+})
+
+it('扫码加入的手机只登记配对关系', async () => {
+  const pc = pairedPc('p1')
+  useApp.setState({ connections: [pc] })
+  await joinAccount(link)
+  await joinByPairing(pc)
+  expect(enrolls()).toEqual([{ name: 'Pixel', publicKey: 'cGhvbmU', accountId: ACCOUNT }])
+})
+
+it('主动退出后不会被自动加回，重新配对后才会', async () => {
+  const pc = pairedPc('p1')
+  useApp.setState({ connections: [pc] })
+  await joinByPairing(pc)
+  await leaveAccount()
+  await joinByPairing(pc)
+  expect(useAccount.getState().accountId).toBeNull()
+  await joinByPairing(pairedPc('p2'))
+  expect(useAccount.getState().accountId).toBe(ACCOUNT)
+})
+
+it('连上配对的电脑时自动尝试加入，电脑稍后才有账户时收到通知再加入', async () => {
+  const pc = pairedPc('p1')
+  enrollError = new NativeRequestError('none', 'not_found')
+  const stop = startAccount()
+  try {
+    useApp.setState({ connections: [pc], activeId: 'pc', eventsConnected: true })
+    await vi.waitFor(() => expect(enrolls()).toHaveLength(1))
+    expect(useAccount.getState().accountId).toBeNull()
+    enrollError = null
+    // 上一次尝试收尾后才会发起新的请求。
+    await vi.waitFor(() => {
+      announceAccountReady()
+      expect(useAccount.getState().accountId).toBe(ACCOUNT)
+    })
+  } finally {
+    stop()
+  }
 })

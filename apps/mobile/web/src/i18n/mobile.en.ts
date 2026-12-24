@@ -1208,6 +1208,8 @@ export default {
   '加入': 'Join',
   '退出账户失败，请重试。': 'Couldn’t leave the account. Try again.',
   '我的账户': 'My account',
+  '已自动加入「我的设备」，可直接连接 {count} 台设备': 'Joined My devices automatically. {count} devices can be reached directly',
+  '{name}（配对）': '{name} (paired)',
   '退出账户': 'Leave account',
   '退出后，这台手机上的账户设备和缓存的对话会被移除。要彻底取消访问权限，还需在管理电脑上移除这台手机。': 'Leaving removes account devices and cached chats from this phone. To fully revoke access, also remove this phone on the managing computer.',
   '账户中有 {count} 台设备': '{count} devices in this account',

@@ -21,11 +21,18 @@ export type AccountTargets = {
 
 /** HubService 中账户功能用到的部分，登录 key 不经过这里。 */
 export type AccountHubAccess = {
-  status(): Pick<HubStatus, 'endpoint'>
+  status(): Pick<HubStatus, 'endpoint' | 'deviceId'>
   accountHub(): AccountHub | undefined
   registerNode(node: { name: string; fingerprint: string }): Promise<{ device: HubDevice; secret: string }>
   revoke(id: string): Promise<unknown>
   devices(): Promise<HubDevice[]>
+}
+
+/** 手机网关的配对记录。手机免扫码加入以它为准，移出账户时一并解除。 */
+export type AccountPairings = {
+  /** 配对时间，已解除时为 null */
+  pairedAt(deviceId: string): Promise<number | null>
+  revoke(deviceId: string): Promise<void>
 }
 
 export type AccountDeps = {
@@ -34,6 +41,7 @@ export type AccountDeps = {
   router: BackendRouter
   targets: AccountTargets
   hub(): Promise<AccountHubAccess>
+  pairings: AccountPairings
   http: NodeHttp
   hostname(): string
   now(): number

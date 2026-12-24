@@ -9,10 +9,13 @@ import { formatAddress, normalizeFingerprint, parseLanEndpoint } from './link'
 import { NativeRequestError } from './native'
 import { errorCode } from './state'
 import { useApp } from './store'
+import { toast } from './toast'
 import type { Connection, ProbeResult, Project } from './types'
 import { showWorkspaceProject } from './workspace'
 
 const STORAGE_ACCOUNT = 'account'
+/** 退出账户时已有的配对。用户主动退出后，这些电脑不再自动把手机加回去。 */
+const STORAGE_DECLINED = 'account-declined'
 const LAN_PROBE_TIMEOUT_MS = 1_500
 const ROSTER_INTERVAL_MS = 5 * 60_000
 
@@ -37,6 +40,9 @@ const logins = new Map<string, Promise<string>>()
 const rosterSyncedAt = new Map<string, number>()
 /** 称本机不在账户里的节点。回应没有账户签名，单个节点可能只是换了账户，不能据此清空本机。 */
 const rejectedBy = new Set<string>()
+/** 本次运行中已和电脑核对过账户的配对。 */
+const linkedPairings = new Set<string>()
+let pairingJoin: Promise<void> | undefined
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -272,12 +278,23 @@ export async function joinAccount(link: string): Promise<void> {
   const invite = parseAccountInvite(link)
   if (!invite) throw new NativeRequestError(t('加入链接无效，请在管理电脑上重新生成。'), 'invalid')
   await loadAccount()
-  if (account && !account.removed) throw new NativeRequestError(t('这台手机已加入账户，请先退出再加入其他账户。'), 'conflict')
+  if (account && !account.removed) {
+    // 配对后可能已经自动加入，再扫同一账户的加入码时直接沿用。
+    if (rosterOf(account).members.some((member) => member.kind === 'node' && member.fingerprint === invite.fp)) return
+    throw new NativeRequestError(t('这台手机已加入账户，请先退出再加入其他账户。'), 'conflict')
+  }
   const { publicKey, deviceName } = await callDevice<{ publicKey: string; deviceName?: string }>('account.identity', {}, 60_000)
   const { endpoint } = await reachable(invite, [invite.lan])
-  const result = await request<{ accountPublicKey: string; memberId: string; statements: unknown }>(endpoint, '/account/enroll', {
+  const result = await request<Enrolled>(endpoint, '/account/enroll', {
     code: invite.code, kind: 'phone', name: deviceName || t('手机'), publicKey,
   })
+  await adoptAccount(result, publicKey)
+}
+
+type Enrolled = { accountPublicKey: string; memberId: string; statements: unknown }
+
+/** 核对电脑签发的成员声明，保存账户并建立各设备的连接。 */
+async function adoptAccount(result: Enrolled, publicKey: string): Promise<void> {
   const statements = parseAccountStatements(result.statements)
   if (!statements || typeof result.accountPublicKey !== 'string' || typeof result.memberId !== 'string') {
     throw new NativeRequestError(t('电脑返回的账户信息不完整，请重试。'), 'invalid')
@@ -299,9 +316,54 @@ export async function joinAccount(link: string): Promise<void> {
   await applyRoster()
 }
 
+const pairingKey = (conn: Connection) => conn.pairingId ?? conn.id
+
+async function declinedPairings(): Promise<unknown[]> {
+  try {
+    const value: unknown = JSON.parse(await getGateway().storageGet(STORAGE_DECLINED) ?? '[]')
+    return Array.isArray(value) ? value : []
+  } catch (err) {
+    if (err instanceof SyntaxError) return []
+    throw err
+  }
+}
+
+/**
+ * 已配对的电脑能管理账户时，经配对连接免扫码加入。证书在配对时已固定，来源可信。
+ * 手机已在账户里时只告诉电脑它对应哪条配对，方便移除时一并解除。
+ */
+export function joinByPairing(conn: Connection): Promise<void> {
+  pairingJoin ??= enrollByPairing(conn).finally(() => { pairingJoin = undefined })
+  return pairingJoin
+}
+
+async function enrollByPairing(conn: Connection): Promise<void> {
+  const key = pairingKey(conn)
+  if (conn.accountNode || linkedPairings.has(key)) return
+  await loadAccount()
+  const current = account && !account.removed ? account : null
+  if (!current && (await declinedPairings()).includes(key)) return
+  const epoch = accountEpoch
+  const { publicKey, deviceName } = await callDevice<{ publicKey: string; deviceName?: string }>('account.identity', {}, 60_000)
+  const result = await getGateway().rpc<Enrolled>(conn, 'mobile.account.enroll', {
+    name: deviceName || t('手机'), publicKey, ...(current ? { accountId: current.accountId } : {}),
+  })
+  // 等待期间用户可能已扫码加入或退出，以用户的操作为准。
+  if (epoch !== accountEpoch) return
+  if (!current) {
+    await adoptAccount(result, publicKey)
+    const count = useApp.getState().connections.filter((item) => item.accountNode).length
+    toast(t('已自动加入「我的设备」，可直接连接 {count} 台设备', { count }), { tone: 'ok' })
+  }
+  linkedPairings.add(key)
+}
+
 /** 退出只清除本机。管理电脑上仍会列出这台手机，需要在那边移除。 */
 export async function leaveAccount(): Promise<void> {
   await loadAccount()
+  await getGateway().storageSet(STORAGE_DECLINED, JSON.stringify(
+    useApp.getState().connections.filter((conn) => !conn.accountNode).map(pairingKey)))
+  linkedPairings.clear()
   accountEpoch += 1
   logins.clear()
   rosterSyncedAt.clear()
@@ -318,15 +380,24 @@ export function startAccount(): () => void {
   let disposed = false
   const start = () => void loadAccount().then(() => disposed ? undefined : applyRoster()).catch(() => undefined)
   if (!useApp.getState().booting) start()
+  const unsubscribeReady = useAccount.subscribe((state, previous) => {
+    if (state.ready === previous.ready) return
+    const { connections, activeId, eventsConnected } = useApp.getState()
+    const conn = connections.find((item) => item.id === activeId)
+    if (conn && eventsConnected) void joinByPairing(conn).catch(() => undefined)
+  })
   const unsubscribe = useApp.subscribe((state, previous) => {
     if (previous.booting && !state.booting) start()
     if (state.eventsConnected && !previous.eventsConnected) {
       const conn = state.connections.find((item) => item.id === state.activeId)
       if (conn?.accountNode) void syncRoster(conn).catch(() => undefined)
+      // 旧版电脑不支持，或电脑还没有账户时保持原样，下次连上再试。
+      else if (conn) void joinByPairing(conn).catch(() => undefined)
     }
   })
   return () => {
     disposed = true
+    unsubscribeReady()
     unsubscribe()
   }
 }
@@ -339,6 +410,8 @@ export function resetAccountForTest(): void {
   logins.clear()
   rosterSyncedAt.clear()
   rejectedBy.clear()
+  linkedPairings.clear()
+  pairingJoin = undefined
   publish()
 }
 

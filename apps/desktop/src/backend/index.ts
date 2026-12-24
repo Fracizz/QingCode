@@ -101,7 +101,10 @@ const targetManager: ReturnType<typeof registerTargetMethods> = registerTargetMe
   onEnrollRequest: (payload) => account.handleEnrollRequest(payload),
 })
 registerDataMethods(router)
-const mobile = registerMobileMethods(router)
+const mobile = registerMobileMethods(router, {
+  enrollPhone: (input) => account.enrollPhone(input),
+  pairingsRevoked: (ids) => account.pairingsRevoked(ids),
+})
 registerSettingsMethods(router)
 registerConfigTransferMethods(router)
 const account = registerAccountMethods(router, { targets: {
@@ -111,7 +114,7 @@ const account = registerAccountMethods(router, { targets: {
   request: (id, method, params) => targetManager.request(id, method, params),
   requestAdmin: (id, method, params) => targetManager.requestAdmin(id, method, params),
   updateTarget: (target) => targetManager.updateTarget(target),
-}, hub: mobile.hub })
+}, hub: mobile.hub, pairings: mobile.pairings })
 router.registerNotImplemented(notImplemented)
 
 function adaptPort(port: Electron.MessagePortMain): WirePort {

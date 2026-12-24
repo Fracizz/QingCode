@@ -16,7 +16,7 @@ import { clientIp, HttpGatewayError, isHubRequest, markHubRequest, MAX_REQUEST_B
 import { MobileGatewayListener } from './gatewayListener'
 import { isRecord, mobileEventFromRouter, parseBearerToken } from './gatewayPolicy'
 import { MobileWebPush } from './gatewayPush'
-import { MobileRpc, type RouterGateway } from './gatewayRpc'
+import { MobileRpc, type RouterGateway, type MobileAccountEnroll } from './gatewayRpc'
 import { readWebCookie, serveMobileWeb, webCookie, webHostMatches } from './gatewayWeb'
 import { sendMobileWebPage } from './gatewayWebPage'
 import { isSecureWebOrigin, WorkbenchChannels } from './gatewayWorkbench'
@@ -59,6 +59,8 @@ export type MobileGatewayOptions = {
   operationDirectory?: string
   /** 桌面界面的构建目录与后端会话。缺省时不提供完整工作台。 */
   workbench?: { root: string; createSession: () => WorkbenchSession }
+  /** 已配对手机免扫码加入账户。 */
+  accountEnroll?: MobileAccountEnroll
   /** 设置后不提供配对和手机网页。 */
   extension?: GatewayExtension
 }
@@ -94,7 +96,8 @@ export class MobileGateway {
       (deviceId) => this.terminals.disconnectDevice(deviceId), () => options.extension?.connectionsChanged?.())
     this.rpc = new MobileRpc({ router: options.router, devices: options.devices, events: this.events,
       terminals: this.terminals, maxBodyBytes: this.maxBodyBytes,
-      ...(options.operationDirectory ? { operations: new MobileOperationReceipts(options.operationDirectory, this.now) } : {}) })
+      ...(options.operationDirectory ? { operations: new MobileOperationReceipts(options.operationDirectory, this.now) } : {}),
+      ...(options.accountEnroll ? { accountEnroll: options.accountEnroll } : {}) })
     this.downloads = new MobileWebDownloads(options.router, (id) => options.devices.isPaired(id), this.now)
     this.webPush = new MobileWebPush({
       ...(options.webPushDirectory ? { directory: options.webPushDirectory } : {}),
@@ -443,7 +446,7 @@ export class MobileGateway {
       this.disconnectDevice(device.id)
       return sendJson(res, 200, { ok: true }, { 'Set-Cookie': webCookie(null, origin) })
     }
-    if (path === '/web/rpc') return this.rpc.handle(req, res, device.id)
+    if (path === '/web/rpc') return this.rpc.handle(req, res, device.id, true)
     if (push) return this.webPush.handle(req, res, device.id, origin)
     if (download) return this.downloads.prepare(req, res, { deviceId: device.id, origin }, this.maxBodyBytes)
     if (ticket) return this.downloads.send(res, { deviceId: device.id, origin }, ticket)

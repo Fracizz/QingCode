@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { t, translateMessage } from '@qn/codex-client'
 import { Copy, ExternalLink, Link2, Monitor, RotateCw, Smartphone, type LucideIcon } from 'lucide-react'
 import { githubRepositoryUrl } from '../../../../../../packages/protocol/src/appUpdates'
-import type { HubDevice, HubPairingInfo, HubStatus } from '../../../shared/backendApi'
+import type { AccountAutoCreateResult, HubDevice, HubPairingInfo, HubStatus } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
 import { deviceSource, formatDeviceTime } from '../lib/mobileSettings'
@@ -67,7 +67,7 @@ function HubDeviceRow({ icon: Icon, name, detail, online, busy, confirming, onCo
   )
 }
 
-export function HubSettings() {
+export function HubSettings({ onOpenAccount }: { onOpenAccount: () => void }) {
   const phones = useMobile((state) => state.devices)
   const [status, setStatus] = useState<HubStatus | null>(null)
   const [devices, setDevices] = useState<HubDevice[]>([])
@@ -83,6 +83,7 @@ export function HubSettings() {
   const [guiding, setGuiding] = useState(false)
   const [copied, setCopied] = useState(false)
   const [showManualCopy, setShowManualCopy] = useState(false)
+  const [accountNotice, setAccountNotice] = useState<AccountAutoCreateResult | { error: string } | null>(null)
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null)
 
   useEffect(() => {
@@ -160,6 +161,12 @@ export function HubSettings() {
       setStatus(await call('mobile.hubLogin', { code }))
       setCode('')
       setGuiding(true)
+      // Hub 已经登录成功，自动创建账户失败时只提示，可在「我的设备」手动创建。
+      try {
+        setAccountNotice((await call('account.autoCreate', { autostart: true })).result)
+      } catch (error) {
+        setAccountNotice({ error: describe(error) })
+      }
     })
   }
 
@@ -223,6 +230,7 @@ export function HubSettings() {
               }} />}
           </FormField>
           <button className="qn-button" type="button" disabled={busy || !code.trim()} onClick={login}>{t('登录')}</button>
+          <p className="text-ui-sm text-qn-muted">{t('首次登录会自动创建「我的设备」账户，并让这台电脑在登录系统后自动上线，可随时关闭。')}</p>
         </div>
       )}
       {status?.endpoint && (
@@ -235,8 +243,21 @@ export function HubSettings() {
               setDevices([])
               setConfirmRevoke(null)
               setPairNotice(null)
+              setAccountNotice(null)
             })}>{t('退出登录')}</button>
           </div>
+
+          {accountNotice && accountNotice !== 'joined' && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-qn-inset px-3 py-2 text-ui-sm" role="status">
+              <span className={`min-w-0 flex-1 ${accountNotice === 'created' ? 'text-qn-ok' : 'text-qn-warn'}`}>
+                {accountNotice === 'created' ? t('已创建「我的设备」账户，配对过的手机连上后会自动加入。')
+                  : accountNotice === 'exists' ? t('这个 Hub 上已有账户。请在原来的电脑上生成加入链接，再到「我的设备」粘贴加入。')
+                    : accountNotice === 'unverified' ? t('有电脑离线，无法确认这个 Hub 上是否已有账户。没有的话，请到「我的设备」手动创建。')
+                      : t('未能自动创建账户：{message}', { message: accountNotice.error })}
+              </span>
+              <button className="qn-button-subtle qn-button-sm shrink-0" type="button" onClick={onOpenAccount}>{t('打开「我的设备」')}</button>
+            </div>
+          )}
 
           <section className="space-y-2" aria-label={t('公网访问')}>
             <SwitchField

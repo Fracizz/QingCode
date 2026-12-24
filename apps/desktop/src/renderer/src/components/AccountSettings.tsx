@@ -5,9 +5,11 @@ import type { AccountInviteInfo, AccountMachine, AccountStatus } from '../../../
 import { SwitchField } from '../features/settings/fields'
 import { call, on } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
+import { isServerUpdatePending } from '../lib/targetStatus'
 import { useTargets } from '../store/targets'
 import { AccountGraph } from './AccountGraph'
 import { ConnectionQr } from './ConnectionQr'
+import { openForceUpdate } from './ForceUpdateDialog'
 import { FormField } from './FormField'
 import { Badge, EmptyState, ErrorNote, Spinner } from './ui'
 
@@ -80,6 +82,7 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
   const [recovery, setRecovery] = useState<string | null>(null)
   const [copied, setCopied] = useState<'invite' | 'recovery' | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
+  const [adding, setAdding] = useState<{ done: number; total: number } | null>(null)
 
   useEffect(() => on('account.changed', setStatus), [])
 
@@ -144,6 +147,26 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
     })
   }
 
+  /** 逐台加入，一台失败不影响其余，最后列出没成功的。 */
+  function addAll(items: AccountStatus['candidates']) {
+    void perform(async () => {
+      const failures: string[] = []
+      try {
+        for (const [index, item] of items.entries()) {
+          setAdding({ done: index, total: items.length })
+          try {
+            setStatus(await call('account.addMachine', { targetId: item.targetId, autostart: true }))
+          } catch (reason) {
+            failures.push(t('{name}：{message}', { name: item.name, message: describe(reason) }))
+          }
+        }
+      } finally {
+        setAdding(null)
+      }
+      if (failures.length) throw new Error(failures.join('\n'))
+    })
+  }
+
   function createInvite() {
     void perform(async () => {
       // 先取最新名单作基准，避免把早已加入的设备当成刚加入的。
@@ -163,8 +186,13 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
   const manager = status?.state === 'manager'
   // 自启只能经本机或 SSH 连接修改，账户自动接入的直连没有这项权限。
   const targets = useTargets((state) => state.targets)
+  const targetStates = useTargets((state) => state.states)
+  const outdatedTarget = (targetId: string) => isServerUpdatePending(targetStates[targetId])
+    ? targets.find((target) => target.id === targetId) : undefined
   const canSetAutostart = (machine: AccountMachine) => machine.targetId !== undefined && machine.autostart !== undefined &&
     machine.autostartSupported !== false && targets.find((target) => target.id === machine.targetId)?.kind !== 'direct'
+  // 未连接的主机可能要输入密码或确认指纹，只处理已连接的。
+  const addable = status?.candidates.filter((item) => item.connected) ?? []
   const machineDetail = (machine: AccountMachine) => [machine.platform && (PLATFORM_NAMES[machine.platform] ?? machine.platform), autostartText(machine)].filter(Boolean).join(' · ')
 
   return (
@@ -223,7 +251,13 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
           {status.machines.length > 0 && <AccountGraph clients={status.clients} machines={status.machines} />}
 
           <section className="space-y-2" aria-label={t('我的设备')}>
-            <h3 className="text-ui font-medium text-qn-text">{t('我的设备')}</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-ui font-medium text-qn-text">{t('我的设备')}</h3>
+              {manager && addable.length > 1 && <button className="qn-button qn-button-sm shrink-0" type="button"
+                disabled={busy || !status.hubEndpoint} onClick={() => addAll(addable)}>
+                {adding ? t('正在加入 {done}/{total}', { done: adding.done + 1, total: adding.total }) : t('全部加入（{count}）', { count: addable.length })}
+              </button>}
+            </div>
             {status.machines.length === 0 && !status.candidates.length && <EmptyState>{t('还没有设备加入账户。')}</EmptyState>}
             <ul className="space-y-1.5">
               {status.machines.map((machine) => (
@@ -243,14 +277,20 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
                     onConfirm={() => update(() => call('account.removeMember', { memberId: machine.memberId }))} />}
                 </MemberRow>
               ))}
-              {manager && status.candidates.map((item) => (
-                <MemberRow key={item.targetId} icon={Server} name={item.name}
-                  detail={item.connected ? t('尚未加入，加入后手机可直接连接') : t('尚未加入，连接这台设备后即可添加')}>
+              {manager && status.candidates.map((item) => {
+                const outdated = outdatedTarget(item.targetId)
+                return <MemberRow key={item.targetId} icon={Server} name={item.name}
+                  detail={<>
+                    {item.connected ? t('尚未加入，加入后手机可直接连接') : t('尚未加入，连接这台设备后即可添加')}
+                    {outdated && <span className="block text-qn-warn">{t('Server 不是最新版本，无法添加时请先更新')}</span>}
+                  </>}>
+                  {outdated && <button className="qn-button-subtle qn-button-sm shrink-0" type="button" disabled={busy}
+                    onClick={(event) => openForceUpdate(outdated, event.currentTarget)}>{t('强制更新 Server')}</button>}
                   <button className="qn-button qn-button-sm shrink-0" type="button" disabled={busy || !item.connected || !status.hubEndpoint}
                     aria-label={t('将 {name} 加入账户', { name: item.name })}
                     onClick={() => update(() => call('account.addMachine', { targetId: item.targetId, autostart: true }))}>{t('添加到账户')}</button>
                 </MemberRow>
-              ))}
+              })}
             </ul>
             {manager && status.candidates.length > 0 && <p className="text-ui-sm text-qn-muted">
               {t('加入账户的设备会开启开机自启，可随时关闭。设备需要能访问 Hub。')}
@@ -264,6 +304,7 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
                 <QrCode size={14} aria-hidden /> {invite ? t('重新生成加入码') : t('添加手机或电脑')}
               </button>}
             </div>
+            {manager && <p className="text-ui-sm text-qn-muted">{t('与这台电脑配对过的手机连上后会自动加入，无需扫码。移除手机时，也会解除它与这台电脑的配对。')}</p>}
             {inviteNotice && <p role="status" className={`text-ui-sm ${inviteNotice === 'joined' ? 'text-qn-ok' : 'text-qn-warn'}`}>
               {inviteNotice === 'joined' ? t('新设备已加入账户') : t('加入码已过期，请重新生成。')}
             </p>}

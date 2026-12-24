@@ -290,6 +290,8 @@ export type AccountStatus = {
   pendingSync: number
   error?: string
 }
+/** created 已自动创建；joined 本来就在账户中；exists 此 Hub 上已有账户；unverified 有电脑离线，无法确认 */
+export type AccountAutoCreateResult = 'created' | 'joined' | 'exists' | 'unverified'
 export type AccountInviteInfo = { link: string; rows: string[]; expiresAt: number }
 
 // 明文只存在于内存与 safeStorage 密文之间，禁止写入日志或普通 JSON。
@@ -547,6 +549,8 @@ export interface BackendMethods {
   'account.status': { params: { live?: boolean } | void; result: AccountStatus }
   /** 需已登录 Hub。生成账户密钥，登记本机 desktop 成员，并把本机启用为节点 */
   'account.create': { params: { autostart?: boolean }; result: AccountStatus }
+  /** 登录 Hub 后调用，确认此 Hub 上没有账户时自动创建 */
+  'account.autoCreate': { params: { autostart?: boolean }; result: { result: AccountAutoCreateResult } }
   /** code 为加入链接或恢复码 */
   'account.join': { params: { code: string; autostart?: boolean }; result: AccountStatus }
   /** 停用本机节点，删除本机保存的密钥 */
@@ -578,6 +582,8 @@ export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 export interface BackendEvents {
   'projects.changed': { targetId: string }
   'account.changed': AccountStatus
+  /** 这台电脑成为管理电脑，已配对的手机可以加入 */
+  'account.ready': Record<string, never>
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent

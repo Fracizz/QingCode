@@ -6,6 +6,7 @@ import type { AccountStatus } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { useTargets } from '../store/targets'
 import { AccountSettings } from './AccountSettings'
+import { ForceUpdateDialog } from './ForceUpdateDialog'
 import { TooltipProvider } from './primitives'
 
 let changed: ((status: AccountStatus) => void) | undefined
@@ -78,6 +79,45 @@ it('管理电脑可以添加已连接的机器，移除前需要确认', async (
   expect(call).not.toHaveBeenCalledWith('account.removeMember', expect.anything())
   await click('确认移除')
   expect(call).toHaveBeenCalledWith('account.removeMember', { memberId: 'nas' })
+})
+
+it('一键加入全部已连接的设备，个别失败时列出原因', async () => {
+  const candidates = [...manager.candidates, { targetId: 't4', name: '构建机', connected: true }]
+  respond({ ...manager, candidates })
+  await render()
+  vi.mocked(call).mockImplementation((async (method: string, params: { targetId?: string }) => {
+    if (method === 'account.addMachine' && params.targetId === 't2') throw new Error('启用失败')
+    return { ...manager, candidates }
+  }) as typeof call)
+  await click('全部加入（2）')
+  const added = vi.mocked(call).mock.calls.filter(([method]) => method === 'account.addMachine').map(([, params]) => params)
+  expect(added).toEqual([{ targetId: 't2', autostart: true }, { targetId: 't4', autostart: true }])
+  expect(host.textContent).toContain('验收机：启用失败')
+  expect(button('全部加入（2）')!.disabled).toBe(false)
+})
+
+it('Server 版本较旧的设备可以就地更新', async () => {
+  const before = useTargets.getState()
+  const forceUpdate = vi.fn(async () => undefined)
+  useTargets.setState({
+    targets: [{ id: 't2', kind: 'ssh', name: '验收机' }] as never,
+    states: { t2: { id: 't2', state: 'ready', serverUpToDate: false } },
+    forceUpdate,
+  })
+  try {
+    respond(manager)
+    await act(async () => root.render(<TooltipProvider><AccountSettings onOpenHub={openHub} /><ForceUpdateDialog /></TooltipProvider>))
+    const row = Array.from(host.querySelectorAll('li')).find((item) => item.textContent?.includes('验收机'))!
+    expect(button('添加到账户', row)!.disabled).toBe(false)
+    await click('强制更新 Server', row)
+    expect(forceUpdate).not.toHaveBeenCalled()
+    await click('强制更新', document)
+    expect(forceUpdate).toHaveBeenCalledWith('t2')
+    await act(async () => useTargets.setState({ states: { t2: { id: 't2', state: 'ready', serverUpToDate: true } } }))
+    expect(button('强制更新 Server')).toBeUndefined()
+  } finally {
+    await act(async () => useTargets.setState(before, true))
+  }
 })
 
 it('关系图只画真实存在的连接，并写明线路', async () => {

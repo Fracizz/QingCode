@@ -166,6 +166,7 @@ export type AccountStatus = {
 }
 'account.status': { live?: boolean } | void → AccountStatus        // live 表示关系图正在显示，会询问没有连接的机器
 'account.create': { autostart?: boolean } → AccountStatus       // 需已登录 Hub。生成密钥，登记本机 desktop 成员，并把本机启用为节点
+'account.autoCreate': { autostart?: boolean } → { result: 'created' | 'joined' | 'exists' | 'unverified' } // 登录 Hub 后调用
 'account.join': { code: string; autostart?: boolean } → AccountStatus // 加入链接或恢复码
 'account.leave': void → AccountStatus                            // 停用本机节点，删除本机保存的密钥
 'account.recoveryCode': void → { code: string }                  // 仅管理电脑
@@ -174,6 +175,7 @@ export type AccountStatus = {
 'account.removeMember': { memberId: string } → AccountStatus      // 仅管理电脑，签发撤销并在 Hub 撤销设备
 'account.setAutostart': { targetId: string; enabled: boolean } → AccountStatus
 事件 'account.changed': AccountStatus
+事件 'account.ready': {}                                          // 账户状态变为 manager，手机网关转给已配对的手机
 ```
 
 - **登记**：由管理电脑用自己的 Hub 登录为机器登记设备，只把该设备的密钥交给目标机。Hub 登录码不下发。
@@ -184,6 +186,38 @@ export type AccountStatus = {
 - **设置下发**：连接就绪和设置变化时，经 ipc 来源的连接用 `node.prefs.put` 下发该目标的 Agent 路径、启用状态、对话模式、访问模式等手机网关需要的字段，不含其他目标的数据和任何凭据。手机终端开关沿用这台电脑「安全」页的设置，随同下发，默认关闭。
 
 - **连接关系**：`AccountMachine.links` 列出此刻连着该机器的成员，`via` 为 `local`、`ssh`、`lan` 或 `hub`。本机发起的连接由桌面填写，其余来自 `node.status` 事件和 `/account/roster`。别的电脑直连某台机器时节点分辨不出线路，`via` 留空，界面显示「线路未知」。「我的设备」打开期间，没有连接的机器约每 10 秒询问一次。连接信息只留在内存。
+
+### 自动创建账户
+
+`account.autoCreate` 在本机已在账户中时返回 `joined`。否则检查 Hub 上本人的其他设备，不计管理员登录码列出的其他用户设备、本机节点和本机手机网关自己的 Hub 登记：
+
+- 任一节点报告已在账户中，返回 `exists`。
+- 任一设备离线或探测失败，或设备超过 64 台，返回 `unverified`。
+- 其余情况创建账户，返回 `created`。
+
+`exists` 和 `unverified` 都不创建，留给用户决定。
+
+### 已配对的手机免扫码加入
+
+手机网关 RPC（`packages/protocol/src/mobile.ts` 白名单）：
+
+```ts
+'mobile.account.enroll': { name: string; publicKey: string; accountId?: string } → { accountPublicKey: string; memberId: string; statements: AccountStatement[] }
+```
+
+- 只有桌面手机网关的 `/rpc` 提供。网页的 `/web/rpc` 和节点网关返回 `unknown_method`。
+- 配对设备 id 由网关按令牌认定，不取自请求参数。
+- 只有管理电脑可以签发。账户层的拒绝不使用 401，避免手机误判为配对失效。
+- 不带 `accountId` 时按公钥沿用或新增手机成员。带 `accountId` 时只登记配对关系，不新增成员，账户不符或没有该成员返回 `not_found`。同一配对换了公钥时撤销旧身份。
+- 手机收到 `account.ready` 后，经当前配对连接重试加入。
+
+### 配对与账户联动
+
+- 管理电脑记录每个手机成员对应的配对 id，最后登记的是正在使用的配对。
+- 移除手机成员时解除它的全部配对。撤销来自另一台管理电脑时，本机收到名单后同样解除。解除失败时保留记录，在名单变化、定时同步和启动时补做。
+- 在本机撤销配对时先解除配对，再处理账户。解除正在使用的配对把手机移出账户，解除更早的配对不影响账户。重新生成证书等于解除全部配对。账户处理失败不影响配对解除，向用户报告。
+- 撤销时间晚于配对时间的手机不能凭旧配对重新加入，重新配对后可以。
+- 账户的串行队列会等待手机网关的队列。反向禁止：手机网关队列内不得调用账户服务，否则互相等待。
 
 ## 6. Android 原生桥
 

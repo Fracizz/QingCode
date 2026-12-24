@@ -196,14 +196,14 @@ Keep QingCode running on the computer. Turning off Hub sharing disconnects the r
 
 With an account, your phone connects straight to the device that holds the project. The computer that created the account can be off.
 
-1. Sign in to a Hub on your main computer, then open **Settings → Mobile access → My devices** and choose **Create account**.
-2. Connect to an SSH host in QingCode, then select **Add to account** next to it. The host must be able to reach the Hub.
-3. Select **Add phone or computer** and scan the join code on Android within five minutes. On another computer, paste the join link in **My devices**.
+1. Sign in to a Hub on your main computer. QingCode creates the account automatically and brings this computer online after system sign-in. If the Hub already has an account, or some computers are offline and it can't tell, no account is created. Follow the prompt to **Settings → Mobile access → My devices** to join or create one yourself.
+2. Connect to an SSH host in QingCode, then select **Add to account** next to it. With several hosts connected, select **Add all**. Hosts must be able to reach the Hub, and they start automatically on boot once added.
+3. Android phones already paired with this computer join automatically when they connect, with no scan needed. For other phones, select **Add phone or computer** and scan the join code within five minutes. On another computer, paste the join link in **My devices**.
 4. On the phone's connections page, tap any project under **My devices** to open it. On the chats or projects page, tap a device name at the top to switch. To use terminals from the phone, allow them first on the computer under **Mobile access → Security**.
 
 The graph at the top of **My devices** shows which phones and computers are connected to each device, and whether they connect directly or through the Hub.
 
-Agents still sign in separately on each device. Only the managing computer can add or remove members, so save its recovery code offline. Safari is not supported.
+Agents still sign in separately on each device. Only the managing computer can add or remove members, so save its recovery code offline. Removing a phone also unpairs it from the managing computer, and revoking it under **Paired devices** also removes it from the account. A phone that leaves the account is not added back automatically. Pair it again or scan a join code to rejoin. Safari is not supported.
 
 ### Pair directly
 

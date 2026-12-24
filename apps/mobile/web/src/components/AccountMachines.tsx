@@ -138,7 +138,7 @@ export function AccountMachines() {
   )
 }
 
-function MachineChip({ conn }: { conn: Connection }) {
+function MachineChip({ conn, paired }: { conn: Connection; paired: boolean }) {
   const current = useApp((s) => s.activeId === conn.id)
   const connected = useApp((s) => s.activeId === conn.id && gatewayAvailable(s))
   const connecting = useConnecting(conn.id)
@@ -154,7 +154,7 @@ function MachineChip({ conn }: { conn: Connection }) {
         if (!current || repair) void activate(conn.id, 'workspace', { restore: false })
       }}>
       <StatusDot tone={repair ? 'danger' : connected ? 'ok' : connecting ? 'warn' : probe === 'online' ? 'ok' : 'muted'} />
-      <span>{connectionName(conn.name)}</span>
+      <span>{paired ? t('{name}（配对）', { name: connectionName(conn.name) }) : connectionName(conn.name)}</span>
     </button>
   )
 }
@@ -169,7 +169,9 @@ export function MachineSwitcher() {
   if (connections.length < 2) return null
   return (<>
     <nav className="qn-machine-switcher" aria-label={t('切换设备')}>
-      {connections.map((conn) => <MachineChip key={conn.id} conn={conn} />)}
+      {connections.map((conn) => <MachineChip key={conn.id} conn={conn}
+        // 同一台电脑可能既在账户里又单独配对，名称相同时标出来。
+        paired={!conn.accountNode && connections.some((item) => item.accountNode && item.name === conn.name)} />)}
     </nav>
     {current && !connected && !connecting && <p className="qn-machine-notice" role="status">
       {t('{name} 未连接，下面是上次的内容。', { name: connectionName(current.name) })}

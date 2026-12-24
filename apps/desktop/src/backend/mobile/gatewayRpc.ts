@@ -44,6 +44,9 @@ function operationReply(method: string, value: unknown): JsonRpcResponse {
   throw new RouterError('protocol', '待发操作响应无效')
 }
 
+/** 已配对手机免扫码加入账户。节点网关不提供。 */
+export type MobileAccountEnroll = (input: { deviceId: string; name: string; publicKey: string; accountId?: string }) => Promise<unknown>
+
 interface MobileRpcOptions {
   router: RouterGateway
   devices: Pick<DeviceStore, 'isPaired'>
@@ -51,6 +54,7 @@ interface MobileRpcOptions {
   terminals: MobileTerminals
   maxBodyBytes: number
   operations?: MobileOperationReceipts
+  accountEnroll?: MobileAccountEnroll
 }
 
 export class MobileRpc {
@@ -199,7 +203,7 @@ export class MobileRpc {
     this.approvals.clear()
   }
 
-  async handle(req: IncomingMessage, res: ServerResponse, deviceId: string): Promise<void> {
+  async handle(req: IncomingMessage, res: ServerResponse, deviceId: string, browser = false): Promise<void> {
     const body = await readJsonBody(req, this.options.maxBodyBytes)
     if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', 'RPC 请求格式不正确')
     const allowed = checkRpcWhitelist(body.method, body.params, body.agent)
@@ -227,6 +231,18 @@ export class MobileRpc {
           queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true,
           // 网关支持终端对话模式（mobile.term.open 带 agent、接管同项目 Agent 终端、上传）。
           agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
+      }
+      if (method === 'mobile.account.enroll') {
+        // 浏览器不能妥善保存账户私钥，只有 App 可以加入。
+        if (!this.options.accountEnroll || browser) throw new RouterError('unknown_method', '电脑不支持从这里加入账户')
+        const input = isRecord(params) ? params : {}
+        const { name, publicKey, accountId } = input
+        if (typeof name !== 'string' || typeof publicKey !== 'string' || publicKey.length > 1024 ||
+            (accountId !== undefined && typeof accountId !== 'string')) throw new RouterError('invalid_params', '参数无效')
+        if (!this.options.devices.isPaired(deviceId)) return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+        return sendJson(res, 200, await this.options.accountEnroll({
+          deviceId, name, publicKey, ...(accountId === undefined ? {} : { accountId }),
+        }))
       }
       if (method === 'mobile.operation.get') {
         if (!this.options.operations) throw new RouterError('unknown_method', '电脑暂不支持待发操作回执')

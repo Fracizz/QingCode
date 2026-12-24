@@ -1,6 +1,6 @@
 import { hostname } from 'node:os'
 import { AccountService } from './account/service'
-import type { AccountHubAccess, AccountTargets } from './account/core'
+import type { AccountHubAccess, AccountPairings, AccountTargets } from './account/core'
 import { createNodeHttp } from './account/nodeClient'
 import { backendConfig } from './config'
 import { RouterError, type BackendRouter } from './router'
@@ -15,10 +15,10 @@ function textParam(params: unknown, field: string): string {
 const flag = (params: unknown, field: string): boolean =>
   (params as Record<string, unknown> | undefined)?.[field] === true
 
-// T61：账户互联（account.*）。只面向桌面渲染进程，手机网关与网页工作台不开放。
+// T61：账户互联（account.*）。只面向桌面渲染进程，网页工作台不开放。手机网关只经 mobile.account.enroll 加入。
 export function registerAccountMethods(
   router: BackendRouter,
-  options: { targets: AccountTargets; hub(): Promise<AccountHubAccess> },
+  options: { targets: AccountTargets; hub(): Promise<AccountHubAccess>; pairings: AccountPairings },
 ): AccountService {
   const service = new AccountService({
     ...options,
@@ -34,6 +34,7 @@ export function registerAccountMethods(
     return service.status()
   })
   router.register('account.create', (params) => service.create(flag(params, 'autostart')))
+  router.register('account.autoCreate', (params) => service.autoCreate(flag(params, 'autostart')))
   router.register('account.join', (params) => service.join(textParam(params, 'code'), flag(params, 'autostart')))
   router.register('account.leave', () => service.leave())
   router.register('account.recoveryCode', () => service.recoveryCode())

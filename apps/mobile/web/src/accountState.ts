@@ -8,11 +8,17 @@ export type AccountUiState = {
   removed: boolean
   /** 扫码、粘贴或深链得到的加入链接，等用户确认 */
   invite: string | null
+  /** 当前电脑通知账户已可用的次数，变化时尝试经配对加入 */
+  ready: number
 }
 
 export const useAccount = create<AccountUiState>(() => ({
-  accountId: null, memberId: null, removed: false, invite: null,
+  accountId: null, memberId: null, removed: false, invite: null, ready: 0,
 }))
+
+export function announceAccountReady(): void {
+  useAccount.setState((state) => ({ ready: state.ready + 1 }))
+}
 
 export function offerAccountInvite(link: string): void {
   useAccount.setState({ invite: link })

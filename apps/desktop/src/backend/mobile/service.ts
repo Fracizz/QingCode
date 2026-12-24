@@ -36,6 +36,7 @@ export type MobileServiceOptions = {
   bindHost?: string
   webRoot?: string
   workbench?: MobileGatewayOptions['workbench']
+  accountEnroll?: MobileGatewayOptions['accountEnroll']
 }
 
 function describeError(err: unknown): string {
@@ -86,6 +87,7 @@ export class MobileService {
       ...(options.bindHost ? { bindHost: options.bindHost } : {}),
       ...(options.webRoot ? { webRoot: options.webRoot } : {}),
       ...(options.workbench ? { workbench: options.workbench } : {}),
+      ...(options.accountEnroll ? { accountEnroll: options.accountEnroll } : {}),
     })
     this.hub = new HubService(this.ready ? this.settings.directory : '', cipher, this.desktopName, this.gateway)
   }

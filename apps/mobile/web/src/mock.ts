@@ -474,6 +474,8 @@ export class MockNativePort implements NativePort {
         return null
       case 'mobile.agents':
         return { ...MOCK_AGENT_SETTINGS, ...this.mobileAccessSettings() }
+      case 'mobile.account.enroll':
+        throw new MockError('not_found', '这台电脑还没有加入账户')
       case 'mobile.agentAuth':
       case 'usageReports.list':
         return {}

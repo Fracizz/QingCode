@@ -11,6 +11,8 @@ import { TooltipProvider } from './primitives'
 vi.mock('../lib/backend', () => ({ call: vi.fn() }))
 vi.mock('../lib/clipboard', () => ({ copyText: vi.fn() }))
 
+const openAccount = vi.fn()
+
 it('opens the GitHub setup guide before Hub sign-in', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
@@ -18,7 +20,7 @@ it('opens the GitHub setup guide before Hub sign-in', async () => {
   const root = createRoot(host)
   vi.mocked(call).mockResolvedValueOnce({ enabled: false, connection: 'disabled' })
   try {
-    await act(async () => root.render(<TooltipProvider><HubSettings /></TooltipProvider>))
+    await act(async () => root.render(<TooltipProvider><HubSettings onOpenAccount={openAccount} /></TooltipProvider>))
     const guide = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('AI 提示词'))
     guide?.click()
     expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/Fracizz/QingCode/blob/test/apps/hub/README.md', '_blank', 'noopener,noreferrer')
@@ -54,7 +56,7 @@ it('copies the same one-time connection information shown in the QR code', async
   })
   const click = (label: string) => Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === label)?.click()
   try {
-    await act(async () => root.render(<TooltipProvider><HubSettings /></TooltipProvider>))
+    await act(async () => root.render(<TooltipProvider><HubSettings onOpenAccount={openAccount} /></TooltipProvider>))
     expect(host.textContent).not.toContain('AI 提示词')
     expect(host.textContent).toContain('Current desktop（本机）')
     expect(host.textContent).toContain('已传输 2.0 KiB')
@@ -100,6 +102,7 @@ it('首次连接手机时三步引导随登录、生成配对信息和配对完�
       case 'mobile.hubLogin':
         signedIn = true
         return status()
+      case 'account.autoCreate': return { result: 'created' }
       case 'mobile.hubStatus': return status()
       case 'mobile.hubDevices': return []
       case 'mobile.devices': return paired ? [{ id: 'new', name: 'Pixel', pairedAt: 1, lastSeenAt: 1, lastIp: 'hub', online: true }] : []
@@ -111,7 +114,7 @@ it('首次连接手机时三步引导随登录、生成配对信息和配对完�
   const current = () => guide()?.querySelector('[aria-current="step"]')?.textContent
   const click = (label: string) => act(async () => Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === label)!.click())
   try {
-    await act(async () => root.render(<TooltipProvider><HubSettings /></TooltipProvider>))
+    await act(async () => root.render(<TooltipProvider><HubSettings onOpenAccount={openAccount} /></TooltipProvider>))
     expect(current()).toContain('粘贴登录码')
     const input = host.querySelector('input')!
     await act(async () => {
@@ -120,6 +123,10 @@ it('首次连接手机时三步引导随登录、生成配对信息和配对完�
     })
     await click('登录')
     expect(current()).toContain('生成配对信息')
+    expect(call).toHaveBeenCalledWith('account.autoCreate', { autostart: true })
+    expect(host.textContent).toContain('已创建「我的设备」账户')
+    await click('打开「我的设备」')
+    expect(openAccount).toHaveBeenCalledOnce()
     await click('生成配对信息')
     expect(current()).toContain('扫码连接')
     paired = true
@@ -127,7 +134,7 @@ it('首次连接手机时三步引导随登录、生成配对信息和配对完�
     expect(guide()?.textContent).toContain('手机连上了')
     expect(current()).toBeUndefined()
     expect(host.textContent!.split('手机连上了')).toHaveLength(2)
-    await act(async () => root.render(<TooltipProvider><HubSettings key="again" /></TooltipProvider>))
+    await act(async () => root.render(<TooltipProvider><HubSettings key="again" onOpenAccount={openAccount} /></TooltipProvider>))
     expect(guide()).toBeNull()
   } finally {
     await act(async () => root.unmount())

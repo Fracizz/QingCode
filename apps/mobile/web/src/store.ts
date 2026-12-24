@@ -105,6 +105,7 @@ import {
   type MobileAgentSettings,
   mobileTerminalView,
 } from './agents'
+import { announceAccountReady } from './accountState'
 import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
 import { useMobilePreferences } from './mobilePreferences'
 import { getWindowNativePort } from './native'
@@ -3345,6 +3346,9 @@ export const useApp = create<AppState>((set, get, api) => {
           }
           set({ agentAuth: {} })
           void get().loadAgentSettings('invalidate')
+          return
+        case 'account.ready':
+          announceAccountReady()
           return
         case 'settings.access':
           void get().loadAgentSettings('invalidate')

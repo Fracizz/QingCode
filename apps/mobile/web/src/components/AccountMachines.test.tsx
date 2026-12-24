@@ -89,3 +89,10 @@ it('只有一台机器时不显示切换条', async () => {
   await act(() => root.render(<MachineSwitcher />))
   expect(host.textContent).toBe('')
 })
+
+it('同一台电脑既在账户里又单独配对时，切换条标出配对的那条', async () => {
+  const { accountNode: _node, ...paired } = { ...work, id: 'p' }
+  useApp.setState({ connections: [paired, work, server] })
+  await act(() => root.render(<MachineSwitcher />))
+  expect(Array.from(host.querySelectorAll('nav button')).map((item) => item.textContent)).toEqual(['工作电脑（配对）', '工作电脑', '开发机'])
+})

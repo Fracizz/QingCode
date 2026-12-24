@@ -60,7 +60,7 @@ export const MOBILE_RPC_METHODS = [
   'usageReports.list', 'plugins.installCcusage', 'plugins.cancelInstall',
   'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read',
   'mobile.queue.put', 'mobile.queue.status', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.operation.get',
-  'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
+  'mobile.account.enroll', 'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
 ] as const
 
 export type MobileOperationReceipt =

@@ -509,6 +509,7 @@ export function MobileSettings() {
                 <p className="text-ui-sm text-qn-muted">
                   {t('「完整工作台」让设备在浏览器中使用桌面界面，可执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的电脑开启，并使用 HTTPS 地址访问。')}
                 </p>
+                <p className="text-ui-sm text-qn-muted">{t('撤销手机时，也会把它移出「我的设备」。')}</p>
                 <ul className="space-y-1.5">
                   {devices.map((device) => (
                     <li key={device.id} className="flex items-center gap-3 rounded-lg bg-qn-fg/[0.04] px-3 py-2">
@@ -594,7 +595,7 @@ export function MobileSettings() {
             <RouteNote action={t('改用直连')} onSwitch={() => setTab('settings')}>
               {t('Hub 适合手机不在电脑身边时使用，无需再设置直连。直连和 Hub 选一种配对即可，配对信息不能混用。')}{devices.length > 0 && ` ${t('已用直连配对的手机，再导入一次这里的配对信息即可改走 Hub。')}`}
             </RouteNote>
-            {tab === 'hub' && <HubSettings />}
+            {tab === 'hub' && <HubSettings onOpenAccount={() => setTab('account')} />}
           </TabsContent>
           <TabsContent value="account" className="space-y-4">
             {tab === 'account' && <AccountSettings onOpenHub={() => setTab('hub')} />}

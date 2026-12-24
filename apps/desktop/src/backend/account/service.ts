@@ -1,7 +1,7 @@
 // 账户功能的入口：串行化变更，响应连接与 daemon 事件，定时同步，汇总状态。
-import { ACCOUNT_MAX_STATEMENTS } from '@qn/protocol'
+import { ACCOUNT_MAX_STATEMENTS, type AccountEnrollResult } from '@qn/protocol'
 import { isDeepStrictEqual } from 'node:util'
-import type { AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, DirectTarget, Target } from '../../shared/backendApi'
+import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, DirectTarget, Target } from '../../shared/backendApi'
 import { onProjectsWritten } from '../projectStore'
 import { RouterError } from '../router'
 import { mobileDirectory, onMobileSettingsWritten } from '../mobile/settings'
@@ -63,6 +63,8 @@ export class AccountService {
       if (await this.core.current()) await this.projects.guard()
       await this.reconcile()
     })
+    // 上次可能在解除配对前就退出了。
+    this.background(() => this.dropRevokedPhones())
   }
 
   dispose(): void {
@@ -156,8 +158,11 @@ export class AccountService {
     const next = this.publishing.then(async () => {
       const status = await this.status()
       if (isDeepStrictEqual(status, this.published)) return
+      const previous = this.published
       this.published = status
       this.deps.router.emit('account.changed', status)
+      // 账户刚可用时通知已连接的手机，不必等它们下次重连才加入。
+      if (status.state === 'manager' && previous?.state !== 'manager') this.deps.router.emit('account.ready', {})
     })
     this.publishing = next.catch(() => undefined)
     return next
@@ -207,6 +212,25 @@ export class AccountService {
     return this.change(() => this.members.create(autostart))
   }
 
+  async autoCreate(autostart = false): Promise<{ result: AccountAutoCreateResult }> {
+    let result: AccountAutoCreateResult = 'joined'
+    await this.change(async () => { result = await this.members.autoCreate(autostart) })
+    return { result }
+  }
+
+  /** 手机网关转来的已配对手机。 */
+  async enrollPhone(input: { deviceId: string; name: string; publicKey: string; accountId?: string }): Promise<AccountEnrollResult> {
+    const result = await this.serial(() => this.members.enrollPhone(input))
+    this.background(() => this.publish())
+    return result
+  }
+
+  /** 配对已在本机解除，随之收回账户里的访问权。 */
+  async pairingsRevoked(deviceIds: readonly string[]): Promise<void> {
+    await this.serial(() => this.members.pairingsRevoked(deviceIds))
+    this.background(() => this.publish())
+  }
+
   join(code: unknown, autostart = false): Promise<AccountStatus> {
     if (typeof code !== 'string' || !code.trim() || code.length > 16_384) {
       throw new RouterError('invalid_params', '请粘贴加入链接或恢复码')
@@ -253,6 +277,11 @@ export class AccountService {
     })
   }
 
+  /** 失败时记录仍在，下次名单变化、定时同步或启动时再试。 */
+  private dropRevokedPhones(): Promise<void> {
+    return this.serial(() => this.members.dropRevokedPhones()).catch(() => undefined)
+  }
+
   private reconcile(): Promise<void> {
     const next = this.reconciling.then(() => reconcileAutoTargets(this.core))
     this.reconciling = next.catch(() => undefined)
@@ -272,6 +301,7 @@ export class AccountService {
         this.projects.forget()
       })
     }
+    await this.dropRevokedPhones()
     await this.reconcile()
     // 名单一变就带给其他节点；没有新内容时合并不再触发，自然收敛。
     await this.syncer.rosterAll()
@@ -349,6 +379,7 @@ export class AccountService {
     if (!await this.core.current()) return
     await this.syncer.refreshHubOnline()
     await this.syncer.rosterAll()
+    await this.dropRevokedPhones()
     await this.reconcile()
     await Promise.allSettled([...this.ready].flatMap((id) => [this.projects.sync(id), this.syncer.pushPrefs(id)]))
     await this.publish()

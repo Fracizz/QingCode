@@ -15,7 +15,7 @@ import { defaultAppSettings } from '../settings/appSettings'
 import { BackendRouter, RouterError, type WirePort } from '../router'
 import type { SecretCipher } from '../secretStore'
 import { loadOrCreateCertificate, type MobileCertificate } from './cert'
-import { MobileGateway } from './gateway'
+import { MobileGateway, type MobileGatewayOptions } from './gateway'
 import type { GatewayEvent } from './gatewayEvents'
 import { MAX_REQUEST_BYTES } from './gatewayHttp'
 import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, mobileAgentsFromSettings, mobileEventFromRouter, mobileTurnParams, parseBearerToken } from './gatewayPolicy'
@@ -80,6 +80,7 @@ let handleCodexRequest: ((params: BackendParams<'codex.send'>) => void) | undefi
 let handleProjectRead: ((params: Record<string, unknown>) => unknown) | undefined
 let handleAgentReplay: ((params: Record<string, unknown>) => unknown) | undefined
 let readPairingCode: (() => Promise<string>) | undefined
+const accountEnroll = vi.fn<NonNullable<MobileGatewayOptions['accountEnroll']>>()
 
 function httpsOptions(
   path: string,
@@ -299,6 +300,7 @@ async function startGatewayFixture() {
     webPushDirectory: directory,
     operationDirectory: join(directory, 'operations'),
     workbench: { root: workbenchRoot, createSession: () => ({ attach: () => undefined, dispose: disposeWorkbench }) },
+    accountEnroll,
   })
   await gateway.start(0, certificate)
   port = gateway.boundPort ?? 0
@@ -2123,6 +2125,86 @@ describe('手机网关 HTTPS 集成', () => {
       gateway?.setTerminalEnabled(false)
     }
   }, 20_000)
+
+  it('已配对的 App 经 /rpc 加入账户，设备身份只按令牌认定', async () => {
+    const { token, device } = await deviceStore.add({ name: '手机', ip: '127.0.0.1' })
+    const enroll = (params: unknown, bearer = token) =>
+      requestJson('/rpc', 'POST', { method: 'mobile.account.enroll', params }, bearer)
+    const joined = { accountPublicKey: 'key', memberId: 'member', statements: [] }
+    accountEnroll.mockReset().mockResolvedValue(joined)
+
+    const reply = await enroll({ name: 'Pixel', publicKey: 'pk', deviceId: '别人的设备' })
+    expect(reply.status).toBe(200)
+    expect(reply.json()).toEqual(joined)
+    expect(accountEnroll).toHaveBeenLastCalledWith({ deviceId: device.id, name: 'Pixel', publicKey: 'pk' })
+    expect((await enroll({ name: 'Pixel', publicKey: 'pk', accountId: 'acc' })).status).toBe(200)
+    expect(accountEnroll).toHaveBeenLastCalledWith({ deviceId: device.id, name: 'Pixel', publicKey: 'pk', accountId: 'acc' })
+
+    accountEnroll.mockClear()
+    for (const params of [
+      undefined, {}, { name: 'Pixel' }, { publicKey: 'pk' }, { name: 1, publicKey: 'pk' },
+      { name: 'Pixel', publicKey: 'p'.repeat(1025) }, { name: 'Pixel', publicKey: 'pk', accountId: 1 },
+    ]) {
+      const invalid = await enroll(params)
+      expect(invalid.status).toBe(400)
+      expect(invalid.json()).toMatchObject({ error: { code: 'invalid_params' } })
+    }
+    expect(accountEnroll).not.toHaveBeenCalled()
+
+    // 账户层拒绝时不能回 401，否则手机会当成配对失效。
+    accountEnroll.mockRejectedValueOnce(new RouterError('forbidden', '只有管理电脑可以执行此操作'))
+    expect((await enroll({ name: 'Pixel', publicKey: 'pk' })).status).toBe(403)
+
+    accountEnroll.mockClear()
+    await deviceStore.revoke(device.id)
+    gateway?.disconnectDevice(device.id)
+    expect((await enroll({ name: 'Pixel', publicKey: 'pk' })).status).toBe(401)
+    expect(accountEnroll).not.toHaveBeenCalled()
+  })
+
+  it('浏览器入口和未提供账户功能的网关都不能加入账户', async () => {
+    const body = { method: 'mobile.account.enroll', params: { name: '浏览器', publicKey: 'pk' } }
+    const origin = 'https://qingcode.example.test'
+    const host = { Host: 'qingcode.example.test', Origin: origin }
+    accountEnroll.mockReset()
+    gateway?.setWebOrigin(origin)
+    try {
+      const paired = await requestJson('/web/session', 'POST', { code: PAIR_CODE, deviceName: '浏览器' }, undefined, host)
+      expect(paired.status).toBe(200)
+      const web = { ...host, Cookie: paired.headers['set-cookie']![0]!.split(';')[0]!,
+        'X-QingCode-Device': (paired.json() as { id: string }).id }
+      const reply = await requestJson('/web/rpc', 'POST', body, undefined, web)
+      expect(reply.json()).toMatchObject({ ok: false, error: { code: 'unknown_method' } })
+    } finally {
+      gateway?.setWebOrigin('')
+    }
+
+    const bare = new MobileGateway({
+      router, devices: deviceStore, getPairingCode: async () => PAIR_CODE, desktopName: '节点',
+      version: '0.0.1', bindHost: '127.0.0.1',
+    })
+    await bare.start(0, certificate!)
+    try {
+      const { token } = await deviceStore.add({ name: '手机', ip: '127.0.0.1' })
+      const reply = await requestJson('/rpc', 'POST', body, token, {}, undefined, bare.boundPort!)
+      expect(reply.json()).toMatchObject({ ok: false, error: { code: 'unknown_method' } })
+    } finally {
+      await bare.stop()
+    }
+    expect(accountEnroll).not.toHaveBeenCalled()
+  })
+
+  it('账户可用时通知已连接的手机', async () => {
+    const { token } = await deviceStore.add({ name: '手机', ip: '127.0.0.1' })
+    const stream = openEventStream(token, (event) => event.name === 'account.ready')
+    try {
+      await stream.ready
+      router.emit('account.ready', {})
+      await expect(stream.event).resolves.toEqual({ name: 'account.ready', payload: {} })
+    } finally {
+      stream.close()
+    }
+  })
 
   it('Hub 独立监听只接受原生 TLS，临时码轮换、超时和并发消费不影响局域网', async () => {
     const current = gateway!
