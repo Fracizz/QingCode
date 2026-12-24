@@ -7,7 +7,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Component
 import { GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Plus, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, subagentAvatars, t, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, subagentAvatars, t, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -192,13 +192,16 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   })
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
   const canContinue = canSendAfterInterruption(view, queueHead)
+  const resendAgent = chat?.agent
+  const resend = useMemo(() => resendAgent && interruptedResend(resendAgent, view), [resendAgent, view])
   const continueAction = useMemo(() => interrupted && chat ? {
     disabled: offline || sendPending || !!side?.ending || !canContinue || compacting || approvals.length > 0,
     onClick: () => void questions.guard(() => {
       scrollToBottom()
-      return send(t('继续'), { ...chat, sideKey: ownerKey })
+      return resend ? send(resend.text, { ...chat, sideKey: ownerKey, input: resend.input })
+        : send(t('继续'), { ...chat, sideKey: ownerKey })
     }),
-  } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey, questions.guard])
+  } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey, questions.guard, resend])
   const revisions = useMemo(() => messageRevisionModes(view, capabilities, !side?.forked), [view, capabilities, side?.forked])
   const draftModel = useModels((state) => sideOpen && side && !sideThreadId
     ? side.draftModel ?? prefsFor(state, side.targetId, side.agent, side.parentThreadId) : undefined)

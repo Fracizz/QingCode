@@ -84,7 +84,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const currentContext = useMessageFileContext()
   const context = attachmentContext ?? currentContext
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
-  const addedPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
+  const editPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills, item.images?.length, item.imageNames)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
@@ -94,7 +94,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const images = item.images ?? []
   const visible = images.flatMap((src, index) => src.startsWith('data:image/')
     ? [{ src, name: parsed.images[index] ?? embeddedImageName(src, index) }] : [])
-  const named = images.flatMap((path, index) => path.startsWith('data:image/')
+  const removedImages = edit?.removedImages ?? []
+  const named = images.flatMap((path, index) => path.startsWith('data:image/') || removedImages.includes(index)
     ? [] : [{ path, name: parsed.images[index] ?? basename(path) }])
   const fileAction = (path: string) => {
     if (!context) return undefined
@@ -118,10 +119,35 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const parts = sentMessageParts(parsed.text, skills, item.answeredQuestions)
   const draft = edit === null ? null : joinDraftQuotes(edit.quotes, edit.body, skills)
   const addedImages = edit?.addedImages ?? []
-  const revision = draft === null ? null : editUserMessage(item, draft, undefined, addedImages)
+  const revision = draft === null ? null : editUserMessage(item, draft, edit?.removedImages, addedImages)
+  const imageNames = userImageNames(item)
+  // 原图与新加的图片一起列在编辑框内，表明会随消息重发。只有路径的图片仍显示在上方。
+  const editImages: { key: string; index?: number; name: string; dataUrl?: string; size: number; open?: () => void }[] = edit === null ? [] : [
+    ...images.flatMap((src, index) => {
+      if (removedImages.includes(index)) return []
+      const key = `original-${index}`
+      const name = imageNames[index]!
+      return src.startsWith('data:image/')
+        ? [{ key, index, name, dataUrl: src, size: Math.floor((src.length - src.indexOf(',') - 1) * 3 / 4), open: () => editPreviewTriggers.current.get(key)?.click() }]
+        : [{ key, index, name, size: 0, open: fileAction(src)?.open }]
+    }),
+    ...addedImages.map(({ name, dataUrl, file }) => {
+      const key = `added-${name}`
+      return { key, name, dataUrl, size: file.size, open: () => editPreviewTriggers.current.get(key)?.click() }
+    }),
+  ]
+  const changeBody = (next: string) => {
+    if (!edit) return
+    // 与输入框一致：删掉最后一个标签，同时移除它代表的图片。
+    const gone = editImages.flatMap(({ index, name }) => {
+      const label = attachmentReferenceText(name)
+      return index !== undefined && edit.body.includes(label) && !next.includes(label) ? [index] : []
+    })
+    setBody(next, gone.length ? [...removedImages, ...gone] : undefined)
+  }
   const { editor: paste } = useRevisionImages({
-    addImages, names: userImageNames(item),
-    read: imageSupport && ((files) => readRevisionImages(files, imageSupport, images.length + addedImages.length)),
+    addImages, names: imageNames,
+    read: imageSupport && ((files) => readRevisionImages(files, imageSupport, editImages.length)),
   })
   const hasText = Boolean(revision?.text.trim())
   const canSave = Boolean(onEdit && revision && !edit?.readingImages?.length && (hasText || revision.attachments.length))
@@ -168,7 +194,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     if (!onEdit || draft === null || !revision || !canSave || saving) return
     const input: UserInput[] = [...revision.attachments]
     if (hasText) input.unshift({ type: 'text', text: revision.text, text_elements: [] })
-    await submit(() => addedImages.length ? onEdit(draft, input, undefined, addedImages) : onEdit(draft, input))
+    await submit(() => addedImages.length ? onEdit(draft, input, edit?.removedImages, addedImages)
+      : removedImages.length ? onEdit(draft, input, removedImages) : onEdit(draft, input))
   }
 
   const onRevisionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -195,7 +222,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       else if (event.target instanceof HTMLTextAreaElement) {
         const area = event.target
         area.setRangeText('\n', area.selectionStart, area.selectionEnd, 'end')
-        setBody(area.value)
+        changeBody(area.value)
       }
     }
   }
@@ -205,7 +232,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
       {!item.pendingSteer && item.steering && <span className="text-ui-sm text-qn-muted">
         {item.steering === 'nextTurn' ? t('引导 · 下一轮') : t('引导 · 当前轮')}
       </span>}
-      {visible.length > 0 && (
+      {!editing && visible.length > 0 && (
         <div className="flex max-w-[80%] flex-wrap justify-end gap-2">
           <ImagePreviewGroup>
             {visible.map(({ src, name }, index) => (
@@ -274,14 +301,17 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
                 </label>
               </div>
             ))}
-            {addedImages.length > 0 && <ImagePreviewGroup>
+            {editImages.some(({ dataUrl }) => dataUrl) && <ImagePreviewGroup>
               <div className="mb-2 flex flex-wrap gap-2 px-1 pt-1.5">
-                {addedImages.map(({ name, dataUrl, file }) => (
-                  <ImageAttachmentChip key={name} item={{ id: name, kind: 'image', name, size: file.size, dataUrl }}
-                    onRemove={() => { if (!saving) setBody(removePlaceholder(attachmentDraftText(edit.body, [{ name }]), name)) }}
+                {editImages.map(({ key, index, name, dataUrl, size }) => dataUrl && (
+                  <ImageAttachmentChip key={key} item={{ id: key, kind: 'image', name, size, dataUrl }}
+                    onRemove={() => {
+                      if (!saving) setBody(removePlaceholder(attachmentDraftText(edit.body, [{ name }]), name),
+                        index === undefined ? undefined : [...removedImages, index])
+                    }}
                     previewButtonRef={(button) => {
-                      if (button) addedPreviewTriggers.current.set(name, button)
-                      else addedPreviewTriggers.current.delete(name)
+                      if (button) editPreviewTriggers.current.set(key, button)
+                      else editPreviewTriggers.current.delete(key)
                     }} />
                 ))}
               </div>
@@ -289,15 +319,13 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
             <RevisionEditor
               autoFocus
               paste={paste}
-              images={addedImages.map(({ name }) => ({
-                name, label: t('预览 {name}', { name }), open: () => addedPreviewTriggers.current.get(name)?.click(),
-              }))}
+              images={editImages.map(({ name, open }) => ({ name, label: t('预览 {name}', { name }), open }))}
               label={t('编辑已发送的消息')}
               className="qn-message-edit rounded-md px-1 font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7]"
               value={edit.body}
               skills={skillTokens}
               disabled={saving}
-              onChange={setBody}
+              onChange={changeBody}
               onKeyDownCapture={onRevisionKeyDown}
             />
             {editNote && <div className="px-1 text-ui-sm text-qn-muted">{editNote}</div>}

@@ -699,6 +699,12 @@ button:disabled {
     padding: 8px 16px;
   }
 
+  /* 安静变体：平时无底色，悬停和按下沿用次要按钮的底色，用于跟在文字或状态后的操作。 */
+  .qn-button-quiet:not(:hover, :active, [aria-expanded="true"], [aria-pressed="true"]),
+  .qn-button-quiet:disabled {
+    background: transparent;
+  }
+
   .qn-button-danger {
     background: var(--color-qn-danger-button);
     color: var(--color-qn-danger-button-text);

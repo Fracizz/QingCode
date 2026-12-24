@@ -1323,6 +1323,10 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenLastCalledWith('first', '拉取代码', [image], 'append')
     expect(host.querySelector<HTMLTextAreaElement>('.qn-composer textarea')?.value).toBe('另一条草稿')
+    // Claude 没有输出就中断时，原消息可能没有保存，继续会连同图片重发。
+    await act(() => useApp.setState({ sending: false }))
+    await act(() => continueButton()?.click())
+    expect(send).toHaveBeenLastCalledWith('拉取代码', [image], false, 'queue', { keepDraft: true })
   } finally {
     copyError.mockRestore()
     await act(() => root.unmount())

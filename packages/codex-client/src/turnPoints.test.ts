@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
-import { branchPoint, canReviseMessage, interruptedContinueUserId, interruptedTurnUserId, messageRevisionModes, turnOpeningMessages, withoutContinuePrompts } from './turnPoints'
+import { branchPoint, canReviseMessage, interruptedContinueUserId, interruptedResend, interruptedTurnUserId, messageRevisionModes, turnOpeningMessages, withoutContinuePrompts } from './turnPoints'
 
 const user = (id: string, extra: Partial<Extract<ItemView, { kind: 'user' }>> = {}): ItemView =>
   ({ kind: 'user', id, text: id, ...extra })
@@ -89,6 +89,26 @@ describe('停止后的继续消息', () => {
     expect(interruptedContinueUserId({ ...view, activity: 'failed' })).toBeUndefined()
     expect(interruptedContinueUserId({ ...view, turns: [...turns, stopped('unknown')] })).toBeUndefined()
     expect(interruptedContinueUserId({ ...view, turns: undefined, items: [user('u1'), agent('a1'), user('bad', { sendError: 'failed' })] })).toBe('u1')
+  })
+
+  it('Claude 没有任何输出就中断时重发原消息和图片，已有输出或其他 Agent 仍发继续', () => {
+    const image = { type: 'image' as const, url: 'data:image/png;base64,cG5n' }
+    const ask = user('u1', { text: '[image.png] 看这里', images: [image.url], inputExtras: [image] })
+    const view: ThreadView = {
+      id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
+      items: [ask], turns: [stopped('one', 'u1')],
+    }
+    const text = { type: 'text', text: '[image.png] 看这里', text_elements: [] }
+    const resend = { text: '[image.png] 看这里', attachments: [image], input: [text, image] }
+    expect(interruptedResend('claude', view)).toEqual(resend)
+    expect(interruptedResend('codex', view)).toBeUndefined()
+    expect(interruptedResend('pi', view)).toBeUndefined()
+    const resumed = { ...view, items: [ask, user('c1', { text: '继续' })], turns: [stopped('one', 'u1'), stopped('two', 'c1')] }
+    expect(interruptedResend('claude', resumed)).toEqual(resend)
+    expect(interruptedResend('claude', { ...view, items: [ask, agent('a1')], turns: [stopped('one', 'u1', 'a1')] })).toBeUndefined()
+    const thinking: ItemView = { kind: 'reasoning', id: 'r1', summary: '', streaming: false }
+    expect(interruptedResend('claude', { ...view, items: [ask, thinking], turns: [stopped('one', 'u1', 'r1')] })).toBeUndefined()
+    expect(interruptedResend('claude', { ...view, status: 'running' })).toBeUndefined()
   })
 
   it.each(['claude', 'codex', 'pi'] as const)('%s 中断首轮、临时会话与普通会话的编辑方式', (kind) => {

@@ -539,6 +539,48 @@ it('编辑已发送的消息时可粘贴图片，标签插入光标处，读完�
   }
 })
 
+it.each([
+  { name: '不改图片时连同原图重发', edit: undefined, text: '[image.png] 看这里', kept: true },
+  { name: '移除缩略图后不再发送原图', edit: 'chip', text: '看这里', kept: false },
+  { name: '删掉标签后不再发送原图', edit: 'label', text: '看这里', kept: false },
+])('编辑带图消息时在编辑框内显示原图，$name', async ({ edit, text, kept }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onEdit = vi.fn().mockResolvedValue(true)
+  const url = 'data:image/png;base64,cG5n'
+  const image = { type: 'image', url } as const
+  try {
+    await act(() => root.render(<TooltipProvider><MessageItem item={{ kind: 'user', id: 'with-image', text: '[image.png] 看这里',
+      images: [url], inputExtras: [image] }} onEdit={onEdit} /></TooltipProvider>))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    // 缩略图移入编辑框，不在上方重复显示。
+    expect(host.querySelectorAll(`img[src="${url}"]`)).toHaveLength(1)
+    expect(host.querySelector(`form img[src="${url}"]`)).not.toBeNull()
+    expect(host.querySelector('form [data-composer-reference="[image.png]"]')).not.toBeNull()
+    if (edit === 'chip') await act(() => host.querySelector<HTMLButtonElement>('[aria-label="移除 image.png"]')!.click())
+    if (edit === 'label') {
+      const area = host.querySelector('textarea')!
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text)
+        area.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    expect(host.querySelectorAll(`img[src="${url}"]`)).toHaveLength(kept ? 1 : 0)
+    await act(() => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    const input = { type: 'text', text, text_elements: [] }
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(...(kept ? [text, [input, image]] : [text, [input], [0]]))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
 it('编辑重发在参数原位展示重复技能，删除最后一个标签后移除技能输入', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')

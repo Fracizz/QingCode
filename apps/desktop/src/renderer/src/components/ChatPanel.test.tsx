@@ -1173,7 +1173,10 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(send).not.toHaveBeenCalled()
     await act(() => useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } }))
     await act(() => continueButtons()[0]?.click())
-    expect(send).toHaveBeenCalledExactlyOnceWith('继续', { targetId, agent, threadId: view.id })
+    // Claude 没有输出就中断时，原消息可能没有保存，继续会连同附件重发。
+    expect(send).toHaveBeenCalledExactlyOnceWith(...(agent === 'claude'
+      ? ['第二轮', { targetId, agent, threadId: view.id, input: [{ type: 'text', text: '第二轮', text_elements: [] }, attachment] }]
+      : ['继续', { targetId, agent, threadId: view.id }]))
     expect(input.value).toBe('未发送的草稿')
     await act(() => setView({ ...view,
       items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }],

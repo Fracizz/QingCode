@@ -140,7 +140,7 @@ describe('排序与隐藏', () => {
 describe('树状态', () => {
   it('展开/折叠/全部折叠与持久化集合', () => {
     let tree = createTreeState()
-    expect(tree.showHidden).toBe(false)
+    expect(tree.showHidden).toBe(true)
     expect(isExpanded(tree, '/root/src')).toBe(false)
     tree = toggleExpanded(tree, '/root/src')
     tree = toggleExpanded(tree, '/root/src/lib')
@@ -148,11 +148,11 @@ describe('树状态', () => {
     tree = toggleExpanded(tree, '/root/src')
     expect(tree.expanded).toEqual(['/root/src/lib'])
     expect(collapseAll(tree).expanded).toEqual([])
-    expect(setShowHidden(tree, true).showHidden).toBe(true)
+    expect(setShowHidden(tree, false).showHidden).toBe(false)
   })
 
   it('目录加载中/错误/就绪三种状态的可见行', () => {
-    let tree: TreeState = createTreeState()
+    let tree: TreeState = createTreeState(false)
     expect(visibleRows(tree, '/root')).toMatchObject([{ kind: 'placeholder', message: '尚未加载' }])
 
     tree = setDirLoading(tree, '/root')

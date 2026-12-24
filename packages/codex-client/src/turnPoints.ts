@@ -1,5 +1,7 @@
 // 按用户消息定位轮次：文件回滚与编辑重发共用。
 
+import type { AgentKind } from '../../protocol/src/messages'
+import type { UserInput } from './codex-types'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
 import { CodexRpcError } from './rpc'
 import { t } from '../../protocol/src/i18n'
@@ -81,6 +83,25 @@ export function interruptedContinueUserId(view: ThreadView | undefined): string 
     if (!previous) return first.id
     turn = previous
   }
+}
+
+export type InterruptedResend = { text: string; attachments: UserInput[]; input: UserInput[] }
+
+/**
+ * Claude 刚收到消息就被中断时，会话记录里可能没有这条消息，只发"继续"它看不到原文和图片。
+ * 中断后没有任何输出时，返回原消息供"继续"重发。已有输出说明消息已保存，仍发"继续"。
+ */
+export function interruptedResend(agent: AgentKind, view: ThreadView | undefined): InterruptedResend | undefined {
+  if (agent !== 'claude') return
+  const id = interruptedContinueUserId(view)
+  const index = id === undefined ? -1 : view!.items.findIndex((item) => item.id === id)
+  const item = view?.items[index]
+  if (item?.kind !== 'user' || item.answeredQuestions) return
+  if (!view!.items.slice(index + 1).every((later) => later.kind === 'notice' || isContinuePrompt(later))) return
+  const attachments: UserInput[] = [...item.inputExtras ?? []]
+  if (!item.text.trim() && !attachments.length) return
+  const input: UserInput[] = item.text.trim() ? [{ type: 'text', text: item.text, text_elements: [] }, ...attachments] : attachments
+  return { text: item.text, attachments, input }
 }
 
 /**

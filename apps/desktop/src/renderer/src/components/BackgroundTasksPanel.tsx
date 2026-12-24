@@ -155,17 +155,29 @@ function BackgroundTaskDetails({ state, task, active }: {
   const canStop = state.connected && active && !finished && !stopping && !state.busy
   const showConfirmation = confirming && canStop
   return <div className="space-y-2 text-ui-sm">
-    <div className="flex items-center justify-between gap-2">
-      <h3 className="font-semibold">{t('后台任务详情')}</h3>
+    <div className="flex items-start justify-between gap-2">
+      <h3 className="min-w-0 whitespace-pre-wrap wrap-anywhere pt-0.5 font-semibold" dir="auto">{task.description || task.id}</h3>
       <PopoverClose asChild>
         <IconButton label={t('关闭')} size="sm" tooltip={false}><X size={14} aria-hidden /></IconButton>
       </PopoverClose>
     </div>
-    <p className="whitespace-pre-wrap wrap-anywhere" dir="auto">{task.description || task.id}</p>
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex min-h-7 flex-wrap items-center gap-1.5">
       <Badge>{backgroundTaskTypeLabel(task.type)}</Badge>
       <span role="status"><Badge tone={tone}>{label}</Badge></span>
+      {active && !finished && state.stopTask && !showConfirmation && <button type="button"
+        className="qn-button-subtle qn-button-quiet qn-button-sm -mr-1 ml-auto inline-flex items-center gap-1.5 text-qn-danger"
+        disabled={!canStop} onClick={() => setConfirming(true)}>
+        <Square size={12} aria-hidden />{stopping ? t('正在停止…') : t('停止任务')}
+      </button>}
     </div>
+    {showConfirmation && <div className="flex flex-wrap items-center justify-end gap-2 rounded-lg bg-qn-elevated px-2.5 py-2">
+      <p className="mr-auto">{t('停止这项后台任务？')}</p>
+      <button type="button" className="qn-button-subtle qn-button-sm" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
+      <button type="button" className="qn-button qn-button-danger qn-button-sm" onClick={() => {
+        setConfirming(false)
+        void state.stopTask?.(task)
+      }}>{t('确认停止')}</button>
+    </div>}
     <div className="space-y-0.5">
       <p className="text-ui-xs text-qn-muted">{t('最近进展')}</p>
       <p className="whitespace-pre-wrap wrap-anywhere">{progress || t('尚未收到任务进展')}</p>
@@ -185,21 +197,6 @@ function BackgroundTaskDetails({ state, task, active }: {
           state.choose(null)
           state.onTerminal?.()
         }}>{t('前往终端')}</button>
-      </div>
-    </div>}
-    {active && !finished && state.stopTask && <div className="space-y-2 border-t border-qn-border pt-2">
-      {showConfirmation && <p>{t('停止这项后台任务？')}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        {showConfirmation ? <>
-          <button type="button" className="qn-button-subtle" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
-          <button type="button" className="qn-button qn-button-danger" onClick={() => {
-            setConfirming(false)
-            void state.stopTask?.(task)
-          }}>{t('确认停止')}</button>
-        </> : <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 text-qn-danger"
-          disabled={!canStop} onClick={() => setConfirming(true)}>
-          <Square size={12} aria-hidden />{stopping ? t('正在停止…') : t('停止任务')}
-        </button>}
       </div>
     </div>}
   </div>

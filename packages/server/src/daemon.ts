@@ -56,6 +56,7 @@ import { isOlderBuild, type BuildInfo } from './versionOrder'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
 import { createWorktreeHandlers } from './workspace/git/worktree'
+import { nativeAgentCwd } from './workspace/paths'
 import { terminalManager } from './terminal/index'
 import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
@@ -909,9 +910,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         const agent = parsed.agent ?? 'codex'
         let msg = asRecord(parsed.msg)
-        // 同一个桥同时服务 SDK 和终端两种客户端，由 daemon 标明按哪种方式列技能，不采信客户端自带的值。
-        if (agent === 'claude' && msg?.method === 'skills/list') {
-          msg = { ...msg, params: { ...asRecord(msg.params), qingcodeTerminal: !session.claudeSdk } }
+        if (msg?.method === 'skills/list') {
+          const params = asRecord(msg.params)
+          msg = { ...msg, params: {
+            ...params,
+            // SSH 项目可能保存 `/D:/code/repo`，不转成本机路径就读不到项目技能，只剩用户级技能。
+            ...(Array.isArray(params?.cwds)
+              ? { cwds: params.cwds.map((cwd: unknown) => typeof cwd === 'string' ? nativeAgentCwd(cwd) : cwd) } : {}),
+            // 同一个桥同时服务 SDK 和终端两种客户端，由 daemon 标明按哪种方式列技能，不采信客户端自带的值。
+            ...(agent === 'claude' ? { qingcodeTerminal: !session.claudeSdk } : {}),
+          } }
         }
         const turn = isJsonRpcRequest(msg) ? turnLogFields(msg) : undefined
         if (isJsonRpcRequest(msg)) attention.submitting(agent, session.id, msg)

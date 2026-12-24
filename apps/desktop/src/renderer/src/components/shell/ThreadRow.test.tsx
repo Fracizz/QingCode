@@ -718,6 +718,31 @@ it.each([false, true])('终端占位行只能关闭终端（工作中=%s 时先�
   }
 })
 
+it.each(['codex', 'claude', 'pi'] as const)('终端标记排在时间之前，没有终端时不留空位（%s）', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useAgentTerminals.getState()
+  const thread: ThreadSummary = { id: 'linked', title: '对话', preview: '', cwd: '/project', updatedAt: Date.now(), agent }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const time = () => [...host.querySelectorAll('[aria-hidden="true"]')].find((node) => node.textContent === '刚刚')!
+  try {
+    useAgentTerminals.setState({ links: {} })
+    await act(() => root.render(<TooltipProvider><ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} /></TooltipProvider>))
+    // 时间与 Agent 图标直接相邻，中间没有占位元素。
+    expect(time().nextElementSibling).toBe(time().parentElement!.lastElementChild)
+    expect(time().className).not.toContain('min-w-')
+    await act(() => useAgentTerminals.setState({ links: { local: { [threadKey(agent, 'linked')]: { termId: 'term', cwd: thread.cwd } } } }))
+    expect(time().previousElementSibling!.querySelector('[aria-label="正在终端中运行"]')).toBeTruthy()
+    expect(time().nextElementSibling).toBe(time().parentElement!.lastElementChild)
+    expect(time().className).toContain('min-w-')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useAgentTerminals.setState(original, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each([false, true])('会话行可仅关闭终端并保留对话（工作中=%s 时先确认）', async (busy) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useAgentTerminals.getState()

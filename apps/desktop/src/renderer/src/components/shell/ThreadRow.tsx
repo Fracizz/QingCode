@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
@@ -82,6 +82,10 @@ function ThreadStatusIcon({ status, label }: { status: ThreadRowStatus | 'idle';
 const ROW_AGENT_CLASS = 'saturate-50 group-hover/thread-row:saturate-100 group-has-[>button[aria-current]]/thread-row:saturate-100'
 // 行内操作（悬停、键盘聚焦、菜单打开）出现时让位的行尾元素。
 const HIDE_ON_ROW_ACTIONS = 'group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden'
+
+// 时间前有标记时按「59 分钟」/「59m」留最小宽度，标记在各行间对齐；没有标记的行不占这份空间。
+const rowTimeClass = (marked: boolean) => cn('shrink-0 text-right text-[length:calc(var(--qn-session-font-size)_-_1px)] tabular-nums',
+  marked && (getLocale() === 'en' ? 'min-w-[2.2em]' : 'min-w-[3.4em]'), HIDE_ON_ROW_ACTIONS)
 
 // 所有会话行共用一个每分钟触发的时钟，避免每行各开一个定时器。
 let minuteNow = Date.now()
@@ -290,7 +294,7 @@ export function TerminalPendingThreadRow({ entry, title, suffix, targetId, proje
       <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
         <SquareTerminal size={12} aria-hidden />
       </span>
-      <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] tabular-nums', current ? 'text-qn-muted' : 'text-qn-dim', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
+      <span className={cn(rowTimeClass(true), current ? 'text-qn-muted' : 'text-qn-dim')} aria-hidden="true">
         <RelativeTime at={entry.startedAt} />
       </span>
       {showAgent && <AgentIcon agent={entry.kind} size={12} className={ROW_AGENT_CLASS} />}
@@ -651,28 +655,29 @@ export const ThreadRow = memo(function ThreadRow({
                 <GitBranch size={12} aria-hidden />
               </span>
             )}
-            {/* 时间之后只放固定宽度的终端位和 Agent 图标，各行右对齐成列；分支标记排在时间之前。 */}
+            {(terminalLink || ranInTerminal) && (
+              <span className={cn('flex shrink-0', HIDE_ON_ROW_ACTIONS)}>
+                {terminalLink ? (
+                  // CLI 仍在运行：用状态绿标明存活，点击转到终端。
+                  <span role="img" className="flex text-qn-ok" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
+                    <SquareTerminal size={12} aria-hidden />
+                  </span>
+                ) : (
+                  // CLI 已退出（含空闲休眠）：灰色图标表示会话来自终端，点击只在对话中阅读记录。
+                  <span role="img" className="flex text-qn-muted"
+                    aria-label={terminalHibernated ? t('已休眠') : t('终端对话，CLI 已退出')}
+                    data-qn-tip={!chatEnabled ? t('CLI 已退出，点击在终端中续接') : terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
+                    <SquareTerminal size={12} aria-hidden />
+                  </span>
+                )}
+              </span>
+            )}
+            {/* 终端、分支标记只在有时出现，排在时间之前；时间紧挨 Agent 图标，各行右对齐成列。 */}
             {thread.updatedAt > 0 && (
-              <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] tabular-nums', current ? 'text-qn-muted' : 'text-qn-dim', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
+              <span className={cn(rowTimeClass(Boolean(forked || terminalLink || ranInTerminal)), current ? 'text-qn-muted' : 'text-qn-dim')} aria-hidden="true">
                 <RelativeTime at={thread.updatedAt} />
               </span>
             )}
-            {/* 没有终端的行也保留空位；负边距让终端与 Agent 图标靠成一组。 */}
-            <span className={cn('flex w-3 shrink-0', showAgent && '-mr-0.5', HIDE_ON_ROW_ACTIONS)}>
-              {terminalLink ? (
-                // CLI 仍在运行：用状态绿标明存活，点击转到终端。
-                <span role="img" className="flex text-qn-ok" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
-                  <SquareTerminal size={12} aria-hidden />
-                </span>
-              ) : ranInTerminal && (
-                // CLI 已退出（含空闲休眠）：灰色图标表示会话来自终端，点击只在对话中阅读记录。
-                <span role="img" className="flex text-qn-muted"
-                  aria-label={terminalHibernated ? t('已休眠') : t('终端对话，CLI 已退出')}
-                  data-qn-tip={!chatEnabled ? t('CLI 已退出，点击在终端中续接') : terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
-                  <SquareTerminal size={12} aria-hidden />
-                </span>
-              )}
-            </span>
             {showAgent && <AgentIcon agent={thread.agent} size={12} className={ROW_AGENT_CLASS} />}
           </div>
         </ContextMenu.Trigger>

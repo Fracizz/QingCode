@@ -1,5 +1,5 @@
 import { memo, useCallback, useRef, useSyncExternalStore } from 'react'
-import { FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
+import { ChevronRight, FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
@@ -66,8 +66,8 @@ export function TurnProgress({ activity, backgroundLabel, onBackground, waitDead
         {runningCommand ? t('正在运行') : translateMessage(message ?? t('正在处理…'))}
       </span>
       {onBackground && message !== undefined && message === backgroundLabel && <button type="button"
-        className="qn-button-subtle qn-button-xs shrink-0"
-        onClick={onBackground}>{t('查看任务')}</button>}
+        className="qn-button-subtle qn-button-quiet qn-button-xs -ml-1 inline-flex shrink-0 items-center gap-0.5 text-qn-muted"
+        onClick={onBackground}>{t('查看任务')}<ChevronRight size={12} aria-hidden /></button>}
       {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
         data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
       {since !== undefined && !paused && <TurnElapsed since={since} />}

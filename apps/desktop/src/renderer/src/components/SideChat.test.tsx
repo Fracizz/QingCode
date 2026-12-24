@@ -225,7 +225,9 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     expect(resume.disabled).toBe(false)
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     await act(() => resume.click())
-    expect(send).toHaveBeenCalledExactlyOnceWith('继续', { ...chat, sideKey })
+    expect(send).toHaveBeenCalledExactlyOnceWith(...(agent === 'claude'
+      ? ['检查配置', { ...chat, sideKey, input: [{ type: 'text', text: '检查配置', text_elements: [] }] }]
+      : ['继续', { ...chat, sideKey }]))
     const stoppedMessage = resume.closest('[data-chat-item]')!
     const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
     await act(() => edit.click())
