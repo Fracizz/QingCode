@@ -2656,7 +2656,7 @@ describe('打开历史会话', () => {
     }
   })
 
-  it('从缓存预览切到无法加载的对话时，回到上一个已确认的对话', async () => {
+  it.each(['thread not loaded: missing', '未找到 Claude 对话', '未找到 pi 对话'])('从缓存预览切到无法加载的对话时，回到上一个已确认的对话（%s）', async (message) => {
     let hold = false
     let reply: (() => void) | undefined
     callMock.mockImplementation((method: string, params?: CallParams) => {
@@ -2664,7 +2664,7 @@ describe('打开历史会话', () => {
       const id = msg?.params?.threadId
       if (method !== 'codex.send' || !id || !['thread/resume', 'thread/read'].includes(msg?.method ?? '')) return fakeCall(method, params)
       if (id === 'missing') {
-        queueMicrotask(() => emitRecv({ id: msg?.id, error: { code: -32600, message: 'thread not loaded: missing' } }))
+        queueMicrotask(() => emitRecv({ id: msg?.id, error: { code: -32600, message } }))
       } else {
         const respond = () => emitRecv({ id: msg?.id, result: history(id) })
         if (hold && id === 'cached') reply = respond

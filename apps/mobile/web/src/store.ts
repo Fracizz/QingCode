@@ -24,7 +24,7 @@ import {
   interruptTurnIdOf,
   isStreamDelta,
   isTargetDisabled,
-  isCodexHistoryMissing,
+  isThreadHistoryMissing,
   isOversizeHistoryResponse,
   isMessageDeliveryUnconfirmed,
   isMissingPiExecutable,
@@ -781,6 +781,15 @@ export const useApp = create<AppState>((set, get, api) => {
     return latest?.pending === item.pending && latest ? { ...all, [item.id]: { ...latest, pending } } : all
   })
 
+  /** 把草稿的访问模式带到新建的会话；计划模式先记原档位，退出或获批后据此恢复。 */
+  const rememberDraftAccess = ({ access, preset, planReturn, agent, desktopId, fp, project }: LocalConversationDraft, threadId: string): void => {
+    const selection = access ?? preset?.accessMode
+    if (!selection || agent === 'pi') return
+    const key = accessPreferenceKey({ desktopId, targetId: project.targetId, agent, threadId }, fp)
+    const prefs = get().threadAccessModes
+    saveAccessPrefs(selectAccess(planReturn ? selectAccess(prefs, key, planReturn) : prefs, key, selection))
+  }
+
   const completeLocalDraft = async (item: LocalConversationDraft, pending: PendingDraftSend, threadId: string, epoch: number): Promise<void> => {
     const navigation = navigationEpoch
     const { id, desktopId, fp, agent, project } = item
@@ -793,8 +802,7 @@ export const useApp = create<AppState>((set, get, api) => {
       rememberLocalThread(address, queuedInput(agent, pending))
       get().rememberThreadPrefs(targetId, agent, threadId, pending.prefs)
       rememberSentModelPrefs(address, pending.prefs)
-      const selection = item.access ?? item.preset?.accessMode
-      if (selection && agent !== 'pi') saveAccessPrefs(selectAccess(get().threadAccessModes, accessPreferenceKey(address, fp), selection))
+      rememberDraftAccess(item, threadId)
     }
     const sourceKey = draftKey(desktopId, targetId, project.id, agent, `draft:${id}`, fp)
     if (drafts[sourceKey]) {
@@ -2440,6 +2448,10 @@ export const useApp = create<AppState>((set, get, api) => {
       const pending = item?.pending
       if (!item || !pending?.error || !pending.threadId || !localSelectionMatches(item, state)) return false
       const { project, agent } = item
+      // 首发未确认时会话还没有记录，沿用草稿的选择；用户在原对话里改过的不覆盖。
+      if (!state.threadAccessModes[accessPreferenceKey({ desktopId: item.desktopId, targetId: project.targetId, agent, threadId: pending.threadId }, item.fp)]) {
+        rememberDraftAccess(item, pending.threadId)
+      }
       return state.openThread(pending.threadId, agent, { project, projects: state.projects, threads: state.threads })
     },
 
@@ -2821,7 +2833,7 @@ export const useApp = create<AppState>((set, get, api) => {
         }
         return opened
       } catch (err) {
-        if (isCurrent() && picked === 'codex' && isCodexHistoryMissing(err)) {
+        if (isCurrent() && isThreadHistoryMissing(err)) {
           // 重试同一目标也打不开，提示常驻到用户处理，并直接给出归档。
           const title = source.threads.find((item) => item.id === id && item.agent === picked)?.title ?? null
           set({ missingThread: { desktopId: conn.id, targetId, agent: picked, threadId: id, title } })
@@ -3011,7 +3023,12 @@ export const useApp = create<AppState>((set, get, api) => {
         if (item.agent === 'pi' || (mode !== 'default' && mode !== 'inherit' && item.project.trusted !== true)) return
         void changeLocalDrafts((all) => {
           const current = all[item.id]
-          return current && !current.pending ? { ...all, [item.id]: { ...current, access: mode } } : all
+          if (!current || current.pending) return all
+          const { planReturn, ...rest } = current
+          const previous = current.access ?? current.preset?.accessMode ?? 'inherit'
+          // 与已有对话一致：进入计划模式时记下原档位，重复选择不覆盖。
+          const back = mode === 'plan' ? previous === 'plan' ? planReturn : previous : undefined
+          return { ...all, [item.id]: { ...rest, access: mode, ...(back ? { planReturn: back } : {}) } }
         })
           .catch(() => { if (localSelectionMatches(item)) set({ error: t('无法保存离线草稿') }) })
         return

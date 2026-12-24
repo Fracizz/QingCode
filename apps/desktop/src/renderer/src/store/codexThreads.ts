@@ -1,7 +1,7 @@
 import { useSettings } from '../features/settings/settingsStore'
 import { agentChatEnabled } from '@qn/protocol'
 import {
-  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isCodexHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
+  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isThreadHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
   loadRecentThreadHistory, openThreadHistory, prependThreadHistory, projectPathKey, readEarlierPlan,
   readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
 } from '@qn/codex-client'
@@ -684,7 +684,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
             : session)
           pausePending(chat, message)
         }
-        if (shouldLoad() && picked === 'codex' && isCodexHistoryMissing(err)) {
+        if (shouldLoad() && isThreadHistoryMissing(err)) {
           if (config) loadedHistories.get(config)?.delete(threadId)
           // 重试同一目标也打不开，改在主区常驻横幅里给出归档等下一步，不用会自动消失的 Toast。
           if (isCurrent()) set({ missingThread: { ...chat, title: chatTitle(get(), chat) } })

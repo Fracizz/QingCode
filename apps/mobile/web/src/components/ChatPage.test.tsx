@@ -19,6 +19,7 @@ import { ACCESS_PREFS_STORAGE_KEY } from '../accessPrefs'
 import { clearToasts, useToasts } from '../toast'
 import { MobileCodexTransport } from '../transport'
 import { closeTopSheet } from '../workspace'
+import type { LocalConversationDraft } from '../offlineDrafts'
 import { ChatPage } from './ChatPage'
 
 function stubDialogs() {
@@ -522,6 +523,65 @@ it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档',
     if (saved === null) localStorage.removeItem(ACCESS_PREFS_STORAGE_KEY)
     else localStorage.setItem(ACCESS_PREFS_STORAGE_KEY, saved)
     restoreDialogs()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 新对话草稿可从 /plan 进入计划模式，项目未信任时说明原因', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const agent = 'claude'
+  const transport = new MobileCodexTransport('local', async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const project = { id: 'project', targetId: 'local', name: '项目', path: '/project', lastOpenedAt: 0 }
+  const session: AgentSession = {
+    key: 'claude:local', agent, targetId: 'local', rpc, transport, state: emptyState(),
+    opened: true, opening: false, openError: null, lastSeq: null, accessSupported: true,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
+  }
+  const draft = { id: 'draft', desktopId: 'desktop', fp: 'test', project, agent, access: 'auto' } as const
+  const setAccessMode = vi.fn()
+  const show = (value: LocalConversationDraft) => act(() => useApp.setState({ localDrafts: { draft: value } }))
+  try {
+    await act(() => {
+      useApp.setState({
+        page: 'chat', activeId: 'desktop', connections: [{ id: 'desktop', name: '电脑', host: 'local', port: 38500,
+          fp: 'test', desktopName: '电脑', createdAt: 0 }],
+        projects: [project], selectedProjectId: project.id, selectedAgent: agent, selectedTargetId: 'local',
+        selectedThreadId: null, selectedLocalDraftId: 'draft', localDrafts: { draft }, eventsConnected: true,
+        sessions: { [session.key]: session }, draftText: '', setAccessMode,
+        setDraftText: (draftText) => useApp.setState({ draftText }),
+      })
+      root.render(<ChatPage />)
+    })
+    const input = host.querySelector('textarea')!
+    const submitPlan = async () => {
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '/plan 保留任务')
+        input.setSelectionRange(input.value.length, input.value.length)
+        input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      })
+      await act(() => host.querySelector<HTMLButtonElement>('.qn-send-button')!.click())
+    }
+    await submitPlan()
+    expect(setAccessMode).not.toHaveBeenCalled()
+    await show({ ...draft, project: { ...project, trusted: true } })
+    await submitPlan()
+    expect(setAccessMode).toHaveBeenCalledExactlyOnceWith('plan')
+    expect(input.value).toBe('保留任务')
+
+    await show({ ...draft, project: { ...project, trusted: true }, access: 'plan', planReturn: 'auto' })
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="退出计划模式"]')!.click())
+    expect(setAccessMode).toHaveBeenLastCalledWith('auto')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useApp.setState(initial, true)
     vi.unstubAllGlobals()
   }
 })

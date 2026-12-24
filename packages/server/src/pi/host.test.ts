@@ -500,6 +500,21 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
     }
   })
 
+  it('拒绝临时分支，不改建持久分支', async () => {
+    const { host, sent, rpcOptions } = harness([
+      { meta: { id: 'fake-session', cwd: '/work' }, sessionFile: '/tmp/fake-session.jsonl' },
+    ])
+    try {
+      await host.open({})
+      host.handleClientMessage(1, { id: 1, method: 'thread/fork', params: { threadId: 'fake-session', ephemeral: true } })
+      await flush()
+      expect(responseFor(sent, 1)?.error).toMatchObject({ code: -32601 })
+      expect(rpcOptions).toHaveLength(0)
+    } finally {
+      host.shutdown()
+    }
+  })
+
   it('pi 运行时可克隆已保存的历史，指定轮次时仍须选择已结束的一轮', async () => {
     const threadId = 'fake-session'
     const { host, sent, rpc, state } = harness([

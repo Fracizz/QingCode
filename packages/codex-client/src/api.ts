@@ -1,4 +1,6 @@
 import { t, translateMessage } from '../../protocol/src/i18n'
+import type { AgentKind } from '../../protocol/src/messages'
+import { agentLabel } from './agentLabels'
 import type {
   Model,
   ModelListParams,
@@ -85,16 +87,23 @@ export function isOversizeHistoryResponse(error: unknown): boolean {
   return error instanceof CodexRpcError && error.data === 'response_too_large'
 }
 
-const missingHistoryPattern = /^(?:no rollout found for thread id |thread not loaded: )\S+$/
+const missingCodexHistoryPattern = /^(?:no rollout found for thread id |thread not loaded: )\S+$/
+// i18n-ignore: 与 Claude、pi 桥返回的错误原文比较
+const missingBridgeHistory: Readonly<Record<string, AgentKind>> = { '未找到 Claude 对话': 'claude', '未找到 pi 对话': 'pi' }
 const archivedThreadPattern = /^session (\S+) is archived\.(?: Run `codex unarchive \1` to unarchive it first\.)?$/
 
 // i18n-ignore: 随手机发送队列持久化，展示时翻译。
 export const ARCHIVED_THREAD_ERROR = '对话已归档，请先恢复。'
 
-/** Codex 在当前配置目录里找不到这条对话的 rollout，重试同一目标也无法恢复。 */
-export function isCodexHistoryMissing(error: unknown): boolean {
+/** 目标机的当前配置目录里找不到这条对话的历史，重试同一目标也无法恢复。返回报错的 Agent。 */
+function missingHistoryAgent(error: unknown): AgentKind | undefined {
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
-  return missingHistoryPattern.test(message)
+  if (missingCodexHistoryPattern.test(message)) return 'codex'
+  return Object.hasOwn(missingBridgeHistory, message) ? missingBridgeHistory[message] : undefined
+}
+
+export function isThreadHistoryMissing(error: unknown): boolean {
+  return missingHistoryAgent(error) !== undefined
 }
 
 export function isArchivedThreadError(error: unknown): boolean {
@@ -131,18 +140,20 @@ export function describeThreadError(message: string): string {
   if (isChatUnavailableError(message)) return chatUnavailableMessage()
   if (isThreadListTimeout(message)) return t('加载对话列表超时')
   if (isArchivedThreadError(message)) return translateMessage(ARCHIVED_THREAD_ERROR)
-  if (isCodexHistoryMissing(message)) {
-    return t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。')
+  const missing = missingHistoryAgent(message)
+  if (missing) {
+    return t('当前 {agent} 找不到这条对话的历史。请确认目标主机和 {agent} 配置目录，或新建对话继续。', { agent: agentLabel(missing) })
   }
   return message
 }
 
 /** 打开失败横幅的文案，带上对话标题，方便确认是哪一条。 */
-export function describeMissingThread(title: string | null | undefined): string {
+export function describeMissingThread(agent: AgentKind, title: string | null | undefined): string {
   const name = title?.trim()
+  const label = agentLabel(agent)
   return name
-    ? t('当前 Codex 找不到「{title}」的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。', { title: name })
-    : t('当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。')
+    ? t('当前 {agent} 找不到「{title}」的历史。请确认目标主机和 {agent} 配置目录，或归档这条对话。', { agent: label, title: name })
+    : t('当前 {agent} 找不到这条对话的历史。请确认目标主机和 {agent} 配置目录，或归档这条对话。', { agent: label })
 }
 
 function isUnmaterializedThread(error: unknown, thread: Thread): boolean {

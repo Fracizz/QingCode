@@ -553,6 +553,7 @@ export default {
   'pi 进程提前退出': 'The pi process exited prematurely',
   'pi 尚未退出，请稍后重试': 'Pi is still exiting. Try again shortly',
   '未找到 pi 对话': 'pi chat not found',
+  'pi 不支持临时分支': 'pi does not support temporary forks',
   'pi 尚未就绪': 'pi is not ready yet',
   '切换到 pi 历史对话失败': 'Failed to reopen the previous Pi chat',
   'pi 返回的对话与所选对话不一致': 'pi returned a different chat from the selected one',

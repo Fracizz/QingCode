@@ -411,6 +411,7 @@ export class PiHost extends JsonRpcAgentHost {
   private async threadFork(params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
+    if (params.ephemeral === true) throw new AgentRpcError(-32601, 'pi 不支持临时分支')
     const meta = await this.metaFor(threadId)
     const source = this.sessionFor(threadId, meta)
     const turnId = scalarText(params.lastTurnId)

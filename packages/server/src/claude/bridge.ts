@@ -96,7 +96,7 @@ export interface QueryLike extends AsyncIterable<unknown> {
   reconnectMcpServer?(serverName: string): Promise<void>
   toggleMcpServer?(serverName: string, enabled: boolean): Promise<void>
   setModel?(model?: string): Promise<void>
-  setPermissionMode?(mode: PermissionMode): Promise<void>
+  setPermissionMode?(mode: PermissionMode): Promise<{ mode?: PermissionMode } | undefined | void>
   applyFlagSettings?(settings: Record<string, unknown>): Promise<void>
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<unknown>
   stopTask?(taskId: string): Promise<void>
@@ -889,8 +889,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       return
     }
     if (!query.setPermissionMode) throw new AgentRpcError(-32603, 'Claude SDK 不支持在线切换权限模式')
-    await query.setPermissionMode(mode)
-    session.permissionMode = mode
+    // 实际生效的模式可能与请求不同（如策略不允许），按回执记录，下一轮仍会重新设置所选模式。
+    const result = await query.setPermissionMode(mode)
+    session.permissionMode = result?.mode ?? mode
   }
 
   private async deleteThread(scope: ClaudeScope, params: Json): Promise<Json> {

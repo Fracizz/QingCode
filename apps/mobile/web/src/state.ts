@@ -210,7 +210,7 @@ export function parseProjects(value: unknown): Project[] {
       name: text(entry.name) || path.split(/[\\/]/).filter(Boolean).pop() || path,
       path,
       lastOpenedAt: toTimestamp(entry.lastOpenedAt),
-      ...(entry.trusted === false ? { trusted: false } : {}),
+      ...(typeof entry.trusted === 'boolean' ? { trusted: entry.trusted } : {}),
     })
   }
   return projects

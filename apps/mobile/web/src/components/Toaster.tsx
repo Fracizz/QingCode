@@ -28,7 +28,7 @@ export function Toaster() {
   useEffect(() => {
     if (!missingThread) return
     const { archiveMissingThread, clearMissingThread } = useApp.getState()
-    toast(describeMissingThread(missingThread.title), {
+    toast(describeMissingThread(missingThread.agent, missingThread.title), {
       tone: 'error', duration: 0, key: 'missing-thread', actionLabel: t('归档'),
       onAction: () => void archiveMissingThread(missingThread),
     })

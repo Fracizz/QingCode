@@ -366,12 +366,12 @@ export default {
   '加载对话列表超时': 'Loading the chat list timed out',
   '已取消打开对话': 'Opening the chat was cancelled',
   '对话已归档，请先恢复。': 'This conversation is archived. Restore it to continue.',
-  '当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或新建对话继续。':
-    'Codex cannot find this chat’s history. Check the target host and Codex config directory, or start a new chat to continue.',
-  '当前 Codex 找不到「{title}」的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。':
-    'Codex cannot find the history of “{title}”. Check the target host and Codex config directory, or archive this chat.',
-  '当前 Codex 找不到这条对话的历史。请确认目标主机和 Codex 配置目录，或归档这条对话。':
-    'Codex cannot find this chat’s history. Check the target host and Codex config directory, or archive this chat.',
+  '当前 {agent} 找不到这条对话的历史。请确认目标主机和 {agent} 配置目录，或新建对话继续。':
+    '{agent} cannot find this chat’s history. Check the target host and {agent} config directory, or start a new chat to continue.',
+  '当前 {agent} 找不到「{title}」的历史。请确认目标主机和 {agent} 配置目录，或归档这条对话。':
+    '{agent} cannot find the history of “{title}”. Check the target host and {agent} config directory, or archive this chat.',
+  '当前 {agent} 找不到这条对话的历史。请确认目标主机和 {agent} 配置目录，或归档这条对话。':
+    '{agent} cannot find this chat’s history. Check the target host and {agent} config directory, or archive this chat.',
   '目标机上找不到这条对话，已在本机归档': 'This chat no longer exists on the target, so it was archived on this device',
   '返回的对话与所选对话不一致，请重试': 'The returned chat does not match the selected one. Try again',
   '暂时读不到对话记录，请重试': 'Chat history is temporarily unavailable. Try again',

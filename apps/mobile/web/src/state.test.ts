@@ -86,7 +86,11 @@ describe('parseTargets / parseProjects', () => {
       { id: 'p1', targetId: 'local', name: '', path: 'D:\\code\\a', lastOpenedAt: 1_700_000_000 },
       { id: 'p2', targetId: 'local', name: 'b', path: '/root/b', lastOpenedAt: 1_700_000_000_000 },
       { id: 'p3', targetId: 'ssh-1', name: 'c', path: '/c', lastOpenedAt: 0 },
+      { id: 'p4', targetId: 'ssh-1', name: 'd', path: '/d', lastOpenedAt: 0, trusted: true },
+      { id: 'p5', targetId: 'ssh-1', name: 'e', path: '/e', lastOpenedAt: 0, trusted: false },
     ])
+    // 新对话草稿据此决定能否选择更高的访问模式和计划模式，旧电脑没有该字段时保持未知。
+    expect(projects.map((item) => item.trusted)).toEqual([undefined, undefined, undefined, true, false])
     expect(projects[0]?.name).toBe('a')
     expect(projects[0]?.lastOpenedAt).toBe(1_700_000_000_000)
     expect(projectsForTarget(projects, 'local').map((item) => item.id)).toEqual(['p1', 'p2'])

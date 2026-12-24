@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { MOCK_FP } from './mock'
+import { restoreLocalDrafts } from './offlineDrafts'
 import { draftKey, serializeConnections } from './state'
 // Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
 vi.mock('@qn/codex-client', async (importOriginal) => {
@@ -15,7 +16,7 @@ const conn = {
 
 async function setup() {
   vi.resetModules()
-  const [{ createGateway, setGateway }, { useApp }] = await Promise.all([import('./client'), import('./store')])
+  const [{ createGateway, setGateway }, { useApp, selectedAccessMode, selectedPlanReturn }] = await Promise.all([import('./client'), import('./store')])
   const gateway = createGateway()
   vi.useFakeTimers()
   vi.stubGlobal('window', new EventTarget())
@@ -40,7 +41,7 @@ async function setup() {
     vi.unstubAllGlobals()
     vi.useRealTimers()
   }
-  return { gateway, useApp, state, workspace, advance, close }
+  return { gateway, useApp, state, workspace, advance, close, selectedAccessMode, selectedPlanReturn }
 }
 
 it('在线新建时准备通道与写草稿并行，保存后不等握手即可编辑', async () => {
@@ -181,9 +182,11 @@ it.each([
   { matchingMessageId: true, reopenBeforeReply: true },
   { matchingMessageId: false, reopenBeforeReply: false },
 ])('Claude 首发回包丢失后返回并续发（ID 匹配 $matchingMessageId，提前重开 $reopenBeforeReply）', async ({ matchingMessageId, reopenBeforeReply }) => {
-  const { gateway, state, workspace, advance, close } = await setup()
+  const { gateway, state, workspace: source, advance, close, selectedAccessMode, selectedPlanReturn } = await setup()
+  const workspace = { ...source, project: { ...source.project, trusted: true } }
   const actual = gateway.rpc.bind(gateway)
   const firstDispatches: unknown[] = []
+  let firstAccess: string | undefined
   const followUps: unknown[] = []
   let releaseReply!: () => void
   const heldReply = new Promise<void>((resolve) => { releaseReply = resolve })
@@ -192,6 +195,10 @@ it.each([
     const value = raw as { operationId?: string; msg?: { method: string; params: Record<string, unknown> } } | undefined
     if (method === 'mobile.agents') return { ...await actual(...args) as object, operationReceipts: true } as never
     if (method === 'mobile.operation.get') return { state: 'unknown' } as never
+    if (method === 'server.req' && (raw as { method?: string }).method === 'codex.open') {
+      return { ...await actual(...args) as object, mobileAccessModes: true } as never
+    }
+    if (method === 'projects.list') return (await actual(...args) as object[]).map((project) => ({ ...project, trusted: true })) as never
     if (value?.msg?.method === 'thread/start' && value.operationId) {
       return { reply: { result: { thread: { id: 'c-demo' } } } } as never
     }
@@ -201,6 +208,7 @@ it.each([
         return actual(...args)
       }
       firstDispatches.push(value.operationId)
+      firstAccess = (raw as { accessMode?: string }).accessMode
       const forwarded = matchingMessageId ? value : { ...value, msg: { ...value.msg, params: {
         ...value.msg.params, clientUserMessageId: '11111111-1111-4111-8111-111111111111',
       } } }
@@ -214,8 +222,16 @@ it.each([
     await advance(state().loadAgentSettings('refresh'))
     await expect(advance(state().openLocalDraft('claude', workspace))).resolves.toBe(true)
     const id = state().selectedLocalDraftId!
+    // 草稿选计划模式后，首发沿用该模式，并把原档位带到新会话供退出时恢复。
+    state().setAccessMode('auto')
+    state().setAccessMode('plan')
+    state().setAccessMode('plan')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(state().localDrafts[id]).toMatchObject({ access: 'plan', planReturn: 'auto' })
+    expect(restoreLocalDrafts(JSON.stringify(state().localDrafts), state().connections)[id]).toMatchObject({ access: 'plan', planReturn: 'auto' })
     await expect(advance(state().send('首条消息'))).resolves.toBe(true)
     expect(firstDispatches).toHaveLength(1)
+    expect(firstAccess).toBe('plan')
     expect(state().localDrafts[id]?.pending?.threadId).toBe('c-demo')
     expect(state().goBack()).toBe(true)
     if (reopenBeforeReply) expect(state().openSavedLocalDraft(id, workspace)).toBe(true)
@@ -239,6 +255,7 @@ it.each([
       expect(state().localDrafts[id]).toBeUndefined()
     }
     expect(state()).toMatchObject({ page: 'chat', selectedThreadId: 'c-demo', selectedLocalDraftId: null })
+    expect([selectedAccessMode(state()), selectedPlanReturn(state())]).toEqual(['plan', 'auto'])
     await expect(advance(state().send('请接着对话'))).resolves.toBe(true)
     expect(firstDispatches).toHaveLength(1)
     expect(followUps).toMatchObject([[{ type: 'text', text: '请接着对话' }]])

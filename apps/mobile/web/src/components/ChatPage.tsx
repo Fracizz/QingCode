@@ -147,7 +147,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const inheritedAccessMode = useApp((s) => s.agentSettings || s.legacyAgentSettings
     ? resolveAccessMode(s.selectedAgent, s.agentSettings?.globalAccessModes) : undefined)
   const setAccessMode = useApp((s) => s.setAccessMode)
-  const planReturn = useApp(selectedPlanReturn)
+  const threadPlanReturn = useApp(selectedPlanReturn)
+  const planReturn = localDraft ? localDraft.planReturn ?? 'inherit' : threadPlanReturn
   const models =useApp((s) => s.models[key]?.models)
   const prefsTable = useApp((s) => s.modelPrefs)
   const savedConfig = view?.lastTurnConfig ?? view?.savedConfig
@@ -514,10 +515,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   ]
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
   const planBlocked = !eventsConnected || !session?.opened ? t('请先连接当前 Agent')
-    : untrusted ? t('项目未信任')
+    : untrusted || (localDraft && localDraft.project.trusted !== true) ? t('项目未信任')
     : !session.accessSupported ? t('当前电脑或目标服务版本暂不支持对话权限覆盖。')
-    : !selectedThreadId || !view ? t('请先打开对话')
-    : sending || compacting ? t('请先等待当前操作结束') : null
+    : !localDraft && (!selectedThreadId || !view) ? t('请先打开对话')
+    : sending || compacting || localDraft?.pending ? t('请先等待当前操作结束') : null
   const threadActionOffline = syncing || !eventsConnected || !session?.opened
   const questionChat = activeId && selectedTargetId && selectedThreadId
     ? { desktopId: activeId, targetId: selectedTargetId, agent: selectedAgent, threadId: selectedThreadId } : null
@@ -584,7 +585,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         return
       case 'plan':
         state.setAccessMode('plan')
-        if (selectedAccessMode(useApp.getState()) === 'plan') return true
+        // 草稿的选择落盘后才更新，保存失败由 store 提示。
+        if (localDraft || selectedAccessMode(useApp.getState()) === 'plan') return true
         showCommandMessage(t('无法进入计划模式'))
         return false
       case 'resume': switchSession(); return
@@ -792,8 +794,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           skills={skills}
           nativeCommands={nativeCommands}
           onCommandMenuOpen={refreshCommands}
-          planMode={selectedThreadId && nextAccessMode === 'plan' ? {
-            disabled: !eventsConnected || !session?.opened || sending || compacting,
+          planMode={(localDraft ? accessSelection : selectedThreadId && nextAccessMode) === 'plan' ? {
+            disabled: !eventsConnected || !session?.opened || sending || compacting || !!localDraft?.pending,
             onExit: () => setAccessMode(planReturn),
           } : undefined}
           toolbar={

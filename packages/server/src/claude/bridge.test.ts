@@ -42,8 +42,9 @@ class FakeQuery implements QueryLike {
     this.interrupted += 1
   }
 
-  async setPermissionMode(mode: PermissionMode): Promise<void> {
+  async setPermissionMode(mode: PermissionMode): Promise<{ mode?: PermissionMode } | undefined> {
     this.permissionChanges.push(mode)
+    return undefined
   }
 
   async supportedCommands(): Promise<unknown[]> {
@@ -1873,6 +1874,32 @@ describe('Claude 后台任务与自行续跑', () => {
     }
   })
 
+  it('权限模式未按请求生效时，下一轮重新设置所选模式', async () => {
+    const h = harness()
+    try {
+      const { threadId, query } = await startedTurn(h)
+      const requested: string[] = []
+      let effective: 'default' | 'auto' = 'default'
+      query.setPermissionMode = async (mode) => {
+        requested.push(mode)
+        return { mode: effective }
+      }
+      const next = async (id: string) => {
+        query.emit({ type: 'result', subtype: 'success' })
+        await until(() => h.bridge.activeTurns === 0)
+        request(h, id, 'turn/start', { threadId, input: [{ type: 'text', text: id }], claudePermissionMode: 'auto' })
+        expect(await response(h, id)).toHaveProperty('result')
+      }
+      await next('未生效')
+      effective = 'auto'
+      await next('重新设置')
+      await next('已生效')
+      expect(requested).toEqual(['auto', 'auto'])
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('发送准备期间 Claude 自行开始一轮时，输入并入该轮', async () => {
     const h = harness()
     try {
@@ -1882,6 +1909,7 @@ describe('Claude 后台任务与自行续跑', () => {
       query.setPermissionMode = async () => {
         query.emit(messageStart())
         await until(() => notes('turn/started').length === 2)
+        return undefined
       }
       request(h, 'race', 'turn/start', {
         threadId, input: [{ type: 'text', text: '追加' }], claudePermissionMode: 'acceptEdits',
