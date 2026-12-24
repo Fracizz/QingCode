@@ -210,7 +210,12 @@ export type ThreadAttentionEntry = {
   questions: number
   failed: boolean
   failedAt?: number
+  /** failed 是因为 daemon 或 Agent 意外退出，这一轮没有完成。 */
+  interrupted?: true
 }
+
+/** 历史中因进程意外退出而中断的轮次以此作为错误说明，客户端据此显示标题。 */
+export const UNFINISHED_TURN_MESSAGE = '目标机 Server 或 Agent 意外退出，这一轮没有完成。部分操作可能已经执行，确认后可点「继续」。'
 export type DismissedQuestions = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { dismissed: string[] }
 export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & {
   entry: ThreadAttentionEntry | null

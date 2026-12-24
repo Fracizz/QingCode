@@ -177,7 +177,9 @@ it.each([
       expect(view()?.items.filter((item) => item.kind === 'user' && item.answeredQuestions?.some((answer) => answer.questionItemId === question!.id))).toHaveLength(1)
     } else {
       expect(queue()).toMatchObject([{ text: reply, sending: false, error: UNCONFIRMED_QUEUED_SEND }])
-      await advance(state().retryQueuedSend(), 300)
+      // 继续发送与在提问面板重新提交，都只送出一次并清掉原排队项。
+      if (running) await advance(state().retryQueuedSend(), 300)
+      else await expect(advance(state().send(reply, [], false, 'steer', { keepDraft: true, replaced: [queue()[0]!.id] }), 300)).resolves.toBe(true)
       expect(methods).toEqual([running ? 'turn/steer' : 'turn/start', 'turn/start'])
       expect(queue()).toEqual([])
     }

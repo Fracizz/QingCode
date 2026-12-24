@@ -2,7 +2,7 @@
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { parseAsyncQuestions, type ApprovalView, type ItemView } from '@qn/codex-client'
+import { asyncQuestionReply, parseAsyncQuestions, type ApprovalView, type ItemView, type QueuedAnswer } from '@qn/codex-client'
 import { useQuestionPanel } from './QuestionPanel'
 
 const host = document.createElement('div')
@@ -11,6 +11,7 @@ const send = vi.fn(async () => true)
 const jump = vi.fn()
 const respond = vi.fn()
 const reply = vi.fn()
+const withdraw = vi.fn()
 const dismiss = vi.fn<(ids: string[]) => Promise<void>>()
 const ask = (id: string): ItemView => ({
   kind: 'agent', id, streaming: false, text: '', asyncQuestions: parseAsyncQuestions(id, [
@@ -28,11 +29,11 @@ const type = (text: string) => act(() => {
   field().dispatchEvent(new Event('input', { bubbles: true }))
 })
 
-function Chat({ scope = 'one', items = [first], approvals = [], mobile, dismissed = [] }: {
-  scope?: string; dismissed?: string[]; items?: ItemView[]; approvals?: ApprovalView[]; mobile?: boolean
+function Chat({ scope = 'one', items = [first], approvals = [], mobile, dismissed = [], queue }: {
+  scope?: string; queue?: QueuedAnswer[]; dismissed?: string[]; items?: ItemView[]; approvals?: ApprovalView[]; mobile?: boolean
 }) {
   const questions = useQuestionPanel({
-    scope, mobile, items, approvals, dismissed, dismiss, asyncEnabled: true, reported: 0, cursor: null, loadEarlier: vi.fn(),
+    scope, mobile, items, approvals, queue, withdraw, dismissed, dismiss, asyncEnabled: true, reported: 0, cursor: null, loadEarlier: vi.fn(),
     offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
   })
   return <>
@@ -125,7 +126,7 @@ it('按服务端待答数量补读历史，找到后立即停止', async () => {
     return useQuestionPanel({
       scope: 'history', items: page >= 2 ? [first] : [], approvals: [], dismissed: [], dismiss, asyncEnabled: true, reported: 2,
       cursor: { turns: String(page) }, loadEarlier: async (before) => { await load(before); setPage(page + 1) },
-      offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
+      offline: false, sending: false, submitting: () => false, respond, reply, withdraw, jump, latest: vi.fn(),
     }).panel
   }
   await act(() => root.render(<History />))
@@ -142,7 +143,7 @@ it('服务端待答数过期时限制自动补读，允许手动继续', async (
     return useQuestionPanel({
       scope: 'earlier', items: [], approvals: [], dismissed: [], dismiss, asyncEnabled: true, reported: 1,
       cursor: { turns: String(page) }, loadEarlier: async (before) => { await load(before); setPage(page + 1) },
-      offline: false, sending: false, submitting: () => false, respond, reply, jump, latest: vi.fn(),
+      offline: false, sending: false, submitting: () => false, respond, reply, withdraw, jump, latest: vi.fn(),
     }).panel
   }
   await act(() => root.render(<History />))
@@ -200,4 +201,56 @@ it.each([false, true])('手机填写时点按钮不会先失焦，点击生效�
   await act(() => option.click())
   expect(option.getAttribute('aria-checked')).toBe('true')
   expect(document.activeElement === field()).toBe(!mobile)
+})
+
+const answered = (item: ItemView, choice: string, note: string) => {
+  const questions = item.kind === 'agent' ? item.asyncQuestions! : []
+  return asyncQuestionReply(questions, { [questions[0]!.id]: [choice], [questions[1]!.id]: [note] })
+}
+
+it.each([false, true])('退回的答案可展开修改并重新提交，替换原排队项，手机 %s', async (mobile) => {
+  const queue = [{ id: 7, text: answered(first, '甲', '旧说明'), error: '上一轮未完成，队列已暂停' }]
+  await act(() => root.render(<Chat scope={'retained-' + mobile} mobile={mobile} queue={queue} />))
+  expect(toggle().textContent).toContain('回答已保留')
+  await act(() => toggle().click())
+  expect(toggle().ariaExpanded).toBe('false')
+  await act(() => toggle().click())
+  expect(toggle().ariaExpanded).toBe('true')
+  // 本窗口没有草稿时回填已提交的答案。
+  expect(host.querySelector('[aria-checked="true"]')?.textContent).toBe('甲')
+  await click('乙')
+  await click('下一题')
+  expect(field().value).toBe('旧说明')
+  await click('提交回答')
+  expect(reply).toHaveBeenCalledExactlyOnceWith(answered(first, '乙', '旧说明'), [7])
+})
+
+it('跳过退回的答案时一并移出队列，关闭失败则保留', async () => {
+  const queue = [{ id: 7, text: answered(first, '甲', '说明'), error: '已暂停' }]
+  await act(() => root.render(<Chat scope="skip-retained" queue={queue} />))
+  dismiss.mockRejectedValueOnce(new Error('离线'))
+  await click('跳过')
+  expect(withdraw).not.toHaveBeenCalled()
+  dismiss.mockResolvedValueOnce()
+  await click('跳过')
+  expect(withdraw).toHaveBeenCalledExactlyOnceWith(7)
+})
+
+it('多组提问提交后转到下一组，前一组退回时不抢占，仍可从消息处打开重答', async () => {
+  const render = (queue?: QueuedAnswer[]) => act(() => root.render(<Chat scope="many" items={[first, second]} queue={queue} />))
+  const legend = () => host.querySelector('legend')?.textContent
+  await render()
+  await click('甲')
+  await click('下一题')
+  await type('说明')
+  await click('提交回答')
+  expect(legend()).toBe('选择二')
+  await click('乙')
+  await render([{ id: 7, text: answered(first, '甲', '说明'), error: '已暂停' }])
+  expect(legend()).toBe('选择二')
+  expect(host.querySelector('[aria-checked="true"]')?.textContent).toBe('乙')
+  await act(() => host.querySelector<HTMLButtonElement>('#history button')!.click())
+  expect(toggle().textContent).toBe('回答已保留')
+  expect(field().value).toBe('说明')
+  expect(button('提交回答').disabled).toBe(false)
 })

@@ -31,8 +31,18 @@ it('待回答面板区分受理中的普通消息、保留的答案和已回显�
   const question = ask('one')
   const reply = asyncQuestionReply(questionsOf(question), { [questionsOf(question)[0]!.id]: ['是'] })
   expect(chatQuestions([], [question, user('新消息', { pending: true })]).outstanding).toBe(1)
-  const pending = chatQuestions([], [question], [{ text: reply, error: '未知' }])
-  expect(pending).toMatchObject({ tracked: 1, outstanding: 0, groups: [{ submitting: true, retained: true }] })
+  const { id } = questionsOf(question)[0]!
+  const retained = { queueIds: [2], answers: { [id]: '是' } }
+  // 停在队列里的答案可以重新提交，包括排在已暂停消息后面的。
+  expect(chatQuestions([], [question], [{ id: 2, text: reply, error: '未知' }]))
+    .toMatchObject({ tracked: 1, outstanding: 0, groups: [{ submitting: false, retained }] })
+  expect(chatQuestions([], [question], [{ id: 1, text: '其他', error: '已暂停' }, { id: 2, text: reply }]).groups)
+    .toMatchObject([{ submitting: false, retained }])
+  for (const item of [{ id: 2, text: reply }, { id: 2, text: reply, error: '未知', sending: true }]) {
+    const [group] = chatQuestions([], [question], [item]).groups
+    expect(group).toMatchObject({ submitting: true })
+    expect(group!.retained).toBeUndefined()
+  }
   expect(chatQuestions([], [question, user(reply)]).groups).toEqual([])
   expect(chatQuestions([], [question, user('新消息')]).groups).toEqual([])
 })
@@ -43,9 +53,9 @@ it('Agent 受理回答后收起面板，未回显前仍计入已找到的题，�
   const waiting = user(reply, { pending: true, pendingSteer: true })
   expect(chatQuestions([], [question, waiting])).toMatchObject({ groups: [{ submitting: true }], settling: [], tracked: 1 })
   // 手机在回显前还把答案留在本地队列。
-  expect(chatQuestions([], [question, { ...waiting, accepted: true } as ItemView], [{ text: reply }]))
+  expect(chatQuestions([], [question, { ...waiting, accepted: true } as ItemView], [{ id: 1, text: reply }]))
     .toMatchObject({ groups: [], settling: [{ itemId: 'one' }], outstanding: 0, tracked: 1 })
-  expect(chatQuestions([], [question], [{ text: reply, error: '未送达' }]).groups).toMatchObject([{ retained: true }])
+  expect(chatQuestions([], [question], [{ id: 1, text: reply, error: '未送达' }]).groups).toMatchObject([{ retained: { queueIds: [1] } }])
 })
 
 it('已关闭的题不再显示，也不拦截普通消息', () => {

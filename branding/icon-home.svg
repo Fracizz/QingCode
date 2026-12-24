@@ -1,5 +1,5 @@
 <!-- 手机网页添加到主屏的图标母版：铺满整个方形，圆角由系统裁切，所以不画圆角、边缘微光和留白。
-     底色渐变与 icon-desktop.svg 一致；图形绕中心缩到 90%，光标条右下角才落在 maskable 的安全圆（半径 40%）内。
+     底色渐变、圆环的渐变和光晕与 icon-desktop.svg 一致；图形绕中心缩到 90%，光标条右下角才落在 maskable 的安全圆（半径 40%）内。
      改动后运行 pnpm icons 重新生成 icon-home-512.png。 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
@@ -7,10 +7,28 @@
       <stop offset="0.08" stop-color="#2E3336"/>
       <stop offset="0.64" stop-color="#090B0C"/>
     </linearGradient>
+    <linearGradient id="moon" x1="120" y1="400" x2="360" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A6FFEC"/>
+      <stop offset="0.45" stop-color="#55DBC2"/>
+      <stop offset="1" stop-color="#26A591"/>
+    </linearGradient>
+    <linearGradient id="cursor" x1="0" y1="336" x2="0" y2="394" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C9D6D3"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="215" cy="290" r="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2FBFA6" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#2FBFA6" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-60" y="-60" width="632" height="632" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="34"/>
+    </filter>
   </defs>
   <rect width="512" height="512" fill="url(#face)"/>
   <g transform="translate(256 256) scale(0.9) translate(-256 -256)">
-    <path fill="#4ECDB5" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
-    <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="#FFFFFF"/>
+    <circle cx="215" cy="290" r="270" fill="url(#ambient)"/>
+    <path fill="#4ECDB5" opacity="0.5" filter="url(#glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
+    <path fill="url(#moon)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
+    <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="url(#cursor)"/>
   </g>
 </svg>

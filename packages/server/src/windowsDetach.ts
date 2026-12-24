@@ -12,6 +12,7 @@ const SCRIPT = [
   '$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; EnvironmentVariables = $vars }',
   `$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:${COMMAND_ENV}; ProcessStartupInformation = $startup }`,
   'if ($result.ReturnValue -ne 0) { exit 1 }',
+  '[Console]::Out.Write($result.ProcessId)',
 ].join('\n')
 
 export function needsJobBreakaway(
@@ -32,17 +33,19 @@ export function windowsCommandLine(parts: string[]): string {
     .join(' ')
 }
 
-/** 成功返回 true；WMI 不可用（如权限不足）返回 false，由调用方退回普通拉起。 */
-export function spawnOutsideJob(program: string, args: string[]): boolean {
+/** 成功返回新进程的 PID；WMI 不可用（如权限不足）返回 null，由调用方退回普通拉起。 */
+export function spawnOutsideJob(program: string, args: string[]): number | null {
   const result = spawnSync(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SCRIPT, 'utf16le').toString('base64')],
     {
       env: { ...process.env, [COMMAND_ENV]: windowsCommandLine([program, ...args]) },
       windowsHide: true,
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
       timeout: TIMEOUT_MS,
     },
   )
-  return result.status === 0
+  const pid = result.status === 0 ? Number(result.stdout.trim()) : 0
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null
 }

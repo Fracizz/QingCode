@@ -42,6 +42,7 @@
 | T55、T56 | 跨目标派发与主控远程执行 | 已从 test 分支移除，代码与任务卡归档在 `archive/t55-delegation` 分支 |
 | [T57](tasks/T57-self-hosted-hub.md) | 自托管 QingCode Hub，共享公网端口、隔离账号、桌面管理和手机配对 | 本地双电脑联通，待公网和真机验收 |
 | [T58](tasks/T58-quota-warmup.md) | 定时额度预热（Codex、Claude）与独立的 Codex 使用重置卡任务 | 已实现；待 Windows 本机与 Linux SSH 真机验收 |
+| [T59](tasks/T59-cross-host-handoff.md) | 会话跨机器迁移与同仓库跨主机关联 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，并附 Linux x64 与 arm64 的 Hub 部署包。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 

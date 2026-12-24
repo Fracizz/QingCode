@@ -11,7 +11,8 @@ function readEntry(value: unknown): ThreadAttentionEntry | null {
     !validCount(value.approvals) || !validCount(value.questions) || typeof value.failed !== 'boolean') return null
   return { agent: value.agent, threadId: value.threadId, at: value.at,
     approvals: value.approvals, questions: value.questions, failed: value.failed,
-    ...(validCount(value.failedAt) && value.failedAt > 0 ? { failedAt: value.failedAt } : {}) }
+    ...(validCount(value.failedAt) && value.failedAt > 0 ? { failedAt: value.failedAt } : {}),
+    ...(value.interrupted === true ? { interrupted: true } : {}) }
 }
 
 function readChange(value: unknown): ThreadAttentionEvent | null {
@@ -100,5 +101,6 @@ export function createThreadAttentionCache() {
 export function attentionStatus(entry: ThreadAttentionEntry | undefined, fallback: SessionStatus): SessionStatus {
   if (entry?.approvals || fallback === 'pending') return 'pending'
   if (entry?.questions) return 'input'
-  return entry?.failed && (fallback === 'idle' || fallback === 'unread') ? 'failed' : fallback
+  if (!entry?.failed || (fallback !== 'idle' && fallback !== 'unread')) return fallback
+  return entry.interrupted ? 'interrupted' : 'failed'
 }

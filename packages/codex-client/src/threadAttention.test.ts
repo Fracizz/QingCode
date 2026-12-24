@@ -15,6 +15,10 @@ it('刷新途中收到的删除与更新优先于旧快照，隔离不同主机'
   await waiting
   expect(cache.getSnapshot()).toEqual({ local: [entry], remote: [current] })
   expect(attentionStatus(entry, 'pending')).toBe('pending')
+  const interrupted = { ...current, questions: 0, interrupted: true }
+  cache.observe('remote', { ...interrupted, entry: interrupted })
+  expect(attentionStatus(cache.getSnapshot().remote![0], 'unread')).toBe('interrupted')
+  expect(attentionStatus({ ...interrupted, agent: 'claude', interrupted: undefined }, 'unread')).toBe('failed')
 })
 
 it('服务重启后旧请求回包不会覆盖同一主机的新数据', async () => {

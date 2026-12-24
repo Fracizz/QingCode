@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, UNFINISHED_TURN_MESSAGE, FrameDecoder, encodeFrame } from '@qn/protocol'
 import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -908,6 +908,55 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       if (alive(info.pid)) process.kill(info.pid)
     }
   }, 30_000)
+
+  it('daemon 被强行结束后，未完成的对话进入待处理并在历史中标为中断', async () => {
+    const crashState = path.join(root, 'crash-state')
+    const start = () => {
+      const result = spawnSync(process.execPath, [bundle, 'ensure', '--state-dir', crashState],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true })
+      expect(result.stderr).toBe('')
+      return JSON.parse(result.stdout.trim()) as { pid: number; token: string }
+    }
+    const turnStart = { t: 'codex.send', msg: { id: 1, method: 'turn/start', params: { threadId: 'crash-thread', input: [] } } }
+    const connect = async (accessToken: string) => {
+      const bridge = new Bridge(bundle, crashState)
+      expect((await bridge.hello(accessToken)).t).toBe('welcome')
+      await bridge.req('codex.open', { codexPath })
+      await bridge.req('codex.attach', { sinceSeq: 0 })
+      return bridge
+    }
+    let info = start()
+    try {
+      const first = await connect(info.token)
+      first.send(turnStart)
+      await first.take((frame) => recvMsg(frame).method === 'turn/started')
+      process.kill(info.pid, 'SIGKILL')
+      await until(() => !alive(info.pid))
+      first.close()
+
+      info = start()
+      const second = await connect(info.token)
+      expect(await second.req('thread.attention.list')).toMatchObject({
+        threads: [{ agent: 'codex', threadId: 'crash-thread', failed: true, interrupted: true }],
+      })
+      expect(await second.req('thread.unread.list')).toMatchObject({ threads: [{ threadId: 'crash-thread' }] })
+      second.send({ t: 'codex.send', msg: { id: 2, method: 'thread/turns/list', params: { threadId: 'crash-thread' } } })
+      expect(recvMsg(await second.take((frame) => recvMsg(frame).id === 2)))
+        .toMatchObject({ result: { data: [{ status: 'interrupted', error: { message: UNFINISHED_TURN_MESSAGE } }] } })
+
+      // 用户主动停止后再退出，不再提示。
+      second.send(turnStart)
+      await second.take((frame) => recvMsg(frame).method === 'turn/started')
+      second.send({ t: 'codex.send', msg: { id: 3, method: 'turn/interrupt', params: { threadId: 'crash-thread', turnId: 'crash-turn' } } })
+      await second.req('ping')
+      process.kill(info.pid, 'SIGKILL')
+      await until(() => !alive(info.pid))
+      second.close()
+      expect(JSON.parse(fs.readFileSync(path.join(crashState, 'unfinished-turns.json'), 'utf8'))).toEqual([])
+    } finally {
+      if (alive(info.pid)) process.kill(info.pid, 'SIGKILL')
+    }
+  }, 60_000)
 
   it('token 错 / protocol 不符 / 第二个 daemon 自动退出 / server.shutdown', async () => {
     const badToken = new Bridge(bundle, stateDir)

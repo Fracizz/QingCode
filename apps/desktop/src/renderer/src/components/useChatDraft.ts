@@ -10,6 +10,7 @@ import { readImage, uploadToTarget } from '../lib/attachmentIo'
 import { friendlyError } from '../lib/errors'
 import type { ModelPrefs } from '../lib/models'
 import { startConversation } from '../features/terminal/agentConversation'
+import { takeHandoffDraft, useHandoff } from '../features/handoff/handoffStore'
 import { screenFiles, useImageSupport } from '../features/composer'
 import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
 import { composerDraftKey, currentSideKey, useCodex, type SendMode } from '../store/codex'
@@ -361,6 +362,19 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       } : item
     })
   }
+
+  // 迁移来的对话预填说明和记录附件，已有草稿保留在后面。
+  const handoffPending = useHandoff((state) => !sideDraft && draftKey in state.drafts)
+  useLayoutEffect(() => {
+    const incoming = handoffPending ? takeHandoffDraft(draftKey) : undefined
+    if (!incoming) return
+    const { name, path, size } = incoming.file
+    updateDraft((item) => ({
+      ...item,
+      text: incoming.text + item.text,
+      attachments: [{ id: `handoff-${path}`, kind: 'file', name, size, localPath: '', targetPath: path, status: 'ready' }, ...item.attachments],
+    }))
+  }, [handoffPending, draftKey])
 
   // 切换草稿后只跟踪当前输入框的读图进度。
   useLayoutEffect(() => {

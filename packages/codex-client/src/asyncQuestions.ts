@@ -84,9 +84,11 @@ export function asyncQuestionAnswerState(
   return { answered, pending, accepted }
 }
 
+export type QueuedAnswer = { id: string | number; text: string; error?: unknown; sending?: boolean; saving?: boolean }
+
 /** 同步请求按请求提交，异步题按原消息成组提交。计数口径与 thread.attention 一致。 */
 export function chatQuestions(
-  requests: readonly ApprovalView[], items: readonly ItemView[], queue?: readonly { text: string; error?: unknown }[],
+  requests: readonly ApprovalView[], items: readonly ItemView[], queue?: readonly QueuedAnswer[],
   dismissed?: readonly string[],
 ) {
   const groups: QuestionGroup[] = []
@@ -100,18 +102,23 @@ export function chatQuestions(
   let outstanding = 0
   if (items.some((item) => item.kind === 'agent' && item.asyncQuestions?.length)) {
     const { answered, pending, accepted } = asyncQuestionAnswerState(items, queue, dismissed)
-    const retained = new Set(queue?.flatMap((item) => item.error
-      ? parseAsyncQuestionReply(item.text)?.map(({ questionItemId }) => questionItemId) ?? [] : []))
+    // 队首暂停后，排在后面的答案也不会自动送出。
+    const stopped = queue?.filter((item) => (item.error || queue[0]?.error) && !item.sending && !item.saving)
+      .map(({ id, text }) => ({ id, replies: parseAsyncQuestionReply(text) ?? [] })) ?? []
     for (const item of items) {
       if (item.kind !== 'agent') continue
       const questions = item.asyncQuestions?.filter(({ id }) => !answered.has(id))
       if (!questions?.length) continue
-      const submitting = questions.some(({ id }) => pending.has(id))
+      const kept = stopped.filter(({ replies }) => replies.some(({ questionItemId }) => questions.some(({ id }) => id === questionItemId)))
+      const submitting = !kept.length && questions.some(({ id }) => pending.has(id))
       outstanding += questions.filter(({ id }) => !pending.has(id)).length
       const target = questions.every(({ id }) => accepted.has(id)) ? settling : groups
       target.push({
         key: JSON.stringify(['message', item.id]), itemId: item.id, questions, submitting,
-        retained: questions.some(({ id }) => retained.has(id)),
+        ...(kept.length ? { retained: {
+          queueIds: kept.map(({ id }) => id),
+          answers: Object.fromEntries(kept.flatMap(({ replies }) => replies.map(({ questionItemId, answer }) => [questionItemId, answer]))),
+        } } : {}),
       })
     }
   }
@@ -124,5 +131,6 @@ export type QuestionGroup = {
   itemId?: string
   questions: UserInputQuestion[]
   submitting?: boolean
-  retained?: boolean
+  /** 答案停在暂停的队列里，可以修改后重新提交，替换原排队项。 */
+  retained?: { queueIds: QueuedAnswer['id'][]; answers: Record<string, string> }
 }

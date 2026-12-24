@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { includeWorkSummary, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
+import { includeWorkSummary, interruptedErrorTitle, UNFINISHED_TURN_MESSAGE, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
 import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, hasPendingSubmission, isGroupRunning, needsTurnProgress, showsRunningCommand, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
 
 const user = (id: string) => ({ kind: 'user', id, text: 'hi' }) as unknown as ItemView
@@ -220,4 +220,13 @@ describe('isGroupRunning', () => {
     expect(isGroupRunning([think('a', true)])).toBe(true)
     expect(isGroupRunning([cmd('1'), file('f')])).toBe(false)
   })
+})
+
+it('进程意外退出的轮次给出说明，标题区别于中断前的错误', () => {
+  const turns = [{ id: 't', itemIds: ['u'], outcome: 'interrupted', error: UNFINISHED_TURN_MESSAGE, startedAtMs: null, durationMs: null }] as TurnMeta[]
+  expect(turnTimeline([user('u')], turns)).toMatchObject([
+    { kind: 'item' }, { kind: 'stopped' }, { kind: 'turnError', error: UNFINISHED_TURN_MESSAGE, interrupted: true },
+  ])
+  expect(interruptedErrorTitle(UNFINISHED_TURN_MESSAGE)).toBe('对话意外中断')
+  expect(interruptedErrorTitle('429')).toBe('中断前的错误')
 })

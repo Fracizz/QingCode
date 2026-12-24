@@ -30,10 +30,17 @@ export interface EnsureResult {
   endpoint: string
   /** 旧版 daemon 仍在运行，后续可替换。 */
   stale?: true
+  /** 新版启动失败、已恢复旧版的原因。 */
+  upgradeFailed?: string
 }
 
 /** 旧版 daemon 未能替换时给用户的提示（连接仍可用）。 */
 export const STALE_SERVER_NOTICE = '旧版 Server 仍在运行，保持连接时将在空闲后自动更新'
+
+/** 恢复旧版后短期内不会自动重试，不能再提示"空闲后自动更新"。 */
+export function staleServerNotice({ upgradeFailed }: Pick<EnsureResult, 'upgradeFailed'>): string {
+  return upgradeFailed ? `新版 Server 启动失败，已恢复旧版：${upgradeFailed}` : STALE_SERVER_NOTICE
+}
 
 const PROBE_PREFIX = 'QN_'
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/
@@ -218,7 +225,7 @@ export function parseEnsureResult(stdout: string): EnsureResult {
       continue
     }
     if (!isRecord(parsed)) continue
-    const { token, version, pid, started, endpoint, stale } = parsed
+    const { token, version, pid, started, endpoint, stale, upgradeFailed } = parsed
     if (typeof token !== 'string' || !TOKEN_PATTERN.test(token)) continue
     if (typeof endpoint !== 'string' || endpoint.length === 0) continue
     return {
@@ -228,6 +235,7 @@ export function parseEnsureResult(stdout: string): EnsureResult {
       started: started === true,
       endpoint,
       ...(stale === true ? { stale: true as const } : {}),
+      ...(typeof upgradeFailed === 'string' && upgradeFailed ? { upgradeFailed: redactToken(upgradeFailed).slice(0, 500) } : {}),
     }
   }
   throw new Error('无法解析远端 daemon 的启动结果')

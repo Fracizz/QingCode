@@ -115,6 +115,18 @@ function handle(msg) {
     } })
     return
   }
+  if (msg.params?.threadId === 'crash-thread') {
+    if (msg.method === 'turn/start') {
+      const turn = { id: 'crash-turn', status: 'inProgress', items: [] }
+      write({ id: msg.id, result: { turn } })
+      write({ method: 'turn/started', params: { threadId: 'crash-thread', turn } })
+      return
+    }
+    if (msg.method === 'thread/turns/list') {
+      write({ id: msg.id, result: { data: [{ id: 'crash-turn', status: 'interrupted', error: null, items: [] }], nextCursor: null } })
+      return
+    }
+  }
   if (msg.method === 'thread/start') {
     write({ id: msg.id, result: { thread: { id: 'thread-1' } } })
     write({ method: 'turn/started', params: { turn: { id: 'turn-1' } } })

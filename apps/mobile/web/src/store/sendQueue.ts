@@ -32,7 +32,9 @@ export type SendActions = {
   compactConversation: (instructions?: string) => Promise<boolean>
   /** 修改后在原对话重发。中断且无法回退时追加新轮次。 */
   sendRevision: (itemId: string, text: string, attachments: UserInput[], mode?: MessageRevisionMode) => Promise<boolean>
-  send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode, options?: { keepDraft?: boolean }) => Promise<boolean>
+  /** replaced 是要由这条消息替换的排队消息 ID，和发送在同一次队列操作里完成。 */
+  send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode,
+    options?: { keepDraft?: boolean; replaced?: readonly string[] }) => Promise<boolean>
   removeQueuedSend: (id: string) => void
   /** 把排队消息移到另一条之前或之后，必要时先从电脑收回队列。 */
   moveQueuedSend: (id: string, anchorId: string, placement: 'before' | 'after') => Promise<boolean>
@@ -1703,7 +1705,10 @@ export function createSendQueue({
           const view = state.sessions[sessionKey(address.targetId, address.agent)]?.state.threads[address.threadId]
           if ((args[3] && args[3] !== 'queue') || (state.eventsConnected &&
             canSendAfterInterruption(view, state.queuedSends[sendKey(address)]?.[0]))) {
-            return Promise.resolve(withLocalQueue(address, () => actions.send(...args), false))
+            return Promise.resolve(withLocalQueue(address, () => {
+              for (const id of args[4]?.replaced ?? []) removeQueuedSend(address, id)
+              return actions.send(...args)
+            }, false))
           }
         }
         return actions.send(...args)

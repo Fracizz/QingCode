@@ -1,6 +1,6 @@
 import type { Client, ClientChannel } from 'ssh2'
 import type { TargetProbe } from '../shared/backendApi'
-import { parseEnsureResult, parseJsonLine, redactToken, STALE_SERVER_NOTICE } from './remoteCommands'
+import { parseEnsureResult, parseJsonLine, redactToken, staleServerNotice } from './remoteCommands'
 import { ServerClient, toFramedStream } from './serverClient'
 import { deployServer, ENSURE_TIMEOUT_MS, probeRemoteRuntime, type Deployed } from './sshDeployment'
 import { sshPreviewListener } from './sshPreview'
@@ -121,8 +121,8 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
     return {
       server: { pid: server.pid, version: server.serverVersion, ...(server.builtAt !== undefined ? { builtAt: server.builtAt } : {}) },
       ...(deployed.ensure.stale && deployed.ensure.version === server.serverVersion ? {
-        notice: STALE_SERVER_NOTICE,
-        retryUpgrade: async (upgradeSignal: AbortSignal) => {
+        notice: staleServerNotice(deployed.ensure),
+        ...(deployed.ensure.upgradeFailed ? {} : { retryUpgrade: async (upgradeSignal: AbortSignal) => {
           upgradeSignal.throwIfAborted()
           // 复用现有 SSH 会话和已校验的部署路径。
           replacing = true
@@ -134,7 +134,7 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
             replacing = false
             if (closed || userClosed) closeClient()
           }
-        },
+        } }),
       } : {}),
       request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       openBrowserPreview: sshPreviewListener(client),

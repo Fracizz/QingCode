@@ -406,6 +406,7 @@ export class PiHost extends JsonRpcAgentHost {
       pages: this.historyPages,
       messages: this.historyMessages,
       reportContextUsage: (turnId) => this.reportContextUsage(session, turnId, null),
+      lost: () => this.hub.lostTurn?.(threadId) !== undefined,
       touch: () => this.touch(session),
     })
   }

@@ -15,6 +15,15 @@ import { BUILD_INFO, VERSION } from './version'
 import { tryAcquireReplaceLock, type ReplaceLock } from './replaceLock'
 import { replaceDecision, serverNeedsReplace, type BuildInfo } from './versionOrder'
 import { readReplaceRecord, replaceCooling, writeReplaceRecord } from './replaceRecord'
+import {
+  clearUpgradeFailure,
+  readGoodServer,
+  recentUpgradeFailure,
+  saveGoodServer,
+  snapshotVersionedState,
+  writeUpgradeFailure,
+  type GoodServer,
+} from './serverFallback'
 import { needsJobBreakaway, spawnOutsideJob } from './windowsDetach'
 
 export interface EnsureOptions {
@@ -36,6 +45,8 @@ export interface EnsureResult {
   endpoint: string
   /** 旧版 daemon 仍在运行，后续可替换。 */
   stale?: true
+  /** 本版本启动失败，已恢复旧版；冷却期内不会自动重试。 */
+  upgradeFailed?: string
 }
 
 interface Probe {
@@ -54,6 +65,9 @@ const EXIT_WAIT_MS = 5_000
 const START_TIMEOUT_MS = 25_000
 // 子进程发现已有实例会正常退出；那个实例可能刚启动，再等一会儿仍连不上才算失败。
 const EXISTING_WAIT_MS = 8_000
+/** 升级后再确认一次仍能应答，避免刚监听就崩溃的版本被当成启动成功。 */
+const STABLE_WAIT_MS = 1_000
+const KILL_WAIT_MS = 3_000
 
 async function initialProbe(paths: ServerPaths): Promise<Probe | null> {
   if (paths.socketFile) return probeDaemon(paths)
@@ -82,11 +96,18 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
   }
   let lock: ReplaceLock | null = null
   let replacedFrom: string | undefined
+  const self: GoodServer = {
+    version: VERSION,
+    script: options.scriptPath ?? path.resolve(process.argv[1] ?? 'qn-server.cjs'),
+    program: options.spawnProgram ?? process.execPath,
+  }
+  const failed = options.forceReplace ? null : recentUpgradeFailure(paths.runDir, VERSION)
   try {
     if (probe) {
       const stale = serverNeedsReplace(runningBuild(probe), BUILD_INFO)
-      if (!(options.replace || options.forceReplace) || !stale) {
-        return finish(probe, paths, false, undefined, stale)
+      if (!(options.replace || options.forceReplace) || !stale || failed) {
+        if (probe.serverVersion === VERSION) saveGoodServer(paths.runDir, self)
+        return finish(probe, paths, false, undefined, stale, stale ? failed?.reason : undefined)
       }
       lock = tryAcquireReplaceLock(paths.runDir)
       if (!lock) {
@@ -127,36 +148,131 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
       }
     }
 
-    const launch = spawnDaemon(paths, options)
-    let deadline = Date.now() + (options.timeoutMs ?? START_TIMEOUT_MS)
-    let existing = false
-    while (Date.now() < deadline) {
-      // 先记下退出状态再探测：退出后仍要探测一次，别的进程可能已拉起可用的 daemon。
-      const { failure, exitCode } = launch
-      const ready = await probeDaemon(paths)
-      if (ready) {
-        const token = readToken(paths)
-        if (token) {
-          if (lock && ready.serverVersion === VERSION) {
-            writeReplaceRecord(paths.runDir, { from: replacedFrom ?? '', to: VERSION, at: Date.now() })
-          }
-          if (options.forceReplace) return finishReplacement(ready, paths, true, true, token)
-          return finishReplacement(ready, paths, true, false, token)
-        }
-        ready.client.close()
-      } else if (failure !== undefined) {
-        throw new Error(failure)
-      } else if (exitCode === 0 && !existing) {
-        existing = true
-        deadline = Math.min(deadline, Date.now() + EXISTING_WAIT_MS)
-      }
-      await sleep(RETRY_INTERVAL_MS)
+    const timeoutMs = options.timeoutMs ?? START_TIMEOUT_MS
+    const good = readGoodServer(paths.runDir)
+    const fallback = good && good.version !== VERSION ? good : null
+    if (failed && fallback) {
+      // 恢复出来的旧版空闲退出后，直接再用它启动，不必每次连接都先等新版失败。
+      const { probe: ready, token } = await startDaemon(paths, fallback, timeoutMs)
+      return finish(ready, paths, true, token, serverNeedsReplace(runningBuild(ready), BUILD_INFO), failed.reason)
     }
-    throw new Error(existing
-      ? '已有 QingCode Server 在运行，但无法连接。请注销或重启该电脑后重试'
-      : 'daemon 启动超时')
+    const restoreState = fallback ? snapshotVersionedState(paths.stateDir) : undefined
+    let started: StartedDaemon
+    try {
+      started = await startDaemon(paths, self, timeoutMs, lock !== null || fallback !== null)
+    } catch (err) {
+      if (!fallback || !(err instanceof DaemonStartError) || err.existing) throw err
+      const ready = await restorePrevious(paths, fallback, timeoutMs, restoreState)
+      if (!ready) throw err
+      writeUpgradeFailure(paths.runDir, { version: VERSION, at: Date.now(), reason: err.message })
+      if (options.forceReplace) {
+        ready.probe.client.close()
+        throw new Error(`新版 Server 启动失败，已恢复旧版：${err.message}`)
+      }
+      return finish(ready.probe, paths, true, ready.token, serverNeedsReplace(runningBuild(ready.probe), BUILD_INFO), err.message)
+    }
+    const { probe: ready, token } = started
+    if (ready.serverVersion === VERSION) {
+      if (lock) writeReplaceRecord(paths.runDir, { from: replacedFrom ?? '', to: VERSION, at: Date.now() })
+      clearUpgradeFailure(paths.runDir)
+      saveGoodServer(paths.runDir, self)
+    }
+    return finishReplacement(ready, paths, true, options.forceReplace, token)
   } finally {
     lock?.release()
+  }
+}
+
+interface StartedDaemon {
+  probe: Probe
+  token: string
+}
+
+class DaemonStartError extends Error {
+  constructor(message: string, /** 已有别的实例占用，换一个版本也启动不了。 */ readonly existing = false) {
+    super(message)
+  }
+}
+
+/** 拉起 daemon 并等到可以应答。失败时结束自己拉起的进程，避免它继续占用 IPC 地址。 */
+async function startDaemon(
+  paths: ServerPaths, server: Pick<GoodServer, 'script' | 'program'>, timeoutMs: number, confirm = false,
+): Promise<StartedDaemon> {
+  const launch = spawnDaemon(paths, server)
+  try {
+    const started = await waitForDaemon(paths, launch, timeoutMs)
+    if (!confirm) return started
+    await sleep(STABLE_WAIT_MS)
+    try {
+      await started.probe.client.request('ping', undefined, PROBE_TIMEOUT_MS * 3)
+      return started
+    } catch {
+      started.probe.client.close()
+      throw new DaemonStartError(launch.failure ?? 'daemon 启动后很快停止响应')
+    }
+  } catch (err) {
+    if (!(err instanceof DaemonStartError && err.existing)) await stopLaunched(launch)
+    throw err
+  }
+}
+
+async function waitForDaemon(paths: ServerPaths, launch: DaemonLaunch, timeoutMs: number): Promise<StartedDaemon> {
+  let deadline = Date.now() + timeoutMs
+  let existing = false
+  while (Date.now() < deadline) {
+    // 先记下退出状态再探测：退出后仍要探测一次，别的进程可能已拉起可用的 daemon。
+    const { failure, exitCode } = launch
+    const gone = launch.detached === true && !processAlive(launch.pid)
+    const probe = await probeDaemon(paths)
+    if (probe) {
+      const token = readToken(paths)
+      if (token) return { probe, token }
+      probe.client.close()
+    } else if (failure !== undefined) {
+      throw new DaemonStartError(failure)
+    } else if ((exitCode === 0 || gone) && !existing) {
+      existing = true
+      deadline = Math.min(deadline, Date.now() + EXISTING_WAIT_MS)
+    }
+    await sleep(RETRY_INTERVAL_MS)
+  }
+  // 经 WMI 拉起时拿不到退出码，分不清已有实例和启动失败，按失败处理，让调用方尝试恢复。
+  if (existing && launch.detached) throw new DaemonStartError('daemon 启动后退出')
+  throw existing
+    ? new DaemonStartError('已有 QingCode Server 在运行，但无法连接。请注销或重启该电脑后重试', true)
+    : new DaemonStartError('daemon 启动超时')
+}
+
+async function restorePrevious(
+  paths: ServerPaths, previous: GoodServer, timeoutMs: number, restoreState?: () => void,
+): Promise<StartedDaemon | null> {
+  try {
+    restoreState?.()
+    return await startDaemon(paths, previous, timeoutMs)
+  } catch {
+    // 旧版也起不来时，新版的失败原因更有用，由调用方抛出。
+    return null
+  }
+}
+
+async function stopLaunched({ pid, failure, exitCode }: DaemonLaunch): Promise<void> {
+  if (failure !== undefined || exitCode !== undefined || !processAlive(pid)) return
+  try {
+    process.kill(pid!, 'SIGKILL')
+  } catch {
+    return
+  }
+  const deadline = Date.now() + KILL_WAIT_MS
+  while (processAlive(pid) && Date.now() < deadline) await sleep(RETRY_INTERVAL_MS)
+}
+
+function processAlive(pid: number | undefined): boolean {
+  if (!pid) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 
@@ -177,6 +293,7 @@ function finish(
   started: boolean,
   token = readToken(paths),
   stale = false,
+  upgradeFailed?: string,
 ): EnsureResult {
   const result: EnsureResult = {
     token: token ?? '',
@@ -185,6 +302,7 @@ function finish(
     started,
     endpoint: paths.endpoint,
     ...(stale ? { stale: true as const } : {}),
+    ...(upgradeFailed ? { upgradeFailed } : {}),
   }
   probe.client.close()
   return result
@@ -254,17 +372,21 @@ async function waitForExit(paths: ServerPaths): Promise<Probe | null> {
 }
 
 interface DaemonLaunch {
+  pid?: number
+  /** 经 WMI 拉起，不是子进程：只能按 PID 判断是否已退出。 */
+  detached?: true
   exitCode?: number
-  /** 子进程未能启动或异常退出的原因。经 WMI 拉起时拿不到，只能等超时。 */
+  /** 子进程未能启动或异常退出的原因。经 WMI 拉起时拿不到。 */
   failure?: string
 }
 
-function spawnDaemon(paths: ServerPaths, options: EnsureOptions): DaemonLaunch {
-  const script = options.scriptPath ?? path.resolve(process.argv[1] ?? 'qn-server.cjs')
+function spawnDaemon(paths: ServerPaths, { script, program }: Pick<GoodServer, 'script' | 'program'>): DaemonLaunch {
   const args = [script, 'daemon', '--state-dir', paths.stateDir]
-  const program = options.spawnProgram ?? process.execPath
   const launch: DaemonLaunch = {}
-  if (needsJobBreakaway() && spawnOutsideJob(program, args)) return launch
+  if (needsJobBreakaway()) {
+    const pid = spawnOutsideJob(program, args)
+    if (pid !== null) return { pid, detached: true }
+  }
   // 用文件而不是管道：ensure 退出后管道断开，daemon 再写 stderr 会出错。
   const stderr = openStderr(paths)
   const child = spawn(program, args, {
@@ -275,6 +397,7 @@ function spawnDaemon(paths: ServerPaths, options: EnsureOptions): DaemonLaunch {
     env: { ...process.env },
   })
   if (stderr !== undefined) fs.closeSync(stderr)
+  if (child.pid !== undefined) launch.pid = child.pid
   child.on('error', (err: Error) => {
     launch.failure = `无法拉起 daemon: ${err.message}`
   })

@@ -880,7 +880,8 @@ export class TargetManager {
     }
     const deploy = (signal: AbortSignal, replaceWhenIdle = false) => {
       const stalled = new AbortController()
-      const timer = createProgressTimeout(STARTUP_CONNECT_TIMEOUT_MS,
+      // 替换期间不能中途断开，否则新版起不来时没有机会恢复旧版。
+      const timer = createProgressTimeout(replaceWhenIdle ? CONNECT_TIMEOUT_MS : STARTUP_CONNECT_TIMEOUT_MS,
         () => stalled.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), Infinity)
       const task = this.createSsh({
         target,

@@ -27,6 +27,8 @@ import {
   posixQuote,
   redactToken,
   serverInstallPath,
+  STALE_SERVER_NOTICE,
+  staleServerNotice,
   buildWindowsConnectCommand,
   buildWindowsEnsureCommand,
   buildWindowsFallbackProbeCommand,
@@ -183,6 +185,10 @@ describe('清单 / 校验 / ensure 输出', () => {
     const base = { token: TOKEN, version: '0.0.1+aaa', pid: 42, started: false, endpoint: '/tmp/qn.sock' }
     expect(parseEnsureResult(JSON.stringify({ ...base, stale: true })).stale).toBe(true)
     expect(parseEnsureResult(JSON.stringify(base))).not.toHaveProperty('stale')
+    const failed = parseEnsureResult(JSON.stringify({ ...base, stale: true, upgradeFailed: `缺少依赖 ${TOKEN}` }))
+    expect(staleServerNotice(failed)).toMatch(/^新版 Server 启动失败，已恢复旧版：缺少依赖/)
+    expect(staleServerNotice(failed)).not.toContain(TOKEN)
+    expect(staleServerNotice({})).toBe(STALE_SERVER_NOTICE)
   })
 
   it('ensure 结果解析且不泄漏 token', () => {

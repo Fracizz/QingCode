@@ -22,7 +22,7 @@ export type {
   JsonRpcKind,
 } from './jsonrpc'
 
-export { AGENT_AUTH_STATUS_MAX_AGE_MS, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isHistoryPageSize } from './messages'
+export { AGENT_AUTH_STATUS_MAX_AGE_MS, UNFINISHED_TURN_MESSAGE, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isHistoryPageSize } from './messages'
 export type {
   AgentKind,
   AgentAuthStatus,
@@ -82,7 +82,7 @@ export { attachFramedStream } from './node'
 export { createProgressTimeout, type ProgressTimeout } from './progressTimeout'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'
 
-export { BINARY_CHUNK_BYTES, PROJECT_CHUNK_BYTES, BinaryFileChunk, isProjectCredentialFile } from './workspace'
+export { BINARY_CHUNK_BYTES, HANDOFF_CHUNK_BYTES, HANDOFF_MAX_BYTES, PROJECT_CHUNK_BYTES, BinaryFileChunk, isProjectCredentialFile } from './workspace'
 export type {
   WorkspaceErrorCode,
   FsKind,
@@ -104,6 +104,7 @@ export type {
   GitBranchStatus,
   GitStatusResult,
   GitBranch,
+  GitHandoffPackage,
   ManagedGitWorktree,
   GitRemoteAddress,
   GitCommit,

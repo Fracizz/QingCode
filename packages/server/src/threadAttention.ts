@@ -8,7 +8,10 @@ import { isRecord } from './agentV2'
 import { AgentHostError } from './agentHost'
 
 type Address = Pick<ThreadAttentionEntry, 'agent' | 'threadId'>
-type AttentionRecord = Address & { failedAt?: number; archived?: true; questions: Record<string, number>
+type AttentionRecord = Address & { failedAt?: number
+  /** failedAt 来自进程意外退出，而不是 Agent 报错。 */
+  interrupted?: true
+  archived?: true; questions: Record<string, number>
   /** 用户关闭的异步题，重启或重放后不再出现。 */
   dismissed?: Record<string, number> }
 type Interaction = { threadId: string; turnId?: string; question: boolean; at: number }
@@ -95,6 +98,7 @@ export class ThreadAttention {
         if (failedAt !== undefined) this.lastFailureAt = Math.max(this.lastFailureAt, failedAt)
         if (record.archived === true) this.archived.add(key)
         this.durable.set(key, { agent: record.agent, threadId: record.threadId, questions, failedAt,
+          ...(record.interrupted === true && failedAt !== undefined ? { interrupted: true } : {}),
           ...(Object.keys(dismissed).length ? { dismissed } : {}),
           ...(record.archived === true ? { archived: true } : {}) })
       }
@@ -204,9 +208,11 @@ export class ThreadAttention {
         if (Array.isArray(turn.items)) for (const item of turn.items) touched = this.readItem(record, item) || touched
         if (turn.status === 'failed') {
           this.lastFailureAt = record.failedAt = Math.max(this.now(), this.lastFailureAt + 1)
+          delete record.interrupted
           touched = true
         } else if (record.failedAt && (turn.status === 'completed' || turn.status === 'interrupted')) {
           delete record.failedAt
+          delete record.interrupted
           touched = true
         }
         return touched
@@ -248,6 +254,16 @@ export class ThreadAttention {
     this.update(agent, threadId, (record) => {
       if (record.failedAt !== failedAt) return false
       delete record.failedAt
+      delete record.interrupted
+      return true
+    })
+  }
+
+  /** 进程意外退出，这一轮没有完成。沿用失败的已读规则，旧版客户端显示为失败。 */
+  interrupted(agent: AgentKind, threadId: string): void {
+    this.update(agent, threadId, (record) => {
+      this.lastFailureAt = record.failedAt = Math.max(this.now(), this.lastFailureAt + 1)
+      record.interrupted = true
       return true
     })
   }
@@ -422,7 +438,8 @@ export class ThreadAttention {
       at = Math.max(at, request.at)
     }
     return at ? { agent, threadId, at, approvals, questions, failed: Boolean(record?.failedAt),
-      ...(record?.failedAt !== undefined ? { failedAt: record.failedAt } : {}) } : null
+      ...(record?.failedAt !== undefined ? { failedAt: record.failedAt } : {}),
+      ...(record?.interrupted ? { interrupted: true } : {}) } : null
   }
 
   private emit(agent: AgentKind, threadId: string): void {

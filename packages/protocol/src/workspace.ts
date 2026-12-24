@@ -193,6 +193,23 @@ export type GitDiffStat = { path: string; added: number | null; removed: number 
 
 export type ManagedGitWorktree = { id: string; root: string; cwd: string; branch: string; projectCwd?: string }
 
+/** 迁移数据包的分块与总量上限，两端一致。 */
+export const HANDOFF_CHUNK_BYTES = 512 * 1024
+export const HANDOFF_MAX_BYTES = 200 * 1024 * 1024
+
+/** 源目标打包的代码：head 是当前提交，snapshot 是以它为父、包含未提交改动的临时提交。 */
+export type GitHandoffPackage = {
+  size: number
+  sha256: string
+  head: string
+  snapshot: string
+  /** 分离 HEAD 时为 null */
+  branch: string | null
+  dirty: boolean
+  /** 没有带走的文件：Agent 凭据与未登记的嵌套仓库 */
+  skipped: string[]
+}
+
 export interface WorkspaceMethods {
   'fs.stat': { params: { path: string }; result: FsStat }
   'fs.read': { params: FsReadParams; result: FsReadResult }
@@ -219,6 +236,16 @@ export interface WorkspaceMethods {
   'git.worktree.list': { params: { cwd: string }; result: { worktrees: ManagedGitWorktree[] } }
   'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
   'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }
+  /** 跨目标迁移代码：目标上报已有提交，源据此生成增量包，客户端分块中转后在目标的新工作区还原 */
+  'git.handoff.refs': { params: { cwd: string }; result: { commits: string[] } }
+  'git.handoff.export': { params: { cwd: string; id: string; have: string[] }; result: GitHandoffPackage }
+  'git.handoff.read': { params: { id: string; offset: number }; result: { content: string; length: number } }
+  'git.handoff.write': { params: { id: string; offset: number; content: string }; result: Record<string, never> }
+  'git.handoff.import': {
+    params: { cwd: string; id: string; sha256: string; head: string; snapshot: string }
+    result: ManagedGitWorktree
+  }
+  'git.handoff.drop': { params: { id: string }; result: Record<string, never> }
   'git.diff': {
     params: { cwd: string; path?: string; staged?: boolean; fromHead?: boolean; contextLines?: number; commit?: string }
     result: { diff: string; truncated: boolean }

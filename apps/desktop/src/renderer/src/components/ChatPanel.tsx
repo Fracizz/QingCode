@@ -247,6 +247,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
+  const removePendingSend = useCodex((s) => s.removePendingSend)
   const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
   const reported = useAttention((snapshot) => messageChat ? snapshot[messageChat.targetId]
     ?.find((entry) => entry.agent === messageChat.agent && entry.threadId === messageChat.threadId)?.questions ?? 0 : 0)
@@ -260,7 +261,12 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     jump: jumpToEntry, latest: scrollToBottom,
     cursor: visible ? view?.historyCursor : null, loadEarlier: loadEarlierHistory,
     offline: !visible || !view || targetState !== 'ready' || !opened || !!openError || !!openingThread, sending,
-    reply: (text) => messageChat && void send(text, { ...messageChat, mode: 'steer' }),
+    reply: (text, replaced) => {
+      if (!messageChat) return
+      for (const id of replaced) removePendingSend(messageChat, Number(id))
+      void send(text, { ...messageChat, mode: 'steer' })
+    },
+    withdraw: (id) => messageChat && removePendingSend(messageChat, Number(id)),
   })
   const sendAndFollow = useCallback<typeof send>((text, options) => {
     scrollToBottom()

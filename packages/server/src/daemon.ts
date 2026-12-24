@@ -56,12 +56,14 @@ import { checkHello } from './validation'
 import { isOlderBuild, type BuildInfo } from './versionOrder'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
+import { createHandoffHandlers } from './workspace/git/handoff'
 import { createWorktreeHandlers } from './workspace/git/worktree'
 import { nativeAgentCwd } from './workspace/paths'
 import { terminalManager } from './terminal/index'
 import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
+import { UnfinishedTurns, type UnfinishedTurn } from './unfinishedTurns'
 import { ExpiringCreditChecker } from './schedule/expiringCredits'
 import { createClaudeWarmup } from './schedule/claudeWarmup'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
@@ -167,7 +169,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
 
   const runs = new RunManager({ log: (message) => logger.info(message), onWorkEnded: () => notifyIdleWaiters() })
   const probeAgentAuth = createAgentAuthProbe()
-  const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
+  const worktreeHandlers = createWorktreeHandlers(paths.stateDir, () => hasActiveWork())
+  const workspaceHandlers = createWorkspaceHandlers(runs, { ...worktreeHandlers, ...createHandoffHandlers(paths.stateDir, worktreeHandlers) })
   const clients = new Map<number, ClientSession>()
   const projectBridge = new ProjectBridge()
   const projectExtraDirs = new ProjectExtraDirs(paths.stateDir, (message) => logger.warn(message))
@@ -196,6 +199,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     }
     return changed
   }
+  const unfinished = new UnfinishedTurns(paths.stateDir, (message) => logger.warn(message))
+  const reportLost = (turns: readonly UnfinishedTurn[]): void => {
+    for (const { agent, threadId } of turns) {
+      attention.interrupted(agent, threadId)
+      setUnread(agent, threadId, true, attention.failureAt(agent, threadId))
+    }
+    if (turns.length) logger.warn(`${turns.length} 个轮次因进程意外退出未完成`) // i18n-ignore: 仅进日志
+  }
+  // 上次运行留下的进行中轮次：daemon 崩溃、被强制更新或整机重启。
+  reportLost(unfinished.lose())
   const quota = new QuotaActivity()
   const replay = { codex: new ReplayBuffer(), claude: new ReplayBuffer(), pi: new ReplayBuffer() }
   const restarting = new Set<AgentKind>()
@@ -212,6 +225,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
     replay: replay[agent],
+    lostTurn: (threadId) => unfinished.lost(agent, threadId),
     send(clientId, msg) {
       if (isScheduleClient(clientId) && msg.t === 'codex.recv') {
         runner.receiveResponse(agent, msg.msg)
@@ -229,6 +243,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     broadcastRecv(seq, msg) {
       runner.receive(agent, msg)
       attention.observe(agent, msg)
+      unfinished.observe(agent, msg)
       // 先广播未读事件再转发 turn/completed，正在查看该会话的客户端随后会回写已读。
       if (msg.method === 'turn/completed') {
         const params = asRecord(msg.params)
@@ -262,6 +277,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         if (code === 0 || restarting) logger.info(event)
         else logger.warn(event)
         attention.exited(agent)
+        // 强制重启 Agent 是用户主动结束，不提示继续。
+        if (restarting) unfinished.forget(agent)
+        else reportLost(unfinished.lose(agent))
         quota.clear(agent)
         runner.exited(agent)
       }
@@ -937,6 +955,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         const turn = isJsonRpcRequest(msg) ? turnLogFields(msg) : undefined
         if (isJsonRpcRequest(msg)) attention.submitting(agent, session.id, msg)
+        if (isJsonRpcRequest(msg) && msg.method === 'turn/interrupt') {
+          const threadId = asRecord(msg.params)?.threadId
+          if (typeof threadId === 'string') unfinished.forget(agent, threadId)
+        }
         if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${origin}`)
         if (agent === 'claude' && !session.claudeSdk && isJsonRpcRequest(msg) &&
             !metadataMethod(msg.method, asRecord(msg.params) ?? {})) {

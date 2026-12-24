@@ -8,12 +8,15 @@ import { PendingRequests } from './pendingRequests'
 import { ReplayBuffer } from './replayBuffer'
 import { ThreadUsage } from './threadUsage'
 import { TurnTiming } from './turnTiming'
+import { markUnfinishedHistory, type UnfinishedTurn } from './unfinishedTurns'
 
 export interface AgentHostHub {
   replay?: ReplayBuffer
   send(clientId: number, msg: ServerMessage): void
   broadcastRecv(seq: number, msg: Record<string, unknown>): void
   broadcastEvt(name: string, payload: Record<string, unknown>): void
+  /** 该会话因进程意外退出而没有完成的轮次；测试替身可省略。 */
+  lostTurn?(threadId: string): UnfinishedTurn | undefined
   log(message: string, level?: 'warn'): void
 }
 
@@ -354,7 +357,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       const key = forwarded.submissionKey
       if (key && msg.error && this.submissions.get(key)?.requestId === forwarded.daemonId) this.submissions.delete(key)
       const result = this.decorateHistory(
-        this.threadUsage.history(this.turnTiming.history(msg.result, forwarded.historyThreadId)), forwarded.historyThreadId,
+        this.threadUsage.history(this.turnTiming.history(this.markLostTurn(msg.result, forwarded.historyThreadId), forwarded.historyThreadId)),
+        forwarded.historyThreadId,
       )
       const response = remoteAgentReply(forwarded.remoteMethod, {
         ...msg, id: forwarded.originalId, ...(result === msg.result ? {} : { result }),
@@ -444,6 +448,10 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       if (!(err instanceof FrameError) || err.code !== 'oversize') throw err
       return false
     }
+  }
+
+  private markLostTurn(result: unknown, pageThreadId?: string): unknown {
+    return this.hub.lostTurn ? markUnfinishedHistory(result, pageThreadId, (threadId) => this.hub.lostTurn?.(threadId)) : result
   }
 
   protected decorateHistory(result: unknown, _threadId?: string): unknown {

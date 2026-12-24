@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, ChevronsDownUp, Copy, Ellipsis, EyeOff, Fold
 import { projectAvatarSlot, projectThreadPreview, projectThreadRevealPages, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ProjectGitRemotesMenu } from '../../features/git/ProjectGitRemotesMenu'
+import { RelatedProjectsMenu } from '../../features/handoff/RelatedProjectsMenu'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
@@ -305,6 +306,7 @@ const ProjectBranch = memo(function ProjectBranchView({ project, target, index, 
         }}
         onNewDraft={newDraft}
         onWorktrees={() => setWorktreesOpen(true)}
+        onOpenTarget={onSelectTarget}
         sortProps={sortProps}
         hostActions={hostActions}
       />
@@ -353,6 +355,7 @@ function ProjectRow({
   onTitleClick,
   onNewDraft,
   onWorktrees,
+  onOpenTarget,
   sortProps,
   hostActions,
 }: {
@@ -371,6 +374,7 @@ function ProjectRow({
   onTitleClick: () => void
   onNewDraft: () => void
   onWorktrees: () => void
+  onOpenTarget: (targetId: string) => void
   sortProps?: SidebarSortProps
   hostActions?: ProjectHostActions
 }) {
@@ -544,6 +548,7 @@ function ProjectRow({
               {t('复制路径')}
             </MenuItem>
             <ProjectGitRemotesMenu project={project} members={members ?? []} disabled={targetState !== 'ready'} />
+            <RelatedProjectsMenu project={project} onOpenTarget={onOpenTarget} />
             <MenuSeparator />
             <MenuItem icon={<ListChecks size={14} />} onSelect={() => setManageThreadsOpen(true)}>
               {t('批量管理')}

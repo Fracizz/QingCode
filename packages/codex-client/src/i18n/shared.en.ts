@@ -780,6 +780,9 @@ export default {
   '已等待 1 分钟，尚未收到 Codex 输出': 'Still waiting for Codex output after 1 minute',
   '已 {minutes} 分钟没有新进展，可继续等待或停止本轮': 'No progress for {minutes} minutes. Keep waiting or stop this turn.',
   '中断前的错误': 'Error before interruption',
+  '对话意外中断': 'Conversation stopped unexpectedly',
+  '目标机 Server 或 Agent 意外退出，这一轮没有完成。部分操作可能已经执行，确认后可点「继续」。':
+    'The target Server or Agent exited unexpectedly, so this turn did not finish. Some actions may already have run. Review them, then select Continue.',
   '重试间隔 {seconds} 秒': 'Retry delay: {seconds}s',
   '原始错误': 'Raw error',
   '复制错误': 'Copy error',

@@ -175,6 +175,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const offline = targetState !== 'ready' || !opened || !!openError || !!side?.expired
   const sendPending = sending || !!side?.busy
   const queued = (queueLength ?? 0) > 0
+  const removePendingSend = useCodex((s) => s.removePendingSend)
   const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
   const reported = useAttention((snapshot) => chat ? snapshot[chat.targetId]
     ?.find((entry) => entry.agent === chat.agent && entry.threadId === chat.threadId)?.questions ?? 0 : 0)
@@ -188,7 +189,12 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     jump: jumpToEntry, latest: scrollToBottom,
     cursor: visible && sideOpen ? historyCursor : null, loadEarlier: loadSideHistory,
     offline: !visible || !view || offline || !!side?.ending || !!side?.restoring, sending: sendPending,
-    reply: (text) => chat && void send(text, { ...chat, sideKey: ownerKey, mode: 'steer' }),
+    reply: (text, replaced) => {
+      if (!chat) return
+      for (const id of replaced) removePendingSend(chat, Number(id))
+      void send(text, { ...chat, sideKey: ownerKey, mode: 'steer' })
+    },
+    withdraw: (id) => chat && removePendingSend(chat, Number(id)),
   })
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
   const canContinue = canSendAfterInterruption(view, queueHead)

@@ -416,11 +416,13 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       return manager.probeAgentAuth(targetId, args, configured)
     }
     if (method === 'codex.mcpReload') return manager.reloadMcp(targetId, args)
-    if (method.startsWith('git.worktree.')) {
+    // 迁移的分块读写只认数据包标识，涉及仓库的步骤都要核对项目信任。
+    const handoff = method === 'git.handoff.refs' || method === 'git.handoff.export' || method === 'git.handoff.import'
+    if (method.startsWith('git.worktree.') || handoff) {
       const cwd = isRecord(args) && typeof args.cwd === 'string' ? normalizeProjectPath(args.cwd) : ''
       if (!cwd || !(await readProjects(backendConfig.userData)).some((project) =>
         project.targetId === targetId && project.path === cwd && project.trusted)) {
-        throw new RouterError('forbidden', '独立工作区需要已信任的项目')
+        throw new RouterError('forbidden', handoff ? '迁移代码需要两边的项目都已信任' : '独立工作区需要已信任的项目')
       }
     }
     const forward = async (value: unknown) => {

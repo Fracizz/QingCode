@@ -36,6 +36,29 @@ async function call(router: BackendRouter, port: FakePort, method: string, param
 }
 
 describe('registerTargetMethods', () => {
+  it('迁移代码涉及仓库的步骤只接受已信任的项目', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-handoff-trust-'))
+    const originalUserData = backendConfig.userData
+    backendConfig.userData = userData
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    registerDataMethods(router)
+    const request = (method: string, cwd: string) => router.invoke('server.req', { targetId: 'local', method, params: { cwd } })
+    try {
+      await router.invoke('projects.save', { targetId: 'local', path: '/repo/trusted', trusted: true })
+      await router.invoke('projects.save', { targetId: 'local', path: '/repo/untrusted', trusted: false })
+      for (const method of ['git.handoff.refs', 'git.handoff.export', 'git.handoff.import']) {
+        await expect(request(method, '/repo/untrusted')).rejects.toMatchObject({ code: 'forbidden' })
+        await expect(request(method, '/repo/unknown')).rejects.toMatchObject({ code: 'forbidden' })
+        // 通过信任校验后才会因目标未连接而失败。
+        await expect(request(method, '/repo/trusted')).rejects.toMatchObject({ code: 'not_connected' })
+      }
+    } finally {
+      backendConfig.userData = originalUserData
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   it('禁用切断当前连接，取消已排队的重连并拒绝新的连接，启用后可手动连接', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-disabled-target-'))
     const originalUserData = backendConfig.userData

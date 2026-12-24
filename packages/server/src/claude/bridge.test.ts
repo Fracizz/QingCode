@@ -3,7 +3,7 @@
  * → approval → turn/completed → interrupt，同时验证 seq/回放与 agent host 的中继规则。
  */
 import type { Options, PermissionMode, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import { COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
+import { COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, UNFINISHED_TURN_MESSAGE, type ServerMessage } from '@qn/protocol'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -12,6 +12,7 @@ import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
 import type { Json } from '../agentV2'
 import { ProjectExtraDirs } from '../projectDirs'
+import { UnfinishedTurns } from '../unfinishedTurns'
 import type { ClaudeAgentsSkills } from './agentsSkills'
 
 const mockSdk = vi.hoisted(() => ({ query: vi.fn<ClaudeDeps['query']>() }))
@@ -155,6 +156,7 @@ function harness(options: {
   commands?: unknown[]
   extraDirs?: ProjectExtraDirs
   agentsSkills?: ClaudeAgentsSkills
+  lostTurn?: AgentHostHub['lostTurn']
 } = {}): Harness {
   const sent: Harness['sent'] = []
   const recv: Harness['recv'] = []
@@ -165,6 +167,7 @@ function harness(options: {
     broadcastRecv: (seq, msg) => recv.push({ seq, msg }),
     broadcastEvt: (name, payload) => events.push({ name, payload }),
     log: () => {},
+    lostTurn: options.lostTurn,
   }
   const oldSession = { sessionId: 'old-1', summary: '历史对话', cwd: '/work', lastModified: 1_700_000_000_000 }
   const deps: ClaudeDeps = {
@@ -853,6 +856,46 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       expect(turns[0]!.items).toMatchObject([echo, { type: 'agentMessage', id: live.id, text: '看到了' }])
     } finally {
       h.bridge.shutdown()
+    }
+  })
+
+  it('进程意外退出后，历史里没跑完的那一轮显示为中断', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'qn-claude-lost-'))
+    const transcript: { uuid?: string; message: unknown }[] = [
+      { uuid: 'old-user', message: { role: 'user', content: '之前的问题' } },
+      { uuid: 'old-reply', message: { id: 'old', role: 'assistant', content: [{ type: 'text', text: '之前的回答' }] } },
+    ]
+    const threadId = 'old-1'
+    const getSessionMessages = async () => transcript
+    const before = harness({ getSessionMessages })
+    const unfinished = new UnfinishedTurns(dir, () => undefined)
+    try {
+      await before.bridge.open({})
+      const clientUserMessageId = '00000000-0000-4000-8000-000000000009'
+      request(before, 'send', 'turn/start', { threadId, input: [{ type: 'text', text: '跑测试' }], clientUserMessageId })
+      await response(before, 'send')
+      transcript.push({ uuid: clientUserMessageId, message: { role: 'user', content: '跑测试' } })
+      const reply = { id: 'msg-lost', role: 'assistant', content: [{ type: 'text', text: '开始' }] }
+      before.queries[0]!.emit({ type: 'assistant', uuid: 'lost-reply', message: reply })
+      transcript.push({ uuid: 'lost-reply', message: reply })
+      await until(() => hasNote(before, 'item/completed'))
+      for (const { msg } of before.recv) unfinished.observe('claude', msg)
+    } finally {
+      before.bridge.shutdown()
+    }
+
+    unfinished.lose()
+    const after = harness({ getSessionMessages, lostTurn: (id) => unfinished.lost('claude', id) })
+    try {
+      await after.bridge.open({})
+      request(after, 'read', 'thread/read', { threadId })
+      expect((await response(after, 'read')).result).toMatchObject({ thread: { turns: [
+        { status: 'completed', error: null },
+        { status: 'interrupted', error: { message: UNFINISHED_TURN_MESSAGE } },
+      ] } })
+    } finally {
+      after.bridge.shutdown()
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 

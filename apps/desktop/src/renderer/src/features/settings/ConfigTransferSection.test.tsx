@@ -21,7 +21,7 @@ const overview: ConfigOverview = {
   hostKeys: 1,
   projects: [{ id: 'p1', name: '网站', path: '/srv/web', targetId: 'ssh-a', trusted: true, hidden: false, group: false, extraDirs: 0, exists: false }],
   mobile: { enabled: true, terminalEnabled: false, webHttpEnabled: false, port: 39000, publicAddresses: ['frp.example.com:7001'], devices: [{ name: 'Pixel', pairedAt: 1, lastSeenAt: 2 }] },
-  agentTargets: 1, preferences: 2, usageReports: 0, secrets: 2,
+  agentTargets: 1, preferences: 2, usageReports: 1, secrets: 2,
 }
 const imported: ConfigImportResult = {
   connections: { added: 1, updated: 0, kept: 0 }, projects: { added: 1, updated: 0, kept: 0 }, usage: { added: 0, updated: 0, kept: 0 },
@@ -82,6 +82,8 @@ describe('ConfigTransferSection', () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
         input.dispatchEvent(new Event('input', { bubbles: true }))
       }),
+      expand: () => act(async () => host.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"][aria-controls]')
+        .forEach((item) => item.click())),
       close: async () => {
         await act(async () => root.unmount())
         host.remove()
@@ -95,6 +97,8 @@ describe('ConfigTransferSection', () => {
     vi.mocked(call).mockImplementation((async (method: string) =>
       method === 'config.describe' ? overview : { text: '{}', overview, skipped: [] }) as typeof call)
     const view = await render('exportConfig')
+    expect(view.host.textContent).not.toContain('/srv/web')
+    await view.expand()
     for (const text of ['dev@a.example.com:22', '/srv/web', 'frp.example.com:7001', 'Pixel']) expect(view.host.textContent).toContain(text)
 
     await view.toggle('包含已保存的密码')
@@ -132,6 +136,7 @@ describe('ConfigTransferSection', () => {
     vi.mocked(call).mockImplementation((async (method: string) =>
       method === 'config.describe' ? current : { text: '{}', overview: current, skipped: [] }) as typeof call)
     const view = await render('exportConfig')
+    await view.expand()
     const exported = async () => {
       await view.click('导出配置…')
       return vi.mocked(call).mock.lastCall![1]
@@ -153,6 +158,39 @@ describe('ConfigTransferSection', () => {
     expect(await exported()).toEqual({ ...all, sections: CONFIG_SECTIONS.filter((item) => item !== 'connections'), projectIds: ['p4'] })
     await view.toggle('网站')
     expect(view.host.textContent).toContain('1 个已选项目的连接未导出')
+    await view.close()
+  })
+
+  it('项目按连接分组，勾选分组只改变组内项目', async () => {
+    vi.stubGlobal('qn', { saveConfigFile: async () => true })
+    const [project] = overview.projects
+    const current: ConfigOverview = {
+      ...overview,
+      projects: [project!, { ...project!, id: 'p2', name: '接口', path: '/srv/api' }, { ...project!, id: 'p3', name: '脚本', targetId: 'local' }],
+    }
+    vi.mocked(call).mockImplementation((async (method: string) =>
+      method === 'config.describe' ? current : { text: '{}', overview: current, skipped: [] }) as typeof call)
+    const view = await render('exportConfig')
+    await act(async () => view.host.querySelector<HTMLButtonElement>('button[aria-label="项目 逐项选择"]')!.click())
+    await view.toggle('生产')
+    expect(view.host.textContent).toContain('已选 1 / 3 个项目')
+    await view.click('导出配置…')
+    expect(call).toHaveBeenLastCalledWith('config.export', { sections: [...CONFIG_SECTIONS], preferences: {}, projectIds: ['p3'] })
+    await view.close()
+  })
+
+  it('没有内容的部分不可勾选，也不导出', async () => {
+    vi.stubGlobal('qn', { saveConfigFile: async () => true })
+    const current: ConfigOverview = { ...overview, projects: [], usageReports: 0 }
+    vi.mocked(call).mockImplementation((async (method: string) =>
+      method === 'config.describe' ? current : { text: '{}', overview: current, skipped: [] }) as typeof call)
+    const view = await render('exportConfig')
+    expect(view.host.textContent).toContain('没有已导入的 ccusage 报表')
+    await view.toggle('用量报表')
+    await view.click('导出配置…')
+    expect(call).toHaveBeenLastCalledWith('config.export', {
+      sections: ['connections', 'mobile', 'settings', 'preferences'], preferences: {},
+    })
     await view.close()
   })
 

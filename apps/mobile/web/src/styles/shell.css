@@ -214,6 +214,13 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash-face-top { stop-color: var(--color-qn-splash-tile-top); }
 .qn-splash-face-bottom { stop-color: var(--color-qn-splash-tile-bottom); }
+.qn-splash-moon-light { stop-color: var(--color-qn-splash-moon-light); }
+.qn-splash-moon-mid { stop-color: var(--color-qn-splash-moon-mid); }
+.qn-splash-moon-deep { stop-color: var(--color-qn-splash-moon-deep); }
+.qn-splash-ambient-light { stop-color: var(--color-qn-splash-ambient); }
+.qn-splash-cursor-top { stop-color: var(--color-qn-splash-cursor); }
+.qn-splash-cursor-bottom { stop-color: var(--color-qn-splash-cursor-shade); }
+.qn-splash-ring-glow { fill: var(--color-qn-splash-mark); }
 .qn-splash-rim-mark { stop-color: var(--color-qn-splash-rim); }
 
 .qn-splash-tile {
@@ -222,13 +229,11 @@ html { touch-action: pan-x pan-y; }
 }
 
 .qn-splash-ring {
-  fill: var(--color-qn-splash-mark);
   transform-origin: center;
   animation: qn-splash-ring 520ms 220ms var(--qn-ease-emphasized) both;
 }
 
 .qn-splash-cursor {
-  fill: var(--color-qn-splash-cursor);
   transform-origin: left center;
   animation: qn-splash-cursor 420ms 400ms var(--qn-ease-emphasized) both;
 }

@@ -529,7 +529,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     mobile: true, scope: chatKey, items, approvals, queue: queuedSends, reported,
     asyncEnabled: AGENT_CAPABILITIES[selectedAgent].asyncQuestions, cursor: liveHistoryCursor, loadEarlier: loadEarlierHistory,
     offline: !view || openingCurrent || threadActionOffline || !!terminalLink, sending, submitting: (id) => !!approvalSubmitting[String(id)],
-    respond: respondUserInput, reply: (text) => void send(text, [], false, 'steer', { keepDraft: true }),
+    respond: respondUserInput, reply: (text, replaced) => void send(text, [], false, 'steer',
+      { keepDraft: true, ...(replaced.length ? { replaced: replaced.map(String) } : {}) }),
+    withdraw: (id) => useApp.getState().removeQueuedSend(String(id)),
     jump: scroll.jumpToEntry, latest: jumpToLatest,
   })
   const threadActionBlocked = threadActionOffline ? t('请先连接当前 Agent') : !view ? t('请先打开对话') : null

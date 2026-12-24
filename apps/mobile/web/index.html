@@ -41,13 +41,33 @@
             <use href="#qn-splash-shape" stroke="#dfdfdf" stroke-width="5.7" />
             <use href="#qn-splash-shape" stroke="#ffffff" stroke-width="2.8" />
           </mask>
+          <linearGradient id="qn-splash-moon" x1="120" y1="400" x2="360" y2="110" gradientUnits="userSpaceOnUse">
+            <stop offset="0" class="qn-splash-moon-light" />
+            <stop offset="0.45" class="qn-splash-moon-mid" />
+            <stop offset="1" class="qn-splash-moon-deep" />
+          </linearGradient>
+          <linearGradient id="qn-splash-cursor" x1="0" y1="336" x2="0" y2="394" gradientUnits="userSpaceOnUse">
+            <stop offset="0" class="qn-splash-cursor-top" />
+            <stop offset="1" class="qn-splash-cursor-bottom" />
+          </linearGradient>
+          <radialGradient id="qn-splash-ambient" cx="215" cy="290" r="270" gradientUnits="userSpaceOnUse">
+            <stop offset="0" class="qn-splash-ambient-light" stop-opacity="0.34" />
+            <stop offset="1" class="qn-splash-ambient-light" stop-opacity="0" />
+          </radialGradient>
+          <filter id="qn-splash-glow" x="-60" y="-60" width="632" height="632" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+            <feGaussianBlur stdDeviation="34" />
+          </filter>
         </defs>
         <g class="qn-splash-tile" clip-path="url(#qn-splash-clip)">
           <rect width="512" height="512" fill="url(#qn-splash-face)" />
+          <rect width="512" height="512" fill="url(#qn-splash-ambient)" />
           <rect width="512" height="512" fill="url(#qn-splash-rim)" mask="url(#qn-splash-falloff)" />
         </g>
-        <path class="qn-splash-ring" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z" />
-        <rect class="qn-splash-cursor" x="278" y="336.6" width="165" height="57.2" rx="12" />
+        <g class="qn-splash-ring">
+          <path class="qn-splash-ring-glow" opacity="0.5" filter="url(#qn-splash-glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z" />
+          <path fill="url(#qn-splash-moon)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z" />
+        </g>
+        <rect class="qn-splash-cursor" fill="url(#qn-splash-cursor)" x="278" y="336.6" width="165" height="57.2" rx="12" />
       </svg>
       <div class="qn-splash-title">QingCode<span>Next</span></div>
       <div class="qn-splash-bar" aria-hidden="true"><span></span></div>

@@ -59,6 +59,7 @@ import { useUi } from './store/ui'
 // Agent 经 qn 命令发来的提醒与打开文件请求（全局只装一次）。
 installAgentUiEvents()
 import { prefersTerminal, startConversation } from './features/terminal/agentConversation'
+import { HandoffHost } from './features/handoff/HandoffDialog'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
@@ -821,6 +822,7 @@ export default function App() {
           }}
         />
       )}
+      <HandoffHost />
       {pendingGroup && (
         <ImportProjectGroupDialog
           scan={pendingGroup.scan}

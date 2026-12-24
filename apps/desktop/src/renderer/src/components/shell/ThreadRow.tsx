@@ -3,6 +3,7 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardE
 import { ContextMenu } from 'radix-ui'
 import {
   Archive,
+  ArrowRightLeft,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -41,6 +42,8 @@ import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink,
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { openListedThread } from '../../features/terminal/openListedThread'
 import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
+import { requestHandoff } from '../../features/handoff/handoffStore'
+import { useProjects } from '../../store/projects'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import { useThreadChangeLabel } from './useThreadChangeLabel'
@@ -474,6 +477,17 @@ export const ThreadRow = memo(function ThreadRow({
     if (!side.open) state.selectSideChat(sideKey)
   }
 
+  const migrate = (): void => {
+    const cwd = projectCwd ?? thread.cwd
+    const project = useProjects.getState().byTarget[targetId]?.projects.find((item) => item.path === cwd)
+    if (!project) {
+      useTargets.setState({ notice: t('没有找到对话所在的项目') })
+      return
+    }
+    requestHandoff({ project, agent: thread.agent, threadId: thread.id, title: thread.title,
+      ...(terminalLink ? { termId: terminalLink.termId } : {}) })
+  }
+
   const beginRename = (): void => {
     setDraft(thread.title)
     setEditing(true)
@@ -729,6 +743,10 @@ export const ThreadRow = memo(function ThreadRow({
               {t('仅关闭终端')}
             </ShortcutItem>
           )}
+          {/* 迁移要读到完整的一轮，运行中或等待回应时先停用。 */}
+          <ShortcutItem icon={<ArrowRightLeft size={14} />} disabled={running || opening} onSelect={migrate}>
+            {t('迁移到其他主机…')}
+          </ShortcutItem>
           <ContextMenu.Sub>
             <ContextMenu.SubTrigger className={cn(menuItemClass, 'text-qn-text')}>
               <MenuItemContent icon={<Copy size={14} />}>{t('复制')}</MenuItemContent>

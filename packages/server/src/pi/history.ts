@@ -18,6 +18,7 @@ import { AgentRpcError } from '../agentRpcError'
 import { historyReadMode, listHistoryItems, listHistoryTurns, type HistoryPageCache } from '../historyPages'
 import { fileRevision, type HistoryMessageCache } from '../historyMessages'
 import { isSteerPlacement, type SteerPlacement } from '../steerHistory'
+import { interruptTurn } from '../unfinishedTurns'
 import { piErrorText } from './extensionUi'
 import { addUsage, emptyMapState, piCustomMessage, piToolItem, piToolResult, recordItem, type MapState } from './items'
 import type { PiRpcProcess } from './rpc'
@@ -44,6 +45,8 @@ interface HistoryContext {
   pages: HistoryPageCache
   messages: HistoryMessageCache
   reportContextUsage(turnId: string): void
+  /** 最近一轮因进程意外退出而没有完成。 */
+  lost?(): boolean
   touch(): void
 }
 
@@ -53,7 +56,7 @@ export async function readPiThread(
   threadId: string,
   meta: PiSessionMeta,
   session: PiHistorySession,
-  { ensureRpc, pages, messages: messageCache, reportContextUsage, touch }: HistoryContext,
+  { ensureRpc, pages, messages: messageCache, reportContextUsage, lost, touch }: HistoryContext,
 ): Promise<Json> {
   const view = historyReadMode(method, params)
   const config = view === 'page' ? undefined : sessionConfig(session)
@@ -73,6 +76,11 @@ export async function readPiThread(
     // 用量只在轮次结束时推送，打开历史会话时向 pi 读一次当前上下文占用补上读数。
     const lastTurnId = scalarText(asRecord(turns.at(-1))?.id)
     if (!session.turnId && lastTurnId) reportContextUsage(lastTurnId)
+    const latest = turns.at(-1)
+    // 重启后历史条目的 ID 与实时的对不上，只看最后一轮是否停在半途；之后在 pi 里跑完过就不再标记。
+    if (latest?.status === 'completed' && !session.turnId && lost?.() && stoppedMidway(messages)) {
+      return [...turns.slice(0, -1), interruptTurn(latest)]
+    }
     return turns
   }
   const saved = await (view === 'page'
@@ -103,6 +111,12 @@ export async function readPiMessages(rpc: PiRpcProcess): Promise<unknown[]> {
     throw new AgentRpcError(-32603, '读取 pi 对话消息失败')
   }
   return messages
+}
+
+/** 最后一条是用户消息、工具结果或仍要调用工具的回复，说明这一轮没有跑完。 */
+export function stoppedMidway(messages: readonly unknown[]): boolean {
+  const last = asRecord(messages.at(-1))
+  return last?.role === 'user' || last?.role === 'toolResult' || (last?.role === 'assistant' && last.stopReason === 'toolUse')
 }
 
 export function historyTurnHasUserItem(turn: Json, itemId: string): boolean {

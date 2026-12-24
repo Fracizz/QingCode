@@ -1,4 +1,4 @@
-import { type ApprovalView, interruptedContinueUserId, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry } from '@qn/codex-client'
+import { type ApprovalView, interruptedContinueUserId, interruptedErrorTitle, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry } from '@qn/codex-client'
 import { useId, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { agentLabel } from '../agents'
 import { streamingReplyId, type chatTimeline } from '../chatGroups'
@@ -137,7 +137,7 @@ function TurnInterrupted({ current, entryKey }: { current: boolean; entryKey?: s
 function TurnErrorCard({ message, retrying, retry, interrupted }: {
   message?: string; retrying?: boolean; retry?: TurnRetry; interrupted?: boolean
 }) {
-  const title = retrying ? turnRetryLabel(retry) : interrupted ? t('中断前的错误') : formatTurnError(message ?? '').title
+  const title = retrying ? turnRetryLabel(retry) : interrupted ? interruptedErrorTitle(message) : formatTurnError(message ?? '').title
   const [expandedError, setExpandedError] = useState<string>()
   const contentId = useId()
   const { hidden, dismiss } = useNoticeDismissal((retrying ? 'retry:' : 'error:') + (message ?? ''))

@@ -177,6 +177,17 @@ it('失败回执只能确认已观察的失败，且随后成功的轮次会移�
   expect(service.list()).toEqual([])
 })
 
+it('意外中断沿用失败的已读规则并跨重启保留，之后真正失败时不再算中断', () => {
+  open().interrupted('pi', 't')
+  const service = open()
+  expect(service.list()).toMatchObject([{ failed: true, failedAt: 100, interrupted: true }])
+  service.observe('pi', { method: 'turn/completed', params: { threadId: 't', turn: { id: 'a', status: 'failed' } } })
+  expect(service.list()[0]).not.toHaveProperty('interrupted')
+  service.interrupted('pi', 't')
+  service.clearFailure('pi', 't', service.failureAt('pi', 't')!)
+  expect(service.list()).toEqual([])
+})
+
 it('直连 Codex 允许经校验的目标字段，其他 Agent 和非用户来源拒绝', () => {
   const params = { threadId: 't', sandbox: 'danger-full-access' }
   expect(directAgentRequest('codex', 'thread/goal/get', { params })).toEqual({ params: { threadId: 't' } })

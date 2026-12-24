@@ -44,7 +44,8 @@ import {
 } from './remoteCommands'
 import { execChecked, execCommand, sftpUpload } from './sshTransport'
 
-export const ENSURE_TIMEOUT_MS = 45_000
+/** 覆盖新版无响应（25 秒）后再恢复旧版（25 秒）的最长过程。 */
+export const ENSURE_TIMEOUT_MS = 90_000
 
 interface ServerBundle {
   path: string

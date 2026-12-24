@@ -125,7 +125,7 @@ describe('聊天发送方式', () => {
     try {
       notifyTurn('turn/completed', 'active', 'interrupted')
       await vi.advanceTimersByTimeAsync(STEER_ECHO_GRACE_MS + 50)
-      expect(panel().groups).toMatchObject([{ retained: true }])
+      expect(panel().groups).toMatchObject([{ submitting: false, retained: { answers: { [question!.id]: '电脑' } } }])
     } finally {
       vi.useRealTimers()
     }

@@ -1,4 +1,5 @@
-import { t } from '../../protocol/src/i18n'
+import { t, translateMessage } from '../../protocol/src/i18n'
+import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
 import { isTimedItem } from './stepTiming'
 import { workTime, type WorkTime } from './workTime'
@@ -6,6 +7,13 @@ import { workTime, type WorkTime } from './workTime'
 type MessageEntry = { kind: 'item'; key: string; item: ItemView }
 
 type StoppedTurnEntry = { kind: 'stopped'; key: string; durationMs: number | null }
+
+/** 被中断的轮次所附说明的标题：进程意外退出，或中断前尚未恢复的错误。 */
+export function interruptedErrorTitle(error: string | undefined): string {
+  return error === UNFINISHED_TURN_MESSAGE || error === translateMessage(UNFINISHED_TURN_MESSAGE)
+    ? t('对话意外中断') : t('中断前的错误')
+}
+
 type TurnErrorEntry = { kind: 'turnError'; key: string; error: string; interrupted: boolean }
 
 export function currentTurnErrorEntryKey(thread: ThreadView | undefined): string | undefined {
@@ -113,7 +121,8 @@ export function turnTimeline(items: readonly ItemView[], turns: readonly TurnMet
       if ((turn.outcome === 'failed' || interrupted) && turn.error &&
           !turn.itemIds.some((id) => errorByItem.get(id) === turn.error)) {
         for (const id of turn.itemIds) errorByItem.set(id, turn.error)
-        entries.push({ kind: 'turnError', key: `error-${turn.id}`, error: turn.error, interrupted })
+        const error = turn.error === UNFINISHED_TURN_MESSAGE ? translateMessage(turn.error) : turn.error
+        entries.push({ kind: 'turnError', key: `error-${turn.id}`, error, interrupted })
       }
       if (interrupted) {
         // 同一轮可能同时留有实时记录和历史记录（轮次 ID 不同、条目相同），只提示一次。

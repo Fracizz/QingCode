@@ -18,6 +18,15 @@ const PNG_OUT = [
   ['apps/desktop/src/renderer/public/icon.png', 256, flatSvg],
 ]
 
+// 32px 以下把圆环光晕和环境光收弱，否则圆环只有两三个像素宽，边缘会发虚。
+function softenGlow(svg) {
+  const next = svg
+    .replace('opacity="0.5" filter="url(#glow)"', 'opacity="0.15" filter="url(#glow)"')
+    .replace('stop-opacity="0.34"', 'stop-opacity="0.12"')
+  if (!next.includes('opacity="0.15" filter') || !next.includes('stop-opacity="0.12"')) throw new Error('icon-desktop.svg 的光晕写法已变，请同步 softenGlow')
+  return next
+}
+
 // ICO 允许直接内嵌 PNG（Vista+），按尺寸从小到大写入目录项。
 function buildIco(images) {
   const header = Buffer.alloc(6)
@@ -71,7 +80,7 @@ app.whenReady().then(async () => {
   })
   win.webContents.setZoomFactor(1)
   const images = []
-  for (const size of ICO_SIZES) images.push({ size, png: await render(win, desktopSvg, size) })
+  for (const size of ICO_SIZES) images.push({ size, png: await render(win, size < 32 ? softenGlow(desktopSvg) : desktopSvg, size) })
   fs.writeFileSync(path.join(root, 'apps/desktop/build/icon.ico'), buildIco(images))
   for (const [file, size, svg] of PNG_OUT) {
     const out = path.join(root, file)

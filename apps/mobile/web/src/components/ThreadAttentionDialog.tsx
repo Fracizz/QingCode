@@ -89,7 +89,7 @@ export function ThreadAttentionDialog({ onClose }: { onClose: () => void }) {
       {rows.length === 0 ? <Empty>{t('没有待处理的对话')}</Empty> : (
         <ul className="space-y-1.5">
           {rows.map((row) => {
-            const { target, entry: { agent, threadId, questions, approvals, failed } } = row
+            const { target, entry: { agent, threadId, questions, approvals, failed, interrupted } } = row
             const open = async () => {
               setOpening(true)
               setError(null)
@@ -107,7 +107,7 @@ export function ThreadAttentionDialog({ onClose }: { onClose: () => void }) {
                   </span>
                   {!!questions && <Badge tone="warn">{t('待回答')}</Badge>}
                   {!!approvals && <Badge tone="warn">{t('待审批')}</Badge>}
-                  {failed && <Badge tone="danger">{t('失败')}</Badge>}
+                  {failed && <Badge tone="danger">{interrupted ? t('已中断') : t('失败')}</Badge>}
                 </button>
               </li>
             )

@@ -25,11 +25,19 @@ const OPTION_PREVIEW_COMPONENTS: Components = {
   pre: ({ children }) => <pre className="qn-pre qn-scroll">{children}</pre>,
 }
 
+function savedDrafts(questions: readonly UserInputQuestion[], answers: Record<string, string> = {}): Record<string, UserInputDraft> {
+  return Object.fromEntries(questions.flatMap(({ id, options }) => {
+    const answer = answers[id]
+    if (!answer) return []
+    return [[id, options.some(({ label }) => label === answer) ? { picked: [answer], other: '' } : { picked: [], other: answer }]]
+  }))
+}
+
 /**
  * 两端共用，回答 Agent 的提问（含 Claude 的 AskUserQuestion、pi 扩展对话框与 MCP 表单）。
  * 固定面板高度有限，多个问题分页显示，一次只看一题；"跳过"或"拒绝"提交空答案。
  */
-export function UserInputCard({ approval, submitting = false, offline = false, onSubmit, retained = false, mobile, draftKey, embedded }: {
+export function UserInputCard({ approval, submitting = false, offline = false, onSubmit, savedAnswers, mobile, draftKey, embedded }: {
   approval: Pick<ApprovalView, 'title' | 'questions' | 'intro' | 'skipLabel'>
   submitting?: boolean
   offline?: boolean
@@ -37,11 +45,12 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
   draftKey?: QuestionDraftKey
   embedded?: boolean
   onSubmit: (answers: Record<string, string[]>) => void
-  retained?: boolean
+  /** 已提交但未送出的答案，本窗口没有草稿时用来回填。 */
+  savedAnswers?: Record<string, string>
 }) {
   const questions = approval.questions ?? []
   const [{ drafts, step }, save] = useQuestionDraft<{ drafts: Record<string, UserInputDraft>; step: number }>(
-    questions.some((q) => q.isSecret) ? undefined : draftKey, { drafts: {}, step: 0 })
+    questions.some((q) => q.isSecret) ? undefined : draftKey, { drafts: savedDrafts(questions, savedAnswers), step: 0 })
   const answers = userInputAnswers(questions, drafts)
   const complete = userInputComplete(questions, answers)
   const disabled = submitting || offline
@@ -153,7 +162,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
           })}
         </div>
       </div>
-      <div className={mobile ? 'qn-question-actions mt-3 grid grid-cols-2 gap-2' : 'qn-question-actions mt-3 flex flex-wrap justify-end gap-2'} aria-busy={submitting && !retained}>
+      <div className={mobile ? 'qn-question-actions mt-3 grid grid-cols-2 gap-2' : 'qn-question-actions mt-3 flex flex-wrap justify-end gap-2'} aria-busy={submitting}>
         <ChatRequestButton mobile={mobile} disabled={disabled} onClick={() => onSubmit({})}>
           {approval.skipLabel ?? t('跳过')}
         </ChatRequestButton>
@@ -172,7 +181,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
   )
   if (embedded) return content
   return <ChatRequestCard mobile={mobile} kind="question" title={translateMessage(approval.title)}
-    status={retained ? t('回答已保留') : submitting ? t('正在提交') : t('等待回答')} busy={submitting && !retained}>
+    status={submitting ? t('正在提交') : t('等待回答')} busy={submitting}>
     {content}
   </ChatRequestCard>
 }
