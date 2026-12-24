@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { checkRpcWhitelist, injectAgentPath, forwardRpcParams, mobileAgentsFromSettings, mobileEventFromRouter } from './gatewayPolicy'
 
-it('手机不能自行启用 SDK，只按电脑为目标保存的模式开启', () => {
+it('手机不能自行启用 SDK，只按电脑为目标保存的模式开启，未保存时默认使用 SDK', () => {
   const request = { method: 'codex.open', targetId: 'a', params: { agent: 'claude', claudeSdk: true } }
   const settings = { agents: { a: { claude: { terminalView: 'sdk' } } } }
-  expect(injectAgentPath(request, {})).toEqual({ ...request, params: { agent: 'claude' } })
+  for (const terminalView of ['chat', 'terminal']) {
+    const saved = { agents: { a: { claude: { terminalView } } } }
+    expect(injectAgentPath(request, saved)).toEqual({ ...request, params: { agent: 'claude' } })
+    expect(mobileAgentsFromSettings(saved).agents.a?.claude).toEqual({ enabled: true, terminalView })
+  }
+  expect(injectAgentPath({ ...request, params: { agent: 'claude' } }, {})).toEqual(request)
+  expect(mobileAgentsFromSettings({ agents: { a: { claude: {} } } })).toMatchObject({
+    claudeDefaultView: 'sdk', agents: { a: { claude: { terminalView: 'sdk', runtimeId: expect.any(String) } } },
+  })
   expect(injectAgentPath({ ...request, params: { agent: 'claude' } }, settings)).toEqual(request)
   expect(mobileAgentsFromSettings(settings).agents.a?.claude).toMatchObject({ terminalView: 'sdk', runtimeId: expect.any(String) })
 })

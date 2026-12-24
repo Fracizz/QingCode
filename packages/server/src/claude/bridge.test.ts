@@ -3,7 +3,7 @@
  * → approval → turn/completed → interrupt，同时验证 seq/回放与 agent host 的中继规则。
  */
 import type { Options, PermissionMode, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import { PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
+import { COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -879,14 +879,69 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       })
 
       h.recv.length = 0
-      request(h, 'too-short', 'thread/compact/start', { threadId })
+      request(h, 'too-short', 'thread/compact/start', { threadId, instructions: ' 保留测试结论 ' })
       expect((await response(h, 'too-short')).result).toEqual({})
+      expect((await input.next()).value).toMatchObject({ message: { content: [{ type: 'text', text: '/compact 保留测试结论' }] } })
       query.emit({ type: 'result', subtype: 'success', result: 'Not enough messages' })
       await until(() => hasNote(h, 'turn/completed'))
       expect(note(h, 'turn/completed').params).toMatchObject({ turn: { status: 'failed' } })
+      request(h, 'too-long', 'thread/compact/start', { threadId, instructions: 'x'.repeat(COMPACT_INSTRUCTIONS_LIMIT + 1) })
+      expect((await response(h, 'too-long')).error).toMatchObject({ code: -32602 })
+      request(h, 'read', 'thread/read', { threadId, includeTurns: false })
+      expect((await response(h, 'read')).result).toMatchObject({ thread: { compactInstructions: true } })
     } finally {
       h.bridge.shutdown()
       supported.mockRestore()
+    }
+  })
+
+  it('SDK 的拒答换模型和提醒显示为会话提示，info 级不显示', async () => {
+    const h = harness()
+    try {
+      const { threadId, query } = await startedTurn(h)
+      query.emit({ type: 'system', subtype: 'informational', level: 'info', content: '细节', uuid: 'n0' })
+      query.emit({ type: 'system', subtype: 'informational', level: 'warning', content: 'Hook 阻止了提交', uuid: 'n1' })
+      query.emit({ type: 'system', subtype: 'model_refusal_fallback', content: '已改用备用模型', uuid: 'n2' })
+      const notices = () => h.recv.filter(({ msg }) => msg.method === PI_SESSION_NOTICE_METHOD).map(({ msg }) => msg.params)
+      await until(() => notices().length === 2)
+      expect(notices()).toEqual([
+        { threadId, itemId: 'claude-notice-n1', text: 'Hook 阻止了提交', tone: 'warning' },
+        { threadId, itemId: 'claude-notice-n2', text: '已改用备用模型', tone: 'warning' },
+      ])
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('不转发会换掉会话 ID 的清空命令', async () => {
+    const h = harness()
+    try {
+      await h.bridge.open({})
+      for (const text of ['/reset', '/clear 新话题']) {
+        request(h, text, 'turn/start', { threadId: 'old-1', input: [{ type: 'text', text }] })
+        expect((await response(h, text)).error).toMatchObject({ code: -32602, message: '请新建对话来清空上下文，原对话会保留' })
+      }
+      expect(h.queries).toHaveLength(0)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('自定义配置目录还没有会话时扫描目录列出技能', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-skills-'))
+    const config = path.join(root, 'config')
+    const cwd = path.join(root, 'work')
+    mkdirSync(path.join(config, 'skills', 'ship'), { recursive: true })
+    writeFileSync(path.join(config, 'skills', 'ship', 'SKILL.md'), '---\nname: ship\ndescription: 发布\n---\n')
+    const h = harness()
+    try {
+      await h.bridge.open({ claudeConfigDir: config })
+      request(h, 'skills', 'skills/list', { cwds: [cwd] })
+      expect((await response(h, 'skills')).result).toMatchObject({ data: [{ cwd, skills: [{ name: 'ship', scope: 'user' }] }] })
+      expect(h.queries).toHaveLength(0)
+    } finally {
+      h.bridge.shutdown()
+      rmSync(root, { recursive: true, force: true })
     }
   })
 
@@ -2161,7 +2216,7 @@ describe('Claude 会话空闲状态', () => {
     }
   })
 
-  it('清除父会话标识且不另设入口标签，并禁用 Artifact 工具', async () => {
+  it('清除父会话标识并标明 QingCode 入口，同时禁用 Artifact 工具', async () => {
     vi.stubEnv('CLAUDE_CODE_ENTRYPOINT', 'cli')
     vi.stubEnv('CLAUDECODE', '1')
     vi.stubEnv('CLAUDE_CODE_SSE_PORT', '12345')
@@ -2170,7 +2225,8 @@ describe('Claude 会话空闲状态', () => {
     try {
       const { query } = await startedTurn(h)
       const env = query.options?.env ?? {}
-      for (const key of ['CLAUDE_CODE_ENTRYPOINT', 'CLAUDECODE', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']) {
+      expect(env.CLAUDE_CODE_ENTRYPOINT).toBe('qingcode')
+      for (const key of ['CLAUDECODE', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']) {
         expect(env).not.toHaveProperty(key)
       }
       expect(query.options?.disallowedTools).toEqual(['Artifact', 'ArtifactComments', 'ArtifactData'])

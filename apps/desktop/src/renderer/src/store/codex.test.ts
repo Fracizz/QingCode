@@ -54,7 +54,7 @@ const emitRecv = (msg: unknown, agent = 'codex', targetId = 'local'): void => {
 async function fakeCall(method: string, params?: CallParams): Promise<unknown> {
   if (method === 'server.req') {
     if (params?.method === 'codex.probe') return { available: true }
-    if (params?.method === 'codex.open') return { initialize: {}, lastSeq: 0 }
+    if (params?.method === 'codex.open') return { initialize: {}, lastSeq: 0, ...(params.params?.agent === 'claude' ? { capabilities: { chat: true } } : {}) }
     if (params?.method === 'codex.attach') return { lastSeq: 0, truncated: false }
     return {}
   }
@@ -1203,7 +1203,7 @@ describe('输入框 Agent 错误', () => {
   it('远端缺少 Codex 时，切到 Claude 会清除 Codex 的发送错误并保留草稿', async () => {
     let finishClaude!: () => void
     const claude = new Promise((resolve) => {
-      finishClaude = () => resolve({ initialize: {}, lastSeq: 0 })
+      finishClaude = () => resolve({ initialize: {}, lastSeq: 0, capabilities: { chat: true } })
     })
     callMock.mockImplementation(async (method: string, params?: CallParams) => {
       if (method === 'server.req' && params?.method === 'codex.open') {
@@ -1886,7 +1886,7 @@ it('删除 pi 侧聊引用之后发送，不自动重新加回主聊内容', asy
 it.each([false, true])('Claude 通过持久分支继承已结束的轮次，找不到保存的边界时保留草稿（%s）', async (missingBoundary) => {
   callMock.mockImplementation((method: string, params?: CallParams) => {
     if (params?.method === 'codex.open') {
-      return Promise.resolve({ initialize: {}, lastSeq: 0, capabilities: { ephemeralFork: true } })
+      return Promise.resolve({ initialize: {}, lastSeq: 0, capabilities: { chat: true, ephemeralFork: true } })
     }
     if (missingBoundary && params?.msg?.method === 'thread/fork') {
       emitRecv({ id: params.msg.id, error: { code: -32602, message: '在 Claude 历史中找不到所选轮次' } }, 'claude')

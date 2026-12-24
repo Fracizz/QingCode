@@ -741,6 +741,7 @@ export default {
   // 引导、分支、压缩与状态栏
   '当前轮次已结束或切换，请重新发送': 'The turn ended or changed. Send again',
   '请在目标机的 Claude Code 中管理登录和认证': 'Manage sign-in and authentication in Claude Code on the target machine',
+  '请新建对话来清空上下文，原对话会保留': 'Start a new chat to clear the context. This chat is kept',
   '请选择已结束的对话轮次': 'Choose a finished turn',
   'Claude CLI 状态栏': 'Claude CLI status line',
   'Claude SDK 限额窗口': 'Claude SDK rate limit windows',  'claude.statusline.publish 需要配置目录': 'claude.statusline.publish requires a config directory',

@@ -8,40 +8,44 @@ import { useTerminalDock } from './dockState'
 
 describe('终端对话入口', () => {
   const settings = mergeAppSettings(defaultAppSettings(), {
-    agents: { ssh1: { claude: { conversationMode: 'terminal', path: '/opt/claude', configDir: '/home/u/.claude-work' }, pi: { enabled: false } } },
+    agents: { ssh1: { claude: { terminalView: 'chat', path: '/opt/claude', configDir: '/home/u/.claude-work' }, pi: { enabled: false } } },
   })
 
-  it('SDK 只对明确选择的目标启用，切回两种终端视图都会撤销', () => {
+  it('Claude 未设置时默认使用 SDK，选过终端或终端聊天的目标保持原选择', () => {
     for (const terminalView of ['sdk', 'chat', 'terminal'] as const) {
       const current = mergeAppSettings(settings, { agents: { ssh1: { claude: { terminalView } } } })
       const prefs = current.agents.ssh1!.claude!
       expect(prefersTerminal(current, 'ssh1', 'claude')).toBe(terminalView !== 'sdk')
       expect(threadOpensInTerminal('claude', prefs)).toBe(terminalView !== 'sdk')
       expect(configuredAgentOpen('claude', prefs).claudeSdk).toBe(terminalView === 'sdk' ? true : undefined)
-      expect(prefersTerminal(current, 'local', 'claude')).toBe(true)
+      expect(prefersTerminal(current, 'local', 'claude')).toBe(false)
       expect(terminalAgentLaunch(current, 'ssh1', { kind: 'claude' }).runtime).not.toHaveProperty('claudeSdk')
     }
   })
 
   it('默认对话方式按目标 × Agent 区分', () => {
     expect(prefersTerminal(settings, 'ssh1', 'claude')).toBe(true)
-    // 未设置时 Claude 默认走终端，Codex 默认对话。
-    expect(prefersTerminal(settings, 'local', 'claude')).toBe(true)
+    // 未设置时 Claude 和 Codex 都默认对话。
+    expect(prefersTerminal(settings, 'local', 'claude')).toBe(false)
     expect(prefersTerminal(settings, 'ssh1', 'codex')).toBe(false)
-    const chat = mergeAppSettings(settings, { agents: { local: { claude: { conversationMode: 'chat' }, pi: { conversationMode: 'terminal' } } } })
-    // Claude 不提供对话：存量的「对话」设置按终端处理；可对话的 Agent 仍按设置。
-    expect(prefersTerminal(chat, 'local', 'claude')).toBe(true)
+    const chat = mergeAppSettings(settings, { agents: { local: { claude: { conversationMode: 'terminal' }, pi: { conversationMode: 'terminal' } } } })
+    // Claude 只看三选一设置，旧的对话方式不影响。
+    expect(prefersTerminal(chat, 'local', 'claude')).toBe(false)
     expect(prefersTerminal(chat, 'local', 'pi')).toBe(true)
     expect(prefersTerminal(chat, 'local', 'codex')).toBe(false)
   })
 
-  it('不提供对话的 Agent 的会话一律在终端打开', () => {
-    expect(threadOpensInTerminal('claude')).toBe(true)
+  it('Claude 只有选择终端或终端聊天时才在终端打开会话', () => {
+    expect(threadOpensInTerminal('claude')).toBe(false)
+    expect(threadOpensInTerminal('claude', { terminalView: 'chat' })).toBe(true)
+    expect(threadOpensInTerminal('claude', { terminalView: 'terminal' })).toBe(true)
     expect(threadOpensInTerminal('codex')).toBe(false)
     expect(threadOpensInTerminal('pi')).toBe(false)
   })
 
   it('新建 Claude 对话不带旧会话，显式分支才传来源和新名称', () => {
+    const previous = useSettings.getState().settings
+    useSettings.setState({ settings: mergeAppSettings(settings, { agents: { local: { claude: { terminalView: 'chat' } } } }) })
     const openNew = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
     try {
       const project = { targetId: 'local', cwd: '/selected' }
@@ -52,6 +56,7 @@ describe('终端对话入口', () => {
         ...project, agent: { kind: 'claude', from: 'source', fork: true, forkName: '需求评审（分支）' },
       })
     } finally {
+      useSettings.setState({ settings: previous })
       openNew.mockRestore()
     }
   })
@@ -75,6 +80,8 @@ describe('终端对话入口', () => {
   })
 
   it('已有会话：终端在跑时切过去，否则按原 id 续接', () => {
+    const previous = useSettings.getState().settings
+    useSettings.setState({ settings })
     const focus = vi.fn()
     const openNew = vi.fn()
     useTerminalDock.setState({ focus, openNew })
@@ -88,6 +95,7 @@ describe('终端对话入口', () => {
     openNew.mockClear()
     openThreadInTerminal('ssh1', '/repo', 'claude', 'old')
     expect(openNew).toHaveBeenCalledWith({ targetId: 'ssh1', cwd: '/repo', agent: { kind: 'claude', from: 'old' } })
+    useSettings.setState({ settings: previous })
   })
 
   it('从会话列表接回 Claude 终端聊天时使用主区', () => {

@@ -3,7 +3,7 @@ import { Check, ChevronDown, CircleCheck, Ellipsis, MessageCirclePlus, MessagesS
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals, terminalListParams, useMarkTerminalSeen, useSeenTerminals } from '../agentTerminals'
-import { agentLabel, enabledAgents, isAgentKind, type TerminalView } from '../agents'
+import { agentLabel, enabledAgents, isAgentKind, mobileTerminalView, type TerminalView } from '../agents'
 import { useConnectionWarning } from '../calmWarning'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
@@ -309,7 +309,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     })
   }, [scope, activeDraft])
   const preferredView = selectedAgent
-    ? preferredTerminalView(selectedAgent.kind, agentSettings?.agents[project.targetId]?.[selectedAgent.kind]?.terminalView)
+    ? preferredTerminalView(selectedAgent.kind, mobileTerminalView(agentSettings, project.targetId, selectedAgent.kind))
     : 'terminal'
   const chatView = chatKey ? chatViews[chatKey] ?? (preferredView === 'chat' ? 'chat' : 'terminal') : 'terminal'
   const showChat = chatView === 'chat'

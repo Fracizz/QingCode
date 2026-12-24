@@ -15,6 +15,8 @@ import piLogo from '../pi-logo.svg'
 import { TooltipProvider, tooltipDelay } from '../primitives'
 import { useAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { useProjectLaunches, useTerminalDock } from '../../features/terminal/dockState'
+import { defaultAppSettings, mergeAppSettings } from '../../features/settings/settingsModel'
+import { useSettings } from '../../features/settings/settingsStore'
 import { WelcomePane } from './WelcomePane'
 import { LaunchingTerminalRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 
@@ -174,10 +176,12 @@ it('打开有新结果的会话后移除未读图标，同时保留当前会话�
   }
 })
 
-it('点击已有 Claude 对话只在原行显示启动状态，新建和分支才增加占位行', async () => {
+it('选择终端聊天时，点击已有 Claude 对话只在原行显示启动状态，新建和分支才增加占位行', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const thread: ThreadSummary = { id: 'original', title: '附件名称缩略与滚动UI', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
   const dock = useTerminalDock.getState()
+  const previousSettings = useSettings.getState()
+  useSettings.setState({ settings: mergeAppSettings(defaultAppSettings(), { agents: { local: { claude: { terminalView: 'chat' } } } }) })
   const project = { targetId: 'local', cwd: thread.cwd }
   function Rows() {
     const launches = useProjectLaunches(project.targetId, project.cwd)
@@ -213,6 +217,7 @@ it('点击已有 Claude 对话只在原行显示启动状态，新建和分支�
   } finally {
     await act(() => root.unmount())
     useTerminalDock.setState(dock, true)
+    useSettings.setState(previousSettings, true)
     vi.unstubAllGlobals()
   }
 })
@@ -541,7 +546,7 @@ it('桌面收到 Claude 的回答确认后，侧栏将待回答切回运行中',
   const before = useCodex.getState()
   let receive: Parameters<typeof backendTransportIo.onRecv>[0] = () => undefined
   const emit = (msg: unknown) => receive({ targetId, agent: thread.agent, seq: null, msg })
-  vi.spyOn(backend, 'call').mockResolvedValue({ initialize: null, lastSeq: 0, truncated: false })
+  vi.spyOn(backend, 'call').mockResolvedValue({ initialize: null, lastSeq: 0, truncated: false, capabilities: { chat: true } })
   vi.spyOn(backendTransportIo, 'onRecv').mockImplementation((listener) => {
     receive = listener
     return () => { receive = () => undefined }

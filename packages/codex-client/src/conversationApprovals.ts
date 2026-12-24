@@ -100,6 +100,10 @@ export function applyServerRequest(s: ConversationState, r: ServerRequest): Conv
   }
 
   const itemId = itemIdFrom(params)
+  // 请求限定了可选答复时照办，例如 Claude 不允许对这次操作选「本对话允许」。
+  const decisions = (kind === 'command' || kind === 'fileChange') && Array.isArray(params.availableDecisions)
+    ? (['accept', 'acceptForSession', 'decline'] as const).filter((decision) => (params.availableDecisions as unknown[]).includes(decision))
+    : undefined
   const approval: ApprovalView = {
     requestId,
     threadId,
@@ -109,6 +113,7 @@ export function applyServerRequest(s: ConversationState, r: ServerRequest): Conv
     detail,
     method,
     raw: r,
+    ...(decisions ? { decisions } : {}),
     ...(method === USER_INPUT_METHOD ? { questions: parseUserInputQuestions(params) } : {}),
     ...(method === ELICITATION_METHOD ? elicitationView(params, detail) : {}),
   }

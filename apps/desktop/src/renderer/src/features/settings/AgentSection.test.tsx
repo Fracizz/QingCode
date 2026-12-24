@@ -109,7 +109,7 @@ it('按目标机选择后自动检测，Agent 行可折叠，只有确认后才�
     await act(() => button(dialog, '强制重启').click())
     expect(call).toHaveBeenCalledExactlyOnceWith('server.req', {
       targetId: 'remote', method: 'agent.restart',
-      params: { agent: 'claude', claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile' },
+      params: { agent: 'claude', claudeSdk: true, claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile' },
     })
     expect(row.querySelector('[role="status"]')?.textContent).toBe('已重启')
     await act(() => helpSummary.click())
@@ -235,7 +235,7 @@ it('选中未连接的远程目标时可直接连接，默认 Agent 已停用时
   }
 })
 
-it('按目标机保存 Claude 对话模式，未设置时选中终端聊天', async () => {
+it('按目标机保存 Claude 对话模式，未设置时选中 SDK', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previousTargets = useTargets.getState()
   const previousSettings = useSettings.getState()
@@ -253,9 +253,9 @@ it('按目标机保存 Claude 对话模式，未设置时选中终端聊天', as
     const group = host.querySelector<HTMLElement>('[aria-label="Claude 对话模式"]')!
     const options = Array.from(group.querySelectorAll('button'))
     expect(options.map((item) => item.textContent)).toEqual(['终端', '终端聊天', 'SDK'])
-    expect(options.map((item) => item.getAttribute('aria-checked') ?? item.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false'])
-    await act(() => options[2]!.click())
-    expect(update).toHaveBeenCalledExactlyOnceWith({ agents: { local: { claude: { terminalView: 'sdk' } } } })
+    expect(options.map((item) => item.getAttribute('aria-checked') ?? item.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true'])
+    await act(() => options[1]!.click())
+    expect(update).toHaveBeenCalledExactlyOnceWith({ agents: { local: { claude: { terminalView: 'chat' } } } })
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -557,6 +557,11 @@ describe('result / rate_limit_event / turn 收尾', () => {
 })
 
 describe('纯函数杂项', () => {
+  it('旧版 CLI 的本地命令输出显示为回复', () => {
+    const mapped = mapSdkMessage({ type: 'system', subtype: 'local_command_output', content: '用量 10%', uuid: 'out' }, ctx, emptyMapState())
+    expect(mapped.notifications).toMatchObject([{ method: 'item/completed', params: { item: { type: 'agentMessage', id: 'out', text: '用量 10%' } } }])
+  })
+
   it('无法识别的消息返回空通知且保持 state 引用不变', () => {
     const state = emptyMapState()
     const mapped = mapSdkMessage(null, ctx, state)

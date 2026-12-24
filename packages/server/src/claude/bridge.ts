@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import type { AccountInfo, HookCallback, McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
-import { AGENT_CAPABILITIES, classifyJsonRpc, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -24,7 +24,7 @@ import { nativeAgentCwd } from '../workspace/paths'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
 import { lastReplyModel, parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
-import { isClaudeAuthCommand, updateBackgroundTasks, rewindResponse, slashCommandList, type RewindResponse } from './controls'
+import { isClaudeAuthCommand, isClaudeResetCommand, updateBackgroundTasks, rewindResponse, sessionNotice, slashCommandList, type RewindResponse } from './controls'
 import { HistoryPageCache } from '../historyPages'
 import { fileRevision, HistoryMessageCache, type HistoryRevision } from '../historyMessages'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
@@ -80,6 +80,7 @@ async function resolveClaudeInput(input: unknown): Promise<TurnContent> {
   if (isClaudeAuthCommand(content.text)) {
     throw new AgentRpcError(-32602, '请在目标机的 Claude Code 中管理登录和认证')
   }
+  if (isClaudeResetCommand(content.text)) throw new AgentRpcError(-32602, '请新建对话来清空上下文，原对话会保留')
   return content
 }
 
@@ -189,8 +190,11 @@ const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const QUEUED_TURN_IDLE_GRACE_MS = 1500
 const INTERRUPT_TIMEOUT_MS = 8_000
 // 从 Claude Code 会话里启动 daemon 时，这些父会话标识会漏进子进程，导致入口标签被冒用或 CLI 拒绝嵌套启动。
-// 与 Paseo 一致，启动前清除且不另设入口标签，由 SDK 按默认值标记。
+// 启动前清除，再写入 QingCode 自己的标签。
 const PARENT_SESSION_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']
+// 如实标明 SDK 请求来自 QingCode。沿用 SDK 默认的 sdk-ts 时，同样用量占去的 5 小时额度约为 CLI 的 2 倍，见 docs/claude-usage.md。
+// 不得改成 cli 等官方客户端的标签。
+const CLAUDE_ENTRYPOINT = 'qingcode'
 // 非 SDK 入口标签下 CLI 会开放 Artifact 工具，把内容发布到 claude.ai。QingCode 没有对应界面，且这属于对外发布，显式禁用。
 export const CLAUDE_DISALLOWED_TOOLS: readonly string[] = ['Artifact', 'ArtifactComments', 'ArtifactData']
 // 旧缓存的显示名已拼入模型 ID，新格式保存 SDK 原名和独立的 ID。
@@ -582,9 +586,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       case 'thread/compact/start': {
         const threadId = scalarText(params.threadId)
         if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
+        if (params.instructions !== undefined && (typeof params.instructions !== 'string' || params.instructions.length > COMPACT_INSTRUCTIONS_LIMIT)) {
+          throw new AgentRpcError(-32602, '压缩说明无效')
+        }
         const session = await this.sessionFor(scope, threadId, cwd)
-        // Agent SDK 通过普通输入接收原生 /compact。沿用会话已有设置与权限。
-        await this.startTurn(session, { blocks: [{ type: 'text', text: '/compact' }], echo: [], text: '/compact' },
+        // Agent SDK 通过普通输入接收原生 /compact [保留重点]。沿用会话已有设置与权限。
+        const command = `/compact ${scalarText(params.instructions).trim()}`.trim()
+        await this.startTurn(session, { blocks: [{ type: 'text', text: command }], echo: [], text: command },
           session.settings, session.permissionMode, null, true)
         return {}
       }
@@ -757,12 +765,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   }
 
   private async listSkills(scope: ClaudeScope, cwds: string[], force: boolean): Promise<Json> {
-    if (!scope.directory) return this.skills.list(cwds, force, (cwd) => this.options.extraDirs?.dirsFor(cwd) ?? [],
-      async (cwd, extras) => (await this.options.agentsSkills?.plugin(this.claude?.version, cwd, extras))?.skills ?? [])
-    // 自定义配置的技能通过用户已打开的 query 枚举，避免直接读配置目录或后台启动会话。
+    const configDir = scope.directory
+    const scan = (dirs: string[]) => this.skills.list(dirs, force, (cwd) => this.options.extraDirs?.dirsFor(cwd) ?? [],
+      async (cwd, extras) => (await this.options.agentsSkills?.plugin(this.claude?.version, cwd, extras, configDir))?.skills ?? [], configDir)
+    if (!configDir) return scan(cwds)
+    // 自定义配置目录优先用已打开的会话枚举，含插件技能。还没有会话时扫描目录，新对话页也能补全。
     const data = await Promise.all(cwds.map(async (cwd) => {
       const query = [...scope.sessions.values()].find((session) =>
         session.meta.cwd === cwd && !session.meta.ephemeral && session.query?.supportedCommands)?.query
+      if (!query) return (await scan([cwd])).data
       try {
         const commands = await this.readCommands(query)
         return { cwd, skills: commands.flatMap(commandMetadata), errors: [] }
@@ -771,7 +782,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         return { cwd, skills: [], errors: [] }
       }
     }))
-    return { data }
+    return { data: data.flat() }
   }
 
   /** 只读用户已开启的会话进程，没有则为空，不为列命令启动会话（R9）。 */
@@ -1225,6 +1236,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           toolUseID: extra.toolUseID,
           signal: extra.signal,
           decisionReason: extra.decisionReason,
+          suppressAlwaysAllowRule: extra.suppressAlwaysAllowRule,
         }),
       onElicitation: (request, extra) => this.requests.elicit(session, request, extra.signal),
       pathToClaudeCodeExecutable: this.claude?.path ?? '',
@@ -1351,6 +1363,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       typeof record.uuid === 'string' && session.pendingSteers.has(record.uuid) && !session.stoppedSteers.has(record.uuid)) {
       // 回显也可能是下一轮的首个事件。已请求停止的引导仍由回复里的整批 UUID 一起判断。
       this.confirmSteers(session, new Set([record.uuid]))
+    }
+    const notice = record && sessionNotice(record)
+    if (notice) {
+      this.notify({ method: PI_SESSION_NOTICE_METHOD, params: { threadId: session.meta.id, ...notice } })
+      return
     }
     const backgroundTasks = record ? updateBackgroundTasks(record, session.backgroundTasks) : null
     if (backgroundTasks !== null) {
@@ -1814,10 +1831,11 @@ function envStrings(): Record<string, string> {
   return out
 }
 
-/** 启动 Claude CLI 的环境：继承用户环境，按目标切换配置目录，去掉父会话标识。 */
+/** 启动 Claude CLI 的环境：继承用户环境，按目标切换配置目录，去掉父会话标识并标明 QingCode。 */
 function claudeProcessEnv(directory: string | undefined): Record<string, string> {
   const env = agentConfigEnv(envStrings(), 'CLAUDE_CONFIG_DIR', directory)
   for (const key of PARENT_SESSION_ENV) delete env[key]
+  env.CLAUDE_CODE_ENTRYPOINT = CLAUDE_ENTRYPOINT
   return env
 }
 

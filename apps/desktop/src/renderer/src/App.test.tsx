@@ -648,7 +648,7 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
   let finishConnection: (() => void) | undefined
   let failDirect: ((error: Error) => void) | undefined
   let project: Project | undefined
-  // 导入路线模拟只装了 Claude：它默认在终端运行，完成引导后要直接打开对话。
+  // 导入路线模拟只装了 Claude：默认使用 SDK 对话，完成引导后留在草稿页。
   const installed = option === '导入' ? 'claude' : 'codex'
   const originalDock = useTerminalDock.getState()
   const openTerminal = vi.fn()
@@ -688,6 +688,9 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
       return { found, path: found ? `/usr/bin/${installed}` : '', ...(found ? { version: '1.2.3' } : {}) }
     }
     if (method === 'server.req' && request?.method === 'agent.authStatus') return { status: 'loggedIn' }
+    if (method === 'server.req' && request?.method === 'codex.open' && request.params?.agent === 'claude') {
+      return { initialize: {}, lastSeq: 0, capabilities: { chat: true } }
+    }
     return fallback(method, params)
   })
   useTargets.setState({
@@ -773,10 +776,10 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
     expect(host.querySelector('h1')?.textContent).not.toBe('准备 AI 助手')
     expect(host.textContent).toContain('开始构建')
     if (installed === 'claude') {
-      expect(openTerminal).toHaveBeenCalledWith(expect.objectContaining({
-        targetId, cwd: '/projects', agent: expect.objectContaining({ kind: 'claude' }),
-      }))
-    } else expect(openTerminal).not.toHaveBeenCalled()
+      expect(useCodex.getState().currentAgent).toBe('claude')
+    }
+    // Claude 默认使用 SDK 对话，与 Codex 一样留在对话草稿。
+    expect(openTerminal).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()

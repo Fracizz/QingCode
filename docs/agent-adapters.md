@@ -1,6 +1,6 @@
 # Agent 适配规范（Codex / Claude / 后续 Agent）
 
-> 状态：v1（2026-11-26），2026-12-11 Claude 默认使用交互式 CLI，可选 SDK（§2.1、§2.2）。适用于 `packages/server` 内所有 Agent host / bridge、`packages/codex-client`、桌面端与手机端涉及 Agent 的界面。
+> 状态：v1（2026-11-26），2026-12-23 Claude 默认使用 SDK 对话，可选终端和终端聊天（§2.1、§2.2）。适用于 `packages/server` 内所有 Agent host / bridge、`packages/codex-client`、桌面端与手机端涉及 Agent 的界面。
 > 与 `docs/mvp.md` 冲突时，**合规条款以本文为准**，功能与接口以 mvp 为准；发现冲突须报告总管，不得自行绕过。
 > 各 Agent 已接入哪些能力见 [能力矩阵](agent-capabilities.md)。
 > 依据：各厂商官方文档（见 §9），并参考 t3code（pingdotgg/t3code）`AGENTS.md` 与 `docs/internals/03_providers.md` 的适配约束。本文不是法律意见。
@@ -37,7 +37,7 @@ Agent 交互使用下表所列的官方公开能力，须适用于当前集成�
 | Agent | 接口 | 说明 |
 |---|---|---|
 | Codex | `codex app-server`（JSON-RPC over **stdio**） | 使用 v2 稳定面和 §3.1 中单列的公开实验能力。稳定 schema 来自 `codex app-server generate-ts / generate-json-schema`，固定在 `vendor/codex-protocol`，升级 codex 版本时重新生成 |
-| Claude | 目标机用户自己安装的官方 `claude` | 默认使用 daemon 托管的 PTY，显式选择 SDK 时使用官方 Agent SDK。按 §2.1 读取会话数据，按 §3.2 查询官方认证状态 |
+| Claude | 目标机用户自己安装的官方 `claude` | 默认使用官方 Agent SDK，选择终端或终端聊天时使用 daemon 托管的 PTY。按 §2.1 读取会话数据，按 §3.2 查询官方认证状态 |
 | pi | `pi --mode rpc`（官方 RPC 模式，JSONL over stdio；文档见 pi 包内 `docs/rpc.md`、`docs/rpc-commands.md`） | 驱动用户已安装的 pi。会话列表目前只读解析 `docs/session-format.md` 记录的格式。pi 无审批机制，界面须如实标注 |
 | 其他 | ACP（Agent Client Protocol）标准实现 | 严格按规范：不做 agent-id 特判、不加厂商私有扩展 |
 
@@ -45,11 +45,11 @@ Agent 交互使用下表所列的官方公开能力，须适用于当前集成�
 
 ### 2.1 Claude 对话模式
 
-终端和终端聊天在目标机的同一 PTY 里运行用户已安装的 [官方交互式 CLI](https://code.claude.com/docs/en/cli-reference)，沿用其既有登录和配置。只有用户在该目标明确选择「SDK」后，才可使用[官方 Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 的流式 `query()` 驱动结构化对话。只读查询按 R9 可短暂启动 CLI 或 SDK，不发送 prompt，也不算启用 SDK 对话。登录、登出与提供方配置仍由用户在官方程序中完成，认证检查按 §3.2 执行。
+终端和终端聊天在目标机的同一 PTY 里运行用户已安装的 [官方交互式 CLI](https://code.claude.com/docs/en/cli-reference)，沿用其既有登录和配置。目标未保存选择或选择「SDK」时，使用[官方 Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 的流式 `query()` 驱动结构化对话，运行的仍是用户在目标机上安装并登录的 `claude`。用户选过「终端」或「终端聊天」的目标保持原选择。只读查询按 R9 可短暂启动 CLI 或 SDK，不发送 prompt，也不算启用 SDK 对话。登录、登出与提供方配置仍由用户在官方程序中完成，认证检查按 §3.2 执行。
 
 终端和终端聊天的 `codex.open` 保留元数据握手，返回 `capabilities.chat: false` 和空 `initialize`。结构化对话的请求返回「Claude 只能在终端中使用」和 `chat_unavailable`（JSON-RPC 错误的 `data`）。`model/list` 通过 SDK 初始化结果的 [`supportedModels()`](https://code.claude.com/docs/en/agent-sdk/typescript) 只读获取 CLI 的模型表：不发送 prompt，关闭 hooks、MCP、工具和会话落盘。有缓存时先返回缓存，超过 10 分钟在后台重读。读取失败且没有缓存时，列出内置的 CLI `/model` 菜单版本（取自 2.1.351）、目标机会话文件里最近用过但尚未内置的版本，以及[官方模型别名](https://code.claude.com/docs/en/model-config)，不推测别名对应的版本。现有终端续接列表和复制会话位置使用 SDK 的 [`listSessions()` 与 `getSessionInfo()`](https://code.claude.com/docs/en/agent-sdk/sessions)。聊天视图可按 §2 直接读取 Claude 的 JSONL 会话文件，或使用 [`getSessionMessages()`](https://code.claude.com/docs/en/agent-sdk/typescript#getsessionmessages) 等只读 SDK 接口和公开 Hook。额度按 §4 从状态栏接收。
 
-SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true`。手机网关只从电脑设置派生此字段。目标确认 `capabilities.chat: true` 后启用主聊和侧聊，模型与权限模式通过 SDK 设置，审批、提问和 MCP 请求交给用户。普通消息使用流式输入。查询列表、模型或额度不创建对话，不为定时任务自动启用 SDK，Claude 的定时额度预热按 §2.2 走交互式 CLI。终端运行期间如需转入 SDK，从原会话分支。
+SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true`。手机网关只从电脑设置派生此字段，并在 `mobile.agents` 下发 `claudeDefaultView`，电脑未下发时手机按终端聊天处理。目标确认 `capabilities.chat: true` 后启用主聊和侧聊，模型与权限模式通过 SDK 设置，审批、提问和 MCP 请求交给用户。普通消息使用流式输入。查询列表、模型或额度不创建对话，不为定时任务自动启用 SDK，Claude 的定时额度预热按 §2.2 走交互式 CLI。终端运行期间如需转入 SDK，从原会话分支。
 
 ### 2.2 终端对话模式
 
@@ -96,6 +96,7 @@ SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true
 - Codex 后台任务默认开启，可在电脑的「设置 → 智能体」按目标关闭，重启 Codex 后生效，手机沿用电脑的选择。Codex 0.172.0 及以上协商 `experimentalApi` 后使用官方 [`thread/backgroundTerminals/list` 和 `thread/backgroundTerminals/terminate`](https://developers.openai.com/codex/app-server#clean-background-terminals)。`codex.open.capabilities.backgroundTasks` 回传当前进程能力。daemon 读取现有会话的后台终端并同步任务快照，用户点按后按官方进程标识逐项停止。版本过旧或列表接口不可用时隐藏任务入口。官方回报未终止且任务仍在列表中时提示停止失败。pi 的[官方 RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)没有对应的后台任务列表与逐项停止接口。
 - 若面向企业分发：先联系 OpenAI 加入 known clients list（官方文档要求）。
 - Claude 终端沿用官方交互式 CLI 的默认入口 `cli`。启动时清除可能从父会话继承的 `CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SSE_PORT` 和 `CLAUDE_AGENT_SDK_VERSION`，由 CLI 自己选择入口标签。
+- Claude SDK 进程同样先清除上述变量，再设置 `CLAUDE_CODE_ENTRYPOINT=qingcode`，如实标明请求来自 QingCode。禁止使用 `cli`、`claude-vscode`、`claude-desktop` 等官方客户端的标签（R4）。Anthropic 尚未说明第三方标签如何计量，也没有明确认可这一做法。官方给出要求后按要求调整，见[额度跟踪](claude-usage.md)。
 - pi 使用官方 RPC，协议没有 `clientInfo` 握手。桥向 QingCode 客户端报告实际 pi CLI 版本。
 
 ### 3.2 认证归属
@@ -192,7 +193,8 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 | 未声明 `experimentalApi` | 合规 |
 | 代码中无读取 `auth.json` / `.credentials.json` / 钥匙串 | 合规 |
 | Claude 使用目标机已装 `claude`，构建排除 SDK 原生二进制 | 合规（R5） |
-| Claude 默认走终端，SDK 需显式启用，用户决定审批与权限模式 | 合规 |
+| Claude 默认使用 SDK 对话，驱动用户自己安装并登录的官方 CLI，用户决定审批与权限模式 | 见 §3.2、§5 |
+| Claude SDK 进程的入口标签为 `qingcode` | 如实标识，官方尚未表态，见 §3.1 |
 | 额度来源 `account/rateLimits/read`、`rate_limit_event` | 合规 |
 | 桌面和手机的 Codex 总用量来源 `account/usage/read`（稳定面，用户打开详情时读取，2 分钟节流） | 合规 |
 | 界面无 "Claude Code" 品牌字样 | 合规 |

@@ -647,6 +647,15 @@ function mapMessage(
         }))
         break
       }
+      if (msg.subtype === 'local_command_output') {
+        // 新版 CLI 改用合成回复输出本地命令结果，旧版只发这条系统消息。
+        const text = scalarText(msg.content).trim()
+        if (!text) break
+        const item = agentMessageItem(scalarText(msg.uuid) || newItemId(ctx, state, 'command'), text)
+        recordItem(state, item)
+        out.push(itemCompleted(ctx, item))
+        break
+      }
       const id = `${ctx.turnId}-compact`
       if (msg.subtype === 'status' && msg.status === 'compacting' && !state.items[id]) {
         const item = { type: 'contextCompaction', id, status: 'inProgress' }

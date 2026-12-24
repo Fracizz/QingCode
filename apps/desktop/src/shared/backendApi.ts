@@ -334,7 +334,7 @@ export type AgentPrefs = {
   backgroundTasks?: boolean
   /** 该目标上新建对话的默认入口；缺省为 chat，terminal 表示在终端里运行官方交互式 CLI。 */
   conversationMode?: AgentConversationMode
-  /** Claude 默认使用终端聊天，显式选择 SDK 才开启结构化对话。 */
+  /** Claude 对话模式，缺省为 sdk。选择 chat 或 terminal 时运行官方交互式 CLI。 */
   terminalView?: 'terminal' | 'chat' | 'sdk'
 }
 export type AppSettings = {

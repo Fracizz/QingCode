@@ -1,16 +1,15 @@
 // 终端里 Agent 的状态与「对话列表 ↔ Agent 终端」的关联：电脑侧栏与手机对话列表共用的纯逻辑。
 // 在终端里运行的会话照常出现在对话列表中，但打开时应转到终端，不在对话里续用同一会话，避免与 CLI 同写。
 import { t } from '../../protocol/src/i18n'
-import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
+import { AGENT_CAPABILITIES, agentSdkSelected } from '../../protocol/src/agents'
 import { isAgentSessionId, normalizeTerminalForkName, TERMINAL_FORK_NAME_LIMIT, type TermAgentInfo, type TermAgentLaunch } from '../../protocol/src/agentTerminal'
 import type { AgentKind } from '../../protocol/src/messages'
 import type { TermAgentStatus, TermInfo, TerminalThreadInfo } from '../../protocol/src/workspace'
 
-// 未设置时，支持终端聊天的 Agent 默认打开聊天。目标是否支持仍由 TermInfo 决定。
+// 未设置时，支持 SDK 的 Agent 默认使用 SDK 对话。目标是否支持仍由 TermInfo 决定。
 export function preferredTerminalView(kind: AgentKind, stored?: string): 'chat' | 'terminal' | 'sdk' {
-  const capabilities = AGENT_CAPABILITIES[kind]
-  if (capabilities.sdkChat && stored === 'sdk') return 'sdk'
-  return capabilities.terminalChat && stored !== 'terminal' ? 'chat' : 'terminal'
+  if (agentSdkSelected(kind, { terminalView: stored })) return 'sdk'
+  return AGENT_CAPABILITIES[kind].terminalChat && stored !== 'terminal' ? 'chat' : 'terminal'
 }
 
 /** 只从「新对话」调用。手动启动的终端即使支持聊天，也不提前占用对话行。 */

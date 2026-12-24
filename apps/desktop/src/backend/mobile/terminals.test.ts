@@ -234,13 +234,13 @@ describe('终端路径工具', () => {
 describe('手机项目终端预热', () => {
   it('按连接开关声明 Shell 与默认走终端的 Agent，runtime 与手机 term.open 一致', async () => {
     const { mobilePrewarmDeclaration } = await import('./terminals')
-    expect(mobilePrewarmDeclaration({}, 't1', '/work')).toEqual({ cwd: '/work', shell: true, agents: [{ kind: 'claude' }] })
-    expect(mobilePrewarmDeclaration({
-      terminalPrewarm: { t1: true }, agents: { t1: { claude: { terminalView: 'sdk' } } },
-    }, 't1', '/work')).toEqual({ cwd: '/work', shell: true, agents: [] })
+    // Claude 默认使用 SDK 对话，选择终端或终端聊天的目标才预热 CLI。
+    expect(mobilePrewarmDeclaration({}, 't1', '/work')).toEqual({ cwd: '/work', shell: true, agents: [] })
+    for (const terminalView of ['chat', 'terminal', 'sdk']) {
+      expect(mobilePrewarmDeclaration({ terminalPrewarm: { t1: true }, agents: { t1: { claude: { terminalView } } } }, 't1', '/work'))
+        .toEqual({ cwd: '/work', shell: true, agents: terminalView === 'sdk' ? [] : [{ kind: 'claude' }] })
+    }
     expect(mobilePrewarmDeclaration({ terminalPrewarm: { t1: false, t2: true } }, 't1', '/work')).toBeNull()
-    expect(mobilePrewarmDeclaration({ terminalPrewarm: { t1: true } }, 't1', '/work'))
-      .toEqual({ cwd: '/work', shell: true, agents: [{ kind: 'claude' }] })
     expect(mobilePrewarmDeclaration({
       terminalPrewarm: { t1: true },
       agents: { t1: { codex: { enabled: true, conversationMode: 'terminal', configDir: '/cfg' }, claude: { enabled: false } } },
@@ -273,7 +273,7 @@ describe('手机项目终端预热', () => {
     const declared: unknown[] = []
     const invoke = vi.fn(async (method: string, params: unknown) => {
       if (method === 'projects.list') return projects
-      if (method === 'settings.get') return { terminalPrewarm: { local: true } }
+      if (method === 'settings.get') return { terminalPrewarm: { local: true }, agents: { local: { claude: { terminalView: 'chat' } } } }
       const inner = params as { method: string; params: { agents: unknown[] } }
       if (inner.method === 'term.prewarm') declared.push(inner.params.agents)
       return inner.method === 'term.list' ? { terminals: [] } : {}

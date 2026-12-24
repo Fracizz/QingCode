@@ -18,7 +18,7 @@ vi.mock('../lib/backend', async (importOriginal) => ({
   onBackendRestart: () => () => {},
 }))
 
-it('项目欢迎页和侧栏新对话使用默认的 Claude 终端聊天，不选未安装的 Pi', async () => {
+it('选择终端聊天后，项目欢迎页和侧栏新对话都启动 Claude 终端聊天，不选未安装的 Pi', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -32,7 +32,7 @@ it('项目欢迎页和侧栏新对话使用默认的 Claude 终端聊天，不�
   const cwd = 'D:\\code\\project'
   const settings = mergeAppSettings(defaultAppSettings(), {
     defaultAgents: { [targetId]: 'claude' },
-    agents: { [targetId]: { codex: { enabled: false } } },
+    agents: { [targetId]: { codex: { enabled: false }, claude: { terminalView: 'chat' } } },
   })
   const chat = useCodex.getState
   const stop = chat().init()

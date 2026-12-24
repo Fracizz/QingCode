@@ -7,8 +7,9 @@ describe('Agent 启动参数', () => {
       agent: 'codex', codexHome: '/tmp/project-cfg', codexBackgroundTasks: true,
     })
     expect(configuredAgentOpen('claude', { path: ' C:\\claude.exe ', configDir: ' D:\\profile ' })).toEqual({
-      agent: 'claude', claudePath: 'C:\\claude.exe', claudeConfigDir: 'D:\\profile',
+      agent: 'claude', claudeSdk: true, claudePath: 'C:\\claude.exe', claudeConfigDir: 'D:\\profile',
     })
+    expect(configuredAgentOpen('claude', { terminalView: 'chat' })).toEqual({ agent: 'claude' })
     expect(configuredAgentOpen('pi', { path: '/tmp/pi', configDir: '/ignored' })).toEqual({ agent: 'pi', piPath: '/tmp/pi' })
     expect(configuredAgentOpen('codex', { path: '', configDir: '   ' })).toEqual({ agent: 'codex', codexBackgroundTasks: true })
     expect(configuredAgentOpen('codex', { backgroundTasks: false })).toEqual({ agent: 'codex' })

@@ -7,8 +7,9 @@ describe('终端预热声明', () => {
     const settings = mergeAppSettings(defaultAppSettings(), {
       terminalPrewarm: { other: false },
       agents: {
-        win: { claude: { path: 'D:/bin/claude.exe' }, pi: { conversationMode: 'terminal' } },
-        disabled: { claude: { enabled: false } },
+        win: { claude: { terminalView: 'chat', path: 'D:/bin/claude.exe' }, pi: { conversationMode: 'terminal' } },
+        missing: { claude: { terminalView: 'chat' } }, other: { claude: { terminalView: 'chat' } },
+        disabled: { claude: { enabled: false, terminalView: 'chat' } },
       },
     })
     const ready = { state: 'ready' }
@@ -24,10 +25,10 @@ describe('终端预热声明', () => {
     expect(prewarmDeclaration(sdk, 'win', 'D:/repo').agents).toEqual([{ kind: 'pi' }])
   })
 
-  it('未设置的连接默认预热，关闭时只撤销该连接的声明', () => {
+  it('未设置的连接默认预热 Shell，Claude 使用 SDK 时不预热 CLI，关闭时只撤销该连接的声明', () => {
     const settings = mergeAppSettings(defaultAppSettings(), { terminalPrewarm: { ssh1: false } })
     expect(prewarmDeclaration(settings, 'local', '/srv/app')).toEqual({
-      cwd: '/srv/app', shell: true, agents: [{ kind: 'claude' }],
+      cwd: '/srv/app', shell: true, agents: [],
     })
     expect(prewarmDeclaration(settings, 'ssh1', '/srv/app')).toEqual({ cwd: '/srv/app', shell: false, agents: [] })
   })
@@ -35,7 +36,7 @@ describe('终端预热声明', () => {
   it('开启后预热 Shell 与默认方式为终端且已启用的 Agent', () => {
     const settings = mergeAppSettings(defaultAppSettings(), {
       terminalPrewarm: { ssh1: true },
-      agents: { ssh1: { claude: { conversationMode: 'terminal', path: '/opt/claude' }, pi: { conversationMode: 'terminal', enabled: false } } },
+      agents: { ssh1: { claude: { terminalView: 'terminal', path: '/opt/claude' }, pi: { conversationMode: 'terminal', enabled: false } } },
     })
     expect(prewarmDeclaration(settings, 'ssh1', '/srv/app')).toEqual({
       cwd: '/srv/app', shell: true, agents: [{ kind: 'claude', runtime: { claudePath: '/opt/claude' } }],

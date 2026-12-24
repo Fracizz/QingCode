@@ -13,6 +13,8 @@ export interface ApprovalRequestInput {
   input: unknown
   reason?: string
   startedAtMs?: number
+  /** Claude 要求这次不提供「本对话允许」。 */
+  onceOnly?: boolean
   /** Write 的目标文件已存在。由调用方检查，这里不做 I/O。 */
   targetExists?: boolean
 }
@@ -61,6 +63,7 @@ export function buildApprovalRequest(input: ApprovalRequestInput): ApprovalReque
     itemId: input.itemId,
     startedAtMs: input.startedAtMs ?? Date.now(),
     ...(input.reason ? { reason: input.reason } : {}),
+    ...(input.onceOnly ? { availableDecisions: ['accept', 'decline', 'cancel'] } : {}),
   }
   if (method === 'item/fileChange/requestApproval') {
     const file =

@@ -450,12 +450,13 @@ describe('手机网关纯逻辑', () => {
     } })).toEqual({ id: 'c1', result: { account: { type: 'chatgpt', planType: 'pro' } } })
   })
 
-  it('只向 pi 转发手机压缩重点', () => {
+  it('只向支持压缩重点的 Agent 转发手机填写的重点', () => {
     const body = { params: { targetId: 'local', agent: 'pi', msg: { id: 'compact', method: 'thread/compact/start',
       params: { threadId: 't', instructions: '保留测试结论', unknown: 'discard' } } } }
     expect(checkRpcWhitelist('codex.send', body.params).ok).toBe(true)
     expect(forwardRpcParams(body, 'codex.send')).toMatchObject({ msg: { params: { threadId: 't', instructions: '保留测试结论' } } })
     expect(forwardRpcParams(body, 'codex.send')).not.toMatchObject({ msg: { params: { unknown: 'discard' } } })
+    expect(checkRpcWhitelist('codex.send', { ...body.params, agent: 'claude' }).ok).toBe(true)
     expect(checkRpcWhitelist('codex.send', { ...body.params, agent: 'codex' })).toMatchObject({ ok: false, code: 'invalid_params' })
   })
 
@@ -466,19 +467,21 @@ describe('手机网关纯逻辑', () => {
       defaultAgents: { local: 'claude', 'ssh-93': 'pi' },
       globalAccessModes: { codex: 'auto', claude: 'auto' },
       globalAccessMode: 'auto',
+      claudeDefaultView: 'sdk',
       agents: {
         local: { codex: { enabled: true, runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) },
-          claude: { enabled: true, runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) }, pi: { enabled: false } },
-        'ssh-93': { claude: { enabled: false } },
+          claude: { enabled: true, terminalView: 'sdk', runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) }, pi: { enabled: false } },
+        'ssh-93': { claude: { enabled: false, terminalView: 'sdk', runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) } },
       },
     })
     const text = JSON.stringify(result)
     expect(text).not.toContain('path')
     expect(text).not.toContain('configDir')
     expect(text).not.toContain('codex.exe')
-    expect(mobileAgentsFromSettings(null)).toEqual({ defaultAgent: 'codex', agents: {} })
+    expect(mobileAgentsFromSettings(null)).toEqual({ defaultAgent: 'codex', claudeDefaultView: 'sdk', agents: {} })
     expect(mobileAgentsFromSettings({ general: { defaultAgent: 'gpt' }, agents: [] })).toEqual({
       defaultAgent: 'codex',
+      claudeDefaultView: 'sdk',
       agents: {},
     })
     const polluted = JSON.parse('{"agents":{"__proto__":{"codex":{"enabled":false}}}}') as unknown
@@ -518,7 +521,7 @@ describe('手机网关纯逻辑', () => {
       .toEqual({
         targetId: 'local',
         method: 'codex.open',
-        params: { agent: 'claude', claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg' },
+        params: { agent: 'claude', claudeSdk: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg' },
       })
     // 缺省 agent 视为 codex；手机自带的路径被丢弃并以设置为准。
     expect(injectAgentPath(
@@ -535,7 +538,7 @@ describe('手机网关纯逻辑', () => {
       APP_SETTINGS,
     )).toEqual({ targetId: 'local', method: 'codex.open', params: { agent: 'pi' } })
     expect(injectAgentPath({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude' } }, APP_SETTINGS))
-      .toEqual({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude' } })
+      .toEqual({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude', claudeSdk: true } })
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open' }, null))
       .toEqual({ targetId: 'local', method: 'codex.open', params: { codexBackgroundTasks: true } })
     // 后台任务默认开启，电脑上关闭后手机也不能自行开启。
@@ -840,7 +843,7 @@ describe('手机网关 HTTPS 集成', () => {
     expect(lastServerReq).toEqual({
       targetId: 'local',
       method: 'codex.open',
-      params: { agent: 'claude', claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg' },
+      params: { agent: 'claude', claudeSdk: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg' },
     })
 
     const fileRead = await requestJson(

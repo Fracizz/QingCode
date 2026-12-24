@@ -19,7 +19,7 @@ vi.mock('../lib/backend', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/backend')>(),
   call: async (method: string, params: { agent: AgentKind; msg: RpcRequest; method?: string }) => {
     if (method === 'codex.send') backend.send(params.agent, params.msg)
-    if (method === 'server.req' && params.method === 'codex.open') return { lastSeq: 0, capabilities: { accessModes: true } }
+    if (method === 'server.req' && params.method === 'codex.open') return { lastSeq: 0, capabilities: { chat: true, accessModes: true } }
     return { lastSeq: 0 }
   },
   on: (name: string, listener: (payload: unknown) => void) => {

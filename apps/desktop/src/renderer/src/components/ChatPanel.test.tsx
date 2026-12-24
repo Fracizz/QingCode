@@ -1424,7 +1424,7 @@ it('切回同一项目的新对话后恢复正文和切走期间读完的图片'
     currentTargetId: targetId, currentAgent: agent, currentCwd: cwd, currentThreadId: null, send,
     sessions: { [key]: {
       key, targetId, agent, rpc, transport, state: emptyState(), threadsAwaitingResume: new Set(),
-      opened: true, openedConfig: { directory: undefined, accessModes: false },
+      opened: true, openedConfig: { directory: undefined, claudeSdk: true, accessModes: false },
       opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
   })

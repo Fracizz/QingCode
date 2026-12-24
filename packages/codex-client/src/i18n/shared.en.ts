@@ -112,7 +112,7 @@ export default {
   '默认打开聊天视图': 'Open in chat view by default',
   '默认打开终端视图': 'Open in terminal view by default',
   'Claude 对话模式': 'Claude conversation mode',
-  '默认使用终端聊天。切换到终端时沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。': 'Terminal chat is the default. Switching to the terminal keeps the same CLI. SDK uses a separate chat interface and may be billed separately. Open terminals keep running.',
+  '默认使用 SDK 对话。终端和终端聊天共用同一个官方 CLI。切换后已打开的终端保持运行。': 'SDK chat is the default. Terminal and terminal chat share the same official CLI. Terminals that are already open keep running after you switch.',
   '默认使用 SDK 对话': 'Use SDK chat by default',
   '当前目标不支持 Claude SDK 对话，请升级目标服务': 'Update the target service to use Claude SDK chat.',
   '终端聊天': 'Terminal chat',
