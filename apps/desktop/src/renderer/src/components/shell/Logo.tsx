@@ -5,8 +5,8 @@ const DETAILED_MIN_SIZE = 32
 
 const TILE = 'M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z'
 
-/** 新月圆环，右下角的缺口留给光标条。 */
-const RING = 'M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z'
+/** 圆环，右下角的缺口留给光标条。 */
+const RING = 'M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z'
 const CURSOR = { x: 278, y: 336.6, width: 165, height: 57.2, rx: 12 }
 
 /** 边缘微光沿对角线的亮度：[位置, 不透明度]，颜色统一为浅薄荷色。 */
@@ -78,7 +78,7 @@ function DetailedMark() {
         <mask id={`${id}-falloff`} x="0" y="0" width="512" height="512" maskUnits="userSpaceOnUse">
           {FALLOFF.map(([width, color]) => <use key={width} href={`#${id}-tile`} stroke={color} strokeWidth={width} />)}
         </mask>
-        <linearGradient id={`${id}-moon`} x1="120" y1="400" x2="360" y2="110" gradientUnits="userSpaceOnUse">
+        <linearGradient id={`${id}-ring`} x1="120" y1="400" x2="360" y2="110" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor="#A6FFEC" />
           <stop offset="0.45" stopColor="#55DBC2" />
           <stop offset="1" stopColor="#26A591" />
@@ -101,7 +101,7 @@ function DetailedMark() {
         <path fill="#4ECDB5" opacity="0.4" filter={`url(#${id}-glow)`} d={RING} />
         <rect width="512" height="512" fill={`url(#${id}-rim)`} mask={`url(#${id}-falloff)`} />
       </g>
-      <path fill={`url(#${id}-moon)`} d={RING} />
+      <path fill={`url(#${id}-ring)`} d={RING} />
       <rect {...CURSOR} fill={`url(#${id}-cursor)`} />
     </>
   )

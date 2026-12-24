@@ -73,10 +73,10 @@
   --color-qn-splash-tile-bottom: #090b0c;
   --color-qn-splash-rim: #d6fff6;
   --color-qn-splash-mark: #4ecdb5;
-  /* 圆环像发光的新月：左下最亮，往右上渐深；ambient 是落在底块上的环境光。 */
-  --color-qn-splash-moon-light: #a6ffec;
-  --color-qn-splash-moon-mid: #55dbc2;
-  --color-qn-splash-moon-deep: #26a591;
+  /* 圆环的光从左下来：左下最亮，往右上渐深；ambient 是落在底块上的环境光。 */
+  --color-qn-splash-ring-light: #a6ffec;
+  --color-qn-splash-ring-mid: #55dbc2;
+  --color-qn-splash-ring-deep: #26a591;
   --color-qn-splash-ambient: #2fbfa6;
   --color-qn-splash-cursor: #ffffff;
   --color-qn-splash-cursor-shade: #c9d6d3;

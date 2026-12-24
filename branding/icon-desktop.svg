@@ -2,10 +2,10 @@
      Logo.tsx（32px 及以上）、桌面与手机的 index.html 进场页内联同一造型，改动时一并同步。
      标题栏、侧栏、托盘等小尺寸用扁平版 icon.svg，手机主屏用 icon-home.svg；圆环与光标条的几何必须一致；小尺寸版保持纯色 #4ECDB5 和白色。
      边框参照 Orca：连续曲率圆角、边缘微光、外缘柔和阴影。
-     自己的特点：黑底、青色新月圆环、白色光标条，微光用带薄荷色的浅光 #D6FFF6，深色任务栏上靠它勾出轮廓；不要改成中性银白，那是 Orca 的样子。微光只留在边缘，不要向底块内部晕开。
+     自己的特点：黑底、青色圆环、白色光标条，微光用带薄荷色的浅光 #D6FFF6，深色任务栏上靠它勾出轮廓；不要改成中性银白，那是 Orca 的样子。微光只留在边缘，不要向底块内部晕开。
      底块是上浅下深的近黑竖向渐变：顶部微光融进被照亮的面，底部微光浮在深底上。改回纯色底，微光就会变成一圈描边。
-     圆环像发光的新月：最厚的左下最亮，往右上渐深；glow 是圆环自身的光晕，ambient 是落在底块上的环境光。
-     两者都要克制：环内应接近底色，一亮就发绿，缩小后新月轮廓会变糊。
+     圆环的光从左下来：左下最亮，往右上渐深；glow 是圆环自身的光晕，ambient 是落在底块上的环境光。
+     两者都要克制：环内应接近底色，一亮就发绿，缩小后圆环轮廓会变糊。
      32px 以下光晕会让圆环边缘发虚，render-icons.cjs 按尺寸把 glow 和 ambient 收弱，改这两处的不透明度写法时一并核对。
      微光由 rim（沿对角线的亮度：右下最亮、左上次之、另两角几乎没有）乘以 falloff（从边缘向内约 11 单位线性降到 0）得到。
      falloff 用逐层变窄变亮的描边画成，每层覆盖上一层，所以衰减是线性的；不要改成半透明叠加，那样内缘会出现硬边。
@@ -57,7 +57,7 @@
       <use href="#tile" stroke="#EFEFEF" stroke-width="2.8"/>
       <use href="#tile" stroke="#FFFFFF" stroke-width="1.4"/>
     </mask>
-    <linearGradient id="moon" x1="120" y1="400" x2="360" y2="110" gradientUnits="userSpaceOnUse">
+    <linearGradient id="ring" x1="120" y1="400" x2="360" y2="110" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#A6FFEC"/>
       <stop offset="0.45" stop-color="#55DBC2"/>
       <stop offset="1" stop-color="#26A591"/>
@@ -78,9 +78,9 @@
   <g clip-path="url(#in-tile)">
     <rect width="512" height="512" fill="url(#face)"/>
     <rect width="512" height="512" fill="url(#ambient)"/>
-    <path fill="#4ECDB5" opacity="0.4" filter="url(#glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
+    <path fill="#4ECDB5" opacity="0.4" filter="url(#glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
     <rect width="512" height="512" fill="url(#rim)" mask="url(#falloff)"/>
   </g>
-  <path fill="url(#moon)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
+  <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
   <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="url(#cursor)"/>
 </svg>

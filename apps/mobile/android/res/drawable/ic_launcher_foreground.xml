@@ -13,7 +13,7 @@
         android:translateX="18.8"
         android:translateY="18.8">
         <path
-            android:pathData="M256,405.44A159.5,159.5 0,1 1,388.08 314.6H312.33A99,99 0,1 0,256 329.94Z">
+            android:pathData="M256,405.44A159.5,159.5 0,1 1,388.08 314.6H315.66A99,99 0,1 0,256 344.66Z">
             <aapt:attr name="android:fillColor">
                 <gradient
                     android:type="linear"
