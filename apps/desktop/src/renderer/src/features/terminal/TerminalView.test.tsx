@@ -394,6 +394,9 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     expect(document.activeElement).toBe(input())
 
     await act(() => chat.state?.({ ...state, writable: false, sending: true, slowSend: true }))
+    expect(host.textContent).toContain('终端响应较慢，仍在等待…')
+    await act(() => chat.state?.({ ...state, writable: false, sending: true, slowSend: true, delivery: 'submitted' }))
+    expect(host.textContent).toContain('消息已提交，正在等待会话记录。请勿重复发送。')
     await press('停止等待')
     expect(stopWaiting).toHaveBeenCalledOnce()
     await act(() => chat.state?.(state))

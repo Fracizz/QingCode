@@ -205,6 +205,7 @@ export default {
   '无法确认命令是否已执行，请先检查终端，避免重复操作。': 'Could not confirm whether the command ran. Check the terminal before trying again.',
   '未确认发送，草稿已保留。请先检查终端，避免重复发送。': 'Delivery unconfirmed. Your draft is saved. Check the terminal before resending.',
   '命令尚未执行，请检查终端输入框后重试。': 'The command didn’t run. Check the terminal prompt, then try again.',
+  '消息已提交，正在等待会话记录。请勿重复发送。': 'Message submitted. Waiting for the conversation record. Please don’t resend.',
   '终端响应较慢，仍在等待…': 'The terminal is responding slowly. Still waiting…',
   '停止等待': 'Stop waiting',
   '已停止等待，尚未确认是否送达，后台会继续核对。草稿已保留，请避免重复发送。': 'Stopped waiting. Delivery isn’t confirmed yet and is still being checked in the background. Your draft is saved. Avoid sending it again.',

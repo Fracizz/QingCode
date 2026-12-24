@@ -810,6 +810,124 @@ describe('Claude 终端投递核对', () => {
     await vi.advanceTimersByTimeAsync(0)
     return f
   }
+  it('网络往返抖动时等待迟到的转录，期间不重复提交', async () => {
+    const { chat, page, read, input, state } = await setup()
+    const original = read.getMockImplementation()!
+    const write = input.getMockImplementation()!
+    const delays = [439, 961, 418, 661, 477, 404, 1046, 488, 782, 437]
+    let n = 0
+    const network = () => new Promise<void>(resolve => setTimeout(resolve, delays[n++ % delays.length]))
+    read.mockImplementation(async params => {
+      await network()
+      return original(params)
+    })
+    input.mockImplementation(async params => {
+      const result = await write(params)
+      await network()
+      return result
+    })
+    const sent = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(state()).toMatchObject({ sending: true, delivery: 'submitted' })
+    expect(await chat.send(user.text)).toBe(false)
+    page.entries = [user]
+    page.after = 'new'
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await sent).toBe(true)
+    expect(state()).toMatchObject({ sending: false, delivery: 'verified', submission: undefined })
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
+  it('回车明确被拒时不等待已经卡住的补读，也不标为可能已送达', async () => {
+    const { chat, input, read, state } = await setup()
+    const write = input.getMockImplementation()!
+    input.mockImplementation(async params => {
+      if (params.action !== 'submit') return write(params)
+      read.mockImplementationOnce(() => new Promise(() => {}))
+      await new Promise(resolve => setTimeout(resolve, 2500))
+      throw Object.assign(new Error('回车未写入'), { code: 'term_input_rejected' })
+    })
+    const sent = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(state()).toMatchObject({ sending: false, submission: { item: { sendError: 'failed' } } })
+    expect(await sent).toBe(false)
+    chat.dispose()
+  })
+
+  it('粘贴响应未返回时放弃等待，迟到的写入结果不能触发回车', async () => {
+    const { chat, input, state } = await setup()
+    const write = input.getMockImplementation()!
+    input.mockImplementationOnce(async params => {
+      const result = await write(params)
+      await new Promise(resolve => setTimeout(resolve, 35_000))
+      return result
+    })
+    const sent = chat.send(user.text)
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(state()).toMatchObject({ sending: false, submission: { item: { sendError: 'failed' } } })
+    expect(await sent).toBe(false)
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste'])
+    chat.dispose()
+  })
+
+  it('回车响应卡住时仍能凭本次 Hook 和转录完成，迟到的网络错误不再触发写入', async () => {
+    const { chat, page, input, state } = await setup()
+    const write = input.getMockImplementation()!
+    let reject!: (error: Error) => void
+    const response = new Promise<{ revision: string }>((_, fail) => { reject = fail })
+    input.mockImplementation(async params => {
+      const result = await write(params)
+      if (params.action !== 'submit') return result
+      page.entries = [user]
+      page.after = 'new'
+      return response
+    })
+    const confirmed = vi.fn()
+    const sent = chat.send(user.text, [], confirmed)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(state()).toMatchObject({ sending: false, delivery: 'verified', submission: undefined })
+    expect(await sent).toBe(true)
+    reject(Object.assign(new Error('响应丢失'), { code: 'timeout' }))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(confirmed).not.toHaveBeenCalled()
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
+  it.each(['高延迟', '回读无响应'])('%s时核对有实际时限，迟到的转录只清一次原稿', async (scenario) => {
+    const { chat, page, read, input, state } = await setup()
+    const confirmed = vi.fn()
+    const sent = chat.send(user.text, [], confirmed)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(state().delivery).toBe('submitted')
+    let release!: () => void
+    const stalled = new Promise<void>(resolve => { release = resolve })
+    const original = read.getMockImplementation()!
+    let n = 0
+    read.mockImplementation(async params => {
+      // 现场普通 ping 在 399–1046 ms 间波动。
+      if (scenario === '回读无响应') await stalled
+      else await new Promise(resolve => setTimeout(resolve, [399, 1046, 503][n++ % 3]))
+      return original(params)
+    })
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(state().sending).toBe(true)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(state()).toMatchObject({ sending: false, delivery: 'unknown', submission: { item: { sendError: 'unconfirmed' } } })
+    expect(await sent).toBe(false)
+    expect(confirmed).not.toHaveBeenCalled()
+    page.entries = [user]
+    page.after = 'new'
+    release()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(confirmed).toHaveBeenCalledOnce()
+    expect(state()).toMatchObject({ error: null, submission: undefined })
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
   it('粘贴保留原文，CLI 从回显和转录去掉零宽空格后仍能确认同一条消息', async () => {
     const { chat, page, input, show, state } = await setup()
     const original = '> /branch\u200b 没有参数。\n按推荐实施'
@@ -2235,6 +2353,25 @@ describe('Claude 终端聊天失败重发', () => {
     await vi.advanceTimersByTimeAsync(2500)
     expect(await sent).toBe(true)
     expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
+  it('发送前回读不返回也在 15 秒后释放发送状态，旧响应回来不再粘贴', async () => {
+    vi.useFakeTimers()
+    const { chat, read, page, input, state } = fixture()
+    await vi.advanceTimersByTimeAsync(0)
+    let release!: () => void
+    read.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { release = resolve })
+      return { ...page }
+    })
+    const sent = chat.send('你好')
+    await vi.advanceTimersByTimeAsync(15_100)
+    expect(state()).toMatchObject({ sending: false, error: expect.stringContaining('尚未发出') })
+    expect(await sent).toBe(false)
+    release()
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(input).not.toHaveBeenCalled()
     chat.dispose()
   })
 

@@ -10,7 +10,7 @@ import {
   basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
-  takeTerminalDraft, terminalDecisionId, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
+  takeTerminalDraft, terminalDecisionId, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSendWaitMessage, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -939,7 +939,7 @@ export function TerminalChatPane({
             )} />}
             {state?.permissionTarget && <Spinner label={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
             {state?.slowSend && <div role="status" className="flex flex-wrap items-center gap-2 text-ui-xs text-qn-muted">
-              <span>{t('终端响应较慢，仍在等待…')}</span>
+              <span>{terminalSendWaitMessage(state)}</span>
               <button type="button" className="qn-button-subtle" onClick={() => controller.current?.stopWaiting?.()}>{t('停止等待')}</button>
             </div>}
             {compact && hints && <p className="break-words text-ui-xs text-qn-muted">{hints}</p>}

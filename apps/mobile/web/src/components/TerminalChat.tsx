@@ -12,7 +12,7 @@ import {
   backgroundTaskKey, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, inlineAttachmentPaths, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
-  takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSkillMessage, terminalSubmittingId,
+  takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSkillMessage, terminalSendWaitMessage, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
@@ -525,7 +525,7 @@ export function TerminalChat({
           }} /></QueueImageLoader>}
       notices={<>
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
-        {state?.slowSend && <Note message={t('终端响应较慢，仍在等待…')} actionLabel={t('停止等待')} onAction={() => controller.current?.stopWaiting?.()} />}
+        {state?.slowSend && <Note message={terminalSendWaitMessage(state)} actionLabel={t('停止等待')} onAction={() => controller.current?.stopWaiting?.()} />}
         {working && !blocked && !canQueue && !unsupportedCommand && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
         {!decision && !awaitingCard && (blocked
