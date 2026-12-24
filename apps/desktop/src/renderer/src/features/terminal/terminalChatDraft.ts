@@ -1,5 +1,5 @@
-import { attachmentTextPattern, composeAttachmentText, isImagePath, loadTerminalDraft, mergeDraftInput, orderReferencedImages, saveTerminalDraft } from '@qn/codex-client'
-import type { Annotation } from '../../lib/annotations'
+import { attachmentTextPattern, composeAttachmentText, inlineAttachmentPaths, isImagePath, loadTerminalDraft, mergeDraftInput, orderReferencedImages, saveTerminalDraft, terminalSkillMessage, type TerminalChatState } from '@qn/codex-client'
+import { buildAnnotatedMessage, type Annotation } from '../../lib/annotations'
 import { imagePlaceholder, stripAttachmentPlaceholders, type Attachment } from '../../lib/attachments'
 import { formatMention } from '../composer/mentions'
 import { appendComposerSeed } from './terminalComposerModel'
@@ -17,7 +17,7 @@ export function terminalDraftKey(targetId: string, termId: string, sessionId: st
   return JSON.stringify([targetId, termId, sessionId, startedAt])
 }
 
-type StoredTerminalDraft = Parameters<typeof saveTerminalDraft>[1]
+export type StoredTerminalDraft = Parameters<typeof saveTerminalDraft>[1]
 
 export function storedTerminalDraft({ text, annotations, attachments }: TerminalChatDraft): StoredTerminalDraft {
   return {
@@ -117,8 +117,16 @@ export function removeChatAttachments(current: TerminalChatDraft, removed: reado
   }
 }
 
-/** CLI 单独粘贴图片，普通文件按正文中的引用位置展开为目标机路径。 */
-export function terminalChatMessage(value: string, attachments: readonly TerminalChatAttachment[]) {
+/** 草稿是当前终端的技能调用时，返回附件已写成路径引用、注释接在参数后面的正文。仍在上传的附件先按文件名判断。 */
+export function terminalSkillBody(value: string, attachments: readonly TerminalChatAttachment[], skills: TerminalChatState['skills'],
+  annotations: readonly Annotation[] = []): string | undefined {
+  const body = inlineAttachmentPaths(value, attachments.map(({ name, targetPath }) => ({ name, path: targetPath ?? name })))
+  return terminalSkillMessage(body, annotations, skills)
+}
+
+/** CLI 单独粘贴图片，普通文件按正文中的引用位置展开为目标机路径。技能的图片也写在正文里，保证 /技能名 位于开头。 */
+export function terminalChatMessage(value: string, attachments: readonly TerminalChatAttachment[], skills?: TerminalChatState['skills'],
+  annotations: readonly Annotation[] = []) {
   const pasted: { name: string; path: string }[] = []
   const files = new Map<string, string>()
   for (const { name, targetPath } of attachments) {
@@ -127,8 +135,11 @@ export function terminalChatMessage(value: string, attachments: readonly Termina
     else files.set(imagePlaceholder(name), formatMention(targetPath))
   }
   // CLI 把图片依次放在正文前面，并附上各自的文件路径。按引用顺序粘贴，模型直接对应，不追加附图编号。
+  const skill = terminalSkillBody(value, attachments, skills, annotations)
+  if (skill !== undefined) return { text: skill, images: [] }
   const images = orderReferencedImages(value, pasted)
   const pattern = attachmentTextPattern(files.keys())
   const text = pattern ? value.replace(new RegExp(pattern, 'g'), (token) => files.get(token)!) : value
-  return { text: composeAttachmentText(text, images, []), images: images.map(({ path }) => path) }
+  // 先展开草稿里的附件，再拼引用，避免把引文中的同名标签也展开成路径。
+  return { text: buildAnnotatedMessage(annotations, composeAttachmentText(text, images, [])), images: images.map(({ path }) => path) }
 }

@@ -1,7 +1,7 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { createTerminalChat, type TerminalChatState } from './terminalChat'
-import { customAnswerEcho, decisionValueAllowed, terminalDecision } from './terminalDecision'
+import { customAnswerEcho, decisionValueAllowed, terminalDecision, terminalDecisionId } from './terminalDecision'
 import { panelIdentity, readTerminalPanel, withLiveCountdown } from './terminalLive'
 
 const divider = '─'.repeat(46)
@@ -185,6 +185,186 @@ it('CLI 重绘推高帧号时保持同一张卡片，点选前自动补读本帧
   await send
   expect(input).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ decisionSeq: 9, action: 'respond', text: '2' }))
   chat.dispose()
+})
+
+describe('等待回答时终端不停重绘', () => {
+  function mount(repaintScreen?: () => void) {
+    vi.useFakeTimers()
+    const world = { seq: 7, gateSeq: 7, revision: 'r1', lines: question as string[] | null, status: page().status, fail: false, gate: true }
+    const shown: (string | undefined)[] = []
+    let current!: TerminalChatState
+    let parsed = () => {}
+    const input = vi.fn(async (_: { decisionSeq?: number; text?: string }) => ({ revision: world.revision }))
+    const chat = createTerminalChat({
+      input, repaintScreen, screenSeq: () => world.seq,
+      subscribeScreen: (listener) => { parsed = listener; return () => {} },
+      read: async () => {
+        if (world.fail) throw new Error('断线')
+        return { ...page(), status: world.status, revision: world.revision,
+          decision: world.gate ? { kind: 'question', seq: world.gateSeq } : undefined }
+      },
+    }, () => world.lines, (next) => {
+      current = next
+      if (next.blocked) shown.push(next.decision ? 'card' : next.panel ? 'raw' : 'none')
+    }, { termId: 'term', sessionId: 's' })
+    chat.start()
+    return { world, shown, input, chat, state: () => current,
+      draw: async (lines: string[] | null = world.lines) => {
+        world.lines = lines
+        world.seq++
+        parsed()
+        await vi.advanceTimersByTimeAsync(20)
+      } }
+  }
+
+  it('首次出现时屏幕已比凭据新，也直接显示卡片', async () => {
+    const { world, shown, chat, state } = mount()
+    world.seq = 9
+    await vi.advanceTimersByTimeAsync(50)
+    expect(state().decision?.kind).toBe('question')
+    expect(shown).not.toContain('raw')
+    chat.dispose()
+  })
+
+  // 取自实际截图：选项行混入上一屏的提示和输入框边框。
+  const residue = [divider, '  Ask  发布版本   旧草稿   Submit', '  这次要打包发布的 0.0.13 是哪种版本？',
+    '  ❯ 1. 正式版 0.0.13ll-github-app to tag @claude in your GitHub issues and PRs', '       发布为最新正式版。',
+    '    2. 测试版 0.0.13-beta.13', '───────发布为预发布版本，不影响正式版用户。─────────────',
+    '    3. 只打包不发布', '  ─────构建 beta 安装包，不动 GitHub。──────────',
+    '    4. Type something else', '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel']
+  const clean = residue.map((row) => row.replace(/ll-github-app.*$/u, '').replace(/^\s*─+(?=\S)(?!─)/u, '       ').replace(/─+$/u, '')).with(0, divider)
+
+  it('选项夹着上一屏残留时自动整屏重绘一次，其间不显示终端原文，重绘后显示卡片', async () => {
+    const repaint = vi.fn()
+    const { world, shown, chat, state, draw } = mount(repaint)
+    world.lines = residue
+    await vi.advanceTimersByTimeAsync(50)
+    expect(repaint).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(repaint).toHaveBeenCalledOnce()
+    await draw(clean)
+    expect(state().decision?.options.map(({ label }) => label)).toEqual(['正式版 0.0.13', '测试版 0.0.13-beta.13', '只打包不发布', '自定义回答'])
+    expect(shown).not.toContain('raw')
+    chat.dispose()
+  })
+
+  it('残留没有破坏选项结构时先显示卡片，重绘后换成干净的文字', async () => {
+    const repaint = vi.fn()
+    const { world, chat, state, draw } = mount(repaint)
+    world.lines = clean.with(5, clean[5] + '─────────')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(state().decision).toBeDefined()
+    expect(repaint).toHaveBeenCalledOnce()
+    await draw(clean)
+    expect(state().decision?.options[1]?.label).toBe('测试版 0.0.13-beta.13')
+    chat.dispose()
+  })
+
+  it('重绘后仍认不出时显示终端原文，不反复重绘；正常面板不重绘', async () => {
+    const repaint = vi.fn()
+    const stuck = mount(repaint)
+    stuck.world.lines = residue
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(repaint).toHaveBeenCalledOnce()
+    expect(stuck.state()).toMatchObject({ decision: undefined, panel: { kind: 'question' } })
+    stuck.chat.dispose()
+    const normal = mount(repaint)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(normal.state().decision).toBeDefined()
+    expect(repaint).toHaveBeenCalledOnce()
+    normal.chat.dispose()
+  })
+
+  it('屏幕落后于凭据时不据旧画面显示卡片', async () => {
+    const { world, chat, state, draw } = mount()
+    world.seq = 5
+    await vi.advanceTimersByTimeAsync(50)
+    expect(state().decision).toBeUndefined()
+    await draw()
+    await draw()
+    expect(state().decision?.kind).toBe('question')
+    chat.dispose()
+  })
+
+  it('读屏为空、残帧、通知换输入版本和偶尔回读失败时都不退回终端原文，卡片标识不变', async () => {
+    const { world, shown, chat, state, draw } = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    const id = terminalDecisionId(state().decision!)
+    shown.length = 0
+    // 回读时 xterm 还在解析。
+    world.lines = null
+    await vi.advanceTimersByTimeAsync(3000)
+    await draw(question)
+    // 重绘到一半，面板缺少底栏或整个读不出。
+    await draw(question.slice(0, -1))
+    await draw([''])
+    await draw(question)
+    // 空闲通知换了输入版本，圆点又恰好闪烁。
+    world.revision = 'r2'
+    world.gateSeq = world.seq
+    world.seq++
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().decision?.revision).toBe('r2')
+    world.fail = true
+    await vi.advanceTimersByTimeAsync(1300)
+    await draw()
+    world.fail = false
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(new Set(shown)).toEqual(new Set(['card']))
+    expect(terminalDecisionId(state().decision!)).toBe(id)
+    chat.dispose()
+  })
+
+  it('一直认不出面板、连续回读失败或提问已结束时撤下卡片', async () => {
+    const stuck = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    await stuck.draw(question.slice(0, -1))
+    expect(stuck.state().decision).toBeDefined()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(stuck.state()).toMatchObject({ decision: undefined, panel: { kind: 'question' } })
+    stuck.chat.dispose()
+
+    const offline = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    offline.world.fail = true
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(offline.state().decision).toBeUndefined()
+    offline.chat.dispose()
+
+    const ended = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    ended.world.status = { state: 'working', source: 'hook' }
+    ended.world.lines = null
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(ended.state().decision).toBeUndefined()
+    ended.chat.dispose()
+  })
+
+  it('点选连续遇到新帧时重新核对，只写出一次；作答后同样内容的提问是新卡片', async () => {
+    const { world, input, chat, state, draw } = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    const card = state().decision!
+    input.mockImplementation(async ({ decisionSeq }) => {
+      if (input.mock.calls.length < 4) world.gateSeq = ++world.seq
+      if (decisionSeq !== world.seq) throw new Error('旧帧')
+      world.revision = 'r2'
+      world.gate = false
+      return { revision: 'r2' }
+    })
+    const sent = chat.respond!(card, '2')
+    await vi.advanceTimersByTimeAsync(500)
+    await sent
+    expect(input.mock.calls.map(([{ decisionSeq }]) => decisionSeq)).toEqual([7, 8, 9, 10])
+    expect(state().error).toBeNull()
+    // CLI 还没画出下一题时保留原卡片，不闪出终端原文。
+    expect(state().decision).toBe(card)
+    world.gate = true
+    world.gateSeq = world.seq + 1
+    await draw()
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(terminalDecisionId(state().decision!)).not.toBe(terminalDecisionId(card))
+    chat.dispose()
+  })
 })
 
 it('审批倒计时逐秒重绘时保持同一张卡片，说明显示当前剩余时间，点选遇到新帧自动重试', async () => {
@@ -426,7 +606,7 @@ it('光标没有移到 Yes 时不确认信任，提示用户核对', async () =>
   const { chat, input, out } = trustChat({ moves: false })
   await vi.advanceTimersByTimeAsync(3000)
   const answered = chat.respond!(out.state!.decision!, 'yes')
-  await vi.advanceTimersByTimeAsync(5000)
+  await vi.advanceTimersByTimeAsync(19_000)
   await answered
   expect(input.mock.calls.map(([p]) => p.text)).toEqual(['down'])
   expect(out.state!.error).toBe('未确认本次操作，请核对最新面板。')
@@ -530,5 +710,80 @@ it('完整命令晚于面板到达时换上完整卡片，倒计时期间不再�
   seq++
   await vi.advanceTimersByTimeAsync(3000)
   expect(current.decision).toBe(card)
+  chat.dispose()
+})
+
+it('审批选项行尾留有上一帧的单个字符时仍可在聊天里点选', () => {
+  // 取自实机截图：CLI 局部重绘后，「1. Yes」右侧残留一个「-」。
+  const rows = (yes: string, no: string) => [divider, ' Bash command', '  Run shell command', '╌'.repeat(195),
+    ' │ cd /d/code/demo; T="C:/Temp/scratchpad"', ' │ ls -la "$T"; rm -f "$T"/{seed.sql.gz,src.tgz}; ls "$T"', '╌'.repeat(195),
+    ' │ Dangerous rm operation on possibly-empty variable path: "$T"/{seed.sql.gz,src.tgz} (rewrite it as "${T:?}"/{seed.sql.gz,src.tgz} or use a literal path)',
+    ' ⚠ Claude Code will automatically block this request in 1:51, to avoid holding up an unattended session',
+    ' Do you want to proceed?', ' ❯ 1. ' + yes, '   2. ' + no, ' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel']
+  const data = page('permission')
+  const clean = view(rows('Yes', 'No'), data)!
+  expect(clean.options.map(({ value, label }) => [value, label])).toEqual([['1', '允许本次操作'], ['2', '拒绝']])
+  for (const [yes, no] of [['Yes-', 'No'], ['Yes', 'No-'], ['Yes   s', 'No  │']] as const) {
+    expect(view(rows(yes, no), data)).toEqual(clean)
+  }
+  // 限定语不是残留，不能简化成「允许本次操作」。
+  for (const yes of ['Yes,', 'Yes, and', 'Yes to all']) expect(view(rows(yes, 'No'), data)).toBeUndefined()
+  expect(view(rows('Yes-\n      for this session', 'No').flatMap((row) => row.split('\n')), data)).toBeUndefined()
+})
+
+const switchModel = (target = 'Opus 5.6', cursor = 1) => [divider, '  Switch model?', '  Your next response will be slower and use more tokens', '',
+  `  This conversation is cached for the current model. Switching to ${target} means the full`, '  history gets re-read.', '',
+  `${cursor === 1 ? '❯' : ' '} 1. Yes, switch to ${target}`, `${cursor === 2 ? '❯' : ' '} 2. No, go back`, '', '  enter to confirm · esc to cancel']
+
+it('重读历史确认框逐字核对后提供确认和不切换，光标位置和折行不影响识别', () => {
+  const data = idle({ kind: 'menu', seq: 7 })
+  const options = [{ value: '1', label: '确认切换' }, { value: '2', label: '不切换' }]
+  expect(view(switchModel(), data)).toMatchObject({ kind: 'menu', screenSeq: 7, title: '切换到模型 Opus 5.6？', options })
+  expect(view(switchModel('Opus 5.6 (1M context)', 2), data)).toMatchObject({ title: '切换到模型 Opus 5.6 (1M context)？', options })
+  const effort = [divider, '  Change effort level?', '  Your next response will be slower and use', '  more tokens', '  This conversation is cached for the',
+    '  current effort level. Switching to', '  high means the full history', '  gets re-read.', '❯ 1. Yes, switch to high', '  2. No, go back', '  Enter to confirm · Esc to cancel']
+  expect(view(effort, data)).toMatchObject({ title: '将思考强度切换为「高」？', options })
+  expect(view(effort.map((row) => row.replace('high', 'auto')), data)).toBeUndefined()
+  expect(view(switchModel(), idle())).toBeUndefined()
+  expect(view(switchModel().map((row) => row.replace('Yes, switch', 'Yes, allow')), data)).toBeUndefined()
+  expect(view(switchModel().map((row) => row.replace('1. Yes, switch to Opus 5.6', '1. Yes, switch to Haiku 5.5')), data)).toBeUndefined()
+  expect(view([...switchModel(), divider, '❯ ', divider], data)).toBeUndefined()
+})
+
+it.each(['Opus 5.6', 'Opus 5.6 (1M context)'])('切换命令确认失败或名称认不出时，仍可从卡片选择 %s，并撤下无法确认的提示', async (target) => {
+  vi.useFakeTimers()
+  let lines = [divider, '❯ ', divider]
+  let seq = 1
+  let revision = 1
+  let asking = false
+  const show = (next: string[]) => { lines = next; seq++ }
+  const input = vi.fn(async ({ action, text }: { action: string; text?: string }) => {
+    if (action === 'confirmSwitch') throw new Error('rejected')
+    if (action === 'command') show([divider, '❯ ' + text, divider])
+    if (action === 'submit') { asking = true; show(switchModel(target)) }
+    if (action === 'respond') { asking = false; show([divider, '❯ ', divider]) }
+    return { revision: 'r' + ++revision }
+  })
+  let current!: TerminalChatState
+  const chat = createTerminalChat({ input, screenSeq: () => seq, read: async () => ({ ...idle(asking ? { kind: 'menu', seq } : undefined),
+    revision: 'r' + revision, commandPicker: true, modelIds: true }) }, () => lines, (next) => { current = next }, { termId: 'term', sessionId: 's' })
+  chat.start()
+  await vi.advanceTimersByTimeAsync(0)
+  const sent = chat.send('/model opus')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(await sent).toBe(true)
+  if (target === 'Opus 5.6') {
+    expect(current.picker).toMatchObject({ kind: 'confirm', target })
+    expect(current.decision).toBeUndefined()
+    const picked = chat.pickCommand('confirm')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await picked).toBe(false)
+  }
+  expect(current).toMatchObject({ error: null, picker: undefined, decision: { kind: 'menu', title: `切换到模型 ${target}？` } })
+  const answered = chat.respond!(current.decision!, '1')
+  await vi.advanceTimersByTimeAsync(1000)
+  await answered
+  expect(input).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'respond', text: '1' }))
+  expect(current).toMatchObject({ blocked: false, writable: true, decision: undefined, panel: undefined, error: null })
   chat.dispose()
 })

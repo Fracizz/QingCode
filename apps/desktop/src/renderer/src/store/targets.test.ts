@@ -50,6 +50,15 @@ it('加载目标时保留上次远程选择，启动连接的状态由后端更�
   expect(useTargets.getState().connectErrors[remote.id]).toBeUndefined()
 })
 
+it('刷新已连接的目标列表时显示实际代理路径，回退和关闭代理后丢弃旧状态', async () => {
+  const target = { id: 'remote', kind: 'direct', connectionState: 'ready' }
+  for (const proxyRoute of ['socks5', 'fallback', undefined]) {
+    backend.call.mockResolvedValueOnce([{ ...target, proxyRoute }])
+    await useTargets.getState().load()
+    expect(useTargets.getState().states.remote?.proxyRoute).toBe(proxyRoute)
+  }
+})
+
 it('先恢复上次目标和侧栏主机，后台有空位时再连接其他主机', async () => {
   const remote: SshTarget = { id: 'last', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' } }
   const ids = ['other-1', 'other-2', 'other-3', 'side', 'manual', 'disabled']

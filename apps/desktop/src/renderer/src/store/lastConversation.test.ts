@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { TermInfo } from '@qn/protocol'
 import type { ThreadSummary } from '../lib/threads'
 import { agentTerminalEntries, useAgentTerminals } from '../features/terminal/agentTerminals'
-import { terminalScope, useTerminalDock } from '../features/terminal/dockState'
+import { currentTerminalScope, terminalScope, threadTerminalScope, useTerminalDock } from '../features/terminal/dockState'
 import { useCodex } from './codex'
 import { currentChatKey, newSideChat, threadListKey } from './codexState'
 import { useProjects } from './projects'
@@ -119,13 +119,13 @@ it('只记录打开着的持久侧聊，重启后核对本机分支再接回', a
   stop()
   const openSideChat = vi.fn()
   useCodex.setState({ currentThreadId: null, sideChats: {}, openSideChat })
-  useThreadPrefs.getState().setSideBranch(targetId, 'pi:main', 'other')
+  useThreadPrefs.getState().addSideBranch(targetId, 'pi:main', 'other')
   await restoreLastConversation(saved)
   expect(openSideChat).not.toHaveBeenCalled()
   useCodex.setState({ currentThreadId: null })
-  useThreadPrefs.getState().setSideBranch(targetId, 'pi:main', 'branch')
+  useThreadPrefs.getState().addSideBranch(targetId, 'pi:main', 'branch')
   await restoreLastConversation(saved)
-  expect(openSideChat).toHaveBeenCalledOnce()
+  expect(openSideChat).toHaveBeenCalledExactlyOnceWith(undefined, 'branch')
 })
 
 it('恢复主聊时并行读取终端，升级换连接后丢弃旧列表，按会话接回新终端', async () => {
@@ -186,7 +186,9 @@ it('恢复过程中手动进入同项目新对话，立即清除记录且不被�
 it('仍在运行的 Agent 终端直接切过去，不重新启动', async () => {
   terminals = [terminal()]
   await restoreLastConversation({ targetId, cwd, terminal: { agent: 'claude', termId: 'term', threadId: 'session' } })
-  expect(useTerminalDock.getState().openScopes.has(terminalScope(targetId, cwd))).toBe(true)
+  const scope = threadTerminalScope(targetId, cwd, 'claude', 'session')
+  expect(useTerminalDock.getState().openScopes.has(scope)).toBe(true)
+  expect(currentTerminalScope(useCodex.getState())).toBe(scope)
   expect(useTerminalDock.getState().focusRequest).toMatchObject({ targetId, cwd, termId: 'term' })
   expect(openThread).not.toHaveBeenCalled()
 })

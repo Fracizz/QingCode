@@ -455,7 +455,7 @@ it('预览和源码视图均可复制全文，截断时说明，图片与差异�
   expect(button()).toBeNull()
   expect(host.querySelector('button[aria-label="复制路径"]')).not.toBeNull()
   // 审阅标签对应整个目录，没有单个文件的路径可复制。
-  await show(createTab({ kind: 'review', targetId: 'local', cwd: '/repo', turn: 'turn', files: [] }, 'review'))
+  await show(createTab({ kind: 'review', targetId: 'local', cwd: '/repo', chat: 'chat', files: [] }, 'review'))
   expect(host.querySelector('button[aria-label="复制路径"]')).toBeNull()
 })
 

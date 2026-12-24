@@ -30,12 +30,14 @@
   --qn-sheet-radius: var(--radius-dock);
   --qn-composer-shadow: rgb(0 0 0 / 40%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 52%);
-  /* 动效：时长与曲线同旧版手机规范（mobile/android/design.md「动效」）。 */
+  /* 动效档位：取值同电脑版 styles.css，见 docs/design/ui-shell.md §8。 */
+  --qn-motion-exit: 120ms;
   --qn-motion-short: 150ms;
-  --qn-motion-medium: 260ms;
-  --qn-motion-long: 380ms;
+  --qn-motion-medium: 200ms;
+  --qn-motion-long: 220ms;
   --qn-motion-page: 300ms;
   --qn-motion-splash: 750ms;
+  --qn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --qn-ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   /* 底部弹层专用：起步斜率低、尾段长减速，整屏高度的位移也不会像 emphasized 那样首帧猛冲。 */
   --qn-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
@@ -77,7 +79,6 @@
   --color-qn-segment-sheet-thumb: #535458;
   --color-qn-segment-text: #ffffff;
   --color-qn-user-bubble: #2d4441;
-  --color-qn-splash-tile: #0e0f11;
 }
 
 :root[data-theme="light"] {
@@ -124,7 +125,6 @@
   --color-qn-ink-2: #4fb8a0;
   --color-qn-ink-3: #62bd86;
   --color-qn-ink-4: #45b0c4;
-  --color-qn-splash-tile: #0e0f11;
   --color-qn-danger: #a02725;
   --color-qn-ok: #20633a;
   --color-qn-status-dot-ok: #149644;
@@ -212,8 +212,12 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash-logo * { transform-box: fill-box; }
 
+.qn-splash-face-top { stop-color: var(--color-qn-splash-tile-top); }
+.qn-splash-face-bottom { stop-color: var(--color-qn-splash-tile-bottom); }
+.qn-splash-rim-light { stop-color: var(--color-qn-splash-cursor); }
+.qn-splash-rim-mark { stop-color: var(--color-qn-splash-mark); }
+
 .qn-splash-tile {
-  fill: var(--color-qn-splash-tile);
   transform-origin: center;
   animation: qn-splash-tile 620ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
 }
@@ -480,7 +484,7 @@ input[type="radio"] {
   appearance: none;
 }
 .qn-meter::-webkit-progress-bar { border-radius: 999px; background: transparent; }
-.qn-meter::-webkit-progress-value { border-radius: 999px; background: currentColor; transition: width 0.2s ease; }
+.qn-meter::-webkit-progress-value { border-radius: 999px; background: currentColor; transition: width var(--qn-motion-medium) var(--qn-ease-out); }
 .qn-meter::-moz-progress-bar { border-radius: 999px; background: currentColor; }
 
 .qn-row {

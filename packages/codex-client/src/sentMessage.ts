@@ -1,4 +1,5 @@
 import type { AnsweredQuestion } from '../../protocol/src/asyncQuestions'
+import { isTerminalChatSkill, type TerminalChatSkill } from '../../protocol/src/terminalChat'
 import { formatSkillText } from './userText'
 
 type SentMessagePart = { kind: 'text'; text: string } | { kind: 'answer' | 'annotation'; quote: string; text: string }
@@ -68,6 +69,19 @@ export function joinDraftQuotes(quotes: readonly DraftQuote[], body: string, ski
   const prefix = blocks.join('\n\n')
   const message = rest.trim() ? `${prefix}\n\n${rest.trim()}` : prefix
   return [...lead, message].join(' ')
+}
+
+/**
+ * 终端聊天的技能调用，不是当前可用的技能时返回 undefined。
+ * 引用接在参数后面：CLI 只识别开头的 /技能名，按位置取参数的技能也不会把引文当成第一个参数。
+ */
+export function terminalSkillMessage(body: string, quotes: readonly DraftQuote[], skills: readonly TerminalChatSkill[] | undefined): string | undefined {
+  if (!isTerminalChatSkill(body, skills)) return undefined
+  const quoted = joinDraftQuotes(quotes, '', [])
+  if (!quoted) return body
+  const message = `${body.trim()}${/\s/u.test(body.trim()) ? '\n\n' : ' '}${quoted}`
+  // 旧服务的技能只接受单行参数，放不下引用时不能当技能提交。
+  return isTerminalChatSkill(message, skills) ? message : undefined
 }
 
 /** 只识别成对的行内反引号，让引用中的路径、标识符易读，保留其他文字原样。 */

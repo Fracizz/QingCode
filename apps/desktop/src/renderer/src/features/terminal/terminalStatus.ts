@@ -20,30 +20,7 @@ export function terminalStatusMark(status: TermAgentStatus | undefined, active: 
 // 说明文字、行首状态与运行判定与手机对话列表共用，实现在 codex-client。
 export { isTerminalRunning, terminalStatusLabel, terminalThreadStatus } from '@qn/codex-client'
 
-/** 0.0.0.0 是监听全部地址，浏览器里按本机回环访问。 */
-export function terminalPreviewUrl(url: string): string {
-  try {
-    const parsed = new URL(url)
-    if (parsed.hostname !== '0.0.0.0') return parsed.href
-    parsed.hostname = 'localhost'
-    return parsed.href
-  } catch {
-    return url
-  }
-}
-
 /** 地址按出现顺序保留最近 5 个，重复出现的移到最后。 */
 export function rememberTerminalUrl(urls: readonly string[] | undefined, url: string): string[] {
   return [...(urls ?? []).filter((item) => item !== url), url].slice(-5)
-}
-
-/** 预览入口上显示的简短地址。 */
-export function terminalUrlLabel(url: string): string {
-  try {
-    const parsed = new URL(terminalPreviewUrl(url))
-    const path = parsed.pathname === '/' ? '' : parsed.pathname
-    return `${parsed.host}${path}`
-  } catch {
-    return url
-  }
 }

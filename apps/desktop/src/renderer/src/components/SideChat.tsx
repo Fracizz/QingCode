@@ -3,7 +3,7 @@ import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/
 import { ChatFind } from './ChatFind'
 import { ChatFindButton } from './ChatFindButton'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Target, X } from 'lucide-react'
+import { GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Plus, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ItemView } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, subagentAvatars, t, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
@@ -15,8 +15,8 @@ import { useTurnStall } from '../lib/useTurnStall'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { threadKey, type ThreadSummary } from '../lib/threads'
 import { hasPendingSubmission, needsTurnProgress, showsRunningCommand, streamingReplyId } from '../lib/turnGroups'
-import { currentSideApprovals, currentSideChat, currentThreads, pendingSendKey, currentChatKey, threadListFor, useCodex } from '../store/codex'
-import { sideChatQuestionTitle } from '../store/chatTitle'
+import { currentChatKey, currentSideApprovals, currentSideChat, currentSideKey, currentThreads, pendingSendKey, sideChatStatus, sideKeysOf, threadListFor, useCodex } from '../store/codex'
+import { chatTitle as savedChatTitle, sideChatQuestionTitle } from '../store/chatTitle'
 import { sidePromotionBlock } from '../store/codexState'
 import { supportsTemporarySideFork, usesPersistentSideFork } from '../store/codexSideChats'
 import { prefsFor, useModels } from '../store/models'
@@ -26,7 +26,7 @@ import { useTargets } from '../store/targets'
 import { useThreadPrefs } from '../store/threadPrefs'
 import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
-import { BackgroundTasksPanel, useBackgroundTasks } from './BackgroundTasksPanel'
+import { BackgroundTasksPanel, useBackgroundTasks, viewBackgroundTask } from './BackgroundTasksPanel'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
@@ -40,8 +40,10 @@ import { ResizeHandle } from './ResizeHandle'
 import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
 import { SendQueue } from './SendQueue'
 import { ChatInputArea, ChatSideHeader } from './ChatLayout'
+import { ChatServiceButton } from './LocalServiceButton'
 import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
+import { SideChatTabs, type SideChatTab } from './SideChatTabs'
 import { SideQuotes } from './SideQuotes'
 import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
 import { useChatDraft } from './useChatDraft'
@@ -52,7 +54,8 @@ import { useQueuedMessageEdit } from './useQueuedMessageEdit'
 const noItems: ItemView[] = []
 
 export function SideChat({ visible = true, onConnect }: { visible?: boolean; onConnect?: (id: string) => void }) {
-  const ownerKey = useCodex(currentChatKey)
+  // 同一主聊可以有多个侧聊，这里始终是当前选中的那个。
+  const ownerKey = useCodex(currentSideKey)
   const side = useCodex(currentSideChat)
   const sideOpen = side?.open
   const sideTargetId = side?.targetId
@@ -96,7 +99,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     ? { targetId: sideTargetId, agent: sideAgent, threadId: sideThreadId } : null, [sideTargetId, sideAgent, sideThreadId])
   const chatKey = chat && pendingSendKey(chat)
   const view = useVisibleChatState(chatKey, visible, (s) => sessionId && sideThreadId ? s.sessions[sessionId]?.state.threads[sideThreadId] : undefined)
-  const backgroundTasks = useBackgroundTasks(sideOpen && side?.forked && !side.expired ? chat : null, view)
+  const backgroundTasks = useBackgroundTasks(sideOpen && !side?.expired ? chat : null, view)
   const backgroundLabel = useVisibleChatState(chatKey, visible, (s) =>
     side?.expired ? undefined : backgroundWorkLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, sideThreadId))
   const skillKey = sideTargetId && sideAgent ? skillsKey(sideTargetId, sideAgent, sideCwd || null, directory) : null
@@ -122,6 +125,19 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     : side?.firstMessage || items.find((item) => item.kind === 'user')?.text
   const questionTitle = useMemo(() => firstQuestion && sideChatQuestionTitle(firstQuestion), [firstQuestion])
   const chatTitle = localTitle || listedTitle || side?.title || questionTitle
+  // 序列化后订阅，流式输出不改变标题和状态时不重渲染。
+  const savedTabs = useCodex((state) => {
+    const keys = sideOpen ? sideKeysOf(state, currentChatKey(state)) : []
+    return keys.length < 2 ? '[]' : JSON.stringify(keys.map((key): SideChatTab => {
+      const item = state.sideChats[key]!
+      return {
+        key, status: sideChatStatus(state, item),
+        title: (item.threadId && savedChatTitle(state, { ...item, threadId: item.threadId })) ||
+          sideChatQuestionTitle(item.firstMessage || item.initialSend?.text || item.draft) || null,
+      }
+    }))
+  })
+  const tabs = useMemo(() => JSON.parse(savedTabs) as SideChatTab[], [savedTabs])
   const avatars = useMemo(() => subagentAvatars(collectSubagents(items, sideThreadId ?? undefined)), [items, sideThreadId])
   const approvals = useCodex(currentSideApprovals)
   const running = !side?.expired && view?.status === 'running'
@@ -183,16 +199,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     }),
   } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey, questions.guard])
   const revisions = useMemo(() => messageRevisionModes(view, capabilities, !side?.forked), [view, capabilities, side?.forked])
-  const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
-    const mode = interrupted && item.id === continueUserId && !side?.ending && !side?.restoring ? revisions.get(item.id) : undefined
-    return {
-      availableSkills: skillList?.items,
-      continueAction: item.id === continueUserId ? continueAction : undefined,
-      onEdit: mode && chat ? (_text, input) => sendRevision(chat, item.id, input, { mode, sideKey: ownerKey }) : undefined,
-      editNote: mode ? messageRevisionNote(mode) : undefined,
-      revisionScope: chatKey ?? undefined,
-    }
-  }, [interrupted, continueUserId, continueAction, side?.ending, side?.restoring, revisions, skillList?.items, chat, chatKey, sendRevision, ownerKey])
   const draftModel = useModels((state) => sideOpen && side && !sideThreadId
     ? side.draftModel ?? prefsFor(state, side.targetId, side.agent, side.parentThreadId) : undefined)
   const { draft, skills, knownSkills, setDraft, setSkills, submit, attach } = useChatDraft({
@@ -200,6 +206,19 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     currentThreadId: sideThreadId, currentAgent: agent, currentCwd: side?.cwd ?? null, skillList, targets, sending: sendPending,
     sideDraft: side && { id: side.draftId, model: draftModel, follow: scrollToBottom },
   })
+  const { allowed: imagesAllowed, reason: imagesReason } = attach.imageSupport
+  const imageSupport = useMemo(() => ({ allowed: imagesAllowed, reason: imagesReason }), [imagesAllowed, imagesReason])
+  const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
+    const mode = interrupted && item.id === continueUserId && !side?.ending && !side?.restoring ? revisions.get(item.id) : undefined
+    return {
+      availableSkills: skillList?.items,
+      continueAction: item.id === continueUserId ? continueAction : undefined,
+      onEdit: mode && chat ? (_text, input) => sendRevision(chat, item.id, input, { mode, sideKey: ownerKey }) : undefined,
+      imageSupport: mode ? imageSupport : undefined,
+      editNote: mode ? messageRevisionNote(mode) : undefined,
+      revisionScope: chatKey ?? undefined,
+    }
+  }, [interrupted, continueUserId, continueAction, side?.ending, side?.restoring, revisions, skillList?.items, chat, chatKey, sendRevision, ownerKey, imageSupport])
   const commands = useChatCommands({
     draftKey: JSON.stringify([ownerKey, sideThreadId]), currentTargetId: sideTargetId ?? null, currentAgent: agent,
     currentThreadId: sideThreadId, currentCwd: side?.cwd ?? null, sessionId, view, items, running,
@@ -274,6 +293,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             {status ?? (temporaryBranch ? null : side.forked || pendingBranch ? t('分支对话') : t('临时对话'))}
           </span>
       </>} tools={<>
+        {visible && !side.expired && <ChatServiceButton items={items} source={{ targetId: side.targetId, cwd: sideCwd }} size="icon" />}
         <ChatFindButton />
         {rpc && sideThreadId && !side.expired && (canFork || (capabilities.threadGoals && side.forked)) && (
           <Menu>
@@ -293,6 +313,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             <Maximize2 size={15} />
           </IconButton>
         )}
+        <IconButton label={t('新建侧边对话')} tooltipSide="bottom" onClick={() => useCodex.getState().addSideChat()}>
+          <Plus size={16} />
+        </IconButton>
         <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={closeSideChat}>
           <PanelRightClose size={16} />
         </IconButton>
@@ -324,6 +347,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       )}
       <ChatFind chatKey={chatKey ?? ownerKey} visible={visible} items={items} entries={timeline} scrollRef={scrollRef}
         header={header} cursor={historyCursor} loadEarlier={() => loadSideHistory(() => {})} onJump={jumpToEntry}>
+      <SideChatTabs tabs={tabs} activeKey={ownerKey} onSelect={(key) => useCodex.getState().selectSideChat(key)} />
       {goalOpen && rpc && sideThreadId && !side.expired && (
         <CodexThreadActions key={chatKey ?? undefined} rpc={rpc} threadId={sideThreadId}
           offline={offline} untrusted={untrusted} onClose={() => setGoalOpen(false)} />
@@ -343,7 +367,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <ChatHistoryWindow history={history} latest={<>
             {interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} waitDeadline={waitDeadline} stalled={stalled}
+              backgroundLabel={running ? undefined : backgroundLabel} onBackground={viewBackgroundTask(backgroundTasks)} waitDeadline={waitDeadline} stalled={stalled}
               command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
             {chat && chatKey && <MessageFileContext.Provider value={attachmentContext}><ChatApprovals chat={chat}
               chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
@@ -414,7 +438,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           {side.expired && !side.restoring && (
             <div className={SIDE_CHAT_CONTENT_PADDING_CLASS}>
               <div className={`mx-auto pb-2 ${contentWidthClassName}`}>
-                <button type="button" className="qn-button-subtle text-ui-md" disabled={side.busy || sendingQueued}
+                <button type="button" className="qn-button-subtle" disabled={side.busy || sendingQueued}
                   onClick={() => void useCodex.getState().restartSideChat()}>
                   {side.forked ? t('重新打开分支') : t('重新开始侧聊')}
                 </button>
@@ -440,7 +464,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                     void endSideChat(true, 'remove')
                   }}>{branchRemoval === 'delete' ? t('删除分支') : t('归档分支')}</button>
               )}
-              <button type="button" className={branchRemoval ? 'qn-button' : 'qn-button bg-qn-danger hover:bg-qn-danger'} disabled={endDisabled}
+              <button type="button" className={branchRemoval ? 'qn-button' : 'qn-button qn-button-danger'} disabled={endDisabled}
                 onClick={() => {
                   setConfirmEnd(false)
                   void endSideChat(true)

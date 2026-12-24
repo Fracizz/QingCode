@@ -17,7 +17,7 @@ vi.mock('../lib/backend', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/backend')>(),
   call: async (method: string, params: { agent: AgentKind; msg: RpcRequest }) => {
     if (method === 'codex.send') backend.send(params.agent, params.msg)
-    return { lastSeq: 0 }
+    return { lastSeq: 0, capabilities: { chat: true } }
   },
   on: (name: string, listener: (payload: unknown) => void) => {
     if (name === 'codex.recv') backend.listeners.add(listener)

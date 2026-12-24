@@ -4,7 +4,7 @@ import { clearTimeout, setTimeout } from 'node:timers'
 import { dialog, ipcMain, session, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { t } from '@qn/protocol'
 import { findBrowserLoginFields } from '../shared/browserLoginForm'
-import { BROWSER_PREVIEW_ZOOM_LEVELS, browserPreviewZoomShortcut,
+import { BROWSER_PREVIEW_ZOOM_LEVELS, browserPreviewZoomShortcut, forwardedPreviewUrl,
   type BrowserCredentialInput, type BrowserPreviewBounds, type BrowserPreviewEvent, type BrowserPreviewEventPayload,
   type BrowserPickerMode, type BrowserPreviewMarker, type BrowserPreviewNavigation, type BrowserPreviewZoomAction } from '../shared/browserPreview'
 import { fillBrowserCredential } from './browserCredentialFill'
@@ -88,6 +88,8 @@ class DesktopBrowserPreview {
   private bounds: BrowserPreviewBounds | null = null
   private zoomIndex = BROWSER_PREVIEW_ZOOM_LEVELS.indexOf(100)
   private lockedOrigin: string | null = null
+  // 转发前的站点，用来识别网页按原地址发起的跳转。
+  private forwardedFrom: URL | null = null
   private credentialScope: { target: string; forwardedOrigin: string | null } | null = null
   private submittedLogin: symbol | null = null
   private credentialOffer: { id: string; target: string; input: BrowserCredentialInput; timeout: ReturnType<typeof setTimeout> } | null = null
@@ -122,6 +124,12 @@ class DesktopBrowserPreview {
     this.previewSession.setPermissionCheckHandler(() => false)
     this.previewSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     this.previewSession.on('will-download', this.rejectDownload)
+    // 在请求层改写，表单提交和 307 跳转能保留方法与正文。
+    this.previewSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'], types: ['mainFrame'] }, (details, callback) => {
+      const url = parseUrl(details.url)
+      const redirectURL = url && this.forwardedUrl(url)
+      callback(redirectURL ? { redirectURL } : {})
+    })
     this.contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     this.contents.on('will-frame-navigate', this.checkNavigation)
     this.contents.on('will-redirect', this.checkNavigation)
@@ -185,6 +193,7 @@ class DesktopBrowserPreview {
     this.clearCredentialOffer()
     this.documentUrl = null
     this.lockedOrigin = lockOrigin ? url.origin : null
+    this.forwardedFrom = lockOrigin && originalOrigin ? new URL(originalOrigin) : null
     this.credentialScope = credentialsTarget && (!lockOrigin || originalOrigin)
       ? { target: credentialsTarget, forwardedOrigin: lockOrigin ? originalOrigin : null }
       : null
@@ -254,6 +263,7 @@ class DesktopBrowserPreview {
     this.cancelSelection()
     this.clearCredentialOffer()
     this.lockedOrigin = null
+    this.forwardedFrom = null
     // 文件文档不属于任何站点，不能填充网站账号。
     this.credentialScope = null
     // data: 文档是不透明源，读不到应用和其他站点的存储；会话分区、权限和下载限制与网页模式相同。
@@ -327,6 +337,7 @@ class DesktopBrowserPreview {
     }
     if (!this.contents.isDestroyed()) this.contents.close()
     this.previewSession.off('will-download', this.rejectDownload)
+    this.previewSession.webRequest.onBeforeRequest(null)
     if (this.partition) {
       this.previewSession.flushStorageData()
       void this.previewSession.cookies.flushStore().catch(() => {})
@@ -347,6 +358,11 @@ class DesktopBrowserPreview {
 
   private rejectDownload = (event: Electron.Event): void => event.preventDefault()
 
+  private forwardedUrl(url: URL): string | null {
+    if (!this.lockedOrigin || !this.forwardedFrom || url.origin === this.lockedOrigin) return null
+    return forwardedPreviewUrl(url, this.forwardedFrom, this.lockedOrigin)
+  }
+
   private checkNavigation = (event: Electron.Event<{ url: string; isMainFrame: boolean }>): void => {
     const url = parseUrl(event.url)
     if (!event.isMainFrame && (event.url === 'about:blank' || event.url === 'about:srcdoc')) return
@@ -357,9 +373,10 @@ class DesktopBrowserPreview {
       this.report({ type: 'error', code: 'navigation-blocked' })
       return
     }
-    if (url && (!event.isMainFrame || !this.lockedOrigin || url.origin === this.lockedOrigin)) return
+    if (url && (!event.isMainFrame || !this.lockedOrigin || url.origin === this.lockedOrigin || this.forwardedUrl(url))) return
     event.preventDefault()
-    if (event.isMainFrame) this.report({ type: 'error', code: url ? 'outside-forwarded-origin' : 'navigation-blocked' })
+    if (!event.isMainFrame) return
+    this.report(url ? { type: 'error', code: 'outside-forwarded-origin', url: url.href } : { type: 'error', code: 'navigation-blocked' })
   }
 
   private updateBounds = (): void => {

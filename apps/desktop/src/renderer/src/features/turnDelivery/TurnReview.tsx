@@ -56,17 +56,20 @@ function useHeadDiffs(targetId: string, cwd: string, files: readonly ReviewFile[
   return diffs
 }
 
-/** 滚动到附近才渲染正文，文件很多时打开和切换布局都不卡。 */
-function useNear(target: RefObject<HTMLElement | null>, root: RefObject<HTMLElement | null>): boolean {
+/**
+ * 滚动到附近才渲染正文，文件很多时打开和切换布局都不卡。
+ * 差异读到之前各文件只有一行高，几十个文件会同时落在附近，所以等 ready 后再判断。
+ */
+function useNear(target: RefObject<HTMLElement | null>, root: RefObject<HTMLElement | null>, ready: boolean): boolean {
   const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
   useEffect(() => {
-    if (near || !target.current) return
+    if (near || !ready || !target.current) return
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) setNear(true)
     }, { root: root.current, rootMargin: '800px 0px' })
     observer.observe(target.current)
     return () => observer.disconnect()
-  }, [near, target, root])
+  }, [near, ready, target, root])
   return near
 }
 
@@ -81,13 +84,13 @@ function ReviewSection({ file, shown, root, layout, targetId, cwd, referencePath
   beginAnnotation?: BeginAnnotation
 }) {
   const section = useRef<HTMLElement>(null)
-  const near = useNear(section, root)
   const [open, setOpen] = useState(true)
   // 命令又改了有完整记录的文件时，读到新差异之前先留着原来的内容，正在写的批注也不会关掉。
   const [kept, setKept] = useState(shown)
   const loaded = shown.diff !== undefined || !!shown.error
   if (loaded && kept !== shown) setKept(shown)
   const { diff, recorded, error, truncated } = loaded ? shown : kept
+  const near = useNear(section, root, diff !== undefined)
   const { added, removed } = useMemo(() => countDiffLines(diff), [diff])
   const numbered = !recorded || !!file.numbered
   const rows = diff ? Math.min(diff.split('\n').length, PATCH_ROWS) : 0
@@ -101,7 +104,7 @@ function ReviewSection({ file, shown, root, layout, targetId, cwd, referencePath
         </button>
         <ChangeKindBadge kind={file.kind} />
         {!recorded && <span className="shrink-0 text-ui-xs text-qn-muted"
-          data-qn-tip={t('缺少完整改动记录，可能包含本轮之前未提交的内容')}>{t('与 HEAD 对比')}</span>}
+          data-qn-tip={t('缺少完整改动记录，可能包含本次对话之前未提交的内容')}>{t('与 HEAD 对比')}</span>}
         <LineStats added={added} removed={removed} />
         {file.kind !== 'delete' && isAbsolutePath(file.path) && <IconButton size="sm" label={t('打开文件')} onClick={() => openFile({ targetId, path: file.path })}>
           <FileText size={13} />
@@ -122,7 +125,7 @@ function ReviewSection({ file, shown, root, layout, targetId, cwd, referencePath
   )
 }
 
-/** 连续查看一轮的全部改动：上一个、下一个文件，可切并排，逐行批注。 */
+/** 连续查看对话的全部改动：上一个、下一个文件，可切并排，逐行批注。 */
 export function TurnReview({ targetId, cwd, files, revision, focusPath, focusRequest, referencePathOf, beginAnnotation, annotationScopeKey }: {
   targetId: string
   cwd: string

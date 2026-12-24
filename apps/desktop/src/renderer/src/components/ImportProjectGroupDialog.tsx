@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { ShieldQuestionMark } from 'lucide-react'
 import type { FsRepoScan } from '@qn/protocol'
-import { t } from '@qn/codex-client'
+import { projectPathKey, t } from '@qn/codex-client'
+import type { Project } from '../../../shared/backendApi'
 import { Segmented } from '../features/settings/fields'
-import { Checkbox, Modal } from './ui'
+import { isBroadGroupPath } from '../lib/projectGroups'
+import { Badge, Checkbox, Modal } from './ui'
 
 export type ProjectImportMode = 'group' | 'separate' | 'folder'
 
@@ -23,25 +25,43 @@ export function relativeRepoPath(parent: string, child: string): string {
 /**
  * 所选目录下有多个 Git 仓库时询问导入方式，信任选择与普通添加项目相同：
  * 只作用于新加入的项目，已保存的项目沿用原状态。
+ * 已添加的项目默认不勾选：选到主目录、盘符根等上级目录时，直接确认不能把它们都改成组成员。
  */
 export function ImportProjectGroupDialog({
   scan,
+  projects = [],
   regroup = false,
   onChoose,
   onClose,
 }: {
   scan: FsRepoScan
+  /** 目标上已保存的项目，用于标出其中已添加的仓库 */
+  projects?: readonly Project[]
   /** 所选目录已经是项目组：只用于加入新仓库，不再提供其他导入方式 */
   regroup?: boolean
   onChoose: (choice: ProjectImportChoice) => void
   onClose: () => void
 }) {
-  const [mode, setMode] = useState<ProjectImportMode>('group')
-  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(scan.repos.map(({ path }) => path)))
+  // 同一目录在 SSH 项目和扫描结果里可能是不同的 Windows 写法，按统一的键比较。
+  const saved = new Map(projects.map((project) => [projectPathKey(project.path), project]))
+  const groupId = regroup ? saved.get(projectPathKey(scan.path))?.id : undefined
+  /** 已添加、但不在当前项目组里的项目；勾选后才会改变它的归属。 */
+  const outsideProject = (path: string) => {
+    const project = saved.get(projectPathKey(path))
+    return project && (groupId === undefined || project.groupId !== groupId) ? project : undefined
+  }
+  const [mode, setMode] = useState<ProjectImportMode>(() =>
+    !regroup && scan.repos.some(({ path }) => outsideProject(path)) ? 'separate' : 'group')
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() =>
+    new Set(scan.repos.map(({ path }) => path).filter((path) => !outsideProject(path))))
   const usesRepos = mode !== 'folder'
   const memberPaths = scan.repos.map(({ path }) => path).filter((path) => selected.has(path))
   const disabled = usesRepos && memberPaths.length === 0
-  const choose = (trusted: boolean) => onChoose({ mode, trusted, memberPaths: usesRepos ? memberPaths : [] })
+  const choose = (trusted: boolean) => onChoose({
+    mode, trusted,
+    // 已保存的项目沿用原来的路径写法，避免同一目录存成两个项目。
+    memberPaths: usesRepos ? memberPaths.map((path) => saved.get(projectPathKey(path))?.path ?? path) : [],
+  })
   const toggle = (path: string, checked: boolean) => setSelected((current) => {
     const next = new Set(current)
     if (checked) next.add(path)
@@ -90,12 +110,25 @@ export function ImportProjectGroupDialog({
         <p className="text-ui-sm leading-5 text-qn-muted">{regroup ? t('勾选的仓库会加入项目组，已在组内的仓库保持不变。') : modeHint}</p>
         {usesRepos && (
           <div className="qn-scroll max-h-56 space-y-1.5 overflow-y-auto rounded-md border border-qn-border px-3 py-2" role="group" aria-label={t('要添加的仓库')}>
-            {scan.repos.map((repo) => (
-              <Checkbox key={repo.path} checked={selected.has(repo.path)} onChange={(checked) => toggle(repo.path, checked)}>
-                <span className="font-mono text-ui-sm" data-qn-tip={repo.path}>{relativeRepoPath(scan.path, repo.path)}</span>
-              </Checkbox>
-            ))}
+            {scan.repos.map((repo) => {
+              const project = outsideProject(repo.path)
+              const group = project?.groupId ? projects.find(({ id }) => id === project.groupId) : undefined
+              return (
+                <Checkbox key={repo.path} checked={selected.has(repo.path)} onChange={(checked) => toggle(repo.path, checked)}>
+                  <span className="flex flex-wrap items-center gap-x-2">
+                    <span className="font-mono text-ui-sm" data-qn-tip={repo.path}>{relativeRepoPath(scan.path, repo.path)}</span>
+                    {project && <Badge>{group ? t('现属「{name}」', { name: group.name }) : t('已添加')}</Badge>}
+                  </span>
+                </Checkbox>
+              )
+            })}
           </div>
+        )}
+        {mode === 'group' && scan.repos.some(({ path }) => outsideProject(path)) && (
+          <p className="text-ui-sm leading-5 text-qn-muted">{t('已添加的项目默认不勾选，勾选后会移到这个项目组下面。')}</p>
+        )}
+        {mode === 'group' && isBroadGroupPath(scan.path) && (
+          <p className="text-ui-sm leading-5 text-qn-warn">{t('这个目录范围较大，项目组对话可以访问其中的所有文件。')}</p>
         )}
         {usesRepos && scan.truncated && (
           <p className="text-ui-sm text-qn-warn">{t('仓库较多，只列出了前 {count} 个。', { count: scan.repos.length })}</p>

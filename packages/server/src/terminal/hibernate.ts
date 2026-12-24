@@ -11,7 +11,15 @@ export const HIBERNATE_TICK_MS = 60 * 1000
 const HIBERNATE_STATES: ReadonlySet<TermAgentState> = new Set(['idle', 'done', 'error'])
 
 /** 焦点变化、鼠标移动或改尺寸后这么久内的输出视为界面重绘，不重新计时。 */
-export const PASSIVE_REPAINT_MS = 1000
+const PASSIVE_REPAINT_MS = 1000
+
+export function isPassiveRepaint(passiveAt: number | undefined, now: number): boolean {
+  return passiveAt !== undefined && now - passiveAt < PASSIVE_REPAINT_MS
+}
+
+export function isHibernateState(state: TermAgentState): boolean {
+  return HIBERNATE_STATES.has(state)
+}
 
 // eslint-disable-next-line no-control-regex
 const PASSIVE_INPUT_RE = /^(?:\x1b\[(?:[IO]|<(\d+);\d+;\d+[Mm]|\??\d+(?:;\d+)*R|[?>=][\d;]*c|\?[\d;]*\$y|\?\d+u)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)/
@@ -39,7 +47,7 @@ export interface HibernateCandidate {
   alive: boolean
   closing: boolean
   state: TermAgentState | undefined
-  /** 最近一次用户输入、CLI 自身输出、状态变化或启动的时刻，不含界面重绘 */
+  /** 最近一次用户输入、CLI 工作时的输出、状态变化或启动的时刻，不含界面重绘 */
   lastActiveAt: number
 }
 

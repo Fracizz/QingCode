@@ -130,7 +130,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
               {activeRun && <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <ScheduleRunStatusText run={activeRun} />
                 {activeRun.status === 'waiting' && activeRun.threadId && <button type="button"
-                  className="qn-button-subtle inline-flex items-center gap-1.5 px-2 py-0.5 text-ui-sm"
+                  className="qn-button-subtle qn-button-xs inline-flex items-center gap-1.5"
                   onClick={() => openScheduleRun(targetId, project, task, { ...activeRun, threadId: activeRun.threadId! })}>
                   <MessageSquare size={13} aria-hidden />{t('打开对话')}
                 </button>}
@@ -191,8 +191,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
       onClose={saving ? undefined : () => setConfirmation(undefined)}
       footer={<div className="flex justify-end gap-2">
         <button type="button" className="qn-button-subtle" disabled={saving} onClick={() => setConfirmation(undefined)}>{t('取消')}</button>
-        <button type="button" disabled={saving} className={cn('qn-button', confirmation.action === 'delete' &&
-          'bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active')} onClick={() => {
+        <button type="button" disabled={saving} className={cn('qn-button', confirmation.action === 'delete' && 'qn-button-danger')} onClick={() => {
           void mutate(() => scheduleCall(targetId,
             confirmation.action === 'delete' ? 'schedule.delete' : 'schedule.runNow',
             { cwd: cwdOf(confirmation.task), id: confirmation.task.id })).then((ok) => {

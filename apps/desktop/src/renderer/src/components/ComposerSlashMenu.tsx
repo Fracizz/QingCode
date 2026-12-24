@@ -27,6 +27,9 @@ export function SlashMenu({
       {items.map((item, index) => (
         <SlashOption key={item.id} item={item} index={index} selected={index === active} onHover={onHover} onChoose={onChoose} />
       ))}
+      {loading && items.length > 0 && !items.some((item) => item.kind === 'skill') && (
+        <p className="px-2 py-1.5 text-ui-sm text-qn-muted" role="status">{t('正在加载技能…')}</p>
+      )}
     </Suggestions>
   )
 }

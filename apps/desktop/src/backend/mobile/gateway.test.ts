@@ -233,6 +233,7 @@ async function startGatewayFixture() {
   const webRoot = join(userData, 'web')
   await mkdir(webRoot)
   await writeFile(join(webRoot, 'index.html'), '<!doctype html><title>QingCode</title>')
+  await writeFile(join(webRoot, 'icon-home.png'), 'home icon')
   const workbenchRoot = join(userData, 'workbench')
   await mkdir(join(workbenchRoot, 'assets'), { recursive: true })
   await writeFile(join(workbenchRoot, 'index.html'), '<!doctype html><title>工作台</title>')
@@ -449,12 +450,13 @@ describe('手机网关纯逻辑', () => {
     } })).toEqual({ id: 'c1', result: { account: { type: 'chatgpt', planType: 'pro' } } })
   })
 
-  it('只向 pi 转发手机压缩重点', () => {
+  it('只向支持压缩重点的 Agent 转发手机填写的重点', () => {
     const body = { params: { targetId: 'local', agent: 'pi', msg: { id: 'compact', method: 'thread/compact/start',
       params: { threadId: 't', instructions: '保留测试结论', unknown: 'discard' } } } }
     expect(checkRpcWhitelist('codex.send', body.params).ok).toBe(true)
     expect(forwardRpcParams(body, 'codex.send')).toMatchObject({ msg: { params: { threadId: 't', instructions: '保留测试结论' } } })
     expect(forwardRpcParams(body, 'codex.send')).not.toMatchObject({ msg: { params: { unknown: 'discard' } } })
+    expect(checkRpcWhitelist('codex.send', { ...body.params, agent: 'claude' }).ok).toBe(true)
     expect(checkRpcWhitelist('codex.send', { ...body.params, agent: 'codex' })).toMatchObject({ ok: false, code: 'invalid_params' })
   })
 
@@ -465,19 +467,21 @@ describe('手机网关纯逻辑', () => {
       defaultAgents: { local: 'claude', 'ssh-93': 'pi' },
       globalAccessModes: { codex: 'auto', claude: 'auto' },
       globalAccessMode: 'auto',
+      claudeDefaultView: 'sdk',
       agents: {
         local: { codex: { enabled: true, runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) },
-          claude: { enabled: true, runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) }, pi: { enabled: false } },
-        'ssh-93': { claude: { enabled: false } },
+          claude: { enabled: true, terminalView: 'sdk', runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) }, pi: { enabled: false } },
+        'ssh-93': { claude: { enabled: false, terminalView: 'sdk', runtimeId: expect.stringMatching(/^[a-f0-9]{64}$/) } },
       },
     })
     const text = JSON.stringify(result)
     expect(text).not.toContain('path')
     expect(text).not.toContain('configDir')
     expect(text).not.toContain('codex.exe')
-    expect(mobileAgentsFromSettings(null)).toEqual({ defaultAgent: 'codex', agents: {} })
+    expect(mobileAgentsFromSettings(null)).toEqual({ defaultAgent: 'codex', claudeDefaultView: 'sdk', agents: {} })
     expect(mobileAgentsFromSettings({ general: { defaultAgent: 'gpt' }, agents: [] })).toEqual({
       defaultAgent: 'codex',
+      claudeDefaultView: 'sdk',
       agents: {},
     })
     const polluted = JSON.parse('{"agents":{"__proto__":{"codex":{"enabled":false}}}}') as unknown
@@ -511,13 +515,13 @@ describe('手机网关纯逻辑', () => {
   it('codex.open 以电脑设置指定可执行文件和配置目录', () => {
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open', params: { agent: 'codex' } }, APP_SETTINGS))
       .toEqual({ targetId: 'local', method: 'codex.open', params: {
-        agent: 'codex', codexPath: 'C:\\tools\\codex.exe', codexHome: 'C:\\Users\\me\\.codex',
+        agent: 'codex', codexPath: 'C:\\tools\\codex.exe', codexHome: 'C:\\Users\\me\\.codex', codexBackgroundTasks: true,
       } })
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open', params: { agent: 'claude' } }, APP_SETTINGS))
       .toEqual({
         targetId: 'local',
         method: 'codex.open',
-        params: { agent: 'claude', claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg' },
+        params: { agent: 'claude', claudeSdk: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg' },
       })
     // 缺省 agent 视为 codex；手机自带的路径被丢弃并以设置为准。
     expect(injectAgentPath(
@@ -526,7 +530,7 @@ describe('手机网关纯逻辑', () => {
       } },
       APP_SETTINGS,
     )).toEqual({ targetId: 'local', method: 'codex.open', params: {
-      codexPath: 'C:\\tools\\codex.exe', codexHome: 'C:\\Users\\me\\.codex',
+      codexPath: 'C:\\tools\\codex.exe', codexHome: 'C:\\Users\\me\\.codex', codexBackgroundTasks: true,
     } })
     // 设置里路径为空或没有该目标：不补路径，由 server 自动解析；手机路径同样丢弃。
     expect(injectAgentPath(
@@ -534,14 +538,13 @@ describe('手机网关纯逻辑', () => {
       APP_SETTINGS,
     )).toEqual({ targetId: 'local', method: 'codex.open', params: { agent: 'pi' } })
     expect(injectAgentPath({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude' } }, APP_SETTINGS))
-      .toEqual({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude' } })
+      .toEqual({ targetId: 'ssh-93', method: 'codex.open', params: { agent: 'claude', claudeSdk: true } })
     expect(injectAgentPath({ targetId: 'local', method: 'codex.open' }, null))
-      .toEqual({ targetId: 'local', method: 'codex.open', params: {} })
+      .toEqual({ targetId: 'local', method: 'codex.open', params: { codexBackgroundTasks: true } })
+    // 后台任务默认开启，电脑上关闭后手机也不能自行开启。
     const taskOpen = { targetId: 'local', method: 'codex.open', params: { codexBackgroundTasks: true } }
-    expect(injectAgentPath(taskOpen, null)).toMatchObject({ params: {} })
-    expect(injectAgentPath(taskOpen, null)).not.toHaveProperty('params.codexBackgroundTasks')
-    expect(injectAgentPath(taskOpen, { agents: { local: { codex: { backgroundTasks: true } } } }))
-      .toHaveProperty('params.codexBackgroundTasks', true)
+    expect(injectAgentPath(taskOpen, { agents: { local: { codex: { backgroundTasks: false } } } }))
+      .not.toHaveProperty('params.codexBackgroundTasks')
     // 其他方法原样透传。
     const attach = { targetId: 'local', method: 'codex.attach', params: { agent: 'claude', sinceSeq: 3 } }
     expect(injectAgentPath(attach, APP_SETTINGS)).toBe(attach)
@@ -840,7 +843,7 @@ describe('手机网关 HTTPS 集成', () => {
     expect(lastServerReq).toEqual({
       targetId: 'local',
       method: 'codex.open',
-      params: { agent: 'claude', claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg' },
+      params: { agent: 'claude', claudeSdk: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg' },
     })
 
     const fileRead = await requestJson(
@@ -989,6 +992,10 @@ describe('手机网关 HTTPS 集成', () => {
       expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
       // iOS WebKit 在 no-referrer 下同源 POST 只发 Origin: null。
       expect(page.headers['referrer-policy']).toBe('same-origin')
+      const homeIcon = await get('/web/icon-home.png')
+      expect(homeIcon.status).toBe(200)
+      expect(homeIcon.headers['content-type']).toBe('image/png')
+      expect((await get('/web/icon-other.png')).status).toBe(404)
       const asset = '/web/assets/index-example.js'
       const gzip = await get(asset, { ...host, 'Accept-Encoding': 'br, gzip' })
       expect(gzip.headers).toMatchObject({ 'content-encoding': 'gzip', vary: 'Accept-Encoding' })

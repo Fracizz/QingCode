@@ -11,7 +11,7 @@ import { useTargets } from '../../store/targets'
 import { useSettings } from '../settings/settingsStore'
 import { openAgentTerminal } from './agentConversation'
 import { listTerminals, useAgentTerminals } from './agentTerminals'
-import { terminalScope, useTerminalDock } from './dockState'
+import { currentTerminalScope, terminalScope, threadTerminalScope, useTerminalDock } from './dockState'
 import { TerminalDock } from './TerminalDock'
 
 const request = vi.hoisted(() => vi.fn<(targetId: string, method: string, params: unknown) => Promise<unknown>>())
@@ -359,9 +359,15 @@ it('同项目的聊天各自保留终端，切换时不会接回另一聊天正�
     cols: 80, rows: 24, startedAt: 1,
   }
   const tabs = [existing]
+  const delayed = Promise.withResolvers<{ terminals: TermInfo[] }>()
+  let delayNextList = false
   let finishStarting = () => {}
   const starting = new Promise<void>((resolve) => { finishStarting = resolve })
   request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list' && delayNextList) {
+      delayNextList = false
+      return delayed.promise
+    }
     if (method === 'term.list') return { terminals: [...tabs] }
     if (method === 'term.open') {
       const { termId, agent } = params as { termId: string; agent?: TermInfo['agent'] }
@@ -382,47 +388,62 @@ it('同项目的聊天各自保留终端，切换时不会接回另一聊天正�
 
   try {
     await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
-    await act(() => openAgentTerminal(project.targetId, project.cwd, { kind: 'codex' }))
+    await act(() => dock.toggle())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="在终端中启动 Codex"]')!.click())
     expect(request).toHaveBeenCalledWith('host', 'term.open', {
       cwd: '/work', termId: expect.any(String), agent: { kind: 'codex' },
     })
-    expect(pane()?.style.height).toBe('')
+    expect(pane()?.style.height).toBe('264px')
 
     await act(() => useCodex.setState({ currentThreadId: 'thread-b' }))
     expect(pane()?.classList.contains('hidden')).toBe(true)
+    // A 还在启动时切到 B。令 B 的列表慢于 A 的创建回执，旧列表最后返回。
+    tabs.push({ ...existing, termId: 'b-shell', shell: '/bin/zsh' })
+    dock.rememberOwner('host', 'b-shell', currentTerminalScope(useCodex.getState()))
+    delayNextList = true
     await act(() => dock.toggle())
     expect(pane()?.style.height).toBe('264px')
     expect(selectedTab()).toBeUndefined()
+    expect(delayNextList).toBe(false)
     await act(finishStarting)
-    expect(selectedTab()).toBeUndefined()
+    expect(selectedTab()).toBe('zsh 1')
+    await act(() => delayed.resolve({ terminals: [existing] }))
+    expect(selectedTab()).toBe('zsh 1')
     await act(() => dock.openNew(project))
-    expect(selectedTab()).toBe('bash 1')
+    expect(selectedTab()).toBe('bash 2')
 
     await act(() => useCodex.setState({ currentThreadId: 'thread-a' }))
     expect(pane()?.classList.contains('hidden')).toBe(false)
     expect(selectedTab()).toBe('新对话')
-    expect(host.textContent).not.toContain('bash 1')
+    expect(host.textContent).not.toContain('zsh 1')
+    await act(() => dock.openNew(project))
+    await act(() => dock.openNew(project))
+    const labels = () => [...host.querySelectorAll('button[aria-pressed]')].map(node => node.textContent)
+    expect(labels()).toEqual(['新对话', 'bash 2', 'bash 3'])
     await act(() => useCodex.setState({ currentAgent: 'claude' }))
     expect(pane()?.classList.contains('hidden')).toBe(true)
     await act(() => useCodex.setState({ currentThreadId: null }))
     await act(() => dock.toggle())
     expect(selectedTab()).toBe('sh 1')
     expect(host.textContent).not.toContain('新对话')
-    expect(host.textContent).not.toContain('bash 1')
+    expect(host.textContent).not.toContain('zsh 1')
 
-    // 显式从侧栏转到聊天 A 的终端时，只在项目草稿页接回该标签。
+    // 通过侧栏从 B 切到 A 的 Agent，接回同组两个 Shell，排除 B 和项目公共标签。
     const agentTab = tabs.find((tab) => tab.agent)!
     await act(() => useCodex.setState({ currentThreadId: 'thread-b', currentAgent: 'codex' }))
     await act(() => dock.focus({ ...project, termId: agentTab.termId }))
     expect(useCodex.getState().currentThreadId).toBeNull()
     expect(selectedTab()).toBe('新对话')
+    expect(labels()).toEqual(['新对话', 'bash 2', 'bash 3'])
+    expect(currentTerminalScope(useCodex.getState())).toBe(threadTerminalScope('host', '/work', 'codex', 'thread-a'))
     await act(() => useCodex.setState({ currentThreadId: 'thread-b' }))
-    expect(selectedTab()).toBe('bash 1')
+    expect(selectedTab()).toBe('bash 2')
     expect(host.textContent).not.toContain('Codex')
-    expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(2)
+    expect(request.mock.calls.filter(([, method]) => method === 'term.open')).toHaveLength(4)
     expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
   } finally {
     finishStarting()
+    delayed.resolve({ terminals: [] })
     await act(() => root.unmount())
     useCodex.setState(codex, true)
     useTargets.setState(targets, true)
@@ -562,7 +583,7 @@ it('终端标签右键菜单标识预热结果，并可关闭右侧与其他终�
   }
 })
 
-it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；侧栏结束后同步移除', async () => {
+it('续接已运行的 Agent 时恢复独立组，项目公共终端仍单独显示', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const codex = useCodex.getState()
   const targets = useTargets.getState()
@@ -591,7 +612,7 @@ it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；
     dock.openNew({ ...project, agent: { kind: 'claude', from: 's2' } })
     await act(() => root.render(<StrictMode><TooltipProvider><TerminalDock /></TooltipProvider></StrictMode>))
     expect(request.mock.calls.some(([, method]) => method === 'term.open')).toBe(false)
-    expect(useTerminalDock.getState().preferences[terminalScope('host', '/work')]?.activeId).toBe('a2')
+    expect(useTerminalDock.getState().preferences[threadTerminalScope('host', '/work', 'claude', 's2')]?.activeId).toBe('a2')
     expect(useTerminalDock.getState().launches).toHaveLength(0)
     await act(() => dock.focus({ ...project, termId: 'a1' }))
     // 当前显示的 Agent 终端排在开头，另一个运行中的 Agent 终端只在侧栏出现。
@@ -599,9 +620,9 @@ it('运行中的 Agent 终端不占标签，只在当前显示时单独列出；
     await act(() => dock.focus({ ...project, termId: 'shell' }))
     expect(tabLabels()).toEqual(['sh 1'])
     await act(() => dock.focus({ ...project, termId: 'a2' }))
-    expect(tabLabels()).toEqual(['新对话', 'sh 1'])
+    expect(tabLabels()).toEqual(['新对话'])
     await act(() => useTerminalDock.getState().drop('host', 'a2'))
-    expect(tabLabels()).toEqual(['sh 1'])
+    expect(tabLabels()).toEqual([])
   } finally {
     await act(() => root.unmount())
     useCodex.setState(codex, true)
@@ -721,10 +742,15 @@ it('终端标签从当前运行的会话创建分支，使用切换后的 ID 并
     termId: 'original', cwd: '/work', shell: 'claude', args: [], pid: 1, backend: 'python', supportsResize: true,
     alive: true, busy: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, agent: { kind: 'claude', sessionId: 'old' },
   }
-  const forked = { ...source, termId: 'forked', startedAt: 2, agent: { kind: 'claude', sessionId: 'new' } }
-  request.mockImplementation(async (_targetId, method) => {
-    if (method === 'term.list') return { terminals: [source] }
-    if (method === 'term.open') return forked
+  const forked: TermInfo = { ...source, termId: 'forked', startedAt: 2, agent: { kind: 'claude', sessionId: 'new' } }
+  const tabs: TermInfo[] = [source]
+  request.mockImplementation(async (_targetId, method, params) => {
+    if (method === 'term.list') return { terminals: [...tabs] }
+    if (method === 'term.open') {
+      forked.termId = (params as TermInfo).termId
+      tabs.push(forked)
+      return forked
+    }
     return {}
   })
   useCodex.setState({ currentTargetId: 'host', currentCwd: source.cwd, currentThreadId: null, openingThread: null })
@@ -740,10 +766,13 @@ it('终端标签从当前运行的会话创建分支，使用切换后的 ID 并
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === '创建分支对话')
     await act(() => item!.click())
     expect(request).toHaveBeenCalledWith('host', 'term.open', {
-      cwd: '/work', agent: { kind: 'claude', from: 'current', fork: true, forkName: '新对话（分支）' },
+      cwd: '/work', termId: expect.any(String), agent: { kind: 'claude', from: 'current', fork: true, forkName: '新对话（分支）' },
     })
     expect(request.mock.calls.some(([, method]) => method === 'term.close')).toBe(false)
-    expect(useTerminalDock.getState().preferences[terminalScope('host', '/work')]?.activeId).toBe('forked')
+    const group = threadTerminalScope('host', '/work', 'claude', 'new')
+    expect(useTerminalDock.getState().preferences[group]?.activeId).toBe(forked.termId)
+    expect(currentTerminalScope(useCodex.getState())).toBe(group)
+    expect(useTerminalDock.getState().preferences[terminalScope('host', '/work')]?.activeId).toBe('original')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -756,7 +785,7 @@ it('终端标签从当前运行的会话创建分支，使用切换后的 ID 并
   }
 })
 
-it('排队消息「新对话继续」在分支终端就绪后自动发送一次，未就绪时先显示在输入框', async () => {
+it.each(['排队消息', '欢迎页首条消息', '旧目标首条消息'])('%s在终端就绪后自动发送一次，未就绪时先显示在输入框', async (source) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const codex = useCodex.getState()
@@ -768,7 +797,7 @@ it('排队消息「新对话继续」在分支终端就绪后自动发送一次�
   const scope = terminalScope(targetId, cwd)
   const info: TermInfo = {
     termId: 'forked-chat', cwd, shell: '/bin/sh', args: [], pid: 1, backend: 'python', supportsResize: true,
-    alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, terminalChat: true,
+    alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 1, terminalChat: source !== '旧目标首条消息',
     agent: { kind: 'claude', sessionId: 'forked-session', from: 'source', fork: true },
   }
   request.mockImplementation(async (_target, method) => method === 'term.list' ? { terminals: [] } : method === 'term.open' ? info : {})
@@ -793,9 +822,18 @@ it('排队消息「新对话继续」在分支终端就绪后自动发送一次�
   const input = () => host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')
   try {
     await act(() => root.render(<TooltipProvider><TerminalDock /></TooltipProvider>))
-    await act(() => openAgentTerminal(targetId, cwd, { kind: 'claude', from: 'source', fork: true }, undefined,
-      { draft: '接着做下一步', draftFiles: [], initialView: 'chat' }))
+    const onAccepted = vi.fn()
+    await act(() => openAgentTerminal(targetId, cwd, { kind: 'claude', from: 'source', fork: true }, undefined, source === '排队消息'
+      ? { draft: '接着做下一步', draftFiles: [], initialView: 'chat' }
+      : { firstMessage: { draft: { text: '接着做下一步', files: [] }, onAccepted }, initialView: 'chat' }))
     await act(() => vi.dynamicImportSettled())
+    if (source === '旧目标首条消息') {
+      expect(onAccepted).not.toHaveBeenCalled()
+      expect(useCodex.getState().notice).toContain('消息已保留')
+      expect(input()).toBeNull()
+      return
+    }
+    expect(onAccepted).toHaveBeenCalledTimes(source === '欢迎页首条消息' ? 1 : 0)
     expect(input()?.value).toBe('接着做下一步')
     expect(inputs).toEqual([])
     await act(() => read.resolve({ entries: [], writable: true, revision: '0', status: { state: 'idle', source: 'hook' } }))

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { COMPACT_INSTRUCTIONS_LIMIT, legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeAgentPresets, sanitizeHiddenModels, turnAccessOverride, type AgentPresets, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
-import { CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentConversationMode, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
+import { AGENT_CAPABILITIES, CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentConversationMode, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
 import { configuredAgentOpen, configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
@@ -39,7 +39,7 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['turn/steer', ['threadId', 'expectedTurnId', 'input', 'clientUserMessageId']],
   ['turn/interrupt', ['threadId', 'turnId']],
   ['model/list', ['cursor']],
-  ['skills/list', ['cwds']],
+  ['skills/list', ['cwds', 'forceReload']],
   ['account/read', []],
   ['account/rateLimits/read', []],
   ['qingcode/claude/quota/read', ['mode']],
@@ -125,7 +125,7 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
       return { ok: false, code: 'invalid_params', message: '只支持读取当前对话的 MCP 状态' }
     }
     if (inner === 'thread/compact/start' && isRecord(args) && hasOwn(args, 'instructions') &&
-        (agent !== 'pi' || typeof args.instructions !== 'string' || args.instructions.length > COMPACT_INSTRUCTIONS_LIMIT)) {
+        (!AGENT_CAPABILITIES[agent].compactInstructions || typeof args.instructions !== 'string' || args.instructions.length > COMPACT_INSTRUCTIONS_LIMIT)) {
       return { ok: false, code: 'invalid_params', message: '压缩说明无效' }
     }
     if (isCodexThreadActionMethod(inner) && !validCodexThreadActionParams(inner, args)) {
@@ -210,6 +210,8 @@ export type MobileAgentsResult = {
   hiddenModels?: HiddenModels
   /** 电脑终端快捷键栏的自定义键；只下发名称、单行文本与回车设置。 */
   terminalKeys?: MobileTerminalKey[]
+  /** 未保存偏好的目标使用的 Claude 对话模式。旧网关不下发，手机按终端聊天处理。 */
+  claudeDefaultView: 'sdk'
   agents: Record<string, Partial<Record<AgentKind, MobileAgentPrefs>>>
 }
 
@@ -232,13 +234,15 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
         path: typeof item.path === 'string' ? item.path : undefined,
         configDir: typeof item.configDir === 'string' ? item.configDir : undefined,
       })
-      const sdk = agent === 'claude' && item.terminalView === 'sdk'
+      const terminalView = item.terminalView === 'chat' || item.terminalView === 'terminal' ? item.terminalView : 'sdk'
+      const sdk = agent === 'claude' && terminalView === 'sdk'
       const runtimeId = sdk ? createHash('sha256').update(JSON.stringify({ ...runtime, claudeSdk: true })).digest('hex')
         : Object.keys(runtime).length ? createHash('sha256').update(JSON.stringify(runtime)).digest('hex') : undefined
       picked[agent] = {
         enabled: item.enabled !== false, ...(runtimeId ? { runtimeId } : {}),
         // 终端对话模式按“目标 × Agent”保存在电脑上，手机新建对话时据此选入口。
-        ...(agent === 'claude' && (item.terminalView === 'chat' || item.terminalView === 'terminal' || item.terminalView === 'sdk') ? { terminalView: item.terminalView } : {}),
+        // Claude 缺省也写明为 sdk，旧版手机会把缺省当成终端聊天。
+        ...(agent === 'claude' ? { terminalView } : {}),
         ...(isAgentConversationMode(item.conversationMode) ? { conversationMode: item.conversationMode } : {}),
       }
     }
@@ -252,6 +256,7 @@ export function mobileAgentsFromSettings(settings: unknown): MobileAgentsResult 
     defaultAgent,
     ...(defaultAgents ? { defaultAgents: sanitizeDefaultAgents(defaultAgents) } : {}),
     ...(agentPresets ? { agentPresets } : {}),
+    claudeDefaultView: 'sdk',
     agents,
     ...(globalAccessModes ? { globalAccessModes } : {}),
     ...(globalAccessMode ? { globalAccessMode } : {}),
@@ -277,9 +282,9 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   const configDir = typeof prefs?.configDir === 'string' ? prefs.configDir : undefined
   const runtime = configuredAgentRuntime(agent, { path, configDir })
   const preferences = configuredAgentOpen(agent, {
-    terminalView: prefs?.terminalView === 'sdk' ? 'sdk' : undefined,
+    terminalView: typeof prefs?.terminalView === 'string' ? prefs.terminalView : undefined,
     promptSuggestions: prefs?.promptSuggestions === true,
-    backgroundTasks: prefs?.backgroundTasks === true,
+    backgroundTasks: prefs?.backgroundTasks !== false,
   })
   return { ...serverReqParams, params: {
     ...inner, ...runtime,

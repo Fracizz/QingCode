@@ -10,7 +10,7 @@
 |---|---|---|
 | 文件、Git | server 协议（`packages/protocol/src/workspace.ts`），文件查看与 CodeMirror 编辑、冲突合并、差异视图，文件树与搜索，Git 面板 | 10.87 直连实测 `git.status`、`fs.read` |
 | 终端 | daemon 托管、Python PTY 加 `script` 兜底、断线接回；桌面 xterm 多标签；手机终端需在电脑端单独开启 | 93 上 daemon 端到端 34 项通过；手机终端待真机 |
-| 远程 | SSH 部署、TLS 直连（证书指纹固定、每客户端授权）、记住密码 | 10.87 跑通 Claude |
+| 远程 | SSH 部署、TLS 直连（证书指纹固定、每客户端授权）、记住密码、按目标配置 SOCKS5 / HTTP CONNECT | 10.87 跑通 Claude。代理已通过本地 SSH 和 TLS 握手测试，待 Windows 实机验收 |
 | Windows 目标 | 路径、编码、监听、搜索、Git、Agent 解析 | 本机验收，见 [Windows 验收](windows-acceptance.md) |
 | Agent | Claude 桥、pi 适配、模型与推理强度、访问模式（含完全访问）、配置目录生效、引导与轮次对齐 Paseo（T40） | 见能力矩阵；T40 未实机 |
 | 输入与命令 | `@` 引用文件、粘贴拖入图片（含合计大小检查）、斜杠命令、命令面板、发送队列编辑与持久化 | |

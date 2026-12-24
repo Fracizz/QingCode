@@ -59,8 +59,8 @@ it('终端占位行默认排在普通分组最前，拖动后按手动顺序与�
 })
 
 it('读取侧聊挂着的持久分支，丢弃无效记录', () => {
-  const prefs = parseThreadPrefs(JSON.stringify({ local: { sideBranches: { 'claude:parent': 'branch', 'pi:bad': 1, 'pi:empty': ' ' } } })).local
-  expect(prefs?.sideBranches).toEqual({ 'claude:parent': 'branch' })
+  const prefs = parseThreadPrefs(JSON.stringify({ local: { sideBranches: { 'claude:parent': 'branch', 'pi:main': ['a', 'b', 'a', 2], 'pi:bad': 1, 'pi:empty': [' '] } } })).local
+  expect(prefs?.sideBranches).toEqual({ 'claude:parent': ['branch'], 'pi:main': ['a', 'b'] })
   expect(parseThreadPrefs(JSON.stringify({ local: { sideBranches: { 'pi:bad': 1 } } })).local).not.toHaveProperty('sideBranches')
 })
 

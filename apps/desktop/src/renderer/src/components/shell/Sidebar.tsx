@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen, Upload } from 'lucide-react'
+import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
@@ -20,6 +20,7 @@ import { mixedProjectsOf, projectListOf, useProjects, type WorkspaceLayout } fro
 import { hasUnseenSshFailure, sidebarTargets, useTargets } from '../../store/targets'
 import { startThreadAttention } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
+import { Collapse } from '../Collapse'
 import { LegacyBanner } from '../LegacyImport'
 import { ResizeHandle } from '../ResizeHandle'
 import { SearchField } from '../SearchField'
@@ -35,6 +36,7 @@ import { TargetConnectError, TargetSectionHeader, type TargetActions } from './T
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 import { useSidebarSort } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
+import { openListedThread } from '../../features/terminal/openListedThread'
 import { useTerminalDockExpanded } from '../../features/terminal/dockState'
 import { isWebWorkbench } from '../../lib/webWorkbench'
 
@@ -80,14 +82,12 @@ function readCollapsed(): string[] {
  * 同时操作多台远程机器时不用来回切换：点哪个目标下的项目，主区就切到那个目标。
  */
 export function Sidebar({
-  onImport,
   onMobile,
   onRemoteConnections,
   onSettings,
   onAddProject,
   ...targetActions
 }: TargetActions & {
-  onImport: () => void
   onMobile: () => void
   onRemoteConnections: () => void
   onSettings: () => void
@@ -262,11 +262,9 @@ export function Sidebar({
     if (inProject) projects.setExpanded(project, true)
     else void projects.select(project)
     resetSearch()
-    if (thread && !(inProject && state.currentAgent === thread.agent && state.currentThreadId === thread.id)) {
-      void state.openThread(thread.id, thread.agent)
-    }
+    const termId = thread && openListedThread(thread)
     useUi.getState().revealThreadList({
-      targetId, projectId: project.id, threadKey: thread ? threadKey(thread.agent, thread.id) : null, focusProject: !thread,
+      targetId, projectId: project.id, threadKey: thread ? threadKey(thread.agent, thread.id) : null, focusProject: !thread, ...(termId ? { termId } : {}),
     })
   }
   // 搜索词为空时仍显示项目树，点击项目沿用搜索结果的定位流程。
@@ -453,7 +451,7 @@ export function Sidebar({
                   onToggle={() => setTargetCollapsed(target.id, !isCollapsed)}
                   sortProps={keyword ? undefined : hostSort.handle(index)}
                 />
-                {!isCollapsed && (
+                <Collapse open={!isCollapsed} animate={!revealTargetId}>
                   <ProjectTree
                     target={target}
                     onSelectTarget={projectActions.onSelect}
@@ -462,7 +460,7 @@ export function Sidebar({
                     onManualSort={() => changeSort('manual')}
                     hostGuide
                   />
-                )}
+                </Collapse>
               </section>
             )
           }) : (
@@ -500,9 +498,6 @@ export function Sidebar({
               <StatusDot className={`pointer-events-none absolute right-0.5 top-0.5 forced-colors:outline ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
             )}
           </IconButton>
-          {!isWebWorkbench() && <IconButton label={t('导入旧版')} size="sm" onClick={onImport}>
-            <Upload size={14} aria-hidden />
-          </IconButton>}
           <IconButton label={t('设置')} size="sm" onClick={onSettings}>
             <Settings size={14} aria-hidden />
           </IconButton>

@@ -21,7 +21,7 @@ export function revealInExplorer(targetId: string, path: string): void {
   // 项目文件视图自带目录导航；终端最大化时该视图被盖住，改用右侧工具列。
   if (view === 'files' && !isTerminalDockExpanded()) toggleTool('explorer')
   else if (view === 'chat') showTool('explorer')
-  else transitionLayout('view', () => {
+  else transitionLayout('content', () => {
     showWorkspaceDock()
     useDock.getState().showTool('explorer')
   })

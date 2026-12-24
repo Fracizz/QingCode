@@ -34,7 +34,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
   const useButton = (credit: ResetCredit | null, label: string) => (
     <button
       type="button"
-      className="qn-button-subtle shrink-0 px-2 py-1 text-ui-sm disabled:opacity-40"
+      className="qn-button-subtle qn-button-sm shrink-0"
       disabled={!opened || busy || stale || credit?.redeeming === true}
       onClick={() => setConfirm({ targetId, credit })}
     >
@@ -49,7 +49,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
           aria-expanded={expanded} aria-controls={cardsId} onClick={() => setShowCards(!expanded)}>
           <span>{t('重置卡')}</span>
           <span className="flex items-center gap-1.5 text-qn-muted">
-            {count}<ChevronDown size={14} className="group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
+            {count}<ChevronDown size={14} className="transition-transform group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
           </span>
         </button>
       ) : (
@@ -93,7 +93,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
               <button type="button" className="qn-button-subtle" autoFocus onClick={() => setConfirm(null)}>{t('取消')}</button>
               <button
                 type="button"
-                className="qn-button disabled:opacity-40"
+                className="qn-button"
                 disabled={!opened || busy || stale}
                 onClick={() => {
                   setConfirm(null)

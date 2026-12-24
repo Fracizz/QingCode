@@ -115,7 +115,7 @@ export function ProjectManagerDialog({ initialLayout, onClose }: { initialLayout
               </p>
               <button
                 type="button"
-                className="qn-button-subtle inline-flex min-h-7 shrink-0 items-center gap-1.5 px-2.5 py-1 text-ui-xs disabled:opacity-55"
+                className="qn-button-subtle qn-button-sm inline-flex shrink-0 items-center gap-1.5"
                 disabled={batch?.busy}
                 onClick={() => {
                   projectBatch.reset()
@@ -236,7 +236,7 @@ function MixedProjects({ targets, targetId, keyword, batch }: {
 
 function RecentSortButton({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" className="qn-button-subtle inline-flex min-h-7 shrink-0 items-center gap-1.5 px-2.5 py-1 text-ui-xs" onClick={onClick}>
+    <button type="button" className="qn-button-subtle qn-button-sm inline-flex shrink-0 items-center gap-1.5" onClick={onClick}>
       <Clock size={13} className="shrink-0 text-qn-muted" aria-hidden />
       {t('按最近打开排序')}
     </button>
@@ -426,10 +426,10 @@ function ProjectManageRow({ project, pinned, hostName, onMoveUp, onMoveDown }: {
       {hostName && <ProjectHostBadge name={hostName} />}
       {confirming ? (
         <div className="flex shrink-0 items-center gap-1">
-          <button type="button" className="qn-button-subtle px-2 py-1 text-ui-xs text-qn-danger" disabled={removing} onClick={() => void confirmRemove()}>
+          <button type="button" className="qn-button-subtle qn-button-xs text-qn-danger" disabled={removing} onClick={() => void confirmRemove()}>
             {removing ? t('删除中…') : t('确认删除')}
           </button>
-          <button type="button" className="qn-button-subtle px-2 py-1 text-ui-xs" disabled={removing} onClick={() => setConfirming(false)}>
+          <button type="button" className="qn-button-subtle qn-button-xs" disabled={removing} onClick={() => setConfirming(false)}>
             {t('取消')}
           </button>
         </div>

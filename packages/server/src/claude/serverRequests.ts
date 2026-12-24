@@ -64,6 +64,7 @@ export class ClaudeServerRequests {
       toolUseID?: string
       signal?: AbortSignal
       decisionReason?: string
+      suppressAlwaysAllowRule?: boolean
     },
   ): Promise<PermissionResult> {
     const requestId = `qn-claude-approval-${++this.requestCounter}`
@@ -85,6 +86,7 @@ export class ClaudeServerRequests {
             input,
             targetExists,
             ...(extra.decisionReason ? { reason: extra.decisionReason } : {}),
+            ...(extra.suppressAlwaysAllowRule ? { onceOnly: true } : {}),
           })
       this.emit({ id: requestId, method: request.method, params: request.params })
     }
@@ -92,7 +94,8 @@ export class ClaudeServerRequests {
       this.approvals.set(requestId, {
         session,
         resolve,
-        suggestions: extra.suggestions,
+        // 旧客户端仍可能回「本对话允许」，不带规则时只放行这一次。
+        suggestions: extra.suppressAlwaysAllowRule ? undefined : extra.suggestions,
         ...(extra.toolUseID ? { toolUseId: extra.toolUseID } : {}),
         ...(asking ? { toResult: (response: unknown) => askUserResult(response, input) } : {}),
       })
@@ -150,5 +153,7 @@ export class ClaudeServerRequests {
     if (!pending) return
     this.approvals.delete(id)
     pending.resolve(result)
+    // 子代理的请求可以单独取消，主轮次仍在运行时也要撤下卡片。
+    this.notify({ method: 'serverRequest/resolved', params: { threadId: pending.session.meta.id, requestId: id } })
   }
 }

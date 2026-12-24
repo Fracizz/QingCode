@@ -14,6 +14,13 @@ type ChatBuffer = {
   } | undefined
 }
 
+/**
+ * 聊天盖住终端时至少保留的行数。手机弹出键盘或面板很矮时，CLI 在 7 行以内画不出输入框下边框，聊天就读不到输入框。
+ * 提问面板比屏幕高时 CLI 会裁掉标题，聊天认不出选项，卡片会随键盘弹出和收起反复消失。四个选项各带数行说明约需 30 行。
+ * 隐藏的终端不必完整显示，多出的行不影响界面，回到终端时再按实际高度适配。
+ */
+export const TERMINAL_CHAT_MIN_ROWS = 40
+
 /** suggestion：从提示符中移除的 CLI 灰显建议，聊天输入框可像主聊一样展示。 */
 export type TerminalScreenLines = string[] & { suggestion?: string }
 

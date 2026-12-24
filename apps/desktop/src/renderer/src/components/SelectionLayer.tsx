@@ -181,6 +181,7 @@ export function SelectionLayer({
         rootRef.current = node
         if (containerRef) containerRef.current = node
       }}
+      role={label ? 'region' : undefined}
       aria-label={label}
       tabIndex={label ? 0 : undefined}
       className={`qn-chat-selection relative ${className}`}

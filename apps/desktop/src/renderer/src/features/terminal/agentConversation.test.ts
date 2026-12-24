@@ -1,47 +1,54 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { TermInfo } from '@qn/protocol'
+import { useCodex } from '../../store/codex'
+import { threadListKey } from '../../store/codexState'
 import { configuredAgentOpen } from '../../../../shared/agentOpenConfig'
 import { defaultAppSettings, mergeAppSettings } from '../settings/settingsModel'
-import { openAgentTerminal, openThreadInTerminal, prefersTerminal, startConversation, terminalAgentLaunch, terminalAgents, terminalResumeRequest, terminalSessionId, threadOpensInTerminal } from './agentConversation'
-import { useAgentTerminals } from './agentTerminals'
+import { continueTerminalInChat, focusAgentConversation, openAgentTerminal, openThreadInTerminal, prefersTerminal, startConversation, terminalAgentLaunch, terminalAgents, terminalResumeRequest, threadOpensInTerminal } from './agentConversation'
+import { agentTerminalEntries, useAgentTerminals } from './agentTerminals'
 import { useSettings } from '../settings/settingsStore'
-import { useTerminalDock } from './dockState'
+import { pendingScope, threadTerminalScope, useTerminalDock } from './dockState'
 
 describe('终端对话入口', () => {
   const settings = mergeAppSettings(defaultAppSettings(), {
-    agents: { ssh1: { claude: { conversationMode: 'terminal', path: '/opt/claude', configDir: '/home/u/.claude-work' }, pi: { enabled: false } } },
+    agents: { ssh1: { claude: { terminalView: 'chat', path: '/opt/claude', configDir: '/home/u/.claude-work' }, pi: { enabled: false } } },
   })
 
-  it('SDK 只对明确选择的目标启用，切回两种终端视图都会撤销', () => {
+  it('Claude 未设置时默认使用 SDK，选过终端或终端聊天的目标保持原选择', () => {
     for (const terminalView of ['sdk', 'chat', 'terminal'] as const) {
       const current = mergeAppSettings(settings, { agents: { ssh1: { claude: { terminalView } } } })
       const prefs = current.agents.ssh1!.claude!
       expect(prefersTerminal(current, 'ssh1', 'claude')).toBe(terminalView !== 'sdk')
       expect(threadOpensInTerminal('claude', prefs)).toBe(terminalView !== 'sdk')
       expect(configuredAgentOpen('claude', prefs).claudeSdk).toBe(terminalView === 'sdk' ? true : undefined)
-      expect(prefersTerminal(current, 'local', 'claude')).toBe(true)
+      expect(prefersTerminal(current, 'local', 'claude')).toBe(false)
       expect(terminalAgentLaunch(current, 'ssh1', { kind: 'claude' }).runtime).not.toHaveProperty('claudeSdk')
     }
   })
 
   it('默认对话方式按目标 × Agent 区分', () => {
     expect(prefersTerminal(settings, 'ssh1', 'claude')).toBe(true)
-    // 未设置时 Claude 默认走终端，Codex 默认对话。
-    expect(prefersTerminal(settings, 'local', 'claude')).toBe(true)
+    // 未设置时 Claude 和 Codex 都默认对话。
+    expect(prefersTerminal(settings, 'local', 'claude')).toBe(false)
     expect(prefersTerminal(settings, 'ssh1', 'codex')).toBe(false)
-    const chat = mergeAppSettings(settings, { agents: { local: { claude: { conversationMode: 'chat' }, pi: { conversationMode: 'terminal' } } } })
-    // Claude 不提供对话：存量的「对话」设置按终端处理；可对话的 Agent 仍按设置。
-    expect(prefersTerminal(chat, 'local', 'claude')).toBe(true)
+    const chat = mergeAppSettings(settings, { agents: { local: { claude: { conversationMode: 'terminal' }, pi: { conversationMode: 'terminal' } } } })
+    // Claude 只看三选一设置，旧的对话方式不影响。
+    expect(prefersTerminal(chat, 'local', 'claude')).toBe(false)
     expect(prefersTerminal(chat, 'local', 'pi')).toBe(true)
     expect(prefersTerminal(chat, 'local', 'codex')).toBe(false)
   })
 
-  it('不提供对话的 Agent 的会话一律在终端打开', () => {
-    expect(threadOpensInTerminal('claude')).toBe(true)
+  it('Claude 只有选择终端或终端聊天时才在终端打开会话', () => {
+    expect(threadOpensInTerminal('claude')).toBe(false)
+    expect(threadOpensInTerminal('claude', { terminalView: 'chat' })).toBe(true)
+    expect(threadOpensInTerminal('claude', { terminalView: 'terminal' })).toBe(true)
     expect(threadOpensInTerminal('codex')).toBe(false)
     expect(threadOpensInTerminal('pi')).toBe(false)
   })
 
   it('新建 Claude 对话不带旧会话，显式分支才传来源和新名称', () => {
+    const previous = useSettings.getState().settings
+    useSettings.setState({ settings: mergeAppSettings(settings, { agents: { local: { claude: { terminalView: 'chat' } } } }) })
     const openNew = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
     try {
       const project = { targetId: 'local', cwd: '/selected' }
@@ -52,6 +59,7 @@ describe('终端对话入口', () => {
         ...project, agent: { kind: 'claude', from: 'source', fork: true, forkName: '需求评审（分支）' },
       })
     } finally {
+      useSettings.setState({ settings: previous })
       openNew.mockRestore()
     }
   })
@@ -75,6 +83,8 @@ describe('终端对话入口', () => {
   })
 
   it('已有会话：终端在跑时切过去，否则按原 id 续接', () => {
+    const previous = useSettings.getState().settings
+    useSettings.setState({ settings })
     const focus = vi.fn()
     const openNew = vi.fn()
     useTerminalDock.setState({ focus, openNew })
@@ -88,6 +98,7 @@ describe('终端对话入口', () => {
     openNew.mockClear()
     openThreadInTerminal('ssh1', '/repo', 'claude', 'old')
     expect(openNew).toHaveBeenCalledWith({ targetId: 'ssh1', cwd: '/repo', agent: { kind: 'claude', from: 'old' } })
+    useSettings.setState({ settings: previous })
   })
 
   it('从会话列表接回 Claude 终端聊天时使用主区', () => {
@@ -124,19 +135,56 @@ describe('终端对话入口', () => {
 })
 
 describe('终端会话对应的对话', () => {
-  const threads = [
-    { id: 'old', agent: 'codex' as const, updatedAt: 90 },
-    { id: 'new', agent: 'codex' as const, updatedAt: 150 },
-    { id: 'newer', agent: 'codex' as const, updatedAt: 120 },
-    { id: 'claude', agent: 'claude' as const, updatedAt: 200 },
-  ]
+  const codex = useCodex.getState()
+  const terminals = useAgentTerminals.getState()
+  const dock = useTerminalDock.getState()
+  const project = { targetId: 'host', cwd: '/work' }
+  const info: TermInfo = {
+    termId: 'pty', cwd: project.cwd, shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
+    alive: true, lastSeq: 0, cols: 80, rows: 24, startedAt: 10_000, agent: { kind: 'codex' },
+  }
 
-  it('Claude、pi 直接用启动时指定的会话 id', () => {
-    expect(terminalSessionId({ kind: 'claude', sessionId: 'sid' }, 100, threads)).toBe('sid')
+  afterEach(() => {
+    useCodex.setState(codex, true)
+    useAgentTerminals.setState(terminals, true)
+    useTerminalDock.setState(dock, true)
   })
 
-  it('Codex 取终端启动后更新过的最新同类会话', () => {
-    expect(terminalSessionId({ kind: 'codex' }, 100, threads)).toBe('new')
-    expect(terminalSessionId({ kind: 'codex' }, 300, threads)).toBeNull()
+  it('接回没有归属的终端时按临时或正式会话单独建组，保留已有归属', () => {
+    const entries = agentTerminalEntries([info, { ...info, termId: 'known', agent: { kind: 'codex', sessionId: 's' } },
+      { ...info, termId: 'owned', agent: { kind: 'codex', sessionId: 'inside' } }])
+    useAgentTerminals.setState({ entries: { host: entries } })
+    useTerminalDock.setState({ owners: { host: { owned: 'group' } }, focus: vi.fn() })
+    for (const { termId } of entries) focusAgentConversation('host', '/work', 'codex', termId)
+    expect(useTerminalDock.getState().owners.host).toEqual({
+      pty: pendingScope('host', '/work', 'pty'), known: threadTerminalScope('host', '/work', 'codex', 's'), owned: 'group',
+    })
+  })
+
+  it('在对话中继续只用当前终端的认领结果，不按更新时间误取聊天或其他终端', async () => {
+    const forkThread = vi.fn(async () => true)
+    const chat = { id: 'chat', agent: 'codex' as const, title: 'chat', preview: '', cwd: '/work', source: 'appServer', createdAt: 15_000, updatedAt: 15_000 }
+    useCodex.setState({
+      currentTargetId: 'host', currentCwd: '/work', forkThread, refreshThreads: vi.fn(async () => {}),
+      threadLists: { [threadListKey(project)]: {
+        ...project, loading: false, error: null, threads: [chat, { ...chat, source: 'cli', id: 'other' }],
+      } },
+    })
+    terminals.setEntries('host', agentTerminalEntries([info, { ...info, termId: 'second', agent: { kind: 'codex', from: 'other' } }]))
+    expect(await continueTerminalInChat('host', '/work', info)).toBeTruthy()
+    expect(forkThread).not.toHaveBeenCalled()
+    useAgentTerminals.setState({ bindings: { host: { pty: 'mine' } } })
+    expect(await continueTerminalInChat('host', '/work', info)).toBeNull()
+    expect(forkThread).toHaveBeenCalledExactlyOnceWith('mine', 'codex')
+  })
+
+  it('已有会话直接按 ID 继续；刷新时用户切走后不得在新项目创建分支', async () => {
+    const forkThread = vi.fn(async () => true)
+    const refreshThreads = vi.fn(async () => { useCodex.setState({ currentCwd: '/other' }) })
+    useCodex.setState({ currentTargetId: 'host', currentCwd: '/work', forkThread, refreshThreads })
+    expect(await continueTerminalInChat('host', '/work', { ...info, agent: { kind: 'claude', sessionId: 'sid' } })).toBeNull()
+    expect(forkThread).toHaveBeenCalledExactlyOnceWith('sid', 'claude')
+    expect(await continueTerminalInChat('host', '/work', info)).toBeTruthy()
+    expect(forkThread).toHaveBeenCalledTimes(1)
   })
 })

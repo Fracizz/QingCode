@@ -72,7 +72,7 @@ export function CsvPreview({ content, delimiter, truncated, loadedBytes, busy, o
           </tbody>
         </table>
         {remaining > 0 && (
-          <button type="button" className="qn-button-subtle sticky left-2 m-2 min-h-6 px-2 text-ui-sm" onClick={showMore}>
+          <button type="button" className="qn-button-subtle qn-button-sm sticky left-2 m-2" onClick={showMore}>
             {t('还有 {count} 行，继续显示', { count: remaining })}
           </button>
         )}

@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FsRepoScan } from '@qn/protocol'
+import type { Project } from '../../../shared/backendApi'
 import { ImportProjectGroupDialog, relativeRepoPath, type ProjectImportChoice } from './ImportProjectGroupDialog'
 
 let host: HTMLDivElement
@@ -31,9 +32,9 @@ const scan: FsRepoScan = {
   ],
 }
 
-function render(regroup = false) {
+function render(regroup = false, projects: Project[] = [], input = scan) {
   const onChoose = vi.fn<(choice: ProjectImportChoice) => void>()
-  act(() => root.render(<ImportProjectGroupDialog scan={scan} regroup={regroup} onChoose={onChoose} onClose={() => undefined} />))
+  act(() => root.render(<ImportProjectGroupDialog scan={input} projects={projects} regroup={regroup} onChoose={onChoose} onClose={() => undefined} />))
   return onChoose
 }
 
@@ -71,6 +72,45 @@ describe('导入项目组对话框', () => {
     render(true)
     expect(button('作为项目组')).toBeUndefined()
     expect(document.body.textContent).toContain('更新项目组')
+  })
+
+  const project = (id: string, path: string, extra: Partial<Project> = {}): Project =>
+    ({ id, targetId: 'host', name: id, path, lastOpenedAt: 1, trusted: true, ...extra })
+
+  it('已添加的项目默认不勾选，直接确认只分别添加新仓库，不建项目组', () => {
+    const onChoose = render(false, [project('api', '/work/api')])
+    expect(document.body.textContent).toContain('已添加')
+    act(() => button('信任').click())
+    expect(onChoose).toHaveBeenLastCalledWith({ mode: 'separate', trusted: true, memberPaths: ['/work/web'] })
+  })
+
+  it('全部仓库都已添加时不能直接确认，勾选后才移入项目组', () => {
+    const onChoose = render(false, [project('api', '/work/api'), project('web', '/work/web')])
+    expect(button('信任').disabled).toBe(true)
+    act(() => button('作为项目组').click())
+    expect(button('信任').disabled).toBe(true)
+    act(() => (document.querySelector('[role="checkbox"]') as HTMLButtonElement).click())
+    act(() => button('信任').click())
+    expect(onChoose).toHaveBeenLastCalledWith({ mode: 'group', trusted: true, memberPaths: ['/work/api'] })
+  })
+
+  it('更新项目组时保留组内成员，不默认带入组外项目', () => {
+    const onChoose = render(true, [
+      project('group', '/work', { group: true }), project('api', '/work/api', { groupId: 'group' }), project('web', '/work/web'),
+    ])
+    act(() => button('信任').click())
+    expect(onChoose).toHaveBeenLastCalledWith({ mode: 'group', trusted: true, memberPaths: ['/work/api'] })
+  })
+
+  it('Windows 路径写法不同也能认出已添加的项目，并沿用原路径', () => {
+    const onChoose = render(false, [project('api', '/D:/code/api')], {
+      path: 'D:\\code', isRepo: false, truncated: false,
+      repos: [{ path: 'D:\\code\\api', name: 'api', depth: 1 }, { path: 'D:\\code\\web', name: 'web', depth: 1 }],
+    })
+    act(() => button('作为项目组').click())
+    act(() => (document.querySelector('[role="checkbox"]') as HTMLButtonElement).click())
+    act(() => button('信任').click())
+    expect(onChoose).toHaveBeenLastCalledWith({ mode: 'group', trusted: true, memberPaths: ['/D:/code/api', 'D:\\code\\web'] })
   })
 
   it('显示父目录内的相对路径', () => {

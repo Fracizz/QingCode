@@ -209,7 +209,7 @@ function Body({
         </h2>
         <button
           type="button"
-          className="qn-button-subtle flex shrink-0 items-center gap-1 px-2 py-1 text-ui-sm"
+          className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1"
           disabled={busy || reportLoading || (!ready && agent !== 'codex' && !opened)}
           onClick={() => void refreshManually()}
         >

@@ -13,6 +13,7 @@ import {
 } from '../shared/backendApi'
 import { isTargetNote } from '../shared/targetNote'
 import { withFileMutation, writeFileAtomically } from './fileMutation'
+import { parseTargetProxy } from './targetProxy'
 import { parseAgentProjectAccess } from './targetInput'
 
 const TARGETS_FILE = 'targets.json'
@@ -39,6 +40,8 @@ function parseSshTarget(x: unknown): SshTarget | null {
   if (!auth) return null
   const direct = parseSshDirect(x.direct)
   const agentProjects = parseAgentProjectAccess(x.agentProjects)
+  const proxy = parseTargetProxy(x.proxy)
+  if (x.proxy !== undefined && !proxy) return null
   const note = isTargetNote(x.note) ? x.note.trim() : ''
   // 只保留已知字段，避免把旧版本残留的密码写回磁盘。
   return {
@@ -50,6 +53,7 @@ function parseSshTarget(x: unknown): SshTarget | null {
     port: x.port,
     username: x.username,
     auth,
+    ...(proxy ? { proxy } : {}),
     ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
     ...(typeof x.autoConnectOnStartup === 'boolean' ? { autoConnectOnStartup: x.autoConnectOnStartup } : {}),
     ...(direct ? { direct } : {}),
@@ -88,11 +92,14 @@ function parseDirectTarget(x: unknown): DirectTarget | null {
   if (typeof x.name !== 'string' || typeof x.host !== 'string') return null
   if (typeof x.port !== 'number' || !Number.isInteger(x.port)) return null
   if (typeof x.fingerprint !== 'string' || !FINGERPRINT.test(x.fingerprint)) return null
+  const proxy = parseTargetProxy(x.proxy)
+  if (x.proxy !== undefined && !proxy) return null
   const note = isTargetNote(x.note) ? x.note.trim() : ''
   // token 只在 secrets 里，白名单重建避免写回磁盘。
   return {
     id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint,
     ...(note ? { note } : {}),
+    ...(proxy ? { proxy } : {}),
     ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
   }
 }
@@ -139,6 +146,7 @@ export function upsertTarget(
     id,
     kind: 'ssh',
     name: input.name,
+    ...(input.proxy ? { proxy: input.proxy } : {}),
     ...(note ? { note } : {}),
     host: input.host,
     port: input.port,
@@ -169,6 +177,7 @@ export function upsertDirectTarget(
     id,
     kind: 'direct',
     name: input.name,
+    ...(input.proxy ? { proxy: input.proxy } : {}),
     ...(note ? { note } : {}),
     host: input.host,
     port: input.port,

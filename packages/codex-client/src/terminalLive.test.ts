@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { TerminalChatReadParams, TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { createTerminalChat, type TerminalChatState } from './terminalChat'
-import { readTerminalPanel, replyFrame } from './terminalLive'
+import { matchesSentPrompt, readTerminalPanel, replyFrame } from './terminalLive'
 
 const rule = '─'.repeat(40)
 const prompt = [rule, '❯ ', rule]
@@ -268,4 +268,14 @@ it('状态仍为运行中时弹出审批，聊天立即提示并暂停发送，�
   expect(f.state()).toMatchObject({ working: true, blocked: false })
   expect(f.state().panel).toBeUndefined()
   f.chat.dispose()
+})
+
+it('退回输入框的消息按图片张数、编号和正文核对，窄屏折行不影响', () => {
+  const sent = (text: string, imageCount?: number) => ({ id: 'u', kind: 'user', text, ...(imageCount ? { imageCount } : {}) }) as const
+  expect(matchesSentPrompt('[Image #1]', sent('[Image #1]', 1))).toBe(true)
+  expect(matchesSentPrompt('[Image #1] [Image\n  #2] 看这两张', sent('[Image #1] [Image #2] 看这两张', 2))).toBe(true)
+  expect(matchesSentPrompt('继续', sent('继续'))).toBe(true)
+  expect(matchesSentPrompt('[Image #2]', sent('[Image #1]', 1))).toBe(false)
+  expect(matchesSentPrompt('[Image #1] [Image #2]', sent('[Image #1]', 1))).toBe(false)
+  expect(matchesSentPrompt('看图', sent('看图', 1))).toBe(false)
 })

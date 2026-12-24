@@ -1,6 +1,7 @@
 /** qingcode/* 请求与通知用到的 SDK 数据转换（纯函数）。 */
 import type { BackgroundTask } from '@qn/protocol'
 import { asRecord, finite, scalarText, type Json } from '../agentV2'
+import { redact } from '../log'
 
 export interface SlashCommandInfo {
   name: string
@@ -11,6 +12,23 @@ export interface SlashCommandInfo {
 /** Claude 账号和提供方认证由用户在官方程序处理。 */
 export function isClaudeAuthCommand(text: string): boolean {
   return /^\s*\/(?:login|logout|setup-token|setup-bedrock|setup-vertex)(?:\s|$)/i.test(text)
+}
+
+/** 这些命令会让 CLI 换用新的会话 ID，QingCode 的对话仍指向原会话，之后的消息会丢失。 */
+export function isClaudeResetCommand(text: string): boolean {
+  return /^\s*\/(?:clear|reset|new)(?:\s|$)/i.test(text)
+}
+
+/** SDK 只以系统消息说明、不会出现在回复里的情况，与 pi 的会话提示同样展示。 */
+export function sessionNotice(message: Json): { itemId: string; text: string; tone: 'info' | 'warning' } | null {
+  if (message.type !== 'system') return null
+  const refusal = message.subtype === 'model_refusal_fallback' || message.subtype === 'model_refusal_no_fallback'
+  // info 级只在 CLI 的完整记录模式里显示，不打扰用户。
+  if (!refusal && (message.subtype !== 'informational' || message.level === 'info')) return null
+  const text = redact(scalarText(message.content).trim())
+  const id = scalarText(message.tool_use_id) || scalarText(message.uuid)
+  if (!text || !id) return null
+  return { itemId: `claude-notice-${id}`, text, tone: refusal || message.level === 'warning' ? 'warning' : 'info' }
 }
 
 export interface RewindResponse {

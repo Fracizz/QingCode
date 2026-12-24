@@ -44,8 +44,9 @@ export function webCookie(token: string | null, origin: string): string {
 
 export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, path: string, root: string): Promise<void> {
   const asset = path === '/web/' ? 'index.html' : path.slice('/web/'.length)
+  const isRootAsset = ['manifest.webmanifest', 'icon.png', 'icon-home.png', 'push-sw.js'].includes(asset)
   const isBundleAsset = /^assets\/[\w-]+\.(?:js|css|png)$/.test(asset)
-  if (path !== '/web' && path !== '/web/' && asset !== 'manifest.webmanifest' && asset !== 'icon.png' && asset !== 'push-sw.js' && !isBundleAsset) {
+  if (path !== '/web' && path !== '/web/' && !isRootAsset && !isBundleAsset) {
     return sendError(res, 404, 'not_found', '手机网关路由不存在')
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {

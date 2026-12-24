@@ -111,7 +111,7 @@ export function useScheduleSync(): void {
 export function openScheduleCenter(): void {
   const expanded = isTerminalDockExpanded()
   if (useDock.getState().view === 'schedules' && !expanded) return
-  transitionLayout('view', () => {
+  transitionLayout('content', () => {
     if (expanded) useTerminalDock.getState().close()
     useDock.getState().setView('schedules')
   })

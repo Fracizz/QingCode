@@ -405,7 +405,8 @@ describe('codex api', () => {
       },
     } as unknown as CodexRpcLike
     expect((await listSkills(rpc, '/a')).map((s) => s.name)).toEqual(['x', 'y'])
-    expect(seen).toEqual([{ cwds: ['/a'] }])
+    await listSkills(rpc, '/a', true)
+    expect(seen).toEqual([{ cwds: ['/a'] }, { cwds: ['/a'], forceReload: true }])
   })
 })
 

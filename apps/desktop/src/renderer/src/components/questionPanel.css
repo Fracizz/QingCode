@@ -16,11 +16,56 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 2px 14px 12px;
+    scroll-padding-bottom: 12px;
     /* 内容超出时在操作区上方淡出，代替分隔线。末尾的内边距保证滚到底后文字完整。 */
     mask-image: linear-gradient(to top, transparent, #000 12px);
   }
 
   [data-question-body] > .qn-question-actions {
+    flex-shrink: 0;
+    margin-top: 0;
+    padding: 0 14px 10px;
+  }
+}
+
+/*
+ * 手机在提问面板里打字且键盘弹起时，把输入框、运行状态等让出的高度都给面板，提交按钮固定在键盘上方。
+ * 键盘收起后高度恢复，这些区域随之回来。
+ */
+@container (height < 640px) {
+  .qn-chat-surface:has(> [data-question-panel] :is(input, textarea):focus) > :is(
+    .qn-run-strip, .qn-queue, .qn-chat-notices, .qn-approval-dock, .qn-composer-footer
+  ),
+  .qn-chat-surface:has(> [data-question-panel] :is(input, textarea):focus) :is(.qn-status-dock, .qn-chat-float-actions) {
+    display: none;
+  }
+  .qn-chat-surface > [data-question-panel]:has(:is(input, textarea):focus) {
+    /* 消息区被压到只剩内边距时会向下溢出，面板盖在上面。 */
+    position: relative;
+    z-index: 1;
+    /* 顶栏叠在对话区上方，留出它的高度。 */
+    max-height: calc(100cqh - 68px);
+    flex-shrink: 0;
+    padding-bottom: 10px;
+  }
+}
+/* 展开后放得下固定的操作区；横屏等高度过小时仍整体滚动。 */
+@container (320px <= height < 500px) {
+  [data-question-panel]:has(:is(input, textarea):focus) [data-question-body]:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
+  [data-question-panel]:has(:is(input, textarea):focus) .qn-question-fields {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 2px 14px 12px;
+    scroll-padding-bottom: 12px;
+    mask-image: linear-gradient(to top, transparent, #000 12px);
+  }
+  [data-question-panel]:has(:is(input, textarea):focus) .qn-question-actions {
     flex-shrink: 0;
     margin-top: 0;
     padding: 0 14px 10px;

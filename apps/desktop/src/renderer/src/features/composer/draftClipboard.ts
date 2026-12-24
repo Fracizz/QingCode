@@ -82,7 +82,7 @@ export async function copySentMessage(targetId: string, text: string, images: re
   return written || copyText(value)
 }
 
-function imageFile(src: string, name: string): File | null {
+export function imageFile(src: string, name: string): File | null {
   const match = /^data:(image\/[^;,]+);base64,(.+)$/s.exec(src)
   if (!match) return null
   try {

@@ -1,6 +1,6 @@
 import { asyncQuestionReply, parseAsyncQuestions, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
 import { expect, it } from 'vitest'
-import { approvalAttentionKey, deliveryTurnKey, listedChanges, turnDelivery, unansweredDeliveryQuestions } from './turnDeliveryModel'
+import { approvalAttentionKey, createConversationDelivery, listedChanges, turnDelivery, unansweredDeliveryQuestions } from './turnDeliveryModel'
 
 function turn(id: string, itemIds: string[]): TurnMeta {
   return { id, itemIds, startedAtMs: null, durationMs: null }
@@ -70,12 +70,36 @@ it('有一处改动没记录到内容时不给出不完整的差异，行号只�
   expect(files(change('one', 'c.ts', 'completed', 'x', 'update', true), change('two', 'c.ts', 'completed', 'y'))[0]).not.toHaveProperty('numbered')
 })
 
-it('用开启本轮的消息标识轮次', () => {
-  const view = thread([], [turn('previous', ['ask-1', 'edit']), turn('latest', ['ask-2'])])
-  expect(deliveryTurnKey(view)).toBe('ask-2')
-  expect(deliveryTurnKey({ ...view, status: 'running', activeTurnId: 'previous' })).toBe('ask-1')
-  expect(deliveryTurnKey({ ...view, status: 'running' })).toBeUndefined()
-  expect(deliveryTurnKey(undefined)).toBeUndefined()
+it('对话汇总合并各轮文件，验证只取最近有结果的一轮，新一轮没有记录时不清空', () => {
+  const read = (items: ItemView[], turns: TurnMeta[], running = false) => {
+    const view = thread(items, turns)
+    const { files, checks } = createConversationDelivery()(running ? { ...view, status: 'running', activeTurnId: turns.at(-1)!.id } : view, '/repo')
+    return [files.map(({ path, kind }) => `${path}:${kind}`), checks.map(({ label, status }) => `${label}:${status}`)]
+  }
+  const items = [
+    change('new', 'a.ts', 'completed', '+a', 'add'), command('old-check', 'pnpm lint', 'failed', 1), command('stale', 'pnpm build', 'inProgress', null),
+    change('edit', 'a.ts'), change('other', 'b.ts'), command('check', 'pnpm test'),
+    { id: 'ask', kind: 'user', text: '提交' } as ItemView,
+  ]
+  const turns = [turn('one', ['new', 'old-check', 'stale']), turn('two', ['edit', 'other', 'check']), turn('three', ['ask'])]
+  expect(read(items, turns)).toEqual([['/repo/b.ts:update', '/repo/a.ts:add'], ['pnpm test:passed']])
+  expect(read(items, turns, true)).toEqual(read(items, turns))
+  // 服务端还没给出新轮次的内容。
+  expect(read(items.slice(0, 6), [...turns.slice(0, 2), turn('three', [])], true)).toEqual(read(items, turns))
+  expect(read([items[2]!, items[6]!], [turn('one', ['stale']), turn('three', ['ask'])])).toEqual([[], []])
+  expect(read([items[0]!, command('rm', 'rm a.ts')], [turn('one', ['new']), turn('two', ['rm'])])).toEqual([[], []])
+})
+
+it('流式回复更新时沿用上次的对话汇总，相关条目变化后重新计算', () => {
+  const summarize = createConversationDelivery()
+  const edited = change('edit', 'a.ts')
+  const reply = (text: string, streaming = true): ItemView => ({ id: 'reply', kind: 'agent', text, streaming })
+  const view = (...items: ItemView[]) => thread(items, [turn('round', items.map(({ id }) => id))])
+  const first = summarize(view(edited, reply('a')), '/repo')
+  expect(summarize(view(edited, reply('ab')), '/repo')).toBe(first)
+  expect(summarize(view(edited, reply('ab', false)), '/repo')).not.toBe(first)
+  expect(summarize(view(edited, change('more', 'b.ts')), '/repo').files).toHaveLength(2)
+  expect(summarize(undefined, '/repo').files).toEqual([])
 })
 
 it('只展示可识别的验证，区分目录并保留同一命令重跑后的状态', () => {

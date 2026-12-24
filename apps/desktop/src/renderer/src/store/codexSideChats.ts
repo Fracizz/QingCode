@@ -13,7 +13,8 @@ import { threadKey } from '../lib/threads'
 import { transitionLayout } from '../lib/viewTransition'
 import { useModels } from './models'
 import {
-  currentChatKey, currentSideChat, currentThreads, isOpeningChat, newSideChat, parentAddress, pendingSendKey, sidePromotionBlock,
+  activeSideKey, currentChatKey, currentSideChat, currentSideKey, currentThreads, isBlankSide, isOpeningChat, newSideChat, nextSideKey, parentAddress, pendingSendKey,
+  showSideState, sideKeysOf, sideOwnerKey, sidePromotionBlock,
   type ChatAddress, type CodexState, type CodexStore, type PendingSend, type SideChatState,
   type TargetSession,
 } from './codexState'
@@ -107,19 +108,48 @@ export function createCodexSideChats({ get, set }: CodexStore, {
 
   function forgetSideBranch(side: SideChatState): void {
     if (!side.forked || !side.threadId) return
-    const parentKey = threadKey(side.agent, side.parentThreadId)
-    const prefs = useThreadPrefs.getState()
-    if (prefs.byTarget[side.targetId]?.sideBranches?.[parentKey] === side.threadId) prefs.setSideBranch(side.targetId, parentKey, null)
+    useThreadPrefs.getState().removeSideBranch(side.targetId, threadKey(side.agent, side.parentThreadId), side.threadId)
   }
 
-  function dropSide(key: string, side: SideChatState): void {
+  /** 卸下侧聊并选中相邻的一个。showNext 表示面板保持展开，由相邻侧聊接着显示。 */
+  function dropSide(key: string, side: SideChatState, showNext = false): void {
     if (!side.forked) forgetSideTranscript(side)
     forgetSideBranch(side)
     set((state) => {
+      const ownerKey = sideOwnerKey(key)
+      const keys = sideKeysOf(state, ownerKey)
+      const index = keys.indexOf(key)
       const sideChats = { ...state.sideChats }
       delete sideChats[key]
-      return { sideChats }
+      if (activeSideKey(state, ownerKey) !== key) return { sideChats }
+      const { [ownerKey]: _dropped, ...activeSides } = state.activeSides
+      const next = keys[index + 1] ?? keys[index - 1]
+      if (!next) return { sideChats, activeSides }
+      return showNext && state.sideChats[key]?.open ? showSideState({ sideChats, activeSides }, next)
+        : { sideChats, activeSides: { ...activeSides, [ownerKey]: next } }
     })
+  }
+
+  /** 接回的持久分支等到首次显示时才读取历史。 */
+  function resumeShownSide(): void {
+    const key = currentSideKey(get())
+    const side = get().sideChats[key]
+    if (side?.open && side.restoring && !side.busy && side.threadId) void resumeForkedSide(key, { ...side, threadId: side.threadId })
+  }
+
+  function showSide(key: string): void {
+    const show = () => {
+      set((state) => {
+        const side = state.sideChats[key]
+        const parent = side && parentAddress(side)
+        if (!parent || side.ending || isOpeningChat(state, parent) || state.threadChanges.has(pendingSendKey(parent))) return state
+        return showSideState(state, key)
+      })
+      resumeShownSide()
+    }
+    // 面板已展开时只是换内容，不需要布局过渡。
+    if (sideKeysOf(get(), sideOwnerKey(key)).some((item) => get().sideChats[item]?.open)) show()
+    else transitionLayout('side-chat', show)
   }
 
   function sideHasWork(side: SideChatState): boolean {
@@ -159,7 +189,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     })
     if (forked) {
       // 侧聊状态只在内存，记下分支以便重启后接回同一个侧聊。
-      useThreadPrefs.getState().setSideBranch(side.targetId, threadKey(side.agent, side.parentThreadId), thread.id)
+      useThreadPrefs.getState().addSideBranch(side.targetId, threadKey(side.agent, side.parentThreadId), thread.id)
       void get().refreshThreads({ targetId: side.targetId, cwd: side.cwd })
     }
     return { threadId: thread.id, inheritedContext, forked }
@@ -194,52 +224,69 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     }
   }
 
-  /** 内存里没有侧聊时，按本机记录接回上次挂着的持久分支（例如重启之后）。 */
-  function savedSideBranch(state: CodexState, chat: ChatAddress, cwd: string | null): SideChatState | undefined {
-    if (!usesPersistentSideFork(chat.agent)) return undefined
-    const branch = useThreadPrefs.getState().byTarget[chat.targetId]?.sideBranches?.[threadKey(chat.agent, chat.threadId)]
-    if (!branch || branch === chat.threadId) return undefined
-    // 同一分支已挂在别处（例如同一主聊在另一个项目目录下打开）时不重复接回。
-    if (Object.values(state.sideChats).some((side) => side.targetId === chat.targetId && side.agent === chat.agent && side.threadId === branch)) {
-      return undefined
-    }
-    return {
-      ...newSideChat(chat, cwd),
-      threadId: branch, forked: true, inheritedContext: true, expired: true, restoring: true,
-    }
+  /** 内存里没有侧聊时，按本机记录接回上次挂着的持久分支（例如重启之后），逐个显示时再读取历史。 */
+  function restoreSavedSides(chat: ChatAddress, ownerKey: string, cwd: string | null): void {
+    if (!usesPersistentSideFork(chat.agent) || sideKeysOf(get(), ownerKey).length) return
+    const branches = useThreadPrefs.getState().byTarget[chat.targetId]?.sideBranches?.[threadKey(chat.agent, chat.threadId)] ?? []
+    set((state) => {
+      const sideChats = { ...state.sideChats }
+      for (const branch of branches) {
+        // 同一分支已挂在别处（例如同一主聊在另一个项目目录下打开）时不重复接回。
+        if (branch === chat.threadId || Object.values(sideChats).some((side) =>
+          side.targetId === chat.targetId && side.agent === chat.agent && side.threadId === branch)) continue
+        sideChats[nextSideKey({ sideChats }, ownerKey)] = {
+          ...newSideChat(chat, cwd),
+          threadId: branch, forked: true, inheritedContext: true, expired: true, restoring: true,
+        }
+      }
+      return { sideChats }
+    })
   }
 
-  const actions: Pick<CodexState, 'openSideChat' | 'toggleSideChat' | 'addSideAnnotation' | 'editSideAnnotation' | 'removeSideAnnotation' |
+  /** 当前主聊可以打开侧聊时返回其地址、键和工作目录。 */
+  function sideParent() {
+    const state = get()
+    // 侧聊沿用主聊的 Agent；不提供对话的 Agent（如 Claude）没有侧聊。
+    if (!state.currentTargetId || !state.currentThreadId || !agentChatEnabled(state.currentAgent, useSettings.getState().settings.agents[state.currentTargetId]?.[state.currentAgent])) return null
+    const chat = { targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId }
+    if (isOpeningChat(state, chat) || state.threadChanges.has(pendingSendKey(chat))) return null
+    const parent = currentThreads(state).find((thread) => thread.id === chat.threadId && thread.agent === chat.agent)
+    return { chat, ownerKey: currentChatKey(state), cwd: parent?.cwd || state.currentCwd }
+  }
+
+  const actions: Pick<CodexState, 'openSideChat' | 'addSideChat' | 'selectSideChat' | 'toggleSideChat' | 'addSideAnnotation' | 'editSideAnnotation' | 'removeSideAnnotation' |
     'sendSide' | 'setSideDraft' | 'updateSideDraft' | 'clearSideError' | 'closeSideChat' | 'restartSideChat' | 'endSideChat' | 'interruptSide' |
     'promoteSideChat'> = {
-    openSideChat: (quote) => {
+    openSideChat: (quote, threadId) => {
+      const parent = sideParent()
+      if (!parent) return
+      const { chat, ownerKey, cwd } = parent
+      restoreSavedSides(chat, ownerKey, cwd)
+      const wanted = threadId && sideKeysOf(get(), ownerKey).find((key) => get().sideChats[key]?.threadId === threadId)
+      const key = wanted || currentSideKey(get())
+      if (get().sideChats[key]?.ending) return
+      set((state) => {
+        const side = state.sideChats[key] ?? newSideChat(chat, cwd)
+        const annotations = quote?.trim() ? [...side.annotations, sideAnnotation(quote)] : side.annotations
+        return { sideChats: { ...state.sideChats, [key]: { ...side, annotations } } }
+      })
+      showSide(key)
+    },
+
+    addSideChat: () => {
+      const parent = sideParent()
+      if (!parent) return
+      const { chat, ownerKey, cwd } = parent
+      restoreSavedSides(chat, ownerKey, cwd)
+      const blank = sideKeysOf(get(), ownerKey).find((key) => isBlankSide(get().sideChats[key]!))
+      const key = blank ?? nextSideKey(get(), ownerKey)
+      if (!blank) set((state) => ({ sideChats: { ...state.sideChats, [key]: newSideChat(chat, cwd) } }))
+      showSide(key)
+    },
+
+    selectSideChat: (key) => {
       const state = get()
-      // 侧聊沿用主聊的 Agent；不提供对话的 Agent（如 Claude）没有侧聊。
-      if (!state.currentTargetId || !state.currentThreadId || !agentChatEnabled(state.currentAgent, useSettings.getState().settings.agents[state.currentTargetId]?.[state.currentAgent])) return
-      const chat = { targetId: state.currentTargetId, agent: state.currentAgent, threadId: state.currentThreadId }
-      if (isOpeningChat(state, chat) || state.threadChanges.has(pendingSendKey(chat))) return
-      const key = currentChatKey(state)
-      const parent = currentThreads(state).find((thread) => thread.id === state.currentThreadId && thread.agent === state.currentAgent)
-      const existing = state.sideChats[key]
-      const cwd = parent?.cwd || state.currentCwd
-      const restored = existing ? undefined : savedSideBranch(state, chat, cwd)
-      const side = existing ?? restored ?? newSideChat(chat, cwd)
-      if (side.ending) return
-      const show = () => set((latest) => {
-        const current = latest.sideChats[key] ?? side
-        if (current.ending || isOpeningChat(latest, chat) || latest.threadChanges.has(pendingSendKey(chat))) return latest
-        const annotations = quote?.trim() ? [...current.annotations, sideAnnotation(quote)] : current.annotations
-        return { sideChats: { ...latest.sideChats, [key]: { ...current, open: true, annotations } } }
-      })
-      const resume = () => {
-        const current = get().sideChats[key]
-        if (restored && current?.restoring && current.threadId) void resumeForkedSide(key, { ...current, threadId: current.threadId })
-      }
-      if (side.open) show()
-      else transitionLayout('side-chat', () => {
-        show()
-        resume()
-      })
+      if (state.sideChats[key] && sideOwnerKey(key) === currentChatKey(state)) showSide(key)
     },
 
     toggleSideChat: () => {
@@ -253,14 +300,14 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const state = get()
       const side = currentSideChat(state)
       if (side && !side.ending && quote.trim()) {
-        patchSide(currentChatKey(state), { annotations: [...side.annotations, sideAnnotation(quote, comment)] })
+        patchSide(currentSideKey(state), { annotations: [...side.annotations, sideAnnotation(quote, comment)] })
       }
     },
     editSideAnnotation: (id, quote) => {
       const state = get()
       const side = currentSideChat(state)
       if (side && !side.busy) {
-        patchSide(currentChatKey(state), {
+        patchSide(currentSideKey(state), {
           annotations: side.annotations.map((annotation) => annotation.id === id ? { ...annotation, quote } : annotation),
         })
       }
@@ -269,13 +316,13 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const state = get()
       const side = currentSideChat(state)
       if (side && !side.busy) {
-        patchSide(currentChatKey(state), { annotations: side.annotations.filter((annotation) => annotation.id !== id) })
+        patchSide(currentSideKey(state), { annotations: side.annotations.filter((annotation) => annotation.id !== id) })
       }
     },
 
     sendSide: async (text, mode, knownSkills = []) => {
       const state = get()
-      const key = currentChatKey(state)
+      const key = currentSideKey(state)
       const side = state.sideChats[key]
       if (!side || side.busy || side.expired || isOpeningChat(state, parentAddress(side)) ||
         state.threadChanges.has(pendingSendKey(parentAddress(side)))) return false
@@ -348,16 +395,16 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       }
     },
 
-    setSideDraft: (draft) => patchSide(currentChatKey(get()), { draft }),
+    setSideDraft: (draft) => patchSide(currentSideKey(get()), { draft }),
     updateSideDraft: (key, draftId, update) => set((state) => {
       const side = state.sideChats[key]
       if (!side || side.draftId !== draftId) return state
       return { sideChats: { ...state.sideChats, [key]: { ...side, ...update(side) } } }
     }),
-    clearSideError: () => patchSide(currentChatKey(get()), { error: null }),
+    clearSideError: () => patchSide(currentSideKey(get()), { error: null }),
     closeSideChat: () => {
       const state = get()
-      const key = currentChatKey(state)
+      const key = currentSideKey(state)
       if (state.sideChats[key]?.open) transitionLayout('side-chat', () => patchSide(key, { open: false }))
     },
     restartSideChat: async () => {
@@ -365,7 +412,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const side = currentSideChat(state)
       if (!side?.expired || !side.threadId || side.busy || isOpeningChat(state, parentAddress(side)) ||
         state.threadChanges.has(pendingSendKey(parentAddress(side)))) return
-      const key = currentChatKey(state)
+      const key = currentSideKey(state)
       const oldKey = pendingSendKey({ ...side, threadId: side.threadId })
       if (submitting.has(oldKey)) return
       if (side.forked) {
@@ -403,7 +450,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     },
     endSideChat: async (discardUnsent = false, branch = 'keep') => {
       const state = get()
-      const key = currentChatKey(state)
+      const key = currentSideKey(state)
       const side = state.sideChats[key]
       if (!side || state.threadChanges.has(pendingSendKey(parentAddress(side)))) return
       const { targetId, agent, threadId } = side
@@ -448,7 +495,8 @@ export function createCodexSideChats({ get, set }: CodexStore, {
           })
           markThreadUnread(targetId, agent, chat.threadId, false)
         }
-        dropSide(key, side)
+        dropSide(key, side, true)
+        resumeShownSide()
         ended = true
       } catch (err) {
         if (chat) pausePending(chat, t('结束侧聊失败，队列已暂停'))
@@ -467,7 +515,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
 
     promoteSideChat: async () => {
       const state = get()
-      const key = currentChatKey(state)
+      const key = currentSideKey(state)
       const side = state.sideChats[key]
       if (!side?.threadId || sidePromotionBlock(side) || state.threadChanges.has(pendingSendKey(parentAddress(side)))) return false
       const { targetId, agent, threadId } = side
@@ -481,7 +529,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
     },
 
     interruptSide: async () => {
-      const key = currentChatKey(get())
+      const key = currentSideKey(get())
       const side = get().sideChats[key]
       if (side?.threadId) await interruptFor(side.targetId, side.agent, side.threadId, (error) => {
         if (get().sideChats[key]?.threadId === side.threadId) patchSide(key, { error })
@@ -490,5 +538,5 @@ export function createCodexSideChats({ get, set }: CodexStore, {
 
   }
 
-  return { actions, patchSide, expireSides, dropSide, sideHasWork }
+  return { actions, patchSide, expireSides, dropSide, sideHasWork, restoreSavedSides }
 }

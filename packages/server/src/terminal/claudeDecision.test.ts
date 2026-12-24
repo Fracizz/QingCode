@@ -138,3 +138,35 @@ it.each([
   menu.observe(trustMenu.replace(from, to))
   expect(menu.menuOpen).toBe(false)
 })
+
+const switchMenu = (setting: 'model' | 'effort', target: string) => [
+  '\x1b[33m' + '─'.repeat(104), setting === 'model' ? 'Switch model?' : 'Change effort level?', '\x1b[2mYour next response will be slower and use more tokens\x1b[m', '',
+  `This conversation is cached for the current ${setting === 'model' ? 'model' : 'effort level'}. Switching to \x1b[1m${target}\x1b[22m means the full`, 'history gets re-read.', '',
+  `\x1b[94m❯ 1. Yes, switch to ${target}\x1b[m`, '  2. No, go back', '', 'enter to confirm · esc to cancel\x1b[?25h'].join('\r\n')
+
+it.each([['model', 'Opus 5.6'], ['model', 'Opus 5.6 (1M context)'], ['effort', 'high']] as const)('重读历史确认框只接受两个编号，作答后关闭（%s %s）', (setting, target) => {
+  const menu = new ClaudeDecision()
+  // 正文里引用过同一段文字，或同一确认框重画过，都只看末尾。
+  menu.observe(switchMenu(setting, target))
+  for (const part of switchMenu(setting, target).match(/[^]{1,7}/gu)!) menu.observe(part)
+  expect(menu.current({ state: 'working', source: 'hook' }, 1)).toBeUndefined()
+  const gate = menu.current({ state: 'done', source: 'hook' }, 1)!
+  expect(gate).toEqual({ kind: 'menu', seq: 1 })
+  for (const value of ['cancel', '3', 'confirm', 'text:1']) expect(menu.consume(respond(value, 1), gate)).toBeUndefined()
+  expect(menu.consume(respond('2', 1), gate)?.toString()).toBe('2')
+  expect(menu.current(idle, 2)).toBeUndefined()
+})
+
+it.each([
+  ['边框没有重绘', switchMenu('model', 'Opus 5.6').replace(/─+/u, '旧正文'), true],
+  ['正文省略与原位置相同的字符', switchMenu('model', 'Opus 5.6').replace('Switch model', 'Swtch modl').replace('conversation', 'cnverstion').replace('response', 'rspose'), true],
+  ['选项缺字', switchMenu('model', 'Opus 5.6').replace('Yes, switch', 'Yes, swtch'), false],
+  ['两处目标不同', switchMenu('model', 'Opus 5.6').replace('Yes, switch to Opus 5.6', 'Yes, switch to Haiku 5.5'), false],
+  ['标题与内容不符', switchMenu('model', 'Opus 5.6').replace('Switch model?', 'Allow access?'), false],
+  ['未知强度', switchMenu('effort', 'auto'), false],
+  ['之后还有输出', switchMenu('model', 'Opus 5.6') + '\r\n❯ ', false],
+])('重读历史确认框按末尾完整内容识别：%s', (_, output, open) => {
+  const menu = new ClaudeDecision()
+  menu.observe(output)
+  expect(menu.menuOpen).toBe(open)
+})

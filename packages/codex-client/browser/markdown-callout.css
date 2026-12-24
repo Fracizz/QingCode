@@ -1,0 +1,44 @@
+/* 文件预览的提示框：类型由左侧色条和标题共同表示，不只靠颜色。 */
+.qn-callout {
+  --qn-callout-color: var(--color-qn-muted);
+  margin: 0.8rem 0;
+  padding: 0.6rem 0.9rem;
+  border-left: 3px solid var(--qn-callout-color);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--qn-callout-color) 9%, transparent);
+}
+
+.qn-callout[data-kind="tip"] { --qn-callout-color: var(--color-qn-ok); }
+.qn-callout[data-kind="important"] { --qn-callout-color: var(--color-qn-accent); }
+.qn-callout[data-kind="warning"] { --qn-callout-color: var(--color-qn-warn); }
+.qn-callout[data-kind="danger"] { --qn-callout-color: var(--color-qn-danger); }
+
+.qn-callout > .qn-callout-title {
+  margin: 0;
+  color: var(--color-qn-text);
+  font-weight: 600;
+}
+
+.qn-callout > .qn-callout-title + * { margin-top: 0.3rem; }
+.qn-callout > :last-child { margin-bottom: 0; }
+
+.qn-callout > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+}
+
+.qn-callout > summary::-webkit-details-marker { display: none; }
+
+.qn-callout > summary::before {
+  flex: none;
+  width: 0.4em;
+  height: 0.4em;
+  border: solid var(--color-qn-muted);
+  border-width: 0 1.5px 1.5px 0;
+  content: "";
+  transform: rotate(-45deg);
+}
+
+.qn-callout[open] > summary::before { transform: rotate(45deg); }

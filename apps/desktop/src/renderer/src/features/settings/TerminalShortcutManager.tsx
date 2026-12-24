@@ -355,7 +355,7 @@ export function TerminalShortcutManager({ initial, onClose }: { initial: Termina
               {dirty && (
                 <button type="button" className="qn-button-subtle" onClick={() => setDraft(terminalKeyDraft(item))}>{t('还原')}</button>
               )}
-              <button type="submit" form={formId} className="qn-button disabled:opacity-40" disabled={!dirty || !valid || conflict !== null}>
+              <button type="submit" form={formId} className="qn-button" disabled={!dirty || !valid || conflict !== null}>
                 {selected === NEW ? t('添加') : t('保存')}
               </button>
             </div>

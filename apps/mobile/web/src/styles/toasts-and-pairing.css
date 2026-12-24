@@ -33,7 +33,7 @@
   font-size: 13px;
   line-height: 1.5;
   pointer-events: auto;
-  animation: qn-toast-in 160ms ease-out;
+  animation: qn-toast-in var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-toast[data-tone="ok"] { color: var(--color-qn-ok); }

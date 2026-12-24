@@ -2,6 +2,19 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
+  '代理设置无效，请检查类型、主机和端口': 'Check the proxy type, host, and port.',
+  '代理连接超时': 'The proxy connection timed out.',
+  '代理在握手完成前断开连接': 'The proxy closed the connection during the handshake.',
+  'HTTP 代理响应头过大': 'HTTP proxy response headers are too large.',
+  'HTTP 代理要求认证，请使用免认证代理': 'The HTTP proxy requires authentication. Use a proxy that accepts unauthenticated connections.',
+  'HTTP CONNECT 失败：响应无效': 'HTTP CONNECT failed with an invalid response.',
+  'HTTP CONNECT 失败：{status}': 'HTTP CONNECT failed with status {status}.',
+  'SOCKS5 代理响应无效': 'Invalid SOCKS5 proxy response.',
+  'SOCKS5 代理不接受免认证连接': 'The SOCKS5 proxy does not accept unauthenticated connections.',
+  'SOCKS5 代理无法连接目标，错误码 {code}': 'The SOCKS5 proxy could not reach the target (code {code}).',
+  '目标主机或端口无效': 'Invalid target host or port.',
+  'TLS 握手前连接已断开': 'The connection closed before the TLS handshake completed.',
+  '直连目标不存在': 'Direct target not found.',
   '排队消息已变化，请刷新后重试。': 'The queue has changed. Refresh and try again.',
   '子代理记录已变化': 'The subagent transcript has changed.',
   '终端会话已变化，请重新连接': 'Terminal session changed. Reconnect to continue.',
@@ -353,11 +366,9 @@ export default {
   '未知手机终端操作': 'Unknown mobile terminal operation',
 
   // 桌面主进程（原生对话框、托盘与下载）
-  '选择旧版 QingCode 数据库': 'Select the legacy QingCode database',
   '选择离线插件包': 'Select an offline plugin package',
   '选择密码 CSV 文件': 'Select a password CSV file',
   'QingCode 插件包': 'QingCode plugin packages',
-  'SQLite 数据库': 'SQLite database',
   '选择 SSH 私钥文件': 'Select an SSH private key file',
   '私钥文件': 'Private key files',
   '所有文件': 'All files',
@@ -743,6 +754,7 @@ export default {
   // 引导、分支、压缩与状态栏
   '当前轮次已结束或切换，请重新发送': 'The turn ended or changed. Send again',
   '请在目标机的 Claude Code 中管理登录和认证': 'Manage sign-in and authentication in Claude Code on the target machine',
+  '请新建对话来清空上下文，原对话会保留': 'Start a new chat to clear the context. This chat is kept',
   '请选择已结束的对话轮次': 'Choose a finished turn',
   'Claude CLI 状态栏': 'Claude CLI status line',
   'Claude SDK 限额窗口': 'Claude SDK rate limit windows',  'claude.statusline.publish 需要配置目录': 'claude.statusline.publish requires a config directory',

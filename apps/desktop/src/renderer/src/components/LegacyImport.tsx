@@ -3,12 +3,12 @@ import { t, translateMessage } from '@qn/codex-client'
 import { useLegacy } from '../store/legacy'
 import { Checkbox, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
+/** 只在本机确有旧版数据时出现，导入完成或选择不再提示后不再显示，界面上没有其他导入入口。 */
 export function LegacyBanner() {
-  const detect = useLegacy((s) => s.defaultDetect)
-  const dismissed = useLegacy((s) => s.dismissed)
+  const detect = useLegacy((s) => s.detect)
   const open = useLegacy((s) => s.open)
   const dismiss = useLegacy((s) => s.dismiss)
-  if (!detect?.found || dismissed) return null
+  if (!detect) return null
   const total =
     detect.counts.connections + detect.counts.localProjects + detect.counts.sshProjects
   // 旧版是整宽横幅，挤占所有栏的高度；改成侧栏底部的小卡片，一次性提示不打断主流程。
@@ -24,7 +24,7 @@ export function LegacyBanner() {
         </IconButton>
       </div>
       {/* 一次性提示用次级按钮，不抢发送、新对话等主操作的视觉焦点。 */}
-      <button type="button" className="qn-button-subtle mt-2 w-full py-1 text-ui-sm" onClick={open}>
+      <button type="button" className="qn-button-subtle qn-button-sm mt-2 w-full" onClick={open}>
         {t('导入到新版本')}
       </button>
     </div>
@@ -34,14 +34,11 @@ export function LegacyBanner() {
 export function LegacyDialog() {
   const dialogOpen = useLegacy((s) => s.dialogOpen)
   const detect = useLegacy((s) => s.detect)
-  const path = useLegacy((s) => s.path)
   const includeSecrets = useLegacy((s) => s.includeSecrets)
   const busy = useLegacy((s) => s.busy)
   const error = useLegacy((s) => s.error)
   const result = useLegacy((s) => s.result)
-  const setPath = useLegacy((s) => s.setPath)
   const setIncludeSecrets = useLegacy((s) => s.setIncludeSecrets)
-  const pickFile = useLegacy((s) => s.pickFile)
   const runImport = useLegacy((s) => s.runImport)
   const close = useLegacy((s) => s.close)
 
@@ -67,47 +64,35 @@ export function LegacyDialog() {
       }
     >
       <div className="space-y-4">
-        <div>
-          <div className="mb-1 text-ui-sm text-qn-muted">{t('来源数据库')}</div>
-          <div className="flex gap-2">
-            <input
-              className="qn-input min-w-0 flex-1 font-mono text-ui-sm"
-              value={path}
-              disabled={busy}
-              placeholder={t('qingcode.db 路径')}
-              onChange={(event) => setPath(event.target.value)}
-            />
-            <button className="qn-button-subtle shrink-0" type="button" disabled={busy} onClick={() => void pickFile()}>
-              {t('另选文件')}
-            </button>
+        {/* 完成后旧数据已清理，只留结果。 */}
+        {!result && counts && <>
+          <div>
+            <div className="mb-1 text-ui-sm text-qn-muted">{t('来源数据库')}</div>
+            <div className="wrap-anywhere font-mono text-ui-sm text-qn-text">{detect.path}</div>
+            <p className="mt-1 text-ui-sm text-qn-muted">
+              {t('导入完成后会清理 Windows 上旧版的应用数据，包括未迁移的连接、项目记录和设置。')}
+            </p>
           </div>
-          <p className="mt-1 text-ui-sm text-qn-muted">
-            {t('导入完成后会清理 Windows 上旧版的应用数据，包括未迁移的连接、项目记录和设置。另选的备份文件会保留。')}
-          </p>
-        </div>
 
-        <div className="rounded-lg bg-qn-inset p-3">
-          <div className="mb-2 text-ui-sm text-qn-muted">{t('预览数量')}</div>
-          {counts ? (
+          <div className="rounded-lg bg-qn-inset p-3">
+            <div className="mb-2 text-ui-sm text-qn-muted">{t('预览数量')}</div>
             <div className="grid grid-cols-2 gap-2 text-ui-sm">
               <span>{t('SSH 连接：{count}', { count: counts.connections })}</span>
               <span>{t('本机项目：{count}', { count: counts.localProjects })}</span>
               <span>{t('远端项目：{count}', { count: counts.sshProjects })}</span>
               <span>{t('已保存密码：{count}', { count: counts.secrets })}</span>
             </div>
-          ) : (
-            <div className="text-ui-sm text-qn-muted">{busy ? t('正在检测…') : t('未检测到旧版数据')}</div>
-          )}
-        </div>
+          </div>
 
-        <div className="space-y-1">
-          <Checkbox checked={includeSecrets} onChange={setIncludeSecrets} disabled={busy}>
-            {t('同时导入已保存的密码 / 口令')}
-          </Checkbox>
-          <p className="pl-5 text-ui-sm leading-5 text-qn-muted">
-            {t('用本机系统加密重新保存（Windows DPAPI），不勾选则只导入连接与项目。')}
-          </p>
-        </div>
+          <div className="space-y-1">
+            <Checkbox checked={includeSecrets} onChange={setIncludeSecrets} disabled={busy}>
+              {t('同时导入已保存的密码 / 口令')}
+            </Checkbox>
+            <p className="pl-5 text-ui-sm leading-5 text-qn-muted">
+              {t('用本机系统加密重新保存（Windows DPAPI），不勾选则只导入连接与项目，旧密码会随旧版数据一起清理。')}
+            </p>
+          </div>
+        </>}
 
         {busy && <Spinner label={t('正在导入，请稍候…')} />}
         <ErrorNote message={error} onRetry={() => void runImport()} />
@@ -120,7 +105,7 @@ export function LegacyDialog() {
               <div>{t('有密码或口令未能导入，已保留旧数据以便重试。')}</div>
             )}
             {result.sourceCleanup === 'failed' && (
-              <div>{t('旧版应用数据未能全部清理。若有文件被占用，请关闭相关程序后重试导入。')}</div>
+              <div>{t('数据已导入。旧版应用数据未能全部清理，可能有文件被占用，不影响使用。')}</div>
             )}
             <div className="grid grid-cols-2 gap-1">
               <span>{t('连接：{count}', { count: result.imported.targets })}</span>

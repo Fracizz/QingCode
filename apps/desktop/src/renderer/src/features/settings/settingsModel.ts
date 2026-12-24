@@ -94,7 +94,8 @@ function sanitizeAgentPrefs(agent: SettingsAgentKind, raw: unknown): AgentPrefs 
     enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
   }
   if (agent === 'codex' && record.promptSuggestions === true) prefs.promptSuggestions = true
-  if (agent === 'codex' && record.backgroundTasks === true) prefs.backgroundTasks = true
+  // 默认开启，只保存用户关闭的选择。
+  if (agent === 'codex' && record.backgroundTasks === false) prefs.backgroundTasks = false
   // 缺省取该 Agent 的默认入口，只保存与默认不同的值。
   if (isAgentConversationMode(record.conversationMode) && AGENT_CAPABILITIES[agent].terminalMode
     && record.conversationMode !== DEFAULT_AGENT_CONVERSATION_MODES[agent]) prefs.conversationMode = record.conversationMode
@@ -509,9 +510,9 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'showTurnDelivery',
     section: 'appearance',
-    title: t('本轮交付卡片'),
-    description: t('主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本轮文件改动和验证结果。点卡片标题可收起。'),
-    keywords: ['本轮', '交付', '待处理', '后台任务', '文件改动', '验证', '布局', 'turn', 'delivery', 'background tasks', 'summary', 'verification', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    title: t('对话概览卡片'),
+    description: t('主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本次对话的文件改动和最近的验证结果。点卡片顶部可收起。'),
+    keywords: ['对话', '概览', '本轮', '交付', '待处理', '后台任务', '文件改动', '验证', '布局', 'conversation overview', 'turn', 'delivery', 'background tasks', 'summary', 'verification', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'sessionPreviewCount',
@@ -571,7 +572,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'terminalView',
     section: 'agents',
     title: t('Claude 对话模式'),
-    description: t('默认使用终端聊天。切换到终端时沿用同一个 CLI，SDK 使用独立的对话界面，可能单独计费。已打开的终端保持运行。'),
+    description: t('默认使用 SDK 对话。终端和终端聊天共用同一个官方 CLI。切换后已打开的终端保持运行。'),
     keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
   },
   {

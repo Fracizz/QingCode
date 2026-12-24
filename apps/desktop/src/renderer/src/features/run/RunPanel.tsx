@@ -291,7 +291,7 @@ function TrustedRunPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
             <div className="mt-2 flex justify-center gap-2">
               <button
                 type="button"
-                className="qn-button-subtle px-2 py-1 text-ui-sm"
+                className="qn-button-subtle qn-button-sm"
                 disabled={!canEdit}
                 onClick={() => setEditing({ config: createConfig(configs), isNew: true })}
               >
@@ -299,7 +299,7 @@ function TrustedRunPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
               </button>
               <button
                 type="button"
-                className="qn-button-subtle px-2 py-1 text-ui-sm"
+                className="qn-button-subtle qn-button-sm"
                 disabled={!canEdit}
                 onClick={() => setDiscoverOpen(true)}
               >
@@ -542,7 +542,7 @@ function DiscoveryPanel({
         </Checkbox>
         <button
           type="button"
-          className="qn-button ml-auto px-2 py-1 text-ui-sm"
+          className="qn-button qn-button-sm ml-auto"
           disabled={chosen.length === 0 || saving || disabled}
           onClick={() => void submit()}
         >

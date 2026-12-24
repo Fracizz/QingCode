@@ -301,7 +301,7 @@ export type TermErrorCode =
   /** term.write 单次超过 1 MiB 原始字节 */
   | 'term_input_too_large'
   | 'term_spawn_failed'
-  /** 同时存活的终端数达到上限 */
+  /** 旧版 daemon 限制同时存活的终端数时返回；新版不再限制，保留以兼容旧版 */
   | 'term_limit'
 
 export type TermBackend = 'python' | 'script' | 'conpty'

@@ -7,31 +7,27 @@ import { agentLabel, sessionKey } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
 import { friendlyError } from '../../lib/errors'
 import { threadKey } from '../../lib/threads'
-import { currentSideChat, currentThreads, useCodex } from '../../store/codex'
+import { currentChatKey, currentSideChat, currentThreads, sideChatStatus, sideKeysOf, useCodex } from '../../store/codex'
 import { isOpeningChat } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi } from '../../store/ui'
 import { ChatFindButton } from '../ChatFindButton'
 import { CHAT_TITLE_CLASS, ChatHeaderTools, ChatMainHeaderFrame } from '../ChatLayout'
+import { ChatWidthMenuGroup } from '../ChatWidthMenuGroup'
 import { LoadingIcon } from '../LoadingIcon'
 import { McpStatusDialog } from '../McpStatusDialog'
-import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tip } from '../primitives'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
 import { useSetting } from '../../features/settings/settingsStore'
-import { openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
+import { focusAgentConversation, openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
 import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
-import { useTerminalDock } from '../../features/terminal/dockState'
-
-const CHAT_WIDTH_OPTIONS = [
-  { value: 'default', label: t('默认') },
-  { value: 'wide', label: t('宽屏') },
-] as const
 
 /** 主区顶栏：所在项目、当前对话及状态，右侧提供对话操作。 */
-export function MainHeader({ subagents, previewOpen = false }: {
+export function MainHeader({ subagents, services, previewOpen = false }: {
   subagents?: ReactNode
+  services?: ReactNode
   previewOpen?: boolean
 }) {
   const projects = useProjects((s) => s.projects)
@@ -66,18 +62,16 @@ export function MainHeader({ subagents, previewOpen = false }: {
   const savedSideBranch = useThreadPrefs((s) => !!targetId && !!threadId && AGENT_CAPABILITIES[agent].sideChatFork === 'persistent'
     && !!s.byTarget[targetId]?.sideBranches?.[threadKey(agent, threadId)])
   const sideStatus = useCodex((s) => {
-    if (!side || sideVisible || side.restoring) return null
-    if (side.expired) return t('侧聊已结束')
-    if (!side.threadId) return null
-    const threads = s.sessions[sessionKey(side.targetId, side.agent)]?.state.threads
-    const status = threadDisplayStatus(threads, side.threadId)
-    return status === 'input' ? t('侧聊待回答') : status === 'pending' ? t('侧聊待审批')
-      : status === 'running' ? t('侧聊运行中') : null
+    if (!side || sideVisible) return null
+    const statuses = sideKeysOf(s, currentChatKey(s)).map((key) => sideChatStatus(s, s.sideChats[key]!))
+    // 任一侧聊需要处理都提示，展开后由切换条标出是哪一个。
+    const status = statuses.find((item) => item === 'input' || item === 'pending')
+    if (!status && side.expired && !side.restoring) return t('侧聊已结束')
+    // 运行中由侧栏所属主聊行尾的转圈提示，顶栏只标出需要处理的状态。
+    return status === 'input' ? t('侧聊待回答') : status === 'pending' ? t('侧聊待审批') : null
   })
   const threads = useCodex(currentThreads)
   const refreshThreads = useCodex((s) => s.refreshThreads)
-  const chatWidth = useUi((s) => s.chatWidth)
-  const setChatWidth = useUi((s) => s.setChatWidth)
   const key = threadId ? threadKey(agent, threadId) : null
   const localName = useThreadPrefs((s) => targetId && key ? s.byTarget[targetId]?.names[key] : undefined)
   const project = projects.find((item) => item.id === projectId && item.targetId === targetId && item.path === cwd)
@@ -130,10 +124,15 @@ export function MainHeader({ subagents, previewOpen = false }: {
     if (!side?.open) useCodex.getState().toggleSideChat()
   }
 
+  const addSideChat = () => {
+    if (previewOpen) closeBrowserPreview()
+    useCodex.getState().addSideChat()
+  }
+
   // 与侧栏右键菜单一致：会话已在终端运行时转过去，否则分出新会话在终端里继续，不与对话进程同写一个会话。
   const continueInTerminal = () => {
     if (!targetId || !cwd || !threadId) return
-    if (terminalLink) useTerminalDock.getState().focus({ targetId, cwd, termId: terminalLink.termId })
+    if (terminalLink) focusAgentConversation(targetId, cwd, agent, terminalLink.termId)
     else openAgentTerminal(targetId, cwd, terminalExited ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true }, title)
   }
 
@@ -167,11 +166,12 @@ export function MainHeader({ subagents, previewOpen = false }: {
           </span>
         </>
       )}
-      {/* 空闲是常态不必标出；定位由标题按钮承担，Agent 已在输入框标明，顶栏不再重复。 */}
-      {threadId && status !== 'idle' && <span role="status" className="shrink-0"><SessionStatusBadge status={status} /></span>}
+      {/* 定位由标题按钮承担，Agent 已在输入框标明，顶栏不再重复。 */}
+      {threadId && <SessionStatusBadge status={status} />}
       <div className="flex-1" />
       {subagents}
       {threadId && sideStatus && <span role="status" className="shrink-0 whitespace-nowrap text-ui-sm text-qn-muted @max-[28rem]:sr-only">{sideStatus}</span>}
+      {services}
       <ChatHeaderTools>
         {/* 侧聊可见时，从侧聊自己的顶栏收起。 */}
         {threadId && (side || savedSideBranch) && !sideVisible && (
@@ -183,12 +183,6 @@ export function MainHeader({ subagents, previewOpen = false }: {
             onClick={showSideChat}
           >
             <PanelRightOpen size={15} aria-hidden />
-          </IconButton>
-        )}
-        {/* 常驻在顶栏，与终端标签栏的「在对话中继续」对应，方便来回切换。 */}
-        {threadId && AGENT_CAPABILITIES[agent].terminalMode && (
-          <IconButton label={terminalLink ? t('转到终端') : t('在终端中继续')} tooltipSide="bottom" onClick={continueInTerminal}>
-            <SquareTerminal size={15} aria-hidden />
           </IconButton>
         )}
         <ChatFindButton />
@@ -215,9 +209,14 @@ export function MainHeader({ subagents, previewOpen = false }: {
                 {t('创建分支对话')}
               </MenuItem>
             )}
-            {threadId && !side && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={showSideChat}>
-              {t('开启侧边对话')}
+            {threadId && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={side ? addSideChat : showSideChat}>
+              {side ? t('新建侧边对话') : t('开启侧边对话')}
             </MenuItem>}
+            {threadId && AGENT_CAPABILITIES[agent].terminalMode && (
+              <MenuItem icon={<SquareTerminal size={14} />} onSelect={continueInTerminal}>
+                {terminalLink ? t('转到终端') : t('在终端中继续')}
+              </MenuItem>
+            )}
             <MenuSeparator />
             <MenuItem icon={<RotateCw size={14} />} onSelect={() => void refreshThreads()}>
               {t('刷新对话列表')}
@@ -231,21 +230,7 @@ export function MainHeader({ subagents, previewOpen = false }: {
             {mcpRpc && actionKey && <MenuItem icon={<Plug size={14} />} onSelect={() => setMcpOpen(actionKey)}>
               {t('MCP 服务状态')}
             </MenuItem>}
-            <MenuSeparator />
-            <MenuGroup aria-label={t('聊天宽度')}>
-              <MenuLabel>{t('聊天宽度')}</MenuLabel>
-              {CHAT_WIDTH_OPTIONS.map(({ value, label }) => (
-                <MenuItem
-                  key={value}
-                  role="menuitemradio"
-                  aria-checked={chatWidth === value}
-                  hint={chatWidth === value ? <Check size={14} aria-hidden /> : undefined}
-                  onSelect={() => setChatWidth(value)}
-                >
-                  {label}
-                </MenuItem>
-              ))}
-            </MenuGroup>
+            <ChatWidthMenuGroup />
           </MenuContent>
         </Menu>
       </ChatHeaderTools>

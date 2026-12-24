@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ItemView, TerminalChatState } from '@qn/codex-client'
-import { turnDelivery } from '../turnDelivery/turnDeliveryModel'
-import { terminalDelivery } from './terminalDelivery'
+import { createConversationDelivery, turnDelivery } from '../turnDelivery/turnDeliveryModel'
+import { terminalConversationDelivery, terminalDelivery } from './terminalDelivery'
 
 type State = NonNullable<Parameters<typeof terminalDelivery>[0]>
 const user = (id: string, extra: Partial<Extract<ItemView, { kind: 'user' }>> = {}): ItemView => ({ kind: 'user', id, text: id, ...extra })
@@ -34,6 +34,21 @@ describe('终端聊天的本轮范围', () => {
     expect(read(state(items, { submission: { item }, delivery: 'sending' }))).toEqual([[], []])
     expect(read(state(items, { submission: { item: { ...item, sendError: 'failed' } }, delivery: 'sending' }))).toEqual([['/repo/old.ts'], []])
   })
+})
+
+it('概览统计整个对话，新消息发出后不清空，已停下的旧命令不显示运行中', () => {
+  const all = (value: State) => {
+    const { files, checks } = createConversationDelivery()(terminalConversationDelivery(value).view, '/repo')
+    return [files.map(({ path }) => path), checks.map(({ status }) => status)]
+  }
+  const items = [user('old'), edit('old.ts'), command('stale', 'inProgress'), command('c', 'completed', 0), user('new'), edit('a.ts')]
+  expect(all(state(items))).toEqual([['/repo/a.ts', '/repo/old.ts'], ['passed']])
+  expect(all(state(items, { working: true }))).toEqual([['/repo/a.ts', '/repo/old.ts'], ['passed']])
+  expect(all(state(items, { submission: { item: { kind: 'user', id: 'sending', text: '继续' } }, delivery: 'sending' })))
+    .toEqual([['/repo/a.ts', '/repo/old.ts'], ['passed']])
+  expect(all(state([...items, command('now', 'inProgress')], { working: true }))[1]).toEqual(['running'])
+  expect(all(state([edit('a.ts')]))).toEqual([['/repo/a.ts'], []])
+  expect(terminalConversationDelivery(null).view.items).toEqual([])
 })
 
 it('命令改动的文件与编辑工具合并，同一文件只列一次', () => {

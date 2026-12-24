@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { asyncQuestionReply } from './asyncQuestions'
 import type { UserInput } from './codex-types'
 import { itemViewFromRaw, userItemFromInput } from './conversationItems'
-import { joinDraftQuotes, sentMessageParts, splitDraftQuotes, splitSentInlineCode } from './sentMessage'
+import { joinDraftQuotes, sentMessageParts, splitDraftQuotes, splitSentInlineCode, terminalSkillMessage } from './sentMessage'
 
 it('已提交的多题回答按原始对应关系显示，答案可有多个段落或包含引用', () => {
   const reply = asyncQuestionReply([
@@ -32,6 +32,17 @@ it('旧消息识别多条引用和评论，保留代码缩进、空行与后续�
     { kind: 'text', text: '请一起检查\n\n> 正文中的引用' },
   ])
   expect(sentMessageParts('命令：\n> echo 1', [])).toEqual([{ kind: 'text', text: '命令：\n> echo 1' }])
+})
+
+it('终端技能的引用接在参数后面，未知命令和放不下引用的旧服务不当技能提交', () => {
+  const skill = { name: 'deploy', description: '', scope: 'user' as const }
+  const skills = [{ ...skill, multilineArgs: true as const }]
+  const quotes = [{ quote: '/原文', comment: '看这里' }]
+  expect(terminalSkillMessage('/deploy ', quotes, skills)).toBe('/deploy > /原文\n看这里')
+  expect(terminalSkillMessage('/deploy all', quotes, skills)).toBe('/deploy all\n\n> /原文\n看这里')
+  expect(terminalSkillMessage('/deploy all', [], skills)).toBe('/deploy all')
+  expect(terminalSkillMessage('/unknown', quotes, skills)).toBeUndefined()
+  expect(terminalSkillMessage('/deploy all', quotes, [skill])).toBeUndefined()
 })
 
 it('保留不成对的反引号并识别成对的行内代码', () => {

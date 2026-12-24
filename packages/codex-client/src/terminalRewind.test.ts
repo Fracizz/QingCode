@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
-import { closeTerminalRewind, matchesRewindMessage, terminalRewindMenu, terminalRewindStep, terminalRewindWalk } from './terminalRewind'
+import { closeTerminalRewind, matchesRewindMessage, rewindListPosition, terminalRewindMenu, terminalRewindStep, terminalRewindWalk } from './terminalRewind'
 
 // 取自 Claude Code 2.1.348 的实际画面，窄屏底栏没有方向键提示。
 const border = '▔'.repeat(42)
@@ -21,6 +21,18 @@ it('只识别末尾完整的原生回退菜单', () => {
   for (const lines of [null, idle, list.slice(0, -1), list.slice(3), [...list, ...idle], [border, '  Effort', '  esc to cancel']]) {
     expect(terminalRewindStep(lines)).toBeUndefined()
   }
+})
+
+it('消息下方的文件改动稍后才补上时，不当成光标移动', () => {
+  const bare = list.filter((line) => !line.includes('No code changes'))
+  const position = rewindListPosition(list)
+  expect(rewindListPosition(bare)).toBe(position)
+  const moved = (lines: string[]) => lines.map((line) => line === '    上一个问题' ? '  ❯ 上一个问题' : line === '  ❯ (current)' ? '    (current)' : line)
+  expect(rewindListPosition(moved(list))).toBe(rewindListPosition(moved(bare)))
+  expect(rewindListPosition(moved(list))).not.toBe(position)
+  // 同文的几条连续滚动时，靠未显示的条数区分。
+  const scrolled = (count: number) => list.flatMap((line) => line === '    上一个问题' ? [`  ↑ ${count} more`, line] : [line])
+  expect(rewindListPosition(scrolled(3))).not.toBe(rewindListPosition(scrolled(2)))
 })
 
 it('从恢复范围逐级退出，每级只按一次 Esc，画面未变时不重复按', async () => {

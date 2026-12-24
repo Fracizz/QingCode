@@ -162,7 +162,7 @@ export function PreviewNotes({
               className="qn-press rounded-lg px-2.5 py-1 text-ui-sm leading-5 text-qn-muted hover:bg-qn-hover hover:text-qn-text">
               {notes.length > 1 ? t('全部清除') : t('取消')}
             </button>
-            <button ref={submitButton} type="submit" className="qn-button px-2.5 py-1 text-ui-sm" disabled={!canSubmit || pending.length > 0}>
+            <button ref={submitButton} type="submit" className="qn-button qn-button-sm" disabled={!canSubmit || pending.length > 0}>
               {t('添加到对话草稿')}
             </button>
           </div>

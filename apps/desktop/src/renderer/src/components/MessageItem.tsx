@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useSyncExternalStore } from 'react'
 import { FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type UserInput, type WorkTime } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
@@ -15,7 +15,8 @@ import { MessageImage } from './MessageImage'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, StepDuration, ToolPages, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
-import { UserMessage, type ContinueAction } from './UserMessage'
+import type { ImageSupport } from '../features/composer/images'
+import { UserMessage, type ContinueAction, type EditMessage } from './UserMessage'
 import { WORK_TIME_MIN_MS, WorkTimeBar, WorkTimeLegend } from './WorkTime'
 import { Badge } from './ui'
 
@@ -43,8 +44,10 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled, command, since }: {
+export function TurnProgress({ activity, backgroundLabel, onBackground, waitDeadline, stalled, command, since }: {
   activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; stalled?: string | null
+  /** 打开后台任务详情，只在显示 backgroundLabel 时可点。 */
+  onBackground?: () => void
   /** 正在运行的命令，压成一行。 */
   command?: string
   /** 本轮开始的时间。 */
@@ -62,6 +65,9 @@ export function TurnProgress({ activity, backgroundLabel, waitDeadline, stalled,
       <span role="status" className={runningCommand ? 'shrink-0' : 'min-w-0 whitespace-pre-wrap wrap-anywhere'}>
         {runningCommand ? t('正在运行') : translateMessage(message ?? t('正在处理…'))}
       </span>
+      {onBackground && message !== undefined && message === backgroundLabel && <button type="button"
+        className="qn-button-subtle qn-button-xs shrink-0"
+        onClick={onBackground}>{t('查看任务')}</button>}
       {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
         data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
       {since !== undefined && !paused && <TurnElapsed since={since} />}
@@ -89,7 +95,8 @@ type MessageItemProps = {
   availableSkills?: readonly SkillRef[]
   showStreamingDots?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
-  onEdit?: (text: string, input: UserInput[]) => Promise<boolean>
+  onEdit?: EditMessage
+  imageSupport?: ImageSupport
   revisionScope?: string
   continueAction?: ContinueAction
   retryAction?: ContinueAction
@@ -113,11 +120,11 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, onFork, onEdit, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, onFork, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
-        onEdit={onEdit} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
+        onEdit={onEdit} imageSupport={imageSupport} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
         retryAction={retryAction} onRewind={item.pending ? undefined : onRewind} onOpenRewindMenu={onOpenRewindMenu} />
     case 'agent':
       return item.text.trim()

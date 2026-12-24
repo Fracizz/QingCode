@@ -22,6 +22,14 @@ it('多张图片按正文引用顺序粘贴，正文不追加附图编号', () =
     .toEqual({ text: '只看 [image-2.png]', images: ['/tmp/image.png', '/tmp/image-2.png'] })
 })
 
+it('技能带图片时写成路径引用，/技能名 保持在开头，其他正文仍单独贴图', () => {
+  const skills = [{ name: 'agent-cli-x', description: '', scope: 'user' as const }]
+  expect(terminalChatMessage('/agent-cli-x 10.25 [image.png] fix [notes.txt]', [image, file], skills))
+    .toEqual({ text: '/agent-cli-x 10.25 @"/tmp/image.png" fix @"D:/my work/notes.txt"', images: [] })
+  expect(terminalChatMessage('/unknown [image.png]', [image], skills)).toEqual({ text: '/unknown [image.png]', images: ['/tmp/image.png'] })
+  expect(terminalChatMessage('用 /agent-cli-x 看 [image.png]', [image], skills)!.images).toEqual(['/tmp/image.png'])
+})
+
 it('旧请求结束时保留新加的同名附件与继续输入的文字', () => {
   const replacement = { ...image, id: '3' }
   const next = removeChatAttachments({ text: '[image.png] [notes.txt] 继续', attachments: [replacement, file] }, [image, file])

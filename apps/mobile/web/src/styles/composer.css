@@ -15,7 +15,7 @@
   --qn-composer-padding-top: 11px;
   --qn-composer-padding-inline: 18px;
   border-radius: var(--radius-input);
-  transition: box-shadow var(--qn-motion-short) ease;
+  transition: box-shadow var(--qn-motion-short) var(--qn-ease-out);
 }
 
 /* 对话页底栏与页面同底、去掉分隔线：输入框直接浮在对话上，不再是「灰带里套灰框」。 */
@@ -370,7 +370,7 @@
 .qn-stop-button[aria-busy="true"] { opacity: 1; }
 
 .qn-send-button,
-.qn-stop-button { transition: transform var(--qn-motion-short) ease, background-color var(--qn-motion-short) ease; }
+.qn-stop-button { transition: transform var(--qn-motion-short) var(--qn-ease-out), background-color var(--qn-motion-short) var(--qn-ease-out); }
 .qn-send-button:not(:disabled):active,
 .qn-stop-button:not(:disabled):active { transform: scale(0.94); }
 
@@ -407,3 +407,42 @@
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) > .qn-composer-toolbar { padding: 2px 6px; }
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-tools,
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-actions > :not(.qn-send-button, .qn-stop-button) { display: none; }
+
+/* 上边缘拖拽条：触控区向上伸出卡片，不挡第一行文字；短横线平时隐藏，新对话进入时闪烁两次作提示，拖动或键盘聚焦时显示。 */
+.qn-composer { position: relative; }
+.qn-composer-resizer {
+  position: absolute;
+  z-index: 1;
+  top: -14px;
+  left: 50%;
+  display: flex;
+  width: 96px;
+  height: 24px;
+  align-items: end;
+  justify-content: center;
+  padding-bottom: 4px;
+  transform: translateX(-50%);
+  outline: none;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.qn-composer-resizer > .qn-resizer-line {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-qn-outline) 60%, transparent);
+  opacity: 0;
+}
+.qn-composer[data-resize-hint] > * .qn-resizer-line { animation: qn-resize-hint 900ms ease-in-out 400ms 2; }
+@keyframes qn-resize-hint { 50% { opacity: 1; } }
+.qn-composer-resizer > .qn-resizer-grip { display: none; }
+.qn-composer-resizer:is([data-active="true"], :focus-visible) > .qn-resizer-line { background: var(--color-qn-accent); opacity: 1; animation: none; }
+.qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) :is(.qn-composer-resizer, .qn-composer-height-reset) { display: none; }
+.qn-composer-height-reset {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 2px;
+  min-width: 40px;
+  min-height: 44px;
+}

@@ -163,9 +163,10 @@ export default function App() {
   const [pendingGroup, setPendingGroup] = useState<{
     project: NonNullable<typeof pendingProject>
     scan: FsRepoScan
+    projects: readonly Project[]
     regroup: boolean
   } | null>(null)
-  // 组合已有项目时组目录是新目录，先询问信任再保存；已保存的目录沿用原状态。
+  // 用已有项目创建项目组时，组目录是新目录，先询问信任再保存；已保存的目录沿用原状态。
   const [pendingWorkspace, setPendingWorkspace] = useState<{
     project: NonNullable<typeof pendingProject>
     memberPaths: string[]
@@ -493,7 +494,7 @@ export default function App() {
     if (fromCreateDialog) setSavingProject(true)
     try {
       // 主机可能尚未加入侧栏，读取保存的项目以判断是否需要信任确认。
-      const projects = fromCreateDialog
+      const projects = fromCreateDialog || !projectListOf(useProjects.getState(), targetId).projects.length
         ? await call('projects.list', { targetId })
         : projectListOf(useProjects.getState(), targetId).projects
       const trimmed = path.trim()
@@ -507,14 +508,16 @@ export default function App() {
       // 新目录或已有项目组先扫描子仓库；旧 daemon 不支持扫描时按普通项目处理。
       const scan = await scanProjectRepos(targetId, savedPath)
       if (scan && !scan.isRepo && scan.repos.length >= (existing ? 1 : 2)) {
-        setPendingGroup({ project, scan, regroup: Boolean(existing) })
+        setPendingGroup({ project, scan, projects, regroup: Boolean(existing) })
       } else if (existing) {
         await saveProject(project)
       } else {
         setPendingProject(project)
       }
     } catch (err) {
-      setProjectSaveError(friendlyError(err, t('加载项目失败')))
+      const error = friendlyError(err, t('加载项目失败'))
+      if (fromCreateDialog) setProjectSaveError(error)
+      else useCodex.setState({ notice: error })
     } finally {
       if (fromCreateDialog) setSavingProject(false)
     }
@@ -549,7 +552,7 @@ export default function App() {
     else setPendingWorkspace({ project, memberPaths })
   }
 
-  // 项目菜单「组成项目组」：打开创建项目对话框的组合模式，并预选该项目。
+  // 项目菜单「创建项目组」：打开创建项目对话框的项目组模式，并预选该项目。
   useEffect(() => {
     if (!projectGroupRequest) return
     useUi.setState({ projectGroupRequest: null })
@@ -578,7 +581,6 @@ export default function App() {
               setProjectSaveError(null)
               setProjectDraft({ targetId: LOCAL_TARGET.id, path: '' })
             }}
-            onImport={() => useLegacy.getState().open()}
             onMobile={() => openSettings('mobile')}
             onRemoteConnections={() => openSettings('connections')}
             onSettings={() => openSettings()}
@@ -770,6 +772,7 @@ export default function App() {
       {pendingGroup && (
         <ImportProjectGroupDialog
           scan={pendingGroup.scan}
+          projects={pendingGroup.projects}
           regroup={pendingGroup.regroup}
           onClose={() => setPendingGroup(null)}
           onChoose={(choice) => {

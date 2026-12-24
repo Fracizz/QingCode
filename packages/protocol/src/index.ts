@@ -62,7 +62,7 @@ export type {
   ThreadAttentionEvent,
 } from './messages'
 
-export { AGENT_CAPABILITIES, agentChatEnabled, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
+export { AGENT_CAPABILITIES, agentChatEnabled, agentSdkSelected, agentResumeCommand, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from './agents'
 export type { AgentCapabilities, PiExtensionUi } from './agents'
 export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId, isTerminalForkPoint, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS } from './agentTerminal'
 export type { AgentConversationMode, TermAgentInfo, TermAgentLaunch } from './agentTerminal'

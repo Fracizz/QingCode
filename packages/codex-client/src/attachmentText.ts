@@ -125,6 +125,7 @@ export function insertImagePlaceholders(
   names: readonly string[],
   selection = { start: value.length, end: value.length },
   pastedText = '',
+  label: (name: string) => string = imagePlaceholder,
 ): { value: string; caret: number } {
   const { start, end } = selection
   // 剪贴板同时有文件和文字时，先插入文字，再接上图片名。
@@ -132,7 +133,7 @@ export function insertImagePlaceholders(
   const nextText = plain ? value.slice(0, start) + plain + value.slice(end) : value
   const position = start + plain.length
   if (!names.length) return { value: nextText, caret: position }
-  return insertAtSelection(nextText, position, plain ? position : end, names.map(imagePlaceholder).join(' '))
+  return insertAtSelection(nextText, position, plain ? position : end, names.map(label).join(' '))
 }
 
 /** 最后一个可见标签删掉时，同步移除它代表的附件。 */
@@ -192,6 +193,27 @@ export function attachmentTextPattern(tokens: Iterable<string>): RegExp | null {
   const escaped = [...tokens].sort((a, b) => b.length - a.length)
     .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   return escaped.length ? new RegExp(`(${escaped.join('|')})`) : null
+}
+
+/**
+ * 把附件写成正文里的 `@"目标机路径"`，用于带附件的技能：单独粘贴的图片会排在正文前面，CLI 就不再识别开头的 /技能名。
+ * CLI 展开技能时会读取这些路径，包括图片。始终加引号，避免 CLI 把结尾的图片路径当成贴图。正文没有引用的附件接在末尾。
+ */
+export function inlineAttachmentPaths(value: string, attachments: readonly { name: string; path: string }[]): string {
+  const missing: string[] = []
+  for (const { name, path } of attachments) {
+    const mention = `@"${path.replace(/\\/g, '/')}"`
+    const label = [imagePlaceholder(name), attachmentReferenceText(name)].find((token) => value.includes(token))
+    if (!label) {
+      missing.push(mention)
+      continue
+    }
+    for (let at = value.indexOf(label); at >= 0; at = value.indexOf(label, at + mention.length)) {
+      // CLI 只识别前后有空白的引用。
+      value = insertAtSelection(value, at, at + label.length, mention).value
+    }
+  }
+  return missing.length ? [value.trimEnd(), ...missing].join(' ') : value
 }
 
 /** 把正文里的完整文件名换成输入框使用的短标签，是 composeAttachmentText 的逆操作。 */

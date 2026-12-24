@@ -52,7 +52,7 @@ export function DefaultPermissionsSetting() {
               <button type="button" className="qn-button-subtle" onClick={() => setConfirmFullAccess(null)}>{t('取消')}</button>
               <button
                 type="button"
-                className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
+                className="qn-button qn-button-danger"
                 onClick={() => {
                   setConfirmFullAccess(null)
                   void update({ general: { globalAccessModes: { [confirmFullAccess]: 'fullAccess' } } })

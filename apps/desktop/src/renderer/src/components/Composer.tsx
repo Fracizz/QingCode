@@ -1,7 +1,7 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
-import { ArrowUp, FileText, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
+import { ArrowUp, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -11,10 +11,13 @@ import { AccessModePicker } from '../features/access/AccessModePicker'
 import { accessKey, getAccessSelection, planReturnSelection, type AccessAddress } from '../features/access/accessModel'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { MentionMenu } from '../features/composer'
+import { ComposerResize } from '../features/composer/ComposerResize'
+import { DESKTOP_COMPOSER_MIN_HEIGHT } from '../features/composer/composerHeight'
 import { ComposerShortcutBar } from '../features/composer/ComposerShortcutBar'
 import type { ComposerShortcut } from '../features/composer/shortcuts'
 import { openFile } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
+import { useUi } from '../store/ui'
 import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import type { SendMode } from '../store/codex'
@@ -32,6 +35,15 @@ const TEXT_LAYOUT = 'whitespace-pre-wrap wrap-anywhere px-(--qn-composer-padding
 function composerFileDragTarget({ target, currentTarget, dataTransfer }: DragEvent<HTMLDivElement>) {
   // React 会转发浮层事件，拖放只接受实际位于输入框内的元素。
   return target instanceof Element && currentTarget.contains(target) && dataTransfer.types.includes('Files') ? target : null
+}
+
+/** 单独订阅高度，拖动时不重绘整个输入框。 */
+function DesktopComposerResize({ heightKey, onChange }: {
+  heightKey: 'composerHeight' | 'sideComposerHeight'
+  onChange: (height: number | null) => void
+}) {
+  const height = useUi((s) => s[heightKey])
+  return <ComposerResize height={height} min={DESKTOP_COMPOSER_MIN_HEIGHT} onChange={onChange} />
 }
 
 /**
@@ -123,6 +135,9 @@ export function Composer({
   queuedEdit?: QueuedEditActions
 }) {
   const fontSize = useSetting((settings) => settings.general.composerFontSize)
+  const heightKey = compact ? 'sideComposerHeight' : 'composerHeight'
+  const resized = useUi((s) => s[heightKey] !== null)
+  const setHeight = (height: number | null) => useUi.getState().setComposerHeight(heightKey, height)
   const fontFamily = useSetting((settings) => settings.general.composerFontFamily)
   // `@` 引用相对当前项目根；没有项目上下文时不启用。
   const targetId = useCodex((s) => terminalScope?.targetId ?? sideScope?.targetId ?? s.currentTargetId)
@@ -332,6 +347,7 @@ export function Composer({
             if (acceptsFileDrop) addFiles([...event.dataTransfer.files], { append: !target.closest('.qn-composer-editor') })
           }}
         >
+          <DesktopComposerResize heightKey={heightKey} onChange={setHeight} />
           {hasAttachments && (
             <ImagePreviewGroup>
               <div className="qn-scroll flex max-h-[clamp(4.25rem,12cqh,6rem)] flex-wrap items-center gap-2 overflow-y-auto px-4 pt-3">
@@ -421,7 +437,9 @@ export function Composer({
                   ? t('请先连接目标')
                   : slash
                     ? terminalScope
-                      ? t('{placeholder}，输入 / 使用命令，@ 引用文件', { placeholder: agentPlaceholder(agent) })
+                      ? terminalScope.draft
+                        ? t('{placeholder}，输入 / 使用技能，@ 引用文件', { placeholder: agentPlaceholder(agent) })
+                        : t('{placeholder}，输入 / 使用命令，@ 引用文件', { placeholder: agentPlaceholder(agent) })
                       : targetId && root
                         ? t('{placeholder}，输入 / 使用命令和技能，@ 引用文件', { placeholder: agentPlaceholder(agent) })
                         : t('{placeholder}，输入 / 使用命令和技能', { placeholder: agentPlaceholder(agent) })
@@ -429,6 +447,12 @@ export function Composer({
               }
               {...textareaHandlers}
             />
+            {resized && (
+              <IconButton size="sm" label={t('恢复默认高度')} tooltipAlign="end" className="absolute right-3 top-2 z-10"
+                onMouseDown={(event) => event.preventDefault()} onClick={() => setHeight(null)}>
+                <FoldVertical size={14} aria-hidden />
+              </IconButton>
+            )}
             {suggestedText && (
               <div className="pointer-events-none absolute inset-x-4 top-3.5 flex">
                 <button type="button" onClick={acceptPromptSuggestion}
@@ -448,8 +472,8 @@ export function Composer({
                 <IconButton label={t('移除排队消息')} danger onClick={queuedEdit.remove}>
                   <Trash2 size={15} aria-hidden />
                 </IconButton>
-                <button type="button" className="qn-button-subtle h-8" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
-                <button type="button" className="qn-button h-8" aria-keyshortcuts={queuedSaveAriaKeys}
+                <button type="button" className="qn-button-subtle" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
+                <button type="button" className="qn-button" aria-keyshortcuts={queuedSaveAriaKeys}
                   onClick={queuedEdit.save} disabled={!queuedEdit.canSave}>{t('保存')}</button>
               </div>
             </div>

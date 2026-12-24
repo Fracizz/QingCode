@@ -1,7 +1,7 @@
 // 点击系统通知后回到对应的对话、侧聊或终端。位置在点击时才换算，期间项目或终端关联变化也能找到。
 import { isAgentKind, type AgentKind } from '@qn/protocol'
 import { useCodex } from '../../store/codex'
-import { currentSideChat, isMainChat, threadCwd, type ChatAddress, type CodexState } from '../../store/codexState'
+import { isMainChat, threadCwd, type ChatAddress, type CodexState } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { sessionKey } from '../../lib/agents'
@@ -66,7 +66,7 @@ async function openChat(chat: ChatAddress): Promise<void> {
   const state = useCodex.getState()
   const { targetId, agent } = chat
   const threadId = mainThread(state, chat)
-  const side = Object.values(state.sideChats).find((item) => item.targetId === targetId && item.agent === agent && item.threadId === threadId)
+  const [sideKey, side] = Object.entries(state.sideChats).find(([, item]) => item.targetId === targetId && item.agent === agent && item.threadId === threadId) ?? []
   const main = { targetId, agent, threadId: side?.parentThreadId ?? threadId }
   const cwd = projectCwd(state, main) ?? side?.cwd
   if (!cwd) return
@@ -75,14 +75,14 @@ async function openChat(chat: ChatAddress): Promise<void> {
   // 同一对话被最大化的终端盖住时先收起终端。
   if (isTerminalDockExpanded() && isMainChat(shown, main)) useTerminalDock.getState().close()
   await shown.openThread(main.threadId, agent)
-  if (!side) return
+  if (!side || !sideKey) return
   const latest = useCodex.getState()
   // 打开期间用户已去别处，或侧聊已结束时不再展开。
   if (latest.openingThread || !isMainChat(latest, main)) return
-  const current = currentSideChat(latest)
+  const current = latest.sideChats[sideKey]
   if (current?.threadId !== threadId) return
   if (useBrowserPreview.getState().request) closeBrowserPreview()
-  if (!current.open) latest.openSideChat()
+  if (!current.open) latest.selectSideChat(sideKey)
 }
 
 export function openNotification(raw: string): void {

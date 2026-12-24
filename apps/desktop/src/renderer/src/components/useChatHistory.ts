@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { changedStreamingReply, includeWorkSummary, t, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 import { isAtBottom } from '../lib/diff'
 import { friendlyError } from '../lib/errors'
-import { playEnter, smoothScroll } from '../lib/motion'
+import { MOTION_LONG, playEnter, smoothScroll } from '../lib/motion'
 import { groupTurns } from '../lib/turnGroups'
 import { useCodex } from '../store/codex'
 import type { CodexState } from '../store/codexState'
@@ -153,7 +153,7 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     navigationRevision.current++
     // 草稿进入正式会话时不播，避免首条消息闪动。
     if (savedIndex < 0 && active && visible && previous?.threadId && previous.active && previous.key !== chatKey) {
-      playEnter(contentRef.current, { distance: 6, scale: 1, duration: 220, ease: '--qn-ease-out' })
+      playEnter(contentRef.current, { distance: 6, scale: 1, duration: MOTION_LONG, ease: '--qn-ease-out' })
     }
     return stopScrollAnimation
   }, [chatKey, active, visible, animateFromThread, follow, stopScrollAnimation])

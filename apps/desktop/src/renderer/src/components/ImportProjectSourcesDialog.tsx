@@ -83,7 +83,7 @@ export function ImportProjectSourcesDialog({ onImported }: { onImported: (projec
               {candidates.length > 1 && (
                 <button
                   type="button"
-                  className="qn-button-subtle py-1 text-ui-sm"
+                  className="qn-button-subtle qn-button-sm"
                   disabled={saving}
                   onClick={() => setChosen(new Set(allPicked ? [] : candidates.map(({ path }) => path)))}
                 >

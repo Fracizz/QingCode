@@ -1,4 +1,6 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
+import { ComposerResize } from '../../../../desktop/src/renderer/src/features/composer/ComposerResize'
+import { MOBILE_COMPOSER_MIN_HEIGHT } from '../../../../desktop/src/renderer/src/features/composer/composerHeight'
 import {
   AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, canCompleteTerminalSkill, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
@@ -7,7 +9,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, FoldVertical, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -78,6 +80,8 @@ export type ComposerProps = ({
   compacting?: boolean
   /** 有待审批请求时收成一行，把高度让给审批卡片；开始输入后恢复。 */
   compact?: boolean
+  /** 新对话进入时闪烁顶部拖拽条，提示输入框高度可调。 */
+  resizeHint?: boolean
   disabled?: boolean
   imageUnavailable?: string
   project?: Project
@@ -135,12 +139,13 @@ function fitTextarea(input: HTMLTextAreaElement) {
 }
 
 export function Composer({
-  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, compact, disabled, imageUnavailable,
+  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, compact, resizeHint, disabled, imageUnavailable,
   project, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog, terminal,
 }: ComposerProps) {
   const preferredSendKey = useMobilePreferences((state) => state.sendKey)
+  const resized = useMobilePreferences((state) => state.composerHeight !== null) && !queuedEdit
   const enterSends = preferredSendKey === 'send'
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const defaultMode = runningSendMode(useMobilePreferences((state) => state.runningSend))
@@ -183,7 +188,7 @@ export function Composer({
   const terminalSkills = terminal?.state?.skills
   const styleTerminalSkills = !!terminalSkills?.length && !/^[\s\p{Cf}]*!/u.test(text)
   const styledSkills = useMemo(() => styleTerminalSkills && terminalSkills
-    ? [...knownSkills, ...terminalSkills.map(({ name, description, scope }) => ({ name, description, scope, path: '' }))]
+    ? [...knownSkills, ...terminalSkills.map(({ name, description, scope, path = '' }) => ({ name, description, scope, path }))]
     : knownSkills, [knownSkills, styleTerminalSkills, terminalSkills])
   const tokenParts = useMemo(() => splitComposerTokens(text, imagePattern, styledSkills), [text, imagePattern, styledSkills])
   const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
@@ -626,7 +631,8 @@ export function Composer({
       {/* 固定两行：上面书写区，下面工具行（访问模式、模型 | 上下文、图片、发送/停止）。 */}
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
       <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}
-        {...fileTransferHandlers(receiveFiles)}>
+        data-resize-hint={resizeHint || undefined} {...fileTransferHandlers(receiveFiles)}>
+        {!queuedEdit && <MobileComposerResize />}
         {planMode && (
           <div className="qn-plan-mode" role="status">
             <ListTodo size={15} aria-hidden />
@@ -710,6 +716,12 @@ export function Composer({
               {text.endsWith('\n') && <span aria-hidden>{'\u200b'}</span>}
             </div>
           )}
+          {resized && (
+            <Button variant="ghost" className="qn-icon-button qn-composer-height-reset" aria-label={t('恢复默认高度')}
+              onMouseDown={(event) => event.preventDefault()} onClick={() => setComposerHeight(null)}>
+              <FoldVertical size={16} aria-hidden />
+            </Button>
+          )}
           {suggestedText && (
             <div className="pointer-events-none absolute inset-x-[18px] top-0 flex">
               <button type="button" onClick={acceptPromptSuggestion}
@@ -780,6 +792,14 @@ export function Composer({
       )}
     </div>
   )
+}
+
+const setComposerHeight = (composerHeight: number | null) => { useMobilePreferences.getState().update({ composerHeight }) }
+
+/** 单独订阅高度，拖动时不重绘整个输入框。 */
+function MobileComposerResize() {
+  const height = useMobilePreferences((state) => state.composerHeight)
+  return <ComposerResize height={height} min={MOBILE_COMPOSER_MIN_HEIGHT} onChange={setComposerHeight} />
 }
 
 function PiWidgetLines({ lines }: { lines?: readonly string[] }) {

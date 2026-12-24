@@ -1,4 +1,5 @@
-import type { FileLocation } from '@qn/codex-client'
+import { TERMINAL_CHAT_MIN_ROWS, type FileLocation } from '@qn/codex-client'
+import { FitAddon } from '@xterm/addon-fit'
 import type { TermAttachResult, TermInfo } from '@qn/protocol'
 import type { ILinkProvider } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -442,6 +443,30 @@ describe('桌面终端连接', () => {
     expect(terminal.cols).toBe(80)
     expect(mocked.request.mock.calls.some(([, method]) => method === 'term.snapshot')).toBe(true)
     session.dispose()
+  })
+
+  it('聊天盖住很矮的终端时保留最少行数，回到终端后按实际高度适配', async () => {
+    vi.useFakeTimers()
+    const propose = vi.spyOn(FitAddon.prototype, 'proposeDimensions').mockReturnValue({ cols: 80, rows: 6 })
+    mocked.request.mockImplementation(async (_target, method, params) => method === 'term.attach' ? replay(0, [])
+      : method === 'term.resize' ? { applied: true, ...(params as { cols: number; rows: number }) } : {})
+    const session = mountTerminalSession({ clientWidth: 600, clientHeight: 100 } as HTMLElement, 'host', info, () => {}, () => {})
+    const rows = () => mocked.request.mock.calls.filter(([, method]) => method === 'term.resize')
+      .map(([, , params]) => (params as { rows: number }).rows)
+    session.setInteractive(false)
+    session.setReady(true)
+    session.setVisible(true, false)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(rows()).toEqual([TERMINAL_CHAT_MIN_ROWS])
+    // 读不到输入框时可请求整屏重绘，尺寸不变也会让 CLI 收到窗口变化。
+    session.repaint()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(rows()).toEqual(Array(3).fill(TERMINAL_CHAT_MIN_ROWS))
+    session.setInteractive(true)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(rows().at(-1)).toBe(6)
+    session.dispose()
+    propose.mockRestore()
   })
 
   it('只上传已解析的完整屏幕，并使用快照和增量接回终端', async () => {

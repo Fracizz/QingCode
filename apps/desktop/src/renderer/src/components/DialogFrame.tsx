@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react'
 import { Dialog } from 'radix-ui'
 import { cn } from '../lib/cn'
-import { MOTION_SHORT, motionEnabled } from '../lib/motion'
+import { MOTION_SHORT, motionEnabled, playExitCopy } from '../lib/motion'
 import { useWindowScrim } from '../lib/theme'
 
 export function DialogFrame({
@@ -25,12 +25,16 @@ export function DialogFrame({
 }) {
   // 主机密钥确认等必须显式作答的对话框不能被 Esc 或遮罩关掉。
   const blockDismiss = onClose ? undefined : (event: Event) => event.preventDefault()
-  // 调用方多为条件渲染，onClose 后对话框会被直接卸载。Esc、遮罩和关闭按钮先在本地播完退出动画再通知调用方。
+  // 调用方多为条件渲染，onClose 后对话框会被直接卸载。Esc、遮罩和关闭按钮先在本地播完退出动画再通知调用方；
+  // 「取消」「完成」等按钮直接卸载时，由下面的静态副本补播同样的退出动画，提交结果不必等动画。
   const [closing, setClosing] = useState(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => {
     if (closeTimer.current) clearTimeout(closeTimer.current)
   }, [])
+  const overlayRef = useRef<HTMLDivElement>(null)
+  // Portal 晚一拍挂载，卸载时再取节点；父级清理早于子级移除，此时节点还在。
+  useLayoutEffect(() => () => playExitCopy(overlayRef.current), [])
   useWindowScrim(open && !closing, scrim)
   const requestClose = () => {
     if (!onClose || closing) return
@@ -55,6 +59,7 @@ export function DialogFrame({
     >
       <Dialog.Portal>
         <Dialog.Overlay
+          ref={overlayRef}
           className={cn('qn-no-drag fixed inset-0 z-50', overlayClassName)}
           style={{ backgroundColor: `rgb(0 0 0 / ${scrim})` }}
         >

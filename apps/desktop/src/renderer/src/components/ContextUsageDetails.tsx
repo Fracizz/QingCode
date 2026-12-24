@@ -61,7 +61,7 @@ export function ContextCompactAction({ blocked, willQueue, compacting, onConfirm
         <p className="min-w-0 text-ui-xs leading-4 text-qn-muted">{blocked ?? (willQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
           : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。'))}</p>
         <PopoverClose asChild>
-          <button type="button" className="qn-button shrink-0 px-2.5 py-1 text-ui-sm" disabled={!!blocked} onClick={onConfirm}>
+          <button type="button" className="qn-button qn-button-sm shrink-0" disabled={!!blocked} onClick={onConfirm}>
             {compacting ? t('正在压缩对话…') : willQueue ? t('排队压缩') : t('压缩对话')}
           </button>
         </PopoverClose>

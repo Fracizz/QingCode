@@ -23,8 +23,8 @@ import {
 } from '../features/access/accessModel'
 import { overridesFor, prefsFor, useModels } from './models'
 import {
-  currentChatKey, currentThreads, forkedThreadTitle, isMainChat, isOpeningChat, newSideChat, parentAddress,
-  pendingSendKey, type ChatAddress, type CodexState, type CodexStore, type PendingDraftThread,
+  currentSideKey, currentThreads, forkedThreadTitle, isBlankSide, isMainChat, isOpeningChat, newSideChat, nextSideKey, parentAddress,
+  pendingSendKey, showSideState, sideKeysOf, type ChatAddress, type CodexState, type CodexStore, type PendingDraftThread,
   type PendingSend, type PendingUser, type SteerRecord, type TargetSession,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
@@ -38,12 +38,12 @@ export function createCodexSending({ get, set }: CodexStore, {
 }: {
   sessions: Pick<ReturnType<typeof createCodexSessions>, 'configDirFor' | 'ensureOpen' | 'flushDeltas' | 'patchSession' | 'sessionFor'>
   threads: Pick<ReturnType<typeof createCodexThreads>, 'checkingCachedHistory' | 'rememberHistory' | 'refreshThreadListsFor' | 'rememberLocalThread' | 'threadNavigationToken'>
-  sides: Pick<ReturnType<typeof createCodexSideChats>, 'dropSide' | 'patchSide' | 'sideHasWork'>
+  sides: Pick<ReturnType<typeof createCodexSideChats>, 'dropSide' | 'patchSide' | 'restoreSavedSides'>
   submitting: Set<string>
 }) {
   const { configDirFor, ensureOpen, flushDeltas, patchSession, sessionFor } = sessions
   const { checkingCachedHistory, refreshThreadListsFor, rememberLocalThread, threadNavigationToken } = threads
-  const { dropSide, patchSide, sideHasWork } = sides
+  const { dropSide, patchSide, restoreSavedSides } = sides
   const turns = createCodexTurns({ get, set }, { patchSession, pausePending })
   const { addPendingUser, removePendingUser, reopenThreadForSending, startTurn, interruptAndWait, inheritThreadPrefs } = turns
 
@@ -665,17 +665,14 @@ export function createCodexSending({ get, set }: CodexStore, {
       const token = threadNavigationToken()
       const cwd = currentThreads(state).find((thread) => thread.id === chat.threadId && thread.agent === chat.agent)?.cwd ||
         state.currentCwd
-      const sideKey = mode === 'side-continue'
+      const ownerKey = mode === 'side-continue'
         ? JSON.stringify([chat.targetId, isMainChat(state, chat) ? state.currentCwd : cwd, chat.agent, chat.threadId])
         : null
-      const previousSide = sideKey ? state.sideChats[sideKey] : undefined
-      if (previousSide && (sideHasWork(previousSide) || previousSide.draft || previousSide.attachments?.length || previousSide.annotations.length ||
-        (previousSide.threadId && !previousSide.forked))) {
-        updatePending(chat, (list) => list.map((entry) => entry.id === id
-          ? { ...entry, error: t('请先处理已有的侧边对话，再创建分支') }
-          : entry))
-        return false
-      }
+      if (ownerKey) restoreSavedSides(chat, ownerKey, cwd)
+      // 每条消息各开一个侧聊，只复用还没写过内容的空白侧聊。
+      const blankKey = ownerKey ? sideKeysOf(get(), ownerKey).find((key) => isBlankSide(get().sideChats[key]!)) : undefined
+      const sideKey = ownerKey ? blankKey ?? nextSideKey(get(), ownerKey) : null
+      const previousSide = blankKey ? get().sideChats[blankKey] : undefined
       let created: string | null = null
       let forked: true | undefined
       let pendingUser: PendingUser | null = null
@@ -737,10 +734,13 @@ export function createCodexSending({ get, set }: CodexStore, {
         if (sideKey) {
           patchSide(sideKey, {
             threadId, inheritedContext, forked, title: undefined,
-            open: true, expired: false, error: null, firstMessage: '',
+            expired: false, error: null, firstMessage: '',
           })
+          // 侧聊状态只在内存，记下分支以便重启后接回。
+          if (forked) useThreadPrefs.getState().addSideBranch(chat.targetId, threadKey(chat.agent, chat.threadId), threadId)
+          set((state) => state.sideChats[sideKey] ? showSideState(state, sideKey) : state)
         } else if (token === threadNavigationToken() && isMainChat(get(), chat)) {
-          set({ currentThreadId: threadId, error: null })
+          set({ currentThreadId: threadId, draftTerminalScope: undefined, error: null })
         }
         if (!sideKey || inheritedContext) {
           set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))
@@ -782,7 +782,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const activeSide = () => {
         const state = get()
         const current = sideKey ? state.sideChats[sideKey] : undefined
-        return current?.open && sideKey === currentChatKey(state) && current.threadId === side?.threadId &&
+        return current?.open && sideKey === currentSideKey(state) && current.threadId === side?.threadId &&
           current.draftId === side?.draftId && !current.expired && !current.ending
       }
       if (sideKey && !activeSide()) return false

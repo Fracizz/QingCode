@@ -672,7 +672,7 @@ export function FileExplorer({
                 {t('取消')}
               </button>
               <button
-                className="qn-button bg-qn-danger hover:bg-qn-danger"
+                className="qn-button qn-button-danger"
                 type="button"
                 onClick={() => void confirmDelete()}
               >

@@ -10,6 +10,7 @@ import { useCodex } from '../../store/codex'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useTargets } from '../../store/targets'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
+import { bindTerminalGroup, releaseThreadTerminals } from './dockState'
 import { terminalPathKey } from './terminalModel'
 import { rememberTerminalUrl } from './terminalStatus'
 
@@ -60,10 +61,13 @@ export function unlistedAgentTerminals(
   bindings: Readonly<Record<string, string>>,
 ): AgentTerminalEntry[] {
   const listed = new Set(threads.map((thread) => agentThreadKey(thread.agent, thread.id)))
-  return entries.filter((entry) => {
-    const id = knownSessionId(entry, bindings)
-    return !id || !listed.has(agentThreadKey(entry.kind, id))
-  })
+  // 同一会话被多个终端接回时，与 links 一样保留最后一个。没有 ID 的新终端仍各占一行。
+  const pending = new Map<string, AgentTerminalEntry>()
+  for (const entry of entries) {
+    const key = pendingTerminalOrderKey(entry, bindings)
+    if (!listed.has(key)) pending.set(key, entry)
+  }
+  return [...pending.values()]
 }
 
 /** 是否有 Agent 终端的会话尚未出现在对话列表中。 */
@@ -122,7 +126,25 @@ export function samePath(entry: Pick<AgentTerminalEntry, 'cwd' | 'windows'>, cwd
   return terminalPathKey(entry.cwd, entry.windows) === terminalPathKey(cwd, entry.windows)
 }
 
-type BindThread = Pick<ThreadSummary, 'id' | 'agent' | 'cwd' | 'createdAt' | 'source'>
+type BindThread = Pick<ThreadSummary, 'id' | 'agent' | 'cwd' | 'createdAt' | 'source' | 'forkedFrom'>
+
+/** 同一会话可能同时出现在项目和全局列表。秒级时间戳并列时不能靠列表顺序猜终端。 */
+function uniqueByTime(threads: BindThread[], direction: 'earliest' | 'latest'): BindThread | undefined {
+  const sign = direction === 'earliest' ? 1 : -1
+  threads.sort((a, b) => sign * ((a.createdAt ?? 0) - (b.createdAt ?? 0)))
+  const first = threads[0]
+  if (!first || threads.some((thread) => thread.id !== first.id && thread.createdAt === first.createdAt)) return undefined
+  return first
+}
+
+/** 首次认领只用启动后新建的 CLI 会话。旧版列表没有来源或分支字段时才用时间和目录兜底。 */
+function initialCandidate(entry: AgentTerminalEntry, thread: BindThread): boolean {
+  if (thread.agent !== entry.kind || thread.id === entry.from || thread.createdAt === undefined ||
+    thread.createdAt < entry.startedAt - START_SKEW_MS || !samePath(entry, thread.cwd)) return false
+  if (entry.kind !== 'codex') return true
+  if (thread.source && thread.source !== 'cli') return false
+  return !thread.forkedFrom || (entry.fork === true && thread.forkedFrom === entry.from)
+}
 
 /**
  * Codex 终端里 /new 等换了会话时的推断（Codex 交互式 CLI 没有不改用户配置的 Hook 能告知新 id）：
@@ -135,16 +157,17 @@ export function followCodexTerminal(
   entries: readonly AgentTerminalEntry[],
   threads: readonly BindThread[],
   claimed: ReadonlySet<string>,
+  previousTerminals: Readonly<Record<string, true>> = {},
 ): string | null {
   if (entry.kind !== 'codex') return null
   if (entries.some((other) => other.termId !== entry.termId && other.kind === 'codex' && samePath(other, entry.cwd))) return null
   const currentCreated = threads.find((thread) => thread.agent === 'codex' && thread.id === current)?.createdAt ?? -Infinity
-  const match = threads
+  const matches = threads
     .filter((thread) => thread.agent === 'codex' && thread.source === 'cli' && thread.id !== current
       && thread.createdAt !== undefined && thread.createdAt >= entry.startedAt - START_SKEW_MS && thread.createdAt > currentCreated
+      && !previousTerminals[agentThreadKey('codex', thread.id)]
       && !claimed.has(agentThreadKey('codex', thread.id)) && samePath(entry, thread.cwd))
-    .sort((left, right) => (right.createdAt ?? 0) - (left.createdAt ?? 0))[0]
-  return match?.id ?? null
+  return uniqueByTime(matches, 'latest')?.id ?? null
 }
 
 /**
@@ -156,6 +179,7 @@ export function bindAgentTerminals(
   entries: readonly AgentTerminalEntry[],
   threads: readonly BindThread[],
   bindings: Readonly<Record<string, string>>,
+  previousTerminals: Readonly<Record<string, true>> = {},
 ): { links: AgentTerminalLinks; bindings: Record<string, string> } {
   const links: AgentTerminalLinks = {}
   const nextBindings: Record<string, string> = {}
@@ -173,7 +197,8 @@ export function bindAgentTerminals(
   const pending: AgentTerminalEntry[] = []
   for (const entry of entries) {
     let known = knownSessionId(entry, bindings)
-    const followed = known ? followCodexTerminal(entry, known, entries, threads, claimed) : null
+    // 同目录关闭一个 CLI 后，只剩的终端不能把刚关闭的会话当成自己的 /new。
+    const followed = known ? followCodexTerminal(entry, known, entries, threads, claimed, previousTerminals) : null
     if (followed && known) {
       claimed.delete(agentThreadKey(entry.kind, known))
       known = followed
@@ -184,13 +209,17 @@ export function bindAgentTerminals(
       if (bindings[entry.termId] === known) nextBindings[entry.termId] = known
     } else pending.push(entry)
   }
-  for (const entry of [...pending].sort((left, right) => left.startedAt - right.startedAt)) {
-    const match = threads
-      .filter((thread) => thread.agent === entry.kind && thread.createdAt !== undefined
-        && thread.createdAt >= entry.startedAt - START_SKEW_MS && thread.id !== entry.from
-        && !claimed.has(agentThreadKey(thread.agent, thread.id)) && samePath(entry, thread.cwd))
-      .sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0))[0]
-    if (!match) continue
+  for (const entry of pending.sort((left, right) => left.startedAt - right.startedAt)) {
+    const candidates = threads.filter((thread) => !claimed.has(agentThreadKey(thread.agent, thread.id)) && initialCandidate(entry, thread))
+    const branches = entry.fork ? candidates.filter((thread) => thread.forkedFrom === entry.from) : []
+    const cli = candidates.filter((thread) => thread.source === 'cli')
+    const match = uniqueByTime(branches.length ? branches : cli.length ? cli : candidates, 'earliest')
+    if (match?.createdAt === undefined) continue
+    // 相近时间并发启动、或先后启动但还没写出首条记录时，同一个会话可能属于任一终端。
+    // 此时保留占位行，不把推测同步给其他客户端。
+    const cutoff = Math.max(match.createdAt, entry.startedAt + START_SKEW_MS)
+    if (entry.kind === 'codex' && pending.some((other) => other !== entry && !nextBindings[other.termId]
+      && other.startedAt <= cutoff && initialCandidate(other, match))) continue
     link(entry, match.id)
     nextBindings[entry.termId] = match.id
   }
@@ -311,6 +340,25 @@ function targetThreads(targetId: string): ThreadSummary[] {
   return loadedThreads(targetId).filter((thread) => thread.agent !== 'codex' || !(thread.id in opened))
 }
 
+/** 只在明确关闭成功时清理占位行。列表暂时断开时不能据此拆散终端组。 */
+export function removeClosedTerminal(targetId: string, termId: string): void {
+  const terminals = useAgentTerminals.getState()
+  const entries = terminals.entries[targetId] ?? []
+  const entry = entries.find((item) => item.termId === termId)
+  if (entry) {
+    const bindings = terminals.bindings[targetId] ?? {}
+    const id = knownSessionId(entry, bindings)
+    const remaining = entries.filter((item) => item !== entry)
+    terminals.setEntries(targetId, remaining)
+    // Claude、pi 首条消息之前已经有 ID，但还没有能重新打开这个组的历史记录。
+    if (id && !remaining.some((item) => item.kind === entry.kind && knownSessionId(item, bindings) === id)
+      && !loadedThreads(targetId).some((thread) => thread.agent === entry.kind && thread.id === id)) {
+      releaseThreadTerminals(targetId, entry.kind, id)
+    }
+  }
+  terminals.bump()
+}
+
 /** 目标上各对话列表已加载的全部会话。 */
 function loadedThreads(targetId: string): ThreadSummary[] {
   const prefix = JSON.stringify([targetId]).slice(0, -1) + ','
@@ -348,7 +396,8 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
     const previous = state.bindings[targetId] ?? {}
     // 只有 Codex 需要跟随 CLI 换会话，其他终端已知会话时无需遍历整台主机的对话。
     const infer = entries.some((entry) => entry.kind === 'codex' || !knownSessionId(entry, previous))
-    const { links, bindings } = bindAgentTerminals(entries, infer ? targetThreads(targetId) : [], previous)
+    const history = useThreadPrefs.getState().byTarget[targetId]?.terminal
+    const { links, bindings } = bindAgentTerminals(entries, infer ? targetThreads(targetId) : [], previous, history)
     // 记住在终端里运行过的会话，CLI 关闭后侧栏仍保留灰色终端图标。
     useThreadPrefs.getState().markTerminal(targetId, Object.keys(links))
     useThreadPrefs.getState().replaceOrderKeys(targetId,
@@ -357,6 +406,10 @@ export const useAgentTerminals = create<AgentTerminalsState>((set, get) => ({
     if (asleep && Object.keys(links).some((key) => key in asleep)) {
       const rest = Object.fromEntries(Object.entries(asleep).filter(([key]) => !(key in links)))
       set({ hibernated: { ...state.hibernated, [targetId]: rest } })
+    }
+    for (const entry of entries) {
+      const id = knownSessionId(entry, bindings)
+      if (id) bindTerminalGroup(targetId, entry.cwd, entry.termId, entry.kind, id)
     }
     reportCodexSessions(targetId, entries, bindings)
     if (JSON.stringify(links) === JSON.stringify(state.links[targetId] ?? {})

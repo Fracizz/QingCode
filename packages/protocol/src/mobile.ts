@@ -7,11 +7,12 @@ export type TargetStateEvent = {
   id: string
   state: TargetState
   detail?: string
+  proxyRoute?: 'socks5' | 'http' | 'fallback'
   serverUpToDate?: boolean
   /** 自动重连仍在后台进行时，记录本次断线的时间。 */
   reconnectStartedAt?: number
 }
-export type TargetListState = { id: string; connectionState?: TargetState; serverUpToDate?: boolean }
+export type TargetListState = { id: string; connectionState?: TargetState; proxyRoute?: TargetStateEvent['proxyRoute']; serverUpToDate?: boolean }
 
 export function isTargetState(value: unknown): value is TargetState {
   return targetStates.some((state) => state === value)
@@ -23,13 +24,14 @@ export function mergeTargetListStates(
   targets: readonly TargetListState[],
 ): Record<string, TargetStateEvent> {
   const updates: Array<[string, TargetStateEvent]> = []
-  for (const { id, connectionState, serverUpToDate } of targets) {
+  for (const { id, connectionState, proxyRoute, serverUpToDate } of targets) {
     // 列表读取期间实时事件可能已经更新了状态，优先使用实时事件。
     const previous = current[id]
     if (!connectionState || previous !== beforeRequest[id]) continue
-    if (previous?.state === connectionState && previous.serverUpToDate === serverUpToDate) continue
+    if (previous?.state === connectionState && previous.serverUpToDate === serverUpToDate && previous.proxyRoute === proxyRoute) continue
     const detail = previous?.state === connectionState ? previous.detail : undefined
     updates.push([id, { id, state: connectionState,
+      ...(proxyRoute ? { proxyRoute } : {}),
       ...(detail !== undefined ? { detail } : {}),
       ...(serverUpToDate !== undefined ? { serverUpToDate } : {}),
     }])

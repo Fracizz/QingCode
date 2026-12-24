@@ -240,7 +240,7 @@ function DraftAgentPicker({ targetId, agent }: { targetId: string | null; agent:
       }} width="max-w-md" footer={(
         <div className="flex justify-end gap-2">
           <button type="button" className="qn-button-subtle" autoFocus onClick={() => setPending(undefined)}>{t('取消')}</button>
-          <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text" onClick={() => {
+          <button type="button" className="qn-button qn-button-danger" onClick={() => {
             setPending(undefined)
             void applyPreset(pending)
           }}>{t('启用')}</button>

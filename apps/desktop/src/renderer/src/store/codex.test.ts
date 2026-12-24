@@ -54,7 +54,7 @@ const emitRecv = (msg: unknown, agent = 'codex', targetId = 'local'): void => {
 async function fakeCall(method: string, params?: CallParams): Promise<unknown> {
   if (method === 'server.req') {
     if (params?.method === 'codex.probe') return { available: true }
-    if (params?.method === 'codex.open') return { initialize: {}, lastSeq: 0 }
+    if (params?.method === 'codex.open') return { initialize: {}, lastSeq: 0, ...(params.params?.agent === 'claude' ? { capabilities: { chat: true } } : {}) }
     if (params?.method === 'codex.attach') return { lastSeq: 0, truncated: false }
     return {}
   }
@@ -586,7 +586,13 @@ it('确认后在侧栏会话所在目标永久删除待审批的 Codex 对话', 
   expect(deletes()).toHaveLength(0)
 
   useCodex.setState({ pendingSends: {} })
-  await expect(store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true })).resolves.toBe(true)
+  const closed = Promise.withResolvers<void>()
+  const closeTerminal = vi.fn(() => closed.promise)
+  const removal = store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true, closeTerminal })
+  expect(closeTerminal).toHaveBeenCalledOnce()
+  expect(deletes()).toHaveLength(0)
+  closed.resolve()
+  await expect(removal).resolves.toBe(true)
   expect(deletes()).toEqual([['codex.send', expect.objectContaining({
     targetId: 'remote', msg: expect.objectContaining({ method: 'thread/delete', params: { threadId: chat.threadId } }),
   })]])
@@ -1203,7 +1209,7 @@ describe('输入框 Agent 错误', () => {
   it('远端缺少 Codex 时，切到 Claude 会清除 Codex 的发送错误并保留草稿', async () => {
     let finishClaude!: () => void
     const claude = new Promise((resolve) => {
-      finishClaude = () => resolve({ initialize: {}, lastSeq: 0 })
+      finishClaude = () => resolve({ initialize: {}, lastSeq: 0, capabilities: { chat: true } })
     })
     callMock.mockImplementation(async (method: string, params?: CallParams) => {
       if (method === 'server.req' && params?.method === 'codex.open') {
@@ -1886,7 +1892,7 @@ it('删除 pi 侧聊引用之后发送，不自动重新加回主聊内容', asy
 it.each([false, true])('Claude 通过持久分支继承已结束的轮次，找不到保存的边界时保留草稿（%s）', async (missingBoundary) => {
   callMock.mockImplementation((method: string, params?: CallParams) => {
     if (params?.method === 'codex.open') {
-      return Promise.resolve({ initialize: {}, lastSeq: 0, capabilities: { ephemeralFork: true } })
+      return Promise.resolve({ initialize: {}, lastSeq: 0, capabilities: { chat: true, ephemeralFork: true } })
     }
     if (missingBoundary && params?.msg?.method === 'thread/fork') {
       emitRecv({ id: params.msg.id, error: { code: -32602, message: '在 Claude 历史中找不到所选轮次' } }, 'claude')
@@ -1947,7 +1953,7 @@ describe.each(['claude', 'pi'] as const)('%s 持久分支侧聊的本机记录',
     store().openSideChat()
     await expect(store().sendSide('侧问题', 'queue')).resolves.toBe(true)
     emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } }, agent)
-    expect(sideBranches()?.[branchKey]).toBe('t1')
+    expect(sideBranches()?.[branchKey]).toEqual(['t1'])
   }
 
   it('重启后打开侧聊接回同一分支，保留并关闭后清除记录', async () => {
@@ -1979,6 +1985,22 @@ describe.each(['claude', 'pi'] as const)('%s 持久分支侧聊的本机记录',
     // 记录清除后再打开侧聊，回到首发时创建新分支。
     store().toggleSideChat()
     expect(store().sideChats[owner]).toMatchObject({ threadId: null, open: true })
+  })
+
+  it('重启后接回全部分支，只读取当前显示的那个，切换时再读取', async () => {
+    const store = useCodex.getState
+    useThreadPrefs.getState().addSideBranch('local', branchKey, 't1')
+    useThreadPrefs.getState().addSideBranch('local', branchKey, 't2')
+    store().openSideChat()
+    const keys = Object.keys(store().sideChats)
+    expect(keys.map((key) => store().sideChats[key]!.threadId)).toEqual(['t1', 't2'])
+    await vi.waitFor(() => expect(store().sideChats[keys[0]!]?.restoring).toBeUndefined())
+    expect(requests('thread/resume')).toEqual([expect.objectContaining({ threadId: 't1' })])
+    expect(store().sideChats[keys[1]!]).toMatchObject({ open: false, restoring: true })
+    store().selectSideChat(keys[1]!)
+    await vi.waitFor(() => expect(store().sideChats[keys[1]!]?.restoring).toBeUndefined())
+    expect(store().sideChats[keys[1]!]?.open).toBe(true)
+    expect(requests('thread/resume')).toContainEqual(expect.objectContaining({ threadId: 't2' }))
   })
 
   it('关闭时选择移除分支，按 Agent 能力删除或归档', async () => {

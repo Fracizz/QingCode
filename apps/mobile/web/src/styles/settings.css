@@ -45,7 +45,7 @@
 }
 
 .qn-setting-link {
-  transition: background-color var(--qn-motion-medium) ease;
+  transition: background-color var(--qn-motion-medium) var(--qn-ease-out);
 }
 
 .qn-setting-link:active:not(:disabled) {
@@ -121,7 +121,7 @@
   height: 28px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--color-qn-card), #ffffff 16%);
-  transition: background-color 140ms ease;
+  transition: background-color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-switch::after {
@@ -133,7 +133,7 @@
   border-radius: 50%;
   background: var(--color-qn-muted);
   content: "";
-  transition: transform 160ms var(--qn-ease-emphasized), background-color 140ms ease;
+  transition: transform var(--qn-motion-short) var(--qn-ease-emphasized), background-color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 [aria-checked="true"] > .qn-switch {
@@ -212,7 +212,7 @@
   font: inherit;
   font-size: 15px;
   text-align: left;
-  transition: background-color var(--qn-motion-medium) ease, color var(--qn-motion-medium) ease;
+  transition: background-color var(--qn-motion-medium) var(--qn-ease-out), color var(--qn-motion-medium) var(--qn-ease-out);
 }
 
 .qn-select-option > span {

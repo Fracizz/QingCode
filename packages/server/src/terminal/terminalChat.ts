@@ -272,7 +272,8 @@ export class ClaudeTerminalChat {
    * 才让模型强度和速度读数失效，在终端里打一段普通文字不清空已知的档位。不传按键时按最保守处理。
    */
   takeOver(data?: string): void {
-    if (data && TYPED_TEXT.test(data.replace(KEY_SEQUENCES, ''))) this.typed = true
+    // Ctrl+V 会贴入剪贴板图片，同样属于用户自己的草稿。
+    if (data && (data.includes('\x16') || TYPED_TEXT.test(data.replace(KEY_SEQUENCES, '')))) this.typed = true
     this.startup = undefined
     this.decision?.takeOver(data)
     this.reopenTurn = undefined
@@ -622,6 +623,8 @@ export class ClaudeTerminalChat {
       this.invalidate()
       throw error
     }
+    // 写出的按键可能已回应 CLI 的菜单，旧菜单不能再从聊天卡片作答一次。
+    this.decision?.closeMenu()
     if (action === 'submit') this.written = p.sendId
     const result = (action === 'paste' || action === 'steer' || action === 'skill') && p.text ? { revision, bodyDigest: promptDigest(p.text) } : { revision }
     this.last = action === 'paste' || action === 'image' || action === 'skill' ? { request: p, result } : undefined

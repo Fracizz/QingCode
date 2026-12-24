@@ -65,6 +65,8 @@ export type MobileAgentSettings = {
   terminalForkFromReply?: true
   /** 各 Agent 未设置时的默认入口；旧网关不下发，一律视为对话。 */
   conversationDefaults?: Partial<Record<AgentKind, ConversationMode>>
+  /** 未保存偏好的目标使用的 Claude 对话模式。旧网关不下发也不会启用 SDK，按终端聊天处理。 */
+  claudeDefaultView?: 'sdk'
   /** 电脑已开启手机终端。 */
   terminalEnabled?: boolean
   /** 电脑终端快捷键栏的自定义键（只读）；手机终端在快捷键行末尾显示。 */
@@ -139,6 +141,7 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(value.terminalChatDiscovery === true ? { terminalChatDiscovery: true } : {}),
     ...(value.terminalForkFromReply === true ? { terminalForkFromReply: true } : {}),
     ...(conversationDefaults ? { conversationDefaults } : {}),
+    ...(value.claudeDefaultView === 'sdk' ? { claudeDefaultView: 'sdk' as const } : {}),
     ...(typeof value.terminalEnabled === 'boolean' ? { terminalEnabled: value.terminalEnabled } : {}),
     ...(terminalKeys.length ? { terminalKeys } : {}),
     ...(globalAccessModes ? { globalAccessModes } : {}),
@@ -157,11 +160,16 @@ export function enabledAgents(settings: MobileAgentSettings | null, targetId: st
   return AGENTS.filter((agent) => prefs[agent]?.enabled !== false)
 }
 
+/** 该目标的 Claude 对话模式。默认值以电脑下发的为准，否则旧电脑不会按 SDK 打开会话。 */
+export function mobileTerminalView(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): TerminalView | 'sdk' | undefined {
+  return settings?.agents[targetId]?.[agent]?.terminalView ?? (agent === 'claude' ? settings?.claudeDefaultView ?? 'chat' : undefined)
+}
+
 /** 只有运行环境和 Claude SDK 选择影响会话查询，普通终端与终端聊天共用列表。 */
 export function sessionListConfig(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): string | undefined {
   if (!enabledAgents(settings, targetId).includes(agent)) return undefined
   const prefs = settings?.agents[targetId]?.[agent]
-  return JSON.stringify([prefs?.runtimeId, agent === 'claude' && prefs?.terminalView === 'sdk'])
+  return JSON.stringify([prefs?.runtimeId, mobileTerminalView(settings, targetId, agent) === 'sdk'])
 }
 
 /** 优先使用该目标的默认 Agent，不可用时退回第一个可用的。 */
@@ -204,7 +212,7 @@ export function archivedThreadKey(desktopId: string, targetId: string, thread: P
 
 /** 手机只读取已配对电脑为该目标选择的驱动。 */
 export function mobileChatEnabled(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): boolean {
-  return agentChatEnabled(agent, settings?.agents[targetId]?.[agent])
+  return agentChatEnabled(agent, { terminalView: mobileTerminalView(settings, targetId, agent) })
 }
 
 export function agentConversationMode(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' {

@@ -31,11 +31,19 @@ Our projects live on Windows PCs and Linux servers, some reachable only over a p
 
 The official Codex app, T3 Code, Orca, and Paseo all inspired us. We built QingCode to manage Codex, Claude Code, and pi across machines over SSH in one place, with the option to host our own remote access service.
 
-### Why does Claude default to terminal chat?
+### Three chat modes for Claude
 
-**The official Claude Code CLI drives terminal chat.** QingCode adds a chat view to its terminal user interface (TUI). You can switch back to the original terminal at any time and stay in the same session. You sign in through Claude Code and make your own approval decisions. QingCode never reads or stores your login credentials.
+Claude uses SDK chat by default. You can switch to terminal chat, which adapts the CLI's terminal user interface (TUI), or use the plain terminal. Choose a mode for each host in **Settings → Agent → Claude conversation mode**. Your phone follows the desktop setting.
 
-Subscription limits also informed our choice. In [community tests](./docs/claude-usage.md), some Agent SDK apps used up the five-hour allowance faster than the interactive CLI for comparable work. You can already opt into the SDK per host. We'll keep tracking the difference and reconsider the default if the gap closes.
+| Mode | What you get |
+|---|---|
+| **SDK** (default) | Structured chat through the official Agent SDK, with side chats and approval cards. It works like a Codex chat |
+| **Terminal chat** | A chat view for the official CLI's terminal interface. Chat, terminal, and split views share one session, and you can switch between them at any time |
+| **Terminal** | The official CLI in its original interface |
+
+Switching modes doesn't interrupt terminals that are already open. All three modes run the Claude Code that you installed and signed in to on the target machine. You make the approval decisions, and QingCode never reads or stores your login credentials.
+
+**Usage limits**: in [our test](./docs/claude-usage.md), the SDK's default label used up the five-hour subscription allowance about twice as fast as the official CLI. QingCode identifies its SDK requests by its own name, `qingcode`, and usage then roughly matched the CLI. Anthropic hasn't published how this is metered, so results may change.
 
 ## At a glance
 
@@ -77,7 +85,7 @@ All screenshots show demo data in the development preview.
 | Feature | Details |
 |---|---|
 | Multi-agent chats | Create, resume, page through history, rename, archive, fork, and edit and resend. Set a default agent for new chats per target |
-| Claude terminal chat | The default for new Claude chats. One official CLI process with chat, terminal, and split views, in sync on desktop and mobile. You can switch each target to the plain terminal or the official Agent SDK |
+| Claude chat modes | SDK chat by default, with terminal chat or the plain terminal available per host. Terminal chat offers chat, terminal, and split views, in sync on desktop and mobile |
 | Sending while running | Messages sent during a run are queued by default. You can also steer the current turn or interrupt and send. Queued messages can be edited, dragged to reorder, and survive restarts |
 | Approvals and access | Three levels: Ask for approval, Approve for me, and Full access. Agent questions and MCP requests appear as cards for you to handle |
 | Models and usage | Model and reasoning effort options follow the agent and target. Shows context usage, account quota, and a tool-call summary, with manual compaction |
@@ -132,7 +140,7 @@ On desktop, click the question mark at the bottom of the left sidebar to open th
 
 The old QingCode was built with Tauri and Rust around a multi-project terminal workbench. It is archived on the [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) branch. Its last stable release is v0.1.23 and it receives no further updates. QingCode is a chat-first reimplementation that keeps SSH remotes, terminals, run configurations, and mobile access in the new architecture.
 
-- Windows: when the installer finds the old version, it installs over it and keeps the old data. After the first launch, import the old connections and projects with **Import** in the sidebar or **Import legacy QingCode data** in the command palette.
+- Windows: when the installer finds the old version, it installs over it and keeps the old data. On launch, QingCode detects old connections and projects and offers to import them at the bottom of the sidebar. The prompt goes away once you import or dismiss it.
 - Android: the package name stays `com.qingcode.companion`, so the APK installs over the old app.
 
 ## Compliance

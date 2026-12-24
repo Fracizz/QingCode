@@ -62,6 +62,14 @@ it('Codex 评审结果作为可见最终正文，过程仍能折叠', () => {
   })
 })
 
+it('请求限定可选答复时，审批只保留这些选项', () => {
+  const ask = (params: object) => applyServerRequest(emptyState(), {
+    id: 1, method: 'item/commandExecution/requestApproval', params: { threadId: 't', turnId: 'u', itemId: 'i', command: 'ls', ...params },
+  } as unknown as Parameters<typeof applyServerRequest>[1]).threads.t!.pendingApprovals[0]!
+  expect(ask({ availableDecisions: ['accept', 'decline', 'cancel'] }).decisions).toEqual(['accept', 'decline'])
+  expect(ask({})).not.toHaveProperty('decisions')
+})
+
 it('pi 会话通知不改变空闲状态，重读和新一轮用量保留会话统计', () => {
   const thread = { id: 'pi-thread', status: { type: 'idle' }, turns: [], compactInstructions: true } as unknown as LoadableThread
   const threadId = 'pi-thread'

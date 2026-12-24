@@ -27,9 +27,6 @@ import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET, type SshTarget } from '../../../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../../shared/browserPreview'
-import { AGENT_CAPABILITIES } from '@qn/codex-client'
-// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
-;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 it('主聊底栏跟随 Claude、Codex 和 pi 各自的 Git 工作树', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -394,7 +391,7 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const card = () => host.querySelector('aside[aria-label="本轮交付"]')
+  const card = () => host.querySelector('aside[aria-label="对话概览"]')
   const cardButton = (label: string) => [...(card()?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.includes(label))!
   const setEnabled = (value: boolean) => useSettings.setState({ settings: { ...settings, general: { ...settings.general, showTurnDelivery: value } } })
 
@@ -425,17 +422,19 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
     expect(document.activeElement).toBe(host.querySelector('[data-chat-entry="question"]'))
     await act(() => cardButton('chat.ts').click())
     expect(open).toHaveBeenCalledExactlyOnceWith({
-      kind: 'review', targetId, cwd: '/repo', turn: JSON.stringify([targetId, 'codex', threadId, 'file']), path: '/repo/src/chat.ts',
+      kind: 'review', targetId, cwd: '/repo', chat: JSON.stringify([targetId, 'codex', threadId]), path: '/repo/src/chat.ts',
       files: [{ path: '/repo/src/chat.ts', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new', numbered: true }],
     })
     await act(() => cardButton('pnpm check').click())
     expect(document.body.querySelector('[aria-label="命令输出"]')?.textContent).toContain('验证命令输出')
 
     await act(() => document.body.querySelector<HTMLElement>('[aria-label="命令输出"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    await act(() => cardButton('本轮交付').click())
-    expect(cardButton('本轮交付').getAttribute('aria-expanded')).toBe('false')
-    expect(card()?.textContent).toBe('本轮交付2 项待处理')
-    await act(() => cardButton('本轮交付').click())
+    const toggle = () => card()!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    expect(toggle().getAttribute('aria-label')).toBe('收起')
+    await act(() => toggle().click())
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(card()?.textContent).toBe('1 个文件改动2 项待处理')
+    await act(() => toggle().click())
     expect(card()?.textContent).toContain('文件改动 · 1')
     await act(() => cardButton('pnpm check').click())
 
@@ -503,7 +502,7 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const card = () => host.querySelector('aside[aria-label="本轮交付"]')
+  const card = () => host.querySelector('aside[aria-label="对话概览"]')
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
   const detail = () => document.body.querySelector('[role="dialog"][aria-label="后台任务详情"]')
   const detailButton = (label: string) => [...detail()!.querySelectorAll('button')].find((button) => button.textContent === label)!
@@ -534,7 +533,10 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     })
 
     expect(detail()).toBeNull()
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看任务 运行验证"]')!.click())
+    // 消息末尾的后台任务提示可直接打开详情，交付卡片收起时先展开。
+    await act(() => useUi.setState({ turnDeliveryCollapsed: true }))
+    await act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === '查看任务')!.click())
+    expect(useUi.getState().turnDeliveryCollapsed).toBe(false)
     expect(detail()?.textContent).toContain('正在检查')
     expect(detail()?.textContent?.includes('进程原始输出')).toBe(agent === 'codex')
     await act(() => detailButton('停止任务').click())
@@ -1419,7 +1421,7 @@ it('切回同一项目的新对话后恢复正文和切走期间读完的图片'
     currentTargetId: targetId, currentAgent: agent, currentCwd: cwd, currentThreadId: null, send,
     sessions: { [key]: {
       key, targetId, agent, rpc, transport, state: emptyState(), threadsAwaitingResume: new Set(),
-      opened: true, openedConfig: { directory: undefined, accessModes: false },
+      opened: true, openedConfig: { directory: undefined, claudeSdk: true, accessModes: false },
       opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
   })
@@ -1640,7 +1642,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊和侧聊在各自顶栏�
     ))
     const buttons = host.querySelectorAll<HTMLButtonElement>('.qn-chat-tools > button[aria-label="查找对话正文"]')
     expect(buttons).toHaveLength(2)
-    expect(buttons[0]!.previousElementSibling?.getAttribute('aria-label')).toBe('在终端中继续')
+    expect(host.querySelector('.qn-chat-tools button[aria-label="在终端中继续"]')).toBeNull()
     expect(buttons[0]!.nextElementSibling?.getAttribute('aria-label')).toBe('对话操作')
     expect(host.querySelector('.qn-chat-find')).toBeNull()
     for (const button of buttons) {

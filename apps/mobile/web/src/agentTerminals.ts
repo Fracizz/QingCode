@@ -4,7 +4,7 @@ import { AGENT_CAPABILITIES, isTerminalRunning, preferredTerminalView, t, termin
 import type { TermActivityEvt, TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
-import { AGENTS, isAgentKind, type MobileAgentSettings } from './agents'
+import { AGENTS, isAgentKind, mobileTerminalView, type MobileAgentSettings } from './agents'
 import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
 import { syncTerminalNotifications, useApp } from './store'
@@ -123,8 +123,9 @@ export function useMarkTerminalSeen(desktopId: string | null, targetId: string |
 // 终端聊天只为尚未首发的新聊天和分支显示临时入口。
 function showPendingChat(settings: MobileAgentSettings, targetId: string, agent: AgentKind, kind?: TerminalRow['kind']): boolean {
   const prefs = settings.agents[targetId]?.[agent]
-  if (prefs?.enabled === false || prefs?.terminalView === 'sdk') return false
-  return preferredTerminalView(agent, prefs?.terminalView) !== 'chat' || kind !== 'terminal'
+  const view = mobileTerminalView(settings, targetId, agent)
+  if (prefs?.enabled === false || view === 'sdk') return false
+  return preferredTerminalView(agent, view) !== 'chat' || kind !== 'terminal'
 }
 
 /** 没有历史记录的项目没有挂载列表行，无法靠项目轮询发现电脑新建的首个终端。 */

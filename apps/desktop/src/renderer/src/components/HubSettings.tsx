@@ -46,7 +46,7 @@ function HubDeviceRow({ icon: Icon, name, detail, online, busy, confirming, onCo
   onConfirming: (confirming: boolean) => void
   onRevoke: () => void
 }) {
-  const action = 'qn-button-subtle shrink-0 px-2.5 py-1 text-ui-sm'
+  const action = 'qn-button-subtle qn-button-sm shrink-0'
   return (
     <li className="flex flex-wrap items-center gap-3 rounded-lg bg-qn-inset px-3 py-2">
       <Icon size={16} className="shrink-0 text-qn-muted" aria-hidden />

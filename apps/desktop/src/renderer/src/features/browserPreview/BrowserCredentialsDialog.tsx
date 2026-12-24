@@ -235,7 +235,7 @@ export function BrowserCredentialsDialog({ api, target, currentOrigin, owner, tr
     title = t('删除网站账号')
     body = <p>{t('确定删除 {count} 个已保存的网站账号？', { count: mode.ids.length })}</p>
     footer = <>{back}<button type="button"
-      className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active"
+      className="qn-button qn-button-danger"
       disabled={busy} onClick={() => remove(mode.ids)}>{t('确认删除')}</button></>
   } else {
     body = accounts.length ? <AccountList key="manage" accounts={accounts} selected={selected} disabled={busy}

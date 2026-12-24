@@ -154,7 +154,7 @@ export function ProjectHostPicker({
   onChange: (targetId: string) => void
   actions: TargetActions
   disabled: boolean
-  /** 选中本机时按钮上的文字；组合已有项目时不是“添加文件夹”。 */
+  /** 选中本机时按钮上的文字；创建项目组时不是“添加文件夹”。 */
   localLabel?: string
 }) {
   const targets = useTargets((s) => s.targets)

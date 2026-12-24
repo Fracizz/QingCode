@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, Globe, History, KeyRound, MousePointer2, RotateCw, SquareDashed, SlidersHorizontal, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import { browserPreviewZoomShortcut, type BrowserCredentialOffer, type BrowserPickerMode, type BrowserPreviewEvent, type BrowserPreviewZoomAction } from '../../../../shared/browserPreview'
+import { browserPreviewZoomShortcut, isLoopbackUrl, type BrowserCredentialOffer, type BrowserPickerMode, type BrowserPreviewEvent, type BrowserPreviewZoomAction } from '../../../../shared/browserPreview'
 import type { BrowserPreviewDocument } from '../../store/browserPreview'
 import { Collapse } from '../../components/Collapse'
 import { Tip } from '../../components/primitives'
@@ -60,6 +60,9 @@ type PageStatus = 'empty' | 'opening' | 'loading' | 'ready' | 'failed'
 
 const EMPTY_NAVIGATION = { canGoBack: false, canGoForward: false }
 const SUCCESS_NOTICE_MS = 4000
+// 短时间内连续换站点超过次数时停下来提示。
+const MAX_FOLLOWS = 3
+const FOLLOW_WINDOW_MS = 10_000
 
 function releaseResolution(release?: BrowserPreviewResolution['release']): void {
   if (release) void Promise.resolve().then(release).catch(() => {})
@@ -115,6 +118,7 @@ function BrowserPreviewSurface({
   const generation = useRef(0)
   const resolvingRoute = useRef(false)
   const resolvingAddress = useRef(false)
+  const follows = useRef({ since: 0, count: 0 })
   const pickingDraft = useRef<string | null>(null)
   // 重新选取时替换原元素或区域，保留已写的意见。
   const repickNote = useRef<string | null>(null)
@@ -223,6 +227,20 @@ function BrowserPreviewSurface({
     }
   }
 
+  // 登录等流程会跳到目标机的另一个端口，按用户输入新地址处理，为它另建转发。
+  const followForwarded = (href: string): boolean => {
+    const url = new URL(href)
+    if (!resolveUrl || !isLoopbackUrl(url)) return false
+    // 不同端口的网页各自保存登录状态，互相跳转时可能停不下来。
+    const now = Date.now()
+    if (now - follows.current.since > FOLLOW_WINDOW_MS) follows.current = { since: now, count: 0 }
+    if (follows.current.count >= MAX_FOLLOWS) return false
+    follows.current.count += 1
+    if (url.hostname === '0.0.0.0') url.hostname = 'localhost'
+    void open(url.href)
+    return true
+  }
+
   // 文档模式只加载文件内容：不解析地址、不转发端口，也不提供批注。
   const openDocument = async (doc: BrowserPreviewDocument) => {
     if (!browser) return
@@ -280,7 +298,9 @@ function BrowserPreviewSurface({
       }
       case 'error':
         if (event.code === 'outside-forwarded-origin' || event.code === 'navigation-blocked') {
-          setError(event.code === 'outside-forwarded-origin' ? t('只能在当前转发的站点内跳转。')
+          if (event.code === 'outside-forwarded-origin' && followForwarded(event.url)) return
+          setError(event.code === 'outside-forwarded-origin'
+            ? t('网页要跳转到 {url}，不在当前转发的站点内。如需访问，请在地址栏输入该地址。', { url: new URL(event.url).origin })
             : previewDocument ? t('文件预览不能跳转到其他页面。') : t('只允许打开 HTTP(S) 网页。'))
           // 文件预览使用 data: 地址，主进程不会上报 HTTP 导航。拦截外链时保留当前文档。
           if (!previewDocument && !live.navigated) setStatus('failed')

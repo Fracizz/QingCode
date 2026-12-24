@@ -20,6 +20,8 @@ import { readLocalSshHosts } from './localSshHosts'
 import { redactToken } from './remoteCommands'
 import { RouterError, type BackendRouter } from './router'
 import { loadSecret } from './secretStore'
+import { validateDirectInput } from './directInput'
+import { dialDirect } from './directTarget'
 import { validateTargetInput } from './targetInput'
 import { readTargets, setSshDirect, withTargetMutation } from './targetStore'
 import { scheduleProjectMutation } from './scheduleProjects'
@@ -116,8 +118,12 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       return { ...target, hasSavedSecret }
     }))
     return entries.map((target) => {
-      const { state, serverUpToDate } = manager.getStateSnapshot(target.id)
-      return { ...target, connectionState: state, ...(serverUpToDate !== undefined ? { serverUpToDate } : {}) }
+      const { state, serverUpToDate, proxyRoute } = manager.getStateSnapshot(target.id)
+      return {
+        ...target, connectionState: state,
+        ...(proxyRoute ? { proxyRoute } : {}),
+        ...(serverUpToDate !== undefined ? { serverUpToDate } : {}),
+      }
     })
   })
 
@@ -192,6 +198,22 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       await started?.task
     } finally {
       if (connecting.get(id) === attempt) connecting.delete(id)
+    }
+  })
+
+  router.register('target.testDirect', async (params) => {
+    const input = validateDirectInput(params, 'probe')
+    if (input.id) {
+      const target = (await readTargets(backendConfig.userData)).find((item) => item.id === input.id)
+      if (target?.kind !== 'direct') throw new RouterError('not_found', '直连目标不存在')
+      assertTargetEnabled(target)
+    }
+    try {
+      const { socket, proxyRoute } = await dialDirect(input)
+      socket.destroy()
+      return { proxyRoute }
+    } catch (err) {
+      throw connectFailed(err)
     }
   })
 

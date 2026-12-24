@@ -70,7 +70,7 @@ it('右键复制所属标签的文件名和完整路径，审阅标签不提供'
   const path = 'D:\\docs\\客户网络.pdf'
   const tabs = [
     createTab({ kind: 'file', targetId: 'local', path }, 'file'),
-    createTab({ kind: 'review', targetId: 'local', cwd: '/repo', turn: 'turn', files: [] }, 'review'),
+    createTab({ kind: 'review', targetId: 'local', cwd: '/repo', chat: 'chat', files: [] }, 'review'),
   ]
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
@@ -103,7 +103,7 @@ it('右键在资源管理器中定位，仅当前项目内的文件标签提供'
     createTab({ kind: 'file', targetId: 'local', path: '/repo/a.ts' }, 'file'),
     createTab({ kind: 'file', targetId: 'local', path: '/other/b.ts' }, 'outside'),
     createTab({ kind: 'diff', targetId: 'local', cwd: '/repo', path: '/repo/a.ts' }, 'diff'),
-    createTab({ kind: 'review', targetId: 'local', cwd: '/repo', turn: 'turn', files: [] }, 'review'),
+    createTab({ kind: 'review', targetId: 'local', cwd: '/repo', chat: 'chat', files: [] }, 'review'),
   ]
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))

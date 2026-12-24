@@ -29,7 +29,7 @@ export const useSkills = create<SkillsState>((set, get) => ({
     const reading: SkillList = { rpc, revision: current?.revision ?? 0, items: current?.items }
     const finish = (items?: SkillItem[]) => set((state) => state.lists[key] === reading
       ? { lists: { ...state.lists, [key]: { rpc, revision: reading.revision, items } } } : state)
-    reading.pending = listSkills(rpc, cwd).then((skills) => {
+    reading.pending = listSkills(rpc, cwd, force).then((skills) => {
       finish(skills.map((skill) => ({
         name: skill.name,
         description: skill.interface?.shortDescription || skill.shortDescription || skill.description || '',

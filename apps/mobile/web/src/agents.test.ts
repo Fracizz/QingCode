@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
+  agentConversationMode,
   agentLabel,
   agentPlaceholder,
   enabledAgents,
   exitedAgent,
   mergeThreadSummaries,
+  mobileChatEnabled,
   parseMobileAgents,
   parseTerminalKeys,
   pickDefaultAgent,
   recvAgent,
   recvSessionKey,
   sessionKey,
+  sessionListConfig,
   threadKey,
 } from './agents'
 import { toThreadSummaries } from './state'
@@ -75,6 +78,19 @@ describe('启用状态与默认 Agent', () => {
       remote: { claude: { enabled: true, terminalView: 'terminal' }, pi: { enabled: true } },
       legacy: { claude: { enabled: true } },
     })
+  })
+
+  it('Claude 缺省按电脑下发的模式，旧电脑仍为终端聊天，已保存的选择优先', () => {
+    const agents = { local: { claude: { enabled: true, terminalView: 'chat' } } }
+    const current = parseMobileAgents({ claudeDefaultView: 'sdk', agentTerminals: true, agents })
+    const legacy = parseMobileAgents({ agentTerminals: true, agents })
+    expect(mobileChatEnabled(current, 'other', 'claude')).toBe(true)
+    expect(agentConversationMode(current, 'other', 'claude')).toBe('chat')
+    expect(sessionListConfig(current, 'other', 'claude')).toBe(JSON.stringify([undefined, true]))
+    expect(mobileChatEnabled(current, 'local', 'claude')).toBe(false)
+    expect(mobileChatEnabled(legacy, 'other', 'claude')).toBe(false)
+    expect(agentConversationMode(legacy, 'other', 'claude')).toBe('terminal')
+    expect(mobileChatEnabled(null, 'other', 'claude')).toBe(false)
   })
 
   it('取不到设置时只显示 Codex；未配置的 Agent 默认启用', () => {

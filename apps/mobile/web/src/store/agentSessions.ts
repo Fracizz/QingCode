@@ -1,6 +1,6 @@
 import { isMessageDeliveryUnconfirmed, isTargetDisabled, loadRecentThreadHistory, openThreadHistory, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
-import { agentLabel, DEFAULT_AGENT, sessionKey } from '../agents'
+import { agentLabel, DEFAULT_AGENT, mobileTerminalView, sessionKey } from '../agents'
 import { getGateway, serverRpc } from '../client'
 import { NativeRequestError } from '../native'
 import { agentOpenErrorText, errorCode, friendlyError, isRecord } from '../state'
@@ -297,7 +297,7 @@ export function createAgentSessions({
   }
 
   const sdkSelected = (targetId: string, agent: AgentKind) =>
-    agent === 'claude' && get().agentSettings?.agents[targetId]?.claude?.terminalView === 'sdk'
+    mobileTerminalView(get().agentSettings, targetId, agent) === 'sdk'
 
   const actions: AgentSessionActions = {
     ensureOpen: async (targetId, agent = DEFAULT_AGENT, { waitFor } = {}) => {

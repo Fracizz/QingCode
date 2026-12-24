@@ -54,6 +54,8 @@ export function commonParentPath(paths: readonly string[]): string | null {
   let candidate = first
   for (;;) {
     if (paths.every((path) => isSamePath(path, candidate, style) || isWithinPath(path, candidate, style))) return candidate
+    // `/D:` 已是盘符根，再往上的 `/` 在 Windows 主机上不是有效目录。
+    if (/^\/[a-z]:$/i.test(candidate)) return null
     const parent = parentPath(candidate, style)
     if (isSamePath(parent, candidate, style)) return null
     candidate = parent

@@ -1097,6 +1097,12 @@ describe('PiHost 扩展对话框、改名、技能与上下文占用', () => {
       { name: 'skill:personal', description: '', path: '/personal', scope: 'user', enabled: true },
       { name: 'skill:unknown', description: '', path: '', enabled: true },
     ] }] })
+    // 刚加入的项目还没有 pi 进程，先列出用户级技能，不带其他项目的技能。
+    h.request(4, 'skills/list', { cwds: ['/fresh'] })
+    await flush()
+    expect(responseFor(h.sent, 4)?.result).toEqual({ data: [{ cwd: '/fresh', errors: [], skills: [
+      { name: 'skill:personal', description: '', path: '/personal', scope: 'user', enabled: true },
+    ] }] })
     expect(h.method('thread/tokenUsage/updated').at(-1)?.params).toMatchObject({
       turnId: h.turnId, tokenUsage: { modelContextWindow: 2000, last: { totalTokens: 600 } },
     })

@@ -171,7 +171,7 @@ function SectionPicker({ overview, selected, disabled, onChange }: {
           {hasDetails(section, overview) && (
             <details className="qn-details group pl-6 text-ui-sm">
               <summary className="flex w-fit list-none items-center gap-1 rounded-md text-qn-muted hover:text-qn-text [&::-webkit-details-marker]:hidden">
-                <ChevronRight size={13} className="shrink-0 group-open:rotate-90" aria-hidden />
+                <ChevronRight size={13} className="shrink-0 transition-transform group-open:rotate-90" aria-hidden />
                 {t('查看{name}明细', { name: SECTION_LABELS[section] })}
               </summary>
               <div className="qn-scroll mt-1.5 max-h-72 overflow-y-auto pb-1 leading-5">

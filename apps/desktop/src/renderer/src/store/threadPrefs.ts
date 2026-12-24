@@ -23,8 +23,9 @@ type ThreadPrefsState = {
   setRevisionTurn: (targetId: string, key: string, turnId: string) => void
   /** 记录本机创建的聊天分支，侧栏据此显示分支标记。 */
   setForkedFrom: (targetId: string, key: string, parentThreadId: string) => void
-  /** 记录或清除主聊侧边对话挂着的持久分支，key 为主聊的 threadKey。 */
-  setSideBranch: (targetId: string, key: string, branchThreadId: string | null) => void
+  /** 记录主聊侧边对话挂着的持久分支，key 为主聊的 threadKey。 */
+  addSideBranch: (targetId: string, key: string, branchThreadId: string) => void
+  removeSideBranch: (targetId: string, key: string, branchThreadId: string) => void
   /** 会话被移除后，清掉以它为主聊或分支的侧聊记录。 */
   dropSideBranches: (targetId: string, agent: AgentKind, threadId: string) => void
   /** 记录在 Agent 终端里运行过的会话；已全部记录时不写存储。 */
@@ -111,17 +112,25 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
       patch(targetId, (prefs) => ({ ...prefs, revisionTurns: toggleKey(prefs.revisionTurns, key, turnId) })),
     setForkedFrom: (targetId, key, parentThreadId) =>
       patch(targetId, (prefs) => ({ ...prefs, forkedFrom: toggleKey(prefs.forkedFrom ?? {}, key, parentThreadId) })),
-    setSideBranch: (targetId, key, branchThreadId) => {
-      if ((get().byTarget[targetId]?.sideBranches?.[key] ?? null) === branchThreadId) return
-      patch(targetId, (prefs) => ({ ...prefs, sideBranches: toggleKey(prefs.sideBranches ?? {}, key, branchThreadId ?? undefined) }))
+    addSideBranch: (targetId, key, branchThreadId) => {
+      const branches = get().byTarget[targetId]?.sideBranches?.[key] ?? []
+      if (branches.includes(branchThreadId)) return
+      patch(targetId, (prefs) => ({ ...prefs, sideBranches: { ...prefs.sideBranches, [key]: [...branches, branchThreadId] } }))
+    },
+    removeSideBranch: (targetId, key, branchThreadId) => {
+      const branches = get().byTarget[targetId]?.sideBranches?.[key]
+      if (!branches?.includes(branchThreadId)) return
+      const rest = branches.filter((id) => id !== branchThreadId)
+      patch(targetId, (prefs) => ({ ...prefs, sideBranches: toggleKey(prefs.sideBranches ?? {}, key, rest.length ? rest : undefined) }))
     },
     dropSideBranches: (targetId, agent, threadId) => {
       const current = get().byTarget[targetId]?.sideBranches
       if (!current) return
       const own = threadKey(agent, threadId)
-      const sideBranches = Object.fromEntries(Object.entries(current).filter(([key, branch]) =>
-        key !== own && !(key.startsWith(`${agent}:`) && branch === threadId)))
-      if (Object.keys(sideBranches).length === Object.keys(current).length) return
+      if (!current[own] && !Object.entries(current).some(([key, branches]) => key.startsWith(`${agent}:`) && branches.includes(threadId))) return
+      const sideBranches = Object.fromEntries(Object.entries(current)
+        .map(([key, branches]) => [key, key.startsWith(`${agent}:`) ? branches.filter((id) => id !== threadId) : branches] as const)
+        .filter(([key, branches]) => key !== own && branches.length))
       patch(targetId, (prefs) => ({ ...prefs, sideBranches }))
     },
     markTerminal: (targetId, keys) => {

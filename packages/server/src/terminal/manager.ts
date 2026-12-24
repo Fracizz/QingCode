@@ -25,7 +25,7 @@ import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendResolver, PtyExit, PtyProcess } from './backend'
 import { OutputCoalescer, TermOutputBuffer, planAttach } from './buffer'
 import { TerminalActivity } from './activity'
-import { HIBERNATE_TICK_MS, PASSIVE_REPAINT_MS, isPassiveTerminalInput, shouldHibernate } from './hibernate'
+import { HIBERNATE_TICK_MS, isHibernateState, isPassiveRepaint, isPassiveTerminalInput, shouldHibernate } from './hibernate'
 import { AgentStatusInference } from './agentInference'
 import { ClaudeHookTracker, claudeHookCwd, claudeVersionReaches, isTerminalReply, type ClaudeHookEvent, type SecondaryActivity } from './claudeHookStatus'
 import { createTerminalVersionProbe } from './agentVersion'
@@ -38,10 +38,12 @@ import { captureTerminalForkTranscript, readTerminalModel, readTerminalTaskEnds,
 import { AUTO_COMPACT_DEFAULT_SINCE } from '../claude/contextWindows'
 import { DEFAULT_MODEL as CLAUDE_DEFAULT_MODEL } from '../claude/models'
 import type { StatusLineContext } from '../claude/statusLine'
-import { terminalSkills } from '../claude/skills'
+import type { ClaudeAgentsSkills } from '../claude/agentsSkills'
+import { terminalSkills, type SkillEntry } from '../claude/skills'
 import type { TermChatQueueSummary, TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
 import { ClaudeTerminalChat } from './terminalChat'
+import { isBulletBlink, isTaskClockRedraw } from './chatPanel'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
@@ -107,7 +109,6 @@ const FLUSH_DELAY_MS = 8
 /** 合并终端按键、分段粘贴等输入变化后通知聊天补读的间隔。 */
 const CHAT_NOTIFY_MS = 100
 const EXITED_RETENTION_MS = 10 * 60 * 1000
-const MAX_TERMINALS = 32
 /** 有 Agent 终端运行中时，按此间隔检查是否转为空闲。 */
 const ACTIVITY_TICK_MS = 1000
 /** 只有后台任务在跑时，多久读一次会话记录里新增的结束通知 */
@@ -186,7 +187,6 @@ export interface TerminalManagerOptions {
   flushDelayMs?: number
   /** 退出后保留缓冲供接回的时长 */
   retentionMs?: number
-  maxTerminals?: number
   bufferBytes?: number
   /** cwd 不存在或不是目录时抛 WorkspaceError */
   checkCwd?: (cwd: string) => Promise<void>
@@ -200,6 +200,8 @@ export interface TerminalManagerOptions {
   ensureRoamingDir?: (dir: string) => Promise<void>
   /** Claude 终端的状态 Hook 通道；不设则只靠 OSC 7501 与输出推断 */
   claudeHooks?: ClaudeHookChannel
+  /** 把 .agents/skills 以本地插件交给 Claude CLI；不设则只有 CLI 自己读取的技能 */
+  agentsSkills?: ClaudeAgentsSkills
   /** 读取 Claude CLI 版本，决定登记哪些 Hook（测试注入）；缺省按可执行文件探测并缓存 */
   claudeVersion?: (file: string | null) => Promise<string | undefined>
   /** 从指定回复分出 Claude 会话，返回新会话 id（测试注入）；缺省使用官方 SDK 的 forkSession */
@@ -267,6 +269,8 @@ interface Terminal {
   hookLease: ClaudeHookLease | null
   /** 本次启动探测到的 Claude CLI 版本；跨项目领取按它判断可用的斜杠命令 */
   claudeVersion?: string
+  /** 启动时经插件交给 CLI 的 .agents 技能；运行中不变，新增的技能要等下次启动 */
+  agentsSkills?: readonly SkillEntry[]
   chat?: ClaudeTerminalChat
   forkTranscript?: TerminalForkTranscript
   queue?: TerminalChatQueue
@@ -275,7 +279,7 @@ interface Terminal {
   chatNotify?: ReturnType<typeof setTimeout>
   /** 上次发出的状态键，用来判断 state/kind/msg 是否变化 */
   statusKey: string
-  /** 最近一次用户输入、CLI 自身输出、状态变化或对外可见启动的时刻：空闲休眠按它计时 */
+  /** 最近一次用户输入、CLI 工作时的输出、状态变化或对外可见启动的时刻：空闲休眠按它计时 */
   lastActiveAt: number
   /** 升级只依据明确的 Agent 状态与输入，状态栏重绘不能让已完成的 CLI 永久占用旧版。 */
   upgradeIdleSince?: number
@@ -328,6 +332,11 @@ function confirmedIdle(status: TermAgentStatus | undefined): boolean {
   return !!status && status.source !== 'output' && !status.backgroundTasks && (status.state === 'done' || status.state === 'idle')
 }
 
+/** CLI 经 Hook 或自报确认已停下（含报错）；按输出节奏推断的空闲不算，输出本身就是它的依据。 */
+function confirmedStopped(status: TermAgentStatus | undefined): boolean {
+  return !!status && status.source !== 'output' && isHibernateState(status.state)
+}
+
 export class TerminalManager {
   private readonly terminals = new Map<string, Terminal>()
   private readonly resuming = new Map<string, Promise<Terminal>>()
@@ -350,7 +359,6 @@ export class TerminalManager {
   private readonly randomId: () => string
   private readonly flushDelayMs: number
   private readonly retentionMs: number
-  private readonly maxTerminals: number
   private readonly bufferBytes: number | undefined
   private readonly checkCwd: (cwd: string) => Promise<void>
   private readonly agentLaunch: Partial<AgentLaunchDeps>
@@ -358,6 +366,7 @@ export class TerminalManager {
   private readonly ensureRoamingDir: (dir: string) => Promise<void>
   private readonly roaming: RoamingState = { owners: new Set(), graceTimer: null }
   private readonly claudeHooks: ClaudeHookChannel | null
+  private readonly agentsSkills: ClaudeAgentsSkills | undefined
   private readonly claudeVersion: (file: string | null) => Promise<string | undefined>
   private readonly forkClaudeSession: ForkClaudeSession
   private readonly piVersion = createTerminalVersionProbe(undefined, wrapPiCommand)
@@ -371,13 +380,13 @@ export class TerminalManager {
     this.randomId = options.randomId ?? (() => randomBytes(6).toString('hex'))
     this.flushDelayMs = options.flushDelayMs ?? FLUSH_DELAY_MS
     this.retentionMs = options.retentionMs ?? EXITED_RETENTION_MS
-    this.maxTerminals = options.maxTerminals ?? MAX_TERMINALS
     this.bufferBytes = options.bufferBytes
     this.checkCwd = options.checkCwd ?? defaultCheckCwd
     this.agentLaunch = options.agentLaunch ?? {}
     this.roamingDir = options.roamingDir
     this.ensureRoamingDir = options.ensureRoamingDir ?? defaultEnsureRoamingDir
     this.claudeHooks = options.claudeHooks ?? null
+    this.agentsSkills = options.agentsSkills
     this.claudeVersion = options.claudeVersion ?? createTerminalVersionProbe()
     this.forkClaudeSession = options.forkClaudeSession ?? defaultForkClaudeSession
     this.hibernateMs = options.hibernateMs ?? TERM_HIBERNATE_DEFAULT_MS
@@ -412,7 +421,7 @@ export class TerminalManager {
     return count
   }
 
-  /** 仅用于升级。断线保活、终端数量上限等仍按实际存活进程计算。 */
+  /** 仅用于升级。断线保活等仍按实际存活进程计算。 */
   get blocksUpgrade(): boolean {
     if (this.opening.size) return true
     const now = this.now()
@@ -464,9 +473,6 @@ export class TerminalManager {
     const claimed = this.claimPrewarmed(req, ctx)
     if (claimed) return { ...claimed, created: true }
     // 从这里到 opening.set 之间不能有 await，否则同 termId 的并发 open 会各起一个终端。
-    if (this.activeCount >= this.maxTerminals) {
-      throw termError('term_limit', `同时运行的终端已达上限 ${this.maxTerminals}`)
-    }
     let id = req.termId ?? generateTermId(this.randomId)
     while (!req.termId && (this.terminals.has(id) || this.opening.has(id))) id = generateTermId(this.randomId)
     const pending = this.openRoamingOrSpawn(id, req)
@@ -526,7 +532,7 @@ export class TerminalManager {
     const { term, chat } = this.chatTarget(params)
     const cwd = term.agentCwd ?? term.cwd
     const skills = params.includeSkills && AGENT_CAPABILITIES.claude.terminalChatSkills
-      ? await terminalSkills(cwd, chat.configDir) : undefined
+      ? await terminalSkills(cwd, chat.configDir, term.agentsSkills) : undefined
     let file: string | undefined
     let children: string | undefined
     const readOwnTranscript = () => {
@@ -704,6 +710,13 @@ export class TerminalManager {
     }
   }
 
+  /** 客户端核对过的那一帧之后，是否只有不改变面板内容的重绘：任务详情里的运行时长，或等待作答时闪烁的圆点。 */
+  private onlyRedrawSince(term: Terminal, seq: number | undefined, harmless: (output: string) => boolean): seq is number {
+    if (!seq || seq >= term.buffer.lastSeq) return false
+    const { chunks, truncated } = term.buffer.since(seq)
+    return !truncated && harmless(Buffer.concat(chunks.map(({ data }) => Buffer.from(data, 'base64'))).toString())
+  }
+
   private writeChatInput(params: TerminalChatInputParams) {
     const { term, chat, writable, answerable } = this.chatTarget(params)
     if (!(params.action === 'respond' ? answerable : writable)) throw termError('params', '终端暂时无法输入，请切到终端检查')
@@ -715,7 +728,10 @@ export class TerminalManager {
       if (root?.state === 'blocked' && (root.kind === 'auth' || (root.kind && root.kind !== status?.kind && status?.state === 'blocked'))) {
         throw termError('params', '终端面板已变化，请重新查看')
       }
-      const result = chat.input(params, status, (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
+      // 圆点约每 0.6 秒闪一次，链路往返较慢时核对过的帧总会落后，按最新一帧处理。输入版本仍须一致。
+      const lastSeq = term.buffer.lastSeq
+      const answer = this.onlyRedrawSince(term, params.decisionSeq, isBulletBlink) ? { ...params, decisionSeq: lastSeq } : params
+      const result = chat.input(answer, status, (data) => this.writeInput(term, data, false), lastSeq)
       this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId: params.sessionId })
       return result
     }
@@ -724,7 +740,8 @@ export class TerminalManager {
     }
     if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt' ||
       isTerminalPanelAction(params.action)) this.flush(term)
-    const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
+    const seq = params.action === 'taskStop' && this.onlyRedrawSince(term, params.screenSeq, isTaskClockRedraw) ? params.screenSeq : term.buffer.lastSeq
+    const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), seq)
     // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
     this.notifyChat(term)
     return result
@@ -886,6 +903,8 @@ export class TerminalManager {
     const effortStatusSince = AGENT_CAPABILITIES.claude.terminalEffortStatusSince
     const stopTaskSince = AGENT_CAPABILITIES.claude.terminalStopTaskSince
     const rewindToSince = AGENT_CAPABILITIES.claude.terminalRewindToSince
+    const agentsPlugin = agent?.kind === 'claude'
+      ? await this.agentsSkills?.plugin(version, req.cwd, [], agent.runtime?.claudeConfigDir ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR) : undefined
     // 启动快时 SessionStart 可能先于 spawn 返回，聊天输入仍需这次会话确认。
     let startup: ClaudeHookEvent | undefined
     let hookTarget: Terminal | null = null
@@ -910,8 +929,8 @@ export class TerminalManager {
         })
       }
       const cliArgs = prewarmEntry?.cliArgs ?? []
-      const extras = hookLease || restart || cliArgs.length ? {
-        args: [...(hookLease?.args ?? []), ...cliArgs, ...(restart ? ['--dangerously-skip-permissions'] : [])],
+      const extras = hookLease || agentsPlugin || restart || cliArgs.length ? {
+        args: [...(hookLease?.args ?? []), ...(agentsPlugin ? ['--plugin-dir', agentsPlugin.dir] : []), ...cliArgs, ...(restart ? ['--dangerously-skip-permissions'] : [])],
         env: hookLease?.env ?? {}, markClaudeExit: agent?.kind === 'claude',
       } : undefined
       const presetId = restart?.sessionId
@@ -1004,6 +1023,7 @@ export class TerminalManager {
       forkTranscript,
       hookLease,
       ...(version ? { claudeVersion: version } : {}),
+      ...(agentsPlugin ? { agentsSkills: agentsPlugin.skills } : {}),
       statusKey: '',
       lastActiveAt: this.now(),
       urls: new LocalUrlTracker(),
@@ -1051,7 +1071,6 @@ export class TerminalManager {
     if (seen.query) this.answerProgramQuery(term)
     let changed = seen.changed
     if (!term.hidden) {
-      if (term.passiveAt === undefined || this.now() - term.passiveAt >= PASSIVE_REPAINT_MS) term.lastActiveAt = this.now()
       if (term.agent) {
         if (term.activity.output(this.now()) !== null) changed = true
         if (term.activity.busy) this.ensureActivityTimer()
@@ -1060,6 +1079,8 @@ export class TerminalManager {
       for (const found of term.urls.feed(text)) this.emitUrl(term, found)
     }
     if (changed) this.refreshStatus(term)
+    // 状态更新后再判断：CLI 明确停下后自己刷新界面（状态栏、更新提示等）不算有人在用，否则永远等不到休眠。
+    if (!term.hidden && !isPassiveRepaint(term.passiveAt, this.now()) && !confirmedStopped(this.status(term))) term.lastActiveAt = this.now()
   }
 
   /** 应答终端能力查询。直接写 PTY，不经 write()：应答不是用户输入，不能计入 activity.input。 */
@@ -1793,7 +1814,7 @@ export class TerminalManager {
   /** 领取同 cwd 同规格的存活隐藏终端；任何失败都返回 null，由 open 走正常 spawn。 */
   private claimPrewarmed(req: OpenRequest, ctx: WorkspaceContext): TermInfo | null {
     // 自定义 shell/args/env/backend 改变启动计划；from/fork 是一次性会话，都不领取。
-    if (this.stopped || this.activeCount >= this.maxTerminals) return null
+    if (this.stopped) return null
     if (req.shell !== undefined || req.args.length > 0 || Object.keys(req.env).length > 0 || req.backend !== 'auto') return null
     const spec = claimSpec(req.agent)
     if (!spec) return null
@@ -1916,6 +1937,12 @@ export class TerminalManager {
   private async openRoamingOrSpawn(id: string, req: OpenRequest): Promise<Terminal> {
     let candidate = this.roamingCandidate(req)
     if (!candidate || this.roamingWaiters.has(candidate.spec)) return this.spawn(id, req)
+    // 插件只在启动时加载，跨项目预热的 CLI 没有目标项目的 .agents 技能，改为在项目里直接启动。
+    if (this.agentsSkills && req.agent?.kind === 'claude') {
+      if (await this.agentsSkills.hasProjectSkills(req.cwd)) return this.spawn(id, req)
+      candidate = this.roamingCandidate(req)
+      if (!candidate || this.roamingWaiters.has(candidate.spec)) return this.spawn(id, req)
+    }
     const reserved = this.reserveRoaming(candidate)
     if (reserved) return this.relocateOrSpawn(id, req, reserved)
     // 新终端聊天直接启动项目里的 CLI，避免等跨项目预热超时后才启动。

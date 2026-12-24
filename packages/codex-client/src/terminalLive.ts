@@ -89,6 +89,23 @@ export function matchesPromptBody(visible: string, text: string): boolean {
   return offset === expected.length
 }
 
+/**
+ * 输入框里的内容是否就是这条已发消息。发出后马上停止时，CLI 会把原文连同图片占位退回输入框。
+ * 图片只认编号：张数和编号都须与记录一致，同文但换了图片的草稿不算。
+ */
+export function matchesSentPrompt(visible: string, entry: TerminalTranscriptEntry): boolean {
+  if (entry.kind !== 'user' || entry.bodyDigest) return false
+  const count = entry.imageCount ?? 0
+  if (!count) return matchesPromptBody(visible, entry.text)
+  // 窄屏会在占位内部的空格处折行。
+  const shown = visible.replace(/\[Image\s+#(\d+)\]/gu, '[Image #$1]')
+  const body = withoutTerminalImageMarkers(entry.text, count)
+  const shownBody = withoutTerminalImageMarkers(shown, count)
+  if (body === entry.text || shownBody === shown) return false
+  const markers = (text: string, rest: string) => text.slice(0, text.length - rest.length).replace(/\s+/gu, '')
+  return markers(shown, shownBody) === markers(entry.text, body) && matchesPromptBody(shownBody, body)
+}
+
 // 只展示有本轮会话证据的可见正文。终端的断行和缩进是排版结果，不写入消息历史或思考区。
 export function replyFrame(lines: string[], last: TerminalTranscriptEntry | undefined): string | undefined {
   if (last?.kind !== 'user' || !last.text.trim()) return

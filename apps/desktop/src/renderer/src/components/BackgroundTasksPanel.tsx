@@ -8,6 +8,7 @@ import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { useCodex } from '../store/codex'
+import { useUi } from '../store/ui'
 import type { ChatAddress } from '../store/codexState'
 import type { BackgroundTasksState } from './backgroundTasksState'
 import { LoadingIcon } from './LoadingIcon'
@@ -68,6 +69,18 @@ export function useBackgroundTasks(chat: ChatAddress | null, view: ThreadView | 
     selectedKey, selectedTask: selectedTask ?? selected?.task,
     choose: (task: BackgroundTaskView | null) => setSelection(task ? { scope, task } : null),
     stopTask, stopping: (task: BackgroundTaskView) => stopping.has(requestKey(task)),
+  }
+}
+
+/** 消息末尾「后台任务仍在运行」的点击动作：打开第一项任务的详情，可在详情里停止。 */
+export function viewBackgroundTask(state: BackgroundTasksState | null, inDeliveryCard = false): (() => void) | undefined {
+  const first = state && backgroundTaskRows(state.tasks)[0]?.task
+  if (!first) return undefined
+  return () => {
+    // 详情挂在任务行上，交付卡片收起时先展开。
+    const ui = useUi.getState()
+    if (inDeliveryCard && ui.turnDeliveryCollapsed) ui.toggleTurnDelivery()
+    state.choose(first)
   }
 }
 
@@ -159,7 +172,7 @@ function BackgroundTaskDetails({ state, task, active }: {
     </div>
     {output && <details className="qn-details group">
       <summary className="flex list-none items-center gap-1 rounded-md py-1 [&::-webkit-details-marker]:hidden">
-        <ChevronRight size={14} className="shrink-0 group-open:rotate-90" aria-hidden />{t('查看原始输出')}
+        <ChevronRight size={14} className="shrink-0 transition-transform group-open:rotate-90" aria-hidden />{t('查看原始输出')}
       </summary>
       <pre className="qn-scroll mt-1 max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-qn-code p-2 text-ui-xs">
         {backgroundTaskOutputPreview(output)}
@@ -178,12 +191,12 @@ function BackgroundTaskDetails({ state, task, active }: {
       {showConfirmation && <p>{t('停止这项后台任务？')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {showConfirmation ? <>
-          <button type="button" className="qn-button" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
-          <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text" onClick={() => {
+          <button type="button" className="qn-button-subtle" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
+          <button type="button" className="qn-button qn-button-danger" onClick={() => {
             setConfirming(false)
             void state.stopTask?.(task)
           }}>{t('确认停止')}</button>
-        </> : <button type="button" className="qn-button inline-flex items-center gap-1.5 text-qn-danger"
+        </> : <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 text-qn-danger"
           disabled={!canStop} onClick={() => setConfirming(true)}>
           <Square size={12} aria-hidden />{stopping ? t('正在停止…') : t('停止任务')}
         </button>}

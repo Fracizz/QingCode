@@ -102,6 +102,7 @@ import {
   threadKey,
   withLocalTitle,
   type MobileAgentSettings,
+  mobileTerminalView,
 } from './agents'
 import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
 import { useMobilePreferences } from './mobilePreferences'
@@ -1077,7 +1078,7 @@ export const useApp = create<AppState>((set, get, api) => {
     // 列表只需已接回的通道。通过 status + attach 发现的 Agent 未必声明访问模式，
     // 无需为这次下拉再做一次 open、attach 和模型预取。
     const existing = state.sessions[sessionKey(targetId, agent)]
-    const sdk = agent === 'claude' && state.agentSettings?.agents[targetId]?.claude?.terminalView === 'sdk'
+    const sdk = mobileTerminalView(state.agentSettings, targetId, agent) === 'sdk'
     if (existing?.opened && !existing.linkInterrupted && !desktopConnection.reconnectTask && !!existing.claudeSdk === sdk) return existing
     if (!(await get().ensureOpen(targetId, agent, { waitFor: 'agent' })) || epoch !== desktopConnection.desktopEpoch) return null
     const session = get().sessions[sessionKey(targetId, agent)]

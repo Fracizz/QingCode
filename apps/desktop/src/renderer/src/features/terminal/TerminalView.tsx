@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from 'react-dom'
 import { AGENT_CAPABILITIES, preferredTerminalView, t, terminalClaudeQuota, terminalRewindStep, type ClaudeRateLimitSnapshot, type FileLocation } from '@qn/codex-client'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
+import { LocalServiceButton } from '../../components/LocalServiceButton'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { SearchField } from '../../components/SearchField'
 import type { WelcomeActions } from '../../components/shell/WelcomePane'
@@ -133,6 +134,7 @@ export default function TerminalView({
   const infoRef = useRef(info)
   infoRef.current = info
   const { agent, termId } = info
+  const serviceUrls = useAgentTerminals((state) => state.urls[targetId]?.[termId])
   // /clear 和 /resume 的会话更新通过 term.activity 到达，早于下一次刷新终端列表。
   const liveAgent = useAgentTerminals((state) => agent
     ? state.entries[targetId]?.find((entry) => entry.termId === termId && entry.startedAt === info.startedAt && entry.kind === agent.kind)
@@ -171,6 +173,7 @@ export default function TerminalView({
   }, [chatVisible, selection.visited])
   const screenSeq = useCallback(() => session.current?.screenSeq?.() ?? 0, [])
   const readChatScreen = useCallback(() => session.current?.chatScreen() ?? null, [])
+  const repaintScreen = useCallback(() => session.current?.repaint?.(), [])
   const screenParsed = useRef<(() => void) | null>(null)
   const subscribeScreen = useCallback((listener: () => void) => {
     screenParsed.current = listener
@@ -418,6 +421,9 @@ export default function TerminalView({
       </div>
       {/* 标题栏只放针对终端内容的操作；复制、粘贴有快捷键和右键菜单，不再占工具栏位置。 */}
       {visible && focused && actionsTarget && createPortal(<>
+        {/* 与视图切换同处一组，终端、聊天和双窗之间切换时入口位置不变。 */}
+        <LocalServiceButton urls={serviceUrls} source={{ targetId, cwd }} size={compactChat ? 'icon' : fullChat ? 'auto' : 'full'}
+          className={fullChat && 'mr-1'} />
         {chatKey && agent && (compactChat ? <Menu>
           <MenuTrigger asChild><IconButton label={t('终端视图')} tooltipSide="bottom">
             <SquareTerminal size={15} aria-hidden />
@@ -492,7 +498,7 @@ export default function TerminalView({
           onFocusCapture={() => { if (split) setTerminalActive(true) }}
           className={cn('absolute inset-0 flex min-h-0 flex-col', layout.border, !terminalVisible && 'invisible pointer-events-none')}>
           {selection.temporary && <div className="flex shrink-0 justify-end border-b border-qn-border px-2 py-1">
-            <button type="button" className="qn-button-subtle inline-flex items-center gap-1 text-ui-sm" onClick={() => showView('chat')}>
+            <button type="button" className="qn-button-subtle qn-button-sm inline-flex items-center gap-1" onClick={() => showView('chat')}>
               <X size={14} aria-hidden />{t('收起终端')}
             </button>
           </div>}
@@ -640,8 +646,8 @@ export default function TerminalView({
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               header={fullChat && { ...fullChat, viewActions: <div ref={setChatActionsHost} className="flex shrink-0 items-center empty:hidden" /> }}
               seed={chatSeed} sideChat={sideChat && !split} launch={chatLaunch} onLaunchSettled={finishLaunch} compact={compactChat} toolsHost={chatToolsHost}
-              ready={ready} ptyWritable={status.writable && !status.attaching}
-              screen={readChatScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
+              ready={ready} ptyWritable={status.writable && !status.attaching} attaching={status.attaching}
+              screen={readChatScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen} repaintScreen={repaintScreen}
               onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
               temporaryTerminal={selection.temporary} onHandleHere={selectedView === 'chat' ? handleInPlace : undefined}
               status={chatVisible && focused ? statusSlot?.('chat') : undefined} />

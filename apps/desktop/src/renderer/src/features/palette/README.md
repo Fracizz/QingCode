@@ -9,7 +9,7 @@
 | `paletteStore.ts` | zustand：`open / initialQuery / error / recent`；`openCommandPalette / closeCommandPalette / toggleCommandPalette`；最近使用存 `localStorage['qn-palette-recent']` |
 | `CommandPalette.tsx` | 浮层 UI：↑↓ 循环、PageUp/PageDown 翻页、Enter 执行、Esc / 点遮罩关闭、鼠标悬停选中 |
 | `defaultCommands.ts` | 内置命令清单，动作全靠依赖注入，未提供的动作不生成命令 |
-| `storeDeps.ts` | `storeCommandDeps()`：把全局 store 里现成的动作（停靠栏、侧栏、新会话、中断、设置、添加项目、导入 Codex 和 Cursor 项目、导入旧版、重新加载）接成依赖 |
+| `storeDeps.ts` | `storeCommandDeps()`：把全局 store 里现成的动作（停靠栏、侧栏、新会话、中断、设置、添加项目、导入 Codex 和 Cursor 项目、重新加载）接成依赖 |
 
 ## 行为约定
 

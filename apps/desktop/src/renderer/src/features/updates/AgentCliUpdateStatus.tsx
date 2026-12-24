@@ -47,7 +47,7 @@ function RowStatus({ row, onUpdate, onDetails }: { row: CliUpdateRow; onUpdate: 
   }
   if (run?.state === 'failed') {
     return (
-      <button type="button" className="qn-button-subtle flex shrink-0 items-center gap-1 px-2 py-0.5 text-ui-xs" onClick={onDetails}>
+      <button type="button" className="qn-button-subtle qn-button-xs flex shrink-0 items-center gap-1" onClick={onDetails}>
         <CircleAlert size={12} className="text-qn-danger" aria-hidden />{t('更新失败')}
       </button>
     )
@@ -56,9 +56,9 @@ function RowStatus({ row, onUpdate, onDetails }: { row: CliUpdateRow; onUpdate: 
     <span className="flex min-w-0 shrink-0 items-center gap-2">
       <span className="truncate text-ui-xs text-qn-muted tabular-nums">{info.installed ?? '?'} → {info.latest}</span>
       {info.runnable ? (
-        <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-xs" onClick={onUpdate}>{t('更新')}</button>
+        <button type="button" className="qn-button-subtle qn-button-xs" onClick={onUpdate}>{t('更新')}</button>
       ) : info.command ? (
-        <button type="button" className="qn-button-subtle flex items-center gap-1 px-2 py-0.5 text-ui-xs"
+        <button type="button" className="qn-button-subtle qn-button-xs flex items-center gap-1"
           data-qn-tip={t('在目标机终端运行：{command}', { command: info.command })}
           onClick={(event) => void copyText(info.command!, event.currentTarget)}>
           <Copy size={12} aria-hidden />{t('复制命令')}
@@ -161,7 +161,7 @@ export function AgentCliUpdateStatus() {
             <h2 id={titleId} className="flex-1 font-semibold">{t('Agent CLI 更新')}</h2>
             {/* 只有一条可执行时与行内「更新」重复，不显示。 */}
             {startable.length > 1 && (
-              <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-xs"
+              <button type="button" className="qn-button-subtle qn-button-xs"
                 onClick={() => { setOpen(false); setConfirmAll(true) }}>
                 {t('全部更新（{count}）', { count: startable.length })}
               </button>

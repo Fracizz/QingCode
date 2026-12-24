@@ -114,8 +114,6 @@ export default {
   '重命名项目失败': 'Failed to rename the project',
 
   // 旧版数据、模型、技能与附件
-  '检测旧版数据失败': 'Failed to detect legacy data',
-  '选择文件失败': 'Failed to choose a file',
   '读取 Codex 和 Cursor 项目失败': 'Failed to read Codex and Cursor projects',
   '所选目录已不存在。': 'The selected folders no longer exist.',
   '导入旧版数据失败': 'Failed to import legacy data',
@@ -232,7 +230,6 @@ export default {
   '分支已断开，可重新打开。': 'The fork is disconnected. You can reopen it.',
   '分支已断开，重新打开后可继续发送': 'The fork is disconnected. Reopen it to continue sending',
   '重新打开分支失败': 'Failed to reopen the fork',
-  '请先处理已有的侧边对话，再创建分支': 'Finish the existing side chat before forking',
   '连接未就绪': 'Not connected',
   '连接已切换，请重新打开对话': 'The connection changed. Reopen the chat',
   '连接未就绪或配置目录已切换，请重新打开对话': 'Not connected, or the config directory changed. Reopen the chat',

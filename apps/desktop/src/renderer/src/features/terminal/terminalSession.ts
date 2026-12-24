@@ -4,7 +4,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import type { TermActivityEvt, TermDataEvt, TermErrorEvt, TermExitEvt, TermExitInfo, TermInfo, TermOutputChunk, TermResizedEvt } from '@qn/protocol'
-import { parseOsc52, terminalChatScreen, t, translateMessage, type FileLocation } from '@qn/codex-client'
+import { parseOsc52, TERMINAL_CHAT_MIN_ROWS, terminalChatScreen, t, translateMessage, type FileLocation } from '@qn/codex-client'
 import { SerializeAddon } from '../../../../../../../vendor/xterm-addon-serialize/serialize.mjs'
 import type { TerminalGpuAcceleration } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES } from '../../../../shared/fontSizes'
@@ -437,11 +437,17 @@ export function mountTerminalSession(
     scheduleSnapshot()
   }
 
+  const proposeSize = () => {
+    const next = fit.proposeDimensions()
+    // 聊天盖住终端且面板很矮时，CLI 画不全输入框，聊天便无法核对。
+    return next && !interactive ? { ...next, rows: Math.max(next.rows, TERMINAL_CHAT_MIN_ROWS) } : next
+  }
+
   const scheduleFit = () => {
     clearTimeout(fitTimer)
     if (!visible || !status.writable || !status.supportsResize) return
     fitTimer = setTimeout(() => {
-      const dimensions = fit.proposeDimensions()
+      const dimensions = proposeSize()
       if (!dimensions || !host.clientWidth || !host.clientHeight) return
       const cols = Math.min(1000, dimensions.cols)
       const rows = Math.min(1000, dimensions.rows)
@@ -462,7 +468,7 @@ export function mountTerminalSession(
   const repaint = () => {
     const connection = activeConnection
     const current = () => !disposed && connection === activeConnection
-    const proposed = visible && host.clientWidth && host.clientHeight ? fit.proposeDimensions() : undefined
+    const proposed = visible && host.clientWidth && host.clientHeight ? proposeSize() : undefined
     const cols = Math.min(1000, proposed?.cols ?? terminal.cols)
     const rows = Math.min(1000, proposed?.rows ?? terminal.rows)
     const apply = (nextCols: number, nextRows: number) =>
@@ -813,6 +819,11 @@ export function mountTerminalSession(
         keySender.cancel()
         terminal.textarea?.blur()
       }
+      scheduleFit()
+    },
+    /** 聊天读不到输入框时，让 CLI 按当前窗口大小整屏重绘。 */
+    repaint() {
+      if (!disposed && ready && status.writable && !status.attaching && status.supportsResize) repaint()
     },
     screenSeq: () => renderedSeq,
     chatScreen(): string[] | null {

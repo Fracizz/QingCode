@@ -6,15 +6,13 @@ import { MergeEditor } from './editor/MergeEditor'
 import type { FilePrompt } from './editModel'
 import { useFiles } from './filesStore'
 
-const button = 'rounded-lg px-3 py-1.5 text-ui'
-
 function Footer({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center justify-end gap-2">{children}</div>
 }
 
 function CancelButton() {
   return (
-    <button type="button" className={`${button} qn-button-subtle`} onClick={() => useFiles.getState().dismissPrompt()}>
+    <button type="button" className="qn-button-subtle" onClick={() => useFiles.getState().dismissPrompt()}>
       {t('取消')}
     </button>
   )
@@ -30,10 +28,10 @@ function CloseDialog({ ids }: { ids: string[] }) {
       footer={
         <Footer>
           <CancelButton />
-          <button type="button" className={`${button} qn-button-subtle`} onClick={() => useFiles.getState().confirmClose(false)}>
+          <button type="button" className="qn-button-subtle" onClick={() => useFiles.getState().confirmClose(false)}>
             {t('不保存关闭')}
           </button>
-          <button type="button" className={`${button} qn-button`} onClick={() => useFiles.getState().confirmClose(true)}>
+          <button type="button" className="qn-button" onClick={() => useFiles.getState().confirmClose(true)}>
             {t('保存并关闭')}
           </button>
         </Footer>
@@ -54,10 +52,10 @@ function RefreshDialog({ id }: { id: string }) {
       footer={
         <Footer>
           <CancelButton />
-          <button type="button" className={`${button} qn-button-subtle`} onClick={() => useFiles.getState().confirmRefresh('discard')}>
+          <button type="button" className="qn-button-subtle" onClick={() => useFiles.getState().confirmRefresh('discard')}>
             {t('不保存刷新')}
           </button>
-          <button type="button" className={`${button} qn-button`} onClick={() => useFiles.getState().confirmRefresh('save')}>
+          <button type="button" className="qn-button" onClick={() => useFiles.getState().confirmRefresh('save')}>
             {t('保存并刷新')}
           </button>
         </Footer>
@@ -80,21 +78,21 @@ function ConflictDialog({ prompt }: { prompt: Extract<FilePrompt, { kind: 'confl
           <CancelButton />
           <button
             type="button"
-            className={`${button} qn-button-subtle`}
+            className="qn-button-subtle"
             onClick={() => useFiles.getState().resolveConflict('reload')}
           >
             {t('重新加载')}
           </button>
           <button
             type="button"
-            className={`${button} qn-button-subtle inline-flex items-center gap-1.5 disabled:opacity-50`}
+            className="qn-button-subtle inline-flex items-center gap-1.5"
             disabled={prompt.diskText === undefined}
             data-qn-tip={prompt.diskText === undefined ? t('未能读取磁盘内容') : undefined}
             onClick={() => useFiles.getState().resolveConflict('compare')}
           >
             <GitCompareArrows size={13} /> {t('对比')}
           </button>
-          <button type="button" className={`${button} qn-button`} onClick={() => useFiles.getState().resolveConflict('overwrite')}>
+          <button type="button" className="qn-button" onClick={() => useFiles.getState().resolveConflict('overwrite')}>
             {t('覆盖')}
           </button>
         </Footer>
@@ -130,7 +128,7 @@ function CompareDialog({ prompt }: { prompt: Extract<FilePrompt, { kind: 'compar
           <CancelButton />
           <button
             type="button"
-            className={`${button} qn-button`}
+            className="qn-button"
             disabled={saving}
             onClick={() => void useFiles.getState().saveCompare(prompt.id, merged.current)}
           >

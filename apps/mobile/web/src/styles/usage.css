@@ -348,7 +348,7 @@
   width: min(100%, 22px);
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   background: var(--color-qn-accent);
-  transition: opacity var(--qn-motion-short) ease;
+  transition: opacity var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-usage-bar-col[data-empty] { background: var(--color-qn-border); }

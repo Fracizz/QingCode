@@ -1,4 +1,4 @@
-import type { AgentKind, TermAgentLaunch } from '@qn/protocol'
+import { isAgentKind, type AgentKind, type TermAgentLaunch } from '@qn/protocol'
 import type { ClaudeRateLimitSnapshot } from '@qn/codex-client'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
@@ -6,6 +6,7 @@ import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import type { CodexState } from '../../store/codexState'
+import type { StoredTerminalDraft } from './terminalChatDraft'
 import { normalizeSplits, type SplitGroup } from './terminalSplit'
 
 export const TERMINAL_SHORTCUT = 'Ctrl+`'
@@ -15,9 +16,11 @@ export const MAX_TERMINAL_HEIGHT = 640
 const PREFS_KEY = 'qn-terminal-layout'
 const OWNERS_KEY = 'qn-terminal-owners'
 
+/** 欢迎页输入框的首条消息：终端聊天接收后调用 onAccepted，在此之前原草稿一直保留。 */
+export type TerminalFirstMessage = { draft: StoredTerminalDraft; onAccepted: () => void }
 /** agent 为空时新建普通 Shell；否则在终端里启动该 Agent 的官方交互式 CLI。 */
 /** draft、draftFiles：从其他终端对话队列移来的消息正文与已上传的附件路径，填入新终端对话的输入框，CLI 就绪后自动发送。 */
-type TerminalProject = { targetId: string; cwd: string; agent?: Omit<TermAgentLaunch, 'runtime'>; draft?: string; draftFiles?: string[]; initialView?: 'chat' }
+type TerminalProject = { targetId: string; cwd: string; agent?: Omit<TermAgentLaunch, 'runtime'>; draft?: string; draftFiles?: string[]; firstMessage?: TerminalFirstMessage; initialView?: 'chat' }
 /**
  * 聚焦已有终端标签（如侧栏点击在终端中运行的对话）。
  * onMissing：重新读取列表后终端仍不存在（CLI 已退出、被其他客户端结束等，侧栏关联尚未刷新）时，
@@ -47,13 +50,32 @@ export function terminalScope(targetId: string | null, cwd: string | null): stri
   return JSON.stringify([targetId, cwd])
 }
 
+export function threadTerminalScope(targetId: string, cwd: string, agent: AgentKind, threadId: string): string {
+  return JSON.stringify([targetId, cwd, agent, threadId])
+}
+
+export function pendingScope(targetId: string, cwd: string, termId: string): string {
+  return JSON.stringify([targetId, cwd, 'pty', termId])
+}
+
+function parseGroup(scope: string | undefined) {
+  if (!scope?.startsWith('[')) return null
+  try {
+    const [targetId, cwd, kind, id] = JSON.parse(scope)
+    return typeof targetId === 'string' && typeof cwd === 'string' && typeof id === 'string'
+      && (isAgentKind(kind) || kind === 'pty') ? { targetId, cwd, kind, id } : null
+  } catch {
+    return null
+  }
+}
+
 export function currentTerminalScope(state: CodexState): string {
   const { currentTargetId: targetId, currentCwd: cwd, currentAgent, currentThreadId, openingThread } = state
   const opening = openingThread?.targetId === targetId ? openingThread : null
   const threadId = opening?.threadId ?? currentThreadId
   return targetId && cwd && threadId
-    ? JSON.stringify([targetId, cwd, opening?.agent ?? currentAgent, threadId])
-    : terminalScope(targetId, cwd)
+    ? threadTerminalScope(targetId, cwd, opening?.agent ?? currentAgent, threadId)
+    : state.draftTerminalScope ?? terminalScope(targetId, cwd)
 }
 
 /**
@@ -63,6 +85,18 @@ export function currentTerminalScope(state: CodexState): string {
 function showConversationView(): void {
   const dock = useDock.getState()
   if (dock.view !== 'chat' && dock.view !== 'preview') dock.setView('chat')
+}
+
+// 只切换终端上下文，不调用 thread/resume，避免 CLI 和结构化对话同时写入。
+function selectGroup(targetId: string, cwd: string, scope: string): void {
+  const state = useCodex.getState()
+  if (state.currentTargetId !== targetId || state.currentCwd !== cwd || currentTerminalScope(state) === scope) return
+  if (state.currentThreadId || state.openingThread) state.startDraft()
+  useCodex.setState({ draftTerminalScope: scope === terminalScope(targetId, cwd) ? undefined : scope })
+}
+
+function saveOwners(owners: TerminalOwners): void {
+  try { localStorage.setItem(OWNERS_KEY, JSON.stringify(owners)) } catch { /* 当前窗口仍保留归属。 */ }
 }
 
 function readOwners(): TerminalOwners {
@@ -100,7 +134,7 @@ export const useTerminalDock = create<{
   openScopes: ReadonlySet<string>
   preferences: Record<string, TerminalPreferences>
   owners: TerminalOwners
-  newRequest: (TerminalProject & { scope: string; launchId?: string }) | null
+  newRequest: (TerminalProject & { scope: string; launchId?: string; termId?: string }) | null
   launches: readonly TerminalLaunch[]
   focusRequest: (TerminalFocusRequest & { scope: string }) | null
   /** 最大化面板实际显示的 Agent 标签，随面板和焦点变化，供标题栏读取。 */
@@ -131,9 +165,14 @@ export const useTerminalDock = create<{
   dropped: null,
   openNew: (project) => {
     const state = useCodex.getState()
-    const scope = project.targetId === state.currentTargetId && project.cwd === state.currentCwd
-      ? currentTerminalScope(state) : terminalScope(project.targetId, project.cwd)
-    const resumeThreadId = project.agent?.fork ? undefined : project.agent?.from
+    const { targetId, cwd, agent } = project
+    const resumeThreadId = agent?.fork ? undefined : agent?.from
+    // 对话入口独立建组。面板内的加号和拆分由 TerminalPanel 直接放入当前组。
+    const termId = agent && !resumeThreadId ? crypto.randomUUID() : undefined
+    const scope = agent && resumeThreadId ? threadTerminalScope(targetId, cwd, agent.kind, resumeThreadId)
+      : termId ? pendingScope(targetId, cwd, termId)
+        : targetId === state.currentTargetId && cwd === state.currentCwd
+          ? currentTerminalScope(state) : terminalScope(targetId, cwd)
     // 面板消费请求后到 term.open 返回前还没有终端关联，连点同一会话只续接一次。
     if (resumeThreadId && get().launches.some((launch) => !launch.termId && launch.targetId === project.targetId
       && launch.agent === project.agent?.kind && launch.resumeThreadId === resumeThreadId)) return
@@ -142,28 +181,39 @@ export const useTerminalDock = create<{
     const launchId = project.agent
       ? get().startLaunch({ targetId: project.targetId, cwd: project.cwd, scope, agent: project.agent.kind, resumeThreadId, newChat: project.agent.newChat }) : undefined
     const update = () => {
-      if (project.agent) showConversationView()
-      if (project.agent) get().remember(scope, { expanded: true })
-      set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), newRequest: { ...project, scope, ...(launchId ? { launchId } : {}) } }))
+      const latest = useCodex.getState()
+      if (latest.composerDraftRevision !== state.composerDraftRevision || currentTerminalScope(latest) !== currentTerminalScope(state)) {
+        get().finishLaunch(launchId)
+        return
+      }
+      if (agent) {
+        selectGroup(targetId, cwd, scope)
+        showConversationView()
+        get().remember(scope, { expanded: true })
+      }
+      set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), newRequest: { ...project, scope, termId, ...(launchId ? { launchId } : {}) } }))
     }
-    if (get().openScopes.has(scope)) update()
+    // 跨组导航同步生效，避免截图转场的延迟回调覆盖随后点击的会话。
+    if (scope !== currentTerminalScope(state) || get().openScopes.has(scope)) update()
     else transitionLayout('terminal', update)
   },
   focus: (request) => {
     const state = useCodex.getState()
     const currentScope = currentTerminalScope(state)
     const owner = get().owners[request.targetId]?.[request.termId]
-    const scope = owner === currentScope ? currentScope : terminalScope(request.targetId, request.cwd)
+    const project = terminalScope(request.targetId, request.cwd)
+    const group = parseGroup(owner)
+    const scope = owner && group?.targetId === request.targetId && group.cwd === request.cwd ? owner : project
     const sameProject = state.currentTargetId === request.targetId && state.currentCwd === request.cwd
     const update = () => {
-      // 显式打开别处的终端时，在项目草稿页显示这一个标签，避免带进正在看的聊天。
       const latest = useCodex.getState()
-      if (sameProject && scope !== currentScope && currentTerminalScope(latest) === currentScope) latest.startDraft()
+      if (latest.composerDraftRevision !== state.composerDraftRevision || currentTerminalScope(latest) !== currentScope) return
+      selectGroup(request.targetId, request.cwd, scope)
       showConversationView()
       get().remember(scope, { activeId: request.termId, ...(request.expanded ? { expanded: true } : {}) })
       set((dock) => ({ openScopes: new Set(dock.openScopes).add(scope), focusRequest: { ...request, scope } }))
     }
-    if (sameProject && scope === currentScope && get().openScopes.has(scope)) update()
+    if (!sameProject || scope !== currentScope || get().openScopes.has(scope)) update()
     else transitionLayout('terminal', update)
   },
   startLaunch: (fields) => {
@@ -178,7 +228,10 @@ export const useTerminalDock = create<{
   finishLaunch: (id) => {
     if (id && get().launches.some((launch) => launch.id === id)) set((dock) => ({ launches: dock.launches.filter((launch) => launch.id !== id) }))
   },
-  drop: (targetId, termId) => set({ dropped: { targetId, termId } }),
+  drop: (targetId, termId) => {
+    forgetTerminalOwner(targetId, termId)
+    set({ dropped: { targetId, termId } })
+  },
   remember: (scope, patch) => {
     const { [scope]: current, ...other } = get().preferences
     if (Object.entries(patch).every(([key, value]) => current?.[key as keyof TerminalPreferences] === value)) return
@@ -195,7 +248,7 @@ export const useTerminalDock = create<{
     if (previous === scope) return
     const next = { ...owners, [targetId]: scope === undefined ? other : { ...other, [termId]: scope } }
     set({ owners: next })
-    try { localStorage.setItem(OWNERS_KEY, JSON.stringify(next)) } catch { /* 当前窗口仍保留归属。 */ }
+    saveOwners(next)
   },
   toggle: () => {
     const scope = currentTerminalScope(useCodex.getState())
@@ -236,6 +289,70 @@ export function openDraft(agent?: AgentKind, onOpen?: () => void): void {
     open()
     useTerminalDock.getState().close(scope)
   })
+}
+
+// 只有创建组的首个 Agent 能确定组的身份。后加的 Agent 和 Shell 始终跟随原组。
+export function bindTerminalGroup(targetId: string, cwd: string, termId: string, agent: AgentKind, threadId: string): void {
+  const dock = useTerminalDock.getState()
+  const from = dock.owners[targetId]?.[termId]
+  if (!from) return
+  // Windows daemon 上报的路径大小写和斜杠可能与项目设置不同，保持桌面项目键。
+  const group = parseGroup(from)
+  if (group?.kind !== 'pty' || group.id !== termId || group.targetId !== targetId) return
+  const to = threadTerminalScope(targetId, group.cwd || cwd, agent, threadId)
+  const members = { ...dock.owners[targetId] }
+  for (const [id, owner] of Object.entries(members)) {
+    if (owner === from) members[id] = to
+  }
+  const owners = { ...dock.owners, [targetId]: members }
+  const { [from]: layout, ...preferences } = dock.preferences
+  const openScopes = new Set(dock.openScopes)
+  if (openScopes.delete(from)) openScopes.add(to)
+  const move = <T extends { scope: string }>(item: T): T => item.scope === from ? { ...item, scope: to } : item
+  useTerminalDock.setState({
+    owners, openScopes, preferences, launches: dock.launches.map(move),
+    newRequest: dock.newRequest && move(dock.newRequest),
+    focusRequest: dock.focusRequest && move(dock.focusRequest),
+  })
+  saveOwners(owners)
+  if (layout) dock.remember(to, layout)
+  if (useCodex.getState().draftTerminalScope === from) useCodex.setState({ draftTerminalScope: to })
+}
+
+// 会话被移除后，其他终端回到项目面板，不能随 Agent 一起结束或只剩不可达的标签。
+function releaseGroup(targetId: string, scope: string): void {
+  const dock = useTerminalDock.getState()
+  const remaining = Object.fromEntries(Object.entries(dock.owners[targetId] ?? {}).filter(([, owner]) => owner !== scope))
+  const owners = { ...dock.owners, [targetId]: remaining }
+  const openScopes = new Set(dock.openScopes)
+  openScopes.delete(scope)
+  useTerminalDock.setState({ owners, openScopes })
+  saveOwners(owners)
+  if (useCodex.getState().draftTerminalScope === scope) useCodex.setState({ draftTerminalScope: undefined })
+}
+
+export function forgetTerminalOwner(targetId: string, termId: string): void {
+  const dock = useTerminalDock.getState()
+  const owner = dock.owners[targetId]?.[termId]
+  const group = parseGroup(owner)
+  if (owner && group?.kind === 'pty' && group.id === termId) releaseGroup(targetId, owner)
+  else dock.rememberOwner(targetId, termId)
+}
+
+export function releaseThreadTerminals(targetId: string, agent: AgentKind, threadId: string): void {
+  const dock = useTerminalDock.getState()
+  const scopes = new Set([...Object.values(dock.owners[targetId] ?? {}), ...dock.openScopes])
+  for (const scope of scopes) {
+    const group = parseGroup(scope)
+    if (group?.targetId === targetId && group.kind === agent && group.id === threadId) releaseGroup(targetId, scope)
+  }
+}
+
+export function useTerminalGroupKey(targetId: string, cwd: string): string | null {
+  const scope = useCodex((state) => state.currentTargetId === targetId && state.currentCwd === cwd ? currentTerminalScope(state) : null)
+  const open = useTerminalDock((state) => !!scope && state.openScopes.has(scope))
+  const group = open && scope ? parseGroup(scope) : null
+  return group && isAgentKind(group.kind) ? group.kind + ':' + group.id : null
 }
 
 export function useTerminalDockOpen(): boolean {

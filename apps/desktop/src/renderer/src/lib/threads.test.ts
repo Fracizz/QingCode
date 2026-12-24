@@ -60,6 +60,14 @@ describe('会话列表归一化', () => {
     expect(refreshThreadOrder([first!, running!, removed!], incoming)).toEqual([added, first, finished])
   })
 
+  it('重复分页保留最新记录，同名或不同 Agent 的会话仍独立显示', () => {
+    const old = { id: 'a', name: '排查', updatedAt: 1 }
+    const first = toThreadSummaries([old, { ...old, id: 'b' }])
+    const second = toThreadSummaries([{ ...old, updatedAt: 2 }])
+    const other = toThreadSummaries([old], 'claude')
+    expect(mergeThreadSummaries([first, second, other])).toEqual([second[0], other[0], first[1]])
+  })
+
   it('给会话标上 agent 并合并两个来源', () => {
     const codex = toThreadSummaries({ data: [{ id: 'c1', updatedAt: 1_700_000_000 }] })
     const claude = toThreadSummaries({ data: [{ id: 'l1', updatedAt: 1_700_000_100 }] }, 'claude')

@@ -13,7 +13,7 @@ vi.mock('../workspace/serverCall', () => ({ onServerEvt: () => () => {}, serverC
 
 const { useCodex } = await import('../../store/codex')
 const { useTargets } = await import('../../store/targets')
-const { defaultAppSettings } = await import('../settings/settingsModel')
+const { defaultAppSettings, mergeAppSettings } = await import('../settings/settingsModel')
 const { useSettings } = await import('../settings/settingsStore')
 const { startConversation } = await import('./agentConversation')
 const { useAutoAgent } = await import('./autoAgent')
@@ -56,7 +56,20 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-it('自动选中的 Codex 启动失败后改用 Claude，只启动一次并提示', async () => {
+it('自动选中的 Codex 启动失败后改用 Claude 的 SDK 对话，不启动终端', async () => {
+  await act(() => { expect(startConversation(project)).toBe('draft') })
+  await act(() => fail())
+  expect(useCodex.getState().currentAgent).toBe('claude')
+  expect(launched()).toBeUndefined()
+  expect(useCodex.getState().notice).toBe('Codex 启动失败，已自动改用 Claude')
+})
+
+const chooseTerminalChat = () => useSettings.setState({
+  settings: mergeAppSettings(defaultAppSettings(), { agents: { local: { claude: { terminalView: 'chat' } } } }),
+})
+
+it('Claude 使用终端聊天时，Codex 启动失败后只启动一次终端并提示', async () => {
+  chooseTerminalChat()
   // 点击前正显示最大化的终端对话。
   const scope = terminalScope('local', '/project')
   useTerminalDock.setState({ openScopes: new Set([scope]), preferences: { [scope]: { expanded: true } } })
@@ -71,6 +84,7 @@ it('自动选中的 Codex 启动失败后改用 Claude，只启动一次并提�
 })
 
 it('下一个 Agent 还在检测时，等它就绪再切换', async () => {
+  chooseTerminalChat()
   useCodex.setState({ agents: agents('ready', 'checking') })
   await act(() => { startConversation(project) })
   await act(() => useCodex.setState({ agents: agents('error', 'checking') }))

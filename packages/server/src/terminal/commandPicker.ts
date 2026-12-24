@@ -28,6 +28,9 @@ function matchesRedraw(text: string, expected: string, maxMissing: number): bool
   return true
 }
 
+// 确认框约 230 个字符，叠在英文正文上时约有二十分之一恰好与原位置相同。
+const SWITCH_MAX_MISSING = 24
+
 // CLI 按光标位置局部重绘，空格常常由移列代替。只检查本次交互后输出的最后一个面板。
 // 完整屏幕由客户端 xterm 复核，daemon 也要独立核对预期面板，不能凭 sendId 盲发按键。
 function matchesPanel(stage: Stage, panel: string, moved: boolean): boolean {
@@ -42,14 +45,27 @@ function matchesPanel(stage: Stage, panel: string, moved: boolean): boolean {
     return (slider || single) && /^Ef{1,2}ort?/u.test(panel) && !panel.includes('❯') && hints &&
       (panel.endsWith('tocancel') || (footer.endsWith('l') && matchesRedraw(footer, 'esctocancel', 4)))
   }
+  const target = claudeSwitchTarget(panel, stage === 'modelConfirm' ? 'model' : 'effort')
+  return !!target && isTerminalModelId(target)
+}
+
+/**
+ * 去掉空白的输出以完整的重读历史确认框结尾时，返回目标名称。
+ * 确认框覆盖在旧画面上，边框和正文里与原位置相同的字符都可能不重绘，所以从末尾按长度截取，不依赖边框定位。
+ */
+export function claudeSwitchTarget(text: string, setting: 'effort' | 'model'): string | undefined {
   // 两个选项和选中标记必须完整。窄屏底栏也可能复用上一个面板的字符，仍需等到 cancel 结束。
-  const options = /❯1\.Yes,switchto(.{1,256}?)2\.No,goback([a-z·]+cancel)$/u.exec(panel)
-  if (!options || !matchesRedraw(options[2]!, 'entertoconfirm·esctocancel', 3)) return false
+  const options = /❯1\.Yes,switchto([^❯]{1,256}?)2\.No,goback([a-z·]+cancel)$/iu.exec(text)
+  if (!options || !matchesRedraw(options[2]!.toLowerCase(), 'entertoconfirm·esctocancel', 3)) return
   const target = options[1]!
-  if (!isTerminalModelId(target)) return false
-  if (stage === 'effortConfirm' && !/^(?:low|medium|high|xhigh|max)$/u.test(target)) return false
-  const expected = claudeSwitchPrompt(stage === 'modelConfirm' ? 'model' : 'effort', target)
-  return matchesRedraw(panel, expected.replace(/\s/gu, ''), 12)
+  if (setting === 'effort' && !/^(?:low|medium|high|xhigh|max)$/u.test(target)) return
+  const expected = claudeSwitchPrompt(setting, target).replace(/\s/gu, '')
+  const panel = text.slice(0, -options[2]!.length) + options[2]!.toLowerCase()
+  for (let missing = 0; missing <= SWITCH_MAX_MISSING; missing++) {
+    const shown = panel.slice(missing - expected.length)
+    // 必须从标题的第一个词开始并包含标题的问号（全文只有一个），不能靠缺字额度略过另一种标题。
+    if (expected.slice(0, 6).includes(shown[0]!) && shown.includes('?') && matchesRedraw(shown, expected, SWITCH_MAX_MISSING)) return target
+  }
 }
 
 // Windows ConPTY 会连同滑块重画相邻档位、费用说明和部分底栏，跳过与上一帧相同的字符。

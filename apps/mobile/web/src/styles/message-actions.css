@@ -75,7 +75,7 @@
   color: var(--color-qn-text);
   font-size: 15px;
   text-align: left;
-  transition: background-color var(--qn-motion-short) ease;
+  transition: background-color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-sheet-action-label {

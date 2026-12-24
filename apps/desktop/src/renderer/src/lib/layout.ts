@@ -1,4 +1,5 @@
 // 外壳布局的尺寸约束与偏好解析（纯逻辑）。
+import { parseComposerHeight } from '../features/composer/composerHeight'
 
 export const TITLEBAR_HEIGHT = 38
 export const SIDEBAR_DEFAULT_WIDTH = 288
@@ -36,8 +37,11 @@ export type LayoutPrefs = {
   sidebarWidth: number
   sidebarCollapsed: boolean
   chatWidth: ChatWidth
-  /** 「本轮交付」卡片只留标题行，主聊与终端聊天共用。 */
+  /** 对话概览卡片收起为一行，主聊与终端聊天共用。 */
   turnDeliveryCollapsed: boolean
+  /** 用户拖出的输入框高度，null 为随内容自动增高。主聊与终端聊天共用，侧聊单独记。 */
+  composerHeight: number | null
+  sideComposerHeight: number | null
 }
 
 export const DEFAULT_LAYOUT: LayoutPrefs = {
@@ -45,6 +49,8 @@ export const DEFAULT_LAYOUT: LayoutPrefs = {
   sidebarCollapsed: false,
   chatWidth: 'default',
   turnDeliveryCollapsed: false,
+  composerHeight: null,
+  sideComposerHeight: null,
 }
 
 export function clampSidebarWidth(width: number, windowWidth?: number): number {
@@ -68,6 +74,8 @@ export function parseLayoutPrefs(raw: string | null | undefined): LayoutPrefs {
       sidebarCollapsed: value.sidebarCollapsed === true,
       chatWidth: value.chatWidth === 'wide' ? 'wide' : DEFAULT_LAYOUT.chatWidth,
       turnDeliveryCollapsed: value.turnDeliveryCollapsed === true,
+      composerHeight: parseComposerHeight(value.composerHeight),
+      sideComposerHeight: parseComposerHeight(value.sideComposerHeight),
     }
   } catch {
     return { ...DEFAULT_LAYOUT }

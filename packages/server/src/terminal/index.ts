@@ -13,6 +13,7 @@ import {
   parseTermId,
   parseWriteParams,
 } from './logic'
+import { ClaudeAgentsSkills } from '../claude/agentsSkills'
 import { ClaudeHookServer } from './claudeHookServer'
 import { parseChatInput, parseChatRead, parseChatRestart } from './terminalChat'
 import { parseQueue } from './chatQueue'
@@ -33,6 +34,7 @@ export function terminalManager(): TerminalManager {
   manager ??= new TerminalManager({
     roamingDir: path.join(os.homedir(), '.qingcode', 'cli-prewarm'),
     claudeHooks: new ClaudeHookServer(),
+    agentsSkills: new ClaudeAgentsSkills(),
   })
   return manager
 }

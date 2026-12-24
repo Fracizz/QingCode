@@ -15,7 +15,7 @@ import type { Project, Target, TargetState } from '../../../../shared/backendApi
 import { sessionKey } from '../../lib/agents'
 import { isTargetActive, targetDotClass, targetStateLabel } from '../../lib/targetStatus'
 import { applyThreadPrefs, mergePendingRows, type ThreadPrefs } from '../../lib/threadPrefs'
-import { terminalRowKey, threadKey, type ThreadSummary } from '../../lib/threads'
+import { duplicateTitleSuffixes, terminalRowKey, threadKey, type ThreadSummary } from '../../lib/threads'
 import { pendingDraftFor, threadListFor, useCodex } from '../../store/codex'
 import { mixedProjectsOf, projectListOf, useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
@@ -32,9 +32,9 @@ import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 import { indexProjectActivity } from './projectActivity'
 import { revealRowCentered } from './revealScroll'
 import { startConversation } from '../../features/terminal/agentConversation'
-import { pendingTerminalOrderKey, useAgentTerminals, useUnlistedAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
+import { pendingAgentTerminalTitle, pendingTerminalOrderKey, useAgentTerminals, useUnlistedAgentTerminals, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { isTerminalRunning } from '../../features/terminal/terminalStatus'
-import { openDraft, useExpandedTerminalId, useProjectLaunches, useTerminalDockExpanded } from '../../features/terminal/dockState'
+import { openDraft, useExpandedTerminalId, useProjectLaunches, useTerminalDockExpanded, useTerminalGroupKey } from '../../features/terminal/dockState'
 
 const noThreads: ThreadSummary[] = []
 type ProjectHostActions = Pick<TargetActions, 'onSelect' | 'onConnect' | 'onDisconnect'>
@@ -191,6 +191,7 @@ const ProjectBranch = memo(function ProjectBranchView({ project, target, index, 
   const setExpanded = useProjects((s) => s.setExpanded)
   const { path: cwd } = project
   const expandedTermId = useExpandedTerminalId(targetId, cwd)
+  const terminalGroupKey = useTerminalGroupKey(targetId, cwd)
   const terminalConversation = useAgentTerminals((s) => !!expandedTermId && (
     s.entries[targetId]?.some((entry) => entry.termId === expandedTermId) ||
     Object.values(s.links[targetId] ?? {}).some((link) => link.termId === expandedTermId)
@@ -198,7 +199,7 @@ const ProjectBranch = memo(function ProjectBranchView({ project, target, index, 
   // 打开不属于已登记项目的会话（独立工作区等）时，上下文目录不是本项目，选中记录虽保留也不再标为当前。
   const showingProject = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd)
   const hasConversation = useCodex((s) => active && s.currentTargetId === targetId && s.currentCwd === cwd
-    && Boolean(s.currentThreadId || s.openingThread || pendingDraftFor(s, targetId, cwd))) || terminalConversation
+    && Boolean(s.currentThreadId || s.openingThread || terminalGroupKey || pendingDraftFor(s, targetId, cwd))) || terminalConversation
   const list = useCodex((s) => threadListFor(s, targetId, cwd))
   const refreshThreads = useCodex((s) => s.refreshThreads)
   // 未读、侧聊和终端标记由会话行自己订阅，不改变列表的内容和顺序。
@@ -309,7 +310,7 @@ const ProjectBranch = memo(function ProjectBranchView({ project, target, index, 
       />
       {/* 定位时要立即获得完整高度，避免会话行仍被展开动画裁切。 */}
       <Collapse id={listId} open={expanded} animate={!reveal}>
-        <ThreadList project={project} active={active} list={list} threads={threads} prefs={prefs} pendingTerminals={unlistedTerminals}
+        <ThreadList project={project} active={active} list={list} threads={threads} prefs={prefs} pendingTerminals={unlistedTerminals} groupKey={active ? terminalGroupKey : null}
           reveal={reveal?.focusProject || !expanded ? null : reveal} onActivate={activateProject} onNewDraft={newDraft} />
         {members && members.length > 0 && (
           // 成员同在一台目标机上，不再重复显示主机标签；组内不支持拖动排序。
@@ -491,7 +492,7 @@ function ProjectRow({
       </button>
       {hostActions && (
         <span
-          className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1.5 font-normal font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-normal ${highlighted ? 'text-qn-text' : 'text-qn-muted'} ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
+          className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1.5 font-normal font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-normal ${highlighted ? 'text-qn-text' : 'text-qn-dim'} ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
           data-qn-tip={`${targetName} · ${targetLabel}`}
         >
           {/* 省略样式会裁剪超出文字行高的笔画，使用正常行高保留字母下伸部。 */}
@@ -559,10 +560,10 @@ function ProjectRow({
                   {!project.group && (
                     <MenuItem
                       icon={<FolderTree size={14} />}
-                      data-qn-tip={t('选择同一主机上的其他项目，一起组成项目组')}
+                      data-qn-tip={t('与同一主机上的其他项目放在一起，在同一个对话里处理')}
                       onSelect={() => useUi.getState().requestProjectGroup(project.targetId, project.path)}
                     >
-                      {t('组成项目组…')}
+                      {t('创建项目组…')}
                     </MenuItem>
                   )}
                   {project.groupId && (
@@ -660,13 +661,14 @@ function ProjectInitial({ name }: { name: string }) {
   )
 }
 
-function ThreadList({ project, active, list, threads, prefs, pendingTerminals, reveal, onActivate: activate, onNewDraft }: {
+function ThreadList({ project, active, list, threads, prefs, pendingTerminals, groupKey, reveal, onActivate: activate, onNewDraft }: {
   project: Project
   active: boolean
   list: ReturnType<typeof threadListFor>
   threads: ThreadSummary[]
-  prefs?: Pick<ThreadPrefs, 'pinned' | 'orderByProject'>
+  prefs?: Pick<ThreadPrefs, 'names' | 'pinned' | 'orderByProject'>
   pendingTerminals: readonly AgentTerminalEntry[]
+  groupKey: string | null
   reveal: ThreadListReveal | null
   onActivate: () => void
   onNewDraft: () => void
@@ -687,7 +689,10 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, r
   const terminalThread = useAgentTerminals((s) => active && termId
     ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === termId)?.[0] ?? null
     : null)
-  const currentKey = terminalExpanded ? terminalThread : chatKey
+  // 组内切到普通 Shell 时仍高亮所属对话。新终端占位行自行高亮，避免同时选中两行。
+  const pendingSelected = active && termId && pendingTerminals.some((entry) => entry.termId === termId)
+  const currentKey = pendingSelected ? null
+    : terminalExpanded ? terminalThread ?? groupKey ?? chatKey : chatKey ?? groupKey
   const openingKey = useCodex(({ openingThread }) => reveal && openingThread?.targetId === targetId
     ? threadKey(openingThread.agent, openingThread.threadId) : null)
   // 只取打开错误这一项：订阅整个 sessions 会让每个流式增量都重渲染整棵会话树。
@@ -703,9 +708,14 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, r
     ? Object.entries(s.links[targetId] ?? {}).find(([, link]) => link.termId === reveal.termId)?.[0] : undefined)
   const bindings = useAgentTerminals((s) => s.bindings[targetId])
   // 终端占位行与正式会话一起拖动排序，创建中的占位行很快会被替换，固定在最前。
+  const newChatTitle = t('新对话')
   const sortable = useMemo(() => mergePendingRows(threads,
-    pendingTerminals.map((entry) => ({ entry, key: pendingTerminalOrderKey(entry, bindings ?? {}) })), prefs, project.id),
-  [threads, pendingTerminals, bindings, prefs, project.id])
+    pendingTerminals.map((entry) => ({
+      entry, key: pendingTerminalOrderKey(entry, bindings ?? {}),
+      title: pendingAgentTerminalTitle(entry, list?.threads ?? [], prefs?.names) ?? newChatTitle,
+    })), prefs, project.id),
+  [threads, pendingTerminals, bindings, prefs, project.id, list?.threads, newChatTitle])
+  const suffixes = useMemo(() => duplicateTitleSuffixes(sortable), [sortable])
   const pending = [
     ...(pendingDraft ? [{ draft: pendingDraft }] : []),
     ...launches.map((launch) => ({ launch })),
@@ -799,13 +809,13 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, r
         const key = orderKey(row)
         if ('entry' in row) return (
           <div key={terminalRowKey(row.entry.termId)} className="relative" data-sort-row={key}>
-            <TerminalPendingThreadRow entry={row.entry} targetId={targetId} projectCwd={cwd}
+            <TerminalPendingThreadRow entry={row.entry} targetId={targetId} projectCwd={cwd} title={row.title} suffix={suffixes.get(key)}
               current={active && row.entry.termId === termId} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} suffix={suffixes.get(key)} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
       })}

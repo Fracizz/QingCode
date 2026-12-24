@@ -206,7 +206,7 @@ function AgentRow({
           <button
             ref={installButton}
             type="button"
-            className="qn-button-subtle flex shrink-0 items-center gap-1.5 px-2 py-0.5 text-ui-sm"
+            className="qn-button-subtle qn-button-xs flex shrink-0 items-center gap-1.5"
             disabled={restart.busy}
             onClick={(event) => {
               // 按钮在 summary 里，阻止默认行为以免同时展开行。
@@ -272,14 +272,14 @@ function AgentRow({
           <>
             <SwitchField label={t('启用 Codex 提示词建议（实验性）')} checked={prefs.promptSuggestions === true}
               disabled={!restartAllowed || !settingsLoaded} onChange={(value) => onPatch({ promptSuggestions: value })} />
-            <SwitchField label={t('启用 Codex 后台任务（实验性，重启后生效）')} checked={prefs.backgroundTasks === true}
+            <SwitchField label={t('启用 Codex 后台任务（实验性，重启后生效）')} checked={prefs.backgroundTasks !== false}
               disabled={!restartAllowed || !settingsLoaded} onChange={(value) => onPatch({ backgroundTasks: value })} />
           </>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            className="qn-button-subtle flex items-center gap-1.5 px-2.5 py-1 text-ui-sm"
+            className="qn-button-subtle qn-button-sm flex items-center gap-1.5"
             disabled={!connected || probe.busy || checkingAuth || restart.busy}
             onClick={() => void detect()}
           >
@@ -288,7 +288,7 @@ function AgentRow({
           </button>
           <button
             type="button"
-            className="qn-button-subtle flex items-center gap-1.5 px-2.5 py-1 text-ui-sm"
+            className="qn-button-subtle qn-button-sm flex items-center gap-1.5"
             disabled={!connected || probe.busy || checkingAuth || restart.busy}
             onClick={() => void detectAuth()}
           >
@@ -299,7 +299,7 @@ function AgentRow({
             <button
               ref={installButton}
               type="button"
-              className="qn-button flex items-center gap-1.5 px-2.5 py-1 text-ui-sm"
+              className="qn-button qn-button-sm flex items-center gap-1.5"
               disabled={restart.busy}
               onClick={() => setInstallOpen(true)}
             >
@@ -322,7 +322,7 @@ function AgentRow({
           <button
             ref={restartButton}
             type="button"
-            className="qn-button-subtle ml-auto flex items-center gap-1.5 px-2.5 py-1 text-ui-sm text-qn-danger"
+            className="qn-button-subtle qn-button-sm ml-auto flex items-center gap-1.5 text-qn-danger"
             disabled={!canRestart || probe.busy || checkingAuth || restart.busy}
             onClick={() => { setRestart({}); setConfirmRestart(true) }}
           >
@@ -344,23 +344,23 @@ function AgentRow({
           {!probe.busy && connected && updateRun?.state === 'failed' && (
             <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
               <CircleAlert size={14} className="shrink-0 text-qn-danger" aria-hidden />{updateRun.message}
-              <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-sm" onClick={() => setUpdateDialog('failed')}>{t('查看详情')}</button>
+              <button type="button" className="qn-button-subtle qn-button-xs" onClick={() => setUpdateDialog('failed')}>{t('查看详情')}</button>
             </span>
           )}
           {!probe.busy && connected && !updateRun && update?.updateAvailable && update.latest && (
             <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
               {t('有新版本 {latest}（当前 {installed}）', { latest: update.latest, installed: update.installed ?? '' })}
               {update.runnable && restartAllowed && updateParams ? (
-                <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-sm" disabled={restart.busy}
+                <button type="button" className="qn-button-subtle qn-button-xs" disabled={restart.busy}
                   onClick={() => setUpdateDialog('confirm')}>{t('升级')}</button>
               ) : update.method === 'npm' && restartAllowed ? (
                 // 旧版目标服务没有 agent.update，npm 安装的仍可走一次性安装流程升级。
-                <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-sm" disabled={restart.busy}
+                <button type="button" className="qn-button-subtle qn-button-xs" disabled={restart.busy}
                   onClick={() => setInstallOpen(true)}>{t('升级')}</button>
               ) : update.command ? (
                 <>
                   <code className="wrap-anywhere text-qn-text">{update.command}</code>
-                  <button type="button" className="qn-button-subtle flex items-center gap-1 px-2 py-0.5 text-ui-sm"
+                  <button type="button" className="qn-button-subtle qn-button-xs flex items-center gap-1"
                     onClick={(event) => void copyText(update.command!, event.currentTarget)}>
                     <Copy size={12} aria-hidden />{t('复制命令')}
                   </button>
@@ -448,7 +448,7 @@ function AgentRow({
               onClick={() => setConfirmRestart(false)}>{t('取消')}</button>
             <button
               type="button"
-              className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
+              className="qn-button qn-button-danger"
               disabled={!canRestart || restart.busy}
               onClick={() => void restartAgent()}
             >
@@ -540,7 +540,7 @@ function TargetCard({
           {address && <span className="min-w-0 truncate text-ui-sm text-qn-muted">{address}</span>}
         </span>
         {canConnect && (
-          <button type="button" className="qn-button-subtle shrink-0 px-2 py-0.5 text-ui-sm" onClick={() => void connect(target.id)}>
+          <button type="button" className="qn-button-subtle qn-button-xs shrink-0" onClick={() => void connect(target.id)}>
             {t('连接')}
           </button>
         )}
@@ -691,7 +691,7 @@ export function AgentSection({ visible, searching, onCheckAgents }: {
               {t('「检测安装」只运行可执行文件的 --version，「检测认证」只运行官方程序的登录状态命令。两者都不会开启对话或消耗额度，QingCode 也不会读取登录凭据。')}
             </p>
             {onCheckAgents && (
-              <button type="button" className="qn-button-subtle mt-2.5 px-2.5 py-1 text-ui-sm" onClick={onCheckAgents}>
+              <button type="button" className="qn-button-subtle qn-button-sm mt-2.5" onClick={onCheckAgents}>
                 {t('按引导检查 Agent')}
               </button>
             )}

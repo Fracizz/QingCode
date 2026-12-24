@@ -10,6 +10,7 @@ import { endAgentTerminal } from '../../features/terminal/agentConversation'
 import { useAgentTerminalTitles } from '../../features/terminal/agentTerminals'
 import { serverCall } from '../../features/workspace/serverCall'
 import { AgentIcon } from '../AgentIcon'
+import { Collapse } from '../Collapse'
 import { IconButton } from '../ui'
 import { buildResourceView, formatCpu, formatFrequency, formatMemory, type ResourceGroup, type ResourceRow } from './resourceModel'
 
@@ -40,8 +41,8 @@ function TerminalRow({ row, ending, onEnd }: { row: ResourceRow; ending: boolean
       <span className="min-w-0 flex-1 truncate text-qn-text" data-qn-tip={row.label}>{row.label}</span>
       {confirming ? (
         <span className="flex shrink-0 items-center gap-1">
-          <button type="button" className="qn-button-subtle px-2 py-0.5 text-ui-xs" disabled={ending} onClick={() => setConfirming(false)}>{t('取消')}</button>
-          <button type="button" autoFocus className="qn-button bg-qn-danger-button px-2 py-0.5 text-ui-xs text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active" disabled={ending}
+          <button type="button" className="qn-button-subtle qn-button-xs" disabled={ending} onClick={() => setConfirming(false)}>{t('取消')}</button>
+          <button type="button" autoFocus className="qn-button qn-button-xs qn-button-danger" disabled={ending}
             onClick={() => void onEnd().finally(() => setConfirming(false))}>
             {ending ? t('正在结束…') : t('结束终端')}
           </button>
@@ -77,7 +78,7 @@ function Group({ group, expanded, onToggle, endingId, onEnd }: {
         <span className="min-w-0 flex-1 truncate font-medium text-qn-text" data-qn-tip={group.path}>{group.label}</span>
         <Usage usage={group.usage} strong />
       </button>
-      {expanded && (
+      <Collapse open={expanded}>
         <ul>
           {group.rows.map((row) => row.kind === 'terminal' ? (
             <TerminalRow key={row.key} row={row} ending={endingId === row.termId} onEnd={() => onEnd(row)} />
@@ -91,7 +92,7 @@ function Group({ group, expanded, onToggle, endingId, onEnd }: {
             </li>
           ))}
         </ul>
-      )}
+      </Collapse>
     </li>
   )
 }
@@ -220,7 +221,7 @@ export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAU
           <span className="text-ui-xs tabular-nums text-qn-muted" aria-live="off">{t('{count} 秒后刷新', { count: countdown })}</span>
         )}
         <IconButton size="sm" label={t('刷新')} disabled={loading || outdated} onClick={() => setRevision((value) => value + 1)}>
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} aria-hidden />
+          <RefreshCw size={13} className={loading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden />
         </IconButton>
       </div>
       {outdated ? (

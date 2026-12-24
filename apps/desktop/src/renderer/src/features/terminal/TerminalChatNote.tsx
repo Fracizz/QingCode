@@ -4,8 +4,7 @@ import { SquareTerminal } from 'lucide-react'
 import { FeedbackAction, FeedbackRow } from '../../components/FeedbackRow'
 import { threadKey } from '../../lib/threads'
 import { useThreadPrefs } from '../../store/threadPrefs'
-import { openAgentTerminal } from './agentConversation'
-import { useTerminalDock } from './dockState'
+import { focusAgentConversation, openAgentTerminal } from './agentConversation'
 import type { TerminalChatLock } from './terminalChatLock'
 
 const noteClassName = 'mb-2 rounded-lg bg-qn-inset px-3 py-2 text-ui leading-5 text-qn-muted'
@@ -27,7 +26,7 @@ export function TerminalChatNote({ lock, targetId, cwd, agent, threadId }: {
         message={t('这个对话正在终端里运行，这里只读，避免与 CLI 同时写入。')}
         actions={(
           <FeedbackAction className={actionClassName}
-            onClick={() => useTerminalDock.getState().focus({ targetId, cwd, termId: lock.termId })}>
+            onClick={() => focusAgentConversation(targetId, cwd, agent, lock.termId)}>
             {t('转到终端')}
           </FeedbackAction>
         )}

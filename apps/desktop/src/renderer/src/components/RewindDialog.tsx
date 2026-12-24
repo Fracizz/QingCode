@@ -65,7 +65,7 @@ export function RewindDialog({ chat, turnId, onClose }: {
               ) : (
                 <button
                   type="button"
-                  className="qn-button bg-qn-danger hover:bg-qn-danger disabled:opacity-40"
+                  className="qn-button qn-button-danger"
                   disabled={!confirmable || busy}
                   onClick={() => { if (preview) void apply(preview) }}
                 >

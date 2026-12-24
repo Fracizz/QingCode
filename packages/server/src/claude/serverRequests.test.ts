@@ -16,10 +16,11 @@ afterEach(async () => {
 
 function setup(...tools: Json[]) {
   const sent: Json[] = []
-  const requests = new ClaudeServerRequests((message) => sent.push(message), () => {})
+  const notes: unknown[] = []
+  const requests = new ClaudeServerRequests((message) => sent.push(message), (note) => notes.push(note))
   const state = mapSdkMessage({ type: 'assistant', message: { id: 'm', content: tools.map((tool) => ({ type: 'tool_use', ...tool })) } },
     { threadId: 't', turnId: 'turn', cwd }, emptyMapState()).state
-  return { sent, requests, session: { meta: { id: 't', cwd }, turnId: 'turn' as string | null, state } }
+  return { sent, notes, requests, session: { meta: { id: 't', cwd }, turnId: 'turn' as string | null, state } }
 }
 
 describe('写入审批', () => {
@@ -50,6 +51,28 @@ describe('写入审批', () => {
     expect([await cancelled, await closed]).toMatchObject([{ behavior: 'deny' }, { behavior: 'deny' }])
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(sent).toEqual([])
+  })
+})
+
+describe('审批限制与撤回', () => {
+  it('不可长期允许的请求只给单次选项，旧客户端仍选「本对话允许」时不带规则', async () => {
+    const { sent, requests, session } = setup()
+    const suggestions = [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }]
+    const pending = requests.canUseTool(session, 'Bash', { command: 'ls' }, { suggestions, suppressAlwaysAllowRule: true })
+    expect(sent[0]!.params).toMatchObject({ availableDecisions: ['accept', 'decline', 'cancel'] })
+    requests.resolve({ id: sent[0]!.id, result: { decision: 'acceptForSession' } })
+    expect(await pending).toEqual({ behavior: 'allow', updatedPermissions: [] })
+    void requests.canUseTool(session, 'Bash', { command: 'ls' }, { suggestions })
+    expect(sent[1]!.params).not.toHaveProperty('availableDecisions')
+  })
+
+  it('Claude 取消请求后通知客户端撤下卡片', async () => {
+    const { sent, notes, requests, session } = setup()
+    const abort = new AbortController()
+    const pending = requests.canUseTool(session, 'Bash', { command: 'ls' }, { signal: abort.signal })
+    abort.abort()
+    expect(await pending).toMatchObject({ behavior: 'deny' })
+    expect(notes).toEqual([{ method: 'serverRequest/resolved', params: { threadId: 't', requestId: sent[0]!.id } }])
   })
 })
 

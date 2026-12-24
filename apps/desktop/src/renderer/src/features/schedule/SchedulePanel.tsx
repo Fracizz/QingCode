@@ -35,7 +35,7 @@ export function SchedulePanel({ targetId, cwd }: { targetId?: string; cwd?: stri
       {current && targetId && <IconButton size="sm" label={t('刷新')} aria-busy={schedules?.loading} onClick={() => void load(targetId)}>
         <RefreshIcon loading={schedules?.loading} />
       </IconButton>}
-      <button type="button" className="qn-button inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1"
+      <button type="button" className="qn-button qn-button-sm inline-flex shrink-0 items-center gap-1.5"
         disabled={!trusted.length} onClick={() => setCreating(true)}>
         <Plus size={14} aria-hidden />{t('新建任务')}
       </button>

@@ -66,7 +66,7 @@ it('工作区可单独关闭主机连接失败提示，切换布局后保持关�
   const group = (target: SshTarget) => host.querySelector(`section[aria-label="${target.name}"]`)
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onImport={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={onConnect} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const close = group(remote)?.querySelector<HTMLButtonElement>('button[aria-label="关闭提示"]')
     expect(close).toBeTruthy()
@@ -154,12 +154,11 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
   const root = createRoot(host)
   const onMobile = vi.fn()
   const onRemoteConnections = vi.fn()
-  const onImport = vi.fn()
   const onSettings = vi.fn()
   const noop = () => {}
 
   try {
-    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onMobile={onMobile} onRemoteConnections={onRemoteConnections} onImport={onImport} onSettings={onSettings}
+    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onMobile={onMobile} onRemoteConnections={onRemoteConnections} onSettings={onSettings}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
 
     const mobileButton = host.querySelector('button[aria-label="远程访问"]')!
@@ -171,7 +170,7 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
-    for (const [label, onClick] of [['远程访问', onMobile], ['远程连接', onRemoteConnections], ['导入旧版', onImport], ['设置', onSettings]] as const) {
+    for (const [label, onClick] of [['远程访问', onMobile], ['远程连接', onRemoteConnections], ['设置', onSettings]] as const) {
       const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
       expect(button.textContent).toBe('')
       expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
@@ -202,7 +201,7 @@ it.each([
   const noop = () => {}
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onImport={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="${help}"]`)!
     expect(trigger.previousElementSibling?.getAttribute('aria-label')).toBe(settings)
@@ -249,7 +248,7 @@ it('点击 Windows 侧栏品牌标识会打开软件更新并重新检查', asyn
 
   try {
     await act(() => root.render(<TooltipProvider>
-      <Sidebar onMobile={noop} onRemoteConnections={noop} onImport={noop} onSettings={noop}
+      <Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
         onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} />
       <AppUpdateDialog ready />
     </TooltipProvider>))
@@ -279,7 +278,7 @@ it('工作区新增项目按钮打开模态框入口', async () => {
   const noop = () => {}
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onImport={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={onAddProject} onEdit={noop} onSelect={noop} onConnect={noop}
       onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="新增项目"]')!
@@ -311,7 +310,7 @@ it('工作区工具栏只保留搜索、排序和新增，其余操作在菜单�
   const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={onAddProject} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const search = button('搜索对话或项目')
     const header = search.parentElement!
@@ -387,7 +386,7 @@ it.each(['mixed', 'grouped'] as const)('工作区批量收起和展开当前布�
   const blueDot = () => branch(local)?.parentElement?.querySelector('.bg-qn-accent[aria-label="有运行中的对话"]')
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
 
     expect(branchState(local)).toBe('true')
@@ -472,7 +471,7 @@ it('按主机分组时可拖动整组并用键盘排序，主机顺序单独保�
   })
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     expect(order()).toEqual(['local', remote.id, other.id])
     const source = rows()[1]!
@@ -563,7 +562,7 @@ it('侧栏和项目管理共用跨主机顺序，两种布局分别保存', asyn
   })
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     expect(visible()).toEqual(['L1', 'L2', 'R1', 'R2'])
     expect(projectControls()).toEqual(['R1', '远端', '在此项目新建对话', '更多操作'])
@@ -688,7 +687,7 @@ it('工作区时钟按提示点切换排序操作，后台更新期间项目保�
   const noop = () => {}
 
   try {
-    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider delayDuration={tooltipDelay}><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const recent = host.querySelector<HTMLButtonElement>('button[aria-label="按最近更新排序"]')!
     const action = () => recent.getAttribute('aria-label')
@@ -904,7 +903,7 @@ it.each(['grouped', 'mixed'] as const)('工作区搜索打开结果并定位到�
   })
 
   try {
-    await act(() => root.render(<TooltipProvider><Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+    await act(() => root.render(<TooltipProvider><Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
       onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={onSelect} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} /></TooltipProvider>))
     const button = host.querySelector<HTMLButtonElement>('button[aria-label="搜索对话或项目"]')!
     const groupState = () => host.querySelector('[aria-label="远端"] button[aria-expanded]')?.getAttribute('aria-expanded')
@@ -1149,7 +1148,7 @@ it('点击项目图标、名称或行尾箭头切换列表时保留当前会话�
       '置顶P', '重命名E', '复制路径C', '复制 Git 地址', '批量管理', '独立工作区', '目录与项目组', '主机 · 远端', '隐藏项目', '移除项目',
     ])
     await clickItem('目录与项目组')
-    expect(menuItems().map((item) => item.textContent)).toEqual(expect.arrayContaining(['附加目录…', '组成项目组…']))
+    expect(menuItems().map((item) => item.textContent)).toEqual(expect.arrayContaining(['附加目录…', '创建项目组…']))
     await clickItem('主机 · 远端')
     // 子菜单里按 P 不触发上一级的置顶快捷键。
     await act(() => menuItems().find((item) => item.textContent === '连接')!
@@ -1399,10 +1398,25 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
     expect(row('claude:b').getAttribute('aria-current')).toBe('true')
     expect(row('codex:a').getAttribute('aria-current')).toBeNull()
 
-    // 切到普通 Shell 标签时没有对应会话，回到高亮项目行。
+    // 切到项目公共 Shell 时没有对应会话，回到高亮项目行。
     await act(() => useTerminalDock.getState().remember(scope, { activeId: 't2' }))
     expect(projectHighlighted()).toBe(true)
     expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+
+    // 从侧栏接回的终端组不需要打开后台聊天。切到组内 Shell 后仍属于原对话。
+    const group = JSON.stringify([targetId, cwd, 'claude', 'b'])
+    await act(() => {
+      useCodex.setState({ draftTerminalScope: group })
+      useTerminalDock.setState({ openScopes: new Set([group]), preferences: { [group]: { expanded: true, activeId: 'shell' } } })
+    })
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    expect(projectHighlighted()).toBe(false)
+    await act(() => useTerminalDock.getState().remember(group, { expanded: false }))
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    await act(() => useTerminalDock.setState({ openScopes: new Set() }))
+    expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+    expect(projectHighlighted()).toBe(true)
+    await act(() => useCodex.setState({ draftTerminalScope: undefined }))
 
     // 打开聊天后以当前聊天为准。
     await act(() => useTerminalDock.getState().remember(scope, { activeId: 't1' }))
@@ -1420,13 +1434,27 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
     expect(row('codex:a').getAttribute('aria-current')).toBe('true')
     expect(row('claude:b').getAttribute('aria-current')).toBeNull()
 
-    // 已关联会话与尚未写入历史的终端都占用预览名额。
+    // 同名占位行使用终端短码区分，切换到占位行不会同时选中底层聊天。
     await act(() => {
-      useSettings.setState({ settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount: 1 } } })
+      useTerminalDock.setState({ openScopes: new Set([conversationScope]) })
+      useTerminalDock.getState().remember(conversationScope, { activeId: 't2' })
       useAgentTerminals.setState({ entries: { [targetId]: [
         { termId: 't3', kind: 'pi', cwd, windows: false, startedAt: 3 },
         { termId: 't2', kind: 'claude', cwd, windows: false, startedAt: 2 },
       ] } })
+    })
+    expect(host.querySelector('[data-term-row="t2"] button')?.textContent).toBe('新对话#t2')
+    expect(host.querySelector('[data-term-row="t3"] button')?.textContent).toBe('新对话#t3')
+    expect(host.querySelectorAll('button[aria-current="true"]')).toHaveLength(1)
+    expect(row('codex:a').getAttribute('aria-current')).toBeNull()
+    await act(() => {
+      useTerminalDock.getState().remember(conversationScope, { activeId: 't1' })
+      useTerminalDock.setState({ openScopes: new Set() })
+    })
+
+    // 已关联会话与尚未写入历史的终端都占用预览名额。
+    await act(() => {
+      useSettings.setState({ settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount: 1 } } })
     })
     expect(row('codex:a').getAttribute('aria-current')).toBe('true')
     expect(row('claude:b')).toBeNull()
@@ -1742,7 +1770,7 @@ it.each(['codex', 'claude', 'pi'] as const)('对话状态变化更新状态点�
     await act(() => root.render(
       <TooltipProvider>
         <Profiler id="sidebar" onRender={render}>
-          <Sidebar onImport={noop} onMobile={noop} onRemoteConnections={noop} onSettings={noop}
+          <Sidebar onMobile={noop} onRemoteConnections={noop} onSettings={noop}
             onAdd={noop} onAddProject={noop} onEdit={noop} onSelect={noop} onConnect={noop} onDisconnect={noop} onForgetSecret={noop} />
         </Profiler>
       </TooltipProvider>,

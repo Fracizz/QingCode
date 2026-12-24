@@ -62,7 +62,7 @@ export default {
   '内置浏览器不可用。': 'The built-in browser is unavailable.',
   '无法打开网页。请检查网址或服务器。': 'Could not open the page. Check the URL or server.',
   '只允许打开 HTTP(S) 网页。': 'Only HTTP(S) pages can be opened.',
-  '只能在当前转发的站点内跳转。': 'Navigation is limited to the current forwarded site.',
+  '网页要跳转到 {url}，不在当前转发的站点内。如需访问，请在地址栏输入该地址。': 'The page tried to go to {url}, which is outside the forwarded site. To visit it, enter the address in the address bar.',
   '远程网页连接已断开，点击刷新重新连接。': 'The remote web connection was lost. Refresh to reconnect.',
   '无法在网页预览中打开此文件。': 'Could not open this file in web preview.',
   '文件预览不能跳转到其他页面。': 'File previews cannot navigate to other pages.',

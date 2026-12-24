@@ -1,81 +1,8 @@
 import { t } from '@qn/codex-client'
-import { Copy, Download, ImageIcon, Maximize2 } from 'lucide-react'
-import { ContextMenu } from 'radix-ui'
+import { ImageIcon } from 'lucide-react'
 import { useRef, type MouseEvent, type ReactElement, type ReactNode } from 'react'
-import { copyImage, toPng } from '../features/composer/imageClipboard'
-import { copyText } from '../lib/clipboard'
-import { useTargets } from '../store/targets'
+import { ImageMenu } from './ImageMenu'
 import { useImagePreview } from './ImagePreview'
-import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from './primitives'
-
-const IMAGE_EXTENSIONS: Record<string, string> = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
-
-/** 默认文件名取图片说明，去掉 Windows 文件名不允许的字符，并按 data URL 的类型补扩展名。 */
-export function imageFileName(label: string, src: string): string {
-  const base = label.replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 80) || 'image'
-  if (/\.(?:png|jpe?g|gif|webp)$/i.test(base)) return base
-  const mime = /^data:([^;,]+)/i.exec(src)?.[1]?.toLowerCase()
-  return `${base}.${(mime && IMAGE_EXTENSIONS[mime]) || 'png'}`
-}
-
-/** data/blob 图片交给 Chromium 下载流程，Electron 未接管主窗口下载时会弹出系统另存为对话框。 */
-export function saveImageUrl(src: string, fileName: string): void {
-  const anchor = document.createElement('a')
-  anchor.href = src
-  anchor.download = fileName
-  anchor.rel = 'noopener'
-  anchor.click()
-}
-
-async function saveDiagramPng(src: string): Promise<void> {
-  const image = new Image()
-  image.src = src
-  try {
-    const url = URL.createObjectURL(await toPng(image))
-    try {
-      saveImageUrl(url, 'Mermaid.png')
-    } finally {
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    }
-  } catch {
-    useTargets.setState({ notice: t('保存失败') })
-  }
-}
-
-export async function copyImageSource(src: string): Promise<void> {
-  const image = new Image()
-  image.src = src
-  useTargets.setState({ notice: await copyImage(image) ? t('已复制图片') : t('复制失败') })
-}
-
-/** 对话和文件预览共用的图片右键菜单：查看大图、复制、另存为，有目标机路径时可复制路径。 */
-export function ImageMenu({ src, label, onPreview, onSave, path, children }: {
-  src: string
-  label: string
-  /** 已在看图页时不传，菜单不再提供「查看大图」。 */
-  onPreview?: () => void
-  onSave?: () => void
-  path?: string
-  children: ReactElement
-}) {
-  return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
-      <ContextMenuContent aria-label={t('图片操作')}>
-        {onPreview && <ContextMenuItem icon={<Maximize2 size={14} />} onSelect={onPreview}>{t('查看大图')}</ContextMenuItem>}
-        <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyImageSource(src)}>{t('复制图片')}</ContextMenuItem>
-        <ContextMenuItem icon={<Download size={14} />} onSelect={onSave ?? (() => saveImageUrl(src, imageFileName(label, src)))}>{t('图片另存为…')}</ContextMenuItem>
-        {src.startsWith('data:image/svg+xml;') && !onSave &&
-          <ContextMenuItem icon={<Download size={14} />} onSelect={() => void saveDiagramPng(src)}>{t('另存为 PNG…')}</ContextMenuItem>}
-        {path && <>
-          <ContextMenuSeparator />
-          <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyText(path).then((ok) =>
-            useTargets.setState({ notice: ok ? t('已复制路径') : t('复制失败') }))}>{t('复制路径')}</ContextMenuItem>
-        </>}
-      </ContextMenuContent>
-    </ContextMenu.Root>
-  )
-}
 
 export function MessageImage({ src, label, compact = false, inline = false, tooltip, previewButtonRef, onImageError, onSave, path, children }: {
   src: string
@@ -91,7 +18,7 @@ export function MessageImage({ src, label, compact = false, inline = false, tool
   previewButtonRef?: (button: HTMLButtonElement | null) => void
   onImageError?: () => void
 }) {
-  const preview = useImagePreview({ src, alt: label, label: t('{label}预览', { label }) }, previewButtonRef)
+  const preview = useImagePreview({ src, alt: label, label: t('{label}预览', { label }), onSave, path }, previewButtonRef)
   const button = useRef<HTMLButtonElement | null>(null)
   const trigger = {
     // 同时记住按钮，右键“查看大图”从这里打开预览并保持翻页顺序。
@@ -104,8 +31,9 @@ export function MessageImage({ src, label, compact = false, inline = false, tool
     'aria-haspopup': 'dialog' as const,
     onClick: (event: MouseEvent<HTMLButtonElement>) => preview.open(event.currentTarget),
   }
-  const withMenu = (element: ReactElement) => compact ? element
-    : <ImageMenu src={src} label={label} onSave={onSave} path={path} onPreview={() => { if (button.current) preview.open(button.current) }}>{element}</ImageMenu>
+  const withMenu = (element: ReactElement) => (
+    <ImageMenu src={src} label={label} onSave={onSave} path={path} onPreview={() => { if (button.current) preview.open(button.current) }}>{element}</ImageMenu>
+  )
 
   if (children != null) return withMenu(
     <button {...trigger} className="max-w-full text-start text-qn-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
@@ -117,7 +45,7 @@ export function MessageImage({ src, label, compact = false, inline = false, tool
       <img src={src} alt={label} className="max-w-full" onError={onImageError} />
     </button>
   )
-  if (compact) return (
+  if (compact) return withMenu(
     // 紧凑模式用于排队列表：缩略图配文字标签，单靠 24px 小图看不清是什么。
     <button {...trigger} data-qn-tip={tooltip ?? label}
       className="inline-flex h-5.5 max-w-40 shrink-0 items-center gap-1 rounded-md bg-qn-active pl-0.5 pr-1.5 text-ui-xs text-qn-muted hover:bg-qn-nav-selected hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover">

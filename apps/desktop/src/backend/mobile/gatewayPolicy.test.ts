@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { checkRpcWhitelist, injectAgentPath, forwardRpcParams, mobileAgentsFromSettings, mobileEventFromRouter } from './gatewayPolicy'
 
-it('手机不能自行启用 SDK，只按电脑为目标保存的模式开启', () => {
+it('手机不能自行启用 SDK，只按电脑为目标保存的模式开启，未保存时默认使用 SDK', () => {
   const request = { method: 'codex.open', targetId: 'a', params: { agent: 'claude', claudeSdk: true } }
   const settings = { agents: { a: { claude: { terminalView: 'sdk' } } } }
-  expect(injectAgentPath(request, {})).toEqual({ ...request, params: { agent: 'claude' } })
+  for (const terminalView of ['chat', 'terminal']) {
+    const saved = { agents: { a: { claude: { terminalView } } } }
+    expect(injectAgentPath(request, saved)).toEqual({ ...request, params: { agent: 'claude' } })
+    expect(mobileAgentsFromSettings(saved).agents.a?.claude).toEqual({ enabled: true, terminalView })
+  }
+  expect(injectAgentPath({ ...request, params: { agent: 'claude' } }, {})).toEqual(request)
+  expect(mobileAgentsFromSettings({ agents: { a: { claude: {} } } })).toMatchObject({
+    claudeDefaultView: 'sdk', agents: { a: { claude: { terminalView: 'sdk', runtimeId: expect.any(String) } } },
+  })
   expect(injectAgentPath({ ...request, params: { agent: 'claude' } }, settings)).toEqual(request)
   expect(mobileAgentsFromSettings(settings).agents.a?.claude).toMatchObject({ terminalView: 'sdk', runtimeId: expect.any(String) })
 })
@@ -32,13 +40,13 @@ it('手机只能为指定目标一键安装 ccusage，工具和下载来源不�
   for (const method of ['plugins.install', 'plugins.remove', 'plugins.import']) expect(checkRpcWhitelist(method, params).ok).toBe(false)
 })
 
-it('手机可查询 pi 技能列表，并只转发工作目录', () => {
+it('手机可查询 pi 技能列表并要求重新扫描，其他参数不转发', () => {
   const request = (params: object) => ({
     targetId: 'local', agent: 'pi', msg: { id: 's', method: 'skills/list', params },
   })
-  const source = request({ cwds: ['/project'], forceReload: true })
+  const source = request({ cwds: ['/project'], forceReload: true, qingcodeTerminal: true })
   expect(checkRpcWhitelist('codex.send', source).ok).toBe(true)
-  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request({ cwds: ['/project'] }))
+  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request({ cwds: ['/project'], forceReload: true }))
 })
 
 it('手机对话目标只转给 Codex，目标写入需声明用户来源', () => {

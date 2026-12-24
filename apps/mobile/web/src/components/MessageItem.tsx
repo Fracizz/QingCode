@@ -1,3 +1,4 @@
+import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal } from 'lucide-react'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, workSummaryLabel, type ItemView, t, translateMessage } from '@qn/codex-client'
 import { useRef, useSyncExternalStore } from 'react'
@@ -71,6 +72,7 @@ export function MessageItem({
   active,
   showStreamingDots,
   onResend,
+  imageSupport,
   onOpenRewindMenu,
   revisionScope,
   resendNote,
@@ -88,6 +90,7 @@ export function MessageItem({
   showStreamingDots?: boolean
   /** 编辑并重发；不传表示这条消息现在不能改（运行中或该消息无法定位到回退边界）。 */
   onResend?: Resend
+  imageSupport?: ImageSupport
   onOpenRewindMenu?: () => void
   revisionScope?: string
   /** 编辑时显示的历史回退说明。 */
@@ -104,7 +107,7 @@ export function MessageItem({
   const markdownRef = useRef<HTMLDivElement>(null)
   switch (item.kind) {
     case 'user':
-      return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend}
+      return <UserMessage item={item} onQuote={onQuote} onResend={item.pending ? undefined : onResend} imageSupport={imageSupport}
         resendNote={resendNote} onOpenRewindMenu={onOpenRewindMenu} revisionScope={revisionScope} submission={submission} continueAction={continueAction} retryAction={retryAction} />
     case 'agent':
       return (

@@ -24,7 +24,7 @@ export type Tab = {
   mode?: DiffMode
   commit?: string
   /** 有值表示这是本轮改动的审阅标签，path 为项目目录。 */
-  review?: { turn: string; files: readonly ReviewFile[]; focusPath?: string }
+  review?: { chat: string; files: readonly ReviewFile[]; focusPath?: string }
   status: TabStatus
   /** 每次发起 IO 自增，结果回来时比对，丢弃过期响应。 */
   revision: number
@@ -126,7 +126,7 @@ export function createTab(req: OpenRequest, id: string): Tab {
   if (req.kind === 'review') {
     tab.title = t('本轮改动')
     tab.status = 'ready'
-    tab.review = { turn: req.turn, files: req.files, ...(req.path ? { focusPath: req.path } : {}) }
+    tab.review = { chat: req.chat, files: req.files, ...(req.path ? { focusPath: req.path } : {}) }
     tab.locationRequestId = id
     return tab
   }

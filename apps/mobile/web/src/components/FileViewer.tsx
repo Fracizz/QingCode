@@ -1,7 +1,7 @@
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from './MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
-import { fenceFrontMatter, isHtmlPath, isMarkdownPath, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
+import { fenceFrontMatter, isHtmlPath, isMarkdownPath, markCallouts, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
 import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye, Link2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -267,7 +267,7 @@ export function FileViewer() {
             {preview && markdown && (
               <FileActionsContext.Provider value={markdownActions}>
                 <div ref={markdownRef} className="qn-markdown qn-markdown-file break-words text-sm">
-                  <Markdown text={fenceFrontMatter(file.content)} streaming={false} filePreview={{ line: viewer.line, container: markdownRef }} />
+                  <Markdown text={markCallouts(fenceFrontMatter(file.content))} streaming={false} filePreview={{ line: viewer.line, container: markdownRef }} />
                 </div>
               </FileActionsContext.Provider>
             )}

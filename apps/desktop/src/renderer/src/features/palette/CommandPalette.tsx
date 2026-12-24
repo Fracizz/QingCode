@@ -124,13 +124,12 @@ function PaletteBody({ onError, registry }: Required<Pick<CommandPaletteProps, '
   const activeId = ranked[selected] ? `qn-palette-item-${selected}` : undefined
   const firstRest = ranked.findIndex((item) => !item.recent)
 
-  // 浮层用 flex 居中，避免与 qn-pop 动画共用 transform。
   return (
     <DialogFrame
       onClose={close}
       overlayClassName="qn-overlay flex items-start justify-center px-4 pt-[12vh]"
       scrim={0.4}
-      className="qn-pop max-h-[min(520px,70vh)] w-full max-w-[640px] rounded-xl"
+      className="qn-dialog max-h-[min(520px,70vh)] w-full max-w-[640px] rounded-xl"
     >
       <VisuallyHidden.Root>
         <Dialog.Title>{t('命令面板')}</Dialog.Title>

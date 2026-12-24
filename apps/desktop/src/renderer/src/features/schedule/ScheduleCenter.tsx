@@ -76,7 +76,7 @@ export function ScheduleCenter() {
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-6 py-5 text-ui">
       <header className="flex items-center gap-2">
         <IconButton className="-ml-2" label={t('返回对话')}
-          onClick={() => transitionLayout('view', () => useDock.getState().setView('chat'))}>
+          onClick={() => transitionLayout('content', () => useDock.getState().setView('chat'))}>
           <ArrowLeft size={15} aria-hidden />
         </IconButton>
         <div className="min-w-0 flex-1">

@@ -30,6 +30,8 @@ export type TerminalScope = {
   canSteer?: boolean
   canInsert?: boolean
   inPlanMode?: boolean
+  /** 终端尚未启动的主聊草稿，与普通草稿一样接收文件面板和浏览器的引用。 */
+  draft?: boolean
   inputRef: RefObject<HTMLTextAreaElement | null>
 }
 
@@ -152,7 +154,7 @@ export function useComposerEditor({
   }, [queuedEditId])
 
   useLayoutEffect(() => {
-    if (terminalScope || compact || disabled || !targetId || !root) return
+    if ((terminalScope && !terminalScope.draft) || compact || disabled || !targetId || !root) return
     const append = (next: string) => {
       pendingCaret.current = next.length
       setCaret(next.length)

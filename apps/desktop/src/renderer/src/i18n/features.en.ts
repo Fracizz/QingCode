@@ -11,9 +11,9 @@ export default {
   '取消': 'Cancel',
   '确认': 'Confirm',
   '启用': 'Enable',
-  '本轮交付卡片': 'Turn delivery card',
-  '显示本轮交付卡片': 'Show turn delivery card',
-  '主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本轮文件改动和验证结果。点卡片标题可收起。': 'Show pending actions, subagents, background tasks, changed files, and checks on the right when the main chat or terminal chat is wide enough. Click the card title to collapse it.',
+  '对话概览卡片': 'Conversation overview card',
+  '显示对话概览卡片': 'Show conversation overview card',
+  '主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本次对话的文件改动和最近的验证结果。点卡片顶部可收起。': 'Show pending actions, subagents, background tasks, files changed in this conversation, and the latest checks on the right when the main chat or terminal chat is wide enough. Click the top of the card to collapse it.',
   '在终端输入 /tasks 可查看输出或停止任务。': 'Type /tasks in the terminal to view output or stop tasks.',
   '{count} 项待处理': '{count} pending',
   '{count} 项失败': '{count} failed',
@@ -283,8 +283,8 @@ export default {
   '上一个文件': 'Previous file',
   '下一个文件': 'Next file',
   '还有 {count} 个文件没有统计': '{count} files not counted yet',
-  '缺少完整改动记录，可能包含本轮之前未提交的内容':
-    'The edit history is incomplete. May include uncommitted changes from before this turn.',
+  '缺少完整改动记录，可能包含本次对话之前未提交的内容':
+    'The edit history is incomplete. May include uncommitted changes from before this conversation.',
   '与 HEAD 相比没有改动': 'No changes compared with HEAD',
   '{reason}，只显示记录到的部分改动': '{reason}. Showing only the edits that were recorded.',
   '与 HEAD 对比': 'Compare with HEAD',
@@ -461,7 +461,6 @@ export default {
   '远程访问': 'Mobile access',
   '应用': 'App',
   '导入 Codex 和 Cursor 项目': 'Import Codex and Cursor projects',
-  '导入旧版 QingCode 数据': 'Import legacy QingCode data',
   '重新加载窗口': 'Reload window',
 
   // 运行配置
@@ -762,6 +761,7 @@ export default {
   '正在加载终端…': 'Loading terminal…',
   '读取终端列表失败': 'Failed to list terminals',
   '此目标的 Server 版本不支持终端，请更新目标 Server 后重新连接。': 'This target’s server version does not support terminals. Update the target server and reconnect.',
+  '此目标暂不支持终端聊天，消息已保留在新对话草稿中': 'This target does not support terminal chat yet. Your message is still in the new chat draft.',
   '新建终端失败': 'Failed to create a terminal',
   '关闭终端失败': 'Failed to close the terminal',
   '关闭终端？': 'Close terminal?',
@@ -790,6 +790,7 @@ export default {
   '出错': 'Error',
   '{label}：{message}': '{label}: {message}',
   '在内置浏览器预览 {url}': 'Preview {url} in the built-in browser',
+  '预览本机服务（{count}）': 'Preview local services ({count})',
   '还原终端面板': 'Restore terminal panel',
   '最大化终端面板': 'Maximize terminal panel',
   '将选中的终端输出添加到对话': 'Add selected terminal output to chat',

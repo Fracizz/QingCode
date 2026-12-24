@@ -1,8 +1,21 @@
-import { splitDraftQuotes } from '@qn/codex-client'
+import { attachmentReferenceText, splitDraftQuotes, uniqueImageName } from '@qn/codex-client'
 import { useState } from 'react'
 import { create } from 'zustand'
 
-type RevisionDraft = ReturnType<typeof splitDraftQuotes> & { removedImages?: readonly number[]; saving?: boolean; failed?: boolean; attempt?: symbol }
+/** 编辑时新加的图片。file 供终端聊天上传到目标机。 */
+export type AddedImage = { name: string; dataUrl: string; file: File }
+export type AddedImages = { images: AddedImage[]; problem?: string }
+
+type RevisionDraft = ReturnType<typeof splitDraftQuotes> & {
+  removedImages?: readonly number[]
+  addedImages?: readonly AddedImage[]
+  /** 仍在读取的图片批次，读完前不能发送。 */
+  readingImages?: readonly symbol[]
+  imageProblem?: string
+  saving?: boolean
+  failed?: boolean
+  attempt?: symbol
+}
 type UpdateDraft = (draft: RevisionDraft | null) => RevisionDraft | null
 
 // 消息历史会在切换对话和分页时卸载。草稿在当前窗口内按消息保留。
@@ -62,12 +75,35 @@ export function useMessageRevision(scope: string | undefined, itemId: string) {
     cancel: () => update((current) => current?.saving ? current : null),
     /** removedImages 是原消息附图的序号，随正文一起更新。 */
     setBody: (body: string, removedImages?: readonly number[]) => update((current) => current && {
-      ...current, body, removedImages: removedImages ?? current.removedImages, attempt: undefined }),
+      ...current, body, removedImages: removedImages ?? current.removedImages, attempt: undefined,
+      // 与输入框一致：删掉最后一个标签，同时移除它代表的图片。
+      addedImages: current.addedImages?.filter(({ name }) => {
+        const label = attachmentReferenceText(name)
+        return !current.body.includes(label) || body.includes(label)
+      }) }),
+    /** 读完图片后由 insert 写入正文标签。读取期间取消编辑则丢弃。 */
+    async addImages(read: Promise<AddedImages>, taken: readonly string[], insert: (body: string, names: string[]) => string) {
+      const batch = Symbol()
+      update((current) => current && { ...current, readingImages: [...current.readingImages ?? [], batch], imageProblem: undefined })
+      const { images, problem } = await read
+      update((current) => {
+        if (!current?.readingImages?.includes(batch)) return current
+        const names = [...taken, ...(current.addedImages ?? []).map(({ name }) => name),
+          ...Array.from(current.body.matchAll(/\[([^\]\n]+)\]/g), (match) => match[1]!)]
+        const added = images.map((image) => {
+          const name = uniqueImageName(image.name, names)
+          names.push(name)
+          return { ...image, name }
+        })
+        return { ...current, body: insert(current.body, added.map(({ name }) => name)), attempt: undefined, imageProblem: problem,
+          addedImages: [...current.addedImages ?? [], ...added], readingImages: current.readingImages.filter((entry) => entry !== batch) }
+      })
+    },
     setQuotes: (change: (quotes: RevisionDraft['quotes']) => RevisionDraft['quotes']) =>
       update((current) => current && { ...current, quotes: change(current.quotes), attempt: undefined }),
     async submit(send: () => Promise<boolean>) {
       const current = key === null ? draft : useRevisionDrafts.getState().get(key)
-      if (!current || current.saving) return
+      if (!current || current.saving || current.readingImages?.length) return
       update(() => ({ ...current, saving: true, failed: false, attempt: Symbol() }))
       let sent = false
       try {

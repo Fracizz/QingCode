@@ -2,7 +2,6 @@ import { useEffect } from 'react'
 import { ArrowRight, Check, FolderInput, FolderOpen, Server } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { cn } from '../../lib/cn'
-import { useLegacy } from '../../store/legacy'
 import { useProjectSources } from '../../store/projectSources'
 
 /** 首次使用三步：选项目文件夹 → 准备 AI 助手 → 开始对话。文案面向没用过 Agent 的人，不用命令行和 SSH 术语开头。 */
@@ -43,8 +42,6 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
   onImport: () => void
   onDismiss: () => void
 }) {
-  const foundLegacy = useLegacy((s) => s.defaultDetect?.found === true && !s.dismissed)
-  const openLegacy = useLegacy((s) => s.open)
   const importable = useProjectSources((s) => s.scan?.projects.filter(({ added }) => !added).length ?? 0)
   useEffect(() => { void useProjectSources.getState().load() }, [])
 
@@ -96,7 +93,6 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
       </div>
       <p className="mt-4 max-w-lg text-ui-sm text-qn-muted">{t('下一步会检查 AI 助手（Codex、Claude 或 Pi）装好没有，没装也能在这里装。')}</p>
       <div className="mt-3 flex flex-wrap justify-center gap-2">
-        {foundLegacy && <button type="button" className="qn-button-subtle" onClick={openLegacy}>{t('导入旧版数据')}</button>}
         <button type="button" className="qn-button-subtle" onClick={onDismiss}>{t('稍后设置')}</button>
       </div>
     </div>

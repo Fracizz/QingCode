@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { TerminalPasteConflictError, uploadTerminalPaste } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, agentConversationMode, isAgentSessionId, isTerminalForkPoint, isTerminalModelId, isTerminalPanelAction, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
+import { AGENT_CAPABILITIES, agentSdkSelected, agentConversationMode, isAgentSessionId, isTerminalForkPoint, isTerminalModelId, isTerminalPanelAction, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS, type AgentKind, type MobileTerminalMethod, type TermAgentLaunch, type TerminalThreadInfo } from '@qn/protocol'
 import { configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import { readTerminalPrewarm, terminalPrewarmEnabled } from '../../shared/terminalPrewarm'
 import { RouterError } from '../router'
@@ -114,7 +114,7 @@ export function mobilePrewarmDeclaration(settings: unknown, targetId: string, cw
     const prefs = Object.hasOwn(all, kind) && isRecord(all[kind]) ? all[kind] : {}
     const capabilities = AGENT_CAPABILITIES[kind]
     if (prefs.enabled === false || !capabilities.terminalMode) return []
-    if (capabilities.sdkChat && prefs.terminalView === 'sdk') return []
+    if (agentSdkSelected(kind, { terminalView: typeof prefs.terminalView === 'string' ? prefs.terminalView : undefined })) return []
     if (capabilities.chat && agentConversationMode(kind, prefs.conversationMode) !== 'terminal') return []
     const runtime = configuredAgentRuntime(kind, {
       path: typeof prefs.path === 'string' ? prefs.path : undefined,

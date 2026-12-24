@@ -365,6 +365,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   const pageProgram = (direction: -1 | 1) => controls.current?.pageProgram(direction)
   const screenSeq = useCallback(() => controls.current?.screenSeq?.() ?? 0, [])
   const readScreen = useCallback(() => controls.current?.readScreen() ?? null, [])
+  const repaintScreen = useCallback(() => controls.current?.repaint?.(), [])
   const pressEscape = useCallback(() => { void controls.current?.write('\x1b') }, [])
   useTerminalRewindClose({
     terminal: JSON.stringify([desktopId, project.targetId, info.termId, info.startedAt]), inPlace: inline,
@@ -602,7 +603,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           inline={inline} onInline={() => setInlineSession(chat.sessionId)}
           historyScope={historyScope} openFind={openChatFind}
           closeHistory={chatActive && historySession === chat.sessionId ? () => setHistorySession(undefined) : undefined}
-          terminalWritable={status.writable} readScreen={readScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
+          terminalWritable={status.writable} attaching={status.attaching} readScreen={readScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen} repaintScreen={repaintScreen}
           draft={chat.draft} setDraft={chat.setDraft} input={chatInput}
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
           onContinueInNewChat={chat.onContinueInNewChat} queueNewChat={chat.queueNewChat}

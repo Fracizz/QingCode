@@ -41,6 +41,19 @@ it('编辑已发消息时移除图片会重新编号，并保留其余图片和�
   expect(editUserMessage(item, '看 [b.png]', [0, 2])).toEqual({ text: `看 [b.png]\n\n${file}`, attachments: [secondImage] })
 })
 
+it('编辑已发消息时新加的图片排在原图之后，无法直接对应时补编号', () => {
+  const plain = { kind: 'user' as const, id: 'm', text: 'fix' }
+  const added = [{ name: 'image.png', dataUrl: firstImage.url }]
+  expect(editUserMessage(plain, 'fix [image.png]', [], added)).toEqual({ text: 'fix [image.png]', attachments: [firstImage] })
+  const file = '附件文件（请按需读取）：\n- notes.txt: /work/notes.txt'
+  const item = { ...plain, text: `看图\n\n${file}`, images: [firstImage.url], inputExtras: [firstImage] }
+  const second = [{ name: 'image-2.png', dataUrl: secondImage.url }]
+  expect(editUserMessage(item, '看图 [image-2.png]', [], second)).toEqual({
+    text: `${appendImageNote('看图 [image-2.png]', ['image.png', 'image-2.png'])}\n\n${file}`, attachments: [firstImage, secondImage] })
+  expect(editUserMessage(item, '看图 [image-2.png]', [0], second)).toEqual({
+    text: `看图 [image-2.png]\n\n${file}`, attachments: [secondImage] })
+})
+
 it('恢复排队图片的文件名和短标签，移除图片时更新编号并保留文件附件', () => {
   const longName = 'a-long-filename-for-a-screenshot.png'
   const file = { type: 'mention', name: 'notes.txt', path: '/work/notes.txt' } as const

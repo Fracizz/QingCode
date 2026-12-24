@@ -15,6 +15,8 @@ export type PatchLayout = 'unified' | 'side'
 /** 默认先显示的行数和每次追加的行数，避免生成文件一次渲染几万行。 */
 export const PATCH_ROWS = 200
 const MORE_ROWS = 1_000
+/** 超过这个长度的行多半是压缩过的构建产物，一行就能着色出上万个片段，所在的 hunk 按纯文本显示。 */
+const HIGHLIGHT_LINE_CHARS = 2_000
 
 const ROW_TONE: Record<PatchRow['kind'], string> = {
   add: 'bg-qn-ok/10', remove: 'bg-qn-danger/10', context: '', meta: 'text-qn-dim',
@@ -29,7 +31,8 @@ function usePatchTokens(diff: string, rows: readonly PatchRow[], lang: string | 
   useEffect(() => {
     if (!lang) return
     let alive = true
-    const chunks = patchChunks(rows).filter(({ code }) => shouldHighlight(code, lang))
+    const chunks = patchChunks(rows).filter((chunk) =>
+      shouldHighlight(chunk.code, lang) && chunk.rows.every(({ text }) => text.length <= HIGHLIGHT_LINE_CHARS))
     void Promise.all(chunks.map(({ code }) => highlightTokens(code, lang))).then((results) => {
       if (!alive) return
       const tokens = new Map<number, ThemedTokenWithVariants[]>()
@@ -113,9 +116,9 @@ function SideRows({ rows, tokens, marks, numbered }: BodyProps) {
 
 /**
  * 统一 diff 的只读视图：按文件类型着色，标出行内变化，可切并排。滚动容器、字体和底色由调用处决定。
- * 内容还在生成时传 highlight={false}，每次更新都重新着色会卡。
+ * 内容还在生成时传 highlight={false}，每次更新都重新着色会卡。连续审阅时外层会频繁重新渲染，参数没变就不重画。
  */
-export function PatchView({ diff, path, layout = 'unified', wrap = false, numbered = false, highlight = true, limit = PATCH_ROWS }: {
+export const PatchView = memo(function PatchView({ diff, path, layout = 'unified', wrap = false, numbered = false, highlight = true, limit = PATCH_ROWS }: {
   diff: string
   path: string
   layout?: PatchLayout
@@ -141,7 +144,7 @@ export function PatchView({ diff, path, layout = 'unified', wrap = false, number
       {t('再显示 {count} 行，还有 {rest} 行', { count: Math.min(MORE_ROWS, rest), rest })}
     </button>}
   </>
-}
+})
 
 /** 改动文件的路径。文件名放在前面，空间不够时先截断目录；项目内的文件只显示相对目录。 */
 export function ChangedPath({ path, cwd, className }: { path: string; cwd?: string; className?: string }) {

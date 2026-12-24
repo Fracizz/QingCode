@@ -1,5 +1,5 @@
 import { agentChatEnabled, type TermActivityEvt, type TermInfo } from '@qn/protocol'
-import { CircleAlert, CircleCheck, ChevronDown, Columns2, GitBranch, Globe, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, ChevronDown, Columns2, GitBranch, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
 import { AGENT_LABELS, basename, getLocale, saveTerminalDraft, t, terminalForkRequest, translateMessage, type ClaudeRateLimitSnapshot } from '@qn/codex-client'
@@ -11,10 +11,10 @@ import type { WelcomeActions } from '../../components/shell/WelcomePane'
 import { TargetStatusItems } from '../../components/TargetStatusItems'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { BackendCallError } from '../../lib/backend'
-import { openBrowserPreviewLink } from '../../lib/browserPreview'
 import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { MOTION_MEDIUM, playEnter } from '../../lib/motion'
+import { duplicateTitleSuffixes, terminalRowKey } from '../../lib/threads'
 import { transitionLayout } from '../../lib/viewTransition'
 import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
@@ -23,12 +23,12 @@ import { useUi } from '../../store/ui'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
-import { agentTerminalEntries, agentThreadKey, knownSessionId, listTerminals, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
-import { currentTerminalScope, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, useTerminalLaunch, type TerminalFocusRequest } from './dockState'
+import { agentTerminalEntries, agentThreadKey, knownSessionId, listTerminals, removeClosedTerminal, samePath, useAgentTerminals, useAgentTerminalSync, useAgentTerminalTitles } from './agentTerminals'
+import { currentTerminalScope, forgetTerminalOwner, DEFAULT_TERMINAL_HEIGHT, MAX_TERMINAL_HEIGHT, MIN_TERMINAL_HEIGHT, terminalScope, useTerminalDock, useTerminalDockOpen, useTerminalLaunch, type TerminalFirstMessage, type TerminalFocusRequest } from './dockState'
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
-import { isTerminalRunning, terminalPreviewUrl, terminalStatusLabel, terminalStatusMark, terminalUrlLabel } from './terminalStatus'
+import { isTerminalRunning, terminalStatusLabel, terminalStatusMark } from './terminalStatus'
 import {
   addSplitPane,
   equalizeSplitPair,
@@ -81,7 +81,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const [initialChatViews, setInitialChatViews] = useState<ReadonlySet<string>>(() => new Set())
   const { tabs, activeId } = restoreTerminalTabs(
     terminals.filter(({ termId }) => (owners?.[termId] ?? projectScope) === scope
-      || (scope === projectScope && termId === rememberedTab)), cwd, rememberedTab ?? null, order,
+      || (scope === projectScope && owners?.[termId]?.startsWith('side:') && termId === rememberedTab)), cwd, rememberedTab ?? null, order,
   )
   const [loading, setLoading] = useState(ready)
   const [busy, setBusy] = useState(false)
@@ -172,13 +172,13 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   }, [targetId, ready, open])
 
   /** splitFrom 不为空时，新终端与该终端分屏并排。 */
-  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string, draft?: string, initialView?: 'chat', draftFiles: string[] = []) => {
+  const create = useCallback(async (agent?: TerminalAgentRequest, splitFrom?: string | null, requestLaunchId?: string, draft?: string, initialView?: 'chat', draftFiles: string[] = [], firstMessage?: TerminalFirstMessage, requestedId?: string) => {
     setBusy(true)
     setWarning(null)
     const dock = useTerminalDock.getState()
     // Agent CLI 冷启动较慢：从这里到终端出现第一屏内容之间显示启动动效。
     const launchId = requestLaunchId ?? (agent ? dock.startLaunch({ targetId, cwd, scope, agent: agent.kind, newChat: agent.newChat }) : undefined)
-    const termId = scope === projectScope ? undefined : crypto.randomUUID()
+    const termId = scope === projectScope ? undefined : requestedId ?? crypto.randomUUID()
     // 先登记归属，切换对话后并行返回的 term.list 也能正确识别新标签。
     if (termId) dock.rememberOwner(targetId, termId, scope)
     try {
@@ -193,8 +193,25 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
         saveTerminalDraft(key, message)
         requestTerminalAutoSend(key, message)
       }
+      if (firstMessage) {
+        if (info.terminalChat && info.agent?.sessionId) {
+          const key = terminalDraftKey(targetId, info.termId, info.agent.sessionId, info.startedAt)
+          saveTerminalDraft(key, firstMessage.draft)
+          requestTerminalAutoSend(key, firstMessage.draft)
+          firstMessage.onAccepted()
+        } else {
+          // 旧版目标服务没有终端聊天，消息留在欢迎页草稿里，不写入原始终端。
+          useCodex.setState({ notice: t('此目标暂不支持终端聊天，消息已保留在新对话草稿中') })
+        }
+      }
       if (launchId) dock.bindLaunch(launchId, info.termId)
-      dock.remember(scope, { activeId: info.termId })
+      // 启动期间列表可能已把临时组绑定到正式会话。
+      const owner = termId ? useTerminalDock.getState().owners[targetId]?.[termId] : undefined
+      if (termId && termId !== info.termId) {
+        dock.rememberOwner(targetId, termId)
+        dock.rememberOwner(targetId, info.termId, owner)
+      }
+      dock.remember(owner ?? scope, { activeId: info.termId })
       // 标签加载前输出由 daemon 缓冲，避免快速切换项目时遗留订阅。
       void serverCall(targetId, 'term.detach', { termId: info.termId }).catch(() => {})
       // 先把新终端记进侧栏，不等下一次 term.list：新的终端对话立即以占位行进入对话列表。
@@ -204,18 +221,19 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
       agentTerminals.bump()
       if (splitFrom) {
         const dock = useTerminalDock.getState()
-        const current = normalizeSplits(dock.preferences[scope]?.splits)
+        const current = normalizeSplits(dock.preferences[owner ?? scope]?.splits)
         const next = addSplitPane(current, splitFrom, info.termId, splitGroupOf(current, splitFrom)?.direction)
         // 组已满时（其他入口并发加入）新终端作为普通标签打开。
-        if (next) dock.remember(scope, { splits: next })
+        if (next) dock.remember(owner ?? scope, { splits: next })
       }
       if (mounted.current) {
         if (initialView === 'chat') setInitialChatViews((previous) => new Set(previous).add(info.termId))
         setTerminals((previous) => [...previous.filter((tab) => tab.termId !== info.termId), info])
         // 并行读取的旧列表可能没有新终端，之后再同步完整列表。
-        if (agent?.newChat && listing.current) setReload((value) => value + 1)
+        if (listing.current) setReload((value) => value + 1)
       }
     } catch (err) {
+      if (termId) dock.rememberOwner(targetId, termId)
       dock.finishLaunch(launchId)
       if (mounted.current) setWarning({ scope, message: translateMessage(friendlyError(err, t('新建终端失败'))) })
     } finally {
@@ -232,17 +250,18 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
     useTerminalDock.setState({ newRequest: null })
     if (!ready || (unsupported && !newRequest.agent?.newChat)) return dock.finishLaunch(newRequest.launchId)
     // 点击时侧栏可能还没有关联，面板读完 term.list 后再检查一次，避免重复启动同一会话。
-    const { agent, launchId, draft, draftFiles, initialView } = newRequest
+    const { agent, launchId, draft, draftFiles, firstMessage, initialView } = newRequest
     if (agent?.from && !agent.fork) {
       const live = useAgentTerminals.getState()
       const link = live.links[targetId]?.[agentThreadKey(agent.kind, agent.from)]
       if (link && live.entries[targetId]?.some((entry) => entry.termId === link.termId && samePath(entry, cwd))) {
         dock.finishLaunch(launchId)
+        if (!useTerminalDock.getState().owners[targetId]?.[link.termId]) dock.rememberOwner(targetId, link.termId, scope)
         dock.focus({ targetId, cwd, termId: link.termId })
         return
       }
     }
-    void create(agent, null, launchId, draft, initialView, draftFiles)
+    void create(agent, null, launchId, draft, initialView, draftFiles, firstMessage, newRequest.termId)
   }, [open, newRequest, scope, ready, loading, busy, unsupported, create, targetId, cwd])
 
   useEffect(() => {
@@ -280,6 +299,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   /** 终端已结束后移除标签；关闭分屏里的一块时，焦点交给同组相邻的块。 */
   const forgetTab = (termId: string) => {
     changes.current++
+    if (mounted.current && listing.current) setReload((value) => value + 1)
     const dock = useTerminalDock.getState()
     const layout = normalizeSplits(dock.preferences[scope]?.splits)
     const group = splitGroupOf(layout, termId)
@@ -291,7 +311,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
       if (initialChatViews.has(termId)) setInitialChatViews((previous) => new Set([...previous].filter((id) => id !== termId)))
       setTerminals((previous) => previous.filter((tab) => tab.termId !== termId))
     }
-    useTerminalDock.getState().rememberOwner(targetId, termId)
+    forgetTerminalOwner(targetId, termId)
   }
   // 侧栏对话行结束了终端：同步移除标签。
   const dropped = useTerminalDock((state) => state.dropped)
@@ -306,7 +326,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
     setWarning(null)
     try {
       await serverCall(targetId, 'term.close', { termId })
-      useAgentTerminals.getState().bump()
+      removeClosedTerminal(targetId, termId)
       forgetTab(termId)
       return true
     } catch (err) {
@@ -343,10 +363,11 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
       return { activeUsage: { ...current, quota } }
     })
   }, [scope, targetId, activeId, activeStartedAt])
-  // 运行中的 Agent 终端由侧栏对话列表切换，标签栏不再逐个列出。
+  // 聊天组完整列出所有标签，项目公共面板继续由侧栏切换独立的 Agent。
   const agentEntries = useAgentTerminals((state) => state.entries[targetId])
   const listed = useMemo(() => new Set((agentEntries ?? []).map((entry) => entry.termId)), [agentEntries])
-  const stripUnits = terminalStripUnits(terminalTabUnits(tabs, splits), listed)
+  const units = terminalTabUnits(tabs, splits)
+  const stripUnits = scope === projectScope ? terminalStripUnits(units, listed) : units
   // 当前显示的 Agent 终端不在标签栏时，标签栏开头单独显示它，标明正在看哪个对话，也保留关闭入口。
   const activeChip = activeTab && !stripUnits.some((unit) => unit.tabs.includes(activeTab)) ? activeTab : null
   // 键盘换位与批量关闭只作用于标签栏上看得见的终端，不波及侧栏里运行的对话。
@@ -355,9 +376,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const agentBusy = useAgentTerminals((state) => state.busy[targetId])
   const termStatus = useAgentTerminals((state) => state.status[targetId])
   const termSeen = useAgentTerminals((state) => state.seen[targetId])
-  const termUrls = useAgentTerminals((state) => state.urls[targetId])
-  // 当前块最近发现的本地服务地址，一键在内置浏览器预览（SSH 目标由预览面板自动转发端口）。
-  const activeUrl = activeId ? termUrls?.[activeId]?.at(-1) : undefined
   // Agent 正在工作或在等用户回应时，关闭前先确认。
   const agentEngaged = (termId: string) => isTerminalRunning(termStatus?.[termId], agentBusy?.[termId]) || termStatus?.[termId]?.state === 'blocked'
   const numbers = terminalTabNumbers(tabs)
@@ -368,13 +386,32 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
     return `${name} ${numbers.get(info.termId) ?? tabs.indexOf(info) + 1}`
   }
   const bindings = useAgentTerminals((state) => state.bindings[targetId])
+  // 短标识只在标签中显示，不能混进分支名和保存的会话标题。
+  const tabKey = (info: TermInfo) => {
+    const entry = agentEntries?.find((item) => item.termId === info.termId)
+    const sessionId = entry && knownSessionId(entry, bindings ?? {})
+    return entry && sessionId ? agentThreadKey(entry.kind, sessionId) : terminalRowKey(info.termId)
+  }
+  const suffixes = duplicateTitleSuffixes(stripTabs.map((info) => ({ key: tabKey(info), title: tabLabel(info) })))
+  const tabStrip = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    // 标签栏可能窄于整组。跨会话切换后把当前标签移入视野，保持纵向滚动位置。
+    const strip = tabStrip.current
+    const active = strip?.querySelector('button[aria-pressed="true"]')?.closest('.qn-terminal-tab')
+    if (!strip || !active) return
+    const box = strip.getBoundingClientRect()
+    const tab = active.getBoundingClientRect()
+    if (tab.left < box.left) strip.scrollLeft += tab.left - box.left
+    else if (tab.right > box.right) strip.scrollLeft += tab.right - box.right
+  }, [open, scope, activeId, order, stripTabs.length])
   const forkAction = (info: TermInfo) => {
     if (!info.agent) return undefined
     // /resume、/clear 和 Codex 的会话认领先更新侧栏，不能沿用标签创建时的会话。
     const live = agentEntries?.find((entry) => entry.termId === info.termId && entry.startedAt === info.startedAt)
     const agent = live ? { kind: live.kind, sessionId: knownSessionId(live, bindings ?? {}) } : info.agent
     const request = terminalForkRequest(agent, launchable, tabLabel(info))
-    return request ? () => void create(request) : undefined
+    return request ? () => useTerminalDock.getState().openNew({ targetId, cwd, agent: request }) : undefined
   }
   /** 批量关闭（右键菜单）逐个结束；其中有 Agent 在工作时先统一确认一次。 */
   const closeAll = async (termIds: string[]) => {
@@ -478,6 +515,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const renderTab = (info: TermInfo) => {
     const index = stripTabs.indexOf(info)
     const label = tabLabel(info)
+    const suffix = suffixes.get(tabKey(info))
     const fork = forkAction(info)
     const active = info.termId === activeId
     const group = splitGroupOf(splits, info.termId)
@@ -538,6 +576,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
           {info.agent && <AgentIcon agent={info.agent.kind} size={12} className="mr-1 align-[-2px]" />}
           {label}
         </button>
+        {suffix && <span className="shrink-0 text-ui-xs text-qn-muted">{suffix}</span>}
         {(() => {
           // 有 CLI 自报的状态时按它显示；否则沿用按输出节奏推断的运行中。
           const status = termStatus?.[info.termId]
@@ -608,10 +647,11 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
 
   return (
     <>
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-qn-border px-2 group-has-[[data-terminal-chat-header]]/terminal-dock:hidden">
+      <div className={cn('flex h-9 shrink-0 items-center gap-1 border-b border-qn-border px-2',
+        stripTabs.length < 2 && 'group-has-[[data-terminal-chat-header]]/terminal-dock:hidden')}>
         <Terminal size={14} className="ml-1 shrink-0 text-qn-muted" aria-hidden />
         <span className="mr-1 shrink-0 text-ui-sm text-qn-muted">{t('终端')}</span>
-        <div className="qn-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+        <div ref={tabStrip} className="qn-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {activeChip && renderTab(activeChip)}
           {stripUnits.map((unit) => unit.group ? (
             <div key={unit.group.ids.join('|')} role="group" aria-label={t('分屏组')}
@@ -623,15 +663,6 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
             </div>
           ) : unit.tabs.map(renderTab))}
         </div>
-        {activeUrl && (
-          <button type="button" className="flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-md border border-qn-border px-1.5 text-ui-xs text-qn-muted hover:text-qn-text focus-visible:outline-qn-outline-hover"
-            data-qn-tip={t('在内置浏览器预览 {url}', { url: terminalPreviewUrl(activeUrl) })}
-            aria-label={t('在内置浏览器预览 {url}', { url: terminalPreviewUrl(activeUrl) })}
-            onClick={() => openBrowserPreviewLink(terminalPreviewUrl(activeUrl))}>
-            <Globe size={12} className="shrink-0" aria-hidden />
-            <span className="truncate">{terminalUrlLabel(activeUrl)}</span>
-          </button>
-        )}
         <div ref={setActionsHost} className="flex shrink-0 items-center gap-1 empty:hidden" data-terminal-input />
         {activeTab?.agent && agentChatEnabled(activeTab.agent.kind, settings.agents[targetId]?.[activeTab.agent.kind]) && (
           <IconButton size="sm" label={t('在对话中继续')} disabled={disabled} onClick={() => void continueInChat(activeTab)}>
@@ -720,7 +751,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
           footer={(
             <div className="flex justify-end gap-2">
               <button type="button" className="qn-button-subtle" onClick={() => setConfirmClose(null)}>{t('取消')}</button>
-              <button type="button" className="qn-button bg-qn-danger-button text-qn-danger-button-text enabled:hover:bg-qn-danger-button-active enabled:active:bg-qn-danger-button-active"
+              <button type="button" className="qn-button qn-button-danger"
                 onClick={() => {
                   const { termIds } = confirmClose
                   setConfirmClose(null)

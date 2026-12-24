@@ -81,6 +81,20 @@
   min-height: 44px;
 }
 
+/* 页内新建终端的等待提示：悬浮在工具栏或聊天顶栏下方，不占布局，也不挡住下面的操作。 */
+.qn-terminal-creating {
+  position: absolute;
+  inset-inline: 12px;
+  top: 52px;
+  z-index: 7;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.qn-terminal-panel[data-chat] > .qn-terminal-creating { top: calc(var(--qn-chat-header-height) + 8px); }
+.qn-terminal-creating > .qn-toast { pointer-events: none; }
+
 /* 终端名兼作会话切换入口，长标题只在剩余空间内截断。 */
 .qn-terminal-picker.qn-button {
   justify-content: flex-start;
@@ -182,7 +196,7 @@
   touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
-  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized), opacity var(--qn-motion-medium) ease;
+  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized), opacity var(--qn-motion-medium) var(--qn-ease-out);
 }
 .qn-view-float:has(> span) { padding-inline: 14px; }
 .qn-view-float:active { background: var(--color-qn-status-dock); }
@@ -213,6 +227,12 @@
 .qn-terminal-stage > .qn-chat-header {
   margin-top: calc(-1 * var(--qn-top));
   padding-top: calc(6px + var(--qn-top));
+}
+
+/* 顶栏上方有错误提示时不再上移，否则提示会被顶栏盖住。 */
+.qn-terminal-panel[data-chat] > .qn-note ~ .qn-terminal-stage > .qn-chat-header {
+  margin-top: 0;
+  padding-top: 6px;
 }
 
 .qn-terminal-raw {
@@ -301,7 +321,8 @@
   border-radius: 3px;
   background: var(--color-qn-muted);
   opacity: 0.55;
-  transition: width 0.12s, opacity 0.12s, background-color 0.12s;
+  transition: width var(--qn-motion-short) var(--qn-ease-out), opacity var(--qn-motion-short) var(--qn-ease-out),
+    background-color var(--qn-motion-short) var(--qn-ease-out);
   will-change: transform;
 }
 
@@ -346,7 +367,7 @@
   container: program-scroll / size;
   color: var(--color-qn-accent);
   transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized),
-    background-color var(--qn-motion-short) ease, color var(--qn-motion-short) ease;
+    background-color var(--qn-motion-short) var(--qn-ease-out), color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-terminal-program-scroll[data-mode="page"] {

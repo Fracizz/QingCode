@@ -72,7 +72,7 @@ contextBridge.exposeInMainWorld('qn', {
   openExternalLink: (href: string): Promise<boolean> => ipcRenderer.invoke('link:openExternal', href),
   openLocalPath: (path: string, mode: LocalFileOpenMode): Promise<LocalFileOpenResult> =>
     ipcRenderer.invoke('file:openLocal', path, mode),
-  openFile: (kind?: 'sshKey' | 'legacyDb' | 'plugin'): Promise<string | null> =>
+  openFile: (kind?: 'sshKey' | 'plugin'): Promise<string | null> =>
     ipcRenderer.invoke('dialog:openFile', kind ?? 'sshKey'),
   saveConfigFile: (name: string, text: string): Promise<boolean> => ipcRenderer.invoke('config:saveFile', name, text),
   openConfigFile: (): Promise<PickedConfigFile | null> => ipcRenderer.invoke('config:openFile'),

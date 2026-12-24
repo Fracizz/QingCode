@@ -1032,6 +1032,8 @@ export default {
   ' · 已退出': ' · Exited',
   '新建终端': 'New terminal',
   '正在新建终端…': 'Creating terminal…',
+  '连接已中断，恢复后即可新建。': 'Connection lost. You can create a terminal once it is back.',
+  '正在刷新终端列表…': 'Refreshing terminals…',
   '关闭会终止该终端。': 'Closing will end this terminal.',
   '管理': 'Manage',
   '已选 {count} 个': '{count} selected',

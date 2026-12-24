@@ -222,7 +222,7 @@ export function SubagentDetails({ item, ...renderers }: {
         <Modal title={item.title} width="max-w-3xl" onClose={() => setSelected(null)}>
           {entries.length > 1 && <div className="mb-3 flex flex-wrap gap-2" aria-label={t('子代理列表')}>
             {entries.map((candidate) => <button type="button" key={candidate.key} aria-pressed={candidate === entry}
-              className={`qn-button ${candidate === entry ? 'text-qn-accent' : ''}`} onClick={() => setSelected(candidate.key)}>
+              className="qn-button-subtle" onClick={() => setSelected(candidate.key)}>
               {candidate.name}
             </button>)}
           </div>}

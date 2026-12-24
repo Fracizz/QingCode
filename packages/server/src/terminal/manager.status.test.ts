@@ -9,6 +9,7 @@ import type { OpenRequest } from './logic'
 import { TerminalManager } from './manager'
 import { PROGRAM_STATUS_QUERY_REPLY } from './programStatus'
 import type { TermActivityEvt, TermUrlEvt } from './types'
+import type { ClaudeAgentsSkills } from '../claude/agentsSkills'
 import type { ClaudeHookChannel } from './claudeHookServer'
 import { parseClaudeHookBody, type ClaudeHookEvent } from './claudeHookStatus'
 import { parseChatInput } from './terminalChat'
@@ -338,7 +339,7 @@ describe('本地地址检测', () => {
 })
 
 describe('Claude 状态 Hook', () => {
-  function hookManager(options: { hibernateMs?: number; version?: string; sessionId?: string; forkClaudeSession?: () => Promise<string> } = {}) {
+  function hookManager(options: { agentsSkills?: ClaudeAgentsSkills; hibernateMs?: number; version?: string; sessionId?: string; forkClaudeSession?: () => Promise<string> } = {}) {
     const handlers: Array<(event: ClaudeHookEvent) => void> = []
     const released: number[] = []
     const versions: Array<string | undefined> = []
@@ -374,6 +375,7 @@ describe('Claude 状态 Hook', () => {
       agentLaunch: { newSessionId: () => options.sessionId ?? 'session-1', resolveExecutable: () => '/usr/bin/claude' },
       claudeHooks: channel,
       claudeVersion: async (file) => (file === '/usr/bin/claude' ? options.version ?? '2.1.337' : undefined),
+      ...(options.agentsSkills ? { agentsSkills: options.agentsSkills } : {}),
       ...(options.hibernateMs !== undefined ? { hibernateMs: options.hibernateMs } : {}),
       ...(options.forkClaudeSession ? { forkClaudeSession: options.forkClaudeSession } : {}),
     })
@@ -863,6 +865,43 @@ describe('Claude 状态 Hook', () => {
     }
   })
 
+  // 取自 Claude Code 2.1.356（Windows ConPTY）与 2.1.341（Linux）任务详情的实际输出。
+  it.each<[string, string[], boolean]>([
+    ['只有运行时长在变', ['\b9', '\b10s', '\x1b[24;14H1', '\x1b[24;13H1m 0s', '\x1b[H\r\x1b[12C\x1b[23B4\x1b[30;1H'], true],
+    ['任务已结束', ['\b9', '\x1b[23;13Hcompleted'], false],
+    ['面板已收起', ['\x1b[20;1H\x1b[J'], false],
+    ['输出有更新', ['\b9', '\x1b[26;3Hready'], false],
+  ])('核对详情后%s时，停止键按画面是否改变放行', async (_, redraws, accepted) => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager({ sessionId, version: '2.1.356' })
+    try {
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+      handlers[0]!({ name: 'SessionStart', sessionId })
+      const binding = { termId, sessionId, sendId: 'stop' }
+      let { revision } = await manager.chatRead(binding)
+      revision = manager.chatInput({ ...binding, revision, action: 'command', text: '/tasks' }).revision
+      revision = manager.chatInput({ ...binding, revision, action: 'submit' }).revision
+      // 等输出按合并时限落入缓冲，每次重绘各占一帧。
+      const draw = async (data: string) => {
+        ptys[0]!.emitData(data)
+        await vi.advanceTimersByTimeAsync(20)
+        return (await manager.attach(termId, 0, makeCtx(1).ctx)).lastSeq
+      }
+      const screenSeq = await draw('▔'.repeat(20) + '\r\n  Runtime:  8s')
+      let latest = screenSeq
+      for (const data of redraws) latest = await draw(data)
+      expect(screenSeq).toBeGreaterThan(0)
+      expect(latest).toBe(screenSeq + redraws.length)
+      const press = (action: 'taskStop' | 'taskOpen') => manager.chatInput({ ...binding, revision, action, screenSeq })
+      // 其他按键仍只认最新一帧。
+      expect(() => press('taskOpen')).toThrow()
+      if (accepted) press('taskStop')
+      else expect(() => press('taskStop')).toThrow()
+    } finally {
+      manager.shutdown()
+    }
+  })
+
   it('技能仅按绑定项目和配置目录发现，隐藏同名禁用项、认证与保留命令，接管后旧清单失效', async () => {
     const cwd = await mkdtemp(path.join(tmpdir(), 'qn-terminal-skills-'))
     const config = path.join(cwd, 'custom')
@@ -889,8 +928,8 @@ describe('Claude 状态 Hook', () => {
       expect(() => manager.chatInput(input)).toThrow()
       const list = await manager.chatRead({ ...binding, includeSkills: true })
       expect(list.skills).toEqual([
-        { name: 'personal', scope: 'user', description: 'test', multilineArgs: true, modelInvocable: true },
-        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]', multilineArgs: true, modelInvocable: false },
+        { name: 'personal', scope: 'user', description: 'test', path: path.join(config, 'skills', 'personal', 'SKILL.md'), multilineArgs: true, modelInvocable: true },
+        { name: 'qn-package', scope: 'repo', description: 'test', path: path.join(repo, 'skills', 'qn-package', 'SKILL.md'), argumentHint: '[target]', multilineArgs: true, modelInvocable: false },
       ])
       for (const text of ['/login', '/hidden', '/unknown', '/qn-package /logout', '/qn-package\n/login', '/qn-package\x1b', '/model']) {
         expect(() => manager.chatInput({ ...input, text })).toThrow()
@@ -1104,6 +1143,39 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it.each([
+    ['只有圆点在闪烁', ['\x1b[37m\x1b[2m\r●', '\x1b[m\r ', '\x1b[?25l\x1b[m\x1b[37m\x1b[2m\x1b[16;1H●\x1b[26;3H\x1b[?25h'], true],
+    ['选中项已移动', ['\x1b[m\r ', '\x1b[4;3H❯'], false],
+    ['面板已清除', ['\r●', '\x1b[12;1H\x1b[J'], false],
+    ['文字被擦掉', ['\x1b[4;3H      '], false],
+  ])('核对提问卡片后%s时，按面板是否改变决定能否作答，同一次回答不会写出两次', async (_, redraws, accepted) => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager()
+    try {
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+      const pty = ptys[0]!
+      handlers[0]!({ name: 'SessionStart', sessionId })
+      handlers[0]!({ name: 'PreToolUse', sessionId, toolName: 'AskUserQuestion' })
+      const draw = async (data: string) => {
+        pty.emitData(data)
+        await vi.advanceTimersByTimeAsync(20)
+      }
+      await draw('Ask · 水果')
+      const read = () => manager.chatRead({ termId, sessionId })
+      const page = await read()
+      const p = { termId, sessionId, action: 'respond' as const, sendId: 'one', revision: page.revision, decisionSeq: page.decision!.seq, text: '2' }
+      for (const data of redraws) await draw(data)
+      expect((await read()).decision!.seq).toBe(p.decisionSeq + redraws.length)
+      if (accepted) manager.chatInput(p)
+      expect(() => manager.chatInput(p)).toThrow()
+      expect(pty.written).toEqual(accepted ? ['2'] : [])
+      // 作答后没有新画面就不再提供凭据。
+      if (accepted) expect((await read()).decision).toBeUndefined()
+    } finally {
+      manager.shutdown()
+    }
+  })
+
   it('恢复方式菜单早于会话确认也可作答，其他聊天输入仍被拒绝，会话确认后菜单保持到作答', async () => {
     const { manager, handlers } = hookManager()
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
@@ -1308,7 +1380,7 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
-  it.each(['正常', '旧版本', '接管', '待刷出'])('输入框里的旧消息只允许在最新空闲画面清除一次：%s', async (reason) => {
+  it.each(['正常', '旧版本', '接管', '贴入图片', '待刷出'])('输入框里的旧消息只允许在最新空闲画面清除一次：%s', async (reason) => {
     const { manager, handlers } = hookManager({ version: reason === '旧版本' ? '2.1.330' : '2.1.341' })
     const c = makeCtx(1)
     const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
@@ -1331,6 +1403,10 @@ describe('Claude 状态 Hook', () => {
     const clear = { ...binding, revision: page.revision, action: 'clearSentPrompt', screenSeq }
     expect(() => parseChatInput({ ...clear, screenSeq: undefined })).toThrow()
     if (reason === '接管') manager.write(termId, Buffer.from('修改'))
+    if (reason === '贴入图片') {
+      manager.write(termId, Buffer.from('\x16'))
+      expect((await manager.chatRead(binding)).clearSentPrompt).toBeUndefined()
+    }
     if (reason === '待刷出') pty.emitData('新画面')
     if (reason === '正常') {
       manager.chatInput(parseChatInput(clear))
@@ -1712,6 +1788,26 @@ describe('Claude 状态 Hook', () => {
     manager.shutdown()
   })
 
+  it('.agents 技能经 --plugin-dir 交给 Claude CLI，并列入聊天技能；Codex 不受影响', async () => {
+    const plugin = vi.fn(async () => ({
+      dir: '/state/agents-plugin',
+      skills: [{ name: 'agents:deploy', description: '发布', path: '/x/deploy/SKILL.md', scope: 'repo' as const }],
+    }))
+    const agentsSkills = { plugin, hasProjectSkills: async () => true } as unknown as ClaudeAgentsSkills
+    const { manager, handlers } = hookManager({ agentsSkills, version: '2.1.356' })
+    const { ctx } = makeCtx(1)
+    const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), ctx)
+    expect(ptys[0]!.options.args.at(-1)?.replace(/['&]/g, '')).toContain('--settings /tmp/hooks.json --plugin-dir /state/agents-plugin --session-id session-1')
+    handlers[0]!({ name: 'SessionStart', sessionId: 'session-1' })
+    const read = await manager.chatRead({ termId, sessionId: 'session-1', includeSkills: true })
+    expect(read.skills).toContainEqual(expect.objectContaining({ name: 'agents:deploy', scope: 'repo' }))
+
+    await manager.open(req({ agent: { kind: 'codex' } }), ctx)
+    expect(plugin).toHaveBeenCalledTimes(1)
+    expect(ptys[1]!.options.args.at(-1)).not.toContain('--plugin-dir')
+    manager.shutdown()
+  })
+
   it('Claude 启动参数带 --settings，令牌进环境；Hook 事件立即发出状态，退出后注销', async () => {
     const { manager, handlers, released } = hookManager()
     const c = makeCtx(1)
@@ -1875,6 +1971,31 @@ describe('Claude 状态 Hook', () => {
       termId: opened.termId, busy: false, status: { state: 'idle', source: 'hook' }, agent: { kind: 'claude', sessionId: 'session-2' },
     })
     expect(manager.list().terminals[0]?.agent).toEqual({ kind: 'claude', sessionId: 'session-2' })
+  })
+
+  it.each(['Stop', 'StopFailure'] as const)('%s 后 CLI 自行刷新界面不重新计时，工作中的输出仍计时', async (name) => {
+    vi.useFakeTimers()
+    try {
+      const { manager, handlers } = hookManager({ hibernateMs: 30 * 60_000 })
+      await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+      const elapse = (minutes: number): void => {
+        for (let i = 0; i < minutes; i++) {
+          clock += 60_000
+          vi.advanceTimersByTime(60_000)
+          ptys[0]!.emitData('status line')
+        }
+      }
+      handlers[0]!({ name: 'UserPromptSubmit', sessionId: 'session-1' })
+      elapse(40)
+      expect(ptys[0]!.killed).toBe(false)
+      handlers[0]!({ name, sessionId: 'session-1' })
+      elapse(28)
+      expect(ptys[0]!.killed).toBe(false)
+      elapse(3)
+      expect(ptys[0]!.killed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('/clear 结束旧会话、新 id 未到前不休眠，到了之后照常休眠', async () => {

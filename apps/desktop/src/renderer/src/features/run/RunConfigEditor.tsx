@@ -116,7 +116,7 @@ export function RunConfigEditor({
           <span className="text-ui-sm text-qn-muted">{t('任务（同时启动）')}</span>
           <button
             type="button"
-            className="qn-button-subtle flex items-center gap-1 px-2 py-1 text-ui-sm"
+            className="qn-button-subtle qn-button-sm flex items-center gap-1"
             onClick={() => setDraft((d) => ({ ...d, tasks: [...d.tasks, emptyTaskDraft()] }))}
           >
             <Plus size={13} /> {t('添加任务')}

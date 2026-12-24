@@ -114,7 +114,7 @@ export function WorktreeDialog({ project, onClose, onNewDraft }: {
                 <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
                   <p className="min-w-0 flex-1 text-ui-sm">{t('清理后将移除工作目录，Git 分支和已提交改动会保留。')}</p>
                   <button className="qn-button-subtle" type="button" disabled={busy} onClick={() => setConfirmRemove(null)}>{t('取消')}</button>
-                  <button className="qn-button bg-qn-danger hover:bg-qn-danger" type="button" disabled={busy}
+                  <button className="qn-button qn-button-danger" type="button" disabled={busy}
                     onClick={() => remove(worktree)}>{t('确认清理')}</button>
                 </div>
               )}

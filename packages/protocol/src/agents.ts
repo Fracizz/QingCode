@@ -57,7 +57,7 @@ export type AgentCapabilities = {
   silentFirstRetry: boolean
   /** 默认支持结构化对话（主聊、侧聊、对话页）。 */
   chat: boolean
-  /** 用户可以为目标显式启用 SDK 结构化对话。 */
+  /** 支持 SDK 结构化对话。未保存偏好时默认使用，用户可按目标改用终端或终端聊天。 */
   sdkChat?: boolean
   /** 可在终端里运行官方交互式 CLI（终端对话模式），并与对话互相分支接续。 */
   terminalMode: boolean
@@ -104,6 +104,8 @@ export type AgentCapabilities = {
   terminalForkFromReply?: boolean
   /** 新建终端会话可用 --effort 指定本次会话思考强度的最低已验证 CLI 版本。 */
   terminalEffortFlagSince?: string
+  /** Agent 不读 `.agents/skills` 时，由 server 以本地插件补上的最低已验证 CLI 版本；Codex 和 pi 自行读取，不声明。 */
+  agentsSkillsSince?: string
 }
 
 export const PROMPT_SUGGESTION_METHOD = 'qingcode/promptSuggestion/updated'
@@ -121,14 +123,14 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   claude: {
     serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
-    compactInstructions: false, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+    compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
     terminalRewindPicker: true, terminalRewindToSince: '2.1.348', terminalSideQuestion: true, terminalChatDecisions: true,
     terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortCommand: true, terminalEffortStatusSince: '2.1.304', terminalStopTaskSince: '2.1.353', terminalFastMode: true,
     terminalCommandPicker: true, terminalChatQueue: true,
     terminalSharedQueue: true, terminalChatSteer: true, terminalChatInsert: true, terminalPromptStash: true, terminalForkNameSince: '2.1.76', terminalForkFromReply: true,
-    terminalEffortFlagSince: '2.1.346',
+    terminalEffortFlagSince: '2.1.346', agentsSkillsSince: '2.1.356',
   },
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
@@ -147,8 +149,12 @@ export function agentResumeCommand(agent: AgentKind, threadId: string): string {
   }
 }
 
-/** 旧的 conversationMode 和 CLI 聊天视图都不授权启动 SDK。 */
+/** 未保存偏好时默认使用 SDK 对话，用户选过终端或终端聊天的目标保持原选择。 */
+export function agentSdkSelected(agent: AgentKind, prefs?: { terminalView?: string }): boolean {
+  return AGENT_CAPABILITIES[agent].sdkChat === true && prefs?.terminalView !== 'chat' && prefs?.terminalView !== 'terminal'
+}
+
+/** 该目标能否使用结构化对话。旧的 conversationMode 不影响 Claude。 */
 export function agentChatEnabled(agent: AgentKind, prefs?: { terminalView?: string }): boolean {
-  const capabilities = AGENT_CAPABILITIES[agent]
-  return capabilities.chat || (capabilities.sdkChat === true && prefs?.terminalView === 'sdk')
+  return AGENT_CAPABILITIES[agent].chat || agentSdkSelected(agent, prefs)
 }

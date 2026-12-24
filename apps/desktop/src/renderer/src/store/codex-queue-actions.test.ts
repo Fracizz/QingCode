@@ -4,7 +4,7 @@ import type { AgentKind } from '../../../shared/backendApi'
 import { mergeAppSettings } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
-import { currentSideChat, pendingSendKey, threadListFor, useCodex } from './codex'
+import { currentSideChat, currentSideKey, pendingSendKey, threadListFor, useCodex } from './codex'
 import { threadListKey } from './codexState'
 import { prefsFor, useModels } from './models'
 
@@ -398,14 +398,54 @@ describe('排队消息操作', () => {
     expect(useCodex.getState().currentThreadId).toBe(threadId)
   })
 
-  it('已有侧聊草稿时保留侧聊与排队消息', async () => {
-    useCodex.getState().openSideChat()
-    useCodex.getState().setSideDraft('侧聊草稿')
-    await useCodex.getState().send('分支里做', chat)
-    expect(await useCodex.getState().sendPendingInNewThread(chat, pending()[0]!.id, 'side-continue')).toBe(false)
-    expect(methods()).toEqual([])
-    expect(pending()[0]).toMatchObject({ text: '分支里做', error: '请先处理已有的侧边对话，再创建分支' })
-    expect(currentSideChat(useCodex.getState())).toMatchObject({ draft: '侧聊草稿', open: true })
+  it('已有侧聊时另开一个，保留原侧聊的草稿，可来回切换并逐个结束', async () => {
+    const store = useCodex.getState
+    store().openSideChat()
+    store().setSideDraft('侧聊草稿')
+    const [first] = Object.keys(store().sideChats)
+    await store().send('分支里做', chat)
+    expect(await store().sendPendingInNewThread(chat, pending()[0]!.id, 'side-continue')).toBe(true)
+    expect(pending()).toEqual([])
+    const keys = Object.keys(store().sideChats)
+    expect(keys).toHaveLength(2)
+    expect(currentSideKey(store())).toBe(keys[1])
+    expect(currentSideChat(store())).toMatchObject({ threadId: 'new-thread', open: true, firstMessage: '分支里做' })
+    expect(store().sideChats[first!]).toMatchObject({ draft: '侧聊草稿', open: false, threadId: null })
+
+    store().selectSideChat(first!)
+    expect(currentSideChat(store())).toMatchObject({ draft: '侧聊草稿', open: true })
+    expect(store().sideChats[keys[1]!]?.open).toBe(false)
+
+    await store().endSideChat(true)
+    expect(Object.keys(store().sideChats)).toEqual([keys[1]])
+    expect(currentSideChat(store())).toMatchObject({ threadId: 'new-thread', open: true })
+  })
+
+  it('创建失败时原侧聊继续显示，不留下空的侧聊', async () => {
+    const store = useCodex.getState
+    store().openSideChat()
+    store().setSideDraft('侧聊草稿')
+    backend.send.mockImplementation((agent, request) => {
+      receive(agent, { id: request.id, error: { code: -32602, message: '创建失败' } })
+    })
+    await store().send('分支里做', chat)
+    expect(await store().sendPendingInNewThread(chat, pending()[0]!.id, 'side-continue')).toBe(false)
+    expect(pending()[0]).toMatchObject({ text: '分支里做', sending: false })
+    expect(Object.values(store().sideChats)).toMatchObject([{ draft: '侧聊草稿', open: true }])
+  })
+
+  it('新建侧聊不设数量上限，已有空白侧聊时直接选中', () => {
+    const store = useCodex.getState
+    store().openSideChat()
+    store().addSideChat()
+    expect(Object.keys(store().sideChats)).toHaveLength(1)
+    for (let index = 1; index <= 12; index += 1) {
+      store().setSideDraft(`草稿 ${index}`)
+      store().addSideChat()
+    }
+    expect(Object.keys(store().sideChats)).toHaveLength(13)
+    expect(Object.values(store().sideChats).filter((side) => side.open)).toHaveLength(1)
+    expect(currentSideChat(store())).toMatchObject({ draft: '', open: true })
   })
 
   it('首轮尚无可分支的历史且创建临时会话失败时保留排队消息', async () => {

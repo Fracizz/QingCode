@@ -20,7 +20,7 @@ import { chatTitle } from './chatTitle'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
-  currentChatKey, isMainChat, isOpeningChat, noThreads, parentAddress, pendingSendKey, threadCwd, threadListKey, type ChatAddress, type CodexState,
+  currentSideKey, isMainChat, isOpeningChat, noThreads, parentAddress, pendingSendKey, threadCwd, threadListKey, type ChatAddress, type CodexState,
   type CodexStore, type TargetSession, type ThreadChange,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
@@ -714,7 +714,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
           return targetId && threadId ? { targetId, agent, threadId } : undefined
         }
         const side = state.sideChats[sideKey]
-        if (currentChatKey(state) !== sideKey || !side?.open || side.expired || !side.threadId) return
+        if (currentSideKey(state) !== sideKey || !side?.open || side.expired || !side.threadId) return
         return { targetId: side.targetId, agent: side.agent, threadId: side.threadId }
       }
       const state = get()

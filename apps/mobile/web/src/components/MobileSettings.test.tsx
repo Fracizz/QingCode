@@ -92,7 +92,7 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await choose('终端草稿回车', '回车发送')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toEqual({
       chatNotifications: false, theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium',
-      sessionPreviewCount: 10, chatSidebarWidth: 300, codexQuotaRefreshMinutes: 360, terminalGpu: 'off', terminalSendKey: 'send',
+      sessionPreviewCount: 10, chatSidebarWidth: 300, composerHeight: null, codexQuotaRefreshMinutes: 360, terminalGpu: 'off', terminalSendKey: 'send',
     })
     await choose('Codex 额度自动刷新间隔', '5 分钟')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toMatchObject({ codexQuotaRefreshMinutes: 5 })

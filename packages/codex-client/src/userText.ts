@@ -141,13 +141,20 @@ export function userMessageDraft({ text, skills }: { text: string; skills: reado
   return formatSkillText(text, skills).replace(/\r\n?/g, '\n')
 }
 
-/** removedImages：已移除附图在原消息图片中的序号。 */
-export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft: string, removedImages: readonly number[] = []) {
+/** 原消息各张附图的显示名。记录里没有文件名时，沿用缩略图的默认名。 */
+export function userImageNames(item: Pick<Extract<ItemView, { kind: 'user' }>, 'text' | 'images' | 'imageNames'>): string[] {
+  const names = splitNotes(item.text, item.images?.length, item.imageNames).images
+  return (item.images ?? []).map((src, index) => names[index] ?? (src.startsWith('data:image/') ? embeddedImageName(src, index) : basename(src)))
+}
+
+/** removedImages：已移除附图在原消息图片中的序号。addedImages：编辑时新加的图片，排在原图之后。 */
+export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft: string, removedImages: readonly number[] = [],
+  addedImages: readonly { name: string; dataUrl: string }[] = []) {
   const parsed = splitUserText(item.text, item.skills)
   let position = 0
   const attachments = (item.inputExtras ?? []).filter(({ type }) =>
     (type !== 'image' && type !== 'localImage') || !removedImages.includes(position++))
-  if (!removedImages.length && draft === userMessageDraft(parsed)) return { text: item.text, attachments }
+  if (!removedImages.length && !addedImages.length && draft === userMessageDraft(parsed)) return { text: item.text, attachments }
   // 桥接历史可能有一个未显示的命令前缀，只有正文仍引用该技能时才恢复它。
   const prefix = item.skills?.length ? [] : parsed.skills
     .filter((name) => hasSkillToken(parsed.text, name) && hasSkillToken(draft, name))
@@ -155,6 +162,13 @@ export function editUserMessage(item: Extract<ItemView, { kind: 'user' }>, draft
   const body = [...prefix, draft].filter(Boolean).join(' ')
   const notes = splitNotes(item.text)
   const keptAttachments = attachments.filter((entry) => entry.type !== 'skill' || hasSentSkillToken(draft, entry.name))
+  if (addedImages.length) {
+    const names = [...userImageNames(item).filter((_, index) => !removedImages.includes(index)), ...addedImages.map(({ name }) => name)]
+    return {
+      text: [appendImageNote(body, names), notes.fileNote].filter(Boolean).join('\n\n').trim(),
+      attachments: [...keptAttachments, ...addedImages.map(({ dataUrl }): UserInput => ({ type: 'image', url: dataUrl }))],
+    }
+  }
   if (removedImages.length) {
     // 剩余图片重新编号，文件说明保持原样。
     const names = splitNotes(item.text, item.images?.length, item.imageNames).images.filter((_, index) => !removedImages.includes(index))

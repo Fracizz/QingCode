@@ -35,7 +35,7 @@ export function AnnotationBar({
             </span>
             <span className="text-ui-xs text-qn-muted">{t('随下一条消息发送')}</span>
           </span>
-          <ChevronDown size={14} className="shrink-0 text-qn-muted group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
+          <ChevronDown size={14} className="shrink-0 transition-transform text-qn-muted group-hover/disclosure:text-qn-text group-aria-expanded/disclosure:rotate-180" aria-hidden />
         </button>
         <Collapse id={listId} open={open}>
           <ul className="qn-scroll max-h-40 space-y-2 overflow-y-auto overscroll-contain px-3 pt-1 pb-2">

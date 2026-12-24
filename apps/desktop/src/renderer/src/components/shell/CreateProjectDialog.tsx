@@ -31,7 +31,7 @@ export function CreateProjectDialog({
 }: {
   target: Target | undefined
   path: string
-  /** 从项目菜单「组成项目组」打开时直接进入组合模式，并预选该项目。 */
+  /** 从项目菜单「创建项目组」打开时直接进入项目组模式，并预选该项目。 */
   initialMode?: CreateProjectMode
   initialMembers?: readonly string[]
   saving: boolean
@@ -53,7 +53,7 @@ export function CreateProjectDialog({
   const targetId = target?.id
   const projectList = useProjects((s) => targetId ? s.byTarget[targetId] : undefined)
   const projects = projectList?.projects
-  // 组合模式只列出普通项目；隐藏的项目不参与，项目组本身不能再嵌套。
+  // 项目组模式只列出普通项目；隐藏的项目不参与，项目组本身不能再嵌套。
   const candidates = useMemo(() => (projects ?? [])
     .filter((project) => !project.group && !project.hidden)
     .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)), [projects])
@@ -89,7 +89,7 @@ export function CreateProjectDialog({
 
   return (
     <Modal
-      title={t('创建项目')}
+      title={mode === 'folder' ? t('创建项目') : t('创建项目组')}
       onClose={saving ? undefined : onClose}
       onOpenAutoFocus={(event) => {
         event.preventDefault()
@@ -124,10 +124,13 @@ export function CreateProjectDialog({
           ariaLabel={t('创建方式')}
           className="w-full"
           options={[
-            { value: 'folder', label: t('选择文件夹') },
-            { value: 'group', label: t('组合已有项目') },
+            { value: 'folder', label: t('单个项目') },
+            { value: 'group', label: t('项目组') },
           ]}
         />
+        {mode === 'group' && (
+          <p className="text-ui-sm leading-5 text-qn-muted">{t('把几个相关的项目放在一起，在项目组里开的对话可以同时处理它们，例如前端和后端一起改。')}</p>
+        )}
         <div className="relative">
           <span aria-hidden className="pointer-events-none absolute inset-y-px left-px grid w-9 place-items-center text-qn-muted">
             {mode === 'folder' ? <Folder size={16} /> : <FolderTree size={16} />}
@@ -136,7 +139,7 @@ export function CreateProjectDialog({
             ref={nameInput}
             className="qn-input pl-9 placeholder:text-qn-dim"
             aria-label={mode === 'folder' ? t('项目名称') : t('项目组名称')}
-            placeholder={mode === 'folder' ? t('项目名称') : t('项目组名称（默认用公共目录名）')}
+            placeholder={mode === 'folder' ? t('项目名称') : t('项目组名称（选填，默认用上级文件夹名）')}
             value={name}
             disabled={saving}
             onChange={(event) => setName(event.target.value)}
@@ -156,7 +159,7 @@ export function CreateProjectDialog({
               )}
               <button
                 ref={folderButtonRef}
-                className="qn-button-subtle inline-flex items-center gap-1.5 px-3.5"
+                className="qn-button-subtle inline-flex items-center gap-1.5"
                 type="button"
                 disabled={saving || !target}
                 onClick={() => target && onBrowse(target.id)}
@@ -165,7 +168,7 @@ export function CreateProjectDialog({
                 {path ? t('更换文件夹') : t('添加')}
               </button>
             </div>
-            <p className="text-ui-sm leading-5 text-qn-muted">{t('所选文件夹下有多个 Git 仓库时，可以把它导入为项目组。')}</p>
+            <p className="text-ui-sm leading-5 text-qn-muted">{t('所选文件夹下有多个 Git 仓库时，也可以导入为项目组。')}</p>
             {target?.kind === 'local' && (
               <button
                 className="qn-button-subtle inline-flex items-center gap-1.5"
@@ -206,7 +209,7 @@ export function CreateProjectDialog({
               <div className="rounded-xl bg-qn-field px-4 py-5 text-center text-ui-sm text-qn-muted">
                 {loading && <Spinner label={t('正在加载项目…')} />}
                 {projectList?.error && <ErrorNote message={projectList.error} />}
-                {!loading && !projectList?.error && t('这台主机上至少要有两个已添加的项目才能组合。')}
+                {!loading && !projectList?.error && t('这台主机上至少要有两个已添加的项目，才能创建项目组。')}
               </div>
             )}
           </section>
@@ -274,11 +277,11 @@ function GroupDirectory({ draft }: { draft: ProjectGroupDraft }) {
       <div className="flex items-start gap-2 rounded-lg bg-qn-active px-2.5 py-2">
         <FolderTree size={15} aria-hidden className="mt-0.5 shrink-0 text-qn-muted" />
         <div className="min-w-0 space-y-0.5 text-ui-sm">
-          <p className="text-qn-muted">{t('对话工作目录')}</p>
+          <p className="text-qn-muted">{t('项目组文件夹')}</p>
           <p className="wrap-anywhere font-mono text-qn-text">{draft.path}</p>
         </div>
       </div>
-      <p className="text-ui-sm leading-5 text-qn-muted">{t('成员项目仍可单独打开，并保留各自的信任设置。')}</p>
+      <p className="text-ui-sm leading-5 text-qn-muted">{t('项目组里的对话在这个文件夹中进行，没有勾选的内容也在其中。各项目仍可单独打开，信任设置不变。')}</p>
       {draft.broad && <p className="text-ui-sm leading-5 text-qn-warn">{t('这个目录范围较大，项目组对话可以访问其中的所有文件。')}</p>}
     </div>
   )

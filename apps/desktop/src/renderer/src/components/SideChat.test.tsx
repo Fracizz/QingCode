@@ -259,3 +259,31 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     vi.unstubAllGlobals()
   }
 })
+
+it('多个侧聊显示切换条，可新建、切换，草稿各自保留', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="toolbar"][aria-label="切换侧边对话"] button')]
+  try {
+    useCodex.setState({ currentTargetId: 'local', currentAgent: 'codex', currentThreadId: 'parent', currentCwd: '/work', sideChats: {}, activeSides: {} })
+    useCodex.getState().openSideChat()
+    useCodex.getState().setSideDraft('检查配置')
+    await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
+    expect(tabs()).toHaveLength(0)
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="新建侧边对话"]')!.click())
+    expect(tabs().map((tab) => tab.textContent)).toEqual(['检查配置', '侧边对话 2'])
+    expect(tabs().map((tab) => tab.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
+    expect(host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('')
+    await act(() => tabs()[0]!.click())
+    expect(tabs().map((tab) => tab.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
+    expect(host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('检查配置')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})

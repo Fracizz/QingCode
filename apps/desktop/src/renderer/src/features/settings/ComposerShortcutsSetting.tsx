@@ -173,7 +173,7 @@ function ShortcutEditor({ shortcut, error, onClose, onCloseAutoFocus, onSave }: 
       footer={(
         <div className="flex justify-end gap-2">
           <button type="button" className="qn-button-subtle" onClick={onClose}>{t('取消')}</button>
-          <button type="submit" form={formId} className="qn-button disabled:opacity-40" disabled={!name.trim() || !text.trim()}>{t('保存')}</button>
+          <button type="submit" form={formId} className="qn-button" disabled={!name.trim() || !text.trim()}>{t('保存')}</button>
         </div>
       )}
     >

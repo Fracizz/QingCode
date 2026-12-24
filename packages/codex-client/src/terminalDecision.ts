@@ -1,10 +1,13 @@
 import { t } from '../../protocol/src/i18n'
-import { claudeResumeMenu, type TerminalChatReadResult } from '../../protocol/src/terminalChat'
+import { claudeResumeMenu, claudeSwitchMenu, type TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { normalizeTerminalPrompt, type TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { effortLabel } from './modelText'
 import { matchesPromptBody, panelIdentity, type TerminalPanel } from './terminalLive'
 import { claudeTrustMenu } from './terminalTrust'
 
 export type TerminalDecisionView = {
+  /** 界面用的卡片标识。同一张面板只是输入版本变化时沿用，草稿、展开状态和滚动位置不丢。 */
+  id?: string
   revision: string
   screenSeq?: number
   /** plan 为计划审批，menu 为 CLI 自行弹出的选择菜单。 */
@@ -26,6 +29,11 @@ export type TerminalDecisionView = {
   review?: boolean
   confirm?: string
   cancel?: string
+}
+
+/** 同一张卡片的稳定标识，换题、换面板时才变化。 */
+export function terminalDecisionId({ id, revision, screenSeq }: Pick<TerminalDecisionView, 'id' | 'revision' | 'screenSeq'>): string {
+  return id ?? `${revision}:${screenSeq}`
 }
 
 const customPlaceholder = 'Type something else'
@@ -65,6 +73,17 @@ function resumeDecision(panel: TerminalPanel, page: TerminalChatReadResult): Ter
     ] }
 }
 
+// 切换模型或思考强度会让缓存的历史失效时由 CLI 弹出。聊天发起的切换由命令面板接着确认，这里处理终端里发起或命令面板已失效的情况。
+function switchDecision(panel: TerminalPanel, page: TerminalChatReadResult): TerminalDecisionView | undefined {
+  const menu = page.decision?.kind === 'menu' ? claudeSwitchMenu(panel.text) : undefined
+  if (!menu) return
+  return { revision: page.revision, screenSeq: page.decision!.seq, kind: 'menu',
+    title: menu.setting === 'model' ? t('切换到模型 {model}？', { model: menu.target })
+      : t('将思考强度切换为「{effort}」？', { effort: effortLabel(menu.target) }),
+    detail: t('切换后需要重新读取对话历史，下一次回复会更慢，并消耗更多 token。'),
+    options: [{ value: '1', label: t('确认切换') }, { value: '2', label: t('不切换') }] }
+}
+
 // CLI 单独保存信任，不读取 QingCode 的项目信任。只转发用户的点选，不因项目已受信任而代选。
 function trustDecision(panel: TerminalPanel, page: TerminalChatReadResult): TerminalDecisionView | undefined {
   const menu = page.decision?.kind === 'trust' ? claudeTrustMenu(panel.text) : undefined
@@ -83,6 +102,11 @@ const planChoices: Record<string, () => string> = {
   'Yes, and use auto mode': () => t('批准，使用自动模式'),
   'Yes, auto-accept edits': () => t('批准，自动接受编辑'),
   'Yes, manually approve edits': () => t('批准，逐次确认编辑'),
+}
+
+// CLI 局部重绘后，「Yes」「No」右侧可能残留上一帧的一个字符。逗号引出限定语，有续行说明时选项并不完整，均保留原文。
+function withoutResidue({ label, description }: TerminalDecisionView['options'][number]): string {
+  return (!description && /^(Yes|No)\s*[^\s,]$/u.exec(label)?.[1]) || label
 }
 
 const dashes = /^\s*╌+\s*$/u
@@ -110,7 +134,7 @@ function clippedDetail(rows: string[], hidden: number, entries: readonly Termina
 export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadResult, planText?: string,
   entries: readonly TerminalTranscriptEntry[] = []): TerminalDecisionView | undefined {
   const kind = panel.kind
-  if (kind === 'menu') return resumeDecision(panel, page) ?? trustDecision(panel, page)
+  if (kind === 'menu') return resumeDecision(panel, page) ?? trustDecision(panel, page) ?? switchDecision(panel, page)
   const gate = page.decision
   if (!gate || !page.writable || (kind !== 'question' && kind !== 'permission' && kind !== 'mode')) return
   const base = { revision: page.revision, screenSeq: gate.seq, kind, cancel: t('取消') } as const
@@ -182,6 +206,7 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
       cancel: t('继续规划') }
   }
   if (!ask) {
+    for (const option of [options[0]!, options.at(-1)!]) option.label = withoutResidue(option)
     if (options[0]?.label !== 'Yes' || !/^No\b/u.test(options.at(-1)!.label) || options.some((o) => o.checked != null)) return
     options[0]!.label = t('允许本次操作')
     if (options.at(-1)!.label === 'No') options.at(-1)!.label = t('拒绝')
@@ -223,6 +248,12 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
   return { ...base, title, detail, options, singleChoice: !multi, multi, previous: tabs || focusSubmit,
     next: multi && !focusSubmit && tabs, review: multi && !tabs && !focusSubmit,
     confirm: focusSubmit ? t('提交回答') : multi && !tabs ? t('核对选择') : undefined }
+}
+
+/** 提问里混入了上一屏的横线：CLI 只重画变化的部分，旧内容没有擦净时选项文字不可信，须整屏重绘。 */
+export function decisionHasResidue({ kind, detail, options }: TerminalDecisionView): boolean {
+  return kind === 'question' && [detail, ...options.flatMap(({ label, description }) => [label, description ?? ''])]
+    .some((text) => /[─━]{5}/u.test(text))
 }
 
 /** 提问和 CLI 菜单都是让用户作选择，待处理提示按回答显示，其余按审批显示。 */

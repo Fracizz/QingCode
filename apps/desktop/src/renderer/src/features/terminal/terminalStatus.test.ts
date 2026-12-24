@@ -2,11 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   isTerminalRunning,
   rememberTerminalUrl,
-  terminalPreviewUrl,
   terminalStatusLabel,
   terminalStatusMark,
   terminalThreadStatus,
-  terminalUrlLabel,
 } from './terminalStatus'
 
 describe('terminalStatus', () => {
@@ -56,11 +54,7 @@ describe('terminalStatus', () => {
     expect(terminalThreadStatus({ state: 'done', source: 'hook' }, true)).toBeNull()
   })
 
-  it('本地地址：0.0.0.0 换成 localhost，保留最近 5 个', () => {
-    expect(terminalPreviewUrl('http://0.0.0.0:5173/app')).toBe('http://localhost:5173/app')
-    expect(terminalPreviewUrl('http://[::1]:3000/')).toBe('http://[::1]:3000/')
-    expect(terminalUrlLabel('http://0.0.0.0:5173/')).toBe('localhost:5173')
-    expect(terminalUrlLabel('http://127.0.0.1:8000/docs')).toBe('127.0.0.1:8000/docs')
+  it('本地地址保留最近 5 个', () => {
     const urls = ['1', '2', '3', '4', '5'].map((port) => `http://localhost:${port}/`)
     expect(rememberTerminalUrl(urls, 'http://localhost:6/')).toEqual([...urls.slice(1), 'http://localhost:6/'])
     expect(rememberTerminalUrl(urls, urls[0]!)).toEqual([...urls.slice(1), urls[0]])
