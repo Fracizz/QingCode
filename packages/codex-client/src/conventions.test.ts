@@ -72,6 +72,7 @@ const rules: Rule[] = [
     good: ["import type { SessionStatus } from '@qn/codex-client'"],
     allow: {
       [`${desktopUi}/components/shell/ThreadRow.tsx`]: '侧栏会话行是电脑版显示会话状态的固定位置',
+      [`${desktopUi}/components/shell/AttentionButton.tsx`]: '收起的项目和主机看不到会话行，由侧栏「待处理」菜单写明原因',
       [`${desktopUi}/components/shell/SessionStatusBadge.tsx`]: '顶栏徽标，空闲、运行中和已完成时不显示',
       [`${desktopUi}/components/shell/MainHeader.tsx`]: '主聊顶栏放置徽标',
       [`${desktopUi}/features/terminal/TerminalChatPane.tsx`]: '终端聊天顶栏放置徽标',
@@ -193,7 +194,7 @@ describe('电脑版按钮（docs/design/ui-shell.md §7 按钮）', () => {
     const custom = desktopViews.flatMap((file) => jsxTags(read(file))
       .filter(({ name, classes }) => name === 'button' && !classes.some((item) => /^qn-(?!press$)/.test(item)))
       .map(({ line }) => `${file}:${line}`))
-    expect(custom.length, '新按钮用 .qn-button、.qn-button-subtle、IconButton 或已有的列表行组件；减少后把数字改小').toBe(166)
+    expect(custom.length, '新按钮用 .qn-button、.qn-button-subtle、IconButton 或已有的列表行组件；减少后把数字改小').toBe(164)
   })
 })
 
@@ -204,7 +205,7 @@ describe('常驻区域的元素清单（docs/design/ui-shell.md 核心规范 4�
     'components/shell/RightPanelControls.tsx': 'IconButton IconButton IconButton',
     'components/shell/MainHeader.tsx': 'button SessionStatusBadge IconButton ChatFindButton IconButton',
     'components/TargetStatusItems.tsx': 'StatusDot GitBranchBadge TargetMetrics AgentCliUpdateStatus',
-    'components/shell/Sidebar.tsx': 'button button button IconButton IconButton IconButton IconButton SearchField Segmented WorkspaceSearchResults '
+    'components/shell/Sidebar.tsx': 'SidebarNavItem SidebarNavItem SidebarNavItem AttentionButton IconButton IconButton IconButton IconButton SearchField Segmented WorkspaceSearchResults '
       + 'TargetSectionHeader ProjectTree TargetConnectError ProjectTreeStatus MixedProjectTree ErrorNote LegacyBanner '
       + 'IconButton IconButton StatusDot IconButton HelpMenu button BrandMark BrandMark ResizeHandle Logo',
   }

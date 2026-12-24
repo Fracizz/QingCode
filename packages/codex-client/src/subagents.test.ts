@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UserInput } from './codex-types'
 import { applyNotification, emptyState, mergeSubagentHistory, type ItemView } from './conversation'
-import { collectSubagents, describeSubagentItem, requestSubagents, subagentAvatar, subagentAvatars, SUBAGENT_AVATAR_VARIANTS, supportsSubagentRequests } from './subagents'
+import { collectSubagents, describeSubagentItem, requestSubagents, subagentAvatar, subagentAvatars, SUBAGENT_AVATAR_VARIANTS, subagentUsageLabel, supportsSubagentRequests } from './subagents'
 
 describe('随本条消息请求子代理', () => {
   it('只为 Codex 和 Claude 提供入口', () => {
@@ -143,5 +143,24 @@ describe('子代理头像', () => {
     expect(icons.every((icon, i) => icon !== icons[i - 1])).toBe(true)
     expect([...avatars.entries()].slice(0, 3)).toEqual([...subagentAvatars(entries.slice(0, 3))])
     expect([...avatars.values()].map(({ color }) => color)).toEqual(entries.map(({ key }) => subagentAvatar(key).color))
+  })
+})
+
+describe('子代理消耗', () => {
+  it('Claude 由委派条目给出，没有报告时不显示', () => {
+    const agent = (extra: object) => describeSubagentItem({ type: 'dynamicToolCall', namespace: 'claude', tool: 'Agent',
+      arguments: { description: '检查' }, status: 'completed', ...extra }, 'a')!
+    const [entry] = collectSubagents([agent({ agentUsage: { tokens: 45_200, toolCalls: 12, durationMs: 61_000, extra: 'x' } })])
+    expect(entry?.usage).toEqual({ tokens: 45_200, toolCalls: 12, durationMs: 61_000 })
+    expect(subagentUsageLabel(entry?.usage)).toBe('12 次工具调用 · 4.52万 tokens · 1m 1s')
+    expect(collectSubagents([agent({})])[0]).not.toHaveProperty('usage')
+    expect(subagentUsageLabel(undefined)).toBe('')
+  })
+
+  it('Codex 取子会话的累计用量和各轮用时', () => {
+    const item: ItemView = { kind: 'subagent', id: 'i', title: '', status: '', detail: '', agents: [{ threadId: 'child', label: '', status: '', result: '' }] }
+    const child = { id: 'child', items: [], status: 'idle' as const, activeTurnId: null, pendingApprovals: [], tokenUsage: { total: { totalTokens: 900 } },
+      turns: [{ id: 'a', itemIds: [], startedAtMs: 1, durationMs: 2000 }, { id: 'b', itemIds: [], startedAtMs: 1, durationMs: null }] }
+    expect(collectSubagents([item], 'main', { child })[0]?.usage).toEqual({ tokens: 900, durationMs: 2000 })
   })
 })

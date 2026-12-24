@@ -3,7 +3,7 @@ import { constants, type Stats } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { AGENT_CAPABILITIES, isTerminalModelId, isTerminalModelLabel, isTerminalSkillName } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalModelId, isTerminalModelLabel, isTerminalSkillName, toolTarget } from '@qn/protocol'
 import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../../protocol/src/projectBridge'
 import { withoutTerminalImageMarkers, type TerminalTaskEnd, type TerminalTranscriptEntry, type TerminalTranscriptPage } from '../../../protocol/src/terminalTranscript'
 import { unifiedDiff } from '../agentToolDiff'
@@ -243,6 +243,8 @@ function toolEntry(id: string, block: JsonRecord, row: JsonRecord): Tool | undef
       tool.change = { path: file, kind: name === 'Write' ? 'add' : 'update', ...(diff ? { diff } : {}) }
     }
   }
+  const target = tool.command === undefined && !tool.change ? toolTarget(input) : undefined
+  if (target) tool.target = target
   // CLI 在同一批里写计划文件并请求批准时，ExitPlanMode 的参数为空，正文只在写文件的记录里。
   const plan = name === 'ExitPlanMode' ? string(input?.plan)
     : name === 'Write' && /[\\/]plans[\\/][^\\/]+\.md$/iu.test(string(input?.file_path) ?? '') ? string(input?.content) : undefined

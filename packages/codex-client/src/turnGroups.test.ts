@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ItemView, TurnMeta } from './conversation'
-import { formatStepDuration, groupTurns } from './turnGroups'
+import { formatStepDuration } from './stepTiming'
+import { groupTurns } from './turnGroups'
 
 const user = (id: string, steering?: 'currentTurn'): ItemView => ({ kind: 'user', id, text: id, sentAt: 10_000, ...(steering ? { steering } : {}) })
 const reply = (id: string, completedAtMs?: number): ItemView => (

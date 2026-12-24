@@ -1,14 +1,21 @@
-import { useId, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type TerminalChatState, type ThreadView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type CodexRpcLike, type TerminalChatState, type ThreadView } from '@qn/codex-client'
+import { createUseContextBreakdown } from '@qn/codex-client/browser/context-breakdown'
 import { cn } from '../lib/cn'
+import { ContextBreakdownSection } from './ContextBreakdown'
 import { ContextRing } from './ModelPicker'
 import { PopoverAnchor, PopoverClose, PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { IconButton } from './ui'
 
-type UsageSource = { agent: AgentKind; thread?: ThreadView; terminal?: TerminalChatState }
+type UsageSource = {
+  agent: AgentKind; thread?: ThreadView; terminal?: TerminalChatState
+  /** 有连接时可读取占用构成，终端聊天不提供。 */
+  rpc?: CodexRpcLike
+}
+const useContextBreakdown = createUseContextBreakdown({ useEffect, useState })
 
-export function ContextUsagePopover({ agent, thread, terminal, interactive = true, open, onOpenChange, children }: UsageSource & {
+export function ContextUsagePopover({ agent, thread, terminal, rpc, interactive = true, open, onOpenChange, children }: UsageSource & {
   interactive?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
@@ -38,7 +45,7 @@ export function ContextUsagePopover({ agent, thread, terminal, interactive = tru
           <PopoverClose asChild><IconButton label={t('关闭')} tooltip={false} size="sm"><X size={14} /></IconButton></PopoverClose>
         </div>
         <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-3 pb-2 pt-1">
-          <ContextUsageDetails thread={thread} agent={agent} terminal={terminal} />
+          <ContextUsageDetails thread={thread} agent={agent} terminal={terminal} rpc={rpc} />
         </div>
         {children}
       </PopoverContent>
@@ -70,7 +77,8 @@ export function ContextCompactAction({ blocked, willQueue, compacting, onConfirm
   )
 }
 
-export function ContextUsageDetails({ thread, agent, terminal }: UsageSource) {
+export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSource) {
+  const breakdown = useContextBreakdown(AGENT_CAPABILITIES[agent].contextBreakdown && !terminal ? rpc : undefined, thread?.id, thread?.tokenUsage)
   const { overview, recent, session, tools } = contextUsageDetails(terminal ? terminal.tokenUsage : thread?.tokenUsage, agent, thread, terminal)
   const percent = overview?.percent ?? 0
   return (
@@ -100,6 +108,7 @@ export function ContextUsageDetails({ thread, agent, terminal }: UsageSource) {
           </dl>
         </section>
       )}
+      {breakdown && <ContextBreakdownSection breakdown={breakdown} />}
       {[recent, session].map((usage) => usage && (
         <section className="space-y-1" key={usage.title}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -137,7 +146,7 @@ export function ContextUsageDetails({ thread, agent, terminal }: UsageSource) {
           </dl>
         </section>
       )}
-      {!overview && !recent && !session && !tools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
+      {!overview && !breakdown && !recent && !session && !tools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
     </div>
   )
 }

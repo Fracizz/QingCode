@@ -50,6 +50,7 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['qingcode/backgroundTasks/stop', ['threadId', 'taskId']],
   ['qingcode/commands/list', THREAD],
   ['qingcode/mcp/status', THREAD],
+  ['qingcode/contextUsage/read', THREAD],
 ])
 
 const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
@@ -63,6 +64,7 @@ const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
   ['qingcode/backgroundTasks/stop', ['claude', 'codex']],
   ['qingcode/commands/list', ['claude', 'pi']],
   ['qingcode/mcp/status', ['claude']],
+  ['qingcode/contextUsage/read', ['claude']],
 ])
 
 function pickFields(value: JsonRecord, fields: readonly string[]): JsonRecord {

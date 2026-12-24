@@ -2,7 +2,7 @@ import {
   t,
   collectSubagents,
   SUBAGENT_AVATAR_VARIANTS,
-  subagentAvatar, subagentAvatars, subagentRecordStatus, subagentStatusTone,
+  subagentAvatar, subagentAvatars, subagentRecordStatus, subagentStatusTone, subagentUsageLabel,
   type CodexRpcLike, type ItemView, type SubagentAvatar, type SubagentEntry, type ThreadView,
 } from '@qn/codex-client'
 import { createUseSubagentHistory } from '@qn/codex-client/browser/subagent-history'
@@ -180,6 +180,9 @@ export function SubagentLauncher({ entries, threads, rpc, inDeliveryCard, ...ren
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-ui font-medium" data-qn-tip={item.name}>{item.name}</span>
                       <span className="mt-0.5 block truncate text-ui-sm text-qn-muted">{item.status || t('状态未知')}</span>
+                      {item.usage && <span className="block truncate text-ui-xs tabular-nums text-qn-muted" data-qn-tip={subagentUsageLabel(item.usage)}>
+                        {subagentUsageLabel(item.usage)}
+                      </span>}
                     </span>
                     <ChevronRight size={13} className="shrink-0 text-qn-dim" aria-hidden />
                   </button>

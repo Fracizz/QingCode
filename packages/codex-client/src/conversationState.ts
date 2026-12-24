@@ -108,6 +108,8 @@ export type ItemView =
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
     /** 已转入后台。结果只是启动回执，计时不代表命令的运行时长。 */
     background?: true
+    /** Agent 判定命令只在读文件、列目录或搜索时给出，仅 Codex 提供。 */
+    explore?: { reads: string[]; searches: number }
     /** 命令执行期间改动的文件，仅 Claude 终端记录提供。 */
     fileChanges?: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[] } & StepTiming
   | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[]; status: string }
@@ -115,7 +117,8 @@ export type ItemView =
   | { kind: 'backgroundTask'; id: string; taskId?: string; runId?: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }
   /** plan 仅退出计划模式的工具条目带有：待批准的完整计划。 */
   | { kind: 'other'; id: string; type: string; summary: string; status?: string; plan?: string;
-    toolDetails?: { name: string; result: string } } & StepTiming
+    /** target 是操作的对象，例如读取的文件或搜索的内容。 */
+    toolDetails?: { name: string; result: string; target?: string } } & StepTiming
   /** 本机提示的 anchor 为对应用户消息 ID；带 tone 的通知来自 Agent。 */
   | { kind: 'notice'; id: string; text: string; anchor?: string; tone?: 'info' | 'warning' | 'error'; images?: string[]; persistent?: true }
 

@@ -1021,3 +1021,38 @@ it('复制用户消息时补回从正文拆出的技能命令，只有图片的�
     vi.unstubAllGlobals()
   }
 })
+
+it('展开一轮后可打开步骤时间线，按开始时间列出各步并标出失败', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const command = { kind: 'command', id: 'c', command: 'pnpm test', output: '', status: 'completed', exitCode: 1 } as const
+  const read = { kind: 'other', id: 'r', type: 'dynamicToolCall', summary: 'Read', status: 'completed', durationMs: 5000,
+    toolDetails: { name: 'Read', result: '', target: 'src/a.ts' } } as const
+  const timeline = { totalMs: 20_000, steps: [
+    { item: read, kind: 'tool' as const, startMs: 0, endMs: 5000 }, { item: command, kind: 'command' as const, startMs: 10_000, endMs: 20_000 },
+  ] }
+  const time = { thinking: 5000, command: 10_000, tool: 5000, subagent: 0 }
+  const button = () => [...host.querySelectorAll('button')].find((item) => /时间线/.test(item.textContent ?? ''))
+  try {
+    await act(() => root.render(<WorkGroup durationMs={20_000} time={time} timeline={timeline} entries={[]} />))
+    await toggle(host.querySelector('summary')!)
+    expect(button()?.textContent).toBe('步骤时间线')
+    expect(host.querySelector('[data-work-step]')).toBeNull()
+    await act(() => button()!.click())
+    const rows = [...host.querySelectorAll<HTMLElement>('[data-work-step]')]
+    expect(rows.map((row) => row.textContent)).toEqual(['Read src/a.ts5.0s', 'pnpm test10s'])
+    expect(rows[1]!.querySelector('[aria-label="失败"]')).not.toBeNull()
+    const bar = rows[1]!.querySelector<HTMLElement>('[style]')!
+    expect([bar.style.left, bar.style.width]).toEqual(['50%', '50%'])
+    await act(() => button()!.click())
+    expect(host.querySelector('[data-work-step]')).toBeNull()
+
+    // 有步骤缺少开始时间时只显示用时构成。
+    await act(() => root.render(<WorkGroup durationMs={20_000} time={time} entries={[]} />))
+    expect(button()).toBeUndefined()
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

@@ -154,10 +154,14 @@ export function parseBackgroundTasks(value: unknown): BackgroundTaskView[] {
     const raw = isRecord(entry.progress) ? entry.progress : undefined
     const summary = text(raw?.summary)
     const lastTool = text(raw?.lastTool)
-    const toolCalls = typeof raw?.toolCalls === 'number' && Number.isFinite(raw.toolCalls) && raw.toolCalls >= 0 ? raw.toolCalls : undefined
+    const reported = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+    const toolCalls = reported(raw?.toolCalls)
+    const tokens = reported(raw?.tokens)
+    const durationMs = reported(raw?.durationMs)
     return [{ id: text(entry.id), type: text(entry.type), description: text(entry.description),
       ...(itemId ? { itemId } : {}), ...(runId ? { runId } : {}), ...(parentTaskId ? { parentTaskId } : {}),
-      ...(summary || lastTool || toolCalls !== undefined ? { progress: { summary, lastTool, toolCalls } } : {}) }]
+      ...(summary || lastTool || toolCalls !== undefined ? { progress: { summary, lastTool, toolCalls,
+        ...(tokens !== undefined ? { tokens } : {}), ...(durationMs !== undefined ? { durationMs } : {}) } } : {}) }]
   })
 }
 

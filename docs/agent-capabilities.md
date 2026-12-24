@@ -96,6 +96,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 子代理 | ◐ | ✓ | ✗ | Claude 终端聊天在支持 `terminalSubagents` 的目标上按 `subagentCursor` 跟踪当前会话的子任务、活动和结果。后台启动回执只说明已派出。使用 SubagentHandback 的子任务收到同一调用的成功回执后才显示完成及报告。缺少明确关联时保留原工具卡片。 |
 | 后台任务 | ◐ | ◐ | ✗ | Codex 0.172.0 起默认协商实验能力，可列出及停止后台终端，按目标可关闭。Claude SDK 对话可逐项停止。Claude 终端由 `TermAgentStatus.backgroundTasks` 报告本轮结束后仍在运行的任务数（不含 Artifact 更新监听），CLI 2.1.353 起终端聊天空闲时可停止后台命令（`terminalStopTaskSince`），其余情况到终端操作。pi 的官方 RPC 没有后台任务列表与停止接口。 |
 | 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 对话中使用 `/compact`，终端聊天运行中可排队。Claude SDK 对话和 pi 可填写保留重点。SDK 对话不接受 `/clear`、`/reset`，这类命令会更换会话 ID，请新建对话。 |
+| 上下文占用分类（`contextBreakdown`） | ◐ | — | — | Claude SDK 对话经 `qingcode/contextUsage/read` 调用 SDK 的 `getContextUsage`，固定用 `summary`，不额外请求计数接口，也不为此启动会话。只转发分类名称和 token 数，以及 MCP 服务、记忆文件等占用最多的 5 项。终端聊天、Codex 和 pi 没有对应接口 |
 | 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，百分比与 CLI 状态栏一致，按输入 token 除以自动压缩窗口计算。状态栏已转发时用它反推的窗口，否则默认在 400K 附近压缩的 1M 模型按 400K 估算（CLI 2.1.334 起），其余按内置模型窗口，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
 | 账号额度 | ◐ | ✓ | — | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server，pi 提供会话用量。 |

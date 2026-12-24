@@ -51,6 +51,8 @@ export type AgentCapabilities = {
   promptSuggestions: boolean
   /** 读取当前会话的 MCP 服务状态。 */
   mcpStatus: boolean
+  /** 按系统提示词、工具、记忆文件、消息等分类读取运行中会话的上下文占用。 */
+  contextBreakdown: boolean
   /** 通过官方接口重新读取 Codex 进程内所有会话的 MCP 配置。 */
   mcpReload: boolean
   /** 发布版可能在请求失败后静默等待首轮重试。 */
@@ -117,13 +119,13 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   codex: {
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: true,
+    compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, contextBreakdown: false, mcpReload: true,
     sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
   },
   claude: {
     serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
-    compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+    compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, contextBreakdown: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
     terminalRewindPicker: true, terminalRewindToSince: '2.1.348', terminalSideQuestion: true, terminalChatDecisions: true,
@@ -135,7 +137,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, mcpReload: false,
+    compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, contextBreakdown: false, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: true, terminalMode: true, terminalForkNameSince: '0.78.0',
   },
 }

@@ -29,9 +29,11 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, 
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
+import { AttentionButton } from './AttentionButton'
 import { Logo } from './Logo'
 import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
+import { SidebarNavItem } from './SidebarNavItem'
 import { TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 import { useSidebarSort } from './useSidebarSort'
@@ -284,45 +286,15 @@ export function Sidebar({
       style={{ width, ['--qn-enter-order' as string]: 1 }}
     >
       <div className="px-2 pt-2">
-        <button
-          type="button"
-          className="group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-          onClick={() => startConversation()}
-        >
-          <SquarePen size={16} className="text-qn-muted" aria-hidden="true" />
-          <span className="flex-1 text-left">{t('新对话')}</span>
+        <SidebarNavItem icon={SquarePen} label={t('新对话')} onClick={() => startConversation()}>
           <kbd className="hidden rounded-md bg-qn-inset px-1 font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-dim group-hover:inline">
             Ctrl N
           </kbd>
-        </button>
-        <button
-          type="button"
-          className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-          onClick={() => setArchiveOpen(true)}
-        >
-          <Archive size={16} className="text-qn-muted" aria-hidden="true" />
-          {t('已归档对话')}
-        </button>
-        <button
-          type="button"
-          aria-current={schedulesView ? 'page' : undefined}
-          className={`flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
-            schedulesView ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text hover:bg-qn-hover'
-          }`}
-          onClick={openScheduleCenter}
-        >
-          <CalendarClock size={16} className={schedulesView ? 'text-qn-brand' : 'text-qn-muted'} aria-hidden="true" />
-          <span className="flex-1">{t('定时任务')}</span>
-          {scheduleAttention > 0 && (
-            <span
-              className="min-w-5 rounded-full bg-qn-warn/15 px-1.5 text-center font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] font-medium leading-5 text-qn-warn tabular-nums"
-              data-qn-tip={t('{count} 项定时任务需要处理', { count: scheduleAttention })}
-            >
-              <span aria-hidden="true">{scheduleAttention > 99 ? '99+' : scheduleAttention}</span>
-              <span className="sr-only">{t('{count} 项定时任务需要处理', { count: scheduleAttention })}</span>
-            </span>
-          )}
-        </button>
+        </SidebarNavItem>
+        <SidebarNavItem icon={Archive} label={t('已归档对话')} onClick={() => setArchiveOpen(true)} />
+        <SidebarNavItem icon={CalendarClock} label={t('定时任务')} active={schedulesView} onClick={openScheduleCenter}
+          badge={{ count: scheduleAttention, label: t('{count} 项定时任务需要处理', { count: scheduleAttention }) }} />
+        <AttentionButton onOpen={openSearchResult} />
       </div>
 
       <div className="pb-0.5 pl-4 pr-2 pt-3">

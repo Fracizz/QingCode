@@ -5,6 +5,7 @@ import { BackendCallError, call } from '../lib/backend'
 import { useSetting } from '../features/settings/settingsStore'
 import { PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { ResourcePanel } from './resources/ResourcePanel'
+import { recordUsage, usageHistory } from './resources/usageHistory'
 
 type Metrics = ServerResult<'system.metrics'>
 
@@ -49,7 +50,9 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
       inFlight = true
       try {
         const result = await call('server.req', { targetId, method: 'system.metrics' })
-        if (!stopped) setMetrics(parseMetrics(result))
+        const next = parseMetrics(result)
+        if (next) recordUsage(targetId, { at: Date.now(), cpu: next.cpuUsage, memory: 100 * next.memoryUsed / next.memoryTotal })
+        if (!stopped) setMetrics(next)
       } catch (err) {
         // 旧 daemon 没有这个方法，重连或回到对话后再探测。
         if (err instanceof BackendCallError && err.code === 'method') {
@@ -115,7 +118,7 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
         </PopoverTrigger>
         <PopoverContent align="end" side="top" aria-labelledby={titleId}
           className="flex max-h-[min(560px,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden">
-          {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} refreshSeconds={refreshSeconds} fallbackCpuUsage={cpuUsage} />}
+          {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} refreshSeconds={refreshSeconds} fallbackCpuUsage={cpuUsage} history={usageHistory(targetId)} />}
         </PopoverContent>
       </PopoverRoot>
     </span>

@@ -820,8 +820,6 @@ export default {
   '已运行 {count} 条命令': 'Ran {count} commands',
   '改动 1 个文件': 'Changed 1 file',
   '改动 {count} 个文件': 'Changed {count} files',
-  '1 个其它步骤': '1 other step',
-  '{count} 个其它步骤': '{count} other steps',
   '{count} 个失败': '{count} failed',
   '1 个步骤': '1 step',
   '{count} 个步骤': '{count} steps',

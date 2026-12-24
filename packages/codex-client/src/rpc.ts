@@ -111,6 +111,7 @@ export type ClientRequestMap = {
   'qingcode/mcp/status': { params: { threadId: string }; result: {
     available: boolean; servers?: unknown; statusText?: string; reason?: 'no-session' | 'busy' | 'unsupported'
   } }
+  'qingcode/contextUsage/read': { params: { threadId: string }; result: unknown }
   'qingcode/mcp/control': { params: { threadId: string; name: string; action: McpControlAction }; result: unknown }
   'qingcode/files/rewind': { params: { threadId: string; turnId: string; dryRun: boolean }; result: unknown }
 }

@@ -54,7 +54,7 @@ export function ChatTranscript({
     const groupKey = groupKeyPrefix + entry.key
     switch (entry.kind) {
       case 'tools': return <div key={groupKey} data-chat-entry={entry.key}><ToolGroup items={entry.items} /></div>
-      case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} time={entry.time} entries={entry.entries} onReply={onReply} onFork={onFork} /></div>
+      case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} time={entry.time} timeline={entry.timeline} entries={entry.entries} onReply={onReply} onFork={onFork} /></div>
       case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs} /></div>
       case 'turnError': return <TurnErrorNote key={messageKeyPrefix + entry.key} entryKey={entry.key}
         attention={entry.key === attentionErrorKey} error={entry.error} interrupted={entry.interrupted} />

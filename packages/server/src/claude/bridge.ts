@@ -24,7 +24,7 @@ import { nativeAgentCwd } from '../workspace/paths'
 import { ContextWindowStore, resultModelWindow } from './contextWindows'
 import { ModelCache } from '../agentModelCache'
 import { lastReplyModel, parseClaudeSteer, sessionInfoToMeta, sessionMessagesToThread, type ClaudeSteerHistory } from './history'
-import { isClaudeAuthCommand, isClaudeResetCommand, updateBackgroundTasks, rewindResponse, sessionNotice, slashCommandList, type RewindResponse } from './controls'
+import { contextBreakdown, isClaudeAuthCommand, isClaudeResetCommand, updateBackgroundTasks, rewindResponse, sessionNotice, slashCommandList, type RewindResponse } from './controls'
 import { HistoryPageCache } from '../historyPages'
 import { fileRevision, HistoryMessageCache, type HistoryRevision } from '../historyMessages'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
@@ -690,6 +690,20 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         } catch (error) {
           this.hub.log(`claude MCP 状态读取失败: ${redact(describe(error))}`) // i18n-ignore: 仅进日志
           throw new AgentRpcError(-32603, '无法读取 MCP 服务状态')
+        }
+      }
+      case 'qingcode/contextUsage/read': {
+        const threadId = scalarText(params.threadId)
+        if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
+        const query = scope.sessions.get(threadId)?.query
+        if (!query?.getContextUsage) return { available: false }
+        try {
+          // summary 用最近一次回复的用量和本地估算，不额外调用计数接口。
+          const usage = contextBreakdown(await query.getContextUsage({ detail: 'summary' }))
+          return usage ? { available: true, ...usage } : { available: false }
+        } catch (error) {
+          this.hub.log(`claude 上下文占用读取失败: ${redact(describe(error))}`) // i18n-ignore: 仅进日志
+          throw new AgentRpcError(-32603, '无法读取上下文占用')
         }
       }
       case 'qingcode/mcp/control':

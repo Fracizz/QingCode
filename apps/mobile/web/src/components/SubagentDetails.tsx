@@ -1,7 +1,7 @@
 import {
   collectSubagents,
   SUBAGENT_AVATAR_VARIANTS,
-  subagentAvatar, subagentAvatars, subagentRecordStatus, subagentStatusTone,
+  subagentAvatar, subagentAvatars, subagentRecordStatus, subagentStatusTone, subagentUsageLabel,
   type CodexRpcLike, type ItemView, type SubagentAvatar, type SubagentEntry, type ThreadView,
   t,
   translateMessage,
@@ -158,6 +158,7 @@ export function SubagentDialog({ entries, threads, rpc, onClose, ...renderers }:
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{item.name}</span>
                       {item.task && <span className="mt-0.5 block truncate text-xs text-qn-muted">{item.task}</span>}
+                      {item.usage && <span className="mt-0.5 block truncate text-xs tabular-nums text-qn-muted">{subagentUsageLabel(item.usage)}</span>}
                     </span>
                     <AgentBadge status={item.status} />
                     <ChevronRight size={15} className="shrink-0 text-qn-muted" aria-hidden />

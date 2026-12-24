@@ -826,6 +826,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           }
           trailing={
             <ContextUsage key={`context:${chatKey}`} tokenUsage={view?.tokenUsage} agent={selectedAgent} thread={view}
+              rpc={eventsConnected && session?.opened ? session.rpc : undefined}
               panel={contextPanel?.key === chatKey ? contextPanel.panel : null}
               onPanelChange={(panel) => setContextPanel(panel ? { key: chatKey, panel } : null)}
               compact={selectedThreadId ? {

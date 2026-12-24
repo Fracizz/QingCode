@@ -22,6 +22,7 @@ const METHODS: Partial<Record<keyof AgentCapabilities, string>> = {
   commandList: 'qingcode/commands/list',
   rewindFiles: 'qingcode/files/rewind',
   mcpStatus: 'qingcode/mcp/status',
+  contextBreakdown: 'qingcode/contextUsage/read',
 }
 
 async function errorCodes(create: (hub: AgentHostHub) => AgentHost): Promise<Map<string, unknown>> {

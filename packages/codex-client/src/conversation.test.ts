@@ -347,6 +347,24 @@ it('工具详情保留实时和历史中的状态与文本，并在最终回复�
   expect(groupTurns(view.items, view.turns, false)).toMatchObject([{ key: 'reply' }, { key: 'tool' }])
 })
 
+it('Codex 只在查阅的命令标出读取和搜索，工具步骤带上操作对象', () => {
+  const threadId = 't'
+  const command = (id: string, commandActions: unknown[]) => item('commandExecution', id, { command: id, status: 'completed', commandActions })
+  const state = reduce(emptyState(), [
+    note('turn/started', { threadId, turn: { id: 'turn', status: 'inProgress', items: [] } }),
+    note('item/completed', { threadId, turnId: 'turn', item: command('look', [
+      { type: 'read', name: 'a.ts', path: '/repo/a.ts' }, { type: 'search', query: 'foo', path: null }, { type: 'listFiles', path: 'src' },
+    ]) }),
+    note('item/completed', { threadId, turnId: 'turn', item: command('mixed', [{ type: 'read', name: 'a.ts', path: '/repo/a.ts' }, { type: 'unknown' }]) }),
+    note('item/started', { threadId, turnId: 'turn', item: item('dynamicToolCall', 'read', { tool: 'Read', arguments: { file_path: '/repo/b.ts' }, status: 'inProgress' }) }),
+    // 结束通知没有重复参数时保留已知的操作对象。
+    note('item/completed', { threadId, turnId: 'turn', item: item('dynamicToolCall', 'read', { tool: 'Read', status: 'completed' }) }),
+  ])
+  expect(itemOf(state, 'look', threadId)).toMatchObject({ explore: { reads: ['/repo/a.ts'], searches: 2 } })
+  expect(itemOf(state, 'mixed', threadId)).not.toHaveProperty('explore')
+  expect(itemOf(state, 'read', threadId)).toMatchObject({ status: 'completed', toolDetails: { name: 'Read', target: '/repo/b.ts' } })
+})
+
 describe('按需读取会话历史', () => {
   it('恢复对话时保留与最新页相接的已读历史，远端替换历史时不保留旧页', () => {
     const turn = (id: string, text = id) => ({

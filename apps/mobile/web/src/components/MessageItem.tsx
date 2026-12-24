@@ -1,7 +1,7 @@
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, workSummaryLabel, type ItemView, t, translateMessage } from '@qn/codex-client'
-import { useRef, useSyncExternalStore } from 'react'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, workSummaryLabel, type ItemView, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
+import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
 import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
@@ -21,6 +21,11 @@ function ReplyTime({ completedAtMs, inline = false }: { completedAtMs: number; i
   const time = formatReplyTime(completedAtMs, day)
   return time && <time className={`${inline ? 'shrink-0 whitespace-nowrap' : 'mb-1 block'} text-xs tabular-nums text-qn-muted`}
     dateTime={time.dateTime} title={time.full}>{time.label}</time>
+}
+
+function ToolName({ name, target }: { name: string; target?: string }) {
+  const label = toolTargetLabel(target, useContext(FileActionsContext)?.cwd)
+  return <>{name}{label && <> <span className="qn-mono text-qn-muted">{label}</span></>}</>
 }
 
 /** 连续工具步骤折叠后的摘要行，展开后逐条显示。 */
@@ -221,7 +226,7 @@ export function MessageItem({
           <LazyDetails className="qn-tool" summary={
             <summary className="qn-tool-row">
               <ListChecks size={14} className="shrink-0" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">{item.toolDetails.name}</span>
+              <span className="min-w-0 flex-1 truncate"><ToolName {...item.toolDetails} /></span>
               <ToolStatusIcon status={status} />
               <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
             </summary>

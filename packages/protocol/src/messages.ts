@@ -79,7 +79,7 @@ export type BackgroundTask = {
   itemId?: string
   runId?: string
   parentTaskId?: string
-  progress?: { summary?: string; lastTool?: string; toolCalls?: number }
+  progress?: { summary?: string; lastTool?: string; toolCalls?: number; tokens?: number; durationMs?: number }
 }
 export type BackgroundTaskSnapshot = {
   method: 'qingcode/backgroundTasks/snapshot'
