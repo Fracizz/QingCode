@@ -10,6 +10,7 @@ import { markdownCallouts } from '@qn/codex-client/browser/markdownCallouts'
 import { markdownFileHtml } from '@qn/codex-client/browser/markdownFileHtml'
 import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
+import { MessageCopyButton } from './MessageActions'
 import { MessageLink } from './MessageLink'
 import { MermaidBlock } from './MermaidBlock'
 import { MessageTable } from './MessageTable'
@@ -135,8 +136,10 @@ function InlineCodeText({ text, actions }: { text: string; actions: FileActions 
   return preview || linked ? text : <PathText text={text} actions={actions} />
 }
 
+/** 代码块：顶部一行语言名和复制，与电脑版一致。语言名由样式绘制，复制整条回复或选中文字时不会混进正文。 */
 const MarkdownPre: NonNullable<Components['pre']> = ({ children, node, ...props }) => {
   const preview = useContext(MarkdownPreviewContext)
+  const pre = useRef<HTMLPreElement>(null)
   const child = Children.toArray(children)[0]
   if (!preview && isValidElement<{ className?: string; children?: ReactNode }>(child) &&
     child.props.className?.toLowerCase() === 'language-mermaid' && typeof child.props.children === 'string') {
@@ -144,7 +147,15 @@ const MarkdownPre: NonNullable<Components['pre']> = ({ children, node, ...props 
     return node?.properties[markdownSourceStart] === undefined ? diagram
       : <div data-qn-source-start={node.position?.start.line} data-qn-source-end={node.position?.end.line}>{diagram}</div>
   }
-  return <pre {...props} className="qn-pre">{children}</pre>
+  const lang = isValidElement<{ className?: string }>(child) ? /(?:^|\s)language-(\S+)/.exec(child.props.className ?? '')?.[1] : undefined
+  return (
+    <div className="qn-code-block">
+      <div className="qn-code-block-head" data-lang={lang ?? t('代码')}>
+        <MessageCopyButton text={() => pre.current?.textContent?.replace(/\n$/, '') ?? ''} label={t('复制代码')} className="qn-code-copy" />
+      </div>
+      <pre {...props} ref={pre} className="qn-pre qn-scroll">{children}</pre>
+    </div>
+  )
 }
 
 function FileImage({ src, path, load, alt, width }: {
@@ -239,6 +250,9 @@ function markdownComponents(actions: FileActions | null, source: string, fileCon
     },
     ...(!fileContainer ? {
       table: ({ children }) => <MessageTable>{children}</MessageTable>,
+      // 短内容（数字、增删行数、是否）不折行，窄屏上由长文字列让出宽度。
+      td: ({ node: _node, ...props }) => <td {...props}
+        className={typeof props.children === 'string' && props.children.length <= 8 ? 'whitespace-nowrap' : undefined} />,
     } : {
       table: ({ children, node: _node, ...props }) => (
         <div className="overflow-x-auto">

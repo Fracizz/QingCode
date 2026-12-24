@@ -108,6 +108,8 @@
 }
 
 .qn-onboard .qn-empty-action { margin-top: 0; }
+/* 首次连接的几种方式等高，主次只靠颜色区分。 */
+.qn-onboard > :is(.qn-button, .qn-empty-action) { min-height: 50px; font-size: 15px; }
 
 .qn-onboard-hint {
   margin: 0;
@@ -116,6 +118,8 @@
   line-height: 1.5;
   text-align: center;
 }
+/* 按分句换行，不在词中间断开。 */
+.qn-onboard-hint > span { display: inline-block; }
 
 .qn-imported {
   display: flex;

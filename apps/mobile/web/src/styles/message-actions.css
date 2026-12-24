@@ -22,6 +22,8 @@
 .qn-message-actions[data-reply="true"] {
   justify-content: flex-start;
   gap: 0;
+  /* 图标在 44px 触控区里居中，向左收回留白，让第一个图标与正文左缘对齐。 */
+  margin-inline-start: -14px;
 }
 
 .qn-reply-action {

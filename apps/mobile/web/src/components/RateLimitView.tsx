@@ -203,7 +203,7 @@ export function TargetRateLimits({ targetId, targetName, available }: {
   if (!showCodex && !showClaude && !showPi) return null
 
   return (
-    <div className="flex w-full flex-wrap gap-2 pl-4" role="group" aria-label={t('{name} 的 Agent 用量', { name: targetName })}>
+    <div className="flex w-full flex-wrap gap-2 pb-1" role="group" aria-label={t('{name} 的 Agent 用量', { name: targetName })}>
       {showCodex && <QuotaButton agent="codex" summary={codexSummary} level={severity(codex)} onClick={() => setOpen('codex')} />}
       {showClaude && <QuotaButton agent="claude" summary={claudeSummary} level={severity(claude)} onClick={() => setOpen('claude')} />}
       {showPi && <QuotaButton agent="pi" summary={null} level="ok" onClick={() => setOpen('pi')} />}

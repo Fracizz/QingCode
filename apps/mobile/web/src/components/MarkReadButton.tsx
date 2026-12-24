@@ -17,7 +17,8 @@ export function MarkReadButton({ desktopId, threads }: { desktopId: string; thre
   return (
     <button type="button" className="qn-workspace-sort qn-workspace-read" aria-label={t('全部标为已读，{count} 个对话有新结果', { count: unread })}
       onClick={() => void markResultsRead(desktopId, threads)}>
-      <span className="qn-workspace-sort-chip"><CheckCheck size={14} aria-hidden /><span aria-hidden>{unread}</span></span>
+      <span className="qn-workspace-sort-chip"><CheckCheck size={14} aria-hidden />
+        <span className="qn-workspace-read-label" aria-hidden>{t('全部已读')}</span><span aria-hidden>{unread}</span></span>
     </button>
   )
 }

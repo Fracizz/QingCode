@@ -245,6 +245,15 @@
 
 .qn-project-filter-option[aria-pressed="true"] .qn-project-host-icon { color: var(--color-qn-accent); }
 
+/* 正在筛选时换成强调色，提醒列表只显示了一部分。 */
+.qn-project-filter[data-active] {
+  background: var(--color-qn-nav-selected);
+  color: var(--color-qn-accent);
+  font-weight: 600;
+}
+.qn-project-filter > svg { color: var(--color-qn-muted); }
+.qn-project-filter[data-active] > svg { color: inherit; }
+
 .qn-project-filter:is(:active, [aria-expanded="true"]) { background: var(--color-qn-control-active); }
 
 .qn-project-filter-option:active { background: var(--color-qn-control-active); }
@@ -865,6 +874,23 @@ button.qn-list-row:disabled > * { opacity: 0.45; }
   border-color: transparent;
   padding: 0;
   color: var(--color-qn-muted);
+}
+/* 外观保持 38px，上下补出触控区，单手点按不容易落空。 */
+.qn-list-action { position: relative; }
+.qn-list-action::before {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+
+/* 目标行右侧的去向：文字加箭头，和状态标签区分开。 */
+.qn-target-open {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
 }
 
 .qn-segment {

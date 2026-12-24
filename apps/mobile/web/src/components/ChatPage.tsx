@@ -3,7 +3,7 @@ import { attentionScope, dismissQuestions, useAttention, useDismissedQuestions }
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
@@ -74,6 +74,11 @@ function subscribeToChatWidth(notify: () => void) {
 function isWideChat() {
   const width = getCorrectedBrowserWidth()
   return width === null ? window.matchMedia?.(WIDE_CHAT).matches ?? false : width >= WIDE_CHAT_WIDTH
+}
+
+/** 顶栏状态的颜色，与对话列表同一套语义；没有列出的状态不着色。 */
+const STATUS_TONE: Partial<Record<SessionStatus, 'accent' | 'warn' | 'danger'>> = {
+  running: 'accent', pending: 'warn', input: 'warn', failed: 'danger',
 }
 
 export function ChatPage() {
@@ -368,6 +373,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const statusLabel = !selectedThreadId ? null : versionIncompatible ? t('版本不兼容')
     : !eventsConnected ? resuming ? t('正在同步对话…') : t('等待重连') : syncError ? t('对话同步未完成') : syncing ? t('正在同步对话…')
     : sessionStatusLabels[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)]
+  const statusTone = !selectedThreadId ? undefined : versionIncompatible ? 'danger'
+    : !eventsConnected ? resuming ? undefined : 'warn' : syncError ? 'warn' : syncing ? undefined
+    : STATUS_TONE[threadDisplayStatus(relatedThreads, selectedThreadId, thread?.activity)]
   const cwd = currentCwd({ projects, selectedProjectId })
   // 技能随 Agent、目标和项目变化；会话连上后再拉，Claude 空闲时强制刷新以带出刚装的技能。
   const skillKey = connection && selectedTargetId ? skillsKey(connection.id, connection.fp, selectedTargetId, selectedAgent, cwd || null) : null
@@ -668,7 +676,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         )
       )}
       <ChatHeader title={threadTitle || project?.name || t('对话')} project={subtitleProject || undefined}
-        agent={agentLabel(selectedAgent)} status={statusLabel}
+        agent={agentLabel(selectedAgent)} status={statusLabel} statusTone={statusTone}
         switchSession={!wide ? { onClick: switchSession, open: drawerOpen } : undefined}
         actions={(!wide || project || conversationActions.length > 0) && (
           <>
