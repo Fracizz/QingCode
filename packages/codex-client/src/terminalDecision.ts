@@ -250,6 +250,12 @@ export function terminalDecision(panel: TerminalPanel, page: TerminalChatReadRes
     confirm: focusSubmit ? t('提交回答') : multi && !tabs ? t('核对选择') : undefined }
 }
 
+/** 提问里混入了上一屏的横线：CLI 只重画变化的部分，旧内容没有擦净时选项文字不可信，须整屏重绘。 */
+export function decisionHasResidue({ kind, detail, options }: TerminalDecisionView): boolean {
+  return kind === 'question' && [detail, ...options.flatMap(({ label, description }) => [label, description ?? ''])]
+    .some((text) => /[─━]{5}/u.test(text))
+}
+
 /** 提问和 CLI 菜单都是让用户作选择，待处理提示按回答显示，其余按审批显示。 */
 export function isTerminalQuestion(view: Pick<TerminalDecisionView, 'kind'> | undefined): boolean {
   return view?.kind === 'question' || view?.kind === 'menu'

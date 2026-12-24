@@ -188,7 +188,7 @@ it('CLI 重绘推高帧号时保持同一张卡片，点选前自动补读本帧
 })
 
 describe('等待回答时终端不停重绘', () => {
-  function mount() {
+  function mount(repaintScreen?: () => void) {
     vi.useFakeTimers()
     const world = { seq: 7, gateSeq: 7, revision: 'r1', lines: question as string[] | null, status: page().status, fail: false, gate: true }
     const shown: (string | undefined)[] = []
@@ -196,7 +196,7 @@ describe('等待回答时终端不停重绘', () => {
     let parsed = () => {}
     const input = vi.fn(async (_: { decisionSeq?: number; text?: string }) => ({ revision: world.revision }))
     const chat = createTerminalChat({
-      input, screenSeq: () => world.seq,
+      input, repaintScreen, screenSeq: () => world.seq,
       subscribeScreen: (listener) => { parsed = listener; return () => {} },
       read: async () => {
         if (world.fail) throw new Error('断线')
@@ -224,6 +224,55 @@ describe('等待回答时终端不停重绘', () => {
     expect(state().decision?.kind).toBe('question')
     expect(shown).not.toContain('raw')
     chat.dispose()
+  })
+
+  // 取自实际截图：选项行混入上一屏的提示和输入框边框。
+  const residue = [divider, '  Ask  发布版本   旧草稿   Submit', '  这次要打包发布的 0.0.13 是哪种版本？',
+    '  ❯ 1. 正式版 0.0.13ll-github-app to tag @claude in your GitHub issues and PRs', '       发布为最新正式版。',
+    '    2. 测试版 0.0.13-beta.13', '───────发布为预发布版本，不影响正式版用户。─────────────',
+    '    3. 只打包不发布', '  ─────构建 beta 安装包，不动 GitHub。──────────',
+    '    4. Type something else', '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel']
+  const clean = residue.map((row) => row.replace(/ll-github-app.*$/u, '').replace(/^\s*─+(?=\S)(?!─)/u, '       ').replace(/─+$/u, '')).with(0, divider)
+
+  it('选项夹着上一屏残留时自动整屏重绘一次，其间不显示终端原文，重绘后显示卡片', async () => {
+    const repaint = vi.fn()
+    const { world, shown, chat, state, draw } = mount(repaint)
+    world.lines = residue
+    await vi.advanceTimersByTimeAsync(50)
+    expect(repaint).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(repaint).toHaveBeenCalledOnce()
+    await draw(clean)
+    expect(state().decision?.options.map(({ label }) => label)).toEqual(['正式版 0.0.13', '测试版 0.0.13-beta.13', '只打包不发布', '自定义回答'])
+    expect(shown).not.toContain('raw')
+    chat.dispose()
+  })
+
+  it('残留没有破坏选项结构时先显示卡片，重绘后换成干净的文字', async () => {
+    const repaint = vi.fn()
+    const { world, chat, state, draw } = mount(repaint)
+    world.lines = clean.with(5, clean[5] + '─────────')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(state().decision).toBeDefined()
+    expect(repaint).toHaveBeenCalledOnce()
+    await draw(clean)
+    expect(state().decision?.options[1]?.label).toBe('测试版 0.0.13-beta.13')
+    chat.dispose()
+  })
+
+  it('重绘后仍认不出时显示终端原文，不反复重绘；正常面板不重绘', async () => {
+    const repaint = vi.fn()
+    const stuck = mount(repaint)
+    stuck.world.lines = residue
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(repaint).toHaveBeenCalledOnce()
+    expect(stuck.state()).toMatchObject({ decision: undefined, panel: { kind: 'question' } })
+    stuck.chat.dispose()
+    const normal = mount(repaint)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(normal.state().decision).toBeDefined()
+    expect(repaint).toHaveBeenCalledOnce()
+    normal.chat.dispose()
   })
 
   it('屏幕落后于凭据时不据旧画面显示卡片', async () => {

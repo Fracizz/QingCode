@@ -1,4 +1,4 @@
-import { customAnswerEcho, decisionValueAllowed, terminalDecision, terminalDecisionId, type TerminalDecisionView } from './terminalDecision'
+import { customAnswerEcho, decisionHasResidue, decisionValueAllowed, terminalDecision, terminalDecisionId, type TerminalDecisionView } from './terminalDecision'
 import { ChatQueue, terminalSkillSteerBlock, terminalSkillSteerText } from './terminalQueue'
 import { claudeSwitchMenu, CLAUDE_TERMINAL_COMMANDS, isQueueMessage, isTerminalChatCommand, terminalEffortCommandLevel, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill,
   isTerminalDirective, isTerminalLiveText, terminalSkillInvocation, type TerminalChatSkill } from '../../protocol/src/terminalChat'
@@ -252,6 +252,10 @@ const CONNECTION_RETRY_MS = 500
 const PROMPT_SETTLE_MS = 1500
 /** 重绘途中读不出面板时，继续显示原卡片的时长。 */
 const DECISION_HOLD_MS = 1500
+/** 面板持续认不出多久才请求重绘，避开画到一半的帧。 */
+const DECISION_REPAINT_DELAY_MS = 300
+/** 等待重绘结果的时长，期间不显示夹着残留内容的终端原文。 */
+const DECISION_REPAINT_WAIT_MS = 2500
 /** 点选遇到旧帧时最多核对的次数。等待回答时 CLI 仍会闪烁圆点、逐秒倒数，帧号约每 0.6 秒变一次。 */
 const DECISION_ATTEMPTS = 5
 /** 请求 CLI 整屏重绘后，等输入框重新画出的时长。重绘要往返数次。 */
@@ -983,6 +987,8 @@ export function createTerminalChat(
   let livePrompt: { value: string; at: number } | undefined
   /** 最近一次读到当前卡片的时间，以及当时的终端状态。 */
   let decisionSeen: { at: number; status: string } | undefined
+  /** 当前面板认不出或夹着上一屏残留的起始时间。同一输入版本只请求一次整屏重绘，仍认不出就显示终端原文。 */
+  let unreadable: { revision: string; at: number; requested?: boolean } | undefined
   /** 已写出回答的卡片。之后即使出现内容相同的面板也是新卡片。 */
   let answered: TerminalDecisionView | undefined
   function update(patch: Partial<TerminalChatState>) {
@@ -1127,6 +1133,19 @@ export function createTerminalChat(
       deciding = true
     }
     if (deciding) suspendQueue()
+    const asked = lines && latest?.decision && rpc.repaintScreen && status?.source === 'hook' && status.state === 'blocked' &&
+      (panel?.kind === 'question' || panel?.kind === 'permission') && (rpc.screenSeq?.() ?? 0) >= latest.decision.seq
+    if (asked && (!decision || decisionHasResidue(decision))) {
+      const now = Date.now()
+      if (unreadable?.revision !== latest!.revision) unreadable = { revision: latest!.revision, at: now }
+      if (!unreadable.requested) {
+        if (now - unreadable.at >= DECISION_REPAINT_DELAY_MS) {
+          unreadable.requested = true
+          rpc.repaintScreen!()
+        } else scheduleSample(DECISION_REPAINT_DELAY_MS)
+      }
+      if (!decision && now - unreadable.at < DECISION_REPAINT_WAIT_MS) panel = undefined
+    } else if (asked && !unreadable?.requested) unreadable = undefined
     // CLI 已上报原文时不再用屏幕上的排版文字。
     update({ preview: deciding || state.liveReply ? undefined : preview, inputHints: deciding ? NO_HINTS : readInputHints(lines),
       decision,
