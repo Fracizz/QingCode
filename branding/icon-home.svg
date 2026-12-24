@@ -1,34 +1,31 @@
-<!-- 手机网页添加到主屏的图标母版：铺满整个方形，圆角由系统裁切，所以不画圆角、边缘微光和留白。
-     底色渐变、圆环的渐变和光晕与 icon-desktop.svg 一致；图形绕中心缩到 90%，光标条右下角才落在 maskable 的安全圆（半径 40%）内。
+<!-- 手机网页添加到主屏的图标母版：铺满整个方形，圆角由系统裁切，所以不画圆角、阴影和留白。
+     颜色与 icon-desktop.svg 一致；图形按外框居中并缩到 88%，光标条右下角刚好落在 maskable 的安全圆（半径 40%）内，不能再放大。
      改动后运行 pnpm icons 重新生成 icon-home-512.png。 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="face" x1="0" y1="0" x2="0" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0.08" stop-color="#2E3336"/>
-      <stop offset="0.64" stop-color="#090B0C"/>
-    </linearGradient>
-    <linearGradient id="ring" x1="120" y1="400" x2="360" y2="110" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#A6FFEC"/>
-      <stop offset="0.45" stop-color="#55DBC2"/>
-      <stop offset="1" stop-color="#26A591"/>
-    </linearGradient>
-    <linearGradient id="cursor" x1="0" y1="336" x2="0" y2="394" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#C9D6D3"/>
-    </linearGradient>
-    <radialGradient id="ambient" cx="215" cy="290" r="270" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2FBFA6" stop-opacity="0.12"/>
-      <stop offset="1" stop-color="#2FBFA6" stop-opacity="0"/>
+    <radialGradient id="ring" cx="318" cy="352" r="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F2FFFC"/>
+      <stop offset="0.13" stop-color="#B4FBEB"/>
+      <stop offset="0.34" stop-color="#74EDD7"/>
+      <stop offset="0.62" stop-color="#52D3BC"/>
+      <stop offset="1" stop-color="#45BFAB"/>
     </radialGradient>
-    <filter id="glow" x="-60" y="-60" width="632" height="632" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="26"/>
-    </filter>
+    <linearGradient id="edge-outer" x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E2FFF8" stop-opacity="0.8"/>
+      <stop offset="0.45" stop-color="#E2FFF8" stop-opacity="0.38"/>
+      <stop offset="0.9" stop-color="#E2FFF8" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="edge-inner" x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E2FFF8" stop-opacity="0.32"/>
+      <stop offset="0.5" stop-color="#E2FFF8" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#E2FFF8" stop-opacity="0.1"/>
+    </linearGradient>
   </defs>
-  <rect width="512" height="512" fill="url(#face)"/>
-  <g transform="translate(256 256) scale(0.9) translate(-256 -256)">
-    <circle cx="215" cy="290" r="270" fill="url(#ambient)"/>
-    <path fill="#4ECDB5" opacity="0.4" filter="url(#glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
+  <rect width="512" height="512" fill="#0B0F12"/>
+  <g transform="translate(256 256) scale(0.88) translate(-263.7 -246.2)">
     <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
-    <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="url(#cursor)"/>
+    <path stroke="url(#edge-outer)" stroke-width="3.5" d="M256 403.69A157.75 157.75 0 1 1 386.15 314.6"/>
+    <path stroke="url(#edge-inner)" stroke-width="3.5" d="M256 346.42A100.75 100.75 0 1 1 318.06 314.6"/>
+    <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="#FFFFFF"/>
   </g>
 </svg>

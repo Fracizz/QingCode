@@ -10,7 +10,7 @@ const root = path.resolve(__dirname, '..')
 const flatSvg = fs.readFileSync(path.join(root, 'branding/icon.svg'), 'utf8')
 const desktopSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'), 'utf8')
 const homeSvg = fs.readFileSync(path.join(root, 'branding/icon-home.svg'), 'utf8')
-// 60、72、84、96 对应桌面 48 图标在 125%～200% 缩放下的实际像素；缺了会由 Windows 从大图缩小，边缘微光会变淡发虚。
+// 60、72、84、96 对应桌面 48 图标在 125%～200% 缩放下的实际像素；缺了会由 Windows 从大图缩小，圆环边缘会发虚。
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 60, 64, 72, 84, 96, 128, 256]
 const PNG_OUT = [
   ['apps/desktop/build/icon.png', 1024, desktopSvg],
@@ -21,15 +21,6 @@ const PNG_OUT = [
 
 // 更新安装窗口的图标区：96px 逻辑宽高内居中放 72px 图标，底色与窗口底色相同。各缩放比例单独出图，避免系统缩放发虚。
 const UPDATE_ART = { scales: [100, 125, 150, 175, 200, 300], box: 96, icon: 72, background: '#181818' }
-
-// 32px 以下把圆环光晕和环境光收弱，否则圆环只有两三个像素宽，边缘会发虚。
-function softenGlow(svg) {
-  const next = svg
-    .replace('opacity="0.4" filter="url(#glow)"', 'opacity="0.15" filter="url(#glow)"')
-    .replace('"#2FBFA6" stop-opacity="0.12"', '"#2FBFA6" stop-opacity="0.06"')
-  if (!next.includes('opacity="0.15" filter') || !next.includes('"#2FBFA6" stop-opacity="0.06"')) throw new Error('icon-desktop.svg 的光晕写法已变，请同步 softenGlow')
-  return next
-}
 
 // ICO 允许直接内嵌 PNG（Vista+），按尺寸从小到大写入目录项。
 function buildIco(images) {
@@ -119,7 +110,7 @@ app.whenReady().then(async () => {
   })
   win.webContents.setZoomFactor(1)
   const images = []
-  for (const size of ICO_SIZES) images.push({ size, png: await render(win, size < 32 ? softenGlow(desktopSvg) : desktopSvg, size) })
+  for (const size of ICO_SIZES) images.push({ size, png: await render(win, desktopSvg, size) })
   fs.writeFileSync(path.join(root, 'apps/desktop/build/icon.ico'), buildIco(images))
   for (const [file, size, svg] of PNG_OUT) {
     const out = path.join(root, file)

@@ -68,18 +68,15 @@
   --color-qn-ink-2: #4fc4ae;
   --color-qn-ink-3: #5cc08f;
   --color-qn-ink-4: #3fb6c4;
-  /* 进场页标志底块的竖向渐变，与 branding/icon-desktop.svg 一致；轮廓由边缘微光勾出，各主题共用。 */
-  --color-qn-splash-tile-top: #2e3336;
-  --color-qn-splash-tile-bottom: #090b0c;
-  --color-qn-splash-rim: #d6fff6;
-  --color-qn-splash-mark: #4ecdb5;
-  /* 圆环的光从左下来：左下最亮，往右上渐深；ambient 是落在底块上的环境光。 */
-  --color-qn-splash-ring-light: #a6ffec;
-  --color-qn-splash-ring-mid: #55dbc2;
-  --color-qn-splash-ring-deep: #26a591;
-  --color-qn-splash-ambient: #2fbfa6;
+  /* 进场页标志，与 branding/icon-desktop.svg 一致，各主题共用。光标条是唯一的光源：圆环离它越近越亮（near → far）。 */
+  --color-qn-splash-tile: #0b0f12;
+  --color-qn-splash-ring-near: #f2fffc;
+  --color-qn-splash-ring-light: #b4fbeb;
+  --color-qn-splash-ring-mid: #74edd7;
+  --color-qn-splash-ring-deep: #52d3bc;
+  --color-qn-splash-ring-far: #45bfab;
+  --color-qn-splash-edge: #e2fff8;
   --color-qn-splash-cursor: #ffffff;
-  --color-qn-splash-cursor-shade: #c9d6d3;
   /* 设置里主题选项的色块：固定展示各主题的页面底色，不随当前主题变化。 */
   --color-qn-swatch-dark: #0e1110;
   --color-qn-swatch-gray: #4a4b4f;
