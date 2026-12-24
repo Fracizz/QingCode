@@ -8,7 +8,8 @@ const path = require('path')
 const root = path.resolve(__dirname, '..')
 const flatSvg = fs.readFileSync(path.join(root, 'branding/icon.svg'), 'utf8')
 const desktopSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'), 'utf8')
-const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+// 60、72、84、96 对应桌面 48 图标在 125%～200% 缩放下的实际像素；缺了会由 Windows 从大图缩小，边缘微光会变淡发虚。
+const ICO_SIZES = [16, 20, 24, 32, 40, 48, 60, 64, 72, 84, 96, 128, 256]
 const PNG_OUT = [
   ['apps/desktop/build/icon.png', 1024, desktopSvg],
   ['branding/icon-512.png', 512, flatSvg],
