@@ -72,6 +72,56 @@ it('离线冷开时可从缓存项目打开新建对话入口', async () => {
   }
 })
 
+it('首条消息还在发送时返回，工作台和项目对话列表都显示该对话，送达后只留正式行', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const app = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const conn: Connection = { id: 'sending', host: '127.0.0.1', port: 38500, fp: 'test', token: '', name: '电脑', desktopName: '电脑', createdAt: 0 }
+  const project = { id: 'demo', targetId: 'local', name: '示例项目', path: '/demo', lastOpenedAt: 0 }
+  const thread = (id: string, title: string): WorkspaceThread => ({ id, title, preview: title, cwd: project.path,
+    updatedAt: 1, agent: 'codex', targetId: project.targetId, projectId: project.id })
+  const pending = { createId: 'create', sendId: 'send', sentAt: 2, text: '帮我看看日志', annotations: [], attachments: [],
+    delegate: false, prefs: { model: null, effort: null, serviceTier: null } }
+  const draft = { id: 'draft', desktopId: conn.id, fp: conn.fp, project, agent: 'codex' as const, pending }
+  const rows = () => [...host.querySelectorAll<HTMLButtonElement>('.qn-thread-content')]
+  const openSavedLocalDraft = vi.fn(() => true)
+  try {
+    await act(() => {
+      useApp.setState({ connections: [conn], activeId: conn.id, eventsConnected: false, targets: [], cachedQuotaTargets: [], needsRepair: {},
+        projects: [project], selectedTargetId: project.targetId, selectedProjectId: project.id, threads: [thread('old', '旧对话')],
+        refreshThreads: vi.fn(async () => undefined), openSavedLocalDraft,
+        localDrafts: { draft, unsent: { ...draft, id: 'unsent', pending: undefined }, other: { ...draft, id: 'other', desktopId: 'other' } } })
+      useWorkspace.setState({ tab: 'sessions', threads: { [conn.id]: [thread('old', '旧对话')] },
+        projects: { [conn.id]: { items: [project], error: false, loading: false, loaded: true } } })
+      root.render(<><WorkspaceHome /><ThreadsPage /></>)
+    })
+    // 两个列表各有待发送行和旧对话，待发送的排在前面。
+    expect(rows()).toHaveLength(4)
+    for (const index of [0, 2]) {
+      expect(rows()[index]!.textContent).toContain('待发送')
+      expect(rows()[index]!.textContent).toContain('帮我看看日志')
+    }
+    await act(() => rows()[0]!.click())
+    expect(openSavedLocalDraft).toHaveBeenCalledWith('draft', expect.objectContaining({ project }))
+
+    await act(() => {
+      const listed = [thread('created', '帮我看看日志'), thread('old', '旧对话')]
+      useApp.setState({ threads: listed, localDrafts: { draft: { ...draft, pending: { ...pending, threadId: 'created' } } } })
+      useWorkspace.setState({ threads: { [conn.id]: listed } })
+    })
+    expect(rows()).toHaveLength(4)
+    expect(host.textContent).not.toContain('待发送')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(app)
+    useWorkspace.setState(workspace)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('工作台和切换对话在旧项目缓存清理前也会隐藏已移除目标', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const app = useApp.getState()

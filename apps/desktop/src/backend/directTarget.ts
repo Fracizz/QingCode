@@ -2,10 +2,13 @@ import { createHash } from 'node:crypto'
 import tls from 'node:tls'
 import { ACCOUNT_DIRECT_ALPN, normalizeFingerprint } from '@qn/protocol'
 import { hubDialAddress, openNodeSocket } from './account/route'
+import { openFastest, routeAddresses } from './fastRoute'
 import { ServerClient, ServerClientError, toFramedStream } from './serverClient'
 import type { DirectLinkContext, TargetLink } from './types'
 
 const CONNECT_TIMEOUT_MS = 10_000
+/** 虚拟网卡通常连不出去，不让它们拖慢离线提示。 */
+const BOUND_TIMEOUT_MS = 3_000
 /** Hub 对空闲 2 分钟的流断开，经节点的连接要定时发数据。 */
 export const NODE_PING_INTERVAL_MS = 45_000
 const NODE_PING_TIMEOUT_MS = 20_000
@@ -17,10 +20,25 @@ export class FingerprintMismatchError extends Error {
   }
 }
 
-/** 自签证书不走 CA 校验，改为固定证书 DER 的 SHA-256；不符直接断开，绝不发送 token。 */
-export function openPinnedTls(
+type PinnedTlsOptions = { servername?: string; alpn?: string[] }
+
+/** 自签证书不走 CA 校验，改为固定证书 DER 的 SHA-256；不符直接断开，绝不发送 token。公网地址自动选较快的线路。 */
+export async function openPinnedTls(
   host: string, port: number, fingerprint: string, timeoutMs = CONNECT_TIMEOUT_MS, signal?: AbortSignal,
-  options: { servername?: string; alpn?: string[] } = {},
+  options: PinnedTlsOptions = {},
+): Promise<tls.TLSSocket> {
+  signal?.throwIfAborted()
+  const addresses = routeAddresses(host)
+  if (addresses.length === 0) return dialPinnedTls(host, port, fingerprint, timeoutMs, signal, options)
+  return openFastest(`${host}:${String(port)}`, addresses, (localAddress, lost) => dialPinnedTls(
+    host, port, fingerprint, localAddress ? Math.min(timeoutMs, BOUND_TIMEOUT_MS) : timeoutMs,
+    signal ? AbortSignal.any([signal, lost]) : lost, { ...options, ...(localAddress ? { localAddress } : {}) },
+  ), (socket) => socket.destroy())
+}
+
+function dialPinnedTls(
+  host: string, port: number, fingerprint: string, timeoutMs: number, signal: AbortSignal | undefined,
+  options: PinnedTlsOptions & { localAddress?: string },
 ): Promise<tls.TLSSocket> {
   const expected = normalizeFingerprint(fingerprint)
   return new Promise((resolve, reject) => {
@@ -29,6 +47,7 @@ export function openPinnedTls(
       host, port, rejectUnauthorized: false, minVersion: 'TLSv1.2',
       ...(options.servername ? { servername: options.servername } : {}),
       ...(options.alpn ? { ALPNProtocols: options.alpn } : {}),
+      ...(options.localAddress ? { localAddress: options.localAddress } : {}),
     })
     let settled = false
     const fail = (err: Error): void => {

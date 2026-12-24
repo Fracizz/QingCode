@@ -361,6 +361,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
    */
   refreshThreads: (options?: { skipFailed?: boolean; untilFirstPage?: boolean }) => Promise<void>
   /** manual：下拉刷新，打开目标机上尚未运行的 Agent 读取会话。 */
+  /** 终端聊天的首条消息已送达：CLI 写出会话记录前，先用这条消息在列表里占位。 */
+  rememberSentThread: (address: SendAddress, cwd: string, text: string) => void
   discoverWorkspaceSessions: (projects: readonly Project[], manual?: boolean, onlyAgent?: AgentKind) => Promise<DiscoveredThread[]>
   newThread: (agent?: AgentKind, workspace?: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
   openLocalDraft: (agent: AgentKind, workspace: WorkspaceProject, preset?: AgentPreset, signal?: AbortSignal) => Promise<boolean>
@@ -471,6 +473,15 @@ export function onThreadForked(listener: ForkListener): () => void {
 
 const notifyThreadForked = (desktopId: string, targetId: string, agent: AgentKind, id: string): void => {
   for (const listener of forkListeners) listener(desktopId, { targetId, agent, id })
+}
+
+type LocalThreadListener = (desktopId: string, targetId: string, thread: ThreadSummary) => void
+const localThreadListeners = new Set<LocalThreadListener>()
+
+/** 新会话的首条消息已发出、目标机的列表还没返回时回调，工作台据此立即显示这条会话。 */
+export function onLocalThread(listener: LocalThreadListener): () => void {
+  localThreadListeners.add(listener)
+  return () => { localThreadListeners.delete(listener) }
 }
 
 type ServerEvtListener = (desktopId: string, targetId: string, name: string, payload: unknown) => void
@@ -735,7 +746,11 @@ export const useApp = create<AppState>((set, get, api) => {
     const cwd = freshThreads.get(key)
     if (cwd === undefined) return
     freshThreads.delete(key)
-    const text = withoutLeadingImages(input.flatMap((item) => item.type === 'text' ? [item.text] : []).join('\n').trim())
+    addLocalThread(address, cwd, input.flatMap((item) => item.type === 'text' ? [item.text] : []).join('\n'))
+  }
+
+  const addLocalThread = (address: SendAddress, cwd: string, message: string): void => {
+    const text = withoutLeadingImages(message.trim())
     // 引用批注排在正文前面，标题优先取正文首行。
     const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
     const now = Date.now()
@@ -744,8 +759,10 @@ export const useApp = create<AppState>((set, get, api) => {
       title: lines.find((line) => !line.startsWith('>')) ?? lines[0] ?? t('未命名对话'),
       createdAt: now, updatedAt: now,
     }
-    localThreads.set(key, { address, summary })
+    localThreads.set(sendKey(address), { address, summary })
     threadListRevision += 1
+    // 发送途中可能已返回工作台，此时没有选中的项目，由工作台自己按目录归入。
+    for (const listener of localThreadListeners) listener(address.desktopId, address.targetId, summary)
     const state = get()
     if (state.activeId !== address.desktopId || state.selectedTargetId !== address.targetId ||
       projectPathKey(currentCwd(state)) !== projectPathKey(cwd)) return
@@ -2368,6 +2385,8 @@ export const useApp = create<AppState>((set, get, api) => {
       return options?.untilFirstPage ? firstPages : promise
     },
 
+    rememberSentThread: addLocalThread,
+
     discoverWorkspaceSessions: async (projects, manual = false, onlyAgent) => {
       const conn = activeConnection(get())
       if (!conn || get().page !== 'workspace' || !get().eventsConnected || !projects.length) return []
@@ -3169,7 +3188,7 @@ export const useApp = create<AppState>((set, get, api) => {
       }
       const prefs = item.prefs ?? (item.preset ? { model: item.preset.model, effort: item.preset.effort, serviceTier: null }
         : modelPrefsOf(initial, item.project.targetId, item.agent, null))
-      const pending: PendingDraftSend = { createId: makeId(), sendId: makeId(), pairingId: conn.pairingId,
+      const pending: PendingDraftSend = { createId: makeId(), sendId: makeId(), pairingId: conn.pairingId, sentAt: Date.now(),
         text, annotations: initial.annotations, attachments, delegate, prefs,
         ...(initial.draftImages.length ? { images: initial.draftImages } : {}) }
       const input = queuedInput(item.agent, pending)

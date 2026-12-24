@@ -5,7 +5,7 @@ import { AGENTS, sessionListConfig, mobileChatEnabled, hasListedTitle, sessionKe
 import { getGateway, serverRpc } from './client'
 import { reorder } from './sortable'
 import { errorCode, parseProjects, parseStoredRecord } from './state'
-import { onServerEvt, onThreadsRemoved, onThreadForked, onWorkspaceActivity, useApp } from './store'
+import { onLocalThread, onServerEvt, onThreadsRemoved, onThreadForked, onWorkspaceActivity, useApp } from './store'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from './terminalLaunch'
 import { observedFailureAt, startThreadAttention } from './threadAttention'
 import { toast } from './toast'
@@ -18,7 +18,7 @@ import {
 
 export { closeTopSheet, registerBackHandler } from './backStack'
 export {
-  applyGroupOrder, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, orderWorkspaceProjects,
+  applyGroupOrder, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, localDraftThread, orderWorkspaceProjects,
   orderWorkspaceThreads, pinnedFirst, recentThreadStatus, stickyGroupOrder, threadPreferenceKey, threadPreviewLine, visibleWorkspaceThreads,
   workspaceGroupKey, workspaceProjectKey, workspaceProjectRecency, workspaceThreadKey, type WorkspaceTab, type WorkspaceThread,
 } from './workspaceModel'
@@ -763,6 +763,21 @@ export function startWorkspaceObserver(): () => void {
 
   const stopFork = onThreadForked((desktopId, thread) => changeThreadPreference(desktopId, thread, { forked: true }))
 
+  const stopLocal = onLocalThread((desktopId, targetId, thread) => {
+    const app = useApp.getState()
+    const { projects, threads } = useWorkspace.getState()
+    const path = projectPathKey(thread.cwd)
+    const project = [...(projects[desktopId]?.items ?? []), ...(app.activeId === desktopId ? app.projects : [])]
+      .find((item) => item.targetId === targetId && projectPathKey(item.path) === path)
+    if (!project) return
+    const previous = threads[desktopId] ?? []
+    const row: WorkspaceThread = { ...thread, targetId, projectId: project.id }
+    const listed = previous.find((item) => workspaceThreadKey(item) === workspaceThreadKey(row))
+    if (listed && hasListedTitle(listed)) return
+    useWorkspace.setState({ threads: { ...threads, [desktopId]: mergeThreads(desktopId, previous, [row], app.archivedThreads) } })
+    persistWorkspace()
+  })
+
   const unsubscribe = useApp.subscribe((now, before) => {
     if (now.connections !== before.connections) {
       // 重新配对换了证书指纹时，旧缓存可能属于另一台电脑，与草稿、队列一样不能带过去。
@@ -863,6 +878,7 @@ export function startWorkspaceObserver(): () => void {
     unsubscribe()
     stopRemoved()
     stopFork()
+    stopLocal()
     stopServerEvt()
     stopActivity()
     stopNewThreads()

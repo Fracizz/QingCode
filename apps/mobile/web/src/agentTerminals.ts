@@ -4,7 +4,7 @@ import { AGENT_CAPABILITIES, isTerminalRunning, preferredTerminalView, t, termin
 import type { TermActivityEvt, TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
-import { AGENTS, isAgentKind, mobileTerminalView, type MobileAgentSettings } from './agents'
+import { AGENTS, hasListedTitle, isAgentKind, mobileTerminalView, type MobileAgentSettings } from './agents'
 import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
 import { syncTerminalNotifications, useApp } from './store'
@@ -12,7 +12,7 @@ import { subscribeTerminalEvents } from './terminalEvents'
 import { readTerminalSeen, saveTerminalSeen } from './terminalPreferences'
 import type { AgentKind, Project } from './types'
 import { hasWorkspaceTitle, refreshTerminalThreads } from './workspace'
-import { visibleWorkspaceThreads, workspaceProjectKey, workspaceThreadKey, type WorkspaceThread } from './workspaceModel'
+import { localDraftThread, visibleWorkspaceThreads, workspaceProjectKey, workspaceThreadKey, type WorkspaceThread } from './workspaceModel'
 
 /** 有项目对话列表或对话页在显示时，按此间隔同步该项目的终端列表。 */
 export const AGENT_TERMINAL_POLL_MS = 15_000
@@ -184,7 +184,10 @@ function useTerminalChatDiscovery(projects: Project[], threads: WorkspaceThread[
   }, [desktopId, missing])
 }
 
-/** 首条消息写入前，终端本身就是对话入口。历史到达后整行使用正式记录，避免保留临时操作限制。 */
+/**
+ * 首条消息写入前，终端本身就是对话入口。历史到达后整行使用正式记录，避免保留临时操作限制。
+ * 手机新建的对话在首条消息送达前只有本机记录，同样要列出，否则此时返回列表会找不到它。
+ */
 export function useVisibleWorkspaceThreads(threads: WorkspaceThread[], projects: Project[], discover = false): WorkspaceThread[] {
   useTerminalChatDiscovery(discover ? projects : [], threads)
   const desktopId = useApp((s) => s.activeId)
@@ -193,8 +196,19 @@ export function useVisibleWorkspaceThreads(threads: WorkspaceThread[], projects:
   const connected = useApp((s) => s.eventsConnected)
   const targets = useApp((s) => s.targetStates)
   const links = useAgentTerminals((s) => s.projects)
+  const localDrafts = useApp((s) => s.localDrafts)
+  const fingerprint = useApp((s) => s.connections.find(({ id }) => id === s.activeId)?.fp)
   return useMemo(() => {
     const rows = new Map(threads.map((thread) => [workspaceThreadKey(thread), thread]))
+    const projectKeys = new Set(projects.map(workspaceProjectKey))
+    for (const draft of Object.values(localDrafts)) {
+      const { pending } = draft
+      if (!pending || draft.desktopId !== desktopId || draft.fp !== fingerprint || !projectKeys.has(workspaceProjectKey(draft.project))) continue
+      const row = localDraftThread(draft)
+      // 送达后正式行先出现，本机记录随后才删完，这期间只显示正式行。
+      const sent = pending.threadId && !pending.error ? rows.get(workspaceThreadKey({ ...row, id: pending.threadId })) : undefined
+      if (!sent || !hasListedTitle(sent)) rows.set(workspaceThreadKey(row), row)
+    }
     if (desktopId && connected && settings?.agentTerminals && settings.terminalEnabled !== false) {
       for (const project of projects) {
         if (targets[project.targetId]?.state !== 'ready') continue
@@ -206,7 +220,7 @@ export function useVisibleWorkspaceThreads(threads: WorkspaceThread[], projects:
       }
     }
     return visibleWorkspaceThreads([...rows.values()], desktopId, archived)
-  }, [threads, projects, desktopId, archived, settings, connected, targets, links])
+  }, [threads, projects, desktopId, archived, settings, connected, targets, links, localDrafts, fingerprint])
 }
 
 export function terminalLinkOf(state: AgentTerminalsState, desktopId: string | null, targetId: string | undefined,

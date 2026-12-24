@@ -71,6 +71,45 @@ it('在线新建时准备通道与写草稿并行，保存后不等握手即可�
   }
 })
 
+it('发送途中返回工作台，会话建好后立即列出，不等目标机的列表', async () => {
+  const { gateway, state, useApp, workspace, advance, close } = await setup()
+  const { startWorkspaceObserver, useWorkspace } = await import('./workspace')
+  const stop = startWorkspaceObserver()
+  const created = Promise.withResolvers<void>()
+  const actual = gateway.rpc.bind(gateway)
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const raw = args[2] as { msg?: { method?: string } } | undefined
+    if (raw?.msg?.method === 'thread/start') await created.promise
+    return actual(...args)
+  })
+  // 首轮落盘前目标机的列表里没有这条会话。
+  const discover = vi.fn(async () => [])
+  const listed = () => useWorkspace.getState().threads[conn.id]?.filter(({ title }) => title === '返回后也要看到') ?? []
+  try {
+    useApp.setState({ page: 'workspace', discoverWorkspaceSessions: discover })
+    useWorkspace.setState({ tab: 'sessions', projects: { [conn.id]: { items: workspace.projects, loading: false, error: false, loaded: true } } })
+    await expect(advance(state().openLocalDraft('codex', workspace))).resolves.toBe(true)
+    const id = state().selectedLocalDraftId!
+    await expect(advance(state().send('返回后也要看到'))).resolves.toBe(true)
+    expect(state().localDrafts[id]?.pending?.sentAt).toEqual(expect.any(Number))
+    state().goBack()
+    expect(state()).toMatchObject({ page: 'workspace', selectedTargetId: null, selectedThreadId: null })
+    expect(listed()).toHaveLength(0)
+
+    created.resolve()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(state().localDrafts[id]).toBeUndefined()
+    expect(listed()).toMatchObject([{ agent: 'codex', targetId: 'local', projectId: workspace.project.id }])
+    await advance(useWorkspace.getState().loadProjects(conn.id, { refreshSettings: true }), 3_000)
+    expect(discover).toHaveBeenCalled()
+    expect(listed()).toHaveLength(1)
+  } finally {
+    created.resolve()
+    stop()
+    await close()
+  }
+})
+
 it('离线新建和编辑只保存本机，取消未派发的首条消息可继续编辑', async () => {
   const { gateway, state, workspace, advance, close } = await setup()
   const rpc = vi.spyOn(gateway, 'rpc')

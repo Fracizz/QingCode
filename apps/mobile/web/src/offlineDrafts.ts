@@ -15,6 +15,8 @@ type Dispatch = 'tracked' | 'legacy'
 export type PendingDraftSend = DraftMessage & {
   createId: string
   sendId: string
+  /** 点发送的时间，用于列表排序；旧数据没有此字段。 */
+  sentAt?: number
   pairingId?: string
   prefs: ModelPrefs
   images?: readonly DraftImage[]
@@ -49,7 +51,8 @@ export function restoreLocalDrafts(raw: string | null, connections: readonly Con
     const pending = entry.pending
     if (pending !== undefined && (!isRecord(pending) || typeof pending.createId !== 'string' || typeof pending.sendId !== 'string' ||
       typeof pending.text !== 'string' || !Array.isArray(pending.annotations) || !Array.isArray(pending.attachments) ||
-      !isRecord(pending.prefs) || typeof pending.delegate !== 'boolean' || (pending.threadId !== undefined && typeof pending.threadId !== 'string'))) continue
+      !isRecord(pending.prefs) || typeof pending.delegate !== 'boolean' ||
+      (pending.sentAt !== undefined && typeof pending.sentAt !== 'number') || (pending.threadId !== undefined && typeof pending.threadId !== 'string'))) continue
     const { access, planReturn } = entry
     drafts[id] = { id, desktopId: entry.desktopId, fp: entry.fp, project, agent: entry.agent, preset,
       ...(isRecord(entry.prefs) ? { prefs: parseModelPrefs(JSON.stringify({ [entry.agent]: entry.prefs }))[entry.agent] } : {}),

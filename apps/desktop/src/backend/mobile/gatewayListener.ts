@@ -11,7 +11,7 @@ const TLS_HANDSHAKE = 0x16
 export class MobileGatewayListener {
   private readonly sockets = new Set<Socket>()
   private readonly httpSockets = new Set<Socket>()
-  private readonly server = createServer({ pauseOnConnect: true }, (socket) => this.accept(socket))
+  private readonly server = createServer({ pauseOnConnect: true, noDelay: true }, (socket) => this.accept(socket))
 
   constructor(
     private readonly http: HttpServer,

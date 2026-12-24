@@ -1147,6 +1147,31 @@ it.each([
   }
 })
 
+it.each([true, false])('新聊天首条消息送达后先在对话列表占位（新聊天 %s）', async (newChat) => {
+  const rememberSentThread = vi.fn()
+  const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+  const previousRemember = useApp.getState().rememberSentThread
+  const previous = request.getMockImplementation()!
+  request.mockImplementation(async (...args) => args[1] === 'mobile.term.list'
+    ? { terminals: [{ ...terminal, agent: { ...terminal.agent!, ...(newChat ? { newChat: true } : {}) } }] } : previous(...args))
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  useApp.setState({ rememberSentThread })
+  try {
+    await mount('chat')
+    flushXterm()
+    await act(() => editMessage('看看日志'))
+    await act(() => button('发送').click())
+    // 未确认送达时不占位，避免列表里出现不存在的对话。
+    expect(rememberSentThread).not.toHaveBeenCalled()
+    await act(() => button('发送').click())
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(rememberSentThread.mock.calls).toEqual(newChat
+      ? [[{ desktopId: 'desktop', targetId: project.targetId, agent: 'claude', threadId: 'session-a' }, project.path, '看看日志']] : [])
+  } finally {
+    useApp.setState({ rememberSentThread: previousRemember })
+  }
+})
+
 it('手机聊天复用项目文件搜索，触摸与键盘选中后按 CLI 规则引用，不直接提交', async () => {
   const send = vi.fn().mockResolvedValue(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))

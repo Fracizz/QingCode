@@ -17,6 +17,7 @@ import {
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { isAgentKind } from '../agents'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
 import { serverRpc } from '../client'
@@ -36,6 +37,7 @@ import { TerminalLaunchSending } from '../terminalLaunch'
 import { useRememberTerminalModel } from '../terminalModelPrefs'
 import { toast } from '../toast'
 import type { Project } from '../types'
+import { hasWorkspaceTitle } from '../workspace'
 import { TranscriptRows } from './ChatTranscript'
 import { canPreviewMessageImage } from './MessageMarkdown'
 import { BackgroundTasksSheet, BackgroundTasksStrip } from './BackgroundTasks'
@@ -365,7 +367,14 @@ export function TerminalChat({
     let sent = false
     try {
       const text = shortcut ?? message
+      // CLI 要过一会儿才写出会话记录，先用首条消息占位，返回列表就能看到。
+      const listFirstMessage = () => {
+        const kind = info.agent?.kind
+        if (!info.agent?.newChat || shortcut || (command && !skill) || !isAgentKind(kind) || hasWorkspaceTitle(desktopId, project, kind, sessionId)) return
+        useApp.getState().rememberSentThread({ desktopId, targetId, agent: kind, threadId: sessionId }, project.path, message)
+      }
       const onLateConfirmation = () => {
+        listFirstMessage()
         // 延迟回执只清本次发送的草稿，期间即使改回相同文字也保留用户的新输入。
         // 草稿由终端面板保存，切到其他终端后收到的回执同样要清除放回的原稿。
         recordInput()
@@ -383,6 +392,7 @@ export function TerminalChat({
           setDraft((latest) => latest === draft ? emptyDraft : latest)
           if (controller.current === current) jumpToLatest()
         } else {
+          listFirstMessage()
           pendingDraft?.confirm()
           recordInput()
         }

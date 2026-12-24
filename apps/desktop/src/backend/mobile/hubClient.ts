@@ -2,8 +2,9 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { Agent, request } from 'node:http'
 import { connect as connectTcp, isIP } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { connect as connectTls, TLSSocket } from 'node:tls'
+import { TLSSocket } from 'node:tls'
 import type { HubDevice } from '../../shared/backendApi'
+import { FingerprintMismatchError, openPinnedTls } from '../directTarget'
 import { formatAddress, isValidHost, parsePort } from './link'
 
 const FINGERPRINT = /^[0-9a-f]{64}$/
@@ -89,11 +90,14 @@ export class HubClient {
   private readonly agent = new Agent({ keepAlive: true, maxFreeSockets: 1 })
 
   constructor(private readonly address: HubAddress) {
-    const { host, port } = address
-    this.agent.createConnection = () => connectTls({
-      host, port, ...(isIP(host) ? {} : { servername: host }),
-      rejectUnauthorized: false, minVersion: 'TLSv1.2', ALPNProtocols: ['http/1.1'],
-    })
+    const { host, port, fingerprint } = address
+    // 握手与指纹核对在交给 HTTP 之前完成，并关闭 Nagle，否则中继里的小包要多等一个往返。
+    this.agent.createConnection = (_options, callback) => {
+      openPinnedTls(host, port, fingerprint, REQUEST_TIMEOUT, undefined, {
+        alpn: ['http/1.1'], ...(isIP(host) ? {} : { servername: host }),
+      }).then((socket) => callback?.(null, socket), (error: Error) => callback?.(error, undefined as never))
+      return undefined
+    }
   }
 
   async listDevices(key: string): Promise<HubDevice[]> {
@@ -175,8 +179,8 @@ export class HubClient {
       function abort(): void {
         fail(new HubError('Hub 请求已取消。'))
       }
-      function transportError(): void {
-        fail(new HubError('无法连接到 Hub。'))
+      function transportError(error?: Error): void {
+        fail(new HubError(error instanceof FingerprintMismatchError ? 'Hub 证书指纹与登录码不一致。' : '无法连接到 Hub。'))
       }
       const req = request({
         hostname: host, port, path, method: options.body === undefined ? 'GET' : 'POST',
@@ -226,19 +230,15 @@ export class HubClient {
       })
       req.once('socket', (socket) => {
         if (!(socket instanceof TLSSocket)) return fail(invalidResponse())
+        if (req.destroyed) return
         // 新连接和复用连接都先核对指纹，再写入凭据并发送 HTTP 请求。
-        const send = () => {
-          if (req.destroyed) return
-          const cert = socket.getPeerCertificate()
-          const expected = Buffer.from(fingerprint, 'hex')
-          if (!cert?.raw || expected.length !== 32 || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
-            return fail(new HubError('Hub 证书指纹与登录码不一致。'))
-          }
-          req.setHeader('Authorization', `Bearer ${secret}`)
-          req.end(payload || undefined)
+        const cert = socket.getPeerCertificate()
+        const expected = Buffer.from(fingerprint, 'hex')
+        if (!cert?.raw || expected.length !== 32 || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
+          return fail(new HubError('Hub 证书指纹与登录码不一致。'))
         }
-        if (req.reusedSocket) send()
-        else socket.once('secureConnect', send)
+        req.setHeader('Authorization', `Bearer ${secret}`)
+        req.end(payload || undefined)
       })
     })
   }

@@ -7,7 +7,7 @@ import { useApp, type AppState } from '../store'
 import { sendKey } from '../store/chatState'
 import type { Project, Target } from '../types'
 import {
-  applyGroupOrder, excludeDisabledTargets, filterWorkspaceTargets, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
+  applyGroupOrder, excludeDisabledTargets, filterWorkspaceTargets, groupWorkspaceThreads, localDraftThread, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
   useWorkspace, useWorkspacePreferences, workspaceGroupKey, workspaceProjectKey, workspaceThreadKey,
   type WorkspaceThread,
 } from '../workspace'
@@ -79,8 +79,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
       const { desktopId, fp, agent, project, pending } = draft
       const id = `draft:${draft.id}`
       if (!pending && !editedDrafts.has(draftKey(desktopId, project.targetId, project.id, agent, id, fp))) continue
-      const thread: WorkspaceThread = { id, localDraftId: draft.id, agent, targetId: project.targetId, projectId: project.id,
-        title: pending?.error ?? (pending ? t('待发送') : t('草稿')), preview: pending?.text ?? '', cwd: project.path, updatedAt: 0 }
+      const thread = localDraftThread(draft)
       cached.set(workspaceThreadKey(thread), thread)
       const projectKey = workspaceProjectKey(project)
       if (!groupProjects.has(projectKey)) groupProjects.set(projectKey, project)
