@@ -232,7 +232,7 @@ export class AccountMembers {
     const account = await core.requireManager()
     const status = await this.status(targetId)
     if (status.enabled && status.accountId && status.accountId !== account.accountId) {
-      throw new RouterError('invalid_params', '该机器已加入其他账户，请先在原账户中停用')
+      throw new RouterError('invalid_params', '该设备已加入其他账户，请先在原账户中停用')
     }
     if (status.enabled && status.memberId && core.member(account, status.memberId)) {
       await this.recordNode(targetId, status.memberId, status)
@@ -398,7 +398,7 @@ export class AccountMembers {
     await this.core.requireManager()
     const target = (await this.core.targets()).find((item) => item.id === targetId)
     if (!target) throw new RouterError('not_found', '目标不存在')
-    if (target.kind === 'direct') throw new RouterError('invalid_params', '请用本机或 SSH 连接把机器加入账户')
+    if (target.kind === 'direct') throw new RouterError('invalid_params', '请用本机或 SSH 连接把设备加入账户')
     await this.enableNode(targetId, autostart)
     this.core.onRosterChanged()
   }

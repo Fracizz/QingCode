@@ -80,7 +80,7 @@ export class AccountSync {
   async targetToken(target: DirectTarget): Promise<string> {
     const account = await this.core.require()
     const member = this.core.member(account, target.node?.memberId)
-    if (!member) throw new RouterError('forbidden', '这台机器已从账户中移除')
+    if (!member) throw new RouterError('forbidden', '这台设备已从账户中移除')
     const { result } = await this.login(member)
     if (!result.directToken) throw new RouterError('forbidden', '节点没有授予直连权限')
     await this.saveDirectToken(target.id, result.directToken)

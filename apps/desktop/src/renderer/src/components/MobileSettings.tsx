@@ -284,7 +284,7 @@ export function MobileSettings() {
           <TabsList aria-label={t('远程访问设置')} className="mb-4 mt-2 flex-wrap border-b border-qn-border pb-2">
             <TabsTrigger value="settings">{t('直连访问')}</TabsTrigger>
             <TabsTrigger value="hub">QingCode Hub</TabsTrigger>
-            <TabsTrigger value="account">{t('我的机器')}</TabsTrigger>
+            <TabsTrigger value="account">{t('我的设备')}</TabsTrigger>
             <TabsTrigger value="addresses">{t('连接地址')}</TabsTrigger>
             <TabsTrigger value="devices">{t('已配对设备（{count}）', { count: devices.length })}</TabsTrigger>
             <TabsTrigger value="security">{t('安全')}</TabsTrigger>

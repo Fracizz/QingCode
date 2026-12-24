@@ -71,7 +71,7 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
           {clients.map((client) => {
             const count = links.filter((link) => link.client === client.memberId).length
             return <GraphNode key={client.memberId} icon={client.kind === 'phone' ? Smartphone : Monitor} name={own(client.name, client.self)}
-              detail={count ? t('已连 {count} 台机器', { count }) : t('未连接机器')} state={count ? 'live' : 'idle'}
+              detail={count ? t('已连 {count} 台设备', { count }) : t('未连接设备')} state={count ? 'live' : 'idle'}
               dim={dim(client.memberId)} onFocus={(active) => setFocus(active ? client.memberId : null)} />
           })}
         </ul>
@@ -86,7 +86,7 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
           </svg>
           {viaHub && <span className="qn-graph-hub" style={{ height: 28, bottom: (HUB_ROW - 28) / 2 }}><Network size={14} />Hub</span>}
         </div>
-        <ul aria-label={t('可连接的机器')}>
+        <ul aria-label={t('可连接的设备')}>
           {machines.map((machine) => {
             const count = links.filter((link) => link.machine === machine.memberId).length
             return <GraphNode key={machine.memberId} icon={machine.local ? Monitor : Server} name={own(machine.name, machine.local)}

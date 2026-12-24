@@ -65,8 +65,8 @@ it('未登录 Hub 时引导去登录，登录后可以创建账户', async () =>
 it('管理电脑可以添加已连接的机器，移除前需要确认', async () => {
   respond(manager)
   await render()
-  expect(host.textContent).toContain('1 台机器尚未收到最新名单')
-  const machines = host.querySelector('section[aria-label="我的机器"]')!
+  expect(host.textContent).toContain('1 台设备尚未收到最新名单')
+  const machines = host.querySelector('section[aria-label="我的设备"]')!
   const rows = Array.from(machines.querySelectorAll('li'))
   expect(button('移除', rows[0])).toBeUndefined()
   expect(button('添加到账户', rows[3])!.disabled).toBe(true)

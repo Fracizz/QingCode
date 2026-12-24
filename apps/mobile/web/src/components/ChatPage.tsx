@@ -704,7 +704,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2 empty:hidden">
           <Note
             tone="warn"
-            message={accountNode ? t('账户登录失败，机器可能已移出账户') : t('电脑连接需要重新配对')}
+            message={accountNode ? t('账户登录失败，设备可能已移出账户') : t('电脑连接需要重新配对')}
             actionLabel={accountNode ? t('重新登录') : t('重新配对')}
             onAction={() => beginRepair(activeId)}
           />

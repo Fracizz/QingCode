@@ -113,7 +113,7 @@ export function ConnectionsPage() {
         label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} connection="reuse" onRefresh={refreshStatuses}>
         <header className="qn-workspace-title">
           <div className="qn-workspace-context">
-            <span className="text-[13px]">{[hasAccount && paired.length === 0 ? t('账户中有 {count} 台机器', { count: connections.length })
+            <span className="text-[13px]">{[hasAccount && paired.length === 0 ? t('账户中有 {count} 台设备', { count: connections.length })
               : webRepair || paired.length === 0 ? t('尚未配对电脑') : paired.length === 1 ? t('已配对 1 台电脑')
                 : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
             <div className="flex">
@@ -159,7 +159,7 @@ export function ConnectionsPage() {
               ? t('通过自托管的 QingCode Hub 中转，登录码由 Hub 管理员提供。电脑上的 QingCode 需要一直开着。')
               : t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。'))
               .split(/(?<=[，。])/).map((part) => <span key={part}>{part}</span>)}</p>
-            {!browserBuild && <p className="qn-onboard-hint">{t('已在电脑上创建账户时，直接扫描或粘贴「我的机器」里的加入码。')}</p>}
+            {!browserBuild && <p className="qn-onboard-hint">{t('已在电脑上创建账户时，直接扫描或粘贴「我的设备」里的加入码。')}</p>}
           </div>
         ) : (
           <>

@@ -151,7 +151,7 @@ function SavedConnections({
               <div className="flex items-center gap-2">
                 <span className="truncate text-ui text-qn-text">{targetDisplayName(target)}</span>
                 <span className="rounded-md bg-qn-fg/[0.06] px-1.5 text-ui-xs leading-5 text-qn-muted">
-                  {accountNode ? t('我的机器') : kindLabel(target)}
+                  {accountNode ? t('我的设备') : kindLabel(target)}
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-2">

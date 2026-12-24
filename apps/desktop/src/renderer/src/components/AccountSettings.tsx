@@ -177,7 +177,7 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
       {status?.state === 'none' && (
         <>
           <p className="text-ui leading-5 text-qn-muted">
-            {t('把自己的电脑、SSH 主机和手机放进同一个账户。手机可直接进入任意一台机器上的项目，不需要这台电脑开着。')}
+            {t('把自己的电脑、SSH 主机和手机放进同一个账户。手机可直接进入任意一台设备上的项目，不需要这台电脑开着。')}
           </p>
           <SwitchField label={t('这台电脑登录系统后自动上线')} checked={autostart} disabled={busy} onChange={setAutostart} />
           <section className="space-y-2" aria-label={t('创建账户')}>
@@ -212,19 +212,19 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
           {!manager && <p className="text-ui-sm text-qn-muted">{t('添加或移除设备请在管理电脑上操作。')}</p>}
           {manager && !status.hubEndpoint && (
             <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-warn">
-              <span>{t('尚未登录 QingCode Hub，无法添加机器。')}</span>
+              <span>{t('尚未登录 QingCode Hub，无法添加设备。')}</span>
               <button className="qn-button-subtle qn-button-sm" type="button" onClick={onOpenHub}>{t('去登录')}</button>
             </div>
           )}
           {status.pendingSync > 0 && <p role="status" className="text-ui-sm text-qn-muted">
-            {t('{count} 台机器尚未收到最新名单，联系上后自动更新。', { count: status.pendingSync })}
+            {t('{count} 台设备尚未收到最新名单，联系上后自动更新。', { count: status.pendingSync })}
           </p>}
 
           {status.machines.length > 0 && <AccountGraph clients={status.clients} machines={status.machines} />}
 
-          <section className="space-y-2" aria-label={t('我的机器')}>
-            <h3 className="text-ui font-medium text-qn-text">{t('我的机器')}</h3>
-            {status.machines.length === 0 && !status.candidates.length && <EmptyState>{t('还没有机器加入账户。')}</EmptyState>}
+          <section className="space-y-2" aria-label={t('我的设备')}>
+            <h3 className="text-ui font-medium text-qn-text">{t('我的设备')}</h3>
+            {status.machines.length === 0 && !status.candidates.length && <EmptyState>{t('还没有设备加入账户。')}</EmptyState>}
             <ul className="space-y-1.5">
               {status.machines.map((machine) => (
                 <MemberRow key={machine.memberId} icon={machine.local ? Monitor : Server}
@@ -245,7 +245,7 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
               ))}
               {manager && status.candidates.map((item) => (
                 <MemberRow key={item.targetId} icon={Server} name={item.name}
-                  detail={item.connected ? t('尚未加入，加入后手机可直接连接') : t('尚未加入，连接这台机器后即可添加')}>
+                  detail={item.connected ? t('尚未加入，加入后手机可直接连接') : t('尚未加入，连接这台设备后即可添加')}>
                   <button className="qn-button qn-button-sm shrink-0" type="button" disabled={busy || !item.connected || !status.hubEndpoint}
                     aria-label={t('将 {name} 加入账户', { name: item.name })}
                     onClick={() => update(() => call('account.addMachine', { targetId: item.targetId, autostart: true }))}>{t('添加到账户')}</button>
@@ -253,7 +253,7 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
               ))}
             </ul>
             {manager && status.candidates.length > 0 && <p className="text-ui-sm text-qn-muted">
-              {t('加入账户的机器会开启开机自启，可随时关闭。机器需要能访问 Hub。')}
+              {t('加入账户的设备会开启开机自启，可随时关闭。设备需要能访问 Hub。')}
             </p>}
           </section>
 
@@ -270,8 +270,8 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
             {invite && (
               <div className="space-y-2 rounded-lg bg-qn-inset p-3">
                 <ConnectionQr label={t('账户加入二维码')} rows={invite.rows} />
-                <p className="text-ui-sm text-qn-text">{t('用手机 QingCode 扫码加入。添加另一台电脑时，复制链接并粘贴到那台电脑的「我的机器」。')}</p>
-                <p className="text-ui-sm text-qn-muted">{t('5 分钟内有效，只能用一次。加入后可访问账户里的全部机器，请勿发给他人。')}</p>
+                <p className="text-ui-sm text-qn-text">{t('用手机 QingCode 扫码加入。添加另一台电脑时，复制链接并粘贴到那台电脑的「我的设备」。')}</p>
+                <p className="text-ui-sm text-qn-muted">{t('5 分钟内有效，只能用一次。加入后可访问账户里的全部设备，请勿发给他人。')}</p>
                 <button className="qn-button flex items-center gap-1.5" type="button" onClick={(event) => void copy('invite', invite.link, event)}>
                   <Copy size={14} aria-hidden /> {copied === 'invite' ? t('已复制加入链接') : t('复制加入链接')}
                 </button>
@@ -294,7 +294,7 @@ export function AccountSettings({ onOpenHub }: { onOpenHub: () => void }) {
           {manager && (
             <section className="space-y-2" aria-label={t('恢复码')}>
               <h3 className="text-ui font-medium text-qn-text">{t('恢复码')}</h3>
-              <p className="text-ui-sm text-qn-muted">{t('这台电脑损坏或丢失时，用恢复码在另一台电脑上接管账户。持有恢复码的人可以访问全部机器，请离线保存。')}</p>
+              <p className="text-ui-sm text-qn-muted">{t('这台电脑损坏或丢失时，用恢复码在另一台电脑上接管账户。持有恢复码的人可以访问全部设备，请离线保存。')}</p>
               {recovery ? (
                 <div className="space-y-2 rounded-lg bg-qn-inset p-3">
                   <textarea aria-label={t('恢复码')} className="qn-input h-20 resize-none break-all font-mono text-ui-sm" readOnly value={recovery}

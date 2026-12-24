@@ -192,18 +192,18 @@ Use direct access when the phone and computer share a Wi-Fi network or you have 
 
 Keep QingCode running on the computer. Turning off Hub sharing disconnects the relay. To revoke a phone across all routes, remove it under **Paired devices**.
 
-### Reach every machine with one account
+### Reach every device with one account
 
-With an account, your phone connects straight to the machine that holds the project. The computer that created the account can be off.
+With an account, your phone connects straight to the device that holds the project. The computer that created the account can be off.
 
-1. Sign in to a Hub on your main computer, then open **Settings → Mobile access → My machines** and choose **Create account**.
+1. Sign in to a Hub on your main computer, then open **Settings → Mobile access → My devices** and choose **Create account**.
 2. Connect to an SSH host in QingCode, then select **Add to account** next to it. The host must be able to reach the Hub.
-3. Select **Add phone or computer** and scan the join code on Android within five minutes. On another computer, paste the join link in **My machines**.
-4. On the phone's connections page, tap any project under **My machines** to open it. On the chats or projects page, tap a machine name at the top to switch. To use terminals from the phone, allow them first on the computer under **Mobile access → Security**.
+3. Select **Add phone or computer** and scan the join code on Android within five minutes. On another computer, paste the join link in **My devices**.
+4. On the phone's connections page, tap any project under **My devices** to open it. On the chats or projects page, tap a device name at the top to switch. To use terminals from the phone, allow them first on the computer under **Mobile access → Security**.
 
-The graph at the top of **My machines** shows which devices are connected to each machine, and whether they connect directly or through the Hub.
+The graph at the top of **My devices** shows which phones and computers are connected to each device, and whether they connect directly or through the Hub.
 
-Agents still sign in separately on each machine. Only the managing computer can add or remove members, so save its recovery code offline. Safari is not supported.
+Agents still sign in separately on each device. Only the managing computer can add or remove members, so save its recovery code offline. Safari is not supported.
 
 ### Pair directly
 

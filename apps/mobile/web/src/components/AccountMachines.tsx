@@ -107,7 +107,7 @@ function MachineCard({ conn, only, passing, last }: { conn: Connection; only: bo
           </button>
         </li>}
       </ul>}
-      {view.online && list?.loaded && projects.length === 0 && <p className="qn-machine-empty">{t('还没有项目，点机器名称进入后添加。')}</p>}
+      {view.online && list?.loaded && projects.length === 0 && <p className="qn-machine-empty">{t('还没有项目，点设备名称进入后添加。')}</p>}
       {view.online && list?.error && <p className="qn-machine-empty" role="status">{t('项目读取失败，下拉可重试。')}</p>}
     </section>
   )
@@ -128,10 +128,10 @@ export function AccountMachines() {
     <div className="qn-machines">
       <div className="qn-machines-root">
         <span data-state={live ?? undefined}><Smartphone size={16} aria-hidden /></span>
-        <h2 className="qn-machines-title">{t('我的机器')}</h2>
+        <h2 className="qn-machines-title">{t('我的设备')}</h2>
       </div>
       {removed ? <Note tone="warn" message={t('这台手机已被移出账户。需要继续使用时，请在管理电脑上重新生成加入码并扫码。')} />
-        : machines.length === 0 && <Note message={t('账户里还没有机器。请在管理电脑的「设置 → 远程访问 → 我的机器」中添加。')} />}
+        : machines.length === 0 && <Note message={t('账户里还没有设备。请在管理电脑的「设置 → 远程访问 → 我的设备」中添加。')} />}
       {machines.map((conn, index) => <MachineCard key={conn.id} conn={conn} only={machines.length === 1}
         passing={index < current ? live : null} last={index === machines.length - 1} />)}
     </div>
@@ -168,7 +168,7 @@ export function MachineSwitcher() {
   const current = connections.find((conn) => conn.id === activeId)
   if (connections.length < 2) return null
   return (<>
-    <nav className="qn-machine-switcher" aria-label={t('切换机器')}>
+    <nav className="qn-machine-switcher" aria-label={t('切换设备')}>
       {connections.map((conn) => <MachineChip key={conn.id} conn={conn} />)}
     </nav>
     {current && !connected && !connecting && <p className="qn-machine-notice" role="status">
@@ -202,7 +202,7 @@ export function AccountInviteDialog() {
   }
   return (
     <Dialog title={t('加入账户')} onClose={close}>
-      <p className="mb-2 text-sm">{t('加入「{name}」的账户后，这台手机可以直接连接账户里的所有机器。', { name: invite.name })}</p>
+      <p className="mb-2 text-sm">{t('加入「{name}」的账户后，这台手机可以直接连接账户里的所有设备。', { name: invite.name })}</p>
       <p className="mb-4 text-xs text-qn-muted">{t('只加入你自己的账户。加入码只能使用一次。')}</p>
       {error && <div className="mb-3"><Note message={error} tone="error" /></div>}
       <div className="flex gap-2">
@@ -240,7 +240,7 @@ export function AccountEntry() {
         <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
       </button>
       {open && <Dialog title={t('退出账户')} onClose={() => { if (!leaving) setOpen(false) }}>
-        <p className="mb-4 text-sm text-qn-muted">{t('退出后，这台手机上的账户机器和缓存的对话会被移除。要彻底取消访问权限，还需在管理电脑上移除这台手机。')}</p>
+        <p className="mb-4 text-sm text-qn-muted">{t('退出后，这台手机上的账户设备和缓存的对话会被移除。要彻底取消访问权限，还需在管理电脑上移除这台手机。')}</p>
         {error && <div className="mb-3"><Note message={error} tone="error" /></div>}
         <div className="flex gap-2">
           <Button className="flex-1" disabled={leaving} onClick={() => setOpen(false)}>{t('取消')}</Button>

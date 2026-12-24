@@ -227,10 +227,10 @@ async function login(conn: Connection): Promise<string> {
         await markRemoved()
         throw new NativeRequestError(t('这台手机已被移出账户，请重新加入。'), 'unauthorized')
       }
-      throw new NativeRequestError(t('这台机器拒绝了登录，请在管理电脑上检查账户。'), 'unauthorized')
+      throw new NativeRequestError(t('这台设备拒绝了登录，请在管理电脑上检查账户。'), 'unauthorized')
     }
     if (code === 'storage') throw new NativeRequestError(t('本机的账户密钥已失效，请退出账户后重新加入。'), 'unauthorized')
-    if (code === 'account_denied') throw new NativeRequestError(t('这台机器拒绝了登录，请在管理电脑上检查账户。'), 'unauthorized')
+    if (code === 'account_denied') throw new NativeRequestError(t('这台设备拒绝了登录，请在管理电脑上检查账户。'), 'unauthorized')
     throw err
   }
 }

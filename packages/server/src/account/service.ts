@@ -251,7 +251,7 @@ export class NodeService {
 
   private async setAutostart(enabled: unknown): Promise<NodeStatus> {
     if (typeof enabled !== 'boolean') throw new NodeError('params', '节点启用参数无效')
-    if (!this.enabled) throw new NodeError('node_disabled', '这台机器尚未启用账户节点')
+    if (!this.enabled) throw new NodeError('node_disabled', '这台设备尚未启用账户节点')
     await this.applyAutostart(enabled)
     return this.emitStatus()
   }
@@ -301,7 +301,7 @@ export class NodeService {
 
   private mergeRoster(incoming: AccountStatement[]): AccountStatement[] {
     const config = this.config
-    if (!config) throw new NodeError('node_disabled', '这台机器尚未启用账户节点')
+    if (!config) throw new NodeError('node_disabled', '这台设备尚未启用账户节点')
     const stored = this.store.readStatements()
     const merged = this.merge(config.accountPublicKey, [stored, incoming])
     if (JSON.stringify(merged.statements) === JSON.stringify(stored)) return merged.statements
@@ -354,7 +354,7 @@ export class NodeService {
   }
 
   private async gatewayRequest(request: NodeGatewayRequest): Promise<unknown> {
-    if (!this.enabled) throw new NodeError('node_disabled', '这台机器尚未启用账户节点')
+    if (!this.enabled) throw new NodeError('node_disabled', '这台设备尚未启用账户节点')
     switch (request.method) {
       case 'roster.merge':
         return this.exclusive(async () => ({ statements: this.mergeRoster(request.params.statements) }))
