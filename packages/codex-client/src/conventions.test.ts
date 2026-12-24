@@ -194,7 +194,7 @@ describe('电脑版按钮（docs/design/ui-shell.md §7 按钮）', () => {
     const custom = desktopViews.flatMap((file) => jsxTags(read(file))
       .filter(({ name, classes }) => name === 'button' && !classes.some((item) => /^qn-(?!press$)/.test(item)))
       .map(({ line }) => `${file}:${line}`))
-    expect(custom.length, '新按钮用 .qn-button、.qn-button-subtle、IconButton 或已有的列表行组件；减少后把数字改小').toBe(164)
+    expect(custom.length, '新按钮用 .qn-button、.qn-button-subtle、IconButton 或已有的列表行组件；减少后把数字改小').toBe(162)
   })
 })
 

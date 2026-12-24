@@ -87,6 +87,7 @@ export function EmptyState({ children, className }: { children: ReactNode; class
  * 高度封顶在 680px / 视口减 80px，超出部分只滚动正文，标题与底部操作始终可见。
  */
 export function Modal({
+  icon,
   title,
   description,
   children,
@@ -99,6 +100,8 @@ export function Modal({
   onOpenAutoFocus,
   onCloseAutoFocus,
 }: {
+  /** 标题左侧的图形，如产品图标；与标题、说明两行一起垂直居中。 */
+  icon?: ReactNode
   title: string
   description?: ReactNode
   children: ReactNode
@@ -119,7 +122,8 @@ export function Modal({
       className={cn('qn-dialog max-h-[min(680px,calc(100vh-80px))] w-full', width, className)}
     >
       <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-2 pt-4">
-        <div className="min-w-0">
+        {icon && <div className="shrink-0 self-center">{icon}</div>}
+        <div className={cn('min-w-0', icon && 'flex-1 self-center')}>
           <Dialog.Title className="text-ui-lg font-semibold text-qn-text">{title}</Dialog.Title>
           {description && (
             <Dialog.Description className="mt-1 text-ui text-qn-muted">{description}</Dialog.Description>

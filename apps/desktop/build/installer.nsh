@@ -10,22 +10,24 @@
 
   !macro QingInstallError message
     ${If} $QingUpdateWindow == "1"
-      Banner::destroy
+      HideWindow
       MessageBox MB_OK|MB_ICONEXCLAMATION|MB_SETFOREGROUND "${message}"
     ${Else}
       MessageBox MB_OK|MB_ICONEXCLAMATION "${message}" /SD IDOK
     ${EndIf}
   !macroend
 
+  ; 安装页创建前登记回调，应用内更新时在这里换成更新窗口。
+  !macro customPageAfterChangeDir
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW QnUpdateWindowShow
+  !macroend
+
   !macro customHeader
+    !include "${BUILD_RESOURCES_DIR}\update-window.nsh"
     LangString qingRustDataFound 1033 "QingCode found data from an older version. Open the app after installation to import it."
     LangString qingRustDataFound 2052 "检测到旧版 QingCode 数据。安装完成后，可在应用中选择导入。"
     LangString qingRustUninstallFailed 1033 "Setup could not replace the older QingCode. Close the app and run setup again."
     LangString qingRustUninstallFailed 2052 "无法覆盖旧版 QingCode。请退出旧版后重新运行安装程序。"
-    LangString qingUpdating 1033 "Installing QingCode Next ${VERSION}…"
-    LangString qingUpdating 2052 "正在安装 QingCode Next ${VERSION}…"
-    LangString qingUpdateRestart 1033 "The new version will open automatically."
-    LangString qingUpdateRestart 2052 "安装完成后将自动打开新版。"
     LangString qingUpdateFailed 1033 "The update could not be installed. Run the installer again."
     LangString qingUpdateFailed 2052 "更新安装失败，请重新运行安装程序。"
 
@@ -69,7 +71,8 @@
         ${If} $hasPerMachineInstallation != "1"
         ${OrIf} ${UAC_IsAdmin}
           StrCpy $QingUpdateWindow "1"
-          Banner::show /NOUNLOAD /set 76 "$(qingUpdating)" "$(qingUpdateRestart)"
+          ; 旧版应用固定带 /S 启动，在这里改回有界面的安装。未提权的外层实例保持静默，由模板负责提权。
+          !insertmacro QnUpdateWindowInit
         ${EndIf}
       ${EndIf}
     ${EndIf}
@@ -80,6 +83,7 @@
         Call QingUseRustInstallDir
       ${EndIf}
       ${IfNot} ${Silent}
+      ${AndIf} $QingUpdateWindow != "1"
       ${AndIf} ${FileExists} "$APPDATA\com.qingcode.app\qingcode.db"
         MessageBox MB_OK|MB_ICONINFORMATION "$(qingRustDataFound)"
       ${EndIf}
@@ -93,6 +97,14 @@
       !insertmacro setInstallModePerUser
       Call QingUseRustInstallDir
       Abort
+    ${EndIf}
+    ; 更新沿用原来的安装范围，不再询问。
+    ${If} $QingUpdateWindow == "1"
+      ${If} $hasPerMachineInstallation == "1"
+        StrCpy $isForceMachineInstall "1"
+      ${Else}
+        StrCpy $isForceCurrentInstall "1"
+      ${EndIf}
     ${EndIf}
   !macroend
 
@@ -127,17 +139,25 @@
         StrCpy $appExe "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
       ${EndIf}
     ${EndIf}
+    ${If} $QingUpdateWindow == "1"
+      !insertmacro QnUpdateKeepTotalProgress
+    ${EndIf}
   !macroend
 
   !macro customInstall
-    ${If} ${Silent}
+    ${If} $QingUpdateWindow == "1"
+      ; 模板只在静默安装后自动启动，这里自行打开新版。先隐藏窗口，新版才能到前台。
+      StrCpy $launchLink $appExe
+      !insertmacro QnUpdateComplete
+      Sleep 300
+      HideWindow
+      Call StartApp
+      !insertmacro quitSuccess
+    ${ElseIf} ${Silent}
     ${AndIf} ${isUpdated}
     ${AndIf} ${isForceRun}
       ; 保留 NSIS 的普通用户启动方式，直接打开本次安装的程序。
       StrCpy $launchLink $appExe
-      ${If} $QingUpdateWindow == "1"
-        Banner::destroy
-      ${EndIf}
     ${EndIf}
   !macroend
 !endif

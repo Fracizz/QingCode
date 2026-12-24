@@ -5,8 +5,10 @@ import ReactMarkdown from 'react-markdown'
 import { orderUpdateSources, type AppUpdate, type UpdateSource } from '../../../../../../../packages/protocol/src/appUpdates'
 import type { AppUpdateDownloadProgress, AppUpdateInstallStage } from '../../../../shared/appUpdates'
 import { LoadingIcon } from '../../components/LoadingIcon'
+import { Logo } from '../../components/shell/Logo'
 import { ErrorNote, Modal, Spinner } from '../../components/ui'
 import { formatBytes } from '../../lib/attachments'
+import { Segmented } from '../settings/fields'
 
 export { checkForAppUpdates } from '@qn/codex-client'
 
@@ -26,6 +28,8 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const downloadRun = useRef(0)
   const [error, setError] = useState<string>()
   const [locale, setLocale] = useState(getLocale)
+  const [chosenSource, setChosenSource] = useState<UpdateSource>()
+  const [currentVersion, setCurrentVersion] = useState<string>()
   const installerReady = Boolean(update && downloaded === update.version)
 
   const requestCheck = useEffectEvent((trigger: UpdateTrigger) => {
@@ -65,6 +69,13 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     })
     return () => { active = false }
   }, [requestState, ready])
+
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    void window.qn?.version?.().then((version) => { if (active) setCurrentVersion(version) }).catch(() => undefined)
+    return () => { active = false }
+  }, [open])
 
   const download = async (source: UpdateSource) => {
     if (!update) return
@@ -124,43 +135,50 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const status = installing ? (phase.stage === 'verifying' ? t('正在检查安装包…') : t('正在准备安装更新…'))
     : downloading ? (progress ? t('正在从 {source} 下载', { source: phase.source }) : t('正在校验安装包…'))
     : installerReady ? t('安装包已校验，可以安装') : undefined
-  const [preferred, ...mirrors] = update ? orderUpdateSources(update.assets, getLocale()) : []
-  const sources = preferred ? [...mirrors, preferred] : []
+  const sources = update ? orderUpdateSources(update.assets, getLocale()) : []
+  const selected = sources.find((asset) => asset.source === chosenSource) ?? sources[0]
   const alternatives = progress && downloading ? sources.filter((asset) => asset.source !== phase.source) : []
   const notes = update?.notes[locale] ?? update?.notes[locale === 'zh' ? 'en' : 'zh']
 
   return (
     <Modal
+      icon={<Logo size={40} />}
       title={update ? t('QingCode Next {version} 可更新', { version: update.version }) : t('软件更新')}
+      description={[
+        currentVersion && t('当前版本 {version}', { version: currentVersion }),
+        selected?.size && t('安装包 {size}', { size: formatBytes(selected.size) }),
+      ].filter(Boolean).join(' · ') || undefined}
+      className="max-h-[min(560px,calc(100vh-80px))]"
       onClose={installing ? undefined : () => setOpen(false)}
       footer={(update || error) && (
         <div className="space-y-3">
           <ErrorNote message={error ?? null} />
-          {status && <div className="space-y-2 rounded-lg bg-qn-fg/[0.05] px-3 py-2.5">
+          {status && <div className="space-y-2.5 rounded-lg bg-qn-fg/[0.05] px-3 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <div role="status" className="flex items-center gap-2 font-medium text-qn-text">
+              <div role="status" className="flex items-center gap-2 text-ui font-medium text-qn-text">
                 {installing || downloading ? <LoadingIcon size={15} /> : <Check size={15} aria-hidden="true" className="text-qn-ok" />}
                 {status}
               </div>
-              {progress && <span className="text-ui-xs tabular-nums text-qn-muted">
-                {formatBytes(progress.received)}{progress.total ? ` / ${formatBytes(progress.total)}` : ''}
-              </span>}
+              {percent !== undefined && <span aria-hidden="true" className="text-ui tabular-nums text-qn-muted">{percent}%</span>}
             </div>
-            {progress && <div className="flex items-center gap-2">
-              <div role="progressbar" aria-label={t('下载进度')} aria-valuenow={percent}
-                className="h-1.5 flex-1 overflow-hidden rounded-full bg-qn-hover">
-                {percent !== undefined && <div className="h-full rounded-full bg-qn-accent motion-safe:transition-[width]"
-                  style={{ width: `${percent}%` }} />}
-              </div>
-              {percent !== undefined && <span aria-hidden="true" className="min-w-10 text-right text-ui-xs tabular-nums text-qn-muted">
-                {percent}%
-              </span>}
-            </div>}
-            {installing && <p className="pl-[23px] text-ui-xs text-qn-muted">{t('覆盖安装完成后将自动打开新版。')}</p>}
+            {/* 全程只有一条进度：下载时按字节推进，校验和安装时保持充满。 */}
+            <div role="progressbar" aria-label={t('下载进度')} aria-valuenow={progress ? percent : 100}
+              className="h-1.5 overflow-hidden rounded-full bg-qn-fg/[0.14]">
+              <div className="h-full rounded-full bg-qn-brand motion-safe:transition-[width]"
+                style={{ width: `${progress ? percent ?? 0 : 100}%` }} />
+            </div>
+            {installing && <p className="text-ui-xs text-qn-muted">{t('覆盖安装完成后将自动打开新版。')}</p>}
           </div>}
-          {update && !installing && <div className="flex flex-wrap justify-end gap-2">
+          {update && !installing && <div className="flex flex-wrap items-center justify-end gap-2">
+            {!downloading && !installerReady && selected && sources.length > 1 && (
+              <div className="mr-auto flex items-center gap-2 text-ui-sm text-qn-muted">
+                {t('下载来源')}
+                <Segmented ariaLabel={t('下载来源')} value={selected.source}
+                  options={sources.map(({ source }) => ({ value: source, label: source }))} onChange={setChosenSource} />
+              </div>
+            )}
             {alternatives.map((asset) => (
-              <button key={asset.source} type="button" className="qn-button-subtle" onClick={() => void download(asset.source)}>
+              <button key={asset.source} type="button" className="qn-button-subtle qn-button-quiet -ml-3 mr-auto" onClick={() => void download(asset.source)}>
                 {t('改从 {source} 下载', { source: asset.source })}
               </button>
             ))}
@@ -172,27 +190,26 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
                 <RotateCw size={14} aria-hidden="true" />
                 {t('安装并重启')}
               </button>
-            ) : !downloading && sources.map((asset) => (
-              <button key={asset.source} type="button"
-                className={asset === preferred ? 'qn-button inline-flex items-center gap-1.5' : 'qn-button-subtle'}
-                onClick={() => void download(asset.source)}>
-                {asset === preferred && <Download size={14} aria-hidden="true" />}
-                {t('从 {source} 下载', { source: asset.source })}
+            ) : !downloading && selected && (
+              <button type="button" className="qn-button inline-flex items-center gap-1.5" onClick={() => void download(selected.source)}>
+                <Download size={14} aria-hidden="true" />
+                {t('下载更新')}
               </button>
-            ))}
+            )}
           </div>}
         </div>
       )}
     >
       {update && (
-        <div className="space-y-3">
-          {update.notes.zh && update.notes.en && (
-            <div role="group" aria-label={t('升级说明语言')} className="qn-segment inline-grid auto-cols-fr grid-flow-col gap-1">
-              {/* i18n-ignore: 语言名称用本语言显示。 */}
-              <button type="button" className="min-h-7 px-2.5 py-1 text-ui-sm" aria-pressed={locale === 'zh'} onClick={() => setLocale('zh')}>中文</button>
-              <button type="button" className="min-h-7 px-2.5 py-1 text-ui-sm" aria-pressed={locale === 'en'} onClick={() => setLocale('en')}>English</button>
-            </div>
-          )}
+        <div className="space-y-2">
+          <div className="flex min-h-7 items-center justify-between gap-3">
+            <h3 className="font-medium text-qn-text">{t('更新内容')}</h3>
+            {update.notes.zh && update.notes.en && (
+              <Segmented ariaLabel={t('升级说明语言')} value={locale} onChange={setLocale}
+                // i18n-ignore: 语言名称用本语言显示。
+                options={[{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]} />
+            )}
+          </div>
           <div className="qn-markdown break-words text-qn-text">
             {notes ? <ReactMarkdown skipHtml disallowedElements={['a', 'img']} unwrapDisallowed>{notes}</ReactMarkdown>
               : t('此版本未提供升级说明。')}

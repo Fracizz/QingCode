@@ -42,7 +42,7 @@ it('重新打开弹窗可接回下载，安装失败可用同一安装包重试'
 
   try {
     await act(() => root.render(<AppUpdateDialog ready />))
-    await click('从 GitHub 下载')
+    await click('下载更新')
     await act(() => reportDownload({ stage: 'downloading', received: 512, total: 1024 }))
     expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50')
     await click('后台下载')
@@ -129,7 +129,8 @@ it('下载中可改从另一来源下载，旧下载的结果和进度不再覆�
   try {
     await act(() => root.render(<AppUpdateDialog ready />))
     await act(() => checkForAppUpdates())
-    await click('从 GitHub 下载')
+    await click('GitHub')
+    await click('下载更新')
     expect(status()).toBe('正在从 GitHub 下载')
     await click('改从 Gitee 下载')
     expect(runs.map((run) => run.source)).toEqual(['GitHub', 'Gitee'])

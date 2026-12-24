@@ -2,6 +2,11 @@
 export default {
   // 软件更新
   '升级说明语言': 'Release notes language',
+  '更新内容': "What's new",
+  '当前版本 {version}': 'Current version {version}',
+  '安装包 {size}': 'Installer {size}',
+  '下载来源': 'Download source',
+  '下载更新': 'Download update',
   '安装包已校验，可以安装': 'Update verified and ready to install',
   '正在检查安装包…': 'Checking package…',
   '正在准备安装更新…': 'Preparing to install the update…',
