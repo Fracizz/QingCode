@@ -5,6 +5,7 @@
      自己的特点：黑底、青色新月圆环、白色光标条，微光用带薄荷色的浅光 #D6FFF6，深色任务栏上靠它勾出轮廓；不要改成中性银白，那是 Orca 的样子。微光只留在边缘，不要向底块内部晕开。
      底块是上浅下深的近黑竖向渐变：顶部微光融进被照亮的面，底部微光浮在深底上。改回纯色底，微光就会变成一圈描边。
      圆环像发光的新月：最厚的左下最亮，往右上渐深；glow 是圆环自身的光晕，ambient 是落在底块上的环境光。
+     两者都要克制：环内应接近底色，一亮就发绿，缩小后新月轮廓会变糊。
      32px 以下光晕会让圆环边缘发虚，render-icons.cjs 按尺寸把 glow 和 ambient 收弱，改这两处的不透明度写法时一并核对。
      微光由 rim（沿对角线的亮度：右下最亮、左上次之、另两角几乎没有）乘以 falloff（从边缘向内约 11 单位线性降到 0）得到。
      falloff 用逐层变窄变亮的描边画成，每层覆盖上一层，所以衰减是线性的；不要改成半透明叠加，那样内缘会出现硬边。
@@ -66,18 +67,18 @@
       <stop offset="1" stop-color="#C9D6D3"/>
     </linearGradient>
     <radialGradient id="ambient" cx="215" cy="290" r="270" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2FBFA6" stop-opacity="0.34"/>
+      <stop offset="0" stop-color="#2FBFA6" stop-opacity="0.12"/>
       <stop offset="1" stop-color="#2FBFA6" stop-opacity="0"/>
     </radialGradient>
     <filter id="glow" x="-60" y="-60" width="632" height="632" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="34"/>
+      <feGaussianBlur stdDeviation="26"/>
     </filter>
   </defs>
   <use href="#tile" y="3" fill="#000000" fill-opacity="0.24" filter="url(#shadow)"/>
   <g clip-path="url(#in-tile)">
     <rect width="512" height="512" fill="url(#face)"/>
     <rect width="512" height="512" fill="url(#ambient)"/>
-    <path fill="#4ECDB5" opacity="0.5" filter="url(#glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
+    <path fill="#4ECDB5" opacity="0.4" filter="url(#glow)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
     <rect width="512" height="512" fill="url(#rim)" mask="url(#falloff)"/>
   </g>
   <path fill="url(#moon)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z"/>
