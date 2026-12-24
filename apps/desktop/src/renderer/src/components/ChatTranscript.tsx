@@ -11,10 +11,11 @@ type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item' | 'showStr
 
 const ENTER_SETTLE_MS = 400
 
-const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, streaming, onFork, messageOptions, enterSince }: {
+const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, streaming, onReply, onFork, messageOptions, enterSince }: {
   item: ItemView
   anchored: boolean
   streaming: boolean
+  onReply?: MessageOptions['onReply']
   onFork?: MessageOptions['onFork']
   messageOptions?: (item: ItemView) => MessageOptions
   enterSince?: number
@@ -28,12 +29,12 @@ const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, stre
   }, [])
   if (isEmptyReasoning(item)) return null
   return <div ref={ref} className={messageSpacing(item)} data-chat-entry={item.id} data-turn-anchor={anchored ? item.id : undefined}>
-    <MessageItem item={item} showStreamingDots={streaming} onFork={onFork} {...messageOptions?.(item)} />
+    <MessageItem item={item} showStreamingDots={streaming} onReply={onReply} onFork={onFork} {...messageOptions?.(item)} />
   </div>
 })
 
 export function ChatTranscript({
-  entries, streamingId, messageKeyPrefix, groupKeyPrefix = messageKeyPrefix, anchoredUsers = false, onFork, messageOptions,
+  entries, streamingId, messageKeyPrefix, groupKeyPrefix = messageKeyPrefix, anchoredUsers = false, onReply, onFork, messageOptions,
   enterSince, questionRecord, attentionErrorKey,
 }: {
   entries: readonly TurnEntry[]
@@ -43,6 +44,7 @@ export function ChatTranscript({
   messageKeyPrefix: string
   groupKeyPrefix?: string
   anchoredUsers?: boolean
+  onReply?: MessageOptions['onReply']
   onFork?: MessageOptions['onFork']
   messageOptions?: (item: ItemView) => MessageOptions
   /** 进入当前对话的时刻（performance.now）；传入后新发出的用户消息播放入场动画。 */
@@ -52,7 +54,7 @@ export function ChatTranscript({
     const groupKey = groupKeyPrefix + entry.key
     switch (entry.kind) {
       case 'tools': return <div key={groupKey} data-chat-entry={entry.key}><ToolGroup items={entry.items} /></div>
-      case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} time={entry.time} entries={entry.entries} onFork={onFork} /></div>
+      case 'work': return <div key={groupKey} data-chat-entry={entry.key}><WorkGroup durationMs={entry.durationMs} time={entry.time} entries={entry.entries} onReply={onReply} onFork={onFork} /></div>
       case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs} /></div>
       case 'turnError': return <TurnErrorNote key={messageKeyPrefix + entry.key} entryKey={entry.key}
         attention={entry.key === attentionErrorKey} error={entry.error} interrupted={entry.interrupted} />
@@ -64,7 +66,7 @@ export function ChatTranscript({
         }
         return <TranscriptMessage key={key} item={entry.item} anchored={anchoredUsers && entry.item.kind === 'user'}
           streaming={entry.item.id === streamingId} enterSince={enterSince}
-          onFork={onFork} messageOptions={messageOptions} />
+          onReply={onReply} onFork={onFork} messageOptions={messageOptions} />
       }
     }
   })

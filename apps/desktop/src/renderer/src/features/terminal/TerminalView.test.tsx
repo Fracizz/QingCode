@@ -1518,6 +1518,9 @@ it.each([false, true])('终端聊天从最近已完成回复继续到新分支�
       <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="source" projectCwd={info.cwd}
         visible focused ready ptyWritable screenSeq={() => 0} screen={() => []} onShowTerminal={() => {}} compact={compact} />
     </TooltipProvider>))
+    await act(() => host.querySelector<HTMLButtonElement>('[data-chat-item="a2"] button[aria-label="回复这条消息"]')!.click())
+    expect(host.querySelector('button[aria-label="取消回复"]')?.parentElement?.textContent).toBe('回复最近完成的回复')
+    await act(() => vi.waitFor(() => expect(document.activeElement?.matches('textarea[aria-label^="和 "]')).toBe(true)))
     for (const id of ['a1', 'a3']) {
       await openMenu(id)
       expect(action()).toBeUndefined()

@@ -105,6 +105,47 @@ it('Claude 保留原会话 ID，并在 daemon 重开后从已保存的回退边�
   }
 })
 
+it('首条消息未保存就中断时可移除并用原进程重发，已保存时仍拒绝', async () => {
+  let saved: unknown[] = []
+  const h = harness({ getSessionMessages: async () => saved })
+  const send = async (id: string, threadId: string, text: string, uuid: string) => {
+    const { result } = await call(h, id, 'turn/start', { threadId, clientUserMessageId: uuid, input: [{ type: 'text', text }] })
+    return (result as { turn: { id: string } }).turn.id
+  }
+  const interrupt = async (id: string, threadId: string, turnId: string) => {
+    request(h, id, 'turn/interrupt', { threadId, turnId })
+    h.queries[0]!.emit({ type: 'result', subtype: 'error_during_execution', session_id: threadId })
+    await response(h, id)
+  }
+  const marker = { uuid: 'marker', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }
+  const first = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000001'
+  const second = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000002'
+  try {
+    await h.bridge.open({})
+    const { result } = await call(h, 'start', 'thread/start', { cwd: '/work' })
+    const threadId = (result as { thread: { id: string } }).thread.id
+    const firstTurn = await send('send-1', threadId, '首条消息', first)
+    await interrupt('stop-1', threadId, firstTurn)
+    saved = [marker]
+    expect((await call(h, 'revert-1', 'thread/revert', { threadId, beforeTurnId: firstTurn })).result)
+      .toMatchObject({ thread: { id: threadId, turns: [] } })
+    expect(h.recv.find(({ msg }) => msg.method === 'thread/reverted')?.msg.params)
+      .toMatchObject({ threadId, beforeTurnId: firstTurn, beforeItemId: first })
+    expect((await call(h, 'read', 'thread/read', { threadId, includeTurns: true })).result).toMatchObject({ thread: { turns: [] } })
+
+    const secondTurn = await send('send-2', threadId, '修改后的消息', second)
+    expect(h.queries).toHaveLength(1)
+    await interrupt('stop-2', threadId, secondTurn)
+    saved = [marker, { uuid: second, message: { role: 'user', content: [{ type: 'text', text: '修改后的消息' }] } }]
+    // 后面的轮次已经保存时，不能只从界面移除更早的消息。
+    expect((await call(h, 'revert-late', 'thread/revert', { threadId, beforeTurnId: firstTurn })).error?.code).toBe(-32602)
+    saved = saved.slice(1)
+    expect((await call(h, 'revert-2', 'thread/revert', { threadId, beforeTurnId: secondTurn })).error?.code).toBe(-32602)
+  } finally {
+    h.bridge.shutdown()
+  }
+})
+
 it('MCP 状态只从运行中的 query 读取，不返回服务配置', async () => {
   const h = harness()
   try {

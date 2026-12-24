@@ -1,6 +1,7 @@
 import { ChevronDown, Quote, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { annotationExcerpt, type Annotation } from '../lib/annotations'
+import { isReply, ReplyDraft } from './ReplyDraft'
 import { IconButton } from './ui'
 
 /** 侧聊输入框内的待发引用，普通侧聊和 Claude 终端侧聊共用。 */
@@ -13,7 +14,9 @@ export function SideQuotes({ annotations, disabled = false, onEdit, onRemove }: 
   if (!annotations.length) return null
   return (
     <ul aria-label={t('引用上下文')} className="qn-scroll max-h-[min(8rem,22cqh)] space-y-1.5 overflow-y-auto px-3 pt-3">
-      {annotations.map((annotation) => (
+      {annotations.map((annotation) => isReply(annotation) ? (
+        <li key={annotation.id}><ReplyDraft annotation={annotation} disabled={disabled} className="bg-qn-panel" onRemove={() => onRemove(annotation.id)} /></li>
+      ) : (
         <SideQuote key={annotation.id} annotation={annotation} disabled={disabled}
           onEdit={(quote) => onEdit(annotation.id, quote)} onRemove={() => onRemove(annotation.id)} />
       ))}

@@ -78,6 +78,7 @@ export function Composer({
   context,
   placeholder,
   autoFocus,
+  inputRef,
   leading,
   model,
   trailing,
@@ -123,6 +124,7 @@ export function Composer({
   piExtensionUi?: PiExtensionUi
   placeholder?: string
   autoFocus?: boolean
+  inputRef?: RefObject<HTMLTextAreaElement | null>
   leading?: ReactNode
   model?: ReactNode
   trailing?: ReactNode
@@ -213,7 +215,7 @@ export function Composer({
     activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, terminalScope, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+    targetId, root, terminalScope, inputRef, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)

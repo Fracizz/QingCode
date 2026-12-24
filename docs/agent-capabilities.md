@@ -49,7 +49,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
 | 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 启动期间，终端聊天即可只读翻阅分支创建时已保存的来源历史，CLI 确认新会话后开放输入，随后切到 CLI 写出的分支记录。从较早的回复分支（`terminalForkFromReply`）时，只继承到该回复为止的历史。pi 通过公开会话头识别分支来源，并向两端同步。 |
 | 电脑版侧聊 | ◐ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |
-| 编辑重发 | ◐ | ✓ | ✓ | Codex 与 pi 支持在原会话重发。有前序边界时，Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。 |
+| 编辑重发 | ◐ | ✓ | ✓ | Codex 与 pi 支持在原会话重发。有前序边界时，Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。Claude 需要已保存的前序消息，刚发出就中断且未保存的消息可直接替换，其余首轮消息在原对话开启新一轮。 |
 | 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ |  |
 | 流式正文、思考 | ◐ | ✓ | ✓ | |
 | 工具卡片 | ◐ | ◐ | ◐ | Claude 终端聊天按会话记录显示命令、文件变更和通用工具卡片。其他 Agent 的命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |

@@ -1,7 +1,7 @@
-import { Check, Copy, Ellipsis, FileCode, Pencil, Quote, Split } from 'lucide-react'
+import { Check, Copy, Ellipsis, FileCode, Pencil, Quote, Reply, Split } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { claudeModelName, t } from '@qn/codex-client'
+import { claudeModelName, replyQuote, t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import { Button, Dialog, SheetAction } from './ui'
 
@@ -25,8 +25,8 @@ export function MessageCopyButton({ text, label, className }: { text: string; la
   </Button>
 }
 
-export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onFork, open: controlledOpen, onOpenChange, hideTrigger = false }: {
-  text: string; model?: string; onQuote?: (text: string) => void; getPlainText?: () => string; onEdit?: () => void; onFork?: () => void
+export function MessageActions({ text, model, onQuote, onReply, getPlainText, onEdit, onFork, open: controlledOpen, onOpenChange, hideTrigger = false }: {
+  text: string; model?: string; onQuote?: (text: string) => void; onReply?: (quote: string) => void; getPlainText?: () => string; onEdit?: () => void; onFork?: () => void
   open?: boolean; onOpenChange?: (open: boolean) => void; hideTrigger?: boolean
 }) {
   const [ownOpen, setOwnOpen] = useState(false)
@@ -55,6 +55,7 @@ export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onF
           <div className="qn-sheet-actions">
             {hasText && <SheetAction icon={Copy} onClick={() => copy(getPlainText ? getPlainText() : text)}>{getPlainText ? t('复制纯文本') : t('复制文本')}</SheetAction>}
             {hasText && getPlainText && <SheetAction icon={FileCode} onClick={() => copy(text)}>{t('复制 Markdown 源文')}</SheetAction>}
+            {hasText && onReply && <SheetAction icon={Reply} onClick={() => { flushSync(() => setOpen(false)); onReply(replyQuote(text)) }}>{t('回复')}</SheetAction>}
             {hasText && onQuote && <SheetAction icon={Quote} onClick={() => { setOpen(false); onQuote(text.slice(0, 4000)) }}>{t('引用到对话')}</SheetAction>}
             {onFork && <SheetAction icon={Split} onClick={() => { setOpen(false); onFork() }}>{t('新建对话继续')}</SheetAction>}
             {onEdit && <SheetAction icon={Pencil} onClick={() => { setOpen(false); onEdit() }}>{t('编辑并重发')}</SheetAction>}

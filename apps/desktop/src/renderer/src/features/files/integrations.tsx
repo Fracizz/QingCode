@@ -90,16 +90,25 @@ export function PathText({
     parts.push(
       <LinkMenu key={`p-${match.start}-${match.end}`} link={{ kind: 'file', targetId, path, open, reference: match.line ? match.raw : undefined }}>
         {/* 行内代码已有底色，路径再常驻下划线会显得过重；颜色标明可点，悬停再出下划线。 */}
-        <button type="button"
+        {/* button 总按行内块排版，长路径会整块换行并居中；用 span 才能随正文逐行断开。 */}
+        <span role="button" tabIndex={0}
           data-qn-tip={t('打开文件 {path}', { path: `${match.path}${match.line ? `:${match.line}` : ''}` })}
           className="rounded-sm text-qn-accent decoration-dotted underline-offset-2 hover:bg-qn-accent/10 hover:underline"
           onClick={(event) => {
+            event.stopPropagation()
+            // 拖选路径文字后松开鼠标也会触发 click，此时只保留选区。
+            if (window.getSelection()?.toString()) return
+            open()
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
             event.stopPropagation()
             open()
           }}
         >
           {text.slice(match.start, match.end)}
-        </button>
+        </span>
       </LinkMenu>,
     )
     cursor = match.end

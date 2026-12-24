@@ -46,6 +46,7 @@ import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { SideChatTabs, type SideChatTab } from './SideChatTabs'
 import { SideQuotes } from './SideQuotes'
+import { useReply } from './ReplyDraft'
 import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
 import { useChatDraft } from './useChatDraft'
 import { useChatHistory, useChatTimeline, useVisibleChatState } from './useChatHistory'
@@ -107,6 +108,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const skillList = useSkills((s) => skillKey ? s.lists[skillKey] : undefined)
   const queueEdit = useQueuedMessageEdit(sideOpen ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
+  const composerInput = useRef<HTMLTextAreaElement>(null)
+  const reply = useReply(addSideAnnotation, composerInput, !editing && !side?.expired && !side?.ending)
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const queueLength = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.length : 0)
   const queueHead = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.[0] : undefined)
@@ -388,7 +391,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                 <MessageFileContext.Provider value={attachmentContext}>
                   <TurnStartContext.Provider value={turnStart}>
                     <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId}
-                      messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers messageOptions={messageOptions} />
+                      messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers onReply={reply} messageOptions={messageOptions} />
                   </TurnStartContext.Provider>
                 </MessageFileContext.Provider>
               </SubagentAvatarsContext.Provider>
@@ -410,6 +413,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           compact
           sideScope={{ key: ownerKey, targetId: sideTargetId, cwd: side.cwd, threadId: sideThreadId, draftAccess: accessMode }}
           autoFocus
+          inputRef={composerInput}
           annotationCount={editing ? 0 : annotationCount}
           context={!editing && <SideQuotes annotations={side.annotations} disabled={side.busy} onEdit={editSideAnnotation} onRemove={removeSideAnnotation} />}
           toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}

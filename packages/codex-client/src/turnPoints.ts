@@ -85,6 +85,15 @@ export function interruptedContinueUserId(view: ThreadView | undefined): string 
   }
 }
 
+/** 中断后没有任何输出的开场消息，Claude 的会话记录里可能没有它。 */
+function interruptedWithoutOutput(view: ThreadView | undefined): Extract<ItemView, { kind: 'user' }> | undefined {
+  const id = interruptedContinueUserId(view)
+  const index = id === undefined ? -1 : view!.items.findIndex((item) => item.id === id)
+  const item = view?.items[index]
+  if (item?.kind !== 'user') return
+  return view!.items.slice(index + 1).every((later) => later.kind === 'notice' || isContinuePrompt(later)) ? item : undefined
+}
+
 export type InterruptedResend = { text: string; attachments: UserInput[]; input: UserInput[] }
 
 /**
@@ -93,11 +102,8 @@ export type InterruptedResend = { text: string; attachments: UserInput[]; input:
  */
 export function interruptedResend(agent: AgentKind, view: ThreadView | undefined): InterruptedResend | undefined {
   if (agent !== 'claude') return
-  const id = interruptedContinueUserId(view)
-  const index = id === undefined ? -1 : view!.items.findIndex((item) => item.id === id)
-  const item = view?.items[index]
-  if (item?.kind !== 'user' || item.answeredQuestions) return
-  if (!view!.items.slice(index + 1).every((later) => later.kind === 'notice' || isContinuePrompt(later))) return
+  const item = interruptedWithoutOutput(view)
+  if (!item || item.answeredQuestions) return
   const attachments: UserInput[] = [...item.inputExtras ?? []]
   if (!item.text.trim() && !attachments.length) return
   const input: UserInput[] = item.text.trim() ? [{ type: 'text', text: item.text, text_elements: [] }, ...attachments] : attachments
@@ -159,9 +165,14 @@ export function canReviseMessage(
   return !running && caps.revert && (caps.revertSteeredTurn || turnOpeners.has(itemId))
 }
 
-export type MessageRevisionMode = 'revert' | 'append'
+export type MessageRevisionMode =
+  | 'revert'
+  /** 先请目标移除没有保存过的原消息，目标拒绝时按 append 发送。 */
+  | 'replace'
+  | 'append'
 
 export function messageRevisionNote(mode: MessageRevisionMode): string {
+  if (mode === 'replace') return t('Claude 未保存原消息时会直接替换，否则在当前对话开启新一轮。')
   return mode === 'append' ? t('修改后的消息将在当前对话开启新一轮。') : t('这条消息及之后的旧对话将被替换。')
 }
 
@@ -180,6 +191,7 @@ export function messageRevisionModes(
   const owners = turnsByItem(view.turns)
   const stoppedOpener = (id: string) => id === stoppedOpening || (id === stoppedMessage && owners.get(id)?.outcome === 'interrupted')
   const first = caps.revertFirstTurn ? undefined : view.items.find((item) => openers.has(item.id) || stoppedOpener(item.id))?.id
+  const silent = caps.revert && !ephemeral ? interruptedWithoutOutput(view)?.id : undefined
   const firstPoint = first ? branchPoint(view, first) : undefined
   for (const item of view.items) {
     const stopped = stoppedOpener(item.id)
@@ -189,7 +201,7 @@ export function messageRevisionModes(
     if (hasBoundary && caps.revert && (stopped || canReviseMessage(caps, false, item.id, openers))) {
       modes.set(item.id, 'revert')
     } else if (item.id === stoppedMessage) {
-      modes.set(item.id, 'append')
+      modes.set(item.id, item.id === silent && owners.has(item.id) ? 'replace' : 'append')
     }
   }
   return modes

@@ -1148,7 +1148,7 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     await act(() => edit.click())
     const editor = stoppedMessage.querySelector<HTMLTextAreaElement>('textarea')!
     expect(editor.value).toBe('第二轮')
-    expect(stoppedMessage.textContent).toContain(agent === 'claude' ? '修改后的消息将在当前对话开启新一轮。' : '这条消息及之后的旧对话将被替换。')
+    expect(stoppedMessage.textContent).toContain(agent === 'claude' ? 'Claude 未保存原消息时会直接替换，否则在当前对话开启新一轮。' : '这条消息及之后的旧对话将被替换。')
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, '修订第二轮')
       editor.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1165,7 +1165,7 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith({ targetId, agent, threadId: view.id }, 'second', [
       { type: 'text', text: '修订第二轮', text_elements: [] }, attachment,
-    ], { mode: agent === 'claude' ? 'append' : 'revert' })
+    ], { mode: agent === 'claude' ? 'replace' : 'revert' })
     expect(input.value).toBe('未发送的草稿')
     await act(() => useTargets.setState({ states: {} }))
     expect(continueButtons()[0]?.disabled).toBe(true)
@@ -1659,6 +1659,17 @@ it.each(['codex', 'claude', 'pi'] as const)('从 %s 的已结束回复创建新�
     expect(action()).toBeDefined()
     await act(() => action()!.click())
     expect(forkThread).toHaveBeenCalledExactlyOnceWith('source', agent, 'past')
+    // 再回复另一条时替换，输入框获得焦点，可取消。
+    const replies = host.querySelectorAll<HTMLButtonElement>('button[aria-label="回复这条消息"]')
+    expect(replies).toHaveLength(2)
+    const drafts = () => [...host.querySelectorAll('button[aria-label="取消回复"]')].map((button) => button.parentElement!.textContent)
+    await act(() => replies[0]!.click())
+    expect(drafts()).toEqual(['回复past reply'])
+    await act(() => replies[1]!.click())
+    expect(drafts()).toEqual(['回复active reply'])
+    await act(() => vi.waitFor(() => expect(document.activeElement?.matches('textarea[aria-label^="和 "]')).toBe(true)))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="取消回复"]')!.click())
+    expect(drafts()).toEqual([])
   } finally {
     await act(() => root.unmount())
     host.remove()

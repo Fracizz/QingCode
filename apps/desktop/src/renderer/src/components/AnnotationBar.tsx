@@ -3,10 +3,11 @@ import { ChevronDown, MessageSquareText, Quote, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import { annotationLabel, type Annotation } from '../lib/annotations'
 import { Collapse } from './Collapse'
+import { isReply, ReplyDraft } from './ReplyDraft'
 import { IconButton } from './ui'
 
 export function AnnotationBar({
-  annotations,
+  annotations: pending,
   onRemove,
   contentWidthClassName,
 }: {
@@ -16,11 +17,14 @@ export function AnnotationBar({
 }) {
   const [open, setOpen] = useState(false)
   const listId = useId()
-  if (annotations.length === 0) return null
+  if (pending.length === 0) return null
+  const annotations = pending.filter((item) => !isReply(item))
 
   return (
-    <div className="shrink-0 px-6 pt-1">
-      <div className={`mx-auto rounded-lg bg-qn-card text-ui-sm shadow-(--qn-card-shadow) ${contentWidthClassName}`}>
+    <div className="shrink-0 space-y-1 px-6 pt-1">
+      {pending.filter(isReply).map((item) => <ReplyDraft key={item.id} annotation={item} onRemove={() => onRemove(item.id)}
+        className={`mx-auto bg-qn-card shadow-(--qn-card-shadow) ${contentWidthClassName}`} />)}
+      {annotations.length > 0 && <div className={`mx-auto rounded-lg bg-qn-card text-ui-sm shadow-(--qn-card-shadow) ${contentWidthClassName}`}>
         <button
           type="button"
           aria-expanded={open}
@@ -58,7 +62,7 @@ export function AnnotationBar({
             ))}
           </ul>
         </Collapse>
-      </div>
+      </div>}
     </div>
   )
 }

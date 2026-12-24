@@ -213,6 +213,7 @@ export default {
   '粘贴失败': 'Paste failed',
   '复制 Markdown 原文': 'Copy as Markdown',
   '更多操作': 'More actions',
+  '回复这条消息': 'Reply to this message',
   '已复制纯文本': 'Copied as plain text',
   '复制为纯文本': 'Copy as plain text',
   '复制为图片': 'Copy as image',

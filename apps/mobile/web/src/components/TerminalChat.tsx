@@ -11,7 +11,7 @@ import { Composer } from './Composer'
 import {
   backgroundTaskKey, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, inlineAttachmentPaths, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
-  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
+  addDraftQuote, isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSkillMessage, terminalSendWaitMessage, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
@@ -114,6 +114,11 @@ export function TerminalChat({
   const [rejectedCommand, setRejectedCommand] = useState<string>()
   const [skillRetry, setSkillRetry] = useState<TerminalChatDraft>()
   const [quoteDraft, quote] = useState<string | null>(null)
+  const addAnnotation = (text: string, comment: string) => setDraft((current) => {
+    const annotations = current.annotations ?? []
+    const id = String(Number(annotations.at(-1)?.id ?? -1) + 1)
+    return { ...current, annotations: addDraftQuote(annotations, { id, quote: text, comment }) }
+  })
   const [composing, setComposing] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
   const actionPending = useRef(false)
@@ -486,7 +491,10 @@ export function TerminalChat({
         label={t('终端聊天')} onQuote={quote}
         empty={empty}>
         <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
-          lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} messageOptions={(item) => {
+          lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} onReply={(text) => {
+            addAnnotation(text, '')
+            input.current?.focus()
+          }} messageOptions={(item) => {
             const actions = history.message(item)
             return {
               onResend: actions.onEdit, imageSupport: actions.imageSupport, resendNote: actions.editNote, revisionScope: actions.revisionScope,
@@ -545,11 +553,7 @@ export function TerminalChat({
           }))}
           annotations={draft.annotations ?? []} quoteDraft={quoteDraft} onCancelQuote={() => quote(null)}
           onConfirmQuote={(text, comment) => {
-            setDraft((current) => {
-              const annotations = current.annotations ?? []
-              const id = String(Number(annotations.at(-1)?.id ?? -1) + 1)
-              return { ...current, annotations: [...annotations, { id, quote: text, comment }] }
-            })
+            addAnnotation(text, comment)
             quote(null)
           }}
           onUpdateAnnotation={(id, comment) => setDraft((current) => ({

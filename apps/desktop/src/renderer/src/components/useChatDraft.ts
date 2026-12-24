@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { mergeDraftInput, retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
+import { addDraftQuote, mergeDraftInput, retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
 import type { AgentKind, Target } from '../../../shared/backendApi'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
 import {
@@ -104,7 +104,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   const addAnnotation = (quote: string, comment: string, screenshotId?: string) => {
     annotationCounter.current += 1
     const id = `annotation-${annotationCounter.current}`
-    setAnnotations((prev) => [...prev, { id, quote, comment, screenshotId }])
+    setAnnotations((prev) => addDraftQuote(prev, { id, quote, comment, screenshotId }))
   }
 
   const removeAnnotation = (id: string) => {

@@ -116,6 +116,8 @@
   & .cm-editor .cm-content { min-height: 100%; }
 }
 .qn-atomic-host .cm-editor .cm-line { padding: 0; }
+/* 标签两侧的占位图若参与行内排版，Chromium 会按整行高度画光标；脱离文档流后与文字处的光标等高。 */
+.qn-atomic-host .cm-editor .cm-widgetBuffer { position: absolute; }
 .qn-atomic-host .cm-placeholder { color: var(--color-qn-muted); }
 
 .qn-revision-editor .qn-atomic-host .cm-content {

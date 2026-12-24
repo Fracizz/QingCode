@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Check, Copy, ImageIcon, MoreHorizontal, Split } from 'lucide-react'
+import { Check, Copy, ImageIcon, MoreHorizontal, Reply, Split } from 'lucide-react'
 import { claudeModelName, t } from '@qn/codex-client'
 import { copyPng } from '../features/composer/imageClipboard'
 import { copyText } from '../lib/clipboard'
@@ -16,6 +16,7 @@ export function MessageActions({
   markdown,
   contentRef,
   model,
+  onReply,
   onContinue,
   time,
 }: {
@@ -23,6 +24,8 @@ export function MessageActions({
   /** 已渲染的正文，复制为图片时按它排版。 */
   contentRef?: RefObject<HTMLElement | null>
   model?: string
+  /** 把整条回复加入草稿。 */
+  onReply?: (text: string) => void
   onContinue?: () => void
   time?: ReactNode
 }) {
@@ -65,6 +68,7 @@ export function MessageActions({
       <IconButton label={t('复制 Markdown 原文')} size="sm" onClick={() => void copy(markdown, t('已复制'))}>
         {feedback?.ok ? <Check size={14} className="text-qn-ok" /> : <Copy size={14} />}
       </IconButton>
+      {onReply && <IconButton label={t('回复这条消息')} size="sm" onClick={() => onReply(markdown)}><Reply size={14} /></IconButton>}
       <Menu>
         <MenuTrigger asChild>
           <IconButton label={t('更多操作')} size="sm">

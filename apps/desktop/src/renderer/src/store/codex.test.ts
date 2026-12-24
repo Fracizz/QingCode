@@ -159,6 +159,39 @@ describe('发送修订', () => {
     expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '修订内容'])
   })
 
+  it.each([
+    ['未保存', true, ['修订内容']],
+    ['已保存', false, ['首条消息', '修订内容']],
+  ])('Claude 首条消息没有输出就中断，原消息%s时的重发结果', async (_name, unsaved, texts) => {
+    const claude = { targetId: 'local', agent: 'claude', threadId: 'claude-first' } as const
+    useCodex.setState({ currentAgent: 'claude', currentThreadId: claude.threadId })
+    await useCodex.getState().ensureOpen(claude.targetId, claude.agent)
+    const emit = (msg: unknown) => emitRecv(msg, 'claude')
+    const first = { ...makeTurn('first-turn', 'first-message', '首条消息'), status: 'interrupted' }
+    callMock.mockImplementation((method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (method !== 'codex.send' || !msg) return fakeCall(method, params)
+      const empty = thread(claude.threadId, [])
+      switch (msg.method) {
+        case 'thread/revert': emit({ id: msg.id, ...(unsaved ? { result: { thread: empty } }
+          : { error: { code: -32602, message: 'Claude 暂不支持从首轮原地重新发送' } }) }); break
+        case 'thread/read': emit({ id: msg.id, result: { thread: empty } }); break
+        case 'thread/turns/list': emit({ id: msg.id, result: { data: [], nextCursor: null } }); break
+        case 'turn/start': emit({ id: msg.id, result: { turn: { id: 'revised-turn', status: 'inProgress', items: [] } } }); break
+        default: return fakeCall(method, params)
+      }
+      return Promise.resolve({})
+    })
+    emit({ method: 'thread/started', params: { thread: thread(claude.threadId, [first]) } })
+    emit({ method: 'turn/completed', params: { threadId: claude.threadId, turn: first } })
+
+    expect(await useCodex.getState().sendRevision(claude, 'first-message', input, { mode: 'replace' })).toBe(true)
+    const items = viewItems(claude.threadId, 'claude')
+    expect(items.map((item) => item.kind === 'user' && item.text)).toEqual(texts)
+    expect(sent().some((msg) => msg.method === 'thread/read')).toBe(false)
+    expect(useCodex.getState().error).toBeNull()
+  })
+
   it('临时侧聊的中断消息用原会话重发，并保留输入框草稿与暂停队列', async () => {
     const parent = { ...chat, threadId: 'revision-parent' }
     useCodex.setState({ currentThreadId: parent.threadId })

@@ -1,5 +1,5 @@
 import { agentChatEnabled } from '@qn/protocol'
-import { AGENT_CAPABILITIES, forkLatestHistory, forkThread, loadRecentThreadHistory, loadThread, mergeDraftInput, openThreadHistory, readLatestEndedTurnId, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
+import { addDraftQuote, AGENT_CAPABILITIES, forkLatestHistory, forkThread, loadRecentThreadHistory, loadThread, mergeDraftInput, openThreadHistory, readLatestEndedTurnId, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { inheritBranchAccess, rememberAccessMode } from '../features/access/accessModel'
 import { adaptTurnInput } from '../features/composer/agentInput'
@@ -300,7 +300,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const state = get()
       const side = currentSideChat(state)
       if (side && !side.ending && quote.trim()) {
-        patchSide(currentSideKey(state), { annotations: [...side.annotations, sideAnnotation(quote, comment)] })
+        patchSide(currentSideKey(state), { annotations: addDraftQuote(side.annotations, sideAnnotation(quote, comment)) })
       }
     },
     editSideAnnotation: (id, quote) => {

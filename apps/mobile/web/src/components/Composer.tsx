@@ -4,12 +4,12 @@ import { MOBILE_COMPOSER_MIN_HEIGHT } from '../../../../desktop/src/renderer/src
 import {
   AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, canCompleteTerminalSkill, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
-  insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
+  insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, quoteView, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
   takeSkillTokens, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type TerminalChatState, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, FoldVertical, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, FoldVertical, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, Reply, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -91,6 +91,7 @@ export type ComposerProps = ({
   quoteDraft: string | null
   onConfirmQuote: (quote: string, comment: string) => void
   onCancelQuote: () => void
+  inputRef?: RefObject<HTMLTextAreaElement | null>
   placeholder?: string
   promptSuggestion?: string
   piExtensionUi?: PiExtensionUi
@@ -140,7 +141,7 @@ function fitTextarea(input: HTMLTextAreaElement) {
 
 export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, compact, resizeHint, disabled, imageUnavailable,
-  project, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
+  project, inputRef, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog, terminal,
 }: ComposerProps) {
@@ -150,6 +151,9 @@ export function Composer({
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const defaultMode = runningSendMode(useMobilePreferences((state) => state.runningSend))
   const [comment, setComment] = useState('')
+  const pendingQuotes = annotations.map((annotation) => ({ id: annotation.id, annotation, view: quoteView(annotation.quote) }))
+  const replies = pendingQuotes.filter(({ view }) => view.reply)
+  const quotes = pendingQuotes.filter(({ view }) => !view.reply)
   const [showAnnotations, setShowAnnotations] = useState(false)
   const [pickedSkills, setPickedSkills] = useState(() => skillDrafts.get(draftKey) ?? NO_SKILLS)
   const [picking, setPicking] = useState(false)
@@ -161,7 +165,7 @@ export function Composer({
   const [activeCommand, setActiveCommand] = useState(0)
   const commandList = useRef<HTMLDivElement>(null)
   const localInput = useRef<HTMLTextAreaElement>(null)
-  const textarea = terminal?.input ?? localInput
+  const textarea = terminal?.input ?? inputRef ?? localInput
   const canEditHistory = !(disabled || sending || picking || terminal?.busy || terminal?.uploading)
   function setComposing(active: boolean) {
     setImeActive(active)
@@ -562,18 +566,28 @@ export function Composer({
           </div>
         </div>
       )}
-      {annotations.length > 0 && (
+      {replies.map(({ id, view }) => (
+        <div key={id} className="mb-2 flex min-h-[44px] items-center gap-2 rounded-card bg-qn-card pl-3 text-sm text-qn-muted">
+          <Reply size={14} className="shrink-0" aria-hidden />
+          <span className="shrink-0 font-medium text-qn-text">{view.label}</span>
+          <span className="min-w-0 flex-1 truncate">{view.text.replace(/\s+/g, ' ').slice(0, 120)}</span>
+          <Button variant="ghost" className="qn-icon-button size-[44px]" aria-label={t('取消回复')} onClick={() => onRemoveAnnotation(id)}>
+            <X size={16} aria-hidden />
+          </Button>
+        </div>
+      ))}
+      {quotes.length > 0 && (
         <div className="mb-2 rounded-card bg-qn-card text-sm">
           <Button variant="ghost" className="group min-h-[44px] w-full justify-between px-3 text-left" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
             <span className="inline-flex items-center gap-1 font-medium">
               <MessageSquareText size={14} className="shrink-0 text-qn-muted" aria-hidden />
-              {annotations.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: annotations.length })}
+              {quotes.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: quotes.length })}
             </span>
             <ChevronDown size={14} className="shrink-0 text-qn-muted group-aria-expanded:rotate-180" aria-hidden />
           </Button>
           {showAnnotations && (
             <ul className="max-h-40 space-y-2 overflow-y-auto overscroll-contain px-3 pb-2">
-              {annotations.map((annotation) => (
+              {quotes.map(({ annotation }) => (
                 <li key={annotation.id}>
                   <figure className="qn-sent-source relative pr-[48px]">
                     <figcaption className="qn-sent-label text-xs"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { replyQuote } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import ReactMarkdown from 'react-markdown'
@@ -587,6 +588,7 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
   const root = createRoot(host)
   const onQuote = vi.fn()
   const text = '**原文**'
+  const onReply = vi.fn()
   const buttons = () => [...host.querySelectorAll('button')]
   const toolbar = () => host.querySelector<HTMLButtonElement>('button[aria-label="消息操作"]')!
   const copyReply = () => host.querySelector<HTMLButtonElement>('button[aria-label="复制 Markdown 源文"]')!
@@ -595,7 +597,7 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
     const reply = { kind: 'agent' as const, id: 'reply', text }
     await act(() => root.render(<MessageItem item={{ ...reply, streaming: true }} onQuote={onQuote} />))
     expect(buttons()).toEqual([])
-    await act(() => root.render(<MessageItem item={{ ...reply, streaming: false }} onQuote={onQuote} />))
+    await act(() => root.render(<MessageItem item={{ ...reply, streaming: false }} onQuote={onQuote} onReply={onReply} />))
     expect(buttons()).toEqual([copyReply(), toolbar()])
     await act(async () => copyReply().click())
     expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
@@ -625,8 +627,9 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
     expect(useToasts.getState().items).toMatchObject([{ message: '复制失败', tone: 'error' }])
     expect(host.querySelector('dialog[open]')).not.toBeNull()
     expect(host.querySelector('.qn-message-actions [role="status"]')).toBeNull()
-    await act(() => action('引用到对话').click())
-    expect(onQuote).toHaveBeenCalledWith(text)
+    expect(action('引用到对话')).toBeUndefined()
+    await act(() => action('回复').click())
+    expect(onReply).toHaveBeenCalledExactlyOnceWith(replyQuote(text))
     expect(host.querySelector('dialog')).toBeNull()
 
     const fallbackCopy = vi.fn(() => {
@@ -648,6 +651,11 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
       resendNote="这条消息及之后的旧对话将被替换。" />))
     expect(host.querySelector('figcaption')?.textContent).toBe('引用原文')
     expect(host.querySelector('blockquote')?.textContent).toBe('60 秒节流')
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'reply-sent', text: '> ' + replyQuote('上一条').replace('\n', '\n> ') + '\n\n继续' }} />))
+    expect(host.querySelector('figcaption')?.textContent).toBe('回复')
+    expect(host.querySelector('blockquote')?.textContent).toBe('上一条')
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text: annotated }} onQuote={onQuote} onResend={onResend}
+      resendNote="这条消息及之后的旧对话将被替换。" />))
     expect(host.querySelector('.qn-sent-comment .qn-sent-label')?.textContent).toBe('评论')
     expect(host.querySelector('.qn-sent-comment .qn-sent-response')?.textContent).toBe('加大一点')
     // 与电脑版一致：气泡下常驻复制、编辑。

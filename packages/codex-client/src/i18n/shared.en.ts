@@ -453,6 +453,8 @@ export default {
   '这条消息及之后的对话将被替换，已改动的文件保持不变。': 'This message and the conversation after it will be replaced. Files already changed stay as they are.',
   '未能回退到这条消息，对话没有变化，修改已保留。可打开回退菜单手动选择。':
     'Could not rewind to this message. The conversation is unchanged and your edit is kept. You can open the rewind menu to choose manually.',
+  'Claude 未保存原消息时会直接替换，否则在当前对话开启新一轮。':
+    'If Claude did not save the original message, it will be replaced. Otherwise the edited message will start a new turn in this conversation.',
   '修改后的消息将在当前对话开启新一轮。': 'The edited message will start a new turn in this conversation.',
   '已完成': 'Completed',
   '失败': 'Failed',
@@ -669,6 +671,8 @@ export default {
   '上报时间 {time}': 'Reported {time}',
   '上次读取：{time}': 'Last read: {time}',
   '引用原文': 'Quoted text',
+  '回复': 'Reply',
+  '取消回复': 'Cancel reply',
   '评论': 'Comment',
   '删除引用': 'Remove quote',
   '添加评论（可选）': 'Add a comment (optional)',

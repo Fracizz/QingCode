@@ -8,6 +8,7 @@ import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-cl
 import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
   currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, runningCommand, sessionAccessOptions, t,
   canSendAfterInterruption, messageRevisionModes, messageRevisionNote, preferredTerminalView, turnOpeningMessages, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { useReply } from './ReplyDraft'
 import { sideChatExcerpt } from '../lib/annotations'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { useTurnStall } from '../lib/useTurnStall'
@@ -290,6 +291,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   useAutoAgentFallback(visible, draftEmpty)
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
+  const composerInput = useRef<HTMLTextAreaElement>(null)
   let previewAnnotationBlock: string | undefined
   if (browserPreview && !browserPreview.document) {
     if (!currentTargetId || !currentCwd) previewAnnotationBlock = t('请先打开项目，再标注网页元素。')
@@ -341,6 +343,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const isDraft = !currentThreadId
   // 终端对话在这里只读：CLI 仍在运行时避免同写，CLI 已退出时由用户选择续接方式。
   const terminalLock = useTerminalChatLock(currentTargetId, currentAgent, currentThreadId)
+  const reply = useReply(addAnnotation, composerInput, !editing && !confirmingCurrentThread && !terminalLock)
 
   const skillRpc = opened ? rpc : undefined
   // Agent 启动完才能读技能，这段时间同样提示正在加载。
@@ -451,7 +454,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           </>}>
             <TurnStartContext.Provider value={turnStart}>
               <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId} enterSince={chatShownAt}
-                messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onFork={forkFromMessage}
+                messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onReply={reply} onFork={forkFromMessage}
                 messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
             </TurnStartContext.Provider>
           </ChatHistoryWindow>
@@ -537,6 +540,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         value={editing?.value ?? draft}
         onChange={editing ? queueEdit.change : setDraft}
         agent={currentAgent}
+        inputRef={composerInput}
         annotationCount={editing ? 0 : annotations.length}
         onProjectQuote={editing ? undefined : (quote, comment) => addAnnotation(quote, comment ?? '')}
         projectQuoteKey={draftKey}

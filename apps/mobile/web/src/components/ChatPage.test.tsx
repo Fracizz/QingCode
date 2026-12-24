@@ -1318,10 +1318,10 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     const firstEdit = continueButton()?.parentElement?.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')
     expect(firstEdit).toBeDefined()
     await act(() => firstEdit?.click())
-    expect(host.querySelector('dialog')?.textContent).toContain('修改后的消息将在当前对话开启新一轮。')
+    expect(host.querySelector('dialog')?.textContent).toContain('Claude 未保存原消息时会直接替换，否则在当前对话开启新一轮。')
     expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('拉取代码')
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
-    expect(sendRevision).toHaveBeenLastCalledWith('first', '拉取代码', [image], 'append')
+    expect(sendRevision).toHaveBeenLastCalledWith('first', '拉取代码', [image], 'replace')
     expect(host.querySelector<HTMLTextAreaElement>('.qn-composer textarea')?.value).toBe('另一条草稿')
     // Claude 没有输出就中断时，原消息可能没有保存，继续会连同图片重发。
     await act(() => useApp.setState({ sending: false }))
@@ -1603,6 +1603,15 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 可以从对话菜单或已结�
     await act(() => buttons().find((button) => button.textContent === '创建分支对话')!.click())
     expect(forkConversation).toHaveBeenCalledTimes(2)
     expect(forkConversation).toHaveBeenLastCalledWith(agent === 'codex' ? undefined : 'done')
+    // 再回复另一条时替换，输入框获得焦点。
+    await act(() => useApp.setState({ page: 'chat', activeId: 'reply-desktop',
+      connections: [{ id: 'reply-desktop', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0, fp: 'fp' }] }))
+    for (const [index, text] of ['第一答', '第二答'].entries()) {
+      await act(() => triggers()[index]!.click())
+      await act(() => buttons().find((button) => button.textContent === '回复')!.click())
+      expect([...host.querySelectorAll('button[aria-label="取消回复"]')].map((button) => button.parentElement!.textContent)).toEqual(['回复' + text])
+    }
+    expect(document.activeElement).toBe(host.querySelector('.qn-composer textarea'))
   } finally {
     await act(() => root.unmount())
     host.remove()

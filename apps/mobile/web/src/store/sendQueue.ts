@@ -780,7 +780,7 @@ export function createSendQueue({
       if (messageRevisionModes(view, caps).get(itemId) !== mode) {
         return fail(t('未找到原消息的轮次，请重新打开对话后再试'))
       }
-      if (mode === 'append' && !canSendAfterInterruption(view, initial.queuedSends[key]?.[0])) {
+      if (mode !== 'revert' && !canSendAfterInterruption(view, initial.queuedSends[key]?.[0])) {
         return fail(t('对话正在处理消息或恢复连接，请稍后再试'))
       }
       const models = initial.models[sessionId]?.models ?? []
@@ -817,25 +817,35 @@ export function createSendQueue({
         const turn = latest?.turns?.findLast((item) => item.itemIds.includes(itemId))
         const switched = () => new Error(t('对话已切换，请重新打开后发送'))
         if (!isSessionCurrent()) throw switched()
-        if (mode === 'revert' && latest && turn) {
+        if (mode !== 'append' && latest && turn) {
           // 回退已送出后继续校对原会话历史，避免切换页面让界面停留在旧历史。
           revertRequested = true
-          const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
-          if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
-          reverted = true
-          session.loadedThreads.delete(threadId)
-          if (!isSessionCurrent()) throw switched()
-          const beforeItemId = turn.itemIds.find((id) => latest.items.some((item) => item.id === id))
-          patchSession(session.key, (value) => ({
-            ...value,
-            state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
-          }), session)
-          const before = get().sessions[session.key]?.state.threads[threadId]
-          const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
-          if (!isSessionCurrent()) throw switched()
-          patchSession(session.key, (value) => ({
-            ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
-          }), session)
+          const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id }).catch((error: unknown) => {
+            // 目标明确拒绝时历史没有变化，原消息保留，改为开启新一轮。
+            if (mode !== 'replace' || revisionOutcomeUnconfirmed(error)) throw error
+            revertRequested = false
+            return null
+          })
+          if (revertRequested) {
+            if (result?.thread?.id !== threadId) throw new Error(t('电脑返回的对话与所选对话不一致，请重试'))
+            reverted = true
+            session.loadedThreads.delete(threadId)
+            if (!isSessionCurrent()) throw switched()
+            const beforeItemId = turn.itemIds.find((id) => latest.items.some((item) => item.id === id))
+            patchSession(session.key, (value) => ({
+              ...value,
+              state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
+            }), session)
+            // 首条消息前没有可显示的历史。分支侧聊若重读，会把继承的主聊内容带进侧栏。
+            if (mode === 'revert') {
+              const before = get().sessions[session.key]?.state.threads[threadId]
+              const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
+              if (!isSessionCurrent()) throw switched()
+              patchSession(session.key, (value) => ({
+                ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
+              }), session)
+            }
+          }
         }
         if (!isCurrent()) throw switched()
         await startMessageTurn(session, address, input, overrides, selection, { onSubmit: didSubmit })

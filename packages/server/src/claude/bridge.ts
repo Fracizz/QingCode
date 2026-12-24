@@ -997,6 +997,13 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         promptId ? entry.promptMessageId === promptId : entry.turnId === beforeTurnId)
       const beforeId = point?.promptMessageId
       const index = beforeId ? messages.findIndex((message) => asRecord(message)?.uuid === beforeId) : -1
+      if (!point && this.isUnsavedTurn(session, beforeTurnId, messages)) {
+        if (session.turnId || session.backgroundTasks.length) {
+          throw new AgentRpcError(-32602, '请先结束当前轮次和后台任务再修改消息')
+        }
+        // 会话记录里没有要截断的内容。沿用现有进程：此时文件里可能只有中断标记，重新启动不一定能续接。
+        return this.finishRevert(session, beforeTurnId, promptId)
+      }
       if (index < 0 || !beforeId) throw new AgentRpcError(-32602, '在 Claude 历史中找不到所选轮次')
       const keepThroughId = scalarText(asRecord(messages[index - 1])?.uuid)
       if (!keepThroughId) throw new AgentRpcError(-32602, 'Claude 暂不支持从首轮原地重新发送')
@@ -1007,20 +1014,35 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       this.historyCuts.write(threadId, scope.directory, cut)
       this.closeQuery(session)
       session.historyCut = cut
-      session.state = emptyMapState()
-      session.liveMessageIds.clear()
-      // 保留历史轮次与消息的对应关系，用于拒绝其他客户端迟来的旧轮次操作。
-      delete session.promptSuggestion
-      scope.historyPages.clear(threadId)
-      this.notify({ method: 'thread/reverted', params: { threadId, beforeTurnId, beforeItemId: beforeId } })
-      return {
-        thread: buildClaudeThread(session.meta, [], threadModelConfig(session.settings)),
-        turnsBackwardsCursor: null, itemsBackwardsCursor: null,
-      }
+      return this.finishRevert(session, beforeTurnId, beforeId)
     } finally {
       session.preparingTurn = false
       this.touch(session)
     }
+  }
+
+  private finishRevert(session: BridgeSession, beforeTurnId: string, beforeItemId?: string): Json {
+    const threadId = session.meta.id
+    session.state = emptyMapState()
+    session.liveMessageIds.clear()
+    // 保留历史轮次与消息的对应关系，用于拒绝其他客户端迟来的旧轮次操作。
+    delete session.promptSuggestion
+    session.scope.historyPages.clear(threadId)
+    this.notify({ method: 'thread/reverted', params: { threadId, beforeTurnId, beforeItemId } })
+    return {
+      thread: buildClaudeThread(session.meta, [], threadModelConfig(session.settings)),
+      turnsBackwardsCursor: null, itemsBackwardsCursor: null,
+    }
+  }
+
+  /** 刚发出就中断时，Claude 可能只写入中断标记。该轮及之后各轮的提问都没有保存时才算未保存。 */
+  private isUnsavedTurn(session: BridgeSession, turnId: string, messages: unknown[]): boolean {
+    const turns = [...session.turnMessageIds.keys()]
+    const from = turns.indexOf(turnId)
+    if (from < 0) return false
+    const saved = new Set(messages.map((message) => scalarText(asRecord(message)?.uuid)))
+    return turns.slice(from).every((id) =>
+      [session.turnMessageIds.get(id), session.turnStartIds.get(id)].every((messageId) => !messageId || !saved.has(messageId)))
   }
 
   private async forkThread(scope: ClaudeScope, params: Json, cwdHint?: string): Promise<Json> {

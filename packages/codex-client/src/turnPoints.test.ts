@@ -118,7 +118,10 @@ describe('停止后的继续消息', () => {
       items: [user('u1', { pending: true }), user('retry', { text: '继续' })],
       turns: [stopped('one', 'u1'), stopped('two', 'retry')],
     }
-    expect(messageRevisionModes(view, caps).get('u1')).toBe(kind === 'claude' ? 'append' : 'revert')
+    expect(messageRevisionModes(view, caps).get('u1')).toBe(kind === 'claude' ? 'replace' : 'revert')
+    // 已有输出说明 Claude 保存过原消息，首轮只能开启新一轮。
+    const replied = { ...view, items: [user('u1'), agent('a1')], turns: [stopped('one', 'u1', 'a1')] }
+    expect(messageRevisionModes(replied, caps).get('u1')).toBe(kind === 'claude' ? 'append' : 'revert')
     expect([...messageRevisionModes(view, caps, true)]).toEqual([['u1', 'append']])
     expect(messageRevisionModes({ ...view, status: 'running' }, caps).size).toBe(0)
     const later = { ...view, items: [user('earlier'), ...view.items], turns: [turn('prior', 'earlier'), ...view.turns!] }

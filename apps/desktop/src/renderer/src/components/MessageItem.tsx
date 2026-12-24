@@ -28,8 +28,9 @@ function ReplyTime({ completedAtMs, className }: { completedAtMs: number; classN
   return time && <time className={className} dateTime={time.dateTime} data-qn-tip={time.full}>{time.label}</time>
 }
 
-function AgentMessage({ id, text, model, streaming, completedAtMs, showStreamingDots, onFork }: {
+function AgentMessage({ id, text, model, streaming, completedAtMs, showStreamingDots, onReply, onFork }: {
   id: string; text: string; model?: string; streaming: boolean; completedAtMs?: number; showStreamingDots?: boolean
+  onReply?: (text: string) => void
   onFork?: (itemId: string) => (() => void) | undefined
 }) {
   const content = useRef<HTMLDivElement>(null)
@@ -38,7 +39,7 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
       <div ref={content} className={cn('qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
-      {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onContinue={onFork?.(id)}
+      {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onReply={onReply} onContinue={onFork?.(id)}
         time={completedAtMs !== undefined && <ReplyTime completedAtMs={completedAtMs} className="ml-1 tabular-nums" />} />}
     </div>
   )
@@ -100,6 +101,8 @@ type MessageItemProps = {
   revisionScope?: string
   continueAction?: ContinueAction
   retryAction?: ContinueAction
+  /** 回复整条 Agent 消息；不传时不显示入口。 */
+  onReply?: (text: string) => void
   /** 重发会分出新会话时的说明；有值时编辑框里常驻显示。 */
   editNote?: string
   /** 由用户在原终端另选历史消息和恢复范围。 */
@@ -120,7 +123,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, onFork, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, onReply, onFork, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
@@ -129,7 +132,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
     case 'agent':
       return item.text.trim()
         ? <AgentMessage id={item.id} text={item.text} model={item.model} streaming={item.streaming === true}
-          completedAtMs={item.completedAtMs} showStreamingDots={showStreamingDots} onFork={onFork} />
+          completedAtMs={item.completedAtMs} showStreamingDots={showStreamingDots} onReply={onReply} onFork={onFork} />
         : null
     case 'reasoning':
       return (
@@ -231,12 +234,14 @@ export const WorkGroup = memo(function WorkGroup({
   durationMs,
   time,
   entries,
+  onReply,
   onFork,
 }: {
   durationMs: number | null
   /** 步骤计时齐全时，按思考、命令、工具和子代理拆开的用时。 */
   time?: WorkTime
   entries: FlowEntry[]
+  onReply?: (text: string) => void
   onFork?: (itemId: string) => (() => void) | undefined
 }) {
   const shown = durationMs !== null && durationMs >= WORK_TIME_MIN_MS ? time : undefined
@@ -250,7 +255,7 @@ export const WorkGroup = memo(function WorkGroup({
         ? <ToolGroup key={entry.key} items={entry.items} />
         : isEmptyReasoning(entry.item) ? null
           // 折叠区会裁掉溢出内容，末条的操作条按实际高度占位。
-          : <div key={entry.key} className={cn(messageSpacing(entry.item), 'last:[--qn-message-actions-overlap:0px]')}><MessageItem item={entry.item} onFork={onFork} /></div>} />
+          : <div key={entry.key} className={cn(messageSpacing(entry.item), 'last:[--qn-message-actions-overlap:0px]')}><MessageItem item={entry.item} onReply={onReply} onFork={onFork} /></div>} />
     </ActivityDetails>
   )
 })

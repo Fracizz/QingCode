@@ -210,6 +210,12 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     expect(host.textContent).not.toContain('继续检查配置')
     await act(() => useCodex.setState({ pendingSends: {} }))
     expect(host.textContent).toContain('继续检查配置')
+    await act(() => host.querySelector<HTMLButtonElement>('aside button[aria-label="回复这条消息"]')!.click())
+    const cancelReply = host.querySelector<HTMLButtonElement>('aside button[aria-label="取消回复"]')!
+    expect(cancelReply.parentElement?.textContent).toBe('回复已检查版本。')
+    await act(() => vi.waitFor(() => expect(document.activeElement?.matches('textarea[aria-label^="和 "]')).toBe(true)))
+    await act(() => cancelReply.click())
+    expect(useCodex.getState().sideChats[sideKey]!.annotations).toEqual([])
     const session = useCodex.getState().sessions[key]!
     const branchView = session.state.threads.branch!
     await act(() => useCodex.setState({ sessions: { [key]: { ...session, state: { threads: { branch: {
@@ -235,7 +241,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith(chat, 'request', [
       { type: 'text', text: '检查配置', text_elements: [] },
-    ], { sideKey, mode: agent === 'claude' ? 'append' : 'revert' })
+    ], { sideKey, mode: agent === 'claude' ? 'replace' : 'revert' })
     await act(() => useCodex.setState({ sessions: { [key]: session } }))
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
     const dialog = document.querySelector('[role="dialog"]')!

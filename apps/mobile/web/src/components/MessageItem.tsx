@@ -68,6 +68,7 @@ export function WorkGroup({ work, onQuote }: { work: WorkGroupEntry; onQuote: (t
 export function MessageItem({
   item,
   onQuote,
+  onReply,
   agentName,
   active,
   showStreamingDots,
@@ -85,6 +86,8 @@ export function MessageItem({
 }: {
   item: ItemView
   onQuote?: (text: string) => void
+  /** 回复整条 Agent 消息，参数为可直接加入草稿的引用文字。 */
+  onReply?: (quote: string) => void
   agentName?: string
   active?: boolean
   showStreamingDots?: boolean
@@ -117,7 +120,7 @@ export function MessageItem({
             <Markdown text={item.text} streaming={item.streaming === true} />
           </div>
           {showActions && !item.streaming && (
-            <MessageActions text={item.text} model={item.model} onQuote={onQuote} getPlainText={() => markdownRef.current?.innerText ?? item.text} onFork={onFork} />
+            <MessageActions text={item.text} model={item.model} onReply={onReply} getPlainText={() => markdownRef.current?.innerText ?? item.text} onFork={onFork} />
           )}
         </div>
       )

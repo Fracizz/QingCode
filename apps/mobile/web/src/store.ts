@@ -68,6 +68,7 @@ import {
   type ServerRequest,
   type UserInput,
   type TerminalLaunchModel,
+  addDraftQuote,
   defaultBrowsePath,
   t, withoutLeadingImages,
   terminalLaunchModel,
@@ -3317,7 +3318,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const key = currentDraftKey()
       if (!value || !key || (expectedDraftKey !== undefined && expectedDraftKey !== key)) return
       const { draftText, draftImages, annotations } = get()
-      saveDraft(key, { text: draftText, images: draftImages, annotations: [...annotations, { id: makeId(), quote: value, comment }] })
+      saveDraft(key, { text: draftText, images: draftImages, annotations: addDraftQuote(annotations, { id: makeId(), quote: value, comment }) })
     },
 
     updateAnnotation: (id, comment) => {

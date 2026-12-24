@@ -4,9 +4,9 @@ import { imageFile } from '../../../../desktop/src/renderer/src/features/compose
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { useMessageRevision, type AddedImage, type AddedImages } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { useRevisionImages } from '../../../../desktop/src/renderer/src/features/composer/useRevisionImages'
-import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
+import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
-import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, removePlaceholder,
+import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, quoteView, removePlaceholder,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userImageNames, userMessageDraft,
   type ItemView, type UserInput } from '@qn/codex-client'
 import { prepareBrowserImages } from '../browserImages'
@@ -191,11 +191,12 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
         {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
           {parts.map((part, index) => {
             if (part.kind === 'text') return <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
+            const view = quoteView(part.quote)
             if (part.kind === 'annotation') return (
               <div key={index} className="qn-sent-context qn-sent-annotation">
                 <figure className="qn-sent-source">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}<FindQuote before={item.id} text={part.quote} /></figcaption>
-                  <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
+                  <figcaption className="qn-sent-label">{view.reply ? <Reply size={12} aria-hidden /> : <Quote size={12} aria-hidden />}{view.label}<FindQuote before={item.id} text={view.source} /></figcaption>
+                  <blockquote className="qn-sent-quote">{renderText(view.text, true)}</blockquote>
                 </figure>
                 {part.text && <div className="qn-sent-comment">
                   <div className="qn-sent-label">{t('评论')}</div>
@@ -266,11 +267,11 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
       {edit !== null && (
         <Dialog title={t('编辑并重发')} onClose={cancel}>
           <form onSubmit={(event) => { event.preventDefault(); void resend() }}>
-            {edit.quotes.map((quote, index) => (
+            {edit.quotes.map((quote, index) => ({ quote, index, view: quoteView(quote.quote) })).map(({ quote, index, view }) => (
               <div key={index} className="qn-sent-annotation mb-2 text-compact">
                 <figure className="qn-sent-source relative pr-9">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
-                  <blockquote className="qn-sent-quote whitespace-pre-wrap break-words">{quote.quote}</blockquote>
+                  <figcaption className="qn-sent-label">{view.reply ? <Reply size={12} aria-hidden /> : <Quote size={12} aria-hidden />}{view.label}</figcaption>
+                  <blockquote className="qn-sent-quote whitespace-pre-wrap break-words">{view.text}</blockquote>
                   <Button variant="ghost" className="qn-icon-button absolute right-0 top-0" aria-label={t('删除引用')} disabled={saving}
                     onClick={() => setQuotes((current) => current.filter((_, position) => position !== index))}>
                     <X size={15} aria-hidden />

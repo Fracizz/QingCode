@@ -2,8 +2,8 @@ import { FindQuote } from './ChatFind'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
-import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, removePlaceholder, sentMessageParts,
+import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
+import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, quoteView, removePlaceholder, sentMessageParts,
   splitComposerTokens, splitSentInlineCode, t, userImageNames,
   userFileReferences, userMessageDraft, type ItemView, type UserInput } from '@qn/codex-client'
 import { copySentMessage } from '../features/composer/draftClipboard'
@@ -272,11 +272,11 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           }}
         >
           <div ref={revisionBodyRef} className="qn-scroll min-h-0 overflow-y-auto overscroll-contain p-1">
-            {edit.quotes.map((quote, index) => (
+            {edit.quotes.map((quote, index) => ({ quote, index, view: quoteView(quote.quote) })).map(({ quote, index, view }) => (
               <div key={index} className="qn-sent-annotation mb-2 text-[length:var(--qn-chat-font-size,15px)] leading-[1.7]">
                 <figure className="qn-sent-source relative pr-8">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
-                  <blockquote className="qn-sent-quote whitespace-pre-wrap">{quote.quote}</blockquote>
+                  <figcaption className="qn-sent-label">{view.reply ? <Reply size={12} aria-hidden /> : <Quote size={12} aria-hidden />}{view.label}</figcaption>
+                  <blockquote className="qn-sent-quote whitespace-pre-wrap">{view.text}</blockquote>
                   <IconButton label={t('删除引用')} size="sm" className="absolute right-1 top-1" disabled={saving}
                     onClick={() => setQuotes((current) => current.filter((_, position) => position !== index))}>
                     <X size={13} />
@@ -352,11 +352,12 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           item.sendError && 'ring-1 ring-inset ring-qn-danger/60')}>
           {parts.map((part, index) => {
             if (part.kind === 'text') return <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
+            const view = quoteView(part.quote)
             if (part.kind === 'annotation') return (
               <div key={index} className="qn-sent-context qn-sent-annotation">
                 <figure className="qn-sent-source">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}<FindQuote before={item.id} text={part.quote} /></figcaption>
-                  <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
+                  <figcaption className="qn-sent-label">{view.reply ? <Reply size={12} aria-hidden /> : <Quote size={12} aria-hidden />}{view.label}<FindQuote before={item.id} text={view.source} /></figcaption>
+                  <blockquote className="qn-sent-quote">{renderText(view.text, true)}</blockquote>
                 </figure>
                 {part.text && <div className="qn-sent-comment">
                   <div className="qn-sent-label">{t('评论')}</div>

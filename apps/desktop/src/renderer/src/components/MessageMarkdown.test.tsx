@@ -131,9 +131,21 @@ it('回复链接默认打开内置浏览器，右键可用系统浏览器或复�
     expect(openFile).toHaveBeenCalledExactlyOnceWith({
       kind: 'file', targetId: 'ssh-target', path: '/workspace/src/a.ts', line: 42, column: 3,
     })
-    await rightClick(host.querySelector('code button')!)
+    const path = host.querySelector<HTMLElement>('code [role="button"]')!
+    await rightClick(path)
     await select('复制路径')
     expect(copy).toHaveBeenLastCalledWith('/workspace/src/b.ts')
+    // button 元素会让长路径整块换行居中，路径须是可随正文断行的行内元素，并保留键盘操作。
+    expect(path.tagName).toBe('SPAN')
+    openFile.mockClear()
+    await act(() => path.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: '/workspace/src/b.ts', line: 10 }))
+    window.getSelection()!.selectAllChildren(path)
+    await act(() => path.click())
+    expect(openFile).toHaveBeenCalledOnce()
+    window.getSelection()!.removeAllRanges()
+    await act(() => path.click())
+    expect(openFile).toHaveBeenCalledTimes(2)
   } finally {
     unsubscribe()
   }
@@ -401,7 +413,7 @@ it('Windows 回复目录下的文件清单可预览，正文同名路径仍按�
     const links = host.querySelectorAll<HTMLElement>('li a')
     expect([...links].map((link) => link.textContent)).toEqual(['2026-Q4-release-notes.md', '2026-Q4-release-notes.html', 'assets/2026-q4/cli-flow.svg'])
     for (const link of links) await act(() => link.click())
-    await act(() => host.querySelector<HTMLButtonElement>('p code button')!.click())
+    await act(() => host.querySelector<HTMLElement>('p code [role="button"]')!.click())
     expect(open.mock.calls.map(([request]) => request.path)).toEqual([
       cwd + '\\docs\\internal\\reports\\2026-Q4-release-notes.md',
       cwd + '\\docs\\internal\\reports\\2026-Q4-release-notes.html',

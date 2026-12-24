@@ -7,7 +7,7 @@ import { threadListFor } from '../../store/codexState'
 import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
-  basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
+  addDraftQuote, basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalDecisionId, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSendWaitMessage, terminalSubmittingId, terminalThreadStatus, translateMessage,
@@ -19,6 +19,7 @@ import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
 import { AnnotationBar } from '../../components/AnnotationBar'
 import { SideQuotes } from '../../components/SideQuotes'
+import { useReply } from '../../components/ReplyDraft'
 import { ChatHistoryWindow, ChatReadingArea } from '../../components/ChatReadingArea'
 import { CHAT_SURFACE_CLASS, CHAT_TITLE_CLASS, ChatHeaderTools, ChatInputArea, ChatMainHeaderFrame } from '../../components/ChatLayout'
 import { ContextCompactAction, ContextUsagePopover } from '../../components/ContextUsageDetails'
@@ -170,6 +171,10 @@ export function TerminalChatPane({
     else if (next !== previous) replaceTerminalDraft(unmountedKey.current, previous, next)
   }
   const { text: draftText, attachments, annotations = [] } = draft
+  const addAnnotation = (quote: string, comment: string) => {
+    const item = { id: String(nextId.current++), quote, comment }
+    setDraft((current) => ({ ...current, annotations: addDraftQuote(current.annotations ?? [], item) }))
+  }
   const removeAnnotation = (id: string) => setDraft((current) => ({
     ...current, annotations: current.annotations?.filter((item) => item.id !== id),
   }))
@@ -361,6 +366,7 @@ export function TerminalChatPane({
   const connected = visible && ready && ptyWritable
   const queueEdit = useTerminalQueueEdit(state, controller, !connected)
   const editing = queueEdit.edit
+  const reply = useReply(addAnnotation, textarea, ready && !editing)
   const editingIndex = editing?.index
   useLayoutEffect(() => {
     if (editingIndex !== undefined && focused && visible) textarea.current?.focus()
@@ -823,8 +829,7 @@ export function TerminalChatPane({
           onSide={canSide && ready ? (quote, itemId) => void useTerminalSideChats.getState().open(sideOwner,
             { ...sideRequest(undefined, terminalForkPointAt(state, itemId)), quote }) : undefined}
           onAdd={(quote, comment) => {
-            const item = { id: String(nextId.current++), quote, comment }
-            setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
+            addAnnotation(quote, comment)
             textarea.current?.focus()
           }}>
           {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)} /> : (
@@ -835,7 +840,7 @@ export function TerminalChatPane({
             </>}>
               <MessageFileContext.Provider value={context}>
                 {state && <ChatTranscript entries={reading.visibleFlow} messageKeyPrefix={sessionId}
-                  streamingId={state.liveReply && items.at(-1)?.id} anchoredUsers onFork={forkFromMessage} messageOptions={messageOptions} />}
+                  streamingId={state.liveReply && items.at(-1)?.id} anchoredUsers onReply={reply} onFork={forkFromMessage} messageOptions={messageOptions} />}
               </MessageFileContext.Provider>
             </ChatHistoryWindow>
           )}
