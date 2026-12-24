@@ -9,7 +9,7 @@ import { parseStoredProjects } from './projects'
 
 export type NodeConfig = NodeGatewayConfig & { enabled: boolean; autostart: boolean }
 export type NodeState = {
-  /** 有桌面声明过由自己处理加入请求，说明这是管理电脑的本机节点。 */
+  /** 有桌面声明过由自己处理加入请求，说明这是装了桌面版的电脑。 */
   enrollHost?: true
   port?: number
   /** 本节点已从账户撤销。 */
@@ -20,7 +20,7 @@ export type NodeGrant = { memberId: string; tokenSha256: string; createdAt: numb
 const HEX64 = /^[0-9a-f]{64}$/
 const SECRET = /^[A-Za-z0-9_-]{16,128}$/
 const HOST = /^(?:[A-Za-z0-9_.-]{1,253}|\[[0-9A-Fa-f:.]{2,64}\]|[0-9A-Fa-f:.]{2,64})$/
-/** 同一成员保留最近几枚直连授权，多台管理电脑同时用 root 登录时不会互相顶掉。 */
+/** 同一成员保留最近几枚直连授权，多处同时用 root 登录时不会互相顶掉。 */
 const GRANTS_PER_MEMBER = 4
 
 type Json = Record<string, unknown>

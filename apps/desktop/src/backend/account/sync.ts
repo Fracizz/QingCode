@@ -11,7 +11,7 @@ import { withTargetMutation } from '../targetStore'
 import { signAccountData } from '../../../../../packages/server/src/account/crypto'
 import { autoTargetId } from './autoTargets'
 import type { Account, AccountCore } from './core'
-import { nodeLogin, nodeRoster, NodeRequestError, parseNodeLinks } from './nodeClient'
+import { nodeKey, nodeLogin, nodeRoster, NodeRequestError, parseNodeLinks } from './nodeClient'
 import { nodePrefs } from './prefs'
 import { mergeAccount, nodeEndpoint, statementsDigest } from './roster'
 
@@ -74,6 +74,23 @@ export class AccountSync {
     }
     await core.absorb(result.statements)
     return { result, endpoint }
+  }
+
+  /** 向另一台电脑领取账户密钥。 */
+  async accountKey(member: AccountMember): Promise<string> {
+    const { keys, state } = await this.core.require()
+    const endpoint = nodeEndpoint(member, state.nodes[member.id]?.lan)
+    if (!endpoint) throw new RouterError('not_connected', '节点没有可用地址')
+    const { http } = this.core.deps
+    const token = keys.tokens?.[member.id]
+    if (token) {
+      try {
+        return await nodeKey(http, endpoint, token)
+      } catch (error) {
+        if (!(error instanceof NodeRequestError && error.status === 401)) throw error
+      }
+    }
+    return nodeKey(http, endpoint, (await this.login(member)).result.token)
   }
 
   /** TargetManager 的账户节点认证。 */

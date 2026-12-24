@@ -38,7 +38,7 @@ export function registerAccountMethods(
   router.register('account.join', (params) => service.join(textParam(params, 'code'), flag(params, 'autostart')))
   router.register('account.leave', () => service.leave())
   router.register('account.recoveryCode', () => service.recoveryCode())
-  router.register('account.invite', () => service.invite())
+  router.register('account.invite', (params) => service.invite(flag(params, 'renew')))
   router.register('account.addMachine', (params) => service.addMachine(textParam(params, 'targetId'), flag(params, 'autostart')))
   router.register('account.removeMember', (params) => service.removeMember(textParam(params, 'memberId')))
   router.register('account.rename', (params) => service.rename(textParam(params, 'memberId'), textParam(params, 'name')))

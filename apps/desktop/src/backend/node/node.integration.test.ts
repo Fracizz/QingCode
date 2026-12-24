@@ -1,4 +1,4 @@
-// T61 §8 验收：真实 Hub、真实打包的 server、两个独立状态目录上的节点，测试同时扮演手机和管理电脑。
+// T61 §8 验收：真实 Hub、真实打包的 server、两个独立状态目录上的节点，测试同时扮演手机和电脑。
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -178,7 +178,7 @@ it.runIf(executable)('两个节点独立接受账户成员登录、直连、撤�
     }).trim(), { timeout: 5_000 }))
     const hubClient = new HubClient(hubLogin)
 
-    // 管理电脑：账户密钥、节点登记和名单。
+    // 电脑：账户密钥、节点登记和名单。
     const account = generateAccountKeyPair()
     const accountId = accountIdOf(account.publicKey)
     let seq = Date.now()

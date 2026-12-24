@@ -286,7 +286,8 @@ export type AccountClient = {
   pairings?: string[]
 }
 export type AccountStatus = {
-  state: 'none' | 'member' | 'manager'
+  /** pending：早先版本加入的电脑，还没从其他电脑取得账户密钥，暂时不能增减设备 */
+  state: 'none' | 'pending' | 'ready'
   accountId?: string
   /** Hub 登录沿用现有 mobile.hubLogin */
   hubEndpoint?: string
@@ -563,15 +564,14 @@ export interface BackendMethods {
   'account.join': { params: { code: string; autostart?: boolean }; result: AccountStatus }
   /** 停用本机节点，删除本机保存的密钥 */
   'account.leave': { params: void; result: AccountStatus }
-  /** 仅管理电脑 */
+  /** 以下几项需要账户密钥，账户里的每台电脑都有 */
   'account.recoveryCode': { params: void; result: { code: string } }
-  /** 仅管理电脑，5 分钟单次码 */
-  'account.invite': { params: void; result: AccountInviteInfo }
-  /** 仅管理电脑 */
+  /** 24 小时内有效的单次链接。没用过的继续返回同一份，renew 时作废重来 */
+  'account.invite': { params: { renew?: boolean } | void; result: AccountInviteInfo }
   'account.addMachine': { params: { targetId: string; autostart?: boolean }; result: AccountStatus }
-  /** 仅管理电脑，签发撤销并在 Hub 撤销设备 */
+  /** 签发撤销并在 Hub 撤销设备 */
   'account.removeMember': { params: { memberId: string }; result: AccountStatus }
-  /** 仅管理电脑。同一台电脑的客户端和节点一起改名，随名单同步 */
+  /** 同一台电脑的客户端和节点一起改名，随名单同步 */
   'account.rename': { params: { memberId: string; name: string }; result: AccountStatus }
   'account.setAutostart': { params: { targetId: string; enabled: boolean }; result: AccountStatus }
   'settings.get': { params: void; result: AppSettings }
@@ -592,7 +592,7 @@ export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 export interface BackendEvents {
   'projects.changed': { targetId: string }
   'account.changed': AccountStatus
-  /** 这台电脑成为管理电脑，已配对的手机可以加入 */
+  /** 账户可用，已配对的手机可以加入 */
   'account.ready': Record<string, never>
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>

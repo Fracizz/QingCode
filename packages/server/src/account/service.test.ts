@@ -99,6 +99,10 @@ describe('NodeService', () => {
     await node.enable()
     await expect(node.enroll()).rejects.toMatchObject({ code: 'forbidden' })
     await node.service.handle('node.enroll.listen', undefined, ipc)
+    // 名单里没有的成员领不到账户密钥，请求不会送到桌面。
+    await expect(node.gateway().request({ method: 'enroll', params: { request: { kind: 'key', memberId: 'f'.repeat(32) } } }))
+      .rejects.toMatchObject({ code: 'forbidden' })
+    expect(node.sent).toHaveLength(0)
     const pending = node.enroll()
     await vi.waitFor(() => expect(node.sent).toHaveLength(1))
     const { id } = node.sent[0]!.payload as { id: string }

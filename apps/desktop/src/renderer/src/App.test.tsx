@@ -954,6 +954,15 @@ it('从「我的设备」打开另一台设备时切过去并连接，添加项�
     expect(connect.mock.calls.map(([id]) => id)).toEqual([node.id])
     expect(picker()).toBeUndefined()
     expect(useUi.getState().targetOpenRequest).toBeNull()
+    // jsdom 没有实现滚动。
+    Element.prototype.scrollIntoView ??= () => undefined
+    const project = { id: 'p1', targetId: node.id, name: 'app', path: '/work/app', lastOpenedAt: 1, trusted: false }
+    await act(async () => {
+      useProjects.setState((state) => ({ byTarget: { ...state.byTarget, [node.id]: { projects: [project], loading: false, error: null } } }))
+      useUi.getState().requestProjectOpen(project)
+    })
+    expect(useProjects.getState().selectedId).toBe('p1')
+    expect(useCodex.getState()).toMatchObject({ currentTargetId: node.id, currentCwd: '/work/app' })
     await act(async () => useUi.getState().requestTargetOpen(node.id, true))
     expect(picker()).toBeTruthy()
   } finally {

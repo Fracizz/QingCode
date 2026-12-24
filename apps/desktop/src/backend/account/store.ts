@@ -10,8 +10,10 @@ const SECURE = { requireSecureStorage: true }
 
 export type AccountKeys = {
   publicKey: string
-  /** 只有管理电脑持有账户私钥 */
+  /** 账户里的每台电脑都持有。早先版本加入的电脑没有，会自动向其他电脑领取 */
   privateKey?: string
+  /** 尚未使用的加入码，重启后仍然有效 */
+  invite?: { code: string; expiresAt: number }
   member: { id: string; publicKey: string; privateKey: string }
   /** 节点网关的访问令牌，按节点成员 id */
   tokens?: Record<string, string>

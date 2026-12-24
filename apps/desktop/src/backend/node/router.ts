@@ -21,7 +21,7 @@ export type NodeRouterOptions = {
   /** 插件包缓存目录 */
   directory: string
   name: string
-  /** 管理电脑经 node.prefs.put 下发的设置 */
+  /** 电脑经 node.prefs.put 下发的设置 */
   prefs(): unknown
 }
 

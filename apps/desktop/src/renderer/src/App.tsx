@@ -609,10 +609,13 @@ export default function App() {
   useEffect(() => {
     if (!targetOpenRequest) return
     useUi.setState({ targetOpenRequest: null })
-    const { targetId, addProject } = targetOpenRequest
+    const { targetId, addProject, project } = targetOpenRequest
     closeSettings()
     onSelect(targetId)
     if (addProject) setProjectHostId(targetId)
+    if (!project) return
+    void useProjects.getState().select(project)
+    useUi.getState().revealThreadList({ targetId, projectId: project.id, threadKey: null, focusProject: true })
   }, [targetOpenRequest])
 
   return (

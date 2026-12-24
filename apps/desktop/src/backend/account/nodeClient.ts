@@ -155,6 +155,15 @@ export async function nodeProbe(http: NodeHttp, endpoint: NodeEndpoint): Promise
   }
 }
 
+const isKey = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 400
+
+/** 向另一台电脑领取账户密钥，token 证明本机是账户里的电脑。 */
+export async function nodeKey(http: NodeHttp, endpoint: NodeEndpoint, token: string): Promise<string> {
+  const result = await http(endpoint, { method: 'POST', path: '/account/key', body: {}, token })
+  if (!isRecord(result) || !isKey(result.accountPrivateKey)) throw invalid()
+  return result.accountPrivateKey
+}
+
 export async function nodeEnroll(
   http: NodeHttp, endpoint: NodeEndpoint, body: AccountEnrollRequest,
 ): Promise<AccountEnrollResult> {
@@ -165,6 +174,7 @@ export async function nodeEnroll(
     accountPublicKey: result.accountPublicKey,
     memberId: result.memberId,
     statements: statementsOf(result.statements),
+    ...(isKey(result.accountPrivateKey) ? { accountPrivateKey: result.accountPrivateKey } : {}),
   }
   if (result.node === undefined) return enrolled
   const node = result.node

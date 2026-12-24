@@ -49,7 +49,8 @@ class Machine {
   listener: ((payload: unknown) => void) | undefined
   readonly enrollReplies = new Map<string, (value: Record<string, unknown>) => void>()
   readonly calls: string[] = []
-  readonly tokens = new Set<string>()
+  /** 访问令牌 → 成员 id */
+  readonly tokens = new Map<string, string>()
   logins = 0
 
   constructor(readonly hostname: string) {}
@@ -173,7 +174,7 @@ class World {
           memberId: body.memberId, nonce: body.nonce,
         }), body.signature)) throw forbidden()
         const token = `bearer-${++machine.logins}`
-        machine.tokens.add(token)
+        machine.tokens.set(token, body.memberId)
         return {
           token, desktopName: machine.hostname, memberId: config.memberId, accountPublicKey: config.accountPublicKey,
           statements: merged.statements, lan: ['192.168.1.2:47391'], directToken: `direct-${machine.hostname}-${machine.logins}`,
@@ -182,13 +183,17 @@ class World {
       case '/account/roster':
         if (!call.token || !machine.tokens.has(call.token)) throw forbidden()
         return { statements: machine.merge(body.statements), lan: ['192.168.1.2:47391'] }
+      case '/account/key':
       case '/account/enroll': {
+        const memberId = machine.tokens.get(call.token ?? '')
+        if (call.path === '/account/key' && !memberId) throw new NodeRequestError('unauthorized', 'unauthorized', 401)
+        const request = memberId ? { kind: 'key', memberId } : body
         const listener = machine.listener
         if (!listener) throw forbidden()
         const id = randomBytes(8).toString('hex')
         const reply = await new Promise<any>((resolve) => {
           machine.enrollReplies.set(id, resolve)
-          listener({ id, request: body })
+          listener({ id, request })
         })
         if (!reply.ok) throw new NodeRequestError(reply.error.message, reply.error.code, 403)
         return reply.result
@@ -210,6 +215,7 @@ class Desktop {
   failUnpair = false
   /** 本机手机网关在 Hub 上的设备 id */
   shareDeviceId: string | undefined
+  hubSignedIn = true
   service!: AccountService
   restart!: () => Promise<void>
 
@@ -257,6 +263,10 @@ class Desktop {
         hub: async () => {
           const access = world.hub.access()
           const deviceId = desktop.shareDeviceId
+          if (!desktop.hubSignedIn) {
+            const signedOut = async () => { throw new Error('not signed in') }
+            return { status: () => ({}), accountHub: () => undefined, registerNode: signedOut, revoke: signedOut, devices: signedOut }
+          }
           return { ...access, status: () => ({ ...access.status(), ...(deviceId ? { deviceId } : {}) }) }
         },
         pairings: {
@@ -332,7 +342,7 @@ afterEach(async () => {
   }
 })
 
-async function manager(world = new World()) {
+async function office(world = new World()) {
   const desktop = await Desktop.create(world, 'office')
   await desktop.service.create(true)
   await desktop.service.idle()
@@ -340,7 +350,7 @@ async function manager(world = new World()) {
 }
 
 async function joined() {
-  const { world, desktop } = await manager()
+  const { world, desktop } = await office()
   const laptop = await Desktop.create(world, 'laptop')
   const { link } = await desktop.service.invite()
   await laptop.service.join(link)
@@ -349,11 +359,21 @@ async function joined() {
   return { world, desktop, laptop, link }
 }
 
+/** 早先版本加入的电脑：在账户里，但没有拿到账户密钥。 */
+async function withoutKey(desktop: Desktop): Promise<void> {
+  desktop.service.dispose()
+  await desktop.service.idle()
+  const file = join(desktop.userData, 'account', 'keys.secrets')
+  const { privateKey: _none, ...keys } = JSON.parse(await cipher.decrypt(await readFile(file, 'utf8')))
+  await writeFile(file, await cipher.encrypt(JSON.stringify(keys), { requireSecureStorage: true }))
+  await desktop.restart()
+}
+
 describe('账户服务', () => {
   it('创建账户：本机启用为节点，登记一次 Hub 设备，密钥加密保存', async () => {
-    const { world, desktop } = await manager()
+    const { world, desktop } = await office()
     const status = await desktop.service.status()
-    expect(status.state).toBe('manager')
+    expect(status.state).toBe('ready')
     expect(status.hubEndpoint).toBe('hub.example.com:16003')
     expect(status.machines).toMatchObject([{ name: 'office', local: true, targetId: 'local', online: true, autostart: true }])
     expect(status.clients).toMatchObject([{ kind: 'desktop', self: true }])
@@ -376,7 +396,7 @@ describe('账户服务', () => {
   })
 
   it('旧版 Server 不支持账户互联时提示更新，且不登记 Hub 设备', async () => {
-    const { world, desktop } = await manager()
+    const { world, desktop } = await office()
     const server = world.machine('build')
     server.legacy = true
     await desktop.ssh('ssh-1', server)
@@ -388,7 +408,7 @@ describe('账户服务', () => {
   })
 
   it('添加 SSH 机器：登记与启用失败都回滚', async () => {
-    const { world, desktop } = await manager()
+    const { world, desktop } = await office()
     const server = world.machine('build')
     await desktop.ssh('ssh-1', server)
     expect((await desktop.service.status()).candidates).toMatchObject([{ targetId: 'ssh-1', connected: true }])
@@ -424,21 +444,40 @@ describe('账户服务', () => {
     const third = await Desktop.create(world, 'third')
     await expect(third.service.join(link)).rejects.toThrow('加入码无效或已过期')
     const next = await desktop.service.invite()
-    clock += 6 * 60_000
+    // 没用过的链接再次打开页面时不变，重启后仍然有效。
+    expect((await desktop.service.invite()).link).toBe(next.link)
+    await desktop.restart()
+    expect((await desktop.service.invite()).link).toBe(next.link)
+    clock += 24 * 60 * 60_000 + 1
     await expect(third.service.join(next.link)).rejects.toThrow('加入码无效或已过期')
+    const renewed = await desktop.service.invite()
+    expect((await desktop.service.invite(true)).link).not.toBe(renewed.link)
+    await expect(third.service.join(renewed.link)).rejects.toThrow('加入码无效或已过期')
     expect((await third.service.status()).state).toBe('none')
     expect(world.hub.devicesById.size).toBe(2)
   })
 
-  it('加入后两台电脑各自看到对方的节点并自动生成连接', async () => {
+  it('手机用加入链接加入时拿不到账户密钥', async () => {
+    const { world, desktop } = await office()
+    const code = new URL((await desktop.service.invite()).link).searchParams.get('code')
+    const enroll = (kind: string) => world.http({ fingerprint: desktop.local.fingerprint, routes: [] },
+      { method: 'POST', path: '/account/enroll', body: { code, kind, name: 'x', publicKey: phoneKey() } })
+    const result = await enroll('phone')
+    expect(result).toHaveProperty('memberId')
+    expect(result).not.toHaveProperty('accountPrivateKey')
+  })
+
+  it('加入后两台电脑各自看到对方的节点并自动生成连接，权限相同', async () => {
     const { desktop, laptop } = await joined()
     const status = await laptop.service.status()
-    expect(status.state).toBe('member')
+    expect(status.state).toBe('ready')
     expect(status.machines.map((item) => item.name).sort()).toEqual(['laptop', 'office'])
     const [auto] = await laptop.autoTargets()
     expect(auto).toMatchObject({ name: 'office', fingerprint: desktop.local.fingerprint })
     expect(await desktop.autoTargets()).toMatchObject([{ name: 'laptop' }])
-    await expect(laptop.service.recoveryCode()).rejects.toThrow('只有管理电脑')
+    expect(await laptop.service.recoveryCode()).toEqual(await desktop.service.recoveryCode())
+    const stored = await readFile(join(laptop.userData, 'account', 'keys.secrets'), 'utf8')
+    expect(stored.startsWith('enc:')).toBe(true)
     // 账户节点不随配置导出。
     expect(portableTargets(await readTargets(laptop.userData))).toEqual([])
   })
@@ -500,7 +539,7 @@ describe('账户服务', () => {
     await desktop.service.idle()
     await laptop.service.refresh()
     await laptop.service.idle()
-    // 名单经节点转交：管理电脑推给 build，laptop 再从 office 收回。
+    // 名单经节点转交：office 推给 build，laptop 再从 office 收回。
     await desktop.service.refresh()
     await laptop.service.refresh()
     await laptop.service.idle()
@@ -515,7 +554,7 @@ describe('账户服务', () => {
   })
 
   it('离线机器稍后补齐名单', async () => {
-    const { world, desktop } = await manager()
+    const { world, desktop } = await office()
     const server = world.machine('build')
     await desktop.ssh('ssh-1', server)
     await desktop.service.addMachine('ssh-1')
@@ -572,7 +611,7 @@ describe('账户服务', () => {
     const [auto] = await laptop.autoTargets()
     await expect(laptop.service.nodeAuth(auto!)).rejects.toThrow()
     const status = await laptop.service.status()
-    expect(status.state).toBe('member')
+    expect(status.state).toBe('ready')
     expect(status.error).toContain('已从账户中移除')
   })
 
@@ -596,7 +635,7 @@ describe('账户服务', () => {
   const phoneKey = () => generateAccountKeyPair().publicKey
 
   it('已配对的手机免扫码加入，重复请求沿用同一身份，移除时一并解除配对', async () => {
-    const { desktop } = await manager()
+    const { desktop } = await office()
     const publicKey = phoneKey()
     const phone = { deviceId: 'pair-1', name: 'Pixel', publicKey }
     await expect(desktop.service.enrollPhone(phone)).rejects.toThrow('配对已解除')
@@ -618,7 +657,7 @@ describe('账户服务', () => {
   })
 
   it('解除正在使用的配对会把手机移出账户，解除更早的配对不影响', async () => {
-    const { desktop } = await manager()
+    const { desktop } = await office()
     const publicKey = phoneKey()
     desktop.pairings.set('old', clock).set('new', clock)
     await desktop.service.enrollPhone({ deviceId: 'old', name: 'Pixel', publicKey })
@@ -632,7 +671,7 @@ describe('账户服务', () => {
   })
 
   it('带账户 id 时只登记配对，不新增成员；换了密钥的旧身份作废', async () => {
-    const { desktop } = await manager()
+    const { desktop } = await office()
     desktop.pairings.set('pair-1', clock)
     const { accountId } = await desktop.service.status()
     const link = (id: string) => desktop.service.enrollPhone({ deviceId: 'pair-1', name: 'Pixel', publicKey: phoneKey(), accountId: id })
@@ -675,10 +714,15 @@ describe('账户服务', () => {
     expect(await laptop.autoTargets()).toMatchObject([{ name: '我的叫法', node: { name: '主力机' } }])
 
     expect(() => desktop.service.rename(office.memberId, '  ')).toThrow('设备名称')
-    await expect(laptop.service.rename(office.memberId, 'x')).rejects.toThrow('只有管理电脑')
+    // 后加入的电脑同样能改名，结果回到第一台。
+    await laptop.service.rename(office.memberId, '公司')
+    await laptop.service.idle()
+    await desktop.service.refresh()
+    await desktop.service.idle()
+    expect((await desktop.service.status()).machines.find((item) => item.local)?.name).toBe('公司')
   })
 
-  it('经配对加入时告诉手机这台电脑是哪个节点，非管理电脑也能回答', async () => {
+  it('手机与两台电脑分别配对后是同一个成员，任一台移除它，另一台也解除配对', async () => {
     const { desktop, laptop } = await joined()
     const publicKey = phoneKey()
     desktop.pairings.set('pair-1', clock)
@@ -694,49 +738,95 @@ describe('账户服务', () => {
     // 界面靠它把配对和成员合成一台手机。
     expect((await laptop.service.status()).clients.find((item) => item.memberId === result.memberId)?.pairings).toEqual(['pair-2'])
 
-    // 在普通电脑上解除配对，不影响手机的账户身份。
-    laptop.pairings.delete('pair-2')
-    await laptop.service.pairingsRevoked(['pair-2'])
-    expect((await laptop.service.status()).clients.find((item) => item.memberId === result.memberId)).toBeDefined()
-
-    // 管理电脑移除手机后，它与普通电脑的配对也一并解除，否则仍能从那里进来。
-    laptop.pairings.set('pair-3', clock)
-    await laptop.service.enrollPhone({ deviceId: 'pair-3', name: 'Pixel', publicKey, accountId: accountId! })
-    await desktop.service.removeMember(result.memberId)
-    await desktop.service.idle()
-    await laptop.service.refresh()
+    await laptop.service.removeMember(result.memberId)
     await laptop.service.idle()
-    expect(laptop.pairings.has('pair-3')).toBe(false)
+    expect(laptop.pairings.size).toBe(0)
+    await desktop.service.refresh()
+    await desktop.service.idle()
+    expect(desktop.pairings.size).toBe(0)
   })
 
-  it('已加入的电脑用恢复码成为管理电脑，不必退出账户，之后可以添加自己的服务器', async () => {
+  it('后加入的电脑可以添加自己的服务器，第一台不用配置 SSH 就能使用', async () => {
     const { world, desktop, laptop } = await joined()
-    const before = await laptop.service.status()
-    const other = await Desktop.create(world, 'other')
-    await other.service.create(false)
-    await expect(laptop.service.join((await other.service.recoveryCode()).code)).rejects.toThrow('另一个账户')
-    await expect(laptop.service.join('qnacct1-xxxx')).rejects.toThrow('恢复码无效')
-    expect((await laptop.service.status()).state).toBe('member')
-
-    const status = await laptop.service.join((await desktop.service.recoveryCode()).code)
-    await laptop.service.idle()
-    expect(status.state).toBe('manager')
-    expect(status.machines.map((item) => item.memberId)).toEqual(before.machines.map((item) => item.memberId))
-    await expect(laptop.service.join((await desktop.service.recoveryCode()).code)).rejects.toThrow('已经在账户中')
-
     await laptop.ssh('ssh-1', world.machine('build'))
     await laptop.service.addMachine('ssh-1', true)
     await laptop.service.idle()
     await desktop.service.refresh()
     await desktop.service.idle()
-    // 第一台电脑不用配置 SSH 就能用上这台服务器。
     expect((await desktop.autoTargets()).map((item) => item.name).sort()).toEqual(['build', 'laptop'])
   })
 
-  it('只有管理电脑能让手机免扫码加入', async () => {
-    const { laptop, world } = await joined()
+  it('后加入的电脑没有登录 Hub 时也能移除设备', async () => {
+    const { world, desktop, laptop } = await joined()
+    laptop.hubSignedIn = false
+    const server = world.machine('build')
+    await desktop.ssh('ssh-1', server)
+    await desktop.service.addMachine('ssh-1')
+    await desktop.service.idle()
+    await laptop.service.refresh()
+    const build = (await laptop.service.status()).machines.find((item) => item.name === 'build')!
+    await laptop.service.removeMember(build.memberId)
+    await laptop.service.idle()
+    expect(server.revoked).toBe(true)
+    expect((await laptop.service.status()).machines.map((item) => item.name).sort()).toEqual(['laptop', 'office'])
+  })
+
+  it('早先加入的电脑自动补领账户密钥，对方不在线时下一轮再试', async () => {
+    const { desktop, laptop } = await joined()
+    desktop.local.online = false
+    await withoutKey(laptop)
+    laptop.connect('local')
+    await laptop.service.idle()
+    expect((await laptop.service.status()).state).toBe('pending')
+    await expect(laptop.service.invite()).rejects.toThrow('还没有取得账户权限')
+    desktop.local.online = true
+    await laptop.service.refresh()
+    await laptop.service.idle()
+    expect((await laptop.service.status()).state).toBe('ready')
+    expect(await laptop.service.recoveryCode()).toEqual(await desktop.service.recoveryCode())
+  })
+
+  it('领取账户密钥只认名单里的电脑，手机和已移除的电脑都不行', async () => {
+    const { world, desktop, laptop } = await joined()
+    desktop.pairings.set('pair-1', clock)
+    const phone = await desktop.service.enrollPhone({ deviceId: 'pair-1', name: 'Pixel', publicKey: phoneKey() })
+    await desktop.service.idle()
+    const self = (await laptop.service.status()).clients.find((item) => item.self)!
+    const claim = async (memberId: string) => {
+      desktop.local.tokens.set('claim', memberId)
+      return world.http({ fingerprint: desktop.local.fingerprint, routes: [] }, { method: 'POST', path: '/account/key', body: {}, token: 'claim' })
+    }
+    expect(await claim(self.memberId)).toEqual({ accountPrivateKey: expect.any(String) })
+    await expect(claim(phone.memberId)).rejects.toThrow()
+    await desktop.service.removeMember(self.memberId)
+    await desktop.service.idle()
+    await expect(claim(self.memberId)).rejects.toThrow()
+  })
+
+  it('其他电脑都不在了时，恢复码可以补上账户密钥，不必退出账户', async () => {
+    const { world, desktop, laptop } = await joined()
+    const before = await laptop.service.status()
+    desktop.local.online = false
+    await withoutKey(laptop)
+    const other = await Desktop.create(world, 'other')
+    await other.service.create(false)
+    await expect(laptop.service.join((await other.service.recoveryCode()).code)).rejects.toThrow('另一个账户')
+    await expect(laptop.service.join('qnacct1-xxxx')).rejects.toThrow('恢复码无效')
+    expect((await laptop.service.status()).state).toBe('pending')
+
+    const status = await laptop.service.join((await desktop.service.recoveryCode()).code)
+    await laptop.service.idle()
+    expect(status.state).toBe('ready')
+    expect(status.machines.map((item) => item.memberId)).toEqual(before.machines.map((item) => item.memberId))
+    await expect(laptop.service.join((await desktop.service.recoveryCode()).code)).rejects.toThrow('已经在账户中')
+  })
+
+  it('没有账户密钥或不在账户里的电脑不能让手机免扫码加入', async () => {
+    const { desktop, laptop, world } = await joined()
+    desktop.local.online = false
+    await withoutKey(laptop)
     laptop.pairings.set('pair-1', clock)
-    await expect(laptop.service.enrollPhone({ deviceId: 'pair-1', name: 'Pixel', publicKey: phoneKey() })).rejects.toThrow('只有管理电脑')
+    await expect(laptop.service.enrollPhone({ deviceId: 'pair-1', name: 'Pixel', publicKey: phoneKey() })).rejects.toThrow('还没有取得账户权限')
     const lone = await Desktop.create(world, 'lone')
     lone.pairings.set('pair-1', clock)
     await expect(lone.service.enrollPhone({ deviceId: 'pair-1', name: 'Pixel', publicKey: phoneKey() })).rejects.toThrow('还没有加入账户')
@@ -749,7 +839,7 @@ describe('账户服务', () => {
     first.router.onEmit((name) => { if (name === 'account.ready') ready.push(name) })
     await expect(first.service.autoCreate(true)).resolves.toEqual({ result: 'created' })
     await first.service.idle()
-    expect((await first.service.status()).state).toBe('manager')
+    expect((await first.service.status()).state).toBe('ready')
     expect(ready).toHaveLength(1)
     await expect(first.service.autoCreate(true)).resolves.toEqual({ result: 'joined' })
 
@@ -765,7 +855,7 @@ describe('账户服务', () => {
   })
 
   async function withPhone() {
-    const { world, desktop } = await manager()
+    const { world, desktop } = await office()
     desktop.pairings.set('pair-1', clock)
     const phone = await desktop.service.enrollPhone({ deviceId: 'pair-1', name: 'Pixel', publicKey: phoneKey() })
     await desktop.service.idle()
@@ -808,7 +898,7 @@ describe('账户服务', () => {
     expect(desktop.pairings.size).toBe(0)
   })
 
-  it('另一台管理电脑移除手机后，本机收到名单时解除配对', async () => {
+  it('另一台电脑移除手机后，本机收到名单时解除配对', async () => {
     const { world, desktop, phone } = await withPhone()
     const spare = await Desktop.create(world, 'spare')
     await spare.service.join((await desktop.service.recoveryCode()).code)
@@ -834,15 +924,15 @@ describe('账户服务', () => {
     await expect(desktop.service.autoCreate(true)).resolves.toEqual({ result: 'created' })
   })
 
-  it('恢复码导入后成为管理电脑，并从节点收回名单', async () => {
-    const { world, desktop } = await manager()
+  it('恢复码接管账户，并从节点收回名单', async () => {
+    const { world, desktop } = await office()
     const { code } = await desktop.service.recoveryCode()
     expect(decodeRecoveryCode(code)).not.toBeNull()
     const spare = await Desktop.create(world, 'spare')
     await spare.service.join(code)
     await spare.service.idle()
     const status = await spare.service.status()
-    expect(status.state).toBe('manager')
+    expect(status.state).toBe('ready')
     expect(status.machines.map((item) => item.name).sort()).toEqual(['office', 'spare'])
     expect(await spare.autoTargets()).toMatchObject([{ name: 'office' }])
     await expect((await Desktop.create(world, 'bad')).service.join('qnacct1-xxxx')).rejects.toThrow('恢复码无效')

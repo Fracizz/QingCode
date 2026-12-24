@@ -50,10 +50,11 @@ export type AccountDeps = {
 export type Account = {
   keys: AccountKeys
   accountId: string
-  manager: boolean
   state: AccountState
   roster: AccountRoster
 }
+
+export const KEY_PENDING_MESSAGE = '这台电脑还没有取得账户权限，请打开账户里另一台电脑上的 QingCode 后重试'
 
 export class AccountCore {
   readonly store: AccountStore
@@ -73,7 +74,6 @@ export class AccountCore {
     return {
       keys, state,
       accountId: accountIdOf(keys.publicKey),
-      manager: keys.privateKey !== undefined,
       roster: mergeAccount(keys.publicKey, state.statements).roster,
     }
   }
@@ -84,9 +84,10 @@ export class AccountCore {
     return account
   }
 
-  async requireManager(): Promise<Account & { privateKey: string }> {
+  /** 改动名单需要账户密钥。 */
+  async requireKey(): Promise<Account & { privateKey: string }> {
     const account = await this.require()
-    if (!account.keys.privateKey) throw new RouterError('forbidden', '只有管理电脑可以执行此操作')
+    if (!account.keys.privateKey) throw new RouterError('forbidden', KEY_PENDING_MESSAGE)
     return { ...account, privateKey: account.keys.privateKey }
   }
 

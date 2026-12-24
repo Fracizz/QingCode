@@ -2152,7 +2152,7 @@ describe('手机网关 HTTPS 集成', () => {
     expect(accountEnroll).not.toHaveBeenCalled()
 
     // 账户层拒绝时不能回 401，否则手机会当成配对失效。
-    accountEnroll.mockRejectedValueOnce(new RouterError('forbidden', '只有管理电脑可以执行此操作'))
+    accountEnroll.mockRejectedValueOnce(new RouterError('forbidden', '这台手机已被移出账户'))
     expect((await enroll({ name: 'Pixel', publicKey: 'pk' })).status).toBe(403)
 
     accountEnroll.mockClear()

@@ -35,6 +35,7 @@ export class AccountService {
   private publishing: Promise<unknown> = Promise.resolve()
   private lastError: string | undefined
   private watching = false
+  private claiming: Promise<void> | undefined
 
   constructor(private readonly deps: AccountDeps, private readonly interval = SYNC_INTERVAL_MS) {
     this.core = new AccountCore(deps)
@@ -148,7 +149,7 @@ export class AccountService {
         targetId: target.id, name: target.name, connected: this.deps.targets.state(target.id) === 'ready',
       }))
     return {
-      state: account.manager ? 'manager' : 'member',
+      state: keys.privateKey ? 'ready' : 'pending',
       accountId: account.accountId,
       ...endpoint,
       machines, clients, candidates,
@@ -167,7 +168,7 @@ export class AccountService {
       this.deps.router.emit('account.changed', status)
       // 账户刚可用，或设备增减、改名时通知已连接的手机，不必等它们下次重连。
       const devices = (value: AccountStatus) => value.machines.map((machine) => [machine.memberId, machine.name])
-      if ((status.state === 'manager' && previous?.state !== 'manager') ||
+      if ((status.state === 'ready' && previous?.state !== 'ready') ||
           (status.state !== 'none' && previous && !isDeepStrictEqual(devices(status), devices(previous)))) {
         this.deps.router.emit('account.ready', {})
       }
@@ -214,6 +215,14 @@ export class AccountService {
     if (!await this.core.current()) return
     await Promise.allSettled([...this.ready].map((id) => this.onTargetReady(id)))
     await this.syncer.rosterAll()
+    await this.claimKey()
+  }
+
+  /** 补领账户密钥，拿到后开始处理加入请求。 */
+  private claimKey(): Promise<void> {
+    return this.claiming ??= (async () => {
+      if (await this.members.claimKey() && this.deps.targets.connectionOrigin('local') === 'ipc') await this.members.listen().catch(() => undefined)
+    })().finally(() => { this.claiming = undefined })
   }
 
   create(autostart = false): Promise<AccountStatus> {
@@ -257,8 +266,8 @@ export class AccountService {
     return this.members.recoveryCode()
   }
 
-  invite(): Promise<AccountInviteInfo> {
-    return this.serial(() => this.members.invite())
+  invite(renew = false): Promise<AccountInviteInfo> {
+    return this.serial(() => this.members.invite(renew))
   }
 
   addMachine(targetId: string, autostart = false): Promise<AccountStatus> {
@@ -374,13 +383,14 @@ export class AccountService {
     const memberId = target.kind === 'direct' && target.node ? target.node.memberId : account.state.targets[targetId]
     const member = this.core.member(account, memberId)
     if (!member) return
-    if (targetId === 'local' && account.manager) await this.members.listen().catch(() => undefined)
+    if (targetId === 'local' && account.keys.privateKey) await this.members.listen().catch(() => undefined)
     // 三项互不依赖，任一失败留给下一轮。
     await Promise.allSettled([
       this.syncer.pushPrefs(targetId, true),
       this.syncer.rosterTo(member),
       this.projects.sync(targetId),
     ])
+    await this.claimKey()
   }
 
   private async pushAllPrefs(): Promise<void> {
@@ -392,6 +402,7 @@ export class AccountService {
     if (!await this.core.current()) return
     await this.syncer.refreshHubOnline()
     await this.syncer.rosterAll()
+    await this.claimKey()
     await this.dropRevokedPhones()
     await this.reconcile()
     await Promise.allSettled([...this.ready].flatMap((id) => [this.projects.sync(id), this.syncer.pushPrefs(id)]))

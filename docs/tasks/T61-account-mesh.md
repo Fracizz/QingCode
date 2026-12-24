@@ -6,13 +6,13 @@
 
 - **节点**：一台机器上的 daemon，加上由它拉起的「节点网关」子进程。每个节点有自己的 TLS 证书，证书指纹就是它的身份。
 - **成员**：账户里的节点、手机或电脑客户端。
-- **账户密钥**：ECDSA P-256。由第一台电脑生成，存在该电脑的系统安全存储中。持有它的电脑叫**管理电脑**，可导出恢复码，在另一台电脑导入后也成为管理电脑。
+- **账户密钥**：ECDSA P-256。由第一台电脑生成，加入账户的每台电脑都会取得一份，存在各自的系统安全存储中。电脑地位相同，都能增减设备、导出恢复码。手机和单独加入的服务器没有这把密钥。
 - **成员名单**：一组由账户密钥签名的声明。各节点自行验证签名。携带者无需可信，任何成员都可以转交。
 - Hub 只负责转发和在线状态，服务端程序和接口不改。Hub 返回的设备列表、指纹不作为信任依据。
 - 账户只管访问权限。不读取、不同步任何 Agent 凭据，各机器仍由用户在官方程序中分别登录。
 - 不做 P2P 打洞。局域网能直连就直连，否则走 Hub。
 
-已知限制：撤销一台管理电脑不能收回它已掌握的账户密钥，此时须新建账户。离线节点在下次被任一已更新成员联系到时才得知撤销。手机网页版受同源限制，不支持账户。Windows 和 macOS 的自启在用户登录后生效。
+已知限制：移除一台电脑不能收回它已掌握的账户密钥，电脑丢失时须新建账户，界面在移除时提示。离线节点在下次被任一已更新成员联系到时才得知撤销。手机网页版受同源限制，不支持账户。Windows 和 macOS 的自启在用户登录后生效。
 
 ## 2. 签名与声明
 
@@ -20,7 +20,7 @@
 
 - 公钥：SPKI DER 的 base64url。签名：`SHA256withECDSA`，DER 编码的 base64url。签名对象是 UTF-8 字符串原文，不做 JSON 规范化。
 - `accountId` = 账户公钥 SPKI DER 的 SHA-256 十六进制前 32 位。
-- 成员 id：32 位小写十六进制随机数。保留 id `root`，表示直接用账户密钥登录，仅供管理电脑使用。
+- 成员 id：32 位小写十六进制随机数。保留 id `root`，表示直接用账户密钥登录。
 
 ```ts
 export type AccountStatement = { payload: string; sig: string }
@@ -78,7 +78,8 @@ HTTP 接口（JSON，错误为非 2xx 和 `{"error":{"code","message"}}`，与�
 | 路径 | 说明 |
 | --- | --- |
 | `GET /probe` | 现有返回值，另加 `account: accountId`、`memberId` |
-| `POST /account/enroll` | `{code, kind:'phone'\|'desktop', name, publicKey, node?:{fingerprint,name,platform}}` → `{accountPublicKey, memberId, statements, node?:{memberId, hub:{host,port,fingerprint}, device:{id,host,port}, secret}}`。只在管理电脑的本机节点可用，转交给桌面处理，其他节点返回 `forbidden` |
+| `POST /account/enroll` | `{code, kind:'phone'\|'desktop', name, publicKey, node?:{fingerprint,name,platform}}` → `{accountPublicKey, memberId, statements, node?:{memberId, hub:{host,port,fingerprint}, device:{id,host,port}, secret}, accountPrivateKey?}`。只在装有桌面版的电脑上可用，转交给桌面处理，其他节点返回 `forbidden`。`accountPrivateKey` 只发给 `kind: 'desktop'` |
+| `POST /account/key` | Bearer，请求体为空。→ `{accountPrivateKey}`。早先没有取得账户密钥的电脑用它补领，网关、daemon 和桌面都要核对该成员是名单里的 desktop，否则返回 `forbidden` |
 | `POST /account/challenge` | `{memberId}` → `{nonce}`，60 秒内单次有效，未使用的数量有上限 |
 | `POST /account/login` | `{memberId, nonce, signature, statements?}` → `{token, desktopName, memberId, accountPublicKey, statements, lan, directToken?}`。先合并携带的声明再查成员，因此新手机可以自证。`memberId` 是节点自己的 id，`lan` 是本机私网 `IPv4:端口` 列表。`directToken` 只发给 desktop 和 `root` |
 | `POST /account/roster` | Bearer。`{statements}` → `{statements, lan, links?}`。`lan` 与 login 的同义，手机令牌长期有效，靠它刷新局域网地址。`links` 同 `NodeStatus.links`，供桌面关系图使用 |
@@ -87,7 +88,7 @@ HTTP 接口（JSON，错误为非 2xx 和 `{"error":{"code","message"}}`，与�
   - 401 `account_revoked`：成员已撤销或不在名单里（login、challenge）。challenge 只能拒绝已撤销的 id，不在名单里的新成员要到 login 合并完自带声明后才能判定。
   - 401 `account_denied`：签名或 nonce 无效。
   - `invalid_code`：加入码错误、过期或已用。
-  - `forbidden`：这台不是管理电脑。
+  - `forbidden`：这台机器没有桌面版，或该成员不能领取账户密钥。
   - `unavailable`：桌面未在线处理加入请求。
   - Bearer 失效沿用现有的 401 `unauthorized`。
 - 登录签名原文为 `accountLoginMessage`，其中 `fingerprint` 是节点自己的证书指纹，防止签名被转到别的节点使用。
@@ -152,7 +153,7 @@ export type AccountMachine = {
 }
 export type AccountClient = { memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number; pairings?: string[] } // pairings：与本机的配对 id
 export type AccountStatus = {
-  state: 'none' | 'member' | 'manager'
+  state: 'none' | 'pending' | 'ready' // pending：早先版本加入，还没取得账户密钥
   accountId?: string
   /** Hub 登录沿用现有 mobile.hubLogin */
   hubEndpoint?: string
@@ -167,23 +168,25 @@ export type AccountStatus = {
 'account.status': { live?: boolean } | void → AccountStatus        // live 表示关系图正在显示，会询问没有连接的机器
 'account.create': { autostart?: boolean } → AccountStatus       // 需已登录 Hub。生成密钥，登记本机 desktop 成员，并把本机启用为节点
 'account.autoCreate': { autostart?: boolean } → { result: 'created' | 'joined' | 'exists' | 'unverified' } // 登录 Hub 后调用
-'account.join': { code: string; autostart?: boolean } → AccountStatus // 加入链接或恢复码。已是普通成员时只接受同一账户的恢复码，原地成为管理电脑
+'account.join': { code: string; autostart?: boolean } → AccountStatus // 加入链接或恢复码。还没有账户密钥时只接受同一账户的恢复码，原地补上
 'account.leave': void → AccountStatus                            // 停用本机节点，删除本机保存的密钥
-'account.recoveryCode': void → { code: string }                  // 仅管理电脑
-'account.invite': void → { link: string; rows: string[]; expiresAt: number } // 仅管理电脑，5 分钟单次码
-'account.addMachine': { targetId: string; autostart?: boolean } → AccountStatus // 仅管理电脑
-'account.removeMember': { memberId: string } → AccountStatus      // 仅管理电脑，签发撤销并在 Hub 撤销设备
-'account.rename': { memberId: string; name: string } → AccountStatus // 仅管理电脑，同一台电脑的客户端和节点一起改名
+'account.recoveryCode': void → { code: string }                  // 以下几项需要账户密钥
+'account.invite': { renew?: boolean } → { link: string; rows: string[]; expiresAt: number } // 24 小时单次码，没用过的继续返回同一份
+'account.addMachine': { targetId: string; autostart?: boolean } → AccountStatus
+'account.removeMember': { memberId: string } → AccountStatus      // 签发撤销并在 Hub 撤销设备
+'account.rename': { memberId: string; name: string } → AccountStatus // 同一台电脑的客户端和节点一起改名
 'account.setAutostart': { targetId: string; enabled: boolean } → AccountStatus
 事件 'account.changed': AccountStatus
 事件 'account.ready': {}                                          // 账户可用，或设备增减、改名。手机网关和节点网关转给已连接的手机，手机随后重新读取名单
 ```
 
-- **登记**：由管理电脑用自己的 Hub 登录为机器登记设备，只把该设备的密钥交给目标机。Hub 登录码不下发。
+- **账户密钥**：随加入结果发给新电脑，核对与账户公钥成对后保存。传输走固定了节点指纹的 TLS，Hub 看不到内容。早先版本加入的电脑在连接就绪、名单同步后和每 5 分钟向其他电脑各尝试领取一次。
+- **加入码**：加密保存在签发的电脑上，重启后仍有效，用一次或重新生成后作废。
+- **登记**：由发起操作的电脑用自己的 Hub 登录为机器登记设备，只把该设备的密钥交给目标机。Hub 登录码不下发。
 - **名单同步**：名单变化、连接就绪和每 5 分钟各同步一次。有连接的走 `node.roster.merge`，其余用 `root` 或 desktop 成员登录后调用 `/account/roster`。
 - **其他机器自动出现**：账户里没有对应连接的节点，自动成为 `DirectTarget`，带 `node: { memberId; lan?: string[] }`，token 由登录取得，失效时自动重新登录一次。已有 SSH 或直连目标通过 `node.status` 的 `memberId` 识别为同一台机器时，不再显示自动添加的那份。撤销或离开账户后移除自动添加的目标。
 - **一台电脑一行**：电脑在名单里有客户端和节点两个成员，`AccountMachine.desktopId` 把它们对应起来。界面合成一台设备显示，移除时两个身份一起撤销。
-- **改名**：管理电脑用账户密钥重签该成员的声明（`seq` 更大，`addedAt` 不变），随名单同步，声明格式不变，旧版设备也能识别。自动添加的连接跟随新名称，用户在本机单独改过的保留。Hub 设备列表里的名称不变。
+- **改名**：电脑用账户密钥重签该成员的声明（`seq` 更大，`addedAt` 不变），随名单同步，声明格式不变，旧版设备也能识别。自动添加的连接跟随新名称，用户在本机单独改过的保留。Hub 设备列表里的名称不变。
 - **选路**：带 `node` 的目标先试局域网地址（1.5 秒），再走 Hub。Hub 地址 `<id>.<IPv4>.qnhub.invalid` 拨 IP、SNI 用完整主机名。TLS 握手带 ALPN `qn-direct`，并照常固定指纹。经节点的连接每 45 秒发一次 `ping`，避免 Hub 的 2 分钟空闲断开。
 - **项目归位**：节点启用的目标以 daemon 的项目表为准。桌面保存上次同步的快照，与本地列表比较得出新增、修改和删除，作为 `ops` 提交，再用返回的完整列表更新本地。首次同步取并集。本地项目 id 保持不变。收到 `node.projects.changed` 时更新并发出现有的 `projects.changed`。
 - **设置下发**：连接就绪和设置变化时，经 ipc 来源的连接用 `node.prefs.put` 下发该目标的 Agent 路径、启用状态、对话模式、访问模式等手机网关需要的字段，不含其他目标的数据和任何凭据。手机终端开关沿用这台电脑「我的设备」页的设置，随同下发，默认关闭。
@@ -198,10 +201,13 @@ export type AccountStatus = {
 | --- | --- |
 | 一台电脑加一部手机 | 登录 Hub，点「添加手机」扫码。账户自动创建，手机自动加入 |
 | 一台主电脑加多台服务器 | 主电脑用 SSH 连上服务器后「添加到账户」。手机直接进入服务器，主电脑可关机 |
-| 两台主电脑加多台服务器 | 第二台粘贴加入链接，不用登录 Hub，也不用配置 SSH，就能打开第一台电脑和全部服务器上的项目，反向同样可以 |
-| 两台主电脑都要管理设备 | 第二台粘贴恢复码成为管理电脑。它登录 Hub 后可以把自己的服务器加入账户，第一台随即可用 |
+| 公司、家里各一台主电脑 | 公司电脑点「添加电脑」复制链接，家里电脑粘贴，不用登录 Hub，也不用配置 SSH。公司电脑随即连接并出现在侧栏，已有项目直接可用，反向同样可以 |
+| 两台主电脑加多台服务器 | 任一台电脑登录 Hub 后都能把自己的服务器加入账户，另一台随即可用 |
+| 全部电脑损坏或丢失 | 新电脑登录 Hub 后粘贴恢复码找回账户 |
 | 没有 Hub，只在同一 Wi-Fi | 用「直连访问」配对。手机仍列在「我的设备」，标为只能连接这台电脑（已有账户时） |
 
+- 粘贴加入链接后，只自动连接发出链接的那台电脑并加到侧栏，其他设备由用户打开。
+- 「我的设备」在其他设备下方列出已同步的项目，最近使用的在前，点击直接进入。没连接过的设备没有记录，不显示。
 - 打开其他设备：切到它的目标并连接，项目按「项目归位」同步到侧栏。「添加项目」连接后直接选择目录。
 - 账户设备的地址和授权随名单更新，侧栏和「远程连接」页都不提供编辑、忘记密码和删除，也不显示 Hub 内部域名。
 
@@ -225,15 +231,15 @@ export type AccountStatus = {
 
 - 只有桌面手机网关的 `/rpc` 提供。网页的 `/web/rpc` 和节点网关返回 `unknown_method`。
 - 配对设备 id 由网关按令牌认定，不取自请求参数。
-- 只有管理电脑可以签发。账户层的拒绝不使用 401，避免手机误判为配对失效。
+- 有账户密钥的电脑才能签发。账户层的拒绝不使用 401，避免手机误判为配对失效。
 - 不带 `accountId` 时按公钥沿用或新增手机成员。带 `accountId` 时只登记配对关系，不新增成员，账户不符或没有该成员返回 `not_found`。同一配对换了公钥时撤销旧身份。
 - 手机收到 `account.ready` 后，经当前配对连接重试加入。
 
 ### 配对与账户联动
 
-- 每台电脑记录手机成员对应的本机配对 id，最后登记的是正在使用的配对。普通电脑只登记，不签发成员。
+- 每台电脑记录手机成员对应的本机配对 id，最后登记的是正在使用的配对。没有账户密钥的电脑只登记，不签发成员。
 - 移除手机成员时解除它的全部配对。其他电脑收到名单后同样解除自己与它的配对。解除失败时保留记录，在名单变化、定时同步和启动时补做。
-- 在普通电脑上解除配对只影响这台电脑。在管理电脑上撤销配对时先解除配对，再处理账户。解除正在使用的配对把手机移出账户，解除更早的配对不影响账户。重新生成证书等于解除全部配对。账户处理失败不影响配对解除，向用户报告。
+- 没有账户密钥的电脑解除配对只影响自己。其他电脑撤销配对时先解除配对，再处理账户。解除正在使用的配对把手机移出账户，解除更早的配对不影响账户。重新生成证书等于解除全部配对。账户处理失败不影响配对解除，向用户报告。
 - 撤销时间晚于配对时间的手机不能凭旧配对重新加入，重新配对后可以。
 - 账户的串行队列会等待手机网关的队列。反向禁止：手机网关队列内不得调用账户服务，否则互相等待。
 

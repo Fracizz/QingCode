@@ -168,7 +168,7 @@ export async function startNodeGateway(options: NodeGatewayOptions) {
   })
 
   const applySettings = (): void => {
-    // 手机终端与电脑端一样默认关闭，由管理电脑下发开关。
+    // 手机终端与电脑端一样默认关闭，由电脑下发开关。
     const raw = prefs as { terminalEnabled?: unknown } | null
     gateway?.setTerminalEnabled(raw?.terminalEnabled === true)
   }
@@ -220,7 +220,7 @@ export async function startNodeGateway(options: NodeGatewayOptions) {
     },
     denied: async () => {
       hubState = 'revoked'
-      hubError = 'Hub 拒绝了这个节点的访问，请在管理电脑上重新添加'
+      hubError = 'Hub 拒绝了这个节点的访问，请在电脑上重新添加'
       report()
     },
   }).catch((error: unknown) => options.log('warn', `Hub 中继停止: ${error instanceof Error ? error.message : String(error)}`)) // i18n-ignore: 仅进日志

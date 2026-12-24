@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   ACCOUNT_ROOT_MEMBER_ID, mergeStatements, parseAccountStatements,
-  type AccountEnrollRequest, type AccountStatement, type NodeLink, type NodeProject, type NodeStatus,
+  type AccountEnrollRequest, type AccountKeyRequest, type AccountStatement, type NodeLink, type NodeProject, type NodeStatus,
 } from '@qn/protocol'
 import { loadOrCreateCert } from '../direct/listener'
 import {
@@ -360,14 +360,11 @@ export class NodeService {
         return this.exclusive(async () => ({ statements: this.mergeRoster(request.params.statements) }))
       case 'grant': {
         const { memberId } = request.params
-        const config = this.config!
-        const roster = this.merge(config.accountPublicKey, [this.store.readStatements()]).roster
-        if (memberId !== ACCOUNT_ROOT_MEMBER_ID && !roster.members.some((member) => member.id === memberId && member.kind === 'desktop')) {
-          throw new NodeError('forbidden', '该成员不能使用直连授权')
-        }
+        if (memberId !== ACCOUNT_ROOT_MEMBER_ID) this.requireDesktop(memberId)
         return { token: this.store.addGrant(memberId) }
       }
       case 'enroll':
+        if (request.params.request.kind === 'key') this.requireDesktop(request.params.request.memberId)
         return this.forwardEnroll(request.params.request)
       case 'links':
         return { links: this.links() }
@@ -376,12 +373,19 @@ export class NodeService {
     }
   }
 
-  private forwardEnroll(request: AccountEnrollRequest): Promise<unknown> {
+  private requireDesktop(memberId: string): void {
+    const { roster } = this.merge(this.config!.accountPublicKey, [this.store.readStatements()])
+    if (!roster.members.some((member) => member.id === memberId && member.kind === 'desktop')) {
+      throw new NodeError('forbidden', '该成员不能使用直连授权')
+    }
+  }
+
+  private forwardEnroll(request: AccountEnrollRequest | AccountKeyRequest): Promise<unknown> {
     const listener = this.listener
     if (listener === undefined) {
       throw this.store.readState().enrollHost
-        ? new NodeError('unavailable', '管理电脑上的 QingCode 未在运行，无法处理加入请求')
-        : new NodeError('forbidden', '请使用管理电脑生成的加入码')
+        ? new NodeError('unavailable', '对方电脑上的 QingCode 未在运行，请打开后重试')
+        : new NodeError('forbidden', '请使用电脑上「添加电脑」生成的加入链接')
     }
     if (this.enrolls.size >= ENROLL_LIMIT) throw new NodeError('unavailable', '加入请求过多，请稍后重试')
     const id = randomUUID()
@@ -392,7 +396,7 @@ export class NodeService {
       }
       const timer = setTimeout(() => {
         done()
-        reject(new NodeError('unavailable', '管理电脑处理加入请求超时'))
+        reject(new NodeError('unavailable', '对方电脑处理加入请求超时'))
       }, ENROLL_TIMEOUT_MS)
       this.enrolls.set(id, {
         client: listener,
@@ -400,7 +404,7 @@ export class NodeService {
         reject: (error) => { done(); reject(error) },
       })
       if (!this.options.send(listener, 'node.enroll.request', { id, request })) {
-        this.enrolls.get(id)?.reject(new NodeError('unavailable', '管理电脑上的 QingCode 未在运行，无法处理加入请求'))
+        this.enrolls.get(id)?.reject(new NodeError('unavailable', '对方电脑上的 QingCode 未在运行，请打开后重试'))
       }
     })
   }
@@ -414,14 +418,14 @@ export class NodeService {
       const error = isRecord(params.error) ? params.error : {}
       const code = typeof error.code === 'string' && ENROLL_CODES.has(error.code) ? error.code : 'unavailable'
       const message = typeof error.message === 'string' ? error.message.slice(0, 300) : ''
-      pending.reject(new NodeError(code, message || '管理电脑未能处理加入请求'))
+      pending.reject(new NodeError(code, message || '对方电脑未能处理加入请求'))
     }
     return { ok: true }
   }
 
   private failEnrolls(match: (pending: PendingEnroll) => boolean): void {
     for (const pending of [...this.enrolls.values()]) {
-      if (match(pending)) pending.reject(new NodeError('unavailable', '管理电脑上的 QingCode 未在运行，无法处理加入请求'))
+      if (match(pending)) pending.reject(new NodeError('unavailable', '对方电脑上的 QingCode 未在运行，请打开后重试'))
     }
   }
 

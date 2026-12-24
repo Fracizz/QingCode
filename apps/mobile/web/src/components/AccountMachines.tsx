@@ -156,8 +156,8 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
         <span data-state={live ?? undefined}><Smartphone size={16} aria-hidden /></span>
         <h2 className="qn-machines-title">{t('我的设备')}</h2>
       </div>
-      {removed ? <Note tone="warn" message={t('这台手机已被移出账户。需要继续使用时，请在管理电脑上重新生成加入码并扫码。')} />
-        : machines.length === 0 && <Note message={t('账户里还没有设备。请在管理电脑的「设置 → 远程访问 → 我的设备」中添加。')} />}
+      {removed ? <Note tone="warn" message={t('这台手机已被移出账户。需要继续使用时，请在电脑上重新生成加入码并扫码。')} />
+        : machines.length === 0 && <Note message={t('账户里还没有设备。请在电脑的「设置 → 远程访问 → 我的设备」中添加。')} />}
       {machines.map((device, index) => <MachineCard key={device.id} device={device} node={device.node!} only={machines.length === 1} onMenu={onMenu}
         passing={index < current ? live : null} last={index === machines.length - 1} />)}
     </div>
@@ -272,7 +272,7 @@ export function AccountEntry() {
         <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
       </button>
       {open && <Dialog title={t('退出账户')} onClose={() => { if (!leaving) setOpen(false) }}>
-        <p className="mb-4 text-sm text-qn-muted">{t('退出后，这台手机上的账户设备和缓存的对话会被移除。要彻底取消访问权限，还需在管理电脑上移除这台手机。')}</p>
+        <p className="mb-4 text-sm text-qn-muted">{t('退出后，这台手机上的账户设备和缓存的对话会被移除。要彻底取消访问权限，还需在电脑上移除这台手机。')}</p>
         {error && <div className="mb-3"><Note message={error} tone="error" /></div>}
         <div className="flex gap-2">
           <Button className="flex-1" disabled={leaving} onClick={() => setOpen(false)}>{t('取消')}</Button>

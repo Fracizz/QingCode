@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_MAX_PUBLIC_KEY_LENGTH, ACCOUNT_MAX_SIGNATURE_LENGTH, ACCOUNT_ROOT_MEMBER_ID,
   accountLoginMessage, isAccountMemberId, mergeStatements, parseAccountStatements,
-  type AccountChallengeResult, type AccountEnrollRequest, type AccountLoginResult, type AccountRoster,
+  type AccountChallengeResult, type AccountEnrollRequest, type AccountKeyRequest, type AccountLoginResult, type AccountRoster,
   type AccountRosterResult, type AccountStatement, type NodeLink,
 } from '@qn/protocol'
 import {
@@ -28,7 +28,7 @@ export type AccountRoutesOptions = {
   /** 交给 daemon 合并并落盘，返回合并后的名单。 */
   merge(statements: AccountStatement[]): Promise<AccountStatement[]>
   grant(memberId: string): Promise<string>
-  enroll(request: AccountEnrollRequest): Promise<unknown>
+  enroll(request: AccountEnrollRequest | AccountKeyRequest): Promise<unknown>
   /** 成员被撤销后断开它的事件流、队列和终端。 */
   disconnect(deviceId: string): void
   now?: () => number
@@ -100,6 +100,7 @@ export class AccountRoutes {
       : path === '/account/login' ? this.login
       : path === '/account/roster' ? this.roster
       : path === '/account/enroll' ? this.enroll
+      : path === '/account/key' ? this.key
       : null
     if (!route) return false
     if (req.method !== 'POST') {
@@ -146,7 +147,7 @@ export class AccountRoutes {
     await this.absorb(carried)
 
     const member = memberId === ACCOUNT_ROOT_MEMBER_ID
-      ? { name: '管理电脑', kind: 'desktop' as const, publicKey: this.options.accountPublicKey }
+      ? { name: '账户密钥', kind: 'desktop' as const, publicKey: this.options.accountPublicKey }
       : this.current.roster.members.find((item) => item.id === memberId)
     if (!member || member.kind === 'node' || !member.publicKey) throw revokedError()
     const message = accountLoginMessage({
@@ -168,14 +169,30 @@ export class AccountRoutes {
     } satisfies AccountLoginResult)
   }
 
-  private async roster(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  /** 令牌由成员签名登录换来，设备 id 就是成员 id。未通过时已经回复。 */
+  private async authenticate(req: IncomingMessage, res: ServerResponse): Promise<string | null> {
     const token = parseBearerToken(req.headers.authorization)
     const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
-    if (!device) {
-      req.resume()
-      sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+    if (device) return device.id
+    req.resume()
+    sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+    return null
+  }
+
+  /** 账户里的另一台电脑领取账户密钥。只认名单里的电脑，手机一律拒绝。 */
+  private async key(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const memberId = await this.authenticate(req, res)
+    if (!memberId) return
+    await this.body(req, SMALL_BODY)
+    if (!this.current.roster.members.some((member) => member.id === memberId && member.kind === 'desktop')) {
+      sendError(res, 403, 'forbidden', '只有账户里的电脑可以执行此操作')
       return
     }
+    await this.relay(res, { kind: 'key', memberId })
+  }
+
+  private async roster(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!await this.authenticate(req, res)) return
     const incoming = parseAccountStatements((await this.body(req, ROSTER_BODY)).statements)
     if (!incoming) throw invalid()
     await this.absorb(incoming)
@@ -199,6 +216,11 @@ export class AccountRoutes {
     }
     const request = parseEnrollRequest(await this.body(req, SMALL_BODY))
     if (!request) throw invalid()
+    await this.relay(res, request, () => { if (limited) this.recordFailure(ip) })
+  }
+
+  /** 交给这台机器上的桌面处理并转回结果。 */
+  private async relay(res: ServerResponse, request: AccountEnrollRequest | AccountKeyRequest, onInvalidCode?: () => void): Promise<void> {
     if (this.enrolling >= ENROLL_CONCURRENCY) {
       sendError(res, 503, 'unavailable', '加入请求过多，请稍后重试')
       return
@@ -210,14 +232,14 @@ export class AccountRoutes {
       const code = (error as { code?: unknown } | null)?.code
       const message = error instanceof Error ? error.message : ''
       if (code === 'invalid_code') {
-        if (limited) this.recordFailure(ip)
+        onInvalidCode?.()
         sendError(res, 401, 'invalid_code', message || '加入码无效或已过期')
       } else if (code === 'forbidden') {
-        sendError(res, 403, 'forbidden', message || '请使用管理电脑生成的加入码')
+        sendError(res, 403, 'forbidden', message || '请使用电脑上「添加电脑」生成的加入链接')
       } else if (code === 'invalid_params') {
         sendError(res, 400, 'invalid_params', message || '账户请求格式不正确')
       } else {
-        sendError(res, 503, 'unavailable', message || '管理电脑未能处理加入请求')
+        sendError(res, 503, 'unavailable', message || '对方电脑未能处理加入请求')
       }
     } finally {
       this.enrolling--

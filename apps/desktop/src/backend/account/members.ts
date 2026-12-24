@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { encodeWebQr } from '@qn/codex-client'
 import {
   ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_RECOVERY_PREFIX, encodeAccountInvite, parseAccountInvite, parseStatementBody,
-  type AccountEnrollRequest, type AccountEnrollResult, type AccountInvite, type AccountMember,
+  type AccountEnrollRequest, type AccountEnrollResult, type AccountInvite, type AccountKeyRequest, type AccountKeyResult, type AccountMember,
   type AccountStatement, type NodeEnableParams, type NodeStatus,
 } from '@qn/protocol'
 import type { AccountAutoCreateResult, AccountInviteInfo } from '../../shared/backendApi'
@@ -12,13 +12,14 @@ import {
   accountIdOf, accountPublicKeyOf, decodeRecoveryCode, encodeRecoveryCode, generateAccountKeyPair,
   isAccountPublicKey, newAccountMemberId,
 } from '../../../../../packages/server/src/account/crypto'
-import type { Account, AccountCore, AccountHubAccess } from './core'
+import { KEY_PENDING_MESSAGE, type Account, type AccountCore, type AccountHubAccess } from './core'
 import { nodeEnroll, nodeProbe } from './nodeClient'
 import { mergeAccount, renameMember, signMember, signRevoke } from './roster'
 import type { AccountKeys } from './store'
 import type { AccountSync } from './sync'
 
-export const INVITE_TTL_MS = 5 * 60_000
+/** 常见做法是在公司复制、回家再粘贴，几分钟不够用。 */
+export const INVITE_TTL_MS = 24 * 60 * 60_000
 const HEX64 = /^[0-9a-f]{64}$/
 
 type Prepared = { fingerprint: string; hostname: string; platform: string }
@@ -27,6 +28,15 @@ const displayName = (value: string): string =>
   value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, ACCOUNT_MAX_NAME_LENGTH) || 'QingCode'
 
 const digestOf = (value: string) => createHash('sha256').update(value).digest()
+
+/** 收到的私钥必须与账户公钥成对，否则当作没有。 */
+function matchingKey(publicKey: string, privateKey: string | undefined): string | undefined {
+  try {
+    return privateKey !== undefined && accountPublicKeyOf(privateKey) === publicKey ? privateKey : undefined
+  } catch {
+    return undefined
+  }
+}
 
 function newMemberKeys(): AccountKeys['member'] {
   return { id: newAccountMemberId(), ...generateAccountKeyPair() }
@@ -43,8 +53,6 @@ function parseEnrollRequest(value: unknown): AccountEnrollRequest | null {
 }
 
 export class AccountMembers {
-  private pending: { code: string; expiresAt: number } | null = null
-
   constructor(private readonly core: AccountCore, private readonly sync: AccountSync) {}
 
   private async hubAccount(): Promise<{ hub: AccountHubAccess; address: NonNullable<ReturnType<AccountHubAccess['accountHub']>> }> {
@@ -136,7 +144,7 @@ export class AccountMembers {
 
   async join(code: string, autostart: boolean): Promise<void> {
     const joined = await this.core.current()
-    if (joined && !joined.manager && code.startsWith(ACCOUNT_RECOVERY_PREFIX)) return this.promote(joined, code)
+    if (joined && !joined.keys.privateKey && code.startsWith(ACCOUNT_RECOVERY_PREFIX)) return this.restoreKey(joined, code)
     await this.requireNone()
     const invite = parseAccountInvite(code)
     if (invite) return this.joinByInvite(invite, autostart)
@@ -181,8 +189,10 @@ export class AccountMembers {
       accountPublicKey: enrolled.accountPublicKey, memberId: node.memberId, name: displayName(prepared.hostname),
       hub: node.hub, device: node.device, secret: node.secret, statements, autostart,
     }
+    const privateKey = matchingKey(enrolled.accountPublicKey, enrolled.accountPrivateKey)
     await core.store.writeKeys({
       publicKey: enrolled.accountPublicKey,
+      ...(privateKey ? { privateKey } : {}),
       member: { ...member, id: enrolled.memberId },
       ...(enable ? { pendingEnable: enable } : {}),
     })
@@ -197,8 +207,29 @@ export class AccountMembers {
     await this.enablePending()
   }
 
-  /** 已在账户里的电脑用恢复码成为管理电脑，身份、节点和连接都不变。 */
-  private async promote(account: Account, code: string): Promise<void> {
+  /**
+   * 早先版本加入的电脑没有账户密钥，向账户里的其他电脑领取。
+   * 对方要是新版并开着 QingCode，领不到就等下一轮。
+   */
+  async claimKey(): Promise<boolean> {
+    const { core } = this
+    const account = await core.current()
+    if (!account || account.keys.privateKey) return false
+    const { publicKey } = account.keys
+    const computers = account.roster.members.filter((member) =>
+      member.kind === 'node' && member.id !== account.state.localNodeId && core.desktopIdOf(account, member))
+    for (const node of computers) {
+      const privateKey = matchingKey(publicKey, await this.sync.accountKey(node).catch(() => undefined))
+      if (!privateKey) continue
+      // 期间可能换了账户。
+      await core.store.updateKeys((keys) => keys.publicKey === publicKey ? { ...keys, privateKey } : keys)
+      return true
+    }
+    return false
+  }
+
+  /** 能发放账户密钥的电脑都不在了时，用恢复码补上，身份、节点和连接都不变。 */
+  private async restoreKey(account: Account, code: string): Promise<void> {
     const recovered = decodeRecoveryCode(code)
     if (!recovered) throw new RouterError('invalid_params', '恢复码无效，请检查是否抄写完整')
     if (accountIdOf(recovered.publicKey) !== account.accountId) {
@@ -227,7 +258,7 @@ export class AccountMembers {
     }
   }
 
-  /** 用恢复码成为管理电脑。名单不在恢复码里，从 Hub 上属于本账户的节点收回。 */
+  /** 用恢复码接管账户。名单不在恢复码里，从 Hub 上属于本账户的节点收回。 */
   private async recover(code: string, autostart: boolean): Promise<void> {
     const { core } = this
     const account = decodeRecoveryCode(code)
@@ -282,7 +313,7 @@ export class AccountMembers {
   /** 用本机的 Hub 登录为机器登记设备，只把设备密钥交给目标机。 */
   async enableNode(targetId: string, autostart: boolean): Promise<void> {
     const { core } = this
-    const account = await core.requireManager()
+    const account = await core.requireKey()
     const status = await this.status(targetId)
     if (status.enabled && status.accountId && status.accountId !== account.accountId) {
       throw new RouterError('invalid_params', '该设备已加入其他账户，请先在原账户中停用')
@@ -356,9 +387,10 @@ export class AccountMembers {
     })
   }
 
-  async invite(): Promise<AccountInviteInfo> {
+  /** 还没用过的链接继续有效，避免再次打开页面就让已经发出去的那份失效。 */
+  async invite(renew: boolean): Promise<AccountInviteInfo> {
     const { core } = this
-    const account = await core.requireManager()
+    const account = await core.requireKey()
     await core.connectLocal()
     const status = await this.status('local')
     const node = core.member(account, account.state.localNodeId)
@@ -367,9 +399,12 @@ export class AccountMembers {
       throw new RouterError('not_connected', '请先在本机启用节点并等待它运行')
     }
     await this.listen()
-    const code = randomBytes(16).toString('base64url')
-    const expiresAt = core.deps.now() + INVITE_TTL_MS
-    this.pending = { code, expiresAt }
+    const now = core.deps.now()
+    const saved = account.keys.invite
+    const pending = !renew && saved && saved.expiresAt > now ? saved
+      : { code: randomBytes(16).toString('base64url'), expiresAt: now + INVITE_TTL_MS }
+    if (pending !== saved) await core.store.updateKeys((keys) => ({ ...keys, invite: pending }))
+    const { code, expiresAt } = pending
     const invite: AccountInvite = {
       host: route.host, port: route.port, fp: node.fingerprint, name: node.name, code,
     }
@@ -396,18 +431,26 @@ export class AccountMembers {
       this.core.deps.targets.requestAdmin('local', 'node.enroll.reply', { id, ...body })
     const reject = (code: 'invalid_code' | 'unavailable', message: string) => reply({ ok: false, error: { code, message } })
     const account = await this.core.current()
+    const claim = event.request as Partial<AccountKeyRequest> | null
+    if (claim?.kind === 'key') {
+      const privateKey = account?.keys.privateKey
+      if (!account || !privateKey || this.core.member(account, claim.memberId)?.kind !== 'desktop') {
+        await reject('unavailable', KEY_PENDING_MESSAGE)
+      } else await reply({ ok: true, result: { accountPrivateKey: privateKey } satisfies AccountKeyResult })
+      return
+    }
     const request = parseEnrollRequest(event.request)
-    const pending = this.pending
+    const pending = account?.keys.invite
     if (!account?.keys.privateKey || !request || !pending || this.core.deps.now() > pending.expiresAt ||
         !timingSafeEqual(digestOf(request.code), digestOf(pending.code))) {
       await reject('invalid_code', '加入码无效或已过期')
       return
     }
     // 单次使用：后续步骤失败也要重新生成。
-    this.pending = null
-    const manager = { ...account, privateKey: account.keys.privateKey }
+    await this.core.store.updateKeys(({ invite: _used, ...keys }) => keys)
+    const signer = { ...account, privateKey: account.keys.privateKey }
     const memberId = newAccountMemberId()
-    const statements = [signMember(manager.privateKey, manager.keys.publicKey, {
+    const statements = [signMember(signer.privateKey, signer.keys.publicKey, {
       id: memberId, kind: request.kind, name: displayName(request.name), publicKey: request.publicKey,
     }, this.core.deps.now())]
     let registered: { hub: AccountHubAccess; deviceId: string; memberId: string; fingerprint: string } | undefined
@@ -420,14 +463,15 @@ export class AccountMembers {
         })
         const nodeId = newAccountMemberId()
         registered = { hub, deviceId: device.id, memberId: nodeId, fingerprint: request.node.fingerprint }
-        statements.push(this.nodeStatement(manager, nodeId, {
+        statements.push(this.nodeStatement(signer, nodeId, {
           fingerprint: request.node.fingerprint, hostname: request.node.name, platform: request.node.platform,
-        }, device, memberId), ...this.replaced(manager, request.node.fingerprint))
+        }, device, memberId), ...this.replaced(signer, request.node.fingerprint))
         node = { memberId: nodeId, hub: address, device: { id: device.id, host: device.host, port: device.port }, secret }
       }
       const result: AccountEnrollResult = {
-        accountPublicKey: manager.keys.publicKey, memberId,
-        statements: mergeAccount(manager.keys.publicKey, manager.state.statements, statements).statements,
+        accountPublicKey: signer.keys.publicKey, memberId,
+        statements: mergeAccount(signer.keys.publicKey, signer.state.statements, statements).statements,
+        ...(request.kind === 'desktop' ? { accountPrivateKey: signer.privateKey } : {}),
         ...(node ? { node } : {}),
       }
       await reply({ ok: true, result })
@@ -464,7 +508,7 @@ export class AccountMembers {
     const privateKey = account.keys.privateKey
     if (!privateKey) {
       // 不能签发成员。手机已在账户里时登记配对，它被移出账户后这条配对也随之解除。
-      if (!existing || input.accountId === undefined) throw new RouterError('forbidden', '只有管理电脑可以执行此操作')
+      if (!existing || input.accountId === undefined) throw new RouterError('forbidden', KEY_PENDING_MESSAGE)
       await core.store.updateState((state) => {
         state.phones[existing.id] = [...(state.phones[existing.id] ?? []).filter((id) => id !== input.deviceId), input.deviceId]
       })
@@ -504,7 +548,7 @@ export class AccountMembers {
     return Math.max(-Infinity, ...bodies.flatMap((body) => body?.type === 'revoke' && ids.has(body.id) ? [body.seq] : []))
   }
 
-  /** 已撤销的手机同时解除配对，否则它仍能经这台电脑访问。撤销可能来自另一台管理电脑。 */
+  /** 已撤销的手机同时解除配对，否则它仍能经这台电脑访问。撤销可能来自另一台电脑。 */
   async dropRevokedPhones(): Promise<void> {
     const { core } = this
     const account = await core.current()
@@ -522,8 +566,8 @@ export class AccountMembers {
     const account = await core.current()
     if (!account) return
     for (const [memberId, devices] of Object.entries(account.state.phones)) {
-      // 只有管理电脑能移出成员，其他电脑只解除与自己的配对。
-      if (account.manager && deviceIds.includes(devices.at(-1)!) && core.member(account, memberId)) await this.removeMember(memberId)
+      // 还没有账户密钥时移不出成员，只解除与自己的配对。
+      if (account.keys.privateKey && deviceIds.includes(devices.at(-1)!) && core.member(account, memberId)) await this.removeMember(memberId)
     }
     await core.store.updateState((state) => {
       for (const [memberId, devices] of Object.entries(state.phones)) {
@@ -535,11 +579,11 @@ export class AccountMembers {
   }
 
   async recoveryCode(): Promise<{ code: string }> {
-    return { code: encodeRecoveryCode((await this.core.requireManager()).privateKey) }
+    return { code: encodeRecoveryCode((await this.core.requireKey()).privateKey) }
   }
 
   async addMachine(targetId: string, autostart: boolean): Promise<void> {
-    await this.core.requireManager()
+    await this.core.requireKey()
     const target = (await this.core.targets()).find((item) => item.id === targetId)
     if (!target) throw new RouterError('not_found', '目标不存在')
     if (target.kind === 'direct') throw new RouterError('invalid_params', '请用本机或 SSH 连接把设备加入账户')
@@ -550,7 +594,7 @@ export class AccountMembers {
   /** 重新签发成员声明，新名称随名单同步到各处。电脑在名单里有客户端和节点两个身份，一起改。 */
   async rename(memberId: string, name: string): Promise<void> {
     const { core } = this
-    const account = await core.requireManager()
+    const account = await core.requireKey()
     const member = core.member(account, memberId)
     if (!member) throw new RouterError('not_found', '账户中没有这个成员')
     const next = displayName(name)
@@ -564,7 +608,7 @@ export class AccountMembers {
   /** 移除一台设备。电脑的客户端和节点身份一起撤销，否则它仍能访问账户里的其他设备。 */
   async removeMember(memberId: string): Promise<void> {
     const { core } = this
-    const account = await core.requireManager()
+    const account = await core.requireKey()
     const member = core.member(account, memberId)
     if (!member) throw new RouterError('not_found', '账户中没有这个成员')
     if (member.id === account.keys.member.id) throw new RouterError('invalid_params', '移除本机请使用「退出账户」')
@@ -588,7 +632,8 @@ export class AccountMembers {
     for (const node of nodes) {
       const hub = await core.deps.hub()
       try {
-        const device = account.state.devices[node.id] ??
+        // 这台电脑没登录 Hub 时登记留在 Hub 上。名单已经撤销了它，凭登记什么也连不上。
+        const device = !hub.accountHub() ? undefined : account.state.devices[node.id] ??
           (await hub.devices()).find((item) => item.fingerprint === node.fingerprint)?.id
         if (device) await hub.revoke(device)
       } catch (error) {
@@ -627,7 +672,6 @@ export class AccountMembers {
       if (account) throw error
     }
     if (enabled) await core.deps.targets.requestAdmin('local', 'node.disable')
-    this.pending = null
     if (account) {
       const own = account.roster.members.filter((member) =>
         member.id === account.keys.member.id || member.id === account.state.localNodeId)
@@ -654,7 +698,6 @@ export class AccountMembers {
 
   /** 清掉本机的账户数据和自动添加的连接。 */
   async forget(): Promise<void> {
-    this.pending = null
     this.core.generation++
     await this.core.store.clear()
     this.core.onRosterChanged()

@@ -199,16 +199,22 @@ With an account, your phones and computers connect straight to the device that h
 1. Sign in to a Hub on your main computer. QingCode creates the account automatically and brings this computer online after system sign-in. If the Hub already has an account, or some computers are offline and it can't tell, no account is created. Follow the prompt to join or create one yourself.
 2. Add a server: connect to the SSH host in QingCode, then select **Add to account** under **Servers you can add**. With several hosts connected, select **Add all**. Hosts must be able to reach the Hub, and they start automatically on boot once added.
 3. Add a phone: select **Add phone** and scan the code. It joins the account once paired. Android phones already paired with this computer also join automatically when they connect.
-4. Add another computer: select **Add computer**, copy the join link, and paste it in **My devices** on that computer. It doesn't need to sign in to the Hub.
+4. Add another computer: select **Add computer**, copy the join link, and paste it in **My devices** on that computer. It doesn't need to sign in to the Hub. The link is valid for 24 hours and works once.
 5. On the phone's connections page, tap any project under **My devices** to open it. On the chats or projects page, tap a device name at the top to switch. To use terminals from the phone, allow them first on the computer under **My devices**.
 
 The graph at the top of **My devices** shows which phones and computers are connected to each device, and whether they connect directly or through the Hub.
 
-**Use projects on another computer or server.** Select **Open** next to the device. It appears in the sidebar with its existing projects, and sessions show the same content and status as on that device. To use a new folder, select **Add project** in its **⋯** menu. Any computer in the account can do this without SSH setup.
+**Use your work computer's projects at home.**
 
-**Manage from two main computers.** View the recovery code under **Account management** on the first computer. On the second, select **Make managing computer** and paste it. Once the second computer signs in to the Hub, it can add its own servers to the account, and the first computer can use them right away.
+1. On the work computer, select **Add computer**, copy the join link, and send it to yourself. Leave that computer on with QingCode open.
+2. Install QingCode on the home computer, open **My devices**, and paste the link. The work computer and its projects appear in the sidebar, with the same sessions and status you see at work and no SSH setup.
+3. From then on, select a project name under the work computer to open it. To use a new folder, select **Add project** in its **⋯** menu. Once joined, the work computer only needs to be on and connected. The QingCode window can be closed.
 
-Agents still sign in separately on each device. Only the managing computer can add or remove members, so save its recovery code offline. Removing a phone also unpairs it from the computers in the account. A phone that leaves the account is not added back automatically. Pair it again to rejoin. Phones and browsers marked **This computer only** are not in the account. Safari is not supported.
+It works the other way round too. For servers in the account, select **Open**. Both computers share one project list, so removing a project at home also removes it from the list at work. Files are not affected.
+
+Agents still sign in separately on each device. All computers in the account are equal and can add, rename, and remove devices. A computer must be signed in to the Hub before you add phones or servers from it. Computers that joined with 0.0.13-beta.28 or earlier get these actions automatically once both sides are updated and open.
+
+View the recovery code under **Account management** and save it offline. It recovers the account if every computer is broken or lost. If a computer is lost, removing it is not enough. Leave the account and create a new one. Removing a phone also unpairs it from the computers in the account. A phone that leaves the account is not added back automatically. Pair it again to rejoin. Phones and browsers marked **This computer only** are not in the account. Safari is not supported.
 
 ### Pair directly
 

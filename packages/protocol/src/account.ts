@@ -27,7 +27,7 @@ export type AccountStatementBody =
   | { v: 1; account: string; type: 'revoke'; id: string; seq: number }
 export type AccountRoster = { members: AccountMember[]; revoked: string[] }
 
-/** 直接用账户密钥登录时的保留成员 id，仅供管理电脑使用，不出现在声明里。 */
+/** 直接用账户密钥登录时的保留成员 id，不出现在声明里。 */
 export const ACCOUNT_ROOT_MEMBER_ID = 'root'
 export const ACCOUNT_MAX_STATEMENTS = 512
 export const ACCOUNT_MAX_PAYLOAD_BYTES = 4096
@@ -287,7 +287,12 @@ export type AccountEnrollResult = {
   /** 只在经配对连接加入时返回：应答的电脑自己对应哪个节点，手机据此把两条连接合并显示 */
   localNodeId?: string
   node?: { memberId: string; hub: AccountHub; device: AccountHubDevice; secret: string }
+  /** 只发给电脑：账户里的电脑地位相同，都能添加和移除设备 */
+  accountPrivateKey?: string
 }
+/** 早先没拿到账户密钥的电脑向另一台电脑领取。memberId 由节点按登录令牌认定，不取自请求内容 */
+export type AccountKeyRequest = { kind: 'key'; memberId: string }
+export type AccountKeyResult = { accountPrivateKey: string }
 export type AccountChallengeResult = { nonce: string }
 export type AccountLoginRequest = {
   memberId: string
@@ -363,7 +368,7 @@ export type NodeEnrollReplyParams = {
   error?: { code: string; message: string }
 }
 /** evt `node.enroll.request`，只发给声明过监听的 ipc 会话。 */
-export type NodeEnrollRequestEvent = { id: string; request: AccountEnrollRequest }
+export type NodeEnrollRequestEvent = { id: string; request: AccountEnrollRequest | AccountKeyRequest }
 /** evt `node.projects.changed` */
 export type NodeProjectsChangedEvent = { projects: NodeProject[] }
 

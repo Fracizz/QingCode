@@ -243,10 +243,10 @@ async function login(conn: Connection): Promise<string> {
         await markRemoved()
         throw new NativeRequestError(t('这台手机已被移出账户，请重新加入。'), 'unauthorized')
       }
-      throw new NativeRequestError(t('这台设备拒绝了登录，请在管理电脑上检查账户。'), 'unauthorized')
+      throw new NativeRequestError(t('这台设备拒绝了登录，请在电脑上检查账户。'), 'unauthorized')
     }
     if (code === 'storage') throw new NativeRequestError(t('本机的账户密钥已失效，请退出账户后重新加入。'), 'unauthorized')
-    if (code === 'account_denied') throw new NativeRequestError(t('这台设备拒绝了登录，请在管理电脑上检查账户。'), 'unauthorized')
+    if (code === 'account_denied') throw new NativeRequestError(t('这台设备拒绝了登录，请在电脑上检查账户。'), 'unauthorized')
     throw err
   }
 }
@@ -267,7 +267,7 @@ async function token(conn: Connection, stale?: string): Promise<string> {
 
 setAccountAuth({ token })
 
-/** 与节点互换名单，让撤销和新机器在不经过管理电脑时也能传开。 */
+/** 与节点互换名单，让撤销和新机器在不经过电脑时也能传开。 */
 export async function syncRoster(conn: Connection, force = false): Promise<void> {
   const nodeId = conn.accountNode
   if (!nodeId || !account || account.removed) return
@@ -286,7 +286,7 @@ export async function syncRoster(conn: Connection, force = false): Promise<void>
 
 export async function joinAccount(link: string): Promise<void> {
   const invite = parseAccountInvite(link)
-  if (!invite) throw new NativeRequestError(t('加入链接无效，请在管理电脑上重新生成。'), 'invalid')
+  if (!invite) throw new NativeRequestError(t('加入链接无效，请在电脑上重新生成。'), 'invalid')
   await loadAccount()
   if (account && !account.removed) {
     // 配对后可能已经自动加入，再扫同一账户的加入码时直接沿用。
@@ -313,7 +313,7 @@ async function adoptAccount(result: Enrolled, publicKey: string): Promise<void> 
   // 账户 id 取自本机成员声明。它由账户密钥签名，与加入链接固定的证书一起保证来源。
   const own = valid.map((item) => parseStatementBody(item.payload))
     .find((body) => body?.type === 'member' && body.member.id === result.memberId && body.member.publicKey === publicKey)
-  if (!own) throw new NativeRequestError(t('账户签名校验失败，请在管理电脑上重新生成加入码。'), 'invalid')
+  if (!own) throw new NativeRequestError(t('账户签名校验失败，请在电脑上重新生成加入码。'), 'invalid')
   accountEpoch += 1
   logins.clear()
   rosterSyncedAt.clear()
@@ -385,7 +385,7 @@ async function linkNode(conn: Connection, value: unknown): Promise<void> {
   await applyRoster()
 }
 
-/** 退出只清除本机。管理电脑上仍会列出这台手机，需要在那边移除。 */
+/** 退出只清除本机。电脑上仍会列出这台手机，需要在那边移除。 */
 export async function leaveAccount(): Promise<void> {
   await loadAccount()
   await getGateway().storageSet(STORAGE_DECLINED, JSON.stringify(

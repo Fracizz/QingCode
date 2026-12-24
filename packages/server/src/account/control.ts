@@ -1,6 +1,6 @@
 // daemon 与节点网关子进程之间的私有通道（child_process IPC）。
 // 账户名单、直连授权和加入请求只在这里流转，不作为 daemon RPC 暴露。
-import type { AccountEnrollRequest, AccountHub, AccountHubDevice, AccountStatement, NodeLink, NodeStatus } from '@qn/protocol'
+import type { AccountEnrollRequest, AccountHub, AccountHubDevice, AccountKeyRequest, AccountStatement, NodeLink, NodeStatus } from '@qn/protocol'
 
 /** 网关连 daemon 时的客户端名：它没有界面，界面提醒不计入送达数。 */
 export const NODE_GATEWAY_CLIENT = 'qingcode-next-node'
@@ -28,7 +28,7 @@ export type NodeGatewayRequest =
   | { method: 'roster.merge'; params: { statements: AccountStatement[] } }
   /** 为 desktop 成员或 root 签发一枚直连授权 */
   | { method: 'grant'; params: { memberId: string } }
-  | { method: 'enroll'; params: { request: AccountEnrollRequest } }
+  | { method: 'enroll'; params: { request: AccountEnrollRequest | AccountKeyRequest } }
   /** 手机与直连电脑合并后的在线成员 */
   | { method: 'links'; params: Record<string, never> }
 

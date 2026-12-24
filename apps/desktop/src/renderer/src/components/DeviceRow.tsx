@@ -31,7 +31,7 @@ export function RenameForm({ name, busy, onSave, onCancel }: { name: string; bus
 }
 
 /** 设备列表的一行：状态跟随名称，右侧只留操作。confirm 显示在行内下方，说明后果并确认。 */
-export function DeviceRow({ icon: Icon, name, badge, detail, editor, menu, confirm, children }: {
+export function DeviceRow({ icon: Icon, name, badge, detail, editor, menu, footer, confirm, children }: {
   icon: LucideIcon
   name: string
   badge?: ReactNode
@@ -40,6 +40,8 @@ export function DeviceRow({ icon: Icon, name, badge, detail, editor, menu, confi
   editor?: ReactNode
   /** 收进「更多操作」的菜单项 */
   menu?: ReactNode
+  /** 显示在这一行下方的附加内容 */
+  footer?: ReactNode
   confirm?: ReactNode
   children?: ReactNode
 }) {
@@ -70,6 +72,7 @@ export function DeviceRow({ icon: Icon, name, badge, detail, editor, menu, confi
           </Menu>
         )}
       </div>
+      {footer}
       {confirm}
     </li>
   )

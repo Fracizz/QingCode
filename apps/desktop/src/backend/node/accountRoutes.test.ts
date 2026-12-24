@@ -4,9 +4,9 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { accountLoginMessage } from '@qn/protocol'
+import { accountLoginMessage, type AccountMemberKind } from '@qn/protocol'
 import {
-  accountIdOf, generateAccountKeyPair, newAccountMemberId, signAccountData,
+  accountIdOf, generateAccountKeyPair, newAccountMemberId, signAccountData, signAccountStatement,
 } from '../../../../../packages/server/src/account/crypto'
 import { sendError } from '../mobile/gatewayHttp'
 import { DeviceStore } from '../mobile/pairing'
@@ -24,7 +24,7 @@ beforeAll(async () => {
   const routes = new AccountRoutes({
     accountPublicKey: account.publicKey, memberId: newAccountMemberId(), name: 'node', fingerprint: 'a'.repeat(64),
     devices: new DeviceStore(join(root, 'devices.json')), statements: [], lan: () => [], links: async () => [],
-    merge: async (statements) => statements, grant: async () => 'grant', enroll: async () => ({}),
+    merge: async (statements) => statements, grant: async () => 'grant', enroll: async (request) => ({ request }),
     disconnect() {}, now: () => now,
   })
   server.on('request', (req, res) => {
@@ -41,8 +41,8 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-const post = async (path: string, body: object) => {
-  const response = await fetch(url + path, { method: 'POST', body: JSON.stringify(body) })
+const post = async (path: string, body: object, token?: string) => {
+  const response = await fetch(url + path, { method: 'POST', body: JSON.stringify(body), headers: token ? { Authorization: `Bearer ${token}` } : {} })
   return { status: response.status, body: await response.json() as Record<string, any> }
 }
 
@@ -57,6 +57,26 @@ async function signedLogin() {
 it('账户密钥登录拿到令牌和直连授权', async () => {
   expect(await post('/account/login', await signedLogin()))
     .toMatchObject({ status: 200, body: { directToken: 'grant', desktopName: 'node' } })
+})
+
+it('账户密钥只转交名单里的电脑领取，成员按令牌认定', async () => {
+  const accountId = accountIdOf(account.publicKey)
+  const login = async (kind: AccountMemberKind) => {
+    const id = newAccountMemberId()
+    const key = generateAccountKeyPair()
+    const statements = [signAccountStatement(account.privateKey, {
+      v: 1, account: accountId, type: 'member', member: { id, kind, name: kind, publicKey: key.publicKey, seq: 1, addedAt: 1 },
+    })]
+    const { nonce } = (await post('/account/challenge', { memberId: id })).body
+    const signature = signAccountData(key.privateKey, accountLoginMessage({ accountId, fingerprint: 'a'.repeat(64), memberId: id, nonce }))
+    return { id, token: (await post('/account/login', { memberId: id, nonce, signature, statements })).body.token as string }
+  }
+  const desktop = await login('desktop')
+  expect(await post('/account/key', { memberId: 'other' }, desktop.token))
+    .toEqual({ status: 200, body: { request: { kind: 'key', memberId: desktop.id } } })
+  expect((await post('/account/key', {}, (await login('phone')).token)).status).toBe(403)
+  expect((await post('/account/key', {}, (await post('/account/login', await signedLogin())).body.token)).status).toBe(403)
+  expect((await post('/account/key', {})).status).toBe(401)
 })
 
 it('nonce 过期后拒绝', async () => {
