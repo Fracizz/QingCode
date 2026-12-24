@@ -9,13 +9,23 @@ const TILE = 'M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 5
 const RING = 'M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z'
 const CURSOR = { x: 278, y: 336.6, width: 165, height: 57.2, rx: 12 }
 
-/** 圆环颜色：[离光标条的距离, 颜色]。光标条是唯一光源，越近越亮。 */
+/** 圆环颜色：[离光标条的距离, 颜色]。明暗以光标条为光源，越近越亮。 */
 const RING_LIGHT: ReadonlyArray<readonly [number, string]> = [
   [0, '#F2FFFC'],
   [0.13, '#B4FBEB'],
   [0.34, '#74EDD7'],
   [0.62, '#52D3BC'],
   [1, '#45BFAB'],
+]
+
+/** 圆环外的微弱光晕，与圆环同心：[离圆心的距离, 不透明度]。 */
+const HALO: ReadonlyArray<readonly [number, number]> = [
+  [0, 0.06],
+  [0.275, 0.1],
+  [0.443, 0.15],
+  [0.62, 0.095],
+  [0.8, 0.04],
+  [1, 0],
 ]
 
 /** 圆环内侧的浅色细边：外圈左上受光、往右下淡出，内圈只留很弱的一点。stops 为 [位置, 不透明度]。 */
@@ -55,6 +65,9 @@ function DetailedMark() {
         <radialGradient id={id} cx="318" cy="352" r="330" gradientUnits="userSpaceOnUse">
           {RING_LIGHT.map(([offset, color]) => <stop key={offset} offset={offset} stopColor={color} />)}
         </radialGradient>
+        <radialGradient id={`${id}-halo`} cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
+          {HALO.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#2FD9BC" stopOpacity={opacity} />)}
+        </radialGradient>
         {EDGES.map(({ name, stops }) => (
           <linearGradient key={name} id={`${id}-${name}`} x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
             {stops.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#E2FFF8" stopOpacity={opacity} />)}
@@ -62,6 +75,7 @@ function DetailedMark() {
         ))}
       </defs>
       <path fill="#0B0F12" d={TILE} />
+      <path fill={`url(#${id}-halo)`} d={TILE} />
       <path fill={`url(#${id})`} d={RING} />
       {EDGES.map(({ name, d }) => <path key={name} stroke={`url(#${id}-${name})`} strokeWidth="3.5" d={d} />)}
       <rect {...CURSOR} fill="#FFFFFF" />

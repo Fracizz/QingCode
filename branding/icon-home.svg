@@ -10,6 +10,14 @@
       <stop offset="0.62" stop-color="#52D3BC"/>
       <stop offset="1" stop-color="#45BFAB"/>
     </radialGradient>
+    <radialGradient id="halo" cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2FD9BC" stop-opacity="0.06"/>
+      <stop offset="0.275" stop-color="#2FD9BC" stop-opacity="0.1"/>
+      <stop offset="0.443" stop-color="#2FD9BC" stop-opacity="0.15"/>
+      <stop offset="0.62" stop-color="#2FD9BC" stop-opacity="0.095"/>
+      <stop offset="0.8" stop-color="#2FD9BC" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#2FD9BC" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="edge-outer" x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#E2FFF8" stop-opacity="0.8"/>
       <stop offset="0.45" stop-color="#E2FFF8" stop-opacity="0.38"/>
@@ -23,6 +31,7 @@
   </defs>
   <rect width="512" height="512" fill="#0B0F12"/>
   <g transform="translate(256 256) scale(0.88) translate(-263.7 -246.2)">
+    <circle cx="243.9" cy="246.4" r="360" fill="url(#halo)"/>
     <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
     <path stroke="url(#edge-outer)" stroke-width="3.5" d="M256 403.69A157.75 157.75 0 1 1 386.15 314.6"/>
     <path stroke="url(#edge-inner)" stroke-width="3.5" d="M256 346.42A100.75 100.75 0 1 1 318.06 314.6"/>

@@ -58,8 +58,14 @@ function svgForSize(svg, size) {
     })
 }
 
+// 32px 以下光晕只会让圆环边缘发虚，直接去掉。
+const HALO_MIN_SIZE = 32
+const HALO_LAYER = '<use href="#tile" fill="url(#halo)"/>'
+if (!desktopSvg.includes(HALO_LAYER)) throw new Error('icon-desktop.svg 里找不到光晕图层，请同步 HALO_LAYER')
+
 async function render(win, svg, size) {
-  const html = `<html><body style="margin:0;background:transparent">${svgForSize(svg, size)}</body></html>`
+  const source = size < HALO_MIN_SIZE ? svg.replace(HALO_LAYER, '') : svg
+  const html = `<html><body style="margin:0;background:transparent">${svgForSize(source, size)}</body></html>`
   await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
   win.setContentSize(size, size)
   await new Promise((r) => setTimeout(r, 150))

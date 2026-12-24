@@ -219,6 +219,7 @@ html { touch-action: pan-x pan-y; }
 .qn-splash-ring-mid { stop-color: var(--color-qn-splash-ring-mid); }
 .qn-splash-ring-deep { stop-color: var(--color-qn-splash-ring-deep); }
 .qn-splash-ring-far { stop-color: var(--color-qn-splash-ring-far); }
+.qn-splash-halo-stop { stop-color: var(--color-qn-splash-halo); }
 .qn-splash-edge { stop-color: var(--color-qn-splash-edge); }
 
 .qn-splash-tile {
@@ -226,6 +227,8 @@ html { touch-action: pan-x pan-y; }
   transform-origin: center;
   animation: qn-splash-tile 620ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
 }
+
+.qn-splash-halo { animation: qn-splash-halo 520ms 320ms ease-out both; }
 
 .qn-splash-ring {
   transform-origin: center;
@@ -280,6 +283,7 @@ html { touch-action: pan-x pan-y; }
 }
 
 @keyframes qn-splash-tile { from { opacity: 0; transform: scale(0.72) rotate(-6deg); } }
+@keyframes qn-splash-halo { from { opacity: 0; } }
 @keyframes qn-splash-ring { from { opacity: 0; transform: scale(0.6) rotate(-90deg); } }
 @keyframes qn-splash-cursor { from { opacity: 0; transform: scaleX(0); } }
 @keyframes qn-splash-rise { from { opacity: 0; transform: translateY(8px); } }

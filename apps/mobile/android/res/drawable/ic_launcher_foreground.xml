@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 前景沿用 branding/icon.svg 的 512 坐标系，图形外框中心 (263.7,246.2) 对准画布中心 (54,54) 缩放 0.116，图形宽约 42dp，四周留白与 icon-home.svg 相近。
-     光标条是唯一的光源：圆环离它越近越亮，不画光晕。
+<!-- 前景沿用 branding/icon.svg 的 512 坐标系，图形外框中心 (263.7,246.2) 对准画布中心 (54,54) 缩放 0.125，图形宽约 45dp；光标条右下角距中心约 29dp，在 33dp 安全圆内。
+     圆环的明暗以光标条为光源，离它越近越亮。圆环外的微弱光晕与 icon-desktop.svg 的 halo 一致，放在前景层才能跟着圆环一起移动。
      圆环内侧的浅色细边与 icon-desktop.svg 的 edge 一致。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -9,10 +9,26 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="0.116"
-        android:scaleY="0.116"
-        android:translateX="23.41"
-        android:translateY="25.44">
+        android:scaleX="0.125"
+        android:scaleY="0.125"
+        android:translateX="21.04"
+        android:translateY="23.23">
+        <path android:pathData="M-116.1,246.4a360,360 0,1 1,720 0a360,360 0,1 1,-720 0z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="radial"
+                    android:centerX="243.9"
+                    android:centerY="246.4"
+                    android:gradientRadius="360">
+                    <item android:offset="0" android:color="#0F2FD9BC" />
+                    <item android:offset="0.275" android:color="#1A2FD9BC" />
+                    <item android:offset="0.443" android:color="#262FD9BC" />
+                    <item android:offset="0.62" android:color="#182FD9BC" />
+                    <item android:offset="0.8" android:color="#0A2FD9BC" />
+                    <item android:offset="1" android:color="#002FD9BC" />
+                </gradient>
+            </aapt:attr>
+        </path>
         <path
             android:pathData="M256,405.44A159.5,159.5 0,1 1,388.08 314.6H315.66A99,99 0,1 0,256 344.66Z">
             <aapt:attr name="android:fillColor">

@@ -1,8 +1,10 @@
 <!-- QingCode Next 图标母版（大尺寸）：用于安装包的 exe、桌面快捷方式、任务栏（apps/desktop/build/icon.*）和网页图标（icon-512.png）。
      Logo.tsx（32px 及以上）、桌面与手机的 index.html 进场页内联同一造型，改动时一并同步。
      标题栏、侧栏、托盘等小尺寸用扁平版 icon.svg，手机主屏用 icon-home.svg；圆环与光标条的几何必须一致。
-     底块是连续曲率圆角的纯色近黑，外缘只有一层柔和的黑色阴影。不加边缘微光、光晕和底色渐变：图形靠明暗对比保持清晰。
-     光标条是唯一的光源：圆环离它越近越亮，寓意从输入的地方开始亮起来。ring 的圆心在光标条附近，不要移到圆环中心。
+     底块是连续曲率圆角的纯色近黑，外缘只有一层柔和的黑色阴影。不加边缘微光和底色渐变。
+     圆环外有一丢丢同色光晕（halo）：与圆环同心的径向渐变，环边最亮、向外大范围柔和散开（收得太紧会像霓虹灯边），环内仍接近底色。不要再调亮，否则环内发绿、轮廓发糊。
+     不用模糊滤镜，因为 Android 矢量图不支持，这样各处效果一致。32px 以下由 render-icons.cjs 去掉光晕。
+     圆环的明暗以光标条为光源：圆环离它越近越亮，寓意从输入的地方开始亮起来。ring 的圆心在光标条附近，不要移到圆环中心。
      圆环最暗处与底色的对比度约 8:1，不要再压暗，否则缩小后左上会发糊。
      圆环内侧有一圈浅色细边（edge）：外圈左上最亮、往右下淡到没有，内圈只留很弱的一点，像边缘自然受光。不要画成一圈均匀的亮线。
      底块占 0–512，四周留白由 viewBox 给出；scripts/render-icons.cjs 按输出尺寸把留白取成整数像素，避免边缘发虚。
@@ -20,6 +22,14 @@
       <stop offset="0.62" stop-color="#52D3BC"/>
       <stop offset="1" stop-color="#45BFAB"/>
     </radialGradient>
+    <radialGradient id="halo" cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2FD9BC" stop-opacity="0.06"/>
+      <stop offset="0.275" stop-color="#2FD9BC" stop-opacity="0.1"/>
+      <stop offset="0.443" stop-color="#2FD9BC" stop-opacity="0.15"/>
+      <stop offset="0.62" stop-color="#2FD9BC" stop-opacity="0.095"/>
+      <stop offset="0.8" stop-color="#2FD9BC" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#2FD9BC" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="edge-outer" x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#E2FFF8" stop-opacity="0.8"/>
       <stop offset="0.45" stop-color="#E2FFF8" stop-opacity="0.38"/>
@@ -33,6 +43,7 @@
   </defs>
   <use href="#tile" y="3" fill="#000000" fill-opacity="0.24" filter="url(#shadow)"/>
   <use href="#tile" fill="#0B0F12"/>
+  <use href="#tile" fill="url(#halo)"/>
   <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
   <path stroke="url(#edge-outer)" stroke-width="3.5" d="M256 403.69A157.75 157.75 0 1 1 386.15 314.6"/>
   <path stroke="url(#edge-inner)" stroke-width="3.5" d="M256 346.42A100.75 100.75 0 1 1 318.06 314.6"/>

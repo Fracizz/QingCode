@@ -6,10 +6,10 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="0.116"
-        android:scaleY="0.116"
-        android:translateX="23.41"
-        android:translateY="25.44">
+        android:scaleX="0.125"
+        android:scaleY="0.125"
+        android:translateX="21.04"
+        android:translateY="23.23">
         <path
             android:fillColor="#FFFFFFFF"
             android:pathData="M256,405.44A159.5,159.5 0,1 1,388.08 314.6H315.66A99,99 0,1 0,256 344.66ZM290,336.6h141a12,12 0,0 1,12 12v33.2a12,12 0,0 1,-12 12h-141a12,12 0,0 1,-12 -12v-33.2a12,12 0,0 1,12 -12z" />
