@@ -1,5 +1,6 @@
 // 用 Electron 离屏渲染图标母版：branding/icon-desktop.svg 生成安装包用的 ICO / PNG 和网页图标，
 // branding/icon-home.svg 生成手机主屏图标，branding/icon.svg（扁平版）生成 16px 托盘图标。
+// 同时生成更新安装窗口（build/update-window.nsh）顶部的图标位图。
 // 运行：pnpm icons（= electron scripts/render-icons.cjs）
 const { app, BrowserWindow } = require('electron')
 const fs = require('fs')
@@ -17,6 +18,9 @@ const PNG_OUT = [
   ['branding/icon-home-512.png', 512, homeSvg],
   ['apps/desktop/src/renderer/public/icon.png', 256, flatSvg],
 ]
+
+// 更新安装窗口的图标区：96px 逻辑宽高内居中放 72px 图标，底色与窗口底色相同。各缩放比例单独出图，避免系统缩放发虚。
+const UPDATE_ART = { scales: [100, 125, 150, 175, 200, 300], box: 96, icon: 72, background: '#181818' }
 
 // 32px 以下把圆环光晕和环境光收弱，否则圆环只有两三个像素宽，边缘会发虚。
 function softenGlow(svg) {
@@ -72,6 +76,41 @@ async function render(win, svg, size) {
   return img.resize({ width: size, height: size, quality: 'best' }).toPNG()
 }
 
+// NSIS 的 STATIC 控件只认 BMP。写 24 位、自下而上的位图，行宽按 4 字节对齐。
+function toBmp(image) {
+  const { width, height } = image.getSize()
+  const source = image.toBitmap()
+  const stride = Math.ceil(width * 3 / 4) * 4
+  const bmp = Buffer.alloc(54 + stride * height)
+  bmp.write('BM', 0, 'latin1')
+  bmp.writeUInt32LE(bmp.length, 2)
+  bmp.writeUInt32LE(54, 10)
+  bmp.writeUInt32LE(40, 14)
+  bmp.writeInt32LE(width, 18)
+  bmp.writeInt32LE(height, 22)
+  bmp.writeUInt16LE(1, 26)
+  bmp.writeUInt16LE(24, 28)
+  bmp.writeUInt32LE(stride * height, 34)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      source.copy(bmp, 54 + (height - 1 - y) * stride + x * 3, (y * width + x) * 4, (y * width + x) * 4 + 3)
+    }
+  }
+  return bmp
+}
+
+async function renderUpdateArt(win, scale) {
+  const px = (value) => Math.round(value * scale / 100)
+  const size = px(UPDATE_ART.box)
+  const html = `<html><body style="margin:0;display:grid;place-items:center;width:${size}px;height:${size}px;background:${UPDATE_ART.background}">`
+    + `${svgForSize(desktopSvg, px(UPDATE_ART.icon))}</body></html>`
+  await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
+  win.setContentSize(size, size)
+  await new Promise((r) => setTimeout(r, 150))
+  const image = await win.webContents.capturePage({ x: 0, y: 0, width: size, height: size })
+  return toBmp(image.resize({ width: size, height: size, quality: 'best' }))
+}
+
 app.disableHardwareAcceleration()
 app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -87,6 +126,9 @@ app.whenReady().then(async () => {
     fs.mkdirSync(path.dirname(out), { recursive: true })
     fs.writeFileSync(out, await render(win, svg, size))
   }
+  const artDir = path.join(root, 'apps/desktop/build/update-window')
+  fs.mkdirSync(artDir, { recursive: true })
+  for (const scale of UPDATE_ART.scales) fs.writeFileSync(path.join(artDir, `logo-${scale}.bmp`), await renderUpdateArt(win, scale))
   console.log('icons written:', ['apps/desktop/build/icon.ico', ...PNG_OUT.map((x) => x[0])].join(', '))
   app.quit()
 })
