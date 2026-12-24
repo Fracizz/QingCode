@@ -1,6 +1,5 @@
 import type { AgentProjectAccess, SshAuth, SshTargetInput } from '../shared/backendApi'
 import { isTargetNote, TARGET_NOTE_LIMIT } from '../shared/targetNote'
-import { validateProxyFields } from './targetProxy'
 import { RouterError } from './router'
 
 // 保存与连接测试共用同一套参数校验。
@@ -58,7 +57,6 @@ export function validateTargetInput(params: SshTargetInput): SshTargetInput {
   const note = validateTargetNote(params.note)
   return {
     ...(typeof params.id === 'string' && params.id !== 'local' ? { id: params.id } : {}),
-    ...validateProxyFields(params.proxy),
     name: name.trim(),
     ...(note !== undefined ? { note } : {}),
     host: host.trim(),

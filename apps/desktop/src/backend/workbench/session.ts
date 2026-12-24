@@ -6,7 +6,7 @@ import { BackendRouter, RouterError, type WirePort } from '../router'
 /** 在会话自己的目标连接上执行。daemon 按连接区分终端订阅和对话事件，与再开一台电脑相同。 */
 const SESSION_METHODS: ReadonlySet<BackendMethod> = new Set<BackendMethod>([
   'targets.list', 'target.connect', 'target.disconnect', 'target.forceUpdate', 'target.installNode', 'target.cancelNodeInstall',
-  'target.test', 'target.testDirect', 'target.forgetSecret', 'ssh.localHosts', 'hostKey.respond', 'server.req', 'codex.send', 'mobile.agentAuth',
+  'target.test', 'target.forgetSecret', 'ssh.localHosts', 'hostKey.respond', 'server.req', 'codex.send', 'mobile.agentAuth',
   'projects.list', 'projects.save', 'projects.remove', 'projects.importGroup', 'projects.scanSources', 'projects.addLocal',
   'plugins.list', 'plugins.ccusageList', 'plugins.forget', 'plugins.status', 'plugins.install', 'plugins.installCcusage',
   'plugins.cancelInstall', 'plugins.remove',

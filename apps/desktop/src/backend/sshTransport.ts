@@ -3,8 +3,6 @@ import { readFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { pipeline } from 'node:stream/promises'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
-import type { TargetProxyRoute } from '../shared/backendApi'
-import { dialWithProxy, TargetUnreachableError } from './targetProxy'
 import { fingerprintFromKey } from './hostKeys'
 import { redactToken } from './remoteCommands'
 import type { SshLinkContext, SshTestContext, TargetCredentials } from './types'
@@ -277,14 +275,13 @@ export function openConnectChannel(client: Client, command: string): Promise<Cli
 }
 
 /** 建立到目标机的 SSH 连接（认证 + 主机指纹确认），连接测试与正式连接共用。 */
-export async function dialTarget(context: SshTestContext, signal?: AbortSignal, interactive = true): Promise<{ client: Client; stopVerifying: () => void; proxyRoute?: TargetProxyRoute }> {
+export async function dialTarget(context: SshTestContext, signal?: AbortSignal, interactive = true): Promise<{ client: Client; stopVerifying: () => void }> {
   const { target, gate } = context
   signal?.throwIfAborted()
   const auth = await buildAuthConfig(target, context.credentials)
   // 握手超时后 ssh2 会销毁 Client；迟到的指纹确认不能再回调已失效的 verify。
   let verifyingClient = true
   let promptPending = false
-  let receivedHostKey = false
   const config: ConnectConfig = {
     host: target.host,
     port: target.port,
@@ -293,7 +290,6 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
     keepaliveInterval: KEEPALIVE_INTERVAL_MS,
     keepaliveCountMax: 3,
     hostVerifier: (key: Buffer, verify: (valid: boolean) => void) => {
-      receivedHostKey = true
       const decide = (accepted: boolean): void => {
         if (!verifyingClient || signal?.aborted) return
         try {
@@ -315,20 +311,8 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
   }
 
   try {
-    const { connection: client, proxyRoute } = await dialWithProxy(target, async (socket) => {
-      if (!socket) return openSshClient(config, () => promptPending, signal)
-      // ssh2 会在协议解析器就绪后恢复读取。仅在没有收到任何目标数据时认定隧道不可达。
-      const handshakeBytes = socket.bytesRead - socket.readableLength
-      try {
-        return await openSshClient({ ...config, sock: socket }, () => promptPending, signal)
-      } catch (error) {
-        if (!receivedHostKey && socket.bytesRead === handshakeBytes && error instanceof Error) {
-          throw new TargetUnreachableError(error.message)
-        }
-        throw error
-      }
-    }, undefined, signal)
-    return { client, proxyRoute, stopVerifying: () => { verifyingClient = false } }
+    const client = await openSshClient(config, () => promptPending, signal)
+    return { client, stopVerifying: () => { verifyingClient = false } }
   } catch (err) {
     verifyingClient = false
     throw err

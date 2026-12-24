@@ -8,7 +8,7 @@ import { openSshNodeInstall } from '../../components/SshNodeInstallDialog'
 import { SshNodeInstallNotice } from '../../components/SshNodeInstallNotice'
 import { targetDisplayName } from '../../components/targetName'
 import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
-import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, proxyRouteLabel, targetStateLabel } from '../../lib/targetStatus'
+import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
 import { needsSshPassword, useTargets } from '../../store/targets'
 import { hostComputerName } from '../../lib/webWorkbench'
 import { SettingRow, Switch } from './fields'
@@ -157,11 +157,6 @@ function SavedConnections({
                 {busy && target.kind !== 'local' && !disabled && (
                   <span role="status" className="wrap-anywhere text-ui-xs text-qn-muted">
                     {translateMessage(status?.detail || targetStateLabel[state])}
-                  </span>
-                )}
-                {connected && status?.proxyRoute && (
-                  <span className={status.proxyRoute === 'fallback' ? 'text-ui-xs text-qn-warn' : 'text-ui-xs text-qn-muted'}>
-                    {proxyRouteLabel(status.proxyRoute)}
                   </span>
                 )}
                 {isServerUpdatePending(status) && <span className="text-ui-xs text-qn-muted">{t('Server 待更新')}</span>}
