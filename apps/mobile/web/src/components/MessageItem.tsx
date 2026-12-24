@@ -1,5 +1,5 @@
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
-import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal, Webhook } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleX, FishingHook, Layers, Lightbulb, ListChecks, Terminal } from 'lucide-react'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
 import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
@@ -154,7 +154,7 @@ export function MessageItem({
       if (hook) return (
         <LazyDetails className="group min-w-0 qn-surface text-xs" summary={
           <summary className="flex min-h-11 list-none items-center gap-2 px-3 py-1.5 text-qn-muted [&::-webkit-details-marker]:hidden">
-            <Webhook size={14} className="shrink-0" aria-hidden />
+            <FishingHook size={14} className="shrink-0" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{`${t('Hook 提示')} · ${hook.summary}`}</span>
             <ChevronDown size={14} className="shrink-0 transition-transform group-open:rotate-180" aria-hidden />
           </summary>

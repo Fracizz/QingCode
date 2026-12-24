@@ -1,5 +1,5 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
-import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks, Webhook } from 'lucide-react'
+import { ChartNoAxesGantt, ChevronRight, FileText, FishingHook, Layers, Lightbulb, ListChecks } from 'lucide-react'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
@@ -158,7 +158,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
       // Hook 每次发送都可能附带大段说明，收成一行；警告和错误仍直接显示。
       const hook = item.tone === 'info' && !item.images?.length ? parseHookNotice(item.text) : null
       if (hook) return (
-        <ToolRow icon={<Webhook size={14} aria-hidden />} summary={`${t('Hook 提示')} · ${hook.summary}`}>
+        <ToolRow icon={<FishingHook size={14} aria-hidden />} summary={`${t('Hook 提示')} · ${hook.summary}`}>
           <div className="qn-scroll max-h-72 min-w-0 overflow-y-auto border-l border-qn-border pl-3 text-ui-sm text-qn-muted">
             <div className="mb-1 wrap-anywhere font-mono">{hook.event}</div>
             <div className="whitespace-pre-wrap wrap-anywhere">{hook.body}</div>
