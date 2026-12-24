@@ -1,5 +1,5 @@
-// 用 Electron 离屏渲染图标母版：branding/icon-desktop.svg 生成安装包用的 ICO / PNG，
-// branding/icon.svg（扁平版）生成托盘、网页等其余 PNG。
+// 用 Electron 离屏渲染图标母版：branding/icon-desktop.svg 生成安装包用的 ICO / PNG 和网页图标，
+// branding/icon-home.svg 生成手机主屏图标，branding/icon.svg（扁平版）生成 16px 托盘图标。
 // 运行：pnpm icons（= electron scripts/render-icons.cjs）
 const { app, BrowserWindow } = require('electron')
 const fs = require('fs')
@@ -8,11 +8,13 @@ const path = require('path')
 const root = path.resolve(__dirname, '..')
 const flatSvg = fs.readFileSync(path.join(root, 'branding/icon.svg'), 'utf8')
 const desktopSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'), 'utf8')
+const homeSvg = fs.readFileSync(path.join(root, 'branding/icon-home.svg'), 'utf8')
 // 60、72、84、96 对应桌面 48 图标在 125%～200% 缩放下的实际像素；缺了会由 Windows 从大图缩小，边缘微光会变淡发虚。
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 60, 64, 72, 84, 96, 128, 256]
 const PNG_OUT = [
   ['apps/desktop/build/icon.png', 1024, desktopSvg],
-  ['branding/icon-512.png', 512, flatSvg],
+  ['branding/icon-512.png', 512, desktopSvg],
+  ['branding/icon-home-512.png', 512, homeSvg],
   ['apps/desktop/src/renderer/public/icon.png', 256, flatSvg],
 ]
 
@@ -40,7 +42,7 @@ function buildIco(images) {
 }
 
 // 桌面母版四周有留白（viewBox 从负坐标开始）。留白取整数物理像素，底块边缘才落在像素边界上，小图标不发虚。
-// 扁平版 viewBox 从 0 开始，保持原样。
+// 扁平版和主屏版 viewBox 从 0 开始，保持原样。
 function svgForSize(svg, size) {
   return svg
     .replace('<svg ', `<svg width="${size}" height="${size}" `)

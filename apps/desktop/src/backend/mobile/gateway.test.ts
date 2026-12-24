@@ -233,6 +233,7 @@ async function startGatewayFixture() {
   const webRoot = join(userData, 'web')
   await mkdir(webRoot)
   await writeFile(join(webRoot, 'index.html'), '<!doctype html><title>QingCode</title>')
+  await writeFile(join(webRoot, 'icon-home.png'), 'home icon')
   const workbenchRoot = join(userData, 'workbench')
   await mkdir(join(workbenchRoot, 'assets'), { recursive: true })
   await writeFile(join(workbenchRoot, 'index.html'), '<!doctype html><title>工作台</title>')
@@ -988,6 +989,10 @@ describe('手机网关 HTTPS 集成', () => {
       expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
       // iOS WebKit 在 no-referrer 下同源 POST 只发 Origin: null。
       expect(page.headers['referrer-policy']).toBe('same-origin')
+      const homeIcon = await get('/web/icon-home.png')
+      expect(homeIcon.status).toBe(200)
+      expect(homeIcon.headers['content-type']).toBe('image/png')
+      expect((await get('/web/icon-other.png')).status).toBe(404)
       const asset = '/web/assets/index-example.js'
       const gzip = await get(asset, { ...host, 'Accept-Encoding': 'br, gzip' })
       expect(gzip.headers).toMatchObject({ 'content-encoding': 'gzip', vary: 'Accept-Encoding' })

@@ -39,7 +39,7 @@ const webAppMetadata = (): Plugin => ({
       tags: [
         { tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '512x512', href: '/web/icon.png' } },
         { tag: 'link', attrs: { rel: 'manifest', href: '/web/manifest.webmanifest' } },
-        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/web/icon.png' } },
+        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/web/icon-home.png' } },
       ],
     }
   },
@@ -50,11 +50,16 @@ const webAppMetadata = (): Plugin => ({
       this.emitFile({ type: 'asset', fileName: asset.fileName + '.gz', source: gzipSync(source) })
     }
     this.emitFile({ type: 'asset', fileName: 'icon.png', source: readFileSync(resolve(webRoot, '../../../branding/icon-512.png')) })
+    this.emitFile({ type: 'asset', fileName: 'icon-home.png', source: readFileSync(resolve(webRoot, '../../../branding/icon-home-512.png')) })
     this.emitFile({ type: 'asset', fileName: 'push-sw.js', source: readFileSync(resolve(webRoot, 'push-sw.js')) })
     this.emitFile({
       type: 'asset', fileName: 'manifest.webmanifest', source: JSON.stringify({
         name: 'QingCode Next', short_name: 'QingCode', id: '/web/', start_url: '/web/', scope: '/web/', display: 'standalone',
-        icons: [{ src: 'icon.png', sizes: '512x512', type: 'image/png' }],
+        icons: [
+          { src: 'icon.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          // 系统会自行裁切主屏图标，单独提供铺满的版本。
+          { src: 'icon-home.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
       }),
     })
   } },

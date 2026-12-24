@@ -68,8 +68,9 @@
   --color-qn-ink-2: #4fc4ae;
   --color-qn-ink-3: #5cc08f;
   --color-qn-ink-4: #3fb6c4;
-  /* 页面底已接近标志原本的底色，深色主题把底块提亮一档，轮廓才看得见。 */
-  --color-qn-splash-tile: #1f2826;
+  /* 进场页标志底块的竖向渐变，与 branding/icon-desktop.svg 一致；轮廓由边缘微光勾出，各主题共用。 */
+  --color-qn-splash-tile-top: #333437;
+  --color-qn-splash-tile-bottom: #020203;
   --color-qn-splash-mark: #4ecdb5;
   --color-qn-splash-cursor: #ffffff;
   /* 列表当前项、按下态的叠加底色（半透明，随所在表面自动适配）。 */
