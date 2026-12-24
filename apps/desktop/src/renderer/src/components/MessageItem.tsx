@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
-import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
+import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks, Webhook } from 'lucide-react'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
@@ -154,7 +154,17 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
       return <CommandItem item={item} />
     case 'fileChange':
       return <FileChangeItem item={item} />
-    case 'notice':
+    case 'notice': {
+      // Hook 每次发送都可能附带大段说明，收成一行；警告和错误仍直接显示。
+      const hook = item.tone === 'info' && !item.images?.length ? parseHookNotice(item.text) : null
+      if (hook) return (
+        <ToolRow icon={<Webhook size={14} aria-hidden />} summary={`${t('Hook 提示')} · ${hook.summary}`}>
+          <div className="qn-scroll max-h-72 min-w-0 overflow-y-auto border-l border-qn-border pl-3 text-ui-sm text-qn-muted">
+            <div className="mb-1 wrap-anywhere font-mono">{hook.event}</div>
+            <div className="whitespace-pre-wrap wrap-anywhere">{hook.body}</div>
+          </div>
+        </ToolRow>
+      )
       if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-lg bg-qn-panel px-3 py-2 text-ui-sm ${
         item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>
         {item.text}
@@ -164,6 +174,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
       </div>
       // 本机提示（如中途切换模型）：居中小字，不当作消息或工具步骤。
       return <div role="status" className="truncate text-center text-ui-sm text-qn-muted">{item.text}</div>
+    }
     case 'backgroundTask': {
       const label = backgroundTaskLabel(item.status)
       return (

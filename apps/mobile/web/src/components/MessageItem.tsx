@@ -1,6 +1,6 @@
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
-import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, workSummaryLabel, type ItemView, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
+import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal, Webhook } from 'lucide-react'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
 import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
 import { MessageActions } from './MessageActions'
@@ -148,7 +148,23 @@ export function MessageItem({
       return <CommandItem item={item} onQuote={onQuote} />
     case 'fileChange':
       return <FileChangeItem item={item} onQuote={onQuote} />
-    case 'notice':
+    case 'notice': {
+      // Hook 每次发送都可能附带大段说明，收成一行；警告和错误仍直接显示。
+      const hook = item.tone === 'info' && !item.images?.length ? parseHookNotice(item.text) : null
+      if (hook) return (
+        <LazyDetails className="group min-w-0 qn-surface text-xs" summary={
+          <summary className="flex min-h-11 list-none items-center gap-2 px-3 py-1.5 text-qn-muted [&::-webkit-details-marker]:hidden">
+            <Webhook size={14} className="shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{`${t('Hook 提示')} · ${hook.summary}`}</span>
+            <ChevronDown size={14} className="shrink-0 transition-transform group-open:rotate-180" aria-hidden />
+          </summary>
+        }>
+          <div className="qn-scroll qn-limit-body min-w-0 border-t border-qn-divider px-3 py-2 text-qn-muted">
+            <div className="mb-1 wrap-anywhere font-mono">{hook.event}</div>
+            <div className="whitespace-pre-wrap wrap-anywhere text-sm">{hook.body}</div>
+          </div>
+        </LazyDetails>
+      )
       if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-xl bg-qn-panel px-3 py-2 text-sm ${
         item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>
         {item.text}
@@ -165,6 +181,7 @@ export function MessageItem({
           <span className="h-px flex-1 bg-qn-border" aria-hidden />
         </div>
       )
+    }
     case 'backgroundTask': {
       const label = backgroundTaskLabel(item.status)
       // Claude 的后台任务通知可能把整段结果放进摘要：标题最多两行，全文收进展开区，避免一条通知占满屏幕。

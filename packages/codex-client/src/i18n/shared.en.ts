@@ -607,6 +607,7 @@ export default {
   '后台任务失败': 'Background task failed',
   '后台任务已停止': 'Background task stopped',
   '后台任务已完成': 'Background task completed',
+  'Hook 提示': 'Hook message',
   '后台任务动态': 'Background task update',
   '后台任务详情': 'Background task details',
   '查看任务 {name}': 'View task {name}',

@@ -69,6 +69,28 @@ it('已发送的消息区分引用原文、评论和后续正文，只引用时�
   }
 })
 
+it('Hook 提示默认收成一行，展开后显示全文，警告直接显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const text = 'UserPromptSubmit says: 召回记忆\nUserPromptSubmit says: 第二条'
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'notice', id: 'hook', tone: 'info', text }} />))
+    const summary = host.querySelector('summary')!
+    expect(summary.textContent).toBe('Hook 提示 · 召回记忆')
+    expect(host.textContent).not.toContain('第二条')
+    await toggle(summary)
+    expect(host.textContent).toContain('召回记忆\n第二条')
+    expect(host.textContent).not.toContain('says:')
+    await act(() => root.render(<MessageItem item={{ kind: 'notice', id: 'warn', tone: 'warning', text }} />))
+    expect(host.querySelector('summary')).toBeNull()
+    expect(host.textContent).toContain('第二条')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('后台任务独立显示状态，展开后按 Markdown 显示完整结果', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
