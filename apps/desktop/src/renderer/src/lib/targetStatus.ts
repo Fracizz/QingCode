@@ -20,6 +20,13 @@ export const targetStateLabel: Record<TargetState, string> = {
   error: t('连接失败'),
 }
 
+export function proxyRouteLabel(route: TargetStateEvent['proxyRoute']): string {
+  if (route === 'fallback') return t('代理不可用，已回退到直连')
+  if (route === 'socks5') return t('经 SOCKS5 代理')
+  if (route === 'http') return t('经 HTTP CONNECT 代理')
+  return ''
+}
+
 export function isTargetBusy(state: TargetState): boolean {
   return state === 'connecting' || state === 'deploying'
 }

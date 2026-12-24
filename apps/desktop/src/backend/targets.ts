@@ -227,6 +227,7 @@ export class TargetManager {
     const server = session?.link?.server
     return {
       id, state,
+      ...(state === 'ready' && session?.link?.proxyRoute ? { proxyRoute: session.link.proxyRoute } : {}),
       ...(state === 'ready' && session?.target.kind !== 'direct' && server?.version && this.bundledServerBuild
         ? { serverUpToDate: !this.serverNeedsReplace(server) } : {}),
     }

@@ -12,6 +12,7 @@ export function directViewOf(target: SshTarget): DirectTarget | null {
     id: target.id,
     kind: 'direct',
     name: target.name,
+    ...(target.proxy ? { proxy: target.proxy } : {}),
     host: target.direct.host,
     port: target.direct.port,
     fingerprint: target.direct.fingerprint,

@@ -18,7 +18,16 @@ export type SshAuth =
 /** 对话可以通过该 SSH 连接管理电脑项目；空目录范围时只登记，信任仍由电脑确认。 */
 export type AgentProjectAccess = { enabled: boolean; trustRoot?: string }
 
+export type TargetProxyRoute = NonNullable<TargetStateEvent['proxyRoute']>
+export type TargetProxy = {
+  type: 'socks5' | 'http'
+  host: string
+  port: number
+  fallbackDirect: boolean
+}
+
 export type SshTargetInput = {
+  proxy?: TargetProxy
   id?: string
   name: string
   /** 编辑时省略则沿用原备注，空字符串清除。 */
@@ -31,6 +40,7 @@ export type SshTargetInput = {
 }
 
 export type SshTarget = {
+  proxy?: TargetProxy
   id: string
   kind: 'ssh'
   name: string
@@ -91,7 +101,7 @@ export type LocalSshHost = {
 export type LocalSshHosts = { hosts: LocalSshHost[]; defaultKeyPath?: string }
 
 /** 连接测试结果：认证通过且远端环境满足部署要求。 */
-export type TargetProbe = { os: string; nodeVersion: string }
+export type TargetProbe = { os: string; nodeVersion: string; proxyRoute?: TargetProxyRoute }
 
 export type SshNodeInstallPhase = 'connecting' | 'downloading' | 'uploading' | 'verifying' | 'finishing'
 
@@ -101,6 +111,7 @@ export type SshNodeInstallParams = { operationId: string; password?: string; pas
 
 /** 服务端直连：远端自行运行 `qn-server.cjs serve`，桌面端经 TLS（证书指纹固定）连接；token 存 secrets。 */
 export type DirectTarget = {
+  proxy?: TargetProxy
   id: string
   kind: 'direct'
   name: string
@@ -113,6 +124,7 @@ export type DirectTarget = {
 }
 
 export type DirectTargetInput = {
+  proxy?: TargetProxy
   id?: string
   kind: 'direct'
   name: string
@@ -434,6 +446,8 @@ export interface BackendMethods {
   'target.forceUpdate': { params: { id: string }; result: { version: string; updated: boolean } }
   'target.installNode': { params: SshNodeInstallParams; result: TargetProbe }
   'target.cancelNodeInstall': { params: { operationId: string }; result: boolean }
+  /** TLS 探测仅核对证书，不需要连接令牌。 */
+  'target.testDirect': { params: Omit<DirectTargetInput, 'token'>; result: { proxyRoute?: TargetProxyRoute } }
   /** 用表单里的当前值试连，不保存、不部署；带 id 时未填的密码/口令取已保存的。 */
   'target.test': {
     params: SshTargetInput & { password?: string; passphrase?: string }

@@ -16,7 +16,7 @@ export class BackendDiagnostics {
 
   constructor(private readonly logger: Pick<Logger, 'info' | 'warn'>) {}
 
-  connection({ id, state }: TargetStateEvent): void {
+  connection({ id, state, proxyRoute }: TargetStateEvent): void {
     const previous = this.connections.get(id)
     if (state === previous?.state) return
     const now = performance.now()
@@ -24,7 +24,9 @@ export class BackendDiagnostics {
     if (state === 'idle') this.connections.delete(id)
     else this.connections.set(id, { state, ...((state === 'connecting' || state === 'deploying') ? { start: start ?? now } : {}) })
     const elapsed = start === undefined ? '' : ` elapsedMs=${Math.round(now - start)}`
-    const event = `target.connection target=${logId(id)} state=${state}${elapsed}`
+    // 只记录实际路径，不将代理地址或连接参数写入日志。
+    const route = proxyRoute ? ` proxyRoute=${proxyRoute}` : ''
+    const event = `target.connection target=${logId(id)} state=${state}${elapsed}${route}`
     if (state === 'error') this.logger.warn(event)
     else this.logger.info(event)
   }

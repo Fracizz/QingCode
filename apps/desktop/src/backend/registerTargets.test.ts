@@ -64,6 +64,7 @@ describe('registerTargetMethods', () => {
 
       await router.invoke('target.setEnabled', { id: direct.id, enabled: false })
       await expect(router.invoke('target.connect', { id: direct.id })).rejects.toMatchObject({ code: 'target_disabled' })
+      await expect(router.invoke('target.testDirect', direct)).rejects.toMatchObject({ code: 'target_disabled' })
       await router.invoke('target.setEnabled', { id, enabled: true })
       expect(ssh).toHaveBeenCalledOnce()
       await router.invoke('target.connect', { id })
@@ -275,7 +276,8 @@ describe('registerTargetMethods', () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-direct-target-'))
     const previousUserData = backendConfig.userData
     backendConfig.userData = userData
-    const target: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'password' } }
+    const proxy = { type: 'socks5' as const, host: 'proxy.test', port: 10808, fallbackDirect: true }
+    const target: SshTarget = { id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user', auth: { kind: 'password' }, proxy }
     const status = { enabled, listening: enabled, ...(enabled ? { listen: String(port), allowPublic: true } : {}) }
     const token = 't'.repeat(43)
     const fingerprint = 'ab'.repeat(32)
@@ -305,7 +307,7 @@ describe('registerTargetMethods', () => {
       return results
     })
     ssh.mockResolvedValue({ request: vi.fn(), codexSend: vi.fn(), close: sshClose })
-    direct.mockResolvedValue({ request: vi.fn(), codexSend: vi.fn(), close: vi.fn() })
+    direct.mockResolvedValue({ request: vi.fn(), codexSend: vi.fn(), close: vi.fn(), proxyRoute: 'fallback' })
     const router = new BackendRouter()
     registerTargetMethods(router)
     try {
@@ -328,7 +330,10 @@ describe('registerTargetMethods', () => {
       await router.invoke('target.disconnect', { id: target.id })
       await router.invoke('target.connect', { id: target.id })
       expect(direct).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        target: expect.objectContaining({ host: target.host, port, fingerprint }), token,
+        target: expect.objectContaining({ host: target.host, port, fingerprint, proxy }), token,
+      }))
+      expect(await router.invoke('targets.list', undefined)).toContainEqual(expect.objectContaining({
+        id: target.id, connectionState: 'ready', proxy, proxyRoute: 'fallback',
       }))
       expect(ssh).toHaveBeenCalledOnce()
     } finally {

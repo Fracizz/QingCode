@@ -10,6 +10,7 @@ import type {
   SshTarget,
   SshTargetInput,
   TargetProbe,
+  TargetProxy,
 } from '../../../shared/backendApi'
 import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
 import { isTargetNote, TARGET_NOTE_LIMIT } from '../../../shared/targetNote'
@@ -21,6 +22,7 @@ import { SshNodeInstallNotice } from './SshNodeInstallNotice'
 import type { ConnectCredentials } from '../store/targets'
 import { useTargets } from '../store/targets'
 import { call } from '../lib/backend'
+import { proxyRouteLabel } from '../lib/targetStatus'
 import { friendlyError } from '../lib/errors'
 import { isWebWorkbench } from '../lib/webWorkbench'
 import { Select } from './primitives'
@@ -138,6 +140,13 @@ export function TargetForm({
   const disableDirect = useTargets((s) => s.disableDirect)
   const [mode, setMode] = useState<'ssh' | 'direct'>(initial?.kind === 'direct' ? 'direct' : 'ssh')
   const [localSsh, setLocalSsh] = useState<LocalSshHosts>({ hosts: [] })
+  const [proxyDraft, setProxyDraft] = useState({
+    enabled: !!initial?.proxy,
+    type: initial?.proxy?.type ?? 'socks5',
+    host: initial?.proxy?.host ?? '',
+    port: String(initial?.proxy?.port ?? 10808),
+    fallbackDirect: initial?.proxy?.fallbackDirect ?? true,
+  })
   const [note, setNote] = useState(initial?.note ?? '')
   const [draft, setDraft] = useState<Draft>(() => (initial?.kind === 'ssh' ? draftFrom(initial) : emptyDraft))
   const [directDraft, setDirectDraft] = useState<DirectDraft>(() =>
@@ -176,7 +185,29 @@ export function TargetForm({
       setError((message) => sshNodeInstallCommand(message) ? null : message)
     }
   }
-  const patchDirect = (part: Partial<DirectDraft>) => setDirectDraft((value) => ({ ...value, ...part }))
+  const patchDirect = (part: Partial<DirectDraft>) => {
+    setPassed(null)
+    setDirectDraft((value) => ({ ...value, ...part }))
+  }
+  const patchProxy = (part: Partial<typeof proxyDraft>) => {
+    setProxyDraft((value) => ({ ...value, ...part }))
+    setPassed(null)
+    setError(null)
+  }
+  const proxy: TargetProxy | undefined = proxyDraft.enabled ? {
+    type: proxyDraft.type,
+    host: proxyDraft.host.trim(),
+    port: Number(proxyDraft.port),
+    fallbackDirect: proxyDraft.fallbackDirect,
+  } : undefined
+  const proxyChanged = proxy?.type !== initial?.proxy?.type || proxy?.host !== initial?.proxy?.host ||
+    proxy?.port !== initial?.proxy?.port || proxy?.fallbackDirect !== initial?.proxy?.fallbackDirect
+  const validProxy = () => {
+    if (!proxy) return true
+    if (proxy.host && !/[\s/@?#]/.test(proxy.host) && Number.isInteger(proxy.port) && proxy.port >= 1 && proxy.port <= 65535) return true
+    setError(t('代理设置无效，请检查类型、主机和端口'))
+    return false
+  }
 
   // 测试途中关掉对话框后，迟到的结果不能再触发连接。
   useEffect(() => {
@@ -232,6 +263,7 @@ export function TargetForm({
 
   /** 校验表单；不通过时写入错误并返回 null。 */
   const buildInput = (): SshTargetInput | null => {
+    if (!validProxy()) return null
     const port = Number(draft.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       setError(t('端口需为 1–65535 的整数'))
@@ -259,6 +291,7 @@ export function TargetForm({
       name: draft.name.trim() || `${draft.username.trim() || 'root'}@${host}`,
       host,
       port,
+      ...(proxy ? { proxy } : {}),
       username: draft.username.trim() || 'root',
       auth,
       agentProjects: {
@@ -284,6 +317,7 @@ export function TargetForm({
 
   const applyCode = (text: string) => {
     setCodeText(text)
+    setPassed(null)
     if (!text.trim()) {
       setCodeInfo(null)
       setCodeError(null)
@@ -300,7 +334,6 @@ export function TargetForm({
     setCodeInfo(info)
     setCodeError(null)
     setError(null)
-    setPassed(null)
     // 同一段码被微调时不要覆盖用户已经改过的名称/主机。
     const key = `${info.fingerprint}:${info.port}:${info.token}`
     if (lastCode.current !== key) {
@@ -317,6 +350,7 @@ export function TargetForm({
       setError(t('连接码无效'))
       return null
     }
+    if (!validProxy()) return null
     const port = Number(directDraft.port)
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       setError(t('端口需为 1–65535 的整数'))
@@ -333,6 +367,7 @@ export function TargetForm({
       name: directDraft.name.trim() || `${t('直连')} ${host}`,
       host,
       port,
+      ...(proxy ? { proxy } : {}),
       fingerprint: codeInfo.fingerprint,
       ...(codeInfo.token ? { token: codeInfo.token } : {}),
     }
@@ -394,18 +429,27 @@ export function TargetForm({
     }
   }
 
-  const describeProbe = ({ os, nodeVersion }: TargetProbe) => t('连接成功：{os} · Node {version}', {
-    os, version: translateMessage(nodeVersion),
-  })
+  const describeProbe = ({ os, nodeVersion, proxyRoute }: TargetProbe) => [
+    t('连接成功：{os} · Node {version}', { os, version: translateMessage(nodeVersion) }),
+    proxyRouteLabel(proxyRoute),
+  ].filter(Boolean).join(' · ')
 
   const runTest = async () => {
     setError(null)
     setPassed(null)
-    const input = buildInput()
-    if (!input) return
     try {
       setBusy('test')
-      setPassed(describeProbe(await test(input, typedCredentials())))
+      if (directMode) {
+        const input = buildDirectInput()
+        if (!input) return
+        const { token: _token, ...endpoint } = input
+        const { proxyRoute } = await call('target.testDirect', endpoint)
+        setPassed([t('TLS 证书指纹验证通过'), proxyRouteLabel(proxyRoute)].filter(Boolean).join(' · '))
+      } else {
+        const input = buildInput()
+        if (!input) return
+        setPassed(describeProbe(await test(input, typedCredentials())))
+      }
     } catch (err) {
       setError(friendlyError(err, t('连接测试失败')))
     } finally {
@@ -421,7 +465,7 @@ export function TargetForm({
     if (!input) return
     const credentials = typedCredentials()
     // 只改备注时，无需测试或重连正在使用的主机，也可离线保存。
-    const noteOnly = noteChanged && initial?.kind === 'ssh' && Object.entries(draftFrom(initial))
+    const noteOnly = noteChanged && !proxyChanged && initial?.kind === 'ssh' && Object.entries(draftFrom(initial))
       .every(([key, value]) => draft[key as keyof Draft] === value)
     setBusy('save')
     let saved: SshTarget | DirectTarget | undefined
@@ -451,7 +495,7 @@ export function TargetForm({
     event.preventDefault()
     const input = buildDirectInput()
     if (!input) return
-    const noteOnly = noteChanged && initial?.kind === 'direct' && input.name === initial.name &&
+    const noteOnly = noteChanged && !proxyChanged && initial?.kind === 'direct' && input.name === initial.name &&
       input.host === initial.host && input.port === initial.port
     setBusy('save')
     try {
@@ -482,6 +526,42 @@ export function TargetForm({
   const modalTitle = initial
     ? (directMode ? t('编辑直连目标') : t('编辑 SSH 连接'))
     : (directMode ? t('添加直连目标') : t('添加 SSH 连接'))
+  const proxyField = (
+    <div className="space-y-2 rounded-lg bg-qn-inset px-3 py-2">
+      <Checkbox checked={proxyDraft.enabled} disabled={busy !== null} onChange={(enabled) => patchProxy({ enabled })}>
+        {t('使用代理')}
+      </Checkbox>
+      {proxyDraft.enabled && (
+        <>
+          <Select aria-label={t('代理类型')} value={proxyDraft.type} disabled={busy !== null}
+            onValueChange={(value) => patchProxy({ type: value === 'http' ? 'http' : 'socks5' })}
+            options={[{ value: 'socks5', label: 'SOCKS5' }, { value: 'http', label: 'HTTP CONNECT' }]} />
+          <div className="flex gap-2">
+            <FormField label={t('代理主机')} className="flex-1">
+              {(control) => (
+                <input {...control} className="qn-input" placeholder="127.0.0.1" value={proxyDraft.host}
+                  disabled={busy !== null} onChange={(event) => patchProxy({ host: event.target.value })} />
+              )}
+            </FormField>
+            <FormField label={t('代理端口')} className="w-24">
+              {(control) => (
+                <input {...control} className="qn-input" inputMode="numeric" value={proxyDraft.port}
+                  disabled={busy !== null} onChange={(event) => patchProxy({ port: event.target.value })} />
+              )}
+            </FormField>
+          </div>
+          <Checkbox checked={proxyDraft.fallbackDirect} disabled={busy !== null}
+            onChange={(fallbackDirect) => patchProxy({ fallbackDirect })}>
+            {t('代理连接失败时允许直连')}
+          </Checkbox>
+          <p className="text-ui-sm leading-5 text-qn-muted">
+            {t('仅支持免认证代理。代理需能访问目标地址，SSH 和 TLS 直连共用此设置。')}
+          </p>
+        </>
+      )}
+    </div>
+  )
+
   const noteField = (
     <FormField label={t('备注（可选）')}
       hint={noteInvalid ? undefined : t('最多 {count} 字', { count: TARGET_NOTE_LIMIT })}
@@ -564,7 +644,7 @@ export function TargetForm({
         <>
           {feedback}
           <div className="flex justify-end gap-2">
-            {!directMode && (
+            {(!directMode || codeInfo) && (
               <button className="qn-button-subtle mr-auto" type="button" disabled={busy !== null || disabled}
                 onClick={() => void runTest()}>
                 {busy === 'test' ? t('测试中…') : t('测试连接')}
@@ -610,7 +690,7 @@ export function TargetForm({
                   className="qn-input min-h-20 resize-y font-mono text-ui-sm leading-5"
                   rows={3}
                   placeholder={t('粘贴 qn-direct: 开头的连接码（可连同前后其它文字一起复制）')}
-                  value={codeText}
+                  disabled={busy !== null} value={codeText}
                   onChange={(event) => applyCode(event.target.value)}
                 />
                 <ErrorNote message={codeError} onClose={() => setCodeError(null)} />
@@ -623,7 +703,7 @@ export function TargetForm({
                 {noteField}
                 {codeInfo.hosts.length > 1 && (
                   <Select
-                    aria-label={t('候选拨号地址')}
+                    aria-label={t('候选拨号地址')} disabled={busy !== null}
                     value={codeInfo.hosts.includes(directDraft.host) ? directDraft.host : ''}
                     onValueChange={(value) => patchDirect({ host: value })}
                     options={codeInfo.hosts.map((host) => ({ value: host, label: host }))}
@@ -631,11 +711,12 @@ export function TargetForm({
                   />
                 )}
                 <div className="flex gap-2">
-                  <input className="qn-input min-w-0 flex-1" placeholder={t('主机')} value={directDraft.host}
+                  <input className="qn-input min-w-0 flex-1" placeholder={t('主机')} value={directDraft.host} disabled={busy !== null}
                     onChange={(event) => patchDirect({ host: event.target.value })} />
-                  <input className="qn-input w-20" placeholder={t('端口')} inputMode="numeric" value={directDraft.port}
+                  <input className="qn-input w-20" placeholder={t('端口')} inputMode="numeric" value={directDraft.port} disabled={busy !== null}
                     onChange={(event) => patchDirect({ port: event.target.value })} />
                 </div>
+                {proxyField}
                 <div className="rounded-lg bg-qn-inset px-3 py-2 text-ui-sm leading-5 text-qn-muted">
                   {t('证书指纹')} <span className="font-mono text-qn-text">{codeInfo.fingerprint.slice(0, 16)}…</span>{t('（只读）')}
                 </div>
@@ -668,6 +749,7 @@ export function TargetForm({
             <input className="qn-input w-20" placeholder={t('端口')} inputMode="numeric" value={draft.port}
               onChange={(e) => patch({ port: e.target.value })} />
           </div>
+          {proxyField}
           <input className="qn-input" placeholder={t('用户名')} value={draft.username}
             onChange={(e) => patch({ username: e.target.value })} />
           <Select
@@ -736,13 +818,14 @@ export function TargetForm({
           {initial?.kind === 'ssh' && (
             <div className="mt-3 space-y-2 rounded-lg bg-qn-inset px-3 py-2.5">
               <div className="text-ui font-medium text-qn-text">{t('直连加速')}</div>
+              {proxyChanged && <p className="text-ui-sm text-qn-muted">{t('请先保存代理设置，再更改直连加速。')}</p>}
               {sshDirect ? (
                 <>
                   <div className="text-ui-sm leading-5 text-qn-muted">
                     {t('已开启：')}<span className="font-mono text-qn-text">{sshDirect.host}:{sshDirect.port}</span>
                     {' · '}{t('指纹')} <span className="font-mono text-qn-text">{sshDirect.fingerprint.slice(0, 16)}…</span>
                   </div>
-                  <button className="qn-button-subtle" type="button" disabled={busy !== null || disabled}
+                  <button className="qn-button-subtle" type="button" disabled={busy !== null || disabled || proxyChanged}
                     onClick={() => void runDisableDirect()}>
                     {busy === 'disable' ? t('正在关闭直连加速…') : t('关闭直连加速')}
                   </button>
@@ -770,7 +853,7 @@ export function TargetForm({
                     onChange={(checked) => setDirectConfig((value) => ({ ...value, allowPublic: checked }))}>
                     {t('允许公网来源（不推荐）')}
                   </Checkbox>
-                  <button className="qn-button-subtle" type="button" disabled={busy !== null || disabled}
+                  <button className="qn-button-subtle" type="button" disabled={busy !== null || disabled || proxyChanged}
                     onClick={requestEnableDirect}>
                     {busy === 'enable' ? t('正在开启…') : t('开启直连加速')}
                   </button>

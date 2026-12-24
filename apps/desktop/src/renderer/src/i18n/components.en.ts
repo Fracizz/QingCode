@@ -1,5 +1,16 @@
 // 键为中文原文，值为英文。
 export default {
+  '使用代理': 'Use a proxy',
+  '代理类型': 'Proxy type',
+  '代理主机': 'Proxy host',
+  '代理端口': 'Proxy port',
+  '请先保存代理设置，再更改直连加速。': 'Save the proxy settings before changing direct acceleration.',
+  '代理连接失败时允许直连': 'Allow a direct connection if the proxy fails',
+  '仅支持免认证代理。代理需能访问目标地址，SSH 和 TLS 直连共用此设置。': 'The proxy must accept unauthenticated connections and reach the target. SSH and direct TLS share this setting.',
+  'TLS 证书指纹验证通过': 'TLS certificate fingerprint verified',
+  '代理不可用，已回退到直连': 'Proxy unavailable, connected directly',
+  '经 SOCKS5 代理': 'Via SOCKS5',
+  '经 HTTP CONNECT 代理': 'Via HTTP CONNECT',
   'Hub 手机网页版': 'Hub mobile web',
   '在这台电脑上为以下域名配置受信任的 HTTPS 证书，然后关闭并重新开启 Hub 共享。': 'Install a trusted HTTPS certificate for this domain on this computer, then turn Hub sharing off and on.',
   '证书链文件': 'Certificate chain file',
