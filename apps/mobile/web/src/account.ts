@@ -11,8 +11,7 @@ import { NativeRequestError } from './native'
 import { errorCode } from './state'
 import { useApp } from './store'
 import { toast } from './toast'
-import type { Connection, ProbeResult, Project } from './types'
-import { showWorkspaceProject, useWorkspace } from './workspace'
+import type { Connection, ProbeResult } from './types'
 
 const STORAGE_ACCOUNT = 'account'
 /** 退出账户时已有的配对。用户主动退出后，这些电脑不再自动把手机加回去。 */
@@ -464,47 +463,4 @@ export function resetAccountForTest(): void {
   linkedPairings.clear()
   pairingJoin = undefined
   publish()
-}
-
-/** 从任意页面直接进入某台机器的项目。先用缓存展示，连上后再刷新对话。 */
-export async function openMachineProject(conn: Connection, project: Project): Promise<void> {
-  // 已经连着这台电脑的配对连接时留在原连接，项目按路径对应。
-  const { activeId, eventsConnected, connections } = useApp.getState()
-  const active = connections.find((item) => item.id === activeId)
-  if (eventsConnected && active?.linkedNode && active.linkedNode === conn.accountNode) {
-    const same = useWorkspace.getState().projects[active.id]?.items
-      .find((item) => item.targetId === 'local' && item.path === project.path)
-    if (same) return openMachineProject(active, same)
-  }
-  if (useApp.getState().activeId !== conn.id || useApp.getState().needsRepair[conn.id]) {
-    // 不走 workspace 页的「恢复上次对话」，避免它与用户点选的项目抢占导航。
-    const activated = useApp.getState().activate(conn.id, 'connections')
-    void activated.catch(() => undefined)
-    if (!await activeConnectionChanged(conn.id)) return
-  }
-  useApp.setState({ page: 'workspace' })
-  const opened = showWorkspaceProject(project)
-  if (useApp.getState().eventsConnected) return opened
-  const stop = useApp.subscribe((state) => {
-    if (state.activeId !== conn.id || state.selectedProjectId !== project.id || state.page !== 'threads') stop()
-    else if (state.eventsConnected) {
-      stop()
-      void state.refreshThreads({ skipFailed: true })
-    }
-  })
-  return opened
-}
-
-/** 切换前可能要先收回旧机器上的待发队列，等它完成。 */
-function activeConnectionChanged(id: string): Promise<boolean> {
-  if (useApp.getState().activeId === id) return Promise.resolve(true)
-  return new Promise((resolve) => {
-    const finish = (changed: boolean) => {
-      clearTimeout(timer)
-      unsubscribe()
-      resolve(changed)
-    }
-    const unsubscribe = useApp.subscribe((state) => { if (state.activeId === id) finish(true) })
-    const timer = setTimeout(() => finish(false), 15_000)
-  })
 }

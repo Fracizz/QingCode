@@ -1,7 +1,7 @@
-import { basename, dirname, parseAccountInvite, t } from '@qn/codex-client'
-import { ChevronDown, ChevronRight, Ellipsis, Folder, LogOut, Server, Smartphone, UserRound } from 'lucide-react'
+import { parseAccountInvite, t } from '@qn/codex-client'
+import { ChevronRight, Ellipsis, LogOut, Server, Smartphone, UserRound } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { joinAccount, leaveAccount, openMachineProject } from '../account'
+import { joinAccount, leaveAccount } from '../account'
 import { useAccount } from '../accountState'
 import { getGateway } from '../client'
 import { isHubHost } from '../link'
@@ -10,13 +10,10 @@ import { connectionName } from '../names'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
-import type { Connection, Project } from '../types'
-import { displayPath, useWorkspace } from '../workspace'
+import type { Connection } from '../types'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
 
-const PREVIEW_PROJECTS = 3
 const SLOW_LATENCY_MS = 1000
-const noProjects: Project[] = []
 
 /** 手机到当前机器实际走的线路。事件流建立后才有结论。 */
 function useRoute(conn: Connection | undefined): 'direct' | 'hub' | null {
@@ -47,12 +44,6 @@ function useDeviceRoute(device: Device): Connection {
   return useApp((s) => device.routes.find((conn) => conn.id === s.activeId) ?? pickRoute(s, device))
 }
 
-/** 目录名与项目名相同时只显示所在目录，不把名称重复一遍。 */
-function projectLocation(project: Project): string {
-  const path = displayPath(project.path)
-  return basename(path) === project.name ? dirname(path) : path
-}
-
 /** 探测耗时，超过 1 秒时标黄，提示这条线路偏慢。 */
 export function Latency({ ms }: { ms: number }) {
   return <span className={`text-[11px] tabular-nums ${ms >= SLOW_LATENCY_MS ? 'text-qn-warn' : 'text-qn-muted'}`}>{ms} ms</span>
@@ -60,9 +51,9 @@ export function Latency({ ms }: { ms: number }) {
 
 type MachineView = { tone: 'ok' | 'warn' | 'danger' | 'muted'; label: string; online: boolean }
 
-/** 顶层机器卡片：点名称进工作台，点项目直接进入该项目的对话列表。 */
-function MachineCard({ device, node, only, passing, last, onMenu }: {
-  device: Device; node: Connection; only: boolean; passing: 'direct' | 'hub' | 'connecting' | null; last: boolean; onMenu: (id: string) => void
+/** 顶层机器卡片：只显示名称、状态和线路，点卡片进工作台，项目在那里查看。 */
+function MachineCard({ device, passing, last, onMenu }: {
+  device: Device; passing: 'direct' | 'hub' | 'connecting' | null; last: boolean; onMenu: (id: string) => void
 }) {
   const conn = useDeviceRoute(device)
   const paired = device.routes.find((item) => !item.accountNode)
@@ -75,10 +66,6 @@ function MachineCard({ device, node, only, passing, last, onMenu }: {
   const route = useRoute(conn)
   const connecting = useConnecting(conn.id)
   const activate = useApp((s) => s.activate)
-  // 项目列表始终取账户节点的，换用哪条连接都不变。
-  const list = useWorkspace((s) => s.projects[node.id])
-  const loadProjects = useWorkspace((s) => s.loadProjects)
-  const [expanded, setExpanded] = useState(only)
   const view: MachineView = repair ? { tone: 'danger', label: t('登录失败'), online: false }
     : versionError ? { tone: 'danger', label: t('版本不兼容'), online: false }
       : connected ? { tone: 'ok', label: t('已连接'), online: true }
@@ -86,54 +73,24 @@ function MachineCard({ device, node, only, passing, last, onMenu }: {
         : probe === 'online' ? { tone: 'ok', label: t('在线'), online: true }
           : probe === 'offline' || probe === 'mismatch' ? { tone: 'muted', label: t('离线'), online: false }
             : { tone: 'warn', label: t('检测中…'), online: false }
-  useEffect(() => {
-    if (view.online) void loadProjects(node.id, { reuse: true })
-  }, [node.id, loadProjects, view.online])
-
-  const projects = [...(list?.items ?? noProjects)].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
-  const shown = expanded ? projects : projects.slice(0, PREVIEW_PROJECTS)
   return (
     <section className="qn-machine" aria-label={device.name}>
       <MachineWire state={route ?? (connecting ? 'connecting' : view.online ? 'online' : 'offline')} passing={passing} last={last} />
-      <div className="qn-machine-card" data-current={current || undefined}>
-        <div className="qn-connection-card pr-3" data-current={current || undefined}>
-          <button type="button" className="qn-row-trigger" onClick={() => void activate(conn.id, 'workspace')}>
-            <span className="qn-connection-icon" aria-hidden><Server size={20} strokeWidth={1.75} /></span>
-            <span className="qn-row-copy qn-connection-details">
-              <span className="qn-list-primary qn-clamp-2">{device.name}</span>
-              <span className="qn-connection-status">
-                <Badge tone={view.tone}>{view.label}</Badge>
-                {route && <span className="text-[11px] text-qn-muted">{route === 'hub' ? t('经 Hub') : t('直连')}</span>}
-                {view.online && latency != null && <Latency ms={latency} />}
-                {!view.online && projects.length > 0 && <span className="text-[11px] text-qn-muted">{t('显示上次的项目')}</span>}
-              </span>
+      <div className="qn-connection-card pr-3" data-current={current || undefined}>
+        <button type="button" className="qn-row-trigger" onClick={() => void activate(conn.id, 'workspace')}>
+          <span className="qn-connection-icon" aria-hidden><Server size={20} strokeWidth={1.75} /></span>
+          <span className="qn-row-copy qn-connection-details">
+            <span className="qn-list-primary qn-clamp-2">{device.name}</span>
+            <span className="qn-connection-status">
+              <Badge tone={view.tone}>{view.label}</Badge>
+              {route && <span className="text-[11px] text-qn-muted">{route === 'hub' ? t('经 Hub') : t('直连')}</span>}
+              {view.online && latency != null && <Latency ms={latency} />}
             </span>
-          </button>
-          {paired && <Button variant="ghost" className="qn-list-action qn-connection-menu" aria-haspopup="dialog"
-            onClick={() => onMenu(paired.id)} aria-label={t('{name} 的设备操作', { name: device.name })}><Ellipsis size={20} aria-hidden /></Button>}
-          <StatusDot tone={view.tone} label={view.label} />
-        </div>
-        {shown.length > 0 && <ul className="qn-machine-projects" aria-label={t('{name} 的项目', { name: device.name })}>
-          {shown.map((project) => (
-            <li key={project.id}>
-              <button type="button" className="qn-row-trigger" onClick={() => void openMachineProject(node, project)}>
-                <Folder size={17} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
-                <span className="qn-row-copy qn-machine-copy">
-                  <span className="qn-machine-project">{project.name}</span>
-                  <span className="qn-machine-path">{projectLocation(project)}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-          {projects.length > PREVIEW_PROJECTS && <li>
-            <button type="button" className="qn-row-trigger qn-machine-more" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-              <ChevronDown size={16} aria-hidden data-expanded={expanded || undefined} />
-              {expanded ? t('收起') : t('全部 {count} 个项目', { count: projects.length })}
-            </button>
-          </li>}
-        </ul>}
-        {view.online && list?.loaded && projects.length === 0 && <p className="qn-machine-empty">{t('还没有项目，点设备名称进入后添加。')}</p>}
-        {view.online && list?.error && <p className="qn-machine-empty" role="status">{t('项目读取失败，下拉可重试。')}</p>}
+          </span>
+        </button>
+        {paired && <Button variant="ghost" className="qn-list-action qn-connection-menu" aria-haspopup="dialog"
+          onClick={() => onMenu(paired.id)} aria-label={t('{name} 的设备操作', { name: device.name })}><Ellipsis size={20} aria-hidden /></Button>}
+        <StatusDot tone={view.tone} label={view.label} />
       </div>
     </section>
   )
@@ -158,7 +115,7 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
       </div>
       {removed ? <Note tone="warn" message={t('这台手机已被移出账户。需要继续使用时，请在电脑上重新生成加入码并扫码。')} />
         : machines.length === 0 && <Note message={t('账户里还没有设备。请在电脑的「设置 → 远程访问 → 我的设备」中添加。')} />}
-      {machines.map((device, index) => <MachineCard key={device.id} device={device} node={device.node!} only={machines.length === 1} onMenu={onMenu}
+      {machines.map((device, index) => <MachineCard key={device.id} device={device} onMenu={onMenu}
         passing={index < current ? live : null} last={index === machines.length - 1} />)}
     </div>
   )

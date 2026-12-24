@@ -133,13 +133,12 @@ it('电脑没有告知对应节点时，切换条标出配对的那条', async (
   expect(Array.from(host.querySelectorAll('nav button')).map((item) => item.textContent)).toEqual(['工作电脑（配对）', '工作电脑', '开发机'])
 })
 
-it('项目行只显示所在目录并统一路径写法，延迟超过 1 秒时标黄', async () => {
-  const project = (name: string, path: string) => ({ id: name, targetId: 'local', name, path, lastOpenedAt: 0 })
-  const items = [project('django', '/D:/code/django'), project('面板', '/home/code/nem-panel')]
+it('卡片不列出项目，延迟超过 1 秒时标黄', async () => {
+  const items = [{ id: 'django', targetId: 'local', name: 'django', path: '/D:/code/django', lastOpenedAt: 0 }]
   useWorkspace.setState({ projects: { [work.id]: { items, loaded: true, loading: false, error: null } } } as never)
   useApp.setState({ connectionLatencyMs: { [work.id]: 2782, [server.id]: 279 } })
   await act(() => root.render(<AccountMachines onMenu={() => {}} />))
-  expect([...card('工作电脑').querySelectorAll('.qn-machine-path')].map((item) => item.textContent)).toEqual(['D:\\code', '/home/code/nem-panel'])
+  expect(card('工作电脑').textContent).not.toContain('django')
   const latency = (name: string) => [...card(name).querySelectorAll('span')].find((item) => /^\d+ ms$/.test(item.textContent ?? ''))!
   expect(latency('工作电脑').className).toContain('text-qn-warn')
   expect(latency('开发机').className).not.toContain('text-qn-warn')
