@@ -63,7 +63,7 @@ import { receiveTerminalProjectInput } from '../composer/projectMention'
 import { serverCall } from '../workspace/serverCall'
 import { registerTerminalDraft, removeChatAttachments, replaceTerminalDraft, restoredTerminalDraft, storedTerminalDraft, terminalChatMessage, terminalSkillBody,
   type TerminalChatAttachment, type TerminalChatDraft } from './terminalChatDraft'
-import { isTerminalDockExpanded } from './dockState'
+import { isTerminalDockExpanded, useTerminalDock } from './dockState'
 import { terminalAttachmentKey, useTerminalAttachments } from './terminalAttachmentHistory'
 import { noteTerminalQueue, registerTerminalChat } from './terminalQueueRunner'
 import { prepareTerminalAttachments } from './terminalAttachmentUpload'
@@ -775,6 +775,7 @@ export function TerminalChatPane({
   const sessionMenu = visible && ready && <TerminalConversationMenu targetId={targetId} agent={agent} termId={termId} sessionId={sessionId} title={forkTitle}
     fork={state?.history?.hasUser ? fork : undefined} rewind={compact || state?.history?.hasUser ? history.rewind : undefined}
     side={canSide ? () => void useTerminalSideChats.getState().open(sideOwner, { ...sideRequest(), add: true }) : undefined} sideExists={sideExists}
+    newShell={compact ? undefined : () => useTerminalDock.getState().openNew({ targetId, cwd: projectCwd || cwd })}
     widthOptions={!compact} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
   const activity = state?.blocked ? (isTerminalQuestion(decision) || state.panel?.kind === 'question' || state.panel?.kind === 'menu' ? 'input' : 'pending')

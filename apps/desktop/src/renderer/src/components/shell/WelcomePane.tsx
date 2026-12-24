@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Folder, FolderPlus, PlugZap, ServerCog } from 'lucide-react'
 import { getLocale, isTargetDisabled, t } from '@qn/codex-client'
 import { useMemo } from 'react'
+import { openListedThread } from '../../features/terminal/openListedThread'
 import { cn } from '../../lib/cn'
 import { isTargetActive, targetStateLabel } from '../../lib/targetStatus'
 import { recentThreads } from '../../lib/threadPrefs'
@@ -144,7 +145,6 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
 }
 
 function RecentThread({ targetId, thread, showAgent }: { targetId: string; thread: ThreadSummary; showAgent: boolean }) {
-  const openThread = useCodex((s) => s.openThread)
   const changeLabel = useThreadChangeLabel(targetId, thread)
   return (
     <li>
@@ -153,7 +153,7 @@ function RecentThread({ targetId, thread, showAgent }: { targetId: string; threa
         disabled={!!changeLabel}
         aria-busy={!!changeLabel}
         className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-ui-lg text-qn-muted outline-none enabled:hover:bg-qn-hover enabled:hover:text-qn-text disabled:opacity-100! disabled:cursor-default! focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-        onClick={() => void openThread(thread.id, thread.agent)}
+        onClick={() => openListedThread(thread)}
       >
         {showAgent && <AgentIcon agent={thread.agent} size={13} />}
         <span className="min-w-0 flex-1 truncate">{thread.title || t('未命名对话')}</span>

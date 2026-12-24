@@ -6,6 +6,7 @@ import {
 import type { AgentKind, Project } from '../../../shared/backendApi'
 import { getAccessSelection } from '../features/access/accessModel'
 import { openDraft } from '../features/terminal/dockState'
+import { openListedThread } from '../features/terminal/openListedThread'
 import type { SkillRef, SlashItem } from '../lib/attachments'
 import { agentLabel } from '../lib/agents'
 import { copyText } from '../lib/clipboard'
@@ -281,7 +282,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, ac
         {threads.length === 0 && <EmptyState>{t('当前目标暂无对话')}</EmptyState>}
         {threads.map((thread) => (
           <button type="button" key={threadKey(thread.agent, thread.id)} className="qn-button-subtle block w-full truncate text-left"
-            onClick={() => { closeCommand(); void useCodex.getState().openThread(thread.id, thread.agent) }}>
+            onClick={() => { closeCommand(); openListedThread(thread) }}>
             {thread.title} · {agentLabel(thread.agent)}
           </button>
         ))}

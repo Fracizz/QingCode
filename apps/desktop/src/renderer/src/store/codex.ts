@@ -13,6 +13,7 @@ import { DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import {
   emptyAccessMemory, inheritBranchAccess, leavePlanMode, rememberAccessMode, resetDraftAccess, sessionAccessOptions,
 } from '../features/access/accessModel'
+import { releaseThreadTerminals } from '../features/terminal/dockState'
 import { useSettings } from '../features/settings/settingsStore'
 import { useDock } from './dock'
 import { useModels } from './models'
@@ -181,6 +182,7 @@ export const useCodex = create<CodexState>((set, get) => {
       sessions[key] = { ...session, state: next }
     }
     return {
+      draftTerminalScope: undefined,
       sessions: sessions ?? state.sessions,
       access: resetDraftAccess(state.access),
       draftAgentExplicit: false,
@@ -224,8 +226,8 @@ export const useCodex = create<CodexState>((set, get) => {
     }
     setThreadChange(key, action)
     try {
-      // 关闭终端也是归档的一部分，等待目标机响应时不能重复关闭或重新打开。
-      if (action === 'archive' && closeTerminal) {
+      // 等终端停止写入再归档或删除。关闭失败时保留会话。
+      if (closeTerminal) {
         try {
           await closeTerminal()
         } catch (error) {
@@ -251,6 +253,7 @@ export const useCodex = create<CodexState>((set, get) => {
       }
       if (hasWork()) throw new Error(busyMessage)
       await (action === 'archive' ? archiveThread : deleteThread)(session.rpc, threadId)
+      releaseThreadTerminals(targetId, agent, threadId)
       for (const [sideKey, side] of sides) dropSide(sideKey, side)
       for (const [sideKey, side] of Object.entries(get().sideChats)) {
         if (side.forked && side.targetId === targetId && side.agent === agent && (side.parentThreadId === threadId || side.threadId === threadId)) {

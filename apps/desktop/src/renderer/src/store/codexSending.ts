@@ -740,7 +740,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           if (forked) useThreadPrefs.getState().addSideBranch(chat.targetId, threadKey(chat.agent, chat.threadId), threadId)
           set((state) => state.sideChats[sideKey] ? showSideState(state, sideKey) : state)
         } else if (token === threadNavigationToken() && isMainChat(get(), chat)) {
-          set({ currentThreadId: threadId, error: null })
+          set({ currentThreadId: threadId, draftTerminalScope: undefined, error: null })
         }
         if (!sideKey || inheritedContext) {
           set((state) => ({ access: inheritBranchAccess(state.access, chat, threadId, useSettings.getState().settings.general.globalAccessModes) }))

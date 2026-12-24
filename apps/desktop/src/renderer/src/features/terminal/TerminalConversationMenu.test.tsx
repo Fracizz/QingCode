@@ -53,17 +53,19 @@ it('终端聊天可切换聊天宽度，侧聊不提供入口', async () => {
   const open = async (widthOptions: boolean) => {
     await act(() => root.render(<TooltipProvider>
       <TerminalConversationMenu key={String(widthOptions)} targetId="host" agent="claude" termId="pty" sessionId="one"
-        title={() => '报告'} widthOptions={widthOptions} />
+        title={() => '报告'} widthOptions={widthOptions} newShell={widthOptions ? vi.fn() : undefined} />
     </TooltipProvider>))
     await act(() => host.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
     return [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
   }
   try {
     const options = await open(true)
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain('新建终端')
     expect(options.map((node) => [node.textContent, node.getAttribute('aria-checked')])).toEqual([['默认', 'true'], ['宽屏', 'false']])
     await act(() => options[1]!.click())
     expect(useUi.getState().chatWidth).toBe('wide')
     expect(await open(false)).toEqual([])
+    expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('新建终端')
     expect(document.querySelector('[role="menu"]')).toBeTruthy()
   } finally {
     await act(() => root.unmount())

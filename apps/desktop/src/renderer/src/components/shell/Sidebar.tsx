@@ -36,6 +36,7 @@ import { TargetConnectError, TargetSectionHeader, type TargetActions } from './T
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 import { useSidebarSort } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
+import { openListedThread } from '../../features/terminal/openListedThread'
 import { useTerminalDockExpanded } from '../../features/terminal/dockState'
 import { isWebWorkbench } from '../../lib/webWorkbench'
 
@@ -261,11 +262,9 @@ export function Sidebar({
     if (inProject) projects.setExpanded(project, true)
     else void projects.select(project)
     resetSearch()
-    if (thread && !(inProject && state.currentAgent === thread.agent && state.currentThreadId === thread.id)) {
-      void state.openThread(thread.id, thread.agent)
-    }
+    const termId = thread && openListedThread(thread)
     useUi.getState().revealThreadList({
-      targetId, projectId: project.id, threadKey: thread ? threadKey(thread.agent, thread.id) : null, focusProject: !thread,
+      targetId, projectId: project.id, threadKey: thread ? threadKey(thread.agent, thread.id) : null, focusProject: !thread, ...(termId ? { termId } : {}),
     })
   }
   // 搜索词为空时仍显示项目树，点击项目沿用搜索结果的定位流程。

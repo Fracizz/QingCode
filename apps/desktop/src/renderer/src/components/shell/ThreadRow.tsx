@@ -34,12 +34,13 @@ import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
 import { markThreadUnread } from '../../store/unreadSync'
-import { endAgentTerminal, focusAgentConversation, openAgentTerminal, openThreadInTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
+import { endAgentTerminal, focusAgentConversation, openAgentTerminal, prefersTerminal, terminalResumeRequest } from '../../features/terminal/agentConversation'
 import { useSettings } from '../../features/settings/settingsStore'
 import { resultRowId } from '../../features/agentctl/viewingConversation'
-import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useAgentTerminalTitles, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
+import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
-import { isTerminalDockExpanded, useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
+import { openListedThread } from '../../features/terminal/openListedThread'
+import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import { useThreadChangeLabel } from './useThreadChangeLabel'
@@ -219,10 +220,12 @@ export function PendingThreadRow({ title }: { title: string }) {
 /**
  * 终端里刚启动、会话还没进入对话列表的 Agent 对话：官方 CLI 写出会话记录、列表刷新到它之前先占位，
  * 点击转到该终端。会话进入列表后由正式的会话行取代，重命名等操作届时才可用；
- * 这里的「归档」只是关闭终端，没有会话记录可归档。
+ * 此时只能关闭终端，不能承诺已归档或删除对话。
  */
-export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current, onActivate, sortProps, showAgent = true }: {
+export function TerminalPendingThreadRow({ entry, title, suffix, targetId, projectCwd, current, onActivate, sortProps, showAgent = true }: {
   entry: AgentTerminalEntry
+  title: string
+  suffix?: string
   targetId: string
   projectCwd: string
   current?: boolean
@@ -235,8 +238,6 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current,
   const launching = useTerminalLaunch(entry.termId) !== null
   const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId), useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
   const statusLabel = sessionStatusLabels[status]
-  // 从已有对话续接或分支的终端沿用原对话标题，分支另加标注。
-  const title = useAgentTerminalTitles(targetId)[entry.termId]
   const [confirmClose, setConfirmClose] = useState(false)
   const open = (): void => {
     onActivate()
@@ -250,12 +251,11 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current,
     }
   }
   // Agent 正在工作或在等用户回应时，关闭前先确认，与终端面板的关闭一致。
-  const archive = (): void => {
+  const requestClose = (): void => {
     if (status === 'running' || status === 'pending' || status === 'input') setConfirmClose(true)
     else void close()
   }
-  return (
-    <>
+  const row = (
     <div
       data-term-row={entry.termId}
       data-result-row={current ? undefined : resultRowId(targetId, terminalRowKey(entry.termId))}
@@ -274,7 +274,8 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current,
         className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
         onKeyDown={sortProps?.onKeyDown}
       >
-        <span className="min-w-0 flex-1 truncate">{title ?? t('新对话')}</span>
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        {suffix && <span className="shrink-0 text-ui-xs text-qn-muted">{suffix}</span>}
         {sortProps && (
           <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block">
             <GripVertical size={14} aria-hidden />
@@ -282,8 +283,8 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current,
         )}
       </button>
       <span data-sort-actions className="hidden shrink-0 items-center group-hover/thread-row:flex group-has-focus-visible/thread-row:flex" onClick={(e) => e.stopPropagation()}>
-        <IconButton label={t('归档')} size="sm" className="hover:bg-qn-archive-active hover:text-qn-archive-text" onClick={archive}>
-          <Archive size={13} />
+        <IconButton label={t('仅关闭终端')} size="sm" onClick={requestClose}>
+          <SquareX size={13} />
         </IconButton>
       </span>
       <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
@@ -294,20 +295,29 @@ export function TerminalPendingThreadRow({ entry, targetId, projectCwd, current,
       </span>
       {showAgent && <AgentIcon agent={entry.kind} size={12} className={ROW_AGENT_CLASS} />}
     </div>
-    {confirmClose && (
-      <Modal title={t('归档对话')} onClose={() => setConfirmClose(false)} width="max-w-md"
-        footer={(
-          <div className="flex justify-end gap-2">
-            <button type="button" className="qn-button-subtle" onClick={() => setConfirmClose(false)}>{t('取消')}</button>
-            <button type="button" className="qn-button qn-archive-action" onClick={() => {
-              setConfirmClose(false)
-              void close()
-            }}>{t('归档')}</button>
-          </div>
-        )}>
-        <p className="text-qn-muted">{t('这个对话还在终端中，{agent} 正在工作。归档会关闭终端并中断它；已发送过消息的对话之后仍会出现在列表中。', { agent: agentLabel(entry.kind) })}</p>
-      </Modal>
-    )}
+  )
+  return (
+    <>
+      <ContextMenu.Root>
+        <ContextMenu.Trigger asChild>{row}</ContextMenu.Trigger>
+        <ContextMenuContent>
+          <ContextMenuItem icon={<SquareX size={14} />} onSelect={requestClose}>{t('仅关闭终端')}</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu.Root>
+      {confirmClose && (
+        <Modal title={t('关闭终端？')} onClose={() => setConfirmClose(false)} width="max-w-md"
+          footer={(
+            <div className="flex justify-end gap-2">
+              <button type="button" className="qn-button-subtle" onClick={() => setConfirmClose(false)}>{t('取消')}</button>
+              <button type="button" className="qn-button qn-button-danger" onClick={() => {
+                setConfirmClose(false)
+                void close()
+              }}>{t('关闭')}</button>
+            </div>
+          )}>
+          <p className="text-qn-muted">{t('关闭终端会中断 {agent} 的工作。已保存的对话仍会出现在列表中。', { agent: agentLabel(entry.kind) })}</p>
+        </Modal>
+      )}
     </>
   )
 }
@@ -320,8 +330,10 @@ export const ThreadRow = memo(function ThreadRow({
   sortProps,
   showAgent = true,
   projectCwd,
+  suffix,
 }: {
   thread: ThreadSummary
+  suffix?: string
   targetId: string
   /** 所在项目的目录；终端面板按项目目录区分，对话记录里的 cwd 可能分隔符不同。 */
   projectCwd?: string
@@ -394,10 +406,7 @@ export const ThreadRow = memo(function ThreadRow({
     return () => clearTimeout(timer)
   }, [editing])
 
-  const focusTerminal = (termId: string): void => {
-    // 关联可能已过期（CLI 刚退出、列表还没同步）：终端不在时改为打开对话，来自终端的会话在对话页只读显示。
-    focusAgentConversation(targetId, projectCwd ?? thread.cwd, thread.agent, termId, () => void openThread(thread.id, thread.agent))
-  }
+  const selectThread = () => openListedThread(thread, { targetId, cwd: projectCwd ?? thread.cwd })
   // Agent 正在工作或在等用户回应时，结束前先确认，与终端面板的关闭一致。
   const terminalEngaged = terminalStatus === 'running' || terminalStatus === 'pending' || terminalStatus === 'input'
   const endTerminal = async (): Promise<void> => {
@@ -419,6 +428,8 @@ export const ThreadRow = memo(function ThreadRow({
   // 右键「在终端中继续」：默认对话方式为终端、且未在对话中查看或运行时续接原会话，否则分出新会话。
   const terminalMode = useSettings((s) => prefersTerminal(s.settings, targetId, thread.agent))
   const chatEnabled = capabilities.chat || (capabilities.sdkChat && !terminalMode)
+  // Claude 终端连接只开放元数据与归档操作，不能通过该连接删除会话。
+  const canDelete = capabilities.delete && chatEnabled
   const inChat = current || running
   const resumeInTerminal = (): void => {
     // 来自终端、CLI 已退出的会话在对话页只读，没有进程在写，直接续接原会话。
@@ -440,19 +451,7 @@ export const ThreadRow = memo(function ThreadRow({
 
   const open = (): void => {
     onActivate()
-    if (terminalLink) focusTerminal(terminalLink.termId)
-    // 来自终端、CLI 已退出的会话只读打开，是否续接由用户在对话页选择，避免误点重新拉起 CLI。
-    // 其余对话（含启用终端模式之前的历史对话）一律在对话中打开；默认对话方式只决定新建入口，
-    // 要在终端里接续由用户从右键「在终端中继续」或对话顶栏主动选择。
-    // 不提供对话的 Agent（如 Claude）没有对话页，直接在终端里续接原会话。
-    else if (!chatEnabled) openThreadInTerminal(targetId, projectCwd ?? thread.cwd, thread.agent, thread.id, thread.title)
-    else {
-      const shown = useCodex.getState()
-      if (isTerminalDockExpanded() && shown.currentTargetId === targetId && shown.currentThreadId === thread.id && shown.currentAgent === thread.agent) {
-        useTerminalDock.getState().close()
-      }
-      void openThread(thread.id, thread.agent)
-    }
+    selectThread()
   }
 
   // 打开主聊后直接展开它的侧聊；期间切去别的对话则不再展开。
@@ -501,8 +500,12 @@ export const ThreadRow = memo(function ThreadRow({
   }
 
   const remove = async (): Promise<void> => {
+    if (!canDelete || deleting) return
     setDeleting(true)
-    const ok = await deleteThread(thread.id, thread.agent, { targetId, allowRunning: true })
+    const ok = await deleteThread(thread.id, thread.agent, {
+      targetId, allowRunning: true,
+      ...(terminalLink ? { closeTerminal: () => endAgentTerminal(targetId, terminalLink.termId) } : {}),
+    })
     setDeleting(false)
     setConfirmDelete(false)
     if (ok) forget(targetId, key)
@@ -604,6 +607,7 @@ export const ThreadRow = memo(function ThreadRow({
                 }}
               >
                 <span className={cn('min-w-0 flex-1 truncate', unread && 'text-qn-text')}>{thread.title}</span>
+                {suffix && <span className="shrink-0 text-ui-xs text-qn-muted">{suffix}</span>}
                 {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
                 {sortProps && (
                   <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block group-has-[>button[data-state$=-open]]/thread-row:block">
@@ -705,7 +709,7 @@ export const ThreadRow = memo(function ThreadRow({
             disabled={!capabilities.terminalMode}
             onSelect={() => {
               onActivate()
-              if (terminalLink) focusTerminal(terminalLink.termId)
+              if (terminalLink) selectThread()
               else resumeInTerminal()
             }}
           >
@@ -756,7 +760,8 @@ export const ThreadRow = memo(function ThreadRow({
           <ShortcutItem
             icon={<Trash2 size={14} />}
             danger
-            disabled={!capabilities.delete || deleting}
+            disabled={!canDelete || deleting || opening || endingTerminal}
+            hint={capabilities.sdkChat && !chatEnabled ? <span>{t('仅 SDK 模式可用')}</span> : undefined}
             onSelect={() => setConfirmDelete(true)}
           >
             {t('永久删除')}
@@ -790,7 +795,7 @@ export const ThreadRow = memo(function ThreadRow({
       {confirmDelete && (
         <Modal
           title={t('永久删除对话？')}
-          description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: thread.title, agent: agentLabel(thread.agent) })}
+          description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: suffix ? `${thread.title} ${suffix}` : thread.title, agent: agentLabel(thread.agent) })}
           onClose={() => { if (!deleting) setConfirmDelete(false) }}
           width="max-w-md"
           footer={
@@ -805,7 +810,7 @@ export const ThreadRow = memo(function ThreadRow({
               </button>
               <button
                 type="button"
-                disabled={deleting}
+                disabled={!canDelete || deleting}
                 className="qn-button qn-button-danger"
                 onClick={() => void remove()}
               >
@@ -814,9 +819,11 @@ export const ThreadRow = memo(function ThreadRow({
             </div>
           }
         >
-          <p className="text-qn-muted">{running
-            ? t('永久删除会结束当前工作。如需保留对话记录，可以改用「归档」。')
-            : t('如只是不想在列表里看到它，可以改用「归档」。')}</p>
+          <p className="text-qn-muted">{terminalLink
+            ? t('永久删除会先关闭关联终端并中断当前工作。其他终端不受影响。')
+            : running
+              ? t('永久删除会结束当前工作。如需保留对话记录，可以改用「归档」。')
+              : t('如只是不想在列表里看到它，可以改用「归档」。')}</p>
         </Modal>
       )}
       {confirmEndTerminal && (

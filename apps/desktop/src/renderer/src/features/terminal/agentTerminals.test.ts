@@ -10,7 +10,8 @@ vi.mock('../workspace/serverCall', () => ({
   onServerEvt: vi.fn(() => () => undefined),
 }))
 import { useCodex } from '../../store/codex'
-import { agentTerminalEntries, agentTerminalListScopes, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, parseTerminalSeen, pendingAgentTerminalTitle, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
+import { threadTerminalScope, useTerminalDock } from './dockState'
+import { agentTerminalEntries, agentTerminalListScopes, agentTerminalTitles, bindAgentTerminals, followAgentSession, hasUnlistedAgentTerminal, hibernatedThreadKeys, parseTerminalSeen, pendingAgentTerminalTitle, removeClosedTerminal, unlistedAgentTerminals, useAgentTerminals, type AgentTerminalEntry } from './agentTerminals'
 
 const term = (patch: Partial<TermInfo>): TermInfo => ({
   termId: 't1', cwd: '/repo', shell: '/bin/bash', args: [], pid: 1, backend: 'python', supportsResize: true,
@@ -57,6 +58,14 @@ describe('Codex 终端跟随 /new', () => {
     expect(useAgentTerminals.getState().links.cx).toEqual({ 'codex:n1': { termId: 'k', cwd: '/repo' } })
   })
 
+  it('关掉后开的 CLI 时另一个终端不跟随其会话，仍可跟随后续新建的会话', () => {
+    const entries = [entry({ kind: 'codex', sessionId: 'first' })]
+    const history = { 'codex:first': true, 'codex:closed': true } as const
+    const threads = [cli('first', 11_000), cli('closed', 15_000)]
+    expect(bindAgentTerminals(entries, threads, {}, history).links).toEqual({ 'codex:first': { termId: 't1', cwd: '/repo' } })
+    expect(bindAgentTerminals(entries, [...threads, cli('fresh', 20_000)], {}, history).bindings).toEqual({ t1: 'fresh' })
+  })
+
   it('同目录有多个 Codex 终端时不跟随，也不抢其他终端的会话', () => {
     const entries = [entry({ kind: 'codex', termId: 'a' }), entry({ kind: 'codex', termId: 'b', startedAt: 12_000 })]
     const threads = [cli('a1', 11_000), cli('b1', 13_000), cli('x', 20_000)]
@@ -65,6 +74,30 @@ describe('Codex 终端跟随 /new', () => {
 })
 
 describe('侧栏对话与 Agent 终端的关联', () => {
+  it.each([true, false])('关闭 Claude 终端时，只有未入列表的占位组释放其他 Shell（已入列表=%s）', (listed) => {
+    const target = 'closed'
+    const scope = threadTerminalScope(target, '/repo', 'claude', 'sid')
+    const dock = useTerminalDock.getState()
+    const original = useAgentTerminals.getState()
+    const { threadLists } = useCodex.getState()
+    try {
+      useTerminalDock.setState({ owners: { [target]: { t1: scope, shell: scope } } })
+      useCodex.setState({ threadLists: { [JSON.stringify([target, '/repo'])]: {
+        targetId: target, cwd: '/repo', loading: false, error: null,
+        threads: listed ? [{ ...thread('sid', 1, 'claude'), updatedAt: 1, preview: '', title: '任务' }] : [],
+      } } })
+      original.setEntries(target, [entry({ sessionId: 'sid' })])
+      removeClosedTerminal(target, 't1')
+      dock.drop(target, 't1')
+      expect(useAgentTerminals.getState().entries[target]).toEqual([])
+      expect(useTerminalDock.getState().owners[target]).toEqual(listed ? { shell: scope } : {})
+    } finally {
+      useTerminalDock.setState(dock, true)
+      useAgentTerminals.setState(original, true)
+      useCodex.setState({ threadLists })
+    }
+  })
+
   it('终端里 /clear 换了会话：改关联到新会话，丢掉启动时的 from 与 fork', () => {
     const entries = [entry({ termId: 'a', sessionId: 'new-fork', from: 'old', fork: true }), entry({ termId: 'b', sessionId: 'x' })]
     const next = followAgentSession(entries, 'a', { kind: 'claude', sessionId: 's2' })!
@@ -91,6 +124,16 @@ describe('侧栏对话与 Agent 终端的关联', () => {
     const listed = [{ id: 's1', agent: 'claude' as const }]
     const fresh = entry({ termId: 't2', sessionId: 's2' })
     expect(unlistedAgentTerminals([entry({ sessionId: 's1' }), fresh], listed, {})).toEqual([fresh])
+  })
+
+  it('同会话的占位只显示可接回的那一行，其他 Agent 和未确定 ID 的终端独立保留', () => {
+    const first = entry({ termId: 'first', sessionId: 's' })
+    const last = entry({ termId: 'last', from: 's' })
+    const other = entry({ termId: 'other', kind: 'codex' })
+    const fresh = [entry({ termId: 'a' }), entry({ termId: 'b' })]
+    const entries = [first, last, other, ...fresh]
+    expect(unlistedAgentTerminals(entries, [], { other: 's' })).toEqual([last, other, ...fresh])
+    expect(unlistedAgentTerminals(entries, [{ id: 's', agent: 'claude' }], { other: 's' })).toEqual([other, ...fresh])
   })
 
   it('只收录仍在运行的 Agent 终端', () => {
@@ -137,6 +180,34 @@ describe('侧栏对话与 Agent 终端的关联', () => {
     expect(bindings).toEqual({ early: 'first', late: 'second' })
     expect(links['codex:first']?.termId).toBe('early')
     expect(links['codex:old']).toBeUndefined()
+  })
+
+  it('首次关联排除 appServer 和其他非 CLI 来源，优先已知 CLI，保留旧目标的无来源兼容', () => {
+    const entries = [entry({ kind: 'codex' })]
+    const ordinary = { ...thread('chat', 10_000), source: 'appServer' }
+    const external = { ...thread('vscode', 10_000), source: 'vscode' }
+    const legacy = thread('legacy', 10_000)
+    expect(bindAgentTerminals(entries, [ordinary, external], {}).bindings).toEqual({})
+    expect(bindAgentTerminals(entries, [ordinary, legacy, cli('mine', 11_000)], {}).bindings).toEqual({ t1: 'mine' })
+    expect(bindAgentTerminals(entries, [legacy], {}).bindings).toEqual({ t1: 'legacy' })
+    expect(bindAgentTerminals([entry({ kind: 'codex', from: ordinary.id })], [ordinary], {}).links['codex:chat']?.termId).toBe('t1')
+  })
+
+  it('同时启动多个 Codex 时不抢同一候选，已知分支来源可解除歧义', () => {
+    const entries = [entry({ kind: 'codex', termId: 'a' }), entry({ kind: 'codex', termId: 'b', from: 'parent', fork: true })]
+    expect(bindAgentTerminals(entries, [cli('one', 12_000)], {}).bindings).toEqual({})
+    const fork = { ...cli('two', 12_000), forkedFrom: 'parent' }
+    expect(bindAgentTerminals(entries, [fork], {}).bindings).toEqual({ b: 'two' })
+    expect(bindAgentTerminals(entries, [fork, cli('one', 12_000)], {}).bindings).toEqual({ b: 'two' })
+    expect(bindAgentTerminals(entries, [fork, cli('one', 12_000)], { b: 'two' }).bindings).toEqual({ a: 'one', b: 'two' })
+  })
+
+  it('创建时间并列的不同 CLI 会话不靠列表顺序猜，重复列表中的同一 ID 仍可认领', () => {
+    const entries = [entry({ kind: 'codex' })]
+    const threads = [cli('first', 10_000), cli('other', 10_000)]
+    expect(bindAgentTerminals(entries, threads, {}).bindings).toEqual({})
+    expect(bindAgentTerminals(entries, threads, { t1: 'previous' }).bindings).toEqual({ t1: 'previous' })
+    expect(bindAgentTerminals(entries, [cli('first', 10_000), cli('first', 10_000)], {}).bindings).toEqual({ t1: 'first' })
   })
 
   it('已认领的 Codex 会话保持不变，分支终端不认领来源会话', () => {

@@ -100,11 +100,41 @@ export function activeFirst<T>(items: readonly T[], isActive: (item: T) => boole
   return [...active, ...rest]
 }
 
-/** 合并 Codex / Claude 的会话，按更新时间降序；同时间时 Codex 在前保证顺序稳定。 */
+/** 同名行用会话 ID 末四位区分。短码碰撞时按稳定键编号，拖动或更新顺序不影响标记。 */
+export function duplicateTitleSuffixes(rows: readonly (ThreadSummary | { title: string; key: string })[]): Map<string, string> {
+  const groups = new Map<string, string[]>()
+  for (const row of rows) {
+    const key = 'key' in row ? row.key : threadKey(row.agent, row.id)
+    const title = row.title.trim()
+    const group = groups.get(title)
+    if (group) group.push(key)
+    else groups.set(title, [key])
+  }
+  const suffixes = new Map<string, string>()
+  for (const keys of groups.values()) {
+    if (keys.length < 2) continue
+    const ids = keys.map((key) => key.slice(key.indexOf(':') + 1).slice(-4))
+    if (new Set(ids).size !== ids.length) {
+      keys.sort().forEach((key, index) => suffixes.set(key, `#${index + 1}`))
+    } else {
+      keys.forEach((key, index) => suffixes.set(key, `#${ids[index]}`))
+    }
+  }
+  return suffixes
+}
+
+/** 同一个 Agent 的重复记录保留最新一条，标题相同的不同会话各自保留。 */
 export function mergeThreadSummaries(lists: readonly ThreadSummary[][]): ThreadSummary[] {
+  const seen = new Set<string>()
   return lists
     .flat()
     .sort((a, b) => b.updatedAt - a.updatedAt || a.agent.localeCompare(b.agent))
+    .filter((thread) => {
+      const key = threadKey(thread.agent, thread.id)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
 }
 
 function sameThreadSummary(left: ThreadSummary, right: ThreadSummary): boolean {

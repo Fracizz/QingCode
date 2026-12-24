@@ -300,6 +300,8 @@ export type CodexState = {
   agents: Record<string, Record<AgentKind, AgentAvailability>>
   currentTargetId: string | null
   currentCwd: string | null
+  /** 只看终端对话时独立选择终端组，不在后台打开结构化对话。 */
+  draftTerminalScope?: string
   currentThreadId: string | null
   currentAgent: AgentKind
   draftAgentExplicit: boolean

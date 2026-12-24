@@ -41,7 +41,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 普通对话从三点菜单分�
     const link = { termId: 'active', cwd: '/project' }
     await act(() => useAgentTerminals.setState({ links: { local: { [agentThreadKey(agent, 'parent')]: link } } }))
     await select('转到终端')
-    expect(focus).toHaveBeenCalledExactlyOnceWith({ targetId: 'local', ...link })
+    expect(focus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ targetId: 'local', ...link, expanded: false }))
     expect(openNew).toHaveBeenCalledOnce()
   } finally {
     await act(() => root.unmount())

@@ -1,7 +1,7 @@
 // 记住主区正在看的对话，重启或更新应用后重新打开。只存目标、目录与会话标识，不存对话内容。
 import type { AgentKind } from '@qn/protocol'
 import { agentTerminalEntries, agentThreadKey, knownSessionId, listTerminals, samePath, useAgentTerminals } from '../features/terminal/agentTerminals'
-import { currentTerminalScope, useTerminalDock } from '../features/terminal/dockState'
+import { currentTerminalScope, threadTerminalScope, useTerminalDock } from '../features/terminal/dockState'
 import { useCodex } from './codex'
 import { currentSideChat, currentThreads, isMainChat, type CodexState } from './codexState'
 import { useDock } from './dock'
@@ -116,7 +116,7 @@ export function trackLastConversation(): () => void {
     // 流式输出会频繁更新会话状态，只在主区对话变化时重新计算。
     useCodex.subscribe((next, previous) => {
       if (next.currentTargetId !== previous.currentTargetId || next.currentCwd !== previous.currentCwd ||
-        next.currentThreadId !== previous.currentThreadId || next.currentAgent !== previous.currentAgent ||
+        next.currentThreadId !== previous.currentThreadId || next.draftTerminalScope !== previous.draftTerminalScope || next.currentAgent !== previous.currentAgent ||
         next.composerDraftRevision !== previous.composerDraftRevision || next.openingThread !== previous.openingThread ||
         ((next.sideChats !== previous.sideChats || next.activeSides !== previous.activeSides) && openSideThreadId(next) !== openSideThreadId(previous))) save()
     }),
@@ -210,6 +210,9 @@ export async function restoreLastConversation({ targetId, cwd, thread, terminal 
         const owner = dock.owners[targetId]?.[active.termId]
         if (owner && owner !== scope) return
         if (!owner) dock.rememberOwner(targetId, active.termId, scope)
+      } else if (!dock.owners[targetId]?.[active.termId] && terminal.threadId) {
+        const previous = dock.owners[targetId]?.[terminal.termId]
+        dock.rememberOwner(targetId, active.termId, previous ?? threadTerminalScope(targetId, cwd, terminal.agent, terminal.threadId))
       }
       dock.focus({ targetId, cwd, termId: active.termId })
       return

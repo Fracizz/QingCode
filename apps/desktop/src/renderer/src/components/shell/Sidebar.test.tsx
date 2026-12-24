@@ -1398,10 +1398,25 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
     expect(row('claude:b').getAttribute('aria-current')).toBe('true')
     expect(row('codex:a').getAttribute('aria-current')).toBeNull()
 
-    // 切到普通 Shell 标签时没有对应会话，回到高亮项目行。
+    // 切到项目公共 Shell 时没有对应会话，回到高亮项目行。
     await act(() => useTerminalDock.getState().remember(scope, { activeId: 't2' }))
     expect(projectHighlighted()).toBe(true)
     expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+
+    // 从侧栏接回的终端组不需要打开后台聊天。切到组内 Shell 后仍属于原对话。
+    const group = JSON.stringify([targetId, cwd, 'claude', 'b'])
+    await act(() => {
+      useCodex.setState({ draftTerminalScope: group })
+      useTerminalDock.setState({ openScopes: new Set([group]), preferences: { [group]: { expanded: true, activeId: 'shell' } } })
+    })
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    expect(projectHighlighted()).toBe(false)
+    await act(() => useTerminalDock.getState().remember(group, { expanded: false }))
+    expect(row('claude:b').getAttribute('aria-current')).toBe('true')
+    await act(() => useTerminalDock.setState({ openScopes: new Set() }))
+    expect(row('claude:b').getAttribute('aria-current')).toBeNull()
+    expect(projectHighlighted()).toBe(true)
+    await act(() => useCodex.setState({ draftTerminalScope: undefined }))
 
     // 打开聊天后以当前聊天为准。
     await act(() => useTerminalDock.getState().remember(scope, { activeId: 't1' }))
@@ -1419,13 +1434,27 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
     expect(row('codex:a').getAttribute('aria-current')).toBe('true')
     expect(row('claude:b').getAttribute('aria-current')).toBeNull()
 
-    // 已关联会话与尚未写入历史的终端都占用预览名额。
+    // 同名占位行使用终端短码区分，切换到占位行不会同时选中底层聊天。
     await act(() => {
-      useSettings.setState({ settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount: 1 } } })
+      useTerminalDock.setState({ openScopes: new Set([conversationScope]) })
+      useTerminalDock.getState().remember(conversationScope, { activeId: 't2' })
       useAgentTerminals.setState({ entries: { [targetId]: [
         { termId: 't3', kind: 'pi', cwd, windows: false, startedAt: 3 },
         { termId: 't2', kind: 'claude', cwd, windows: false, startedAt: 2 },
       ] } })
+    })
+    expect(host.querySelector('[data-term-row="t2"] button')?.textContent).toBe('新对话#t2')
+    expect(host.querySelector('[data-term-row="t3"] button')?.textContent).toBe('新对话#t3')
+    expect(host.querySelectorAll('button[aria-current="true"]')).toHaveLength(1)
+    expect(row('codex:a').getAttribute('aria-current')).toBeNull()
+    await act(() => {
+      useTerminalDock.getState().remember(conversationScope, { activeId: 't1' })
+      useTerminalDock.setState({ openScopes: new Set() })
+    })
+
+    // 已关联会话与尚未写入历史的终端都占用预览名额。
+    await act(() => {
+      useSettings.setState({ settings: { ...originalSettings, general: { ...originalSettings.general, sessionPreviewCount: 1 } } })
     })
     expect(row('codex:a').getAttribute('aria-current')).toBe('true')
     expect(row('claude:b')).toBeNull()

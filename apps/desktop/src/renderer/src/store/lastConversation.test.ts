@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { TermInfo } from '@qn/protocol'
 import type { ThreadSummary } from '../lib/threads'
 import { agentTerminalEntries, useAgentTerminals } from '../features/terminal/agentTerminals'
-import { terminalScope, useTerminalDock } from '../features/terminal/dockState'
+import { currentTerminalScope, terminalScope, threadTerminalScope, useTerminalDock } from '../features/terminal/dockState'
 import { useCodex } from './codex'
 import { currentChatKey, newSideChat, threadListKey } from './codexState'
 import { useProjects } from './projects'
@@ -186,7 +186,9 @@ it('恢复过程中手动进入同项目新对话，立即清除记录且不被�
 it('仍在运行的 Agent 终端直接切过去，不重新启动', async () => {
   terminals = [terminal()]
   await restoreLastConversation({ targetId, cwd, terminal: { agent: 'claude', termId: 'term', threadId: 'session' } })
-  expect(useTerminalDock.getState().openScopes.has(terminalScope(targetId, cwd))).toBe(true)
+  const scope = threadTerminalScope(targetId, cwd, 'claude', 'session')
+  expect(useTerminalDock.getState().openScopes.has(scope)).toBe(true)
+  expect(currentTerminalScope(useCodex.getState())).toBe(scope)
   expect(useTerminalDock.getState().focusRequest).toMatchObject({ targetId, cwd, termId: 'term' })
   expect(openThread).not.toHaveBeenCalled()
 })

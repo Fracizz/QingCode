@@ -21,9 +21,8 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tip } from '..
 import { IconButton } from '../ui'
 import { SessionStatusBadge } from './SessionStatusBadge'
 import { useSetting } from '../../features/settings/settingsStore'
-import { openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
+import { focusAgentConversation, openAgentTerminal, startConversation } from '../../features/terminal/agentConversation'
 import { useAgentTerminalLink } from '../../features/terminal/agentTerminals'
-import { useTerminalDock } from '../../features/terminal/dockState'
 
 /** 主区顶栏：所在项目、当前对话及状态，右侧提供对话操作。 */
 export function MainHeader({ subagents, services, previewOpen = false }: {
@@ -133,7 +132,7 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
   // 与侧栏右键菜单一致：会话已在终端运行时转过去，否则分出新会话在终端里继续，不与对话进程同写一个会话。
   const continueInTerminal = () => {
     if (!targetId || !cwd || !threadId) return
-    if (terminalLink) useTerminalDock.getState().focus({ targetId, cwd, termId: terminalLink.termId })
+    if (terminalLink) focusAgentConversation(targetId, cwd, agent, terminalLink.termId)
     else openAgentTerminal(targetId, cwd, terminalExited ? { kind: agent, from: threadId } : { kind: agent, from: threadId, fork: true }, title)
   }
 

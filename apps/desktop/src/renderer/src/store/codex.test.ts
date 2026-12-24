@@ -586,7 +586,13 @@ it('确认后在侧栏会话所在目标永久删除待审批的 Codex 对话', 
   expect(deletes()).toHaveLength(0)
 
   useCodex.setState({ pendingSends: {} })
-  await expect(store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true })).resolves.toBe(true)
+  const closed = Promise.withResolvers<void>()
+  const closeTerminal = vi.fn(() => closed.promise)
+  const removal = store().deleteThread(chat.threadId, chat.agent, { ...chat, allowRunning: true, closeTerminal })
+  expect(closeTerminal).toHaveBeenCalledOnce()
+  expect(deletes()).toHaveLength(0)
+  closed.resolve()
+  await expect(removal).resolves.toBe(true)
   expect(deletes()).toEqual([['codex.send', expect.objectContaining({
     targetId: 'remote', msg: expect.objectContaining({ method: 'thread/delete', params: { threadId: chat.threadId } }),
   })]])

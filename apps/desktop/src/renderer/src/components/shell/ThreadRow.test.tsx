@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { sessionKey } from '../../lib/agents'
 import * as backend from '../../lib/backend'
 import { backendTransportIo } from '../../lib/codexTransport'
-import { threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/threads'
+import { duplicateTitleSuffixes, threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { threadListKey } from '../../store/codexState'
 import { useProjects } from '../../store/projects'
@@ -680,7 +680,7 @@ it.each([
   }
 })
 
-it.each([false, true])('终端里还没进入列表的对话可归档，归档即关闭终端（工作中=%s 时先确认）', async (busy) => {
+it.each([false, true])('终端占位行只能关闭终端（工作中=%s 时先确认）', async (busy) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useAgentTerminals.getState()
   const entry: AgentTerminalEntry = { termId: 't1', cwd: '/project', windows: false, kind: 'claude', startedAt: Date.now() }
@@ -690,12 +690,21 @@ it.each([false, true])('终端里还没进入列表的对话可归档，归档�
   const root = createRoot(host)
   const activate = vi.fn()
   try {
-    await act(() => root.render(<TooltipProvider><TerminalPendingThreadRow entry={entry} targetId="local" projectCwd="/project" onActivate={activate} /></TooltipProvider>))
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="归档"]')!.click())
+    await act(() => root.render(<TooltipProvider><TerminalPendingThreadRow entry={entry} title="新对话" suffix="#test" targetId="local" projectCwd="/project" onActivate={activate} /></TooltipProvider>))
+    expect(host.querySelector('[aria-label="归档"]')).toBeNull()
+    expect(host.textContent).toContain('新对话#test')
+    if (busy) {
+      await act(() => host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+      const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      expect(items.map((item) => item.textContent)).toEqual(['仅关闭终端'])
+      await act(() => items[0]!.click())
+    } else {
+      await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="仅关闭终端"]')!.click())
+    }
     expect(activate).not.toHaveBeenCalled()
     if (busy) {
       expect(call).not.toHaveBeenCalled()
-      const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === '归档')!
+      const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === '关闭')!
       await act(() => confirm.click())
     }
     expect(call).toHaveBeenCalledWith('server.req', { targetId: 'local', method: 'term.close', params: { termId: 't1' } })
@@ -742,6 +751,66 @@ it.each([false, true])('会话行可仅关闭终端并保留对话（工作中=%
     await act(() => root.unmount())
     host.remove()
     useAgentTerminals.setState(original, true)
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('同名对话与占位行按稳定 ID 区分，标题不改写，短码碰撞时保持稳定编号', () => {
+  const rows = [
+    { title: '新对话', key: 'term:one-0011' },
+    { title: '新对话', key: 'term:two-0022' },
+    { title: '单独对话', key: 'codex:alone' },
+    { title: '同一标题', key: 'codex:0000' },
+    { title: '同一标题', key: 'claude:0000' },
+  ]
+  const result = duplicateTitleSuffixes(rows)
+  expect(result).toEqual(new Map([
+    ['term:one-0011', '#0011'], ['term:two-0022', '#0022'],
+    ['claude:0000', '#1'], ['codex:0000', '#2'],
+  ]))
+  expect(duplicateTitleSuffixes(rows.slice().reverse())).toEqual(result)
+  expect(rows[0]?.title).toBe('新对话')
+})
+
+it.each(['terminal', 'chat', 'sdk'] as const)('Claude %s 模式仅 SDK 可永久删除，关闭终端失败时保留对话', async (terminalView) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const before = useCodex.getState()
+  const settings = useSettings.getState()
+  const terminals = useAgentTerminals.getState()
+  const thread: ThreadSummary = { id: 'linked', title: '终端对话', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
+  useSettings.setState({ settings: mergeAppSettings(defaultAppSettings(), { agents: { local: { claude: { terminalView } } } }) })
+  useAgentTerminals.setState({ links: { local: { 'claude:linked': { termId: 'term', cwd: thread.cwd } } } })
+  const call = vi.spyOn(backend, 'call').mockRejectedValue(new Error('终端关闭失败'))
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} suffix="#abcd" />
+    </TooltipProvider>))
+    await act(() => host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent?.startsWith('永久删除'))!
+    expect(item.hasAttribute('data-disabled')).toBe(terminalView !== 'sdk')
+    await act(() => item.click())
+    if (terminalView !== 'sdk') {
+      expect(item.textContent).toContain('仅 SDK 模式可用')
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(call).not.toHaveBeenCalled()
+      return
+    }
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('先关闭关联终端')
+    expect(dialog.textContent).toContain('终端对话 #abcd')
+    await act(() => [...dialog.querySelectorAll('button')].find(button => button.textContent === '永久删除')!.click())
+    expect(call).toHaveBeenCalledExactlyOnceWith('server.req', { targetId: 'local', method: 'term.close', params: { termId: 'term' } })
+    expect(useCodex.getState().notice).toContain('终端关闭失败')
+    expect(host.textContent).toContain('终端对话')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(before)
+    useAgentTerminals.setState(terminals)
+    useSettings.setState(settings)
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }
