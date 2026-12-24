@@ -73,7 +73,7 @@ describe('SSH 直连加速选择', () => {
     vi.unstubAllGlobals()
   })
 
-  const render = (initial?: ComponentProps<typeof TargetForm>['initial']) => act(() => root.render(
+  const render = (initial?: SshTarget) => act(() => root.render(
     <TargetForm initial={initial} onSaved={onSaved} onClose={onClose} />,
   ))
   const click = (label: string) => act(() => {
@@ -109,40 +109,6 @@ describe('SSH 直连加速选择', () => {
     const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
     select.value = value
     select.dispatchEvent(new Event('change', { bubbles: true }))
-  })
-
-  it('代理默认关闭，测试和保存使用相同代理，并提示实际回退', async () => {
-    await render()
-    await fill('[placeholder="主机"]', ssh.host)
-    const toggle = (text: string) => Array.from(host.querySelectorAll('label'))
-      .find((item) => item.textContent === text)?.querySelector('input')
-    expect(toggle('使用代理')?.checked).toBe(false)
-    await act(() => toggle('使用代理')!.click())
-    await choose('代理类型', 'http')
-    await fill('[placeholder="127.0.0.1"]', 'proxy.test')
-    test.mockResolvedValue({ os: 'Linux', nodeVersion: '26', proxyRoute: 'fallback' })
-    await click('测试连接')
-    expect(host.textContent).toContain('已回退到直连')
-    const config = { type: 'http', host: 'proxy.test', port: 10808, fallbackDirect: true }
-    expect(test).toHaveBeenCalledWith(expect.objectContaining({ proxy: config }), expect.anything())
-    await click('保存并连接')
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ proxy: config }))
-  })
-
-  it('编辑 TLS 目标可以先测试代理，不保存，关闭代理以后保存原目标', async () => {
-    const proxy = { type: 'socks5' as const, host: 'proxy.test', port: 10808, fallbackDirect: false }
-    const direct = { kind: 'direct' as const, id: 'direct', name: 'TLS', host: 'host', port: 47390, fingerprint: 'ab'.repeat(32) }
-    await render({ ...direct, proxy })
-    vi.mocked(call).mockResolvedValueOnce({ proxyRoute: 'socks5' })
-    await click('测试连接')
-    expect(call).toHaveBeenCalledWith('target.testDirect', { ...direct, proxy })
-    expect(host.textContent).toContain('经 SOCKS5 代理')
-    expect(save).not.toHaveBeenCalled()
-    await act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
-    expect(host.textContent).not.toContain('经 SOCKS5 代理')
-    save.mockResolvedValue(direct)
-    await click('保存')
-    expect(save).toHaveBeenCalledWith(direct)
   })
 
   it('选择本机已有的免密主机后用其地址和密钥连接', async () => {

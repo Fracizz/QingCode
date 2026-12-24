@@ -53,14 +53,6 @@ The remote host needs Node 18 or later. If Node is missing and the installer bun
 
 Use **Add direct target** to connect straight to the remote server's TLS port, so day-to-day traffic does not go through SSH. The client pins the server certificate fingerprint, and each client is authorized separately and can be revoked. By default the server only accepts connections from loopback, private networks, and the Tailscale range.
 
-### Using a proxy for one connection
-
-In **Settings → Connections**, add or edit an SSH or direct TLS target. Select **Use a proxy**, choose SOCKS5 or HTTP CONNECT, and enter the proxy host and port (default 10808). The proxy must accept unauthenticated connections and reach the target host and port. A public proxy may have no route to a private Tailscale address.
-
-Click **Test connection** to see which route worked. SSH verifies login and the remote environment. The TLS test checks the pinned certificate without sending the authorization token. Direct fallback is enabled by default when you turn on a proxy. Clear **Allow a direct connection if the proxy fails** to test the proxy alone. Failed fingerprint checks and login failures do not trigger direct fallback.
-
-After saving, the connection list shows the active proxy type or a fallback notice. SSH and its accelerated TLS connection share the same proxy. The option is off by default and affects only this target. System proxy settings, Tailscale, and the remote agent's outbound connections are unchanged.
-
 ### Managing connections
 
 **Settings → Connections** lists saved local and remote targets, where you can edit or delete them and manage SSH host fingerprints.

@@ -2,19 +2,6 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
-  '代理设置无效，请检查类型、主机和端口': 'Check the proxy type, host, and port.',
-  '代理连接超时': 'The proxy connection timed out.',
-  '代理在握手完成前断开连接': 'The proxy closed the connection during the handshake.',
-  'HTTP 代理响应头过大': 'HTTP proxy response headers are too large.',
-  'HTTP 代理要求认证，请使用免认证代理': 'The HTTP proxy requires authentication. Use a proxy that accepts unauthenticated connections.',
-  'HTTP CONNECT 失败：响应无效': 'HTTP CONNECT failed with an invalid response.',
-  'HTTP CONNECT 失败：{status}': 'HTTP CONNECT failed with status {status}.',
-  'SOCKS5 代理响应无效': 'Invalid SOCKS5 proxy response.',
-  'SOCKS5 代理不接受免认证连接': 'The SOCKS5 proxy does not accept unauthenticated connections.',
-  'SOCKS5 代理无法连接目标，错误码 {code}': 'The SOCKS5 proxy could not reach the target (code {code}).',
-  '目标主机或端口无效': 'Invalid target host or port.',
-  'TLS 握手前连接已断开': 'The connection closed before the TLS handshake completed.',
-  '直连目标不存在': 'Direct target not found.',
   '排队消息已变化，请刷新后重试。': 'The queue has changed. Refresh and try again.',
   '子代理记录已变化': 'The subagent transcript has changed.',
   '终端会话已变化，请重新连接': 'Terminal session changed. Reconnect to continue.',
