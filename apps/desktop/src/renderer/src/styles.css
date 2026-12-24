@@ -2085,38 +2085,45 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 .qn-graph-link[data-kind="hub"],
 .qn-graph-key[data-kind="hub"] { --qn-link: var(--color-qn-accent); }
 
-.qn-graph-link {
-  animation: qn-fade-in var(--qn-motion-long) var(--qn-ease-out) backwards;
-  transition: opacity var(--qn-motion-short) var(--qn-ease-out);
-}
-
-.qn-graph-link[data-dim] { opacity: 0.15; }
+.qn-graph-link { transition: opacity var(--qn-motion-short) var(--qn-ease-out); }
+.qn-graph-link[data-state="dim"] { opacity: 0.15; }
 
 .qn-graph-link path {
   fill: none;
-  stroke: color-mix(in srgb, var(--qn-link) 45%, transparent);
+  stroke: color-mix(in srgb, var(--qn-link) 60%, transparent);
   stroke-width: 1.5px;
   vector-effect: non-scaling-stroke;
+  transition: stroke var(--qn-motion-short) var(--qn-ease-out);
 }
+
+.qn-graph-link[data-state="lit"] path { stroke: var(--qn-link); }
 
 .qn-graph-link[data-kind="unknown"] path { stroke-dasharray: 4 4; }
 .qn-graph-link .qn-graph-flow { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* 沿连接方向流动的光点，只在连接存续期间播放。 */
+  /* 新连接从设备一侧画向机器。水平线的包围盒高度为 0，必须以整个画布为裁剪基准。 */
+  .qn-graph-link { animation: qn-graph-draw var(--qn-motion-long) var(--qn-ease-out) backwards; }
+
+  /* 每条线同时只有一段光。虚线周期远大于线长，走完后自然停顿，不用测量路径长度。 */
   .qn-graph-link path.qn-graph-flow {
     display: inline;
     stroke: var(--qn-link);
-    stroke-width: 3px;
+    stroke-width: 2.5px;
     stroke-linecap: round;
-    stroke-dasharray: 0.1 32;
-    animation: qn-graph-flow 1.8s linear infinite;
+    stroke-dasharray: 14 626;
+    animation: qn-graph-flow 3.2s linear infinite;
   }
 }
 
+@keyframes qn-graph-draw {
+  from { clip-path: inset(0 100% 0 0) view-box; }
+  to { clip-path: inset(0) view-box; }
+}
+
 @keyframes qn-graph-flow {
-  from { stroke-dashoffset: 32.1; }
-  to { stroke-dashoffset: 0; }
+  from { stroke-dashoffset: 16; }
+  to { stroke-dashoffset: -624; }
 }
 
 .qn-graph-key {

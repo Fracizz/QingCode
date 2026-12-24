@@ -149,6 +149,10 @@
 
 .qn-wire [data-state="offline"] path { stroke-dasharray: 3 4; }
 
+/* 已连上的线路用实色，静止不动。 */
+.qn-wire :is([data-state="direct"], [data-state="hub"]) path { stroke: var(--qn-link); }
+.qn-wire-trunk:is([data-state="direct"], [data-state="hub"]) { background: var(--qn-link); }
+
 .qn-wire-trunk {
   position: absolute;
   top: 0;
@@ -163,32 +167,30 @@
 .qn-wire .qn-wire-flow { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* 光点从手机流向当前机器，连接中和连接存续时播放。 */
-  .qn-wire :is([data-state="direct"], [data-state="hub"], [data-state="connecting"]) .qn-wire-flow {
+  /* 只在连接中播放：短线段从手机流向要连的机器，连上即停。 */
+  .qn-wire [data-state="connecting"] .qn-wire-flow {
     display: inline;
     stroke: var(--qn-link);
-    stroke-width: 3px;
-    stroke-linecap: round;
-    stroke-dasharray: 0.1 27.9;
-    animation: qn-wire-flow 1.6s linear infinite;
+    stroke-dasharray: 6 8;
+    animation: qn-wire-flow 0.8s linear infinite;
   }
 
-  .qn-wire-trunk[data-state]::after {
+  .qn-wire-trunk[data-state="connecting"]::after {
     position: absolute;
-    inset: 0 -0.75px;
-    background: radial-gradient(circle at 50% 1.5px, var(--qn-link) 1.5px, transparent 2px) 0 0 / 3px 28px repeat-y;
-    animation: qn-wire-trunk 1.6s linear infinite;
+    inset: 0;
+    background: linear-gradient(var(--qn-link) 6px, transparent 6px) 0 0 / 100% 14px repeat-y;
+    animation: qn-wire-trunk 0.8s linear infinite;
     content: "";
   }
 }
 
 @keyframes qn-wire-flow {
-  from { stroke-dashoffset: 28; }
+  from { stroke-dashoffset: 14; }
   to { stroke-dashoffset: 0; }
 }
 
 @keyframes qn-wire-trunk {
-  to { background-position-y: 28px; }
+  to { background-position-y: 14px; }
 }
 
 /* 机器切换条：横向滑动，触控高度 44px，胶囊本身保持 32px。 */

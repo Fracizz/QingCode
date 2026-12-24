@@ -5,6 +5,8 @@ import type { AccountClient, AccountLinkVia, AccountMachine } from '../../../sha
 
 const ROW = 56
 const HUB_ROW = 44
+/** 与 styles.css 中 qn-graph-flow 的周期一致。 */
+const FLOW_MS = 3200
 
 type LinkKind = 'direct' | 'hub' | 'local' | 'unknown'
 type GraphLink = { key: string; client: string; machine: string; kind: LinkKind; path: string }
@@ -28,6 +30,18 @@ export function graphLinks(clients: AccountClient[], machines: AccountMachine[])
       path: kind === 'hub' ? `M0 ${y1}C30 ${y1} 25 ${hubY} 50 ${hubY}C75 ${hubY} 70 ${y2} 100 ${y2}` : `M0 ${y1}C50 ${y1} 50 ${y2} 100 ${y2}`,
     }]
   }))
+}
+
+/** 底线加一段沿连接方向走过的光。 */
+function GraphLine({ link, state }: { link: GraphLink; state: 'lit' | 'dim' | undefined }) {
+  // 各条线出现的时间不同，用同一时钟对齐，光段才会一起出发、一起停。
+  const [delay] = useState(() => -(performance.now() % FLOW_MS))
+  return (
+    <g className="qn-graph-link" data-kind={link.kind} data-state={state}>
+      <path d={link.path} />
+      <path d={link.path} className="qn-graph-flow" style={{ animationDelay: `${delay}ms` }} />
+    </g>
+  )
 }
 
 function GraphNode({ icon: Icon, name, detail, state, dim, onFocus }: {
@@ -77,12 +91,8 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
         </ul>
         <div className="relative" style={{ height }} aria-hidden>
           <svg className="absolute inset-0 size-full" viewBox={`0 0 100 ${height}`} preserveAspectRatio="none">
-            {links.map((link) => (
-              <g key={`${link.key}:${link.kind}`} className="qn-graph-link" data-kind={link.kind} data-dim={!lit(link) || undefined}>
-                <path d={link.path} />
-                <path d={link.path} className="qn-graph-flow" />
-              </g>
-            ))}
+            {links.map((link) => <GraphLine key={`${link.key}:${link.kind}`} link={link}
+              state={!lit(link) ? 'dim' : focus ? 'lit' : undefined} />)}
           </svg>
           {viaHub && <span className="qn-graph-hub" style={{ height: 28, bottom: (HUB_ROW - 28) / 2 }}><Network size={14} />Hub</span>}
         </div>
