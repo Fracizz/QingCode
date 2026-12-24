@@ -79,6 +79,9 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     expect(panel?.textContent).toContain('估算费用')
     expect(panel?.querySelector('[aria-label="本轮工具调用"]')?.textContent).toContain('read1')
     expect(panel?.textContent).not.toContain('使用建议')
+    // 数据再长也只滚动数据区，压缩操作始终露在外面。
+    expect(panel?.querySelector('.qn-ctx-sheet button, .qn-ctx-sheet textarea')).toBeNull()
+    expect(panel?.querySelector('.qn-ctx-footer')?.textContent).toContain('压缩对话')
     const input = panel?.querySelector('textarea')!
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '保留测试结论')

@@ -180,6 +180,7 @@ export default function App() {
     memberPaths: string[]
   } | null>(null)
   const projectGroupRequest = useUi((s) => s.projectGroupRequest)
+  const targetOpenRequest = useUi((s) => s.targetOpenRequest)
   const importingSources = useProjectSources((s) => s.dialogOpen)
 
   const [targetForm, setTargetForm] = useState<{
@@ -603,6 +604,16 @@ export default function App() {
     setProjectSaveError(null)
     setProjectDraft({ targetId: projectGroupRequest.targetId, path: '', mode: 'group', members: [projectGroupRequest.path] })
   }, [projectGroupRequest])
+
+  // 「我的设备」里打开另一台设备：切到它并连接，它的项目随后出现在侧栏。
+  useEffect(() => {
+    if (!targetOpenRequest) return
+    useUi.setState({ targetOpenRequest: null })
+    const { targetId, addProject } = targetOpenRequest
+    closeSettings()
+    onSelect(targetId)
+    if (addProject) setProjectHostId(targetId)
+  }, [targetOpenRequest])
 
   return (
     <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>

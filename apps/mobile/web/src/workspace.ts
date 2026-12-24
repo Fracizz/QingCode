@@ -887,9 +887,63 @@ export async function showWorkspaceProject(project: Project): Promise<void> {
   if (app.activeId) await app.selectProject(project.id, workspaceProject(project, app.activeId))
 }
 
+const AGENT_SETTINGS_WAIT_MS = 10_000
+
+/**
+ * 打开对话前向电脑核对 Agent 设置。刚连上或切换电脑时设置还没读到，不能当成电脑未开启手机终端；
+ * 已读到的也可能是开启前的旧值。等待期间该行显示加载，用户改去别处或打开另一条对话时返回 false。
+ */
+function syncAgentSettings(thread: WorkspaceThread, desktopId: string): Promise<boolean> {
+  const { page, cancelPendingNavigation } = useApp.getState()
+  const known = () => {
+    const { agentSettings, legacyAgentSettings } = useApp.getState()
+    return !!agentSettings || legacyAgentSettings
+  }
+  const knownBefore = known()
+  const openingThread = { desktopId, targetId: thread.targetId, agent: thread.agent, threadId: thread.id }
+  cancelPendingNavigation()
+  useApp.setState({ openingThread })
+  return new Promise((resolve) => {
+    let attempt = 0
+    const finish = (current: boolean) => {
+      clearTimeout(timer)
+      unsubscribe()
+      if (current) useApp.setState({ openingThread: null })
+      resolve(current)
+    }
+    const load = () => {
+      const id = ++attempt
+      const settle = () => {
+        if (id !== attempt || useApp.getState().openingThread !== openingThread) return
+        const { eventsConnected, eventsError } = useApp.getState()
+        // 正在重连时继续等，连上后会重新读取；已连接仍读不到或已断网时不再等。
+        if (known() || eventsConnected || eventsError) finish(true)
+      }
+      void useApp.getState().loadAgentSettings('refresh').then(settle, settle)
+    }
+    const timer = setTimeout(() => finish(true), AGENT_SETTINGS_WAIT_MS)
+    const unsubscribe = useApp.subscribe((state, before) => {
+      if (state.openingThread !== openingThread || state.activeId !== desktopId || state.page !== page) finish(false)
+      else if (!knownBefore && known()) finish(true)
+      else if (state.eventsConnected && !before.eventsConnected) load()
+    })
+    load()
+  })
+}
+
 export async function openWorkspaceThread(thread: WorkspaceThread, project: Project): Promise<boolean> {
-  const app = useApp.getState()
+  let app = useApp.getState()
   if (!app.activeId) return false
+  if (!thread.localDraftId && !thread.terminalOnlyId && !mobileChatEnabled(app.agentSettings, project.targetId, thread.agent)
+    && !canContinueInTerminal(app.agentSettings, thread.agent, false)) {
+    if (!await syncAgentSettings(thread, app.activeId)) return false
+    app = useApp.getState()
+    if (!app.activeId) return false
+    if (!app.agentSettings && !app.legacyAgentSettings) {
+      toast(t('暂时读不到电脑上的 Agent 设置，请稍后重试。'), { tone: 'warn' })
+      return false
+    }
+  }
   if (thread.terminalOnlyId) {
     // 还没有可供 CLI 续接的历史，终端消失后不能按会话 ID 再启动一次。
     const link = terminalLinkOf(useAgentTerminals.getState(), app.activeId, project.targetId, project.id, thread.agent, thread.id)

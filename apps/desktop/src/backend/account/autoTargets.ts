@@ -50,11 +50,14 @@ export async function reconcileAutoTargets(core: AccountCore): Promise<void> {
       const previous = list[at]
       const route = member.routes![0]!
       const lan = (previous?.kind === 'direct' ? previous.node?.lan : undefined) ?? account.state.nodes[member.id]?.lan
+      const saved = previous?.kind === 'direct' ? previous : undefined
+      // 名称跟随名单，用户在本机单独改过的保留。
+      const custom = saved && saved.name !== (saved.node?.name ?? member.name)
       const next: DirectTarget = {
-        // 名称与启用状态可能被用户改过，只在新建时取名单里的值。
-        ...(previous?.kind === 'direct' ? previous : { id, kind: 'direct' as const, name: member.name }),
+        ...(saved ?? { id, kind: 'direct' as const }),
+        name: custom ? saved.name : member.name,
         host: route.host, port: route.port, fingerprint: member.fingerprint!,
-        node: { memberId: member.id, ...(lan?.length ? { lan } : {}) },
+        node: { memberId: member.id, name: member.name, ...(lan?.length ? { lan } : {}) },
       }
       if (isDeepStrictEqual(previous, next)) continue
       changed = true

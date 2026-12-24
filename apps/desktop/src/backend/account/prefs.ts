@@ -8,7 +8,7 @@ export function nodePrefs(settings: AppSettings, targetId: string, terminalEnabl
   }
   const { globalAccessModes, hiddenModels } = settings.general
   return {
-    // 手机终端开关沿用这台电脑「安全」页的设置。
+    // 手机终端开关沿用这台电脑「我的设备」页的设置。
     terminalEnabled,
     general: { globalAccessModes, ...(hiddenModels ? { hiddenModels } : {}) },
     agents: own(settings.agents),

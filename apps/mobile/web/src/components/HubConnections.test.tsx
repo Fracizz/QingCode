@@ -142,8 +142,8 @@ it('仅按电脑证书指纹重用已有配对，优先打开 Hub 地址', async
   expect(host.querySelector('dialog[open]')).toBeNull()
 
   await act(() => button('管理 Hub 设备').click())
-  expect(host.textContent).toContain('生成一次性配对二维码')
-  await act(() => button('扫码或手动添加', host.querySelector('dialog[open]')!).click())
+  expect(host.textContent).toContain('点「添加手机」')
+  await act(() => button('配对 Laptop', host.querySelector('dialog[open]')!).click())
   expect(routeViaHub).toHaveBeenCalledTimes(1)
   expect(openAddForm).toHaveBeenCalledOnce()
   expect(native.mock.calls.every(([method]) => method === 'hub.status' || method === 'hub.devices')).toBe(true)
@@ -208,9 +208,9 @@ it('当前经局域网连接时说明线路并可改用 Hub，已配对但离线
   expect(current!.querySelector('.qn-badge')?.textContent).toBe('已连接')
   expect(current!.textContent).toContain('当前使用 192.168.1.2:38500，未经过 Hub。')
   expect(other!.querySelector('.qn-badge')?.textContent).toBe('离线')
-  expect(other!.textContent).toContain('电脑未连接到 Hub')
-  expect([...other!.querySelectorAll('button')].map((item) => item.textContent)).toEqual(['撤销'])
-  await act(() => button('改用 Hub 连接', current!).click())
+  expect(host.querySelector('dialog[open]')!.textContent).toContain('离线的电脑重新连上 Hub 后')
+  expect([...other!.querySelectorAll('button')].map((item) => item.getAttribute('aria-label'))).toEqual(['撤销 Laptop 的 Hub 共享'])
+  await act(() => button('改用 Hub', current!).click())
   expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('lan', desktop.host, desktop.port)
 })
 
@@ -240,4 +240,21 @@ it('配对信息贴到 Hub 登录框时转入配对，不当作登录码提交',
   expect(native).not.toHaveBeenCalledWith('hub.login', expect.anything())
   expect(pairAndSave).toHaveBeenCalledOnce()
   expect(useApp.getState().form?.draft).toMatchObject({ host: desktop.host, code: 'secret123' })
+})
+
+it('正在用的和在线的排在前面，Hub 用户只显示一次，同名的配对电脑单独标出', async () => {
+  const node = { ...desktop, id: 'e'.repeat(32), host: `${'e'.repeat(32)}.203.0.113.10.qnhub.invalid`, fingerprint: 'f'.repeat(64) }
+  vi.spyOn(client, 'callDevice').mockImplementation(async (method) =>
+    method === 'hub.status' ? { endpoint } : { devices: [laptop, node, desktop] })
+  const paired: Connection = {
+    id: 'hub', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: desktop.host, port: desktop.port, createdAt: 1,
+  }
+  const account = { ...paired, id: 'node', fp: node.fingerprint, host: node.host, accountNode: 'node' }
+  useApp.setState({ connections: [paired, account], activeId: 'hub', eventsConnected: true, needsRepair: {} })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  const dialog = host.querySelector('dialog[open]')!
+  expect([...dialog.querySelectorAll('li h3')].map((item) => item.textContent)).toEqual(['Work PC（配对）', 'Work PC', 'Laptop'])
+  expect(dialog.textContent!.match(/@team/g)).toHaveLength(1)
+  expect(dialog.textContent).toContain('共 3 台设备 · 2 台在线')
 })

@@ -284,6 +284,8 @@ export type AccountEnrollResult = {
   accountPublicKey: string
   memberId: string
   statements: AccountStatement[]
+  /** 只在经配对连接加入时返回：应答的电脑自己对应哪个节点，手机据此把两条连接合并显示 */
+  localNodeId?: string
   node?: { memberId: string; hub: AccountHub; device: AccountHubDevice; secret: string }
 }
 export type AccountChallengeResult = { nonce: string }

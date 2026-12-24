@@ -186,28 +186,33 @@ Use direct access when the phone and computer share a Wi-Fi network or you have 
 ### Connect through a self-hosted Hub
 
 1. Follow the [Hub deployment guide](apps/hub/README.md) to set up a public server and issue a personal login code.
-2. Paste the login code in **Settings → Mobile access → QingCode Hub** on your computer. Sign in and enable sharing. Direct access can stay off.
-3. Generate pairing information and scan or paste it on Android within five minutes. Generate a separate code for each device. A new code replaces the previous one. To manage registered computers on Android, tap **Manage Hub devices** on the connections page and sign in with your personal Hub login code. This is optional for chat. The desktop and Android apps can share a single IPv4 port, TCP 16003 by default.
-4. For Safari, install the web certificate on the computer first. Scan the web address QR code with the camera, then import the one-time pairing information on the page.
+2. Paste the login code in **Settings → Mobile access → My devices** on your computer and continue. Direct access can stay off.
+3. Select **Add phone**. Hub sharing turns on automatically and a pairing QR code appears. Scan or paste it on Android within five minutes. Generate a separate code for each device. A new code replaces the previous one. To manage registered computers on Android, tap **Manage Hub devices** on the connections page and sign in with your personal Hub login code. This is optional for chat. The desktop and Android apps can share a single IPv4 port, TCP 16003 by default.
+4. For Safari, install the web certificate on the computer first. Expand **iPhone or browser** under **Add phone**, scan the web address QR code with the camera, then import the one-time pairing information on the page.
 
-Keep QingCode running on the computer. Turning off Hub sharing disconnects the relay. To revoke a phone across all routes, remove it under **Paired devices**.
+Keep QingCode running on the computer. Turning off Hub sharing disconnects the relay. To revoke a phone across all routes, open its **⋯** menu under **My devices** and select **Remove**.
 
 ### Reach every device with one account
 
-With an account, your phone connects straight to the device that holds the project. The computer that created the account can be off.
+With an account, your phones and computers connect straight to the device that holds the project. The computer that created the account can be off. Everything is in **Settings → Mobile access → My devices** on the computer.
 
-1. Sign in to a Hub on your main computer. QingCode creates the account automatically and brings this computer online after system sign-in. If the Hub already has an account, or some computers are offline and it can't tell, no account is created. Follow the prompt to **Settings → Mobile access → My devices** to join or create one yourself.
-2. Connect to an SSH host in QingCode, then select **Add to account** next to it. With several hosts connected, select **Add all**. Hosts must be able to reach the Hub, and they start automatically on boot once added.
-3. Android phones already paired with this computer join automatically when they connect, with no scan needed. For other phones, select **Add phone or computer** and scan the join code within five minutes. On another computer, paste the join link in **My devices**.
-4. On the phone's connections page, tap any project under **My devices** to open it. On the chats or projects page, tap a device name at the top to switch. To use terminals from the phone, allow them first on the computer under **Mobile access → Security**.
+1. Sign in to a Hub on your main computer. QingCode creates the account automatically and brings this computer online after system sign-in. If the Hub already has an account, or some computers are offline and it can't tell, no account is created. Follow the prompt to join or create one yourself.
+2. Add a server: connect to the SSH host in QingCode, then select **Add to account** under **Servers you can add**. With several hosts connected, select **Add all**. Hosts must be able to reach the Hub, and they start automatically on boot once added.
+3. Add a phone: select **Add phone** and scan the code. It joins the account once paired. Android phones already paired with this computer also join automatically when they connect.
+4. Add another computer: select **Add computer**, copy the join link, and paste it in **My devices** on that computer. It doesn't need to sign in to the Hub.
+5. On the phone's connections page, tap any project under **My devices** to open it. On the chats or projects page, tap a device name at the top to switch. To use terminals from the phone, allow them first on the computer under **My devices**.
 
 The graph at the top of **My devices** shows which phones and computers are connected to each device, and whether they connect directly or through the Hub.
 
-Agents still sign in separately on each device. Only the managing computer can add or remove members, so save its recovery code offline. Removing a phone also unpairs it from the managing computer, and revoking it under **Paired devices** also removes it from the account. A phone that leaves the account is not added back automatically. Pair it again or scan a join code to rejoin. Safari is not supported.
+**Use projects on another computer or server.** Select **Open** next to the device. It appears in the sidebar with its existing projects, and sessions show the same content and status as on that device. To use a new folder, select **Add project** in its **⋯** menu. Any computer in the account can do this without SSH setup.
+
+**Manage from two main computers.** View the recovery code under **Account management** on the first computer. On the second, select **Make managing computer** and paste it. Once the second computer signs in to the Hub, it can add its own servers to the account, and the first computer can use them right away.
+
+Agents still sign in separately on each device. Only the managing computer can add or remove members, so save its recovery code offline. Removing a phone also unpairs it from the computers in the account. A phone that leaves the account is not added back automatically. Pair it again to rejoin. Phones and browsers marked **This computer only** are not in the account. Safari is not supported.
 
 ### Pair directly
 
-1. On the computer, open **Settings → Mobile access**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
+1. On the computer, open **Settings → Mobile access → Direct access**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
 2. Install QingCode on the phone (Android 8.0 or later), tap **Scan to connect**, and scan the pairing QR code on the computer. The phone pairs and connects automatically. If you scanned with the system camera, tap **Pair and save** to confirm. If you already have a connection, use **Scan QR code** under **Add connection**. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
 3. On the first connection the phone checks the certificate fingerprint, so another device cannot pose as this computer.
 
@@ -219,7 +224,7 @@ Regenerating the certificate unpairs every device, and saved phone connections m
 
 - Browse projects and sessions on the computer's connected targets, create sessions, send messages, handle approvals and questions, pick models, and view plans and usage.
 - Browse, search, and download project files read-only.
-- Use terminals: first tick **Allow my paired phones to open terminals in projects** under **Mobile** on the computer. Phone terminals are isolated per paired device.
+- Use terminals: first turn on **Allow my paired phones to open terminals in projects** under **Mobile access → My devices** on the computer. Phone terminals are isolated per paired device.
 - Save several computers and switch between them at any time. Adding targets and confirming SSH fingerprints must be done on the computer.
 - In-app updates, plus Dark, Gray, and Light themes and following the Android dark mode.
 
@@ -235,7 +240,7 @@ Regenerating the certificate unpairs every device, and saved phone connections m
 | Agent | Default agent for new sessions per target, enable or disable agents, detect versions, executable path (empty = auto-detect) |
 | Connections | Saved local and remote targets |
 | Plugins | Import and manage target-machine tools offline, such as `rg` |
-| Mobile access | Mobile gateway, pairing, certificate, paired devices, and phone terminal permission |
+| Mobile access | My devices: QingCode Hub, computers and servers in the account, phones, and phone terminal permission. Direct access: direct mobile access, mobile web, addresses, and certificate |
 | About | Version and third-party notices |
 
 The interface supports Simplified Chinese and English, follows the system language by default, and reloads after you switch.
@@ -292,4 +297,4 @@ The project is not trusted yet. Trust it from the project menu and try again.
 
 ### There is no terminal entry on the phone
 
-Tick the option that allows phones to open terminals under **Settings → Mobile access** on the computer.
+Turn on **Allow my paired phones to open terminals in projects** under **Settings → Mobile access → My devices** on the computer.

@@ -150,7 +150,7 @@ export type AccountMachine = {
   local: boolean; online: boolean; autostart?: boolean; autostartSupported?: boolean
   addedAt: number; error?: string
 }
-export type AccountClient = { memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number }
+export type AccountClient = { memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number; pairings?: string[] } // pairings：与本机的配对 id
 export type AccountStatus = {
   state: 'none' | 'member' | 'manager'
   accountId?: string
@@ -167,25 +167,43 @@ export type AccountStatus = {
 'account.status': { live?: boolean } | void → AccountStatus        // live 表示关系图正在显示，会询问没有连接的机器
 'account.create': { autostart?: boolean } → AccountStatus       // 需已登录 Hub。生成密钥，登记本机 desktop 成员，并把本机启用为节点
 'account.autoCreate': { autostart?: boolean } → { result: 'created' | 'joined' | 'exists' | 'unverified' } // 登录 Hub 后调用
-'account.join': { code: string; autostart?: boolean } → AccountStatus // 加入链接或恢复码
+'account.join': { code: string; autostart?: boolean } → AccountStatus // 加入链接或恢复码。已是普通成员时只接受同一账户的恢复码，原地成为管理电脑
 'account.leave': void → AccountStatus                            // 停用本机节点，删除本机保存的密钥
 'account.recoveryCode': void → { code: string }                  // 仅管理电脑
 'account.invite': void → { link: string; rows: string[]; expiresAt: number } // 仅管理电脑，5 分钟单次码
 'account.addMachine': { targetId: string; autostart?: boolean } → AccountStatus // 仅管理电脑
 'account.removeMember': { memberId: string } → AccountStatus      // 仅管理电脑，签发撤销并在 Hub 撤销设备
+'account.rename': { memberId: string; name: string } → AccountStatus // 仅管理电脑，同一台电脑的客户端和节点一起改名
 'account.setAutostart': { targetId: string; enabled: boolean } → AccountStatus
 事件 'account.changed': AccountStatus
-事件 'account.ready': {}                                          // 账户状态变为 manager，手机网关转给已配对的手机
+事件 'account.ready': {}                                          // 账户可用，或设备增减、改名。手机网关和节点网关转给已连接的手机，手机随后重新读取名单
 ```
 
 - **登记**：由管理电脑用自己的 Hub 登录为机器登记设备，只把该设备的密钥交给目标机。Hub 登录码不下发。
 - **名单同步**：名单变化、连接就绪和每 5 分钟各同步一次。有连接的走 `node.roster.merge`，其余用 `root` 或 desktop 成员登录后调用 `/account/roster`。
 - **其他机器自动出现**：账户里没有对应连接的节点，自动成为 `DirectTarget`，带 `node: { memberId; lan?: string[] }`，token 由登录取得，失效时自动重新登录一次。已有 SSH 或直连目标通过 `node.status` 的 `memberId` 识别为同一台机器时，不再显示自动添加的那份。撤销或离开账户后移除自动添加的目标。
+- **一台电脑一行**：电脑在名单里有客户端和节点两个成员，`AccountMachine.desktopId` 把它们对应起来。界面合成一台设备显示，移除时两个身份一起撤销。
+- **改名**：管理电脑用账户密钥重签该成员的声明（`seq` 更大，`addedAt` 不变），随名单同步，声明格式不变，旧版设备也能识别。自动添加的连接跟随新名称，用户在本机单独改过的保留。Hub 设备列表里的名称不变。
 - **选路**：带 `node` 的目标先试局域网地址（1.5 秒），再走 Hub。Hub 地址 `<id>.<IPv4>.qnhub.invalid` 拨 IP、SNI 用完整主机名。TLS 握手带 ALPN `qn-direct`，并照常固定指纹。经节点的连接每 45 秒发一次 `ping`，避免 Hub 的 2 分钟空闲断开。
 - **项目归位**：节点启用的目标以 daemon 的项目表为准。桌面保存上次同步的快照，与本地列表比较得出新增、修改和删除，作为 `ops` 提交，再用返回的完整列表更新本地。首次同步取并集。本地项目 id 保持不变。收到 `node.projects.changed` 时更新并发出现有的 `projects.changed`。
-- **设置下发**：连接就绪和设置变化时，经 ipc 来源的连接用 `node.prefs.put` 下发该目标的 Agent 路径、启用状态、对话模式、访问模式等手机网关需要的字段，不含其他目标的数据和任何凭据。手机终端开关沿用这台电脑「安全」页的设置，随同下发，默认关闭。
+- **设置下发**：连接就绪和设置变化时，经 ipc 来源的连接用 `node.prefs.put` 下发该目标的 Agent 路径、启用状态、对话模式、访问模式等手机网关需要的字段，不含其他目标的数据和任何凭据。手机终端开关沿用这台电脑「我的设备」页的设置，随同下发，默认关闭。
 
 - **连接关系**：`AccountMachine.links` 列出此刻连着该机器的成员，`via` 为 `local`、`ssh`、`lan` 或 `hub`。本机发起的连接由桌面填写，其余来自 `node.status` 事件和 `/account/roster`。别的电脑直连某台机器时节点分辨不出线路，`via` 留空，界面显示「线路未知」。「我的设备」打开期间，没有连接的机器约每 10 秒询问一次。连接信息只留在内存。
+
+### 使用场景
+
+界面只有「我的设备」和「直连访问」两页。前者包含 Hub、账户设备和配对的手机，同一台设备只有一行、一个移除入口。
+
+| 场景 | 做法 |
+| --- | --- |
+| 一台电脑加一部手机 | 登录 Hub，点「添加手机」扫码。账户自动创建，手机自动加入 |
+| 一台主电脑加多台服务器 | 主电脑用 SSH 连上服务器后「添加到账户」。手机直接进入服务器，主电脑可关机 |
+| 两台主电脑加多台服务器 | 第二台粘贴加入链接，不用登录 Hub，也不用配置 SSH，就能打开第一台电脑和全部服务器上的项目，反向同样可以 |
+| 两台主电脑都要管理设备 | 第二台粘贴恢复码成为管理电脑。它登录 Hub 后可以把自己的服务器加入账户，第一台随即可用 |
+| 没有 Hub，只在同一 Wi-Fi | 用「直连访问」配对。手机仍列在「我的设备」，标为只能连接这台电脑（已有账户时） |
+
+- 打开其他设备：切到它的目标并连接，项目按「项目归位」同步到侧栏。「添加项目」连接后直接选择目录。
+- 账户设备的地址和授权随名单更新，侧栏和「远程连接」页都不提供编辑、忘记密码和删除，也不显示 Hub 内部域名。
 
 ### 自动创建账户
 
@@ -213,9 +231,9 @@ export type AccountStatus = {
 
 ### 配对与账户联动
 
-- 管理电脑记录每个手机成员对应的配对 id，最后登记的是正在使用的配对。
-- 移除手机成员时解除它的全部配对。撤销来自另一台管理电脑时，本机收到名单后同样解除。解除失败时保留记录，在名单变化、定时同步和启动时补做。
-- 在本机撤销配对时先解除配对，再处理账户。解除正在使用的配对把手机移出账户，解除更早的配对不影响账户。重新生成证书等于解除全部配对。账户处理失败不影响配对解除，向用户报告。
+- 每台电脑记录手机成员对应的本机配对 id，最后登记的是正在使用的配对。普通电脑只登记，不签发成员。
+- 移除手机成员时解除它的全部配对。其他电脑收到名单后同样解除自己与它的配对。解除失败时保留记录，在名单变化、定时同步和启动时补做。
+- 在普通电脑上解除配对只影响这台电脑。在管理电脑上撤销配对时先解除配对，再处理账户。解除正在使用的配对把手机移出账户，解除更早的配对不影响账户。重新生成证书等于解除全部配对。账户处理失败不影响配对解除，向用户报告。
 - 撤销时间晚于配对时间的手机不能凭旧配对重新加入，重新配对后可以。
 - 账户的串行队列会等待手机网关的队列。反向禁止：手机网关队列内不得调用账户服务，否则互相等待。
 
@@ -236,7 +254,9 @@ export type AccountStatus = {
 - 扫描加入码后保存账户名单，每个节点成为一条带 `accountNode` 的连接，令牌由登录取得，失效时自动重新登录。
 - 连接页的「我的设备」按机器列出在线状态和项目，点项目直接进入。离线机器保留上次的项目列表。
 - 手机图标向下引线连到每台机器：当前机器的连线点亮并标「直连」或「经 Hub」，在线为实线，离线为虚线。
-- 会话和项目页顶部有设备切换条，点一下换设备并留在当前列表，不跳进上次的对话。它包含账户机器和单独配对的电脑，只有一条连接时不显示。
+- 会话和项目页顶部有设备切换条，点一下换设备并留在当前列表，不跳进上次的对话。它包含账户机器和单独配对的电脑，只有一条连接时不显示。只有当前设备带胶囊底色，其余只显示状态点和名称。
+- 同一台电脑既单独配对又在账户里时合成一台。`mobile.account.enroll` 的结果带 `localNodeId`，说明应答的电脑是哪个节点，手机存为配对连接的 `linkedNode`。默认走配对连接，它还能访问电脑上的 SSH 主机。在列表页确认配对连接离线而账户连接在线时，临时改用账户连接，点切换条或重启应用后再试配对连接。旧版电脑不返回该字段，仍显示两条，同名时标「（配对）」。
+- 配对连接的名称跟随账户里的名称，在手机上单独改过的保留。
 
 ## 8. 验收
 

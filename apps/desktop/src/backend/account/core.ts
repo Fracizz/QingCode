@@ -94,6 +94,19 @@ export class AccountCore {
     return id ? account.roster.members.find((member) => member.id === id) : undefined
   }
 
+  /** 节点所在电脑的客户端成员 id。恢复账户后本机换了客户端身份，以当前的为准。 */
+  desktopIdOf(account: Account, node: AccountMember): string | undefined {
+    const id = node.id === account.state.localNodeId ? account.keys.member.id : node.desktopId
+    return this.member(account, id)?.id
+  }
+
+  /** 同一台电脑的全部身份：客户端和它的本机节点。手机和单独加入的机器只有自己。 */
+  deviceMembers(account: Account, member: AccountMember): AccountMember[] {
+    const desktopId = member.kind === 'node' ? this.desktopIdOf(account, member) : member.id
+    return account.roster.members.filter((item) => item.id === member.id ||
+      (desktopId !== undefined && (item.id === desktopId || (item.kind === 'node' && this.desktopIdOf(account, item) === desktopId))))
+  }
+
   /** 合并收到的声明；验签不过的自动丢弃。返回是否有变化。 */
   async absorb(incoming: readonly AccountStatement[]): Promise<boolean> {
     const keys = await this.store.readKeys()

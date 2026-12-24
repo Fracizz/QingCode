@@ -26,6 +26,14 @@ export function signMember(
   })
 }
 
+export function renameMember(
+  privateKey: string, publicKey: string, member: AccountMember, name: string, now: number,
+): AccountStatement {
+  return signAccountStatement(privateKey, {
+    v: 1, account: accountIdOf(publicKey), type: 'member', member: { ...member, name, seq: nextAccountSeq(member.seq, now) },
+  })
+}
+
 export function signRevoke(privateKey: string, publicKey: string, member: AccountMember, now: number): AccountStatement {
   return signAccountStatement(privateKey, {
     v: 1, account: accountIdOf(publicKey), type: 'revoke', id: member.id, seq: nextAccountSeq(member.seq, now),

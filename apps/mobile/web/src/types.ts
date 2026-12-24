@@ -65,6 +65,8 @@ export type Connection = {
   lan?: string
   /** 账户节点的成员 id。此类连接由账户名单维护，token 留空，访问时由账户登录取得 */
   accountNode?: string
+  /** 单独配对的电脑对应哪个账户节点，由电脑告知。有值时与该节点合并成一台设备显示 */
+  linkedNode?: string
   /** 网页版能否打开桌面界面。insecure 表示已授权但当前地址没有加密；电脑版本较旧时缺省。 */
   workbench?: 'ready' | 'insecure' | 'denied'
 }

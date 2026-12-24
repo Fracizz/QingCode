@@ -425,7 +425,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标，以及启动时的自动连接'), keywords: ['远程连接', '连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
-  { id: 'mobile', label: t('远程访问'), description: t('直连、QingCode Hub、我的设备与手机配对'), keywords: ['手机连接', '账户', '我的设备', 'account', 'hub', '直连', '网页', '远程访问', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'mobile', label: t('远程访问'), description: t('我的设备、QingCode Hub、手机配对与直连'), keywords: ['手机连接', '账户', '我的设备', 'account', 'hub', '直连', '网页', '远程访问', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、远程访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'about', label: t('关于'), description: t('版本、软件更新与第三方声明'), keywords: ['关于', 'about', '软件更新', 'software update'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ] as const).filter(({ id }) => !isWebWorkbench() || !DESKTOP_ONLY_SECTIONS.has(id))

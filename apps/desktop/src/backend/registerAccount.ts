@@ -41,6 +41,7 @@ export function registerAccountMethods(
   router.register('account.invite', () => service.invite())
   router.register('account.addMachine', (params) => service.addMachine(textParam(params, 'targetId'), flag(params, 'autostart')))
   router.register('account.removeMember', (params) => service.removeMember(textParam(params, 'memberId')))
+  router.register('account.rename', (params) => service.rename(textParam(params, 'memberId'), textParam(params, 'name')))
   router.register('account.setAutostart', (params) => service.setAutostart(textParam(params, 'targetId'), flag(params, 'enabled')))
   service.start()
   return service

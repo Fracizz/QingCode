@@ -930,6 +930,41 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并查
   }
 })
 
+it('从「我的设备」打开另一台设备时切过去并连接，添加项目接着选择它的目录', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const node: DirectTarget = {
+    id: 'node-b', kind: 'direct', name: '书房电脑', host: 'b.qnhub.invalid', port: 1, fingerprint: 'f', node: { memberId: 'b', name: '书房电脑' },
+  }
+  const connect = vi.fn(async (id: string) => useTargets.setState((state) => ({ states: { ...state.states, [id]: { id, state: 'ready' as const } } })))
+  useTargets.setState({
+    targets: [LOCAL_TARGET, node], loaded: true, selectedId: LOCAL_TARGET.id, sidebarIds: [], states: { local: { id: 'local', state: 'ready' } },
+    load: async () => {}, connect, connectOnStartup: vi.fn(),
+  })
+  localStorage.setItem('qn-first-run-complete', '1')
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const picker = () => [...document.querySelectorAll('[role="dialog"]')].find((item) => item.querySelector('h2')?.textContent === '选择项目目录')
+  try {
+    await act(async () => root.render(<App />))
+    await act(async () => useUi.getState().requestTargetOpen(node.id))
+    expect(useTargets.getState().selectedId).toBe(node.id)
+    expect(useTargets.getState().sidebarIds).toEqual([node.id])
+    expect(connect.mock.calls.map(([id]) => id)).toEqual([node.id])
+    expect(picker()).toBeUndefined()
+    expect(useUi.getState().targetOpenRequest).toBeNull()
+    await act(async () => useUi.getState().requestTargetOpen(node.id, true))
+    expect(picker()).toBeTruthy()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更新', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })

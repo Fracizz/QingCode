@@ -2,7 +2,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import type { SshTarget } from '../../../../shared/backendApi'
+import type { DirectTarget, SshTarget } from '../../../../shared/backendApi'
 import { useTargets } from '../../store/targets'
 import { ForceUpdateDialog } from '../ForceUpdateDialog'
 import { SharedTooltip } from '../SharedTooltip'
@@ -39,6 +39,32 @@ const target: SshTarget = {
   id: 'remote', kind: 'ssh', name: 'hy-Ubuntu26', host: 'host', port: 22, username: 'user', auth: { kind: 'agent' },
   direct: { host: 'host', port: 47390, fingerprint: 'fingerprint', grantId: 'grant' },
 }
+it('账户设备不显示 Hub 内部域名，也不提供编辑和删除', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const node: DirectTarget = {
+    id: 'node-b', kind: 'direct', name: '书房电脑', host: 'dev1.203.0.113.9.qnhub.invalid', port: 16003, fingerprint: 'f',
+    node: { memberId: 'b', name: '书房电脑' },
+  }
+  const original = useTargets.getState()
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  useTargets.setState({ targets: [node], states: { [node.id]: { id: node.id, state: 'ready' } } })
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <ProjectHostPicker selectedTarget={node} onChange={noop} actions={actions} disabled={false} />
+      <TargetSectionHeader target={node} actions={actions} collapsed onToggle={noop} />
+    </TooltipProvider>))
+    expect(container.textContent).toContain('我的设备 · 自动选择局域网或 Hub')
+    expect(container.textContent).not.toContain('qnhub.invalid')
+    for (const label of ['编辑连接', '忘记已保存的密码', '删除连接']) expect(container.textContent).not.toContain(label)
+    expect(container.textContent).toContain('断开并从侧栏移除')
+  } finally {
+    await act(() => root.unmount())
+    useTargets.setState(original)
+    vi.unstubAllGlobals()
+  }
+})
+
 const noop = () => {}
 const actions = { onAdd: noop, onEdit: noop, onSelect: noop, onConnect: noop, onDisconnect: noop, onForgetSecret: noop }
 

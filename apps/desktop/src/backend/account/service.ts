@@ -1,5 +1,5 @@
 // 账户功能的入口：串行化变更，响应连接与 daemon 事件，定时同步，汇总状态。
-import { ACCOUNT_MAX_STATEMENTS, type AccountEnrollResult } from '@qn/protocol'
+import { ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_MAX_STATEMENTS, type AccountEnrollResult } from '@qn/protocol'
 import { isDeepStrictEqual } from 'node:util'
 import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, DirectTarget, Target } from '../../shared/backendApi'
 import { onProjectsWritten } from '../projectStore'
@@ -118,6 +118,7 @@ export class AccountService {
           ?? targets.find((target) => fingerprintOf(target) === member.fingerprint)?.id
           ?? (byId.has(autoTargetId(member.id)) ? autoTargetId(member.id) : undefined)
       const info = state.nodes[member.id]
+      const desktopId = this.core.desktopIdOf(account, member)
       const route = targetId === undefined ? null : this.deps.targets.connectionRoute(targetId)
       const online = route !== null || info?.online === true || this.syncer.hubOnline.has(member.fingerprint ?? '')
       // 本机的线路以自己的连接为准，节点只知道有人连着。
@@ -129,6 +130,8 @@ export class AccountService {
         online, links,
         ...(member.platform ? { platform: member.platform } : {}),
         ...(targetId ? { targetId } : {}),
+        ...(desktopId ? { desktopId } : {}),
+        ...(member.fingerprint ? { fingerprint: member.fingerprint } : {}),
         ...(info?.autostart !== undefined ? { autostart: info.autostart } : {}),
         ...(info?.autostartSupported !== undefined ? { autostartSupported: info.autostartSupported } : {}),
         ...(info?.error ? { error: info.error } : {}),
@@ -136,6 +139,7 @@ export class AccountService {
     })
     const clients: AccountClient[] = roster.members.flatMap((member) => member.kind === 'node' ? [] : [{
       memberId: member.id, kind: member.kind, name: member.name, self: member.id === keys.member.id, addedAt: member.addedAt,
+      ...(state.phones[member.id]?.length ? { pairings: state.phones[member.id] } : {}),
     }])
     const taken = new Set(machines.flatMap((machine) => machine.targetId ? [machine.targetId] : []))
     const candidates = targets.filter((target: Target) => target.kind !== 'direct' && !taken.has(target.id) &&
@@ -161,8 +165,12 @@ export class AccountService {
       const previous = this.published
       this.published = status
       this.deps.router.emit('account.changed', status)
-      // 账户刚可用时通知已连接的手机，不必等它们下次重连才加入。
-      if (status.state === 'manager' && previous?.state !== 'manager') this.deps.router.emit('account.ready', {})
+      // 账户刚可用，或设备增减、改名时通知已连接的手机，不必等它们下次重连。
+      const devices = (value: AccountStatus) => value.machines.map((machine) => [machine.memberId, machine.name])
+      if ((status.state === 'manager' && previous?.state !== 'manager') ||
+          (status.state !== 'none' && previous && !isDeepStrictEqual(devices(status), devices(previous)))) {
+        this.deps.router.emit('account.ready', {})
+      }
     })
     this.publishing = next.catch(() => undefined)
     return next
@@ -259,6 +267,11 @@ export class AccountService {
 
   removeMember(memberId: string): Promise<AccountStatus> {
     return this.change(() => this.members.removeMember(memberId))
+  }
+
+  rename(memberId: string, name: string): Promise<AccountStatus> {
+    if (!name.trim() || name.trim().length > ACCOUNT_MAX_NAME_LENGTH) throw new RouterError('invalid_params', '设备名称需为 1–128 个字符')
+    return this.change(() => this.members.rename(memberId, name))
   }
 
   setAutostart(targetId: string, enabled: boolean): Promise<AccountStatus> {

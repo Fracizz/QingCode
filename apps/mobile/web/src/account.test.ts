@@ -29,6 +29,7 @@ let statements: AccountStatement[]
 let issued: number
 let revoked: boolean
 let enrollError: NativeRequestError | null
+let localNodeId: string | undefined
 let signed: string[]
 let calls: { method: string; params: Params }[]
 
@@ -55,7 +56,7 @@ async function native(method: string, params: Params = {}): Promise<unknown> {
     case 'rpc':
       if (params.method === 'mobile.account.enroll') {
         if (enrollError) throw enrollError
-        return { ok: true, result: { accountPublicKey: 'cHVi', memberId: PHONE, statements } }
+        return { ok: true, result: { accountPublicKey: 'cHVi', memberId: PHONE, statements, ...(localNodeId ? { localNodeId } : {}) } }
       }
       if (tokens.get(params.host!) !== params.token) throw new NativeRequestError('expired', 'unauthorized')
       return { ok: true, result: params.token }
@@ -72,11 +73,12 @@ beforeEach(() => {
   issued = 0
   revoked = false
   enrollError = null
+  localNodeId = undefined
   signed = []
   calls = []
   setGateway(new GatewayClient({ call: native, onStream: () => () => undefined } as unknown as NativeClient))
   resetAccountForTest()
-  useApp.setState({ connections: [], activeId: null, booting: false, eventsConnected: false, needsRepair: {} })
+  useApp.setState({ connections: [], activeId: null, booting: false, eventsConnected: false, eventsError: null, needsRepair: {}, connectionStatus: {}, page: 'connections' })
 })
 
 afterEach(() => {
@@ -213,6 +215,59 @@ it('连上配对的电脑时自动尝试加入，电脑稍后才有账户时收�
       announceAccountReady()
       expect(useAccount.getState().accountId).toBe(ACCOUNT)
     })
+  } finally {
+    stop()
+  }
+})
+
+const named = (name: string, seq: number) =>
+  member({ id: NODE_A, kind: 'node', name, seq, fingerprint: FP_A, routes: [{ host: 'a.example', port: 443 }] })
+const pcNow = () => useApp.getState().connections.find((item) => item.id === 'pc')!
+
+it('配对的电脑与它的账户节点对应起来，改名后跟随，单独改过的名称保留', async () => {
+  const pc = pairedPc('p1')
+  statements = [phone, named('PC', 1), nodeB]
+  localNodeId = NODE_A
+  useApp.setState({ connections: [pc] })
+  await joinByPairing(pc)
+  expect(pcNow()).toMatchObject({ linkedNode: NODE_A, name: 'PC' })
+  expect(parseConnections(serializeConnections(useApp.getState().connections))).toEqual(useApp.getState().connections)
+
+  statements = [phone, named('办公室', 2), nodeB]
+  await joinByPairing(pcNow(), true)
+  expect(connection(NODE_A).name).toBe('办公室')
+  expect(pcNow()).toMatchObject({ name: '办公室', desktopName: '办公室' })
+
+  await useApp.getState().replaceConnections(useApp.getState().connections.map((item) => item.id === 'pc' ? { ...item, name: '我的叫法' } : item))
+  statements = [phone, named('主力机', 3), nodeB]
+  await joinByPairing(pcNow(), true)
+  expect(connection(NODE_A).name).toBe('主力机')
+  expect(pcNow().name).toBe('我的叫法')
+
+  // 电脑降级后不再告知节点，恢复分开显示。
+  localNodeId = undefined
+  await joinByPairing(pcNow(), true)
+  expect(pcNow().linkedNode).toBeUndefined()
+})
+
+it('列表页上配对连接确认离线时临时改用账户连接，看对话时不切换', async () => {
+  const pc = { ...pairedPc('p1'), linkedNode: NODE_A }
+  await joinAccount(link)
+  const activate = vi.fn(async () => {})
+  const refreshStatuses = vi.fn(async () => {})
+  useApp.setState({ connections: [pc, ...useApp.getState().connections], activeId: 'pc', activate, refreshStatuses, page: 'chat' })
+  const stop = startAccount()
+  try {
+    const nodeId = accountConnectionId(NODE_A)
+    useApp.setState({ eventsError: '连不上' })
+    useApp.setState({ connectionStatus: { pc: 'offline', [nodeId]: 'online' } })
+    expect(activate).not.toHaveBeenCalled()
+    useApp.setState({ connectionStatus: {}, page: 'workspace' })
+    expect(refreshStatuses).toHaveBeenCalledOnce()
+    useApp.setState({ connectionStatus: { pc: 'checking', [nodeId]: 'checking' } })
+    expect(refreshStatuses).toHaveBeenCalledOnce()
+    useApp.setState({ connectionStatus: { pc: 'offline', [nodeId]: 'online' } })
+    expect(activate).toHaveBeenCalledWith(nodeId, 'workspace', { restore: false, temporary: true })
   } finally {
     stop()
   }

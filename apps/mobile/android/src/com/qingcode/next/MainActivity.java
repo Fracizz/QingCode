@@ -72,6 +72,8 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private long networkRevision;
   /** 状态栏高度（CSS px）：页面画到状态栏下面，由前端自己留出这段空白。 */
   private float safeTopCss;
+  private float safeLeftCss;
+  private float safeRightCss;
   /** 输入框避开底部圆角还需抬高的距离（CSS px）；读不到圆角时为负，页面用默认间距。 */
   private float cornerGapCss = -1;
   private final AtomicReference<String> pendingPairing = new AtomicReference<>();
@@ -259,7 +261,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
         if (controller == null) return;
         int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         controller.setSystemBarsAppearance(light ? mask : 0, mask);
-        // 沉浸式窗口由 WebView 绘制顶部，侧边和底部的原生留白与页面同色。
+        // 沉浸式窗口由 WebView 绘制顶部和两侧，底部的原生留白与页面同色。
         if (webView != null && webView.getParent() instanceof View) {
           ((View) webView.getParent()).setBackgroundColor(color);
         }
@@ -433,11 +435,13 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       // 键盘、刘海和系统栏由原生层合并，WebView 只计算实际可用大小。
       Insets safe = windowInsets.getInsets(WindowInsets.Type.systemBars()
         | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-      // 顶部不由原生让位：WebView 延伸到状态栏下方（沉浸式），高度交给页面的 --qn-safe-top。
-      view.setPadding(safe.left, 0, safe.right, safe.bottom);
+      // 顶部和左右不由原生让位：WebView 铺到状态栏、刘海和侧边导航栏下方，距离交给页面的 --qn-safe-*。
+      view.setPadding(0, 0, 0, safe.bottom);
       Insets top = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
       float density = getResources().getDisplayMetrics().density;
       safeTopCss = top.top / density;
+      safeLeftCss = safe.left / density;
+      safeRightCss = safe.right / density;
       cornerGapCss = cornerGap(windowInsets, safe, density);
       pushSafeArea();
       return WindowInsets.CONSUMED;
@@ -457,9 +461,13 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private void pushSafeArea() {
     if (destroyed || webView == null) return;
     String top = String.format(Locale.ROOT, "%.2fpx", safeTopCss);
+    String left = String.format(Locale.ROOT, "%.2fpx", safeLeftCss);
+    String right = String.format(Locale.ROOT, "%.2fpx", safeRightCss);
     String corner = cornerGapCss < 0 ? "" : String.format(Locale.ROOT, "%.2fpx", cornerGapCss);
     // 空字符串会移除变量，样式回落到默认间距。
     webView.evaluateJavascript("document.documentElement.style.setProperty('--qn-safe-top'," + Json.quote(top) + ");"
+      + "document.documentElement.style.setProperty('--qn-safe-left'," + Json.quote(left) + ");"
+      + "document.documentElement.style.setProperty('--qn-safe-right'," + Json.quote(right) + ");"
       + "document.documentElement.style.setProperty('--qn-corner-gap'," + Json.quote(corner) + ")", null);
   }
 

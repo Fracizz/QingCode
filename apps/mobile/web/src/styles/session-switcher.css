@@ -7,6 +7,7 @@
 }
 
 .qn-chat-layout[data-wide="true"] {
+  --qn-header-bleed-left: 0px;
   grid-template-columns: var(--qn-chat-sidebar-preview-width, var(--qn-chat-sidebar-width)) 24px minmax(0, 1fr);
 }
 
@@ -26,6 +27,9 @@
   margin-inline-end: -12px;
   padding: 4px 12px 8px;
   padding-inline-end: 24px;
+  /* 横屏时底色铺进左侧安全区。 */
+  margin-left: calc(-1 * var(--qn-left));
+  padding-left: calc(12px + var(--qn-left));
   background: var(--color-qn-panel);
 }
 

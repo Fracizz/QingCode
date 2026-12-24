@@ -14,7 +14,7 @@ import {
 } from '../../../../../packages/server/src/account/crypto'
 import type { Account, AccountCore, AccountHubAccess } from './core'
 import { nodeEnroll, nodeProbe } from './nodeClient'
-import { mergeAccount, signMember, signRevoke } from './roster'
+import { mergeAccount, renameMember, signMember, signRevoke } from './roster'
 import type { AccountKeys } from './store'
 import type { AccountSync } from './sync'
 
@@ -135,6 +135,8 @@ export class AccountMembers {
   }
 
   async join(code: string, autostart: boolean): Promise<void> {
+    const joined = await this.core.current()
+    if (joined && !joined.manager && code.startsWith(ACCOUNT_RECOVERY_PREFIX)) return this.promote(joined, code)
     await this.requireNone()
     const invite = parseAccountInvite(code)
     if (invite) return this.joinByInvite(invite, autostart)
@@ -193,6 +195,16 @@ export class AccountMembers {
       }
     })
     await this.enablePending()
+  }
+
+  /** 已在账户里的电脑用恢复码成为管理电脑，身份、节点和连接都不变。 */
+  private async promote(account: Account, code: string): Promise<void> {
+    const recovered = decodeRecoveryCode(code)
+    if (!recovered) throw new RouterError('invalid_params', '恢复码无效，请检查是否抄写完整')
+    if (accountIdOf(recovered.publicKey) !== account.accountId) {
+      throw new RouterError('invalid_params', '这个恢复码属于另一个账户')
+    }
+    await this.core.store.updateKeys((keys) => ({ ...keys, privateKey: recovered.privateKey }))
   }
 
   /** 加入后启用本机节点；设备密钥只在这里保存过，失败时留到本机下次就绪重试。 */
@@ -314,7 +326,9 @@ export class AccountMembers {
     route: { host: string; port: number }, desktopId: string | undefined,
   ): AccountStatement {
     return signMember(account.privateKey, account.keys.publicKey, {
-      id: memberId, kind: 'node', name: displayName(prepared.hostname), fingerprint: prepared.fingerprint,
+      // 同一台机器重新加入时沿用改过的名称。
+      id: memberId, kind: 'node', name: this.sameMachine(account, prepared.fingerprint).at(-1)?.name ?? displayName(prepared.hostname),
+      fingerprint: prepared.fingerprint,
       routes: [{ host: route.host, port: route.port }], platform: prepared.platform.slice(0, 32),
       ...(desktopId ? { desktopId } : {}),
     }, this.core.deps.now())
@@ -357,7 +371,7 @@ export class AccountMembers {
     const expiresAt = core.deps.now() + INVITE_TTL_MS
     this.pending = { code, expiresAt }
     const invite: AccountInvite = {
-      host: route.host, port: route.port, fp: node.fingerprint, name: displayName(core.deps.hostname()), code,
+      host: route.host, port: route.port, fp: node.fingerprint, name: node.name, code,
     }
     let link = encodeAccountInvite({ ...invite, ...(status.lan[0] ? { lan: status.lan[0] } : {}) })
     let rows = encodeWebQr(link)
@@ -437,7 +451,7 @@ export class AccountMembers {
    */
   async enrollPhone(input: { deviceId: string; name: string; publicKey: string; accountId?: string }): Promise<AccountEnrollResult> {
     const { core } = this
-    const account = await core.requireManager()
+    const account = await core.require()
     if (!isAccountPublicKey(input.publicKey)) throw new RouterError('invalid_params', '参数无效')
     const pairedAt = await core.deps.pairings.pairedAt(input.deviceId)
     if (pairedAt === null) throw new RouterError('forbidden', '手机的配对已解除')
@@ -445,6 +459,17 @@ export class AccountMembers {
       throw new RouterError('not_found', '这台手机在其他账户中')
     }
     const existing = account.roster.members.find((member) => member.kind === 'phone' && member.publicKey === input.publicKey)
+    const localNodeId = core.member(account, account.state.localNodeId)?.id
+    const local = localNodeId ? { localNodeId } : {}
+    const privateKey = account.keys.privateKey
+    if (!privateKey) {
+      // 不能签发成员。手机已在账户里时登记配对，它被移出账户后这条配对也随之解除。
+      if (!existing || input.accountId === undefined) throw new RouterError('forbidden', '只有管理电脑可以执行此操作')
+      await core.store.updateState((state) => {
+        state.phones[existing.id] = [...(state.phones[existing.id] ?? []).filter((id) => id !== input.deviceId), input.deviceId]
+      })
+      return { accountPublicKey: account.keys.publicKey, memberId: existing.id, statements: account.state.statements, ...local }
+    }
     if (!existing) {
       if (input.accountId !== undefined) throw new RouterError('not_found', '账户中没有这个成员')
       // 被移出账户的手机不能凭之前的配对自行回来，重新配对才算再次同意。
@@ -456,10 +481,10 @@ export class AccountMembers {
     const replaced = account.roster.members.filter((member) =>
       member.id !== memberId && account.state.phones[member.id]?.includes(input.deviceId))
     const added = [
-      ...(existing ? [] : [signMember(account.privateKey, account.keys.publicKey, {
+      ...(existing ? [] : [signMember(privateKey, account.keys.publicKey, {
         id: memberId, kind: 'phone', name: displayName(input.name), publicKey: input.publicKey,
       }, now)]),
-      ...replaced.map((member) => signRevoke(account.privateKey, account.keys.publicKey, member, now)),
+      ...replaced.map((member) => signRevoke(privateKey, account.keys.publicKey, member, now)),
     ]
     const { statements } = await core.store.updateState((state) => {
       state.statements = mergeAccount(account.keys.publicKey, state.statements, added).statements
@@ -468,7 +493,7 @@ export class AccountMembers {
       state.phones[memberId] = [...new Set(linked.filter((id) => id !== input.deviceId)), input.deviceId]
     })
     if (added.length) core.onRosterChanged()
-    return { accountPublicKey: account.keys.publicKey, memberId, statements }
+    return { accountPublicKey: account.keys.publicKey, memberId, statements, ...local }
   }
 
   /** 使用这把公钥的手机最近一次被移出账户的时间，没有则为 -Infinity。 */
@@ -497,7 +522,8 @@ export class AccountMembers {
     const account = await core.current()
     if (!account) return
     for (const [memberId, devices] of Object.entries(account.state.phones)) {
-      if (deviceIds.includes(devices.at(-1)!) && core.member(account, memberId)) await this.removeMember(memberId)
+      // 只有管理电脑能移出成员，其他电脑只解除与自己的配对。
+      if (account.manager && deviceIds.includes(devices.at(-1)!) && core.member(account, memberId)) await this.removeMember(memberId)
     }
     await core.store.updateState((state) => {
       for (const [memberId, devices] of Object.entries(state.phones)) {
@@ -521,48 +547,64 @@ export class AccountMembers {
     this.core.onRosterChanged()
   }
 
+  /** 重新签发成员声明，新名称随名单同步到各处。电脑在名单里有客户端和节点两个身份，一起改。 */
+  async rename(memberId: string, name: string): Promise<void> {
+    const { core } = this
+    const account = await core.requireManager()
+    const member = core.member(account, memberId)
+    if (!member) throw new RouterError('not_found', '账户中没有这个成员')
+    const next = displayName(name)
+    const changed = core.deviceMembers(account, member).filter((item) => item.name !== next)
+    if (!changed.length) return
+    await this.saveStatements(changed.map((item) =>
+      renameMember(account.privateKey, account.keys.publicKey, item, next, core.deps.now())))
+    core.onRosterChanged()
+  }
+
+  /** 移除一台设备。电脑的客户端和节点身份一起撤销，否则它仍能访问账户里的其他设备。 */
   async removeMember(memberId: string): Promise<void> {
     const { core } = this
     const account = await core.requireManager()
     const member = core.member(account, memberId)
     if (!member) throw new RouterError('not_found', '账户中没有这个成员')
     if (member.id === account.keys.member.id) throw new RouterError('invalid_params', '移除本机请使用「退出账户」')
-    const mapped = Object.entries(account.state.targets).find(([, id]) => id === memberId)?.[0]
-      ?? (account.state.localNodeId === memberId ? 'local' : undefined)
-    const revoke = signRevoke(account.privateKey, account.keys.publicKey, member, core.deps.now())
-    await this.saveStatements([revoke])
+    const removed = core.deviceMembers(account, member).filter((item) => item.id !== account.keys.member.id)
+    const nodes = removed.filter((item) => item.kind === 'node')
+    await this.saveStatements(removed.map((item) => signRevoke(account.privateKey, account.keys.publicKey, item, core.deps.now())))
     // 同步节点要走网络，可能很久。手机经本机的配对先收回。
     let unpaired = true
     if (member.kind === 'phone') await this.dropRevokedPhones().catch(() => { unpaired = false })
-    if (member.kind === 'node') {
+    for (const node of nodes) {
+      const mapped = Object.entries(account.state.targets).find(([, id]) => id === node.id)?.[0]
+        ?? (account.state.localNodeId === node.id ? 'local' : undefined)
       // 先让它知道自己被撤销，再收回 Hub 地址，否则就联系不上了。
-      await this.sync.rosterTo(member).catch(() => undefined)
+      await this.sync.rosterTo(node).catch(() => undefined)
       if (mapped && core.deps.targets.connectionOrigin(mapped)) {
         await core.deps.targets.requestAdmin(mapped, 'node.disable').catch(() => undefined)
       }
     }
     await this.sync.rosterAll()
     let failure: unknown
-    if (member.kind === 'node') {
+    for (const node of nodes) {
       const hub = await core.deps.hub()
       try {
-        const device = account.state.devices[memberId] ??
-          (await hub.devices()).find((item) => item.fingerprint === member.fingerprint)?.id
+        const device = account.state.devices[node.id] ??
+          (await hub.devices()).find((item) => item.fingerprint === node.fingerprint)?.id
         if (device) await hub.revoke(device)
       } catch (error) {
         failure = error
       }
       await core.store.updateState((state) => {
-        delete state.devices[memberId]
-        delete state.synced[memberId]
-        delete state.nodes[memberId]
-        for (const [targetId, id] of Object.entries(state.targets)) if (id === memberId) delete state.targets[targetId]
-        if (state.localNodeId === memberId) delete state.localNodeId
+        delete state.devices[node.id]
+        delete state.synced[node.id]
+        delete state.nodes[node.id]
+        for (const [targetId, id] of Object.entries(state.targets)) if (id === node.id) delete state.targets[targetId]
+        if (state.localNodeId === node.id) delete state.localNodeId
       })
     }
     core.onRosterChanged()
-    if (!unpaired) throw new RouterError('unavailable', '手机已移出账户，但未能解除配对，请在「已配对设备」中撤销')
-    if (failure) throw new RouterError('connect_failed', '成员已移除，但 Hub 设备撤销失败，请在 Hub 设备列表中撤销')
+    if (!unpaired) throw new RouterError('unavailable', '手机已移出账户，但未能解除配对，请在「我的设备」中重试')
+    if (failure) throw new RouterError('connect_failed', '成员已移除，但 Hub 设备撤销失败，请在「Hub 上的其他登记」中撤销')
   }
 
   async setAutostart(targetId: string, enabled: boolean): Promise<void> {

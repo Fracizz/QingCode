@@ -2,9 +2,12 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AccountStatus } from '../../../shared/backendApi'
+import type { AccountStatus, HubDevice, HubStatus, MobileDevice } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
+import { copyText } from '../lib/clipboard'
+import { useMobile } from '../store/mobile'
 import { useTargets } from '../store/targets'
+import { useUi } from '../store/ui'
 import { AccountSettings } from './AccountSettings'
 import { ForceUpdateDialog } from './ForceUpdateDialog'
 import { TooltipProvider } from './primitives'
@@ -16,6 +19,7 @@ vi.mock('../lib/backend', () => ({
     changed = cb
     return () => undefined
   },
+  onBackendRestart: () => () => undefined,
 }))
 vi.mock('../lib/clipboard', () => ({ copyText: vi.fn(async () => true) }))
 
@@ -23,75 +27,290 @@ const none: AccountStatus = { state: 'none', machines: [], clients: [], candidat
 const manager: AccountStatus = {
   state: 'manager', accountId: 'a', hubEndpoint: 'hub:1', pendingSync: 1,
   machines: [
-    { memberId: 'self', name: 'PC', local: true, targetId: 'local', online: true, autostart: true, autostartSupported: true, addedAt: 1, links: [{ memberId: 'me', via: 'local' }] },
-    { memberId: 'nas', name: 'NAS', local: false, targetId: 't1', online: false, addedAt: 2, links: [] },
+    { memberId: 'self', name: 'PC', local: true, targetId: 'local', desktopId: 'me', fingerprint: 'f-pc', online: true, autostart: true, autostartSupported: true, addedAt: 1, links: [{ memberId: 'me', via: 'local' }] },
+    { memberId: 'nas', name: 'NAS', local: false, targetId: 't1', fingerprint: 'f-nas', online: false, addedAt: 2, links: [] },
   ],
   clients: [{ memberId: 'me', kind: 'desktop', name: 'PC', self: true, addedAt: 1 }],
   candidates: [{ targetId: 't2', name: '验收机', connected: true }, { targetId: 't3', name: '未连接机', connected: false }],
 }
+const phoneClient = { memberId: 'p', kind: 'phone' as const, name: 'Pixel', self: false, addedAt: 3 }
+const signedOut: HubStatus = { enabled: false, connection: 'disabled' }
+const signedIn: HubStatus = { endpoint: 'hub:1', enabled: false, connection: 'disabled' }
+const sharing: HubStatus = { endpoint: 'hub:1', address: '203.0.113.9:16003', deviceId: 'share', enabled: true, connection: 'online' }
+const device = (id: string, part: Partial<MobileDevice> = {}): MobileDevice =>
+  ({ id, name: id, pairedAt: 1, lastSeenAt: 1, lastIp: 'hub', online: false, ...part })
+
 let host: HTMLElement
 let root: Root
-const openHub = vi.fn()
+let hub: HubStatus
+let account: AccountStatus
+let phones: MobileDevice[]
+let hubDevices: Partial<HubDevice>[]
+let others: Record<string, unknown>
+const openDirect = vi.fn()
+const onTerminal = vi.fn()
+const initialMobile = useMobile.getState()
+
 const button = (label: string, scope: ParentNode = host) =>
   Array.from(scope.querySelectorAll('button')).find((item) => item.textContent?.trim() === label)
 const click = (label: string, scope?: ParentNode) => act(async () => button(label, scope)!.click())
-const respond = (status: AccountStatus, others: Record<string, unknown> = {}) =>
-  vi.mocked(call).mockImplementation((async (method: string) => method === 'account.status' ? status : others[method] ?? status) as typeof call)
-const render = () => act(async () => root.render(<TooltipProvider><AccountSettings onOpenHub={openHub} /></TooltipProvider>))
+const rows = (section = '我的设备') => Array.from(host.querySelectorAll<HTMLElement>(`section[aria-label="${section}"] li`))
+const row = (name: string) => Array.from(host.querySelectorAll<HTMLElement>('li:not(.qn-graph-node)')).find((item) => item.querySelector('.text-ui')?.textContent === name)!
+const menuItems = async (name: string) => {
+  const trigger = row(name).querySelector<HTMLElement>(`[aria-label="${name} 的更多操作"]`)
+  if (!trigger) return []
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+}
+const choose = async (name: string, label: string) => {
+  const item = (await menuItems(name)).find((entry) => entry.textContent === label)!
+  await act(async () => item.click())
+}
+const menuLabels = async (name: string) => {
+  const labels = (await menuItems(name)).map((item) => item.textContent)
+  await act(async () => { document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  return labels
+}
+const type = (input: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const render = () => act(async () => root.render(<TooltipProvider>
+  <AccountSettings onOpenDirect={openDirect} terminalEnabled={false} onTerminalChange={onTerminal} /><ForceUpdateDialog />
+</TooltipProvider>))
+const calls = (method: string) => vi.mocked(call).mock.calls.filter(([name]) => name === method).map(([, params]) => params)
+const guide = () => host.querySelector('section[aria-label="第一次连接手机"]')
+const step = () => guide()?.querySelector('[aria-current="step"]')?.textContent
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  Element.prototype.scrollIntoView ??= () => undefined
+  hub = signedIn
+  account = manager
+  phones = []
+  hubDevices = []
+  others = {}
+  vi.mocked(call).mockImplementation((async (method: string, params: unknown) => {
+    const other = others[method]
+    if (other !== undefined) return typeof other === 'function' ? other(params) : other
+    switch (method) {
+      case 'mobile.hubStatus': return hub
+      case 'mobile.devices': return phones
+      case 'mobile.hubDevices': return hubDevices
+      default: return account
+    }
+  }) as typeof call)
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
 })
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  useMobile.setState(initialMobile, true)
+  useUi.setState({ targetOpenRequest: null })
   vi.clearAllMocks()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
-it('未登录 Hub 时引导去登录，登录后可以创建账户', async () => {
-  respond(none)
+it('首次使用时一个输入框既能登录 Hub 也能加入账户，三步引导随登录、显示二维码和配对完成推进', async () => {
+  hub = signedOut
+  account = none
+  others['mobile.hubLogin'] = () => { hub = signedIn; return hub }
+  others['account.autoCreate'] = () => { account = manager; return { result: 'created' } }
+  others['mobile.hubSetEnabled'] = () => { hub = sharing; return hub }
+  others['mobile.hubPairingInfo'] = { link: 'x', text: 'x', rows: ['1'] }
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
   await render()
-  await click('去登录')
-  expect(openHub).toHaveBeenCalledOnce()
-  expect(button('创建账户')).toBeUndefined()
-  await act(async () => changed!({ ...none, hubEndpoint: 'hub:1' }))
-  await click('创建账户')
-  expect(call).toHaveBeenCalledWith('account.create', { autostart: true })
+  expect(step()).toContain('粘贴登录码')
+  await act(async () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent?.includes('AI 提示词'))!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/Fracizz/QingCode/blob/test/apps/hub/README.md', '_blank', 'noopener,noreferrer')
+  open.mockRestore()
+
+  await type(host.querySelector('input')!, ' qnhub://login?x ')
+  await click('继续')
+  expect(calls('mobile.hubLogin')).toEqual([{ code: 'qnhub://login?x' }])
+  expect(calls('account.autoCreate')).toEqual([{ autostart: true }])
+  expect(row('PC（本机）').textContent).toContain('管理电脑')
+  expect(step()).toContain('添加手机')
+
+  // 没有打开共享时顺带打开，不用用户先去找开关。
+  await click('添加手机')
+  expect(calls('mobile.hubSetEnabled')).toEqual([{ enabled: true }])
+  expect(host.querySelector('[aria-label="Hub 手机配对二维码"]')).toBeTruthy()
+  expect(step()).toContain('扫码连接')
+  phones = [device('new', { name: 'Pixel', online: true })]
+  await act(async () => useMobile.setState({ devices: phones }))
+  expect(host.querySelector('[aria-label="Hub 手机配对二维码"]')).toBeNull()
+  expect(guide()?.textContent).toContain('手机连上了')
+  expect(host.textContent!.split('手机连上了')).toHaveLength(2)
 })
 
-it('管理电脑可以添加已连接的机器，移除前需要确认', async () => {
-  respond(manager)
+it('第二台电脑没有登录 Hub，粘贴加入链接即可加入', async () => {
+  hub = signedOut
+  account = none
+  others['account.join'] = () => { account = { ...manager, state: 'member' }; return account }
+  await render()
+  await type(host.querySelector('input')!, 'qingcode-next://account?x')
+  await click('继续')
+  expect(calls('account.join')).toEqual([{ code: 'qingcode-next://account?x', autostart: true }])
+  expect(calls('mobile.hubLogin')).toEqual([])
+  expect(row('NAS')).toBeTruthy()
+  // 已经能用了，不再催它登录 Hub。
+  expect(host.querySelector('input[type="password"]')).toBeNull()
+})
+
+it('Hub 上已有账户时只引导加入，无法确认时才允许新建', async () => {
+  hub = signedOut
+  account = none
+  others['mobile.hubLogin'] = () => { hub = signedIn; return hub }
+  others['account.autoCreate'] = { result: 'exists' }
+  await render()
+  await type(host.querySelector('input')!, 'qnhub://login?x')
+  await click('继续')
+  expect(host.textContent).toContain('这个 Hub 上已有账户')
+  expect(button('创建新账户')).toBeUndefined()
+  await act(async () => root.render(null))
+  await render()
+  expect(host.textContent).toContain('另一台电脑上已有账户时请加入它')
+  await click('创建新账户')
+  expect(calls('account.create')).toEqual([{ autostart: true }])
+})
+
+it('复制的配对信息与二维码相同，过期后提示', async () => {
+  hub = sharing
+  phones = [device('old')]
+  others['mobile.hubPairingInfo'] = { link: 'link', text: 'qingcode-next://pair?v=1&code=test', rows: ['1'] }
+  await render()
+  vi.useFakeTimers()
+  await click('添加手机')
+  expect(calls('mobile.hubSetEnabled')).toEqual([])
+  await click('复制配对信息')
+  expect(copyText).toHaveBeenCalledWith('qingcode-next://pair?v=1&code=test', expect.any(HTMLButtonElement))
+  expect(calls('mobile.hubPairingInfo')).toHaveLength(1)
+  await act(async () => { vi.advanceTimersByTime(5 * 60 * 1000) })
+  expect(host.querySelector('[aria-label="Hub 手机配对二维码"]')).toBeNull()
+  expect(host.textContent).toContain('配对信息已过期')
+})
+
+it('同一台手机的配对和账户身份合成一行，移除只有一个入口', async () => {
+  hub = sharing
+  account = { ...manager, clients: [...manager.clients, { ...phoneClient, pairings: ['old', 'new'] }] }
+  phones = [device('old', { name: 'Pixel 旧' }), device('new', { name: 'Pixel 配对', online: true, lastSeenAt: 2 }), device('web', { name: 'Safari', lastIp: '10.0.0.2' })]
+  await render()
+  expect(rows().map((item) => item.querySelector('.text-ui')?.textContent)).toEqual(['PC（本机）', 'NAS', 'Pixel', 'Safari'])
+  expect(row('Pixel').textContent).not.toContain('只能连接这台电脑')
+  expect(row('Safari').textContent).toContain('10.0.0.2 · 只能连接这台电脑')
+
+  await choose('Pixel', '移除')
+  expect(calls('account.removeMember')).toEqual([])
+  await click('确认移除')
+  expect(calls('account.removeMember')).toEqual([{ memberId: 'p' }])
+  expect(calls('mobile.revokeDevice')).toEqual([])
+  await choose('Safari', '移除')
+  await click('确认移除')
+  expect(calls('mobile.revokeDevice')).toEqual([{ id: 'web' }])
+})
+
+it('完整工作台在说明后果并确认后才开启，收回不用确认', async () => {
+  phones = [device('web', { name: 'Safari' })]
+  await render()
+  await choose('Safari', '允许使用完整工作台')
+  expect(row('Safari').textContent).toContain('等同于坐在这台电脑前')
+  expect(calls('mobile.setDeviceWorkbench')).toEqual([])
+  phones = [device('web', { name: 'Safari', workbench: true })]
+  await click('确认允许')
+  expect(calls('mobile.setDeviceWorkbench')).toEqual([{ id: 'web', enabled: true }])
+  expect(row('Safari').textContent).toContain('完整工作台')
+  await choose('Safari', '收回完整工作台')
+  expect(calls('mobile.setDeviceWorkbench')).toHaveLength(2)
+})
+
+it('没有 Hub 时照常列出直连配对的手机，添加手机指向直连', async () => {
+  hub = signedOut
+  account = none
+  phones = [device('lan', { name: 'Pixel', lastIp: '192.168.1.8' })]
+  await render()
+  expect(rows()).toHaveLength(1)
+  expect(row('Pixel').textContent).not.toContain('只能连接这台电脑')
+  expect(guide()).toBeNull()
+  await click('添加手机')
+  expect(calls('mobile.hubPairingInfo')).toEqual([])
+  await click('改用直连')
+  expect(openDirect).toHaveBeenCalledOnce()
+  await act(async () => host.querySelector<HTMLElement>('[role="switch"]')!.click())
+  expect(onTerminal).toHaveBeenCalledWith(true)
+})
+
+it('管理电脑可以添加已连接的服务器，移除前需要确认', async () => {
   await render()
   expect(host.textContent).toContain('1 台设备尚未收到最新名单')
-  const machines = host.querySelector('section[aria-label="我的设备"]')!
-  const rows = Array.from(machines.querySelectorAll('li'))
-  expect(button('移除', rows[0])).toBeUndefined()
-  expect(button('添加到账户', rows[3])!.disabled).toBe(true)
-  await click('添加到账户', rows[2])
-  expect(call).toHaveBeenCalledWith('account.addMachine', { targetId: 't2', autostart: true })
-  await click('关闭自启')
-  expect(call).toHaveBeenCalledWith('account.setAutostart', { targetId: 'local', enabled: false })
-  await click('移除')
-  expect(call).not.toHaveBeenCalledWith('account.removeMember', expect.anything())
+  const candidates = rows('可加入的服务器')
+  expect(button('添加到账户', candidates[1])!.disabled).toBe(true)
+  await click('添加到账户', candidates[0])
+  expect(calls('account.addMachine')).toEqual([{ targetId: 't2', autostart: true }])
+  expect(await menuLabels('PC（本机）')).toEqual(['重命名', '关闭自启'])
+  await choose('PC（本机）', '关闭自启')
+  expect(calls('account.setAutostart')).toEqual([{ targetId: 'local', enabled: false }])
+  await choose('NAS', '移除')
+  expect(calls('account.removeMember')).toEqual([])
   await click('确认移除')
-  expect(call).toHaveBeenCalledWith('account.removeMember', { memberId: 'nas' })
+  expect(calls('account.removeMember')).toEqual([{ memberId: 'nas' }])
+})
+
+it('其他设备可以直接打开，或选目录添加项目，普通电脑也可以', async () => {
+  account = { ...manager, state: 'member', candidates: [] }
+  await render()
+  expect(button('打开', row('PC（本机）'))).toBeUndefined()
+  await click('打开', row('NAS'))
+  expect(useUi.getState().targetOpenRequest).toEqual({ targetId: 't1', addProject: false })
+  expect(await menuLabels('NAS')).toEqual(['添加项目'])
+  await choose('NAS', '添加项目')
+  expect(useUi.getState().targetOpenRequest).toEqual({ targetId: 't1', addProject: true })
+})
+
+it('第二台电脑粘贴恢复码后成为管理电脑，可以添加自己的服务器', async () => {
+  account = { ...manager, state: 'member' }
+  await render()
+  expect(host.textContent).toContain('还有 2 台服务器未加入')
+  expect(button('添加到账户')).toBeUndefined()
+  await click('设为管理电脑')
+  await type(host.querySelector('input[type="password"]')!, 'qnacct1-x')
+  others['account.join'] = () => { account = manager; return manager }
+  await click('设为管理电脑', host.querySelector('form')!)
+  expect(calls('account.join')).toEqual([{ code: 'qnacct1-x' }])
+  expect(button('添加到账户')).toBeTruthy()
+  expect(button('添加电脑')).toBeTruthy()
+})
+
+it('管理电脑可以就地改名，Esc 取消，其他电脑没有入口', async () => {
+  await render()
+  const editor = () => rows()[1]!
+  await choose('NAS', '重命名')
+  expect(editor().querySelector('input')!.value).toBe('NAS')
+  await type(editor().querySelector('input')!, '  ')
+  expect(button('保存', editor())!.disabled).toBe(true)
+  await act(async () => { editor().querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(editor().querySelector('input')).toBeNull()
+  await choose('NAS', '重命名')
+  await type(editor().querySelector('input')!, ' 家里的 NAS ')
+  await click('保存', editor())
+  expect(calls('account.rename')).toEqual([{ memberId: 'nas', name: '家里的 NAS' }])
+  expect(editor().querySelector('input')).toBeNull()
+  await act(async () => changed!({ ...manager, state: 'member' }))
+  expect(await menuLabels('NAS')).not.toContain('重命名')
 })
 
 it('一键加入全部已连接的设备，个别失败时列出原因', async () => {
-  const candidates = [...manager.candidates, { targetId: 't4', name: '构建机', connected: true }]
-  respond({ ...manager, candidates })
+  account = { ...manager, candidates: [...manager.candidates, { targetId: 't4', name: '构建机', connected: true }] }
   await render()
-  vi.mocked(call).mockImplementation((async (method: string, params: { targetId?: string }) => {
-    if (method === 'account.addMachine' && params.targetId === 't2') throw new Error('启用失败')
-    return { ...manager, candidates }
-  }) as typeof call)
+  others['account.addMachine'] = ({ targetId }: { targetId: string }) => {
+    if (targetId === 't2') throw new Error('启用失败')
+    return account
+  }
   await click('全部加入（2）')
-  const added = vi.mocked(call).mock.calls.filter(([method]) => method === 'account.addMachine').map(([, params]) => params)
-  expect(added).toEqual([{ targetId: 't2', autostart: true }, { targetId: 't4', autostart: true }])
+  expect(calls('account.addMachine')).toEqual([{ targetId: 't2', autostart: true }, { targetId: 't4', autostart: true }])
   expect(host.textContent).toContain('验收机：启用失败')
   expect(button('全部加入（2）')!.disabled).toBe(false)
 })
@@ -105,11 +324,9 @@ it('Server 版本较旧的设备可以就地更新', async () => {
     forceUpdate,
   })
   try {
-    respond(manager)
-    await act(async () => root.render(<TooltipProvider><AccountSettings onOpenHub={openHub} /><ForceUpdateDialog /></TooltipProvider>))
-    const row = Array.from(host.querySelectorAll('li')).find((item) => item.textContent?.includes('验收机'))!
-    expect(button('添加到账户', row)!.disabled).toBe(false)
-    await click('强制更新 Server', row)
+    await render()
+    expect(button('添加到账户', row('验收机'))!.disabled).toBe(false)
+    await click('强制更新 Server', row('验收机'))
     expect(forceUpdate).not.toHaveBeenCalled()
     await click('强制更新', document)
     expect(forceUpdate).toHaveBeenCalledWith('t2')
@@ -120,44 +337,86 @@ it('Server 版本较旧的设备可以就地更新', async () => {
   }
 })
 
+it('账户之外的 Hub 登记单独列出，本机和账户设备不重复，流量并入设备行', async () => {
+  hub = sharing
+  hubDevices = [
+    { id: 'share', name: 'PC', fingerprint: 'f-share', online: true, bytes: 1024 },
+    { id: 'd1', name: 'PC', fingerprint: 'f-pc', online: true, bytes: 1024 },
+    { id: 'd2', name: 'NAS', fingerprint: 'f-nas', online: true, bytes: 0 },
+    { id: 'd3', name: '旧笔记本', fingerprint: 'f-old', online: false, bytes: 0 },
+  ]
+  others['mobile.hubRevoke'] = () => hub
+  await render()
+  expect(row('PC（本机）').textContent).toContain('经 Hub 传输 2.0 KiB')
+  expect(host.textContent).toContain('Hub 上的其他登记（1）')
+  await click('撤销', row('旧笔记本'))
+  expect(calls('mobile.hubRevoke')).toEqual([])
+  await click('确认撤销')
+  expect(calls('mobile.hubRevoke')).toEqual([{ id: 'd3' }])
+})
+
 it('关系图只画真实存在的连接，并写明线路', async () => {
   const [pc, nas] = manager.machines as [AccountStatus['machines'][number], AccountStatus['machines'][number]]
-  respond({
+  account = {
     ...manager,
     machines: [pc, { ...nas, online: true, links: [{ memberId: 'me', via: 'ssh' }, { memberId: 'p', via: 'hub' }, { memberId: 'gone' }] }],
-    clients: [...manager.clients, { memberId: 'p', kind: 'phone', name: 'Pixel', self: false, addedAt: 3 }],
-  })
+    clients: [...manager.clients, phoneClient],
+  }
   await render()
   const graph = host.querySelector('[aria-label="连接关系"]')!
-  expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(3)
+  expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(2)
+  // 电脑既是客户端又是节点，只显示一次，列表里也不重复。
+  expect([...graph.querySelectorAll('.qn-graph-node .text-ui')].map((item) => item.textContent)).toEqual(['Pixel', 'PC（本机）', 'NAS'])
+  expect(rows().map((item) => item.querySelector('.text-ui')?.textContent)).toEqual(['PC（本机）', 'NAS', 'Pixel'])
+  // 没有与本机配对的手机，连着任一设备就算在线。
+  expect(row('Pixel').textContent).toContain('在线')
   expect(graph.querySelector('.qn-graph-hub')).toBeTruthy()
   expect(graph.textContent).toContain('Pixel 连着 NAS：经 Hub')
   await act(async () => changed!(manager))
-  expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(1)
+  expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(0)
   expect(graph.querySelector('.qn-graph-hub')).toBeNull()
 })
 
-it('经账户直连的机器不显示自启开关', async () => {
-  const machine = { memberId: 'b', name: 'B', local: false, targetId: 'node-b', online: true, autostart: false, autostartSupported: true, addedAt: 2, links: [] }
-  respond({ ...manager, machines: [machine] })
+it('只有一台电脑时放在右侧供手机连接，没有手机时不显示关系图', async () => {
+  const [pc] = manager.machines as [AccountStatus['machines'][number]]
+  account = { ...manager, machines: [{ ...pc, links: [...pc.links, { memberId: 'p', via: 'lan' }] }], clients: [...manager.clients, phoneClient] }
   await render()
-  expect(button('开启自启')).toBeTruthy()
-  await act(async () => useTargets.setState({
-    targets: [{ id: 'node-b', kind: 'direct', name: 'B', host: 'h', port: 1, fingerprint: 'f' }] as never,
-  }))
-  expect(button('开启自启')).toBeUndefined()
-  expect(host.textContent).toContain('开机自启已关闭')
+  const graph = host.querySelector('[aria-label="连接关系"]')!
+  expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(1)
+  expect(graph.textContent).toContain('Pixel 连着 PC：直连')
+  await act(async () => changed!({ ...manager, machines: [pc] }))
+  expect(host.querySelector('[aria-label="连接关系"]')).toBeNull()
 })
 
-it('加入码在新设备加入后收起，普通成员看不到管理操作', async () => {
-  respond(manager, { 'account.invite': { link: 'qingcode-next://account?x', rows: ['1'], expiresAt: Date.now() + 60_000 } })
+it('经账户直连的机器不显示自启开关', async () => {
+  const before = useTargets.getState()
+  account = { ...manager, machines: [{ memberId: 'b', name: 'B', local: false, targetId: 'node-b', online: true, autostart: false, autostartSupported: true, addedAt: 2, links: [] }] }
+  try {
+    await render()
+    expect(await menuLabels('B')).toContain('开启自启')
+    await act(async () => useTargets.setState({
+      targets: [{ id: 'node-b', kind: 'direct', name: 'B', host: 'h', port: 1, fingerprint: 'f' }] as never,
+    }))
+    expect(await menuLabels('B')).not.toContain('开启自启')
+    expect(row('B').textContent).toContain('开机自启已关闭')
+  } finally {
+    await act(async () => useTargets.setState(before, true))
+  }
+})
+
+it('加入链接在新电脑加入后收起，普通成员看不到管理操作', async () => {
+  others['account.invite'] = { link: 'qingcode-next://account?x', rows: ['1'], expiresAt: Date.now() + 60_000 }
   await render()
-  await click('添加手机或电脑')
-  expect(host.querySelector('[aria-label="账户加入二维码"]')).toBeTruthy()
-  await act(async () => changed!({ ...manager, clients: [...manager.clients, { memberId: 'p', kind: 'phone', name: 'Pixel', self: false, addedAt: 3 }] }))
-  expect(host.querySelector('[aria-label="账户加入二维码"]')).toBeNull()
+  await click('添加电脑')
+  await click('复制加入链接')
+  expect(copyText).toHaveBeenCalledWith('qingcode-next://account?x', expect.any(HTMLButtonElement))
+  await act(async () => changed!({ ...manager, clients: [...manager.clients, { memberId: 'b', kind: 'desktop', name: '书房', self: false, addedAt: 3 }] }))
+  expect(button('复制加入链接')).toBeUndefined()
   expect(host.textContent).toContain('新设备已加入账户')
   await act(async () => changed!({ ...manager, state: 'member', candidates: [] }))
-  for (const label of ['移除', '添加手机或电脑', '显示恢复码', '添加到账户']) expect(button(label)).toBeUndefined()
-  expect(button('退出账户')).toBeTruthy()
+  for (const label of ['添加电脑', '添加服务器', '显示恢复码', '添加到账户']) expect(button(label)).toBeUndefined()
+  await click('退出账户')
+  expect(calls('account.leave')).toEqual([])
+  await click('确认退出')
+  expect(calls('account.leave')).toHaveLength(1)
 })

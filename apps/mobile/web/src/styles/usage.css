@@ -462,17 +462,37 @@
 /* ===== 会话用量弹层：上下文进度 + 分组数值 + 压缩按钮，与设置页同一套分组卡片 ===== */
 .qn-dialog[data-placement="bottom"] > .qn-dialog-panel:has(> .qn-ctx-sheet) {
   max-width: 440px;
-  max-height: min(78dvh, 520px);
 }
+
+/* 标题与数据靠近一些，常见内容在一屏内放完。 */
+.qn-dialog-panel:has(> .qn-ctx-sheet) > :first-child { margin-bottom: 4px; }
 
 .qn-ctx-sheet {
   display: grid;
-  gap: 10px;
+  gap: 8px;
+  /* 卡片投影不被滚动区裁掉。 */
+  padding-bottom: 4px;
 }
+
+.qn-ctx-footer {
+  display: grid;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+/* 默认一行，随输入增高。 */
+.qn-ctx-footer .qn-textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 106px;
+  field-sizing: content;
+}
+
+.qn-ctx-footer .qn-button { min-height: 44px; }
 
 .qn-ctx {
   display: grid;
-  gap: 7px;
+  gap: 6px;
 }
 
 .qn-ctx-head {

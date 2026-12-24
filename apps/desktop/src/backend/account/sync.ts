@@ -224,6 +224,9 @@ export class AccountSync {
         }
       }
     })
+    // 本机节点被撤销后仍留着名单，立刻读回来，这台电脑可能也一起被移除了。
+    const local = targetId === 'local' && status.hub === 'revoked' ? core.member(account, account.state.localNodeId) : undefined
+    if (local) await this.rosterTo(local).catch(() => undefined)
   }
 
   /** 把目标自己的设置交给它的节点网关。 */

@@ -23,6 +23,7 @@ function kindLabel(target: Target): string {
 
 function addressOf(target: Target): string {
   if (target.kind === 'local') return hostComputerName(t('本机进程'))
+  if (target.kind === 'direct' && target.node) return t('自动选择局域网或 Hub')
   return `${target.host}:${target.port}`
 }
 
@@ -132,7 +133,7 @@ function SavedConnections({
     <ul className="space-y-1.5 pt-3 first:pt-0">
       {targets.map((target) => {
         const disabled = isTargetDisabled(target)
-        // 账户机器的地址和授权随名单更新，移除要在「我的机器」里操作。
+        // 账户机器的地址和授权随名单更新，移除要在「我的设备」里操作。
         const accountNode = target.kind === 'direct' && target.node !== undefined
         const status = states[target.id]
         const state = status?.state ?? 'idle'

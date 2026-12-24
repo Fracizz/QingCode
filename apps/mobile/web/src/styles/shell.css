@@ -1,7 +1,10 @@
 :root {
   /* 状态栏高度：Android 壳让页面画到状态栏下方并下发 --qn-safe-top，浏览器里退回 env()。 */
   --qn-top: var(--qn-safe-top, env(safe-area-inset-top, 0px));
-  /* Android 已从 WebView 尺寸扣除系统栏和键盘，原生只下发额外的圆角避让距离。 */
+  /* 横屏时刘海和三键导航在左右两侧：背景铺满整屏，只有内容让位。 */
+  --qn-left: var(--qn-safe-left, env(safe-area-inset-left, 0px));
+  --qn-right: var(--qn-safe-right, env(safe-area-inset-right, 0px));
+  /* Android 已从 WebView 尺寸扣除底部系统栏和键盘，原生只下发额外的圆角避让距离。 */
   --qn-corner-clearance: calc(var(--qn-corner-gap, 0px) * 1.125);
   --qn-bottom-control-padding: max(16px, var(--qn-corner-clearance));
   /* 浮层不在 .qn-app 的安全区内，自行避开浏览器的底部系统区域。 */
@@ -174,7 +177,7 @@ html { touch-action: pan-x pan-y; }
   --qn-usage-surface: #f2f5f4;
 }
 /* 直接放在灰底上的筛选、收件箱和次要操作用白底，与卡片同一层级。 */
-:root[data-theme="light"] .qn-grouped :is(.qn-project-filter:not([data-active]), .qn-workspace-sort-chip, .qn-empty-action),
+:root[data-theme="light"] .qn-grouped :is(.qn-project-filter:not([data-active]), .qn-workspace-sort-chip, .qn-empty-action, .qn-machine-switcher .qn-chip-active),
 :root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary) {
   background: var(--color-qn-card);
 }
@@ -315,8 +318,7 @@ input[type="radio"] {
   flex-direction: column;
   height: var(--qn-viewport-height, 100dvh);
   overflow: hidden;
-  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  padding: var(--qn-top) var(--qn-right) env(safe-area-inset-bottom) var(--qn-left);
   background: var(--color-qn-bg);
 }
 
@@ -325,7 +327,7 @@ input[type="radio"] {
 /* 工作台顶部一层淡青，连接页已有墨晕，不再叠加。 */
 .qn-app[data-grouped]:has(> .qn-nav):not(:has(> .qn-ink)) { background: var(--qn-mist), var(--color-qn-grouped); }
 /* 工作台内的二级页顶栏透出同一层淡青，不另起一条色带。 */
-.qn-app[data-grouped]:has(> .qn-nav) .qn-header { border-bottom-color: transparent; background: none; backdrop-filter: none; }
+.qn-app[data-grouped]:has(> .qn-nav) .qn-header { border-bottom-color: transparent; border-image: none; background: none; box-shadow: none; backdrop-filter: none; }
 
 .qn-header {
   display: flex;
@@ -351,6 +353,18 @@ input[type="radio"] {
   padding-top: calc(6px + var(--qn-top));
 }
 .qn-app-banner { padding-top: calc(8px + var(--qn-top)); }
+/* 横屏时把顶栏、底栏和提示条的底色铺进左右安全区；对话页的顶栏、底栏与页面同底，不需要。 */
+.qn-app-banner,
+.qn-header:not(.qn-chat-header),
+.qn-footer:not(.qn-composer-footer) {
+  box-shadow: calc(-1 * var(--qn-bleed-left, var(--qn-left))) 0 var(--qn-bar-surface), var(--qn-right) 0 var(--qn-bar-surface);
+  --qn-bar-surface: var(--color-qn-panel);
+  /* 分隔线用 border-image 的外延一起铺过去。 */
+  border-image: conic-gradient(var(--qn-bar-line, var(--qn-edge)) 0 0) 0 0 1 / 0 0 1px / 0 var(--qn-right) 0 var(--qn-bleed-left, var(--qn-left));
+}
+.qn-app-banner { --qn-bar-line: var(--color-qn-border); }
+.qn-footer:not(.qn-composer-footer) { border-image-slice: 1 0 0; border-image-width: 1px 0 0; }
+.qn-header:not(.qn-chat-header) { --qn-bar-surface: color-mix(in srgb, var(--color-qn-bg) 82%, transparent); }
 /* 提示条已经占住状态栏时，顶栏回到普通位置。 */
 .qn-app-banner ~ .qn-page > .qn-header:first-child,
 .qn-app-banner ~ .qn-page .qn-chat-main > .qn-header:first-child {
@@ -716,6 +730,9 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   justify-content: center;
 }
 
+/* 底部弹层整块避开左右刘海，全屏弹窗由面板内边距让位，底色仍铺满。 */
+.qn-dialog:not([data-placement="full"]) { padding-inline: var(--qn-left) var(--qn-right); }
+
 .qn-dialog::backdrop {
   background: rgb(0 0 0 / 63%);
 }
@@ -736,7 +753,7 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   background: var(--color-qn-panel);
   --qn-segment-track: var(--color-qn-segment-sheet-track);
   --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
-  padding: 12px max(14px, env(safe-area-inset-right)) var(--qn-overlay-bottom-padding) max(14px, env(safe-area-inset-left));
+  padding: 12px 14px var(--qn-overlay-bottom-padding);
 }
 
 /* 全屏弹窗与普通页面同底，底部弹层在自己的面板上恢复弹层配色。 */
@@ -754,6 +771,7 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   /* 全屏页独占画面，无需投影。 */
   box-shadow: none;
   padding-top: max(12px, var(--qn-top));
+  padding-inline: max(14px, var(--qn-left)) max(14px, var(--qn-right));
 }
 
 /* 全屏看图页的关闭按钮做成顶栏同款圆形浮钮。 */

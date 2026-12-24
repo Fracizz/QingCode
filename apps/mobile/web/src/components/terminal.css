@@ -4,8 +4,8 @@
   /* 终端优先给输出区留高度：四周只留窄边，标题栏紧贴状态栏。 */
   padding-block-start: var(--qn-top);
   padding-block-end: max(6px, env(safe-area-inset-bottom), var(--qn-corner-clearance));
-  padding-inline: max(8px, env(safe-area-inset-left), calc((100% - 760px) / 2))
-    max(8px, env(safe-area-inset-right), calc((100% - 760px) / 2));
+  padding-inline: max(8px, var(--qn-left), calc((100% - 760px) / 2))
+    max(8px, var(--qn-right), calc((100% - 760px) / 2));
 }
 
 .qn-terminal-page > .qn-dialog-panel > :first-child > .qn-title {
@@ -44,14 +44,14 @@
   z-index: 30;
   display: grid;
   place-items: center;
-  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: var(--qn-top) var(--qn-right) env(safe-area-inset-bottom) var(--qn-left);
   background: var(--color-qn-bg);
 }
 
 .qn-launch-wait-back {
   position: absolute;
   top: var(--qn-top);
-  left: max(8px, env(safe-area-inset-left));
+  left: max(8px, var(--qn-left));
 }
 
 .qn-launch-wait-status {
@@ -65,7 +65,7 @@
 
 .qn-dialog.qn-terminal-page[data-placement="full"] > .qn-dialog-panel:has(> .qn-terminal-panel[data-chat]) {
   overflow: clip;
-  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: var(--qn-top) var(--qn-right) env(safe-area-inset-bottom) var(--qn-left);
 }
 
 .qn-terminal-panel[data-chat] {

@@ -320,8 +320,7 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
-  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  padding: var(--qn-top) var(--qn-right) env(safe-area-inset-bottom) var(--qn-left);
   background: var(--color-qn-bg);
 }
 

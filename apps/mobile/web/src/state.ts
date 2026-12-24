@@ -263,6 +263,7 @@ export function parseConnections(raw: string | null): Connection[] {
     const host = text(entry.host)
     const port = parsePort(entry.port)
     const accountNode = text(entry.accountNode)
+    const linkedNode = text(entry.linkedNode)
     if (!id || (!token && !accountNode) || !fp || !isValidHost(host) || port === null) continue
     const lan = parseLanEndpoint(entry.lan)
     connections.push({
@@ -276,7 +277,7 @@ export function parseConnections(raw: string | null): Connection[] {
       createdAt: number(entry.createdAt, 0),
       ...(text(entry.pairingId) ? { pairingId: text(entry.pairingId) } : {}),
       ...(lan ? { lan: formatAddress(lan.host, lan.port) } : {}),
-      ...(accountNode ? { accountNode } : {}),
+      ...(accountNode ? { accountNode } : linkedNode ? { linkedNode } : {}),
     })
   }
   return connections

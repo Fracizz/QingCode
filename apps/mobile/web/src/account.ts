@@ -1,17 +1,18 @@
 // 账户互联的手机端：加入账户、逐台机器登录、合并名单，并把每个节点维护成一条连接。
 import {
-  t, accountLoginMessage, mergeStatements, parseAccountInvite, parseAccountStatements, parseStatementBody,
+  t, accountLoginMessage, isAccountMemberId, mergeStatements, parseAccountInvite, parseAccountStatements, parseStatementBody,
   type AccountMember, type AccountRoster, type AccountStatement,
 } from '@qn/codex-client'
 import { useAccount } from './accountState'
 import { callDevice, getGateway, setAccountAuth } from './client'
 import { formatAddress, normalizeFingerprint, parseLanEndpoint } from './link'
+import { groupDevices } from './devices'
 import { NativeRequestError } from './native'
 import { errorCode } from './state'
 import { useApp } from './store'
 import { toast } from './toast'
 import type { Connection, ProbeResult, Project } from './types'
-import { showWorkspaceProject } from './workspace'
+import { showWorkspaceProject, useWorkspace } from './workspace'
 
 const STORAGE_ACCOUNT = 'account'
 /** 退出账户时已有的配对。用户主动退出后，这些电脑不再自动把手机加回去。 */
@@ -43,6 +44,8 @@ const rejectedBy = new Set<string>()
 /** 本次运行中已和电脑核对过账户的配对。 */
 const linkedPairings = new Set<string>()
 let pairingJoin: Promise<void> | undefined
+/** 已为哪条断线提示探测过另一条连接，恢复后清空。 */
+let probedError: string | null = null
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -140,7 +143,14 @@ export async function applyRoster(): Promise<void> {
     if (conn.accountNode && !active.has(conn.id)) await app.removeConnection(conn.id)
   }
   const current = useApp.getState().connections
-  const kept = current.map((conn) => active.get(conn.id) ?? conn)
+  const kept = current.map((conn) => {
+    const node = conn.linkedNode ? active.get(accountConnectionId(conn.linkedNode)) : undefined
+    if (!node) return active.get(conn.id) ?? conn
+    // 配对连接跟随账户里的名称，用户在手机上单独改过的保留。
+    const follows = conn.name === conn.desktopName || conn.name === current.find((item) => item.id === node.id)?.name
+    return follows && (conn.name !== node.name || conn.desktopName !== node.name)
+      ? { ...conn, name: node.name, desktopName: node.name } : conn
+  })
   const added = [...active.values()].filter((conn) => !current.some((item) => item.id === conn.id))
   if (!added.length && kept.every((conn, index) => conn === current[index])) return
   await useApp.getState().replaceConnections([...kept, ...added])
@@ -291,7 +301,7 @@ export async function joinAccount(link: string): Promise<void> {
   await adoptAccount(result, publicKey)
 }
 
-type Enrolled = { accountPublicKey: string; memberId: string; statements: unknown }
+type Enrolled = { accountPublicKey: string; memberId: string; statements: unknown; localNodeId?: unknown }
 
 /** 核对电脑签发的成员声明，保存账户并建立各设备的连接。 */
 async function adoptAccount(result: Enrolled, publicKey: string): Promise<void> {
@@ -330,16 +340,16 @@ async function declinedPairings(): Promise<unknown[]> {
 
 /**
  * 已配对的电脑能管理账户时，经配对连接免扫码加入。证书在配对时已固定，来源可信。
- * 手机已在账户里时只告诉电脑它对应哪条配对，方便移除时一并解除。
+ * 手机已在账户里时只告诉电脑它对应哪条配对，方便移除时一并解除，并取回最新名单。
  */
-export function joinByPairing(conn: Connection): Promise<void> {
-  pairingJoin ??= enrollByPairing(conn).finally(() => { pairingJoin = undefined })
+export function joinByPairing(conn: Connection, force = false): Promise<void> {
+  pairingJoin ??= enrollByPairing(conn, force).finally(() => { pairingJoin = undefined })
   return pairingJoin
 }
 
-async function enrollByPairing(conn: Connection): Promise<void> {
+async function enrollByPairing(conn: Connection, force: boolean): Promise<void> {
   const key = pairingKey(conn)
-  if (conn.accountNode || linkedPairings.has(key)) return
+  if (conn.accountNode || (!force && linkedPairings.has(key))) return
   await loadAccount()
   const current = account && !account.removed ? account : null
   if (!current && (await declinedPairings()).includes(key)) return
@@ -352,10 +362,27 @@ async function enrollByPairing(conn: Connection): Promise<void> {
   if (epoch !== accountEpoch) return
   if (!current) {
     await adoptAccount(result, publicKey)
+    await linkNode(conn, result.localNodeId)
     const count = useApp.getState().connections.filter((item) => item.accountNode).length
     toast(t('已自动加入「我的设备」，可直接连接 {count} 台设备', { count }), { tone: 'ok' })
+  } else {
+    await mergeRemote(result.statements, epoch)
+    if (epoch !== accountEpoch) return
+    await linkNode(conn, result.localNodeId)
   }
   linkedPairings.add(key)
+}
+
+/** 记下这条配对对应账户里的哪个节点。旧版电脑不返回，两条连接就分开显示。 */
+async function linkNode(conn: Connection, value: unknown): Promise<void> {
+  const linkedNode = isAccountMemberId(value) ? value : undefined
+  const { connections, replaceConnections } = useApp.getState()
+  const current = connections.find((item) => item.id === conn.id && pairingKey(item) === pairingKey(conn))
+  if (current && current.linkedNode !== linkedNode) {
+    const { linkedNode: _previous, ...rest } = current
+    await replaceConnections(connections.map((item) => item === current ? { ...rest, ...(linkedNode ? { linkedNode } : {}) } : item))
+  }
+  await applyRoster()
 }
 
 /** 退出只清除本机。管理电脑上仍会列出这台手机，需要在那边移除。 */
@@ -375,6 +402,27 @@ export async function leaveAccount(): Promise<void> {
   await callDevice('account.reset', {}).catch(() => undefined)
 }
 
+/**
+ * 配对连接确认连不上、而同一台电脑的账户连接在线时改用后者。只在列表页切换，不打断正在看的对话。
+ * 只是临时改用：点设备切换条或下次启动会再试配对连接。
+ */
+function fallBackToNode(): void {
+  const state = useApp.getState()
+  if (!state.eventsError) probedError = null
+  const conn = state.connections.find((item) => item.id === state.activeId)
+  if (!conn?.linkedNode || state.page !== 'workspace' || state.eventsConnected || !state.eventsError || state.needsRepair[conn.id]) return
+  const node = groupDevices(state.connections).find((device) => device.routes.includes(conn))?.node
+  if (!node || state.needsRepair[node.id] || state.connectionVersionErrors[node.id]) return
+  if (state.connectionStatus[node.id] === 'online' && state.connectionStatus[conn.id] === 'offline') {
+    toast(t('{name} 的配对连接不可用，已改用账户连接', { name: conn.name }))
+    void state.activate(node.id, 'workspace', { restore: false, temporary: true })
+  } else if (state.eventsError !== probedError) {
+    // 探测会立即改写状态并再次进到这里，先记下。
+    probedError = state.eventsError
+    void state.refreshStatuses()
+  }
+}
+
 /** 启动时对齐连接列表，并在每次连上节点后互换名单。 */
 export function startAccount(): () => void {
   let disposed = false
@@ -384,7 +432,9 @@ export function startAccount(): () => void {
     if (state.ready === previous.ready) return
     const { connections, activeId, eventsConnected } = useApp.getState()
     const conn = connections.find((item) => item.id === activeId)
-    if (conn && eventsConnected) void joinByPairing(conn).catch(() => undefined)
+    if (!conn || !eventsConnected) return
+    // 账户可用、设备增减或改名时都会收到，重新读取名单。
+    void (conn.accountNode ? syncRoster(conn, true) : joinByPairing(conn, true)).catch(() => undefined)
   })
   const unsubscribe = useApp.subscribe((state, previous) => {
     if (previous.booting && !state.booting) start()
@@ -394,6 +444,7 @@ export function startAccount(): () => void {
       // 旧版电脑不支持，或电脑还没有账户时保持原样，下次连上再试。
       else if (conn) void joinByPairing(conn).catch(() => undefined)
     }
+    if (state.eventsError !== previous.eventsError || state.connectionStatus !== previous.connectionStatus || state.page !== previous.page) fallBackToNode()
   })
   return () => {
     disposed = true
@@ -417,6 +468,14 @@ export function resetAccountForTest(): void {
 
 /** 从任意页面直接进入某台机器的项目。先用缓存展示，连上后再刷新对话。 */
 export async function openMachineProject(conn: Connection, project: Project): Promise<void> {
+  // 已经连着这台电脑的配对连接时留在原连接，项目按路径对应。
+  const { activeId, eventsConnected, connections } = useApp.getState()
+  const active = connections.find((item) => item.id === activeId)
+  if (eventsConnected && active?.linkedNode && active.linkedNode === conn.accountNode) {
+    const same = useWorkspace.getState().projects[active.id]?.items
+      .find((item) => item.targetId === 'local' && item.path === project.path)
+    if (same) return openMachineProject(active, same)
+  }
   if (useApp.getState().activeId !== conn.id || useApp.getState().needsRepair[conn.id]) {
     // 不走 workspace 页的「恢复上次对话」，避免它与用户点选的项目抢占导航。
     const activated = useApp.getState().activate(conn.id, 'connections')

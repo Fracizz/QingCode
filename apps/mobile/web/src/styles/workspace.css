@@ -157,6 +157,7 @@
 .qn-search label > svg { flex-shrink: 0; }
 
 .qn-search input {
+  text-overflow: ellipsis;
   flex: 1;
   min-width: 0;
   height: 44px;
@@ -478,6 +479,8 @@
   flex: 1;
   min-width: 0;
 }
+
+.qn-workspace-tools { display: contents; }
 
 /* 待处理卡片：直接写明是哪条对话、在等什么，点一下进入处理。 */
 .qn-attention {
@@ -979,7 +982,42 @@ button.qn-list-row:disabled > * { opacity: 0.45; }
   transform: rotate(90deg);
 }
 
-@media (orientation: landscape) and (max-height: 500px) {
-  .qn-nav-button { min-height: 47px; }
-  .qn-workspace-title { padding-bottom: 12px; }
+/* 手机横屏高度紧张：底部导航移到左侧竖排，工具行与搜索合成一行。竖屏键盘展开后也可能宽大于高，用最小宽度排除。 */
+@media (orientation: landscape) and (min-width: 560px) and (max-height: 500px) {
+  :where(:root:not([data-qn-compact-viewport])) {
+    .qn-app:has(> .qn-nav) {
+      --qn-rail-width: 76px;
+      --qn-bleed-left: calc(var(--qn-left) + var(--qn-rail-width));
+      position: relative;
+      padding-left: var(--qn-bleed-left);
+    }
+
+    .qn-app > .qn-nav {
+      position: absolute;
+      inset: var(--qn-top) auto 0 var(--qn-left);
+      width: var(--qn-rail-width);
+      grid-auto-flow: row;
+      align-content: safe center;
+      padding: 4px 0 4px 8px;
+      overflow-y: auto;
+      background: none;
+      scrollbar-width: none;
+    }
+
+    .qn-app > .qn-nav::before { display: none; }
+    .qn-nav-button { font-size: 11px; }
+
+    .qn-workspace { padding-bottom: var(--qn-bottom-control-padding); }
+    .qn-workspace-home { padding-top: 0; }
+    .qn-workspace-title { padding-bottom: 12px; }
+
+    .qn-workspace-tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 16px;
+    }
+    .qn-workspace-tools > .qn-session-toolbar { margin-bottom: 0; }
+    .qn-workspace-tools > .qn-workspace-search { flex: 1 1 260px; min-width: 0; }
+  }
 }

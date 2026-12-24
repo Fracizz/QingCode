@@ -1,5 +1,5 @@
 /* 底色接近相邻表面时，用短投影分开卡片和内容块。 */
-:is(.qn-card, .qn-connection-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-attention, .qn-usage-host, .qn-usage-card, .qn-code, .qn-terminal-surface) {
+:is(.qn-card, .qn-connection-card, .qn-machine-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-attention, .qn-usage-host, .qn-usage-card, .qn-code, .qn-terminal-surface) {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--qn-composer-shadow) 65%, transparent);
 }
 
@@ -16,7 +16,7 @@
 }
 
 /* 当前电脑点亮图标底，左上角加一处淡青，其余卡片保持安静。 */
-.qn-connection-card[data-current="true"] {
+:is(.qn-connection-card, .qn-machine-card)[data-current="true"] {
   background:
     radial-gradient(115% 150% at 0 0, color-mix(in srgb, var(--color-qn-ink-1) var(--qn-glow-ink), transparent), transparent 62%),
     var(--color-qn-card);
@@ -83,7 +83,7 @@
   margin-inline-end: 4px;
 }
 
-/* 账户机器：卡片下面直接列项目，缩进与名称对齐。 */
+/* 账户机器：设备和它的项目在同一张卡片里，项目图标、名称分别与设备图标、名称对齐。 */
 .qn-machines {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -149,10 +149,6 @@
 
 .qn-wire [data-state="offline"] path { stroke-dasharray: 3 4; }
 
-/* 已连上的线路用实色，静止不动。 */
-.qn-wire :is([data-state="direct"], [data-state="hub"]) path { stroke: var(--qn-link); }
-.qn-wire-trunk:is([data-state="direct"], [data-state="hub"]) { background: var(--qn-link); }
-
 .qn-wire-trunk {
   position: absolute;
   top: 0;
@@ -167,36 +163,38 @@
 .qn-wire .qn-wire-flow { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* 只在连接中播放：短线段从手机流向要连的机器，连上即停。 */
-  .qn-wire [data-state="connecting"] .qn-wire-flow {
+  /* 光点从手机流向当前机器，连接中和连接存续时播放。 */
+  .qn-wire :is([data-state="direct"], [data-state="hub"], [data-state="connecting"]) .qn-wire-flow {
     display: inline;
     stroke: var(--qn-link);
-    stroke-dasharray: 6 8;
-    animation: qn-wire-flow 0.8s linear infinite;
+    stroke-width: 3px;
+    stroke-linecap: round;
+    stroke-dasharray: 0.1 27.9;
+    animation: qn-wire-flow 1.6s linear infinite;
   }
 
-  .qn-wire-trunk[data-state="connecting"]::after {
+  .qn-wire-trunk[data-state]::after {
     position: absolute;
-    inset: 0;
-    background: linear-gradient(var(--qn-link) 6px, transparent 6px) 0 0 / 100% 14px repeat-y;
-    animation: qn-wire-trunk 0.8s linear infinite;
+    inset: 0 -0.75px;
+    background: radial-gradient(circle at 50% 1.5px, var(--qn-link) 1.5px, transparent 2px) 0 0 / 3px 28px repeat-y;
+    animation: qn-wire-trunk 1.6s linear infinite;
     content: "";
   }
 }
 
 @keyframes qn-wire-flow {
-  from { stroke-dashoffset: 14; }
+  from { stroke-dashoffset: 28; }
   to { stroke-dashoffset: 0; }
 }
 
 @keyframes qn-wire-trunk {
-  to { background-position-y: 14px; }
+  to { background-position-y: 28px; }
 }
 
-/* 机器切换条：横向滑动，触控高度 44px，胶囊本身保持 32px。 */
+/* 机器切换条：横向滑动，触控高度 44px，胶囊本身保持 32px。只有当前机器带底色，与下方的筛选胶囊区分。 */
 .qn-machine-switcher {
   display: flex;
-  gap: 8px;
+  gap: 4px;
   margin-bottom: 4px;
   margin-inline: calc(var(--qn-switcher-bleed, 16px) * -1);
   padding-inline: var(--qn-switcher-bleed, 16px);
@@ -214,9 +212,14 @@
   position: relative;
   flex: none;
   gap: 6px;
-  max-width: 60vw;
+  max-width: min(60vw, 240px);
   margin-block: 6px;
+  border-radius: 999px;
+  font-size: 13px;
 }
+
+.qn-machine-switcher .qn-chip:not(.qn-chip-active) { background: none; }
+.qn-machine-switcher .qn-chip-active { background: var(--color-qn-raised); }
 
 .qn-machine-switcher .qn-chip::before {
   position: absolute;
@@ -241,24 +244,45 @@
 
 .qn-machines-title + .qn-connection-list { margin-top: 8px; }
 
-.qn-machine-projects { padding: 2px 0 2px 24px; }
+.qn-machine-card {
+  overflow: hidden;
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+}
+
+/* 底色和投影由外层卡片提供。 */
+.qn-machine-card > .qn-connection-card { background: none; box-shadow: none; }
+
+.qn-machine-projects {
+  margin-top: -4px;
+  padding-bottom: 4px;
+}
 
 .qn-machine-projects .qn-row-trigger {
   width: 100%;
-  gap: 10px;
-  padding: 6px 12px;
-  border-radius: var(--qn-card-radius);
+  gap: 21px;
+  padding: 4px 16px 4px 23px;
+}
+
+/* 名称在左、所在目录在右，一行放不下时目录换到名称下面。 */
+.qn-machine-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 12px;
 }
 
 .qn-machine-project {
-  display: block;
   font-size: 14px;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-.qn-machine-projects .qn-subtitle {
-  display: block;
+.qn-machine-path {
+  max-width: 100%;
   overflow: hidden;
+  color: var(--color-qn-muted);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -272,9 +296,55 @@
 .qn-machine-more svg[data-expanded] { transform: rotate(180deg); }
 
 .qn-machine-empty {
-  padding: 8px 14px 4px 36px;
+  padding: 0 16px 12px 62px;
   color: var(--color-qn-muted);
   font-size: 12px;
+}
+
+/* Hub 设备：每台一行，所有设备合成一张卡片。 */
+.qn-hub-list {
+  overflow: hidden;
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+  padding-block: 4px;
+}
+
+.qn-hub-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 60px;
+  padding: 7px 4px 7px 12px;
+}
+
+.qn-hub-row .qn-connection-status { margin-top: 2px; }
+
+.qn-hub-action {
+  flex-shrink: 0;
+  min-height: 44px;
+  min-width: 60px;
+  padding-inline: 12px;
+}
+
+/* 每行都有的操作用浅青底，不与页面唯一的主按钮抢眼。 */
+.qn-hub-action[data-accent] {
+  background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-card));
+  color: var(--color-qn-accent);
+  font-weight: 600;
+}
+
+.qn-hub-icon {
+  flex-shrink: 0;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.qn-hub-logout {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding-inline: 8px;
+  color: var(--color-qn-muted);
 }
 
 /* Hub 和添加连接合成一组，紧接在电脑卡片下面。 */

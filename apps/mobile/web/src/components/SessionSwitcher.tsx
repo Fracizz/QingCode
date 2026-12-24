@@ -4,6 +4,7 @@ import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { isAgentKind } from '../agents'
 import { draftKey } from '../state'
 import { useApp, type AppState } from '../store'
+import { sendKey } from '../store/chatState'
 import type { Project, Target } from '../types'
 import {
   applyGroupOrder, excludeDisabledTargets, filterWorkspaceTargets, groupWorkspaceThreads, openWorkspaceThread, pinnedFirst, stickyGroupOrder, toggleProjectCollapse,
@@ -98,7 +99,9 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
 
   function close() {
     const state = useApp.getState()
-    if (state.openingThread && state.openingThread === pendingOpen.current?.address) state.cancelPendingNavigation()
+    const pending = pendingOpen.current?.address
+    // 等待电脑设置后会换成新的地址对象，按对话比较。
+    if (state.openingThread && pending && sendKey(state.openingThread) === sendKey(pending)) state.cancelPendingNavigation()
     pendingOpen.current = null
     if (!sidebar) onClose()
   }

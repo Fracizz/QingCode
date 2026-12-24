@@ -57,7 +57,8 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
       </Button>
       {details && (
         <Dialog title={t('对话用量')} onClose={close}>
-          <div className="qn-ctx-sheet">
+          {/* 数据区单独滚动，压缩操作固定在底部。滚到顶时仍可下拉收起弹层。 */}
+          <div className="qn-model-sheet-body qn-ctx-sheet" onTouchStart={(event) => { if (event.currentTarget.scrollTop > 0) event.stopPropagation() }}>
             {details.overview && (
               <section className="qn-ctx" aria-label={t('上下文占用')}>
                 <div className="qn-ctx-head">
@@ -88,14 +89,18 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
                   </span>
                 </div>
                 {section.rows.length > 0 && (
-                  <dl className="qn-settings-group space-y-1 px-3 py-2">
-                    {section.rows.map(({ label, count, included }) => (
-                      <div key={label} className={`flex justify-between gap-3 ${included ? 'pl-3 text-xs text-qn-muted' : 'text-sm'}`}>
-                        <dt>{label}</dt>
-                        <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
-                      </div>
+                  <div className="qn-settings-group grid-cols-2 gap-x-4 px-3 py-2">
+                    {usageColumns(section.rows).map((rows) => (
+                      <dl key={rows[0]!.label} className="min-w-0 space-y-0.5">
+                        {rows.map(({ label, count, included }) => (
+                          <div key={label} className={`flex items-baseline justify-between gap-2 ${included ? 'text-xs text-qn-muted' : 'text-sm'}`}>
+                            <dt className="min-w-0">{label}</dt>
+                            <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
+                          </div>
+                        ))}
+                      </dl>
                     ))}
-                  </dl>
+                  </div>
                 )}
                 {'estimatedCost' in section && typeof section.estimatedCost === 'string' && (
                   <p className="qn-ctx-note">{t('估算费用 {cost}', { cost: section.estimatedCost })}</p>
@@ -121,32 +126,44 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
             {!details.overview && !breakdown && !details.recent && !details.session && !details.tools && (
               <p className="qn-ctx-note">{t('尚无用量数据')}</p>
             )}
+          </div>
+          <div className="qn-model-sheet-footer qn-ctx-footer">
             {compact && (
-              <div className="grid gap-2">
-                {supportsInstructions && <label className="qn-ctx-note">
-                  {t('压缩时保留的重点（选填）')}
-                  <textarea rows={2} className="qn-input mt-1 w-full" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
-                    disabled={busy || !!compact.blockedReason} onChange={(event) => setInstructions(event.target.value)} />
-                </label>}
-                <Button disabled={busy || !!compact.blockedReason} onClick={() => {
-                  close()
-                  if (supportsInstructions && instructions.trim()) compact.onCompact(instructions)
-                  else compact.onCompact()
-                }}>
-                  {busy ? t('正在压缩对话…') : compact.willQueue ? t('排队压缩') : t('压缩对话')}
-                </Button>
+              <>
+                <div className="flex items-end gap-2">
+                  {supportsInstructions && <textarea rows={1} className="qn-textarea" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
+                    aria-label={t('压缩时保留的重点（选填）')} placeholder={t('保留重点（选填）')}
+                    disabled={busy || !!compact.blockedReason} onChange={(event) => setInstructions(event.target.value)} />}
+                  <Button className={supportsInstructions ? 'shrink-0' : 'flex-1'} disabled={busy || !!compact.blockedReason} onClick={() => {
+                    close()
+                    if (supportsInstructions && instructions.trim()) compact.onCompact(instructions)
+                    else compact.onCompact()
+                  }}>
+                    {busy ? t('正在压缩对话…') : compact.willQueue ? t('排队压缩') : t('压缩对话')}
+                  </Button>
+                </div>
                 <p className="qn-ctx-note">
                   {!busy && compact.blockedReason ? compact.blockedReason
                     : !busy && compact.willQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
                     : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。')}
                 </p>
-              </div>
+              </>
             )}
           </div>
         </Dialog>
       )}
     </>
   )
+}
+
+/** 输入和输出各占一列，「其中」的分项跟在所属的一列下面。 */
+function usageColumns<Row extends { included: boolean }>(rows: readonly Row[]): Row[][] {
+  const columns: Row[][] = []
+  for (const row of rows) {
+    if (row.included && columns.length) columns.at(-1)!.push(row)
+    else columns.push([row])
+  }
+  return columns
 }
 
 /** 上下文由哪些内容占用，从多到少排列。条形只用来比较大小，按最大的一类缩放。 */
@@ -160,24 +177,22 @@ function BreakdownSection({ breakdown: { used, reserved, deferred } }: { breakdo
       <div className="qn-ctx-head">
         <h3>{t('占用构成')}<span className="ml-2 text-xs font-normal text-qn-muted">{t('估算')}</span></h3>
       </div>
-      <ul className="qn-settings-group space-y-2.5 px-3 py-2.5 text-sm">
+      <ul className="qn-settings-group px-3 py-1.5 text-sm">
         {used.map(({ id, name, tokens, percent, details }) => {
-          const row = <>
-            <span className="flex items-baseline gap-2">
-              <span className="flex min-w-0 flex-1 items-center gap-1">
-                <span className="truncate">{name}</span>
-                {details.length > 0 && <ChevronRight size={14} className="shrink-0 text-qn-dim transition-transform group-open:rotate-90" aria-hidden />}
-              </span>
-              <span className="shrink-0 tabular-nums">{formatContextWindowTokens(tokens)}</span>
-              <span className="w-10 shrink-0 text-end text-xs tabular-nums text-qn-muted">{formatContextPercent(percent)}</span>
+          const row = <span className="flex min-h-7 items-center gap-2">
+            <span className="flex min-w-0 flex-1 items-center gap-1">
+              <span className="truncate">{name}</span>
+              {details.length > 0 && <ChevronRight size={14} className="shrink-0 text-qn-dim transition-transform group-open:rotate-90" aria-hidden />}
             </span>
-            <span className="mt-1 block h-1.5" aria-hidden>
+            <span className="h-1.5 w-14 shrink-0" aria-hidden>
               <span className="block h-full min-w-[3px] rounded-sm bg-qn-accent" style={{ width: `${tokens / used[0]!.tokens * 100}%` }} />
             </span>
-          </>
+            <span className="w-16 shrink-0 text-end tabular-nums">{formatContextWindowTokens(tokens)}</span>
+            <span className="w-10 shrink-0 text-end text-xs tabular-nums text-qn-muted">{formatContextPercent(percent)}</span>
+          </span>
           return <li key={id}>{details.length ? <details className="group">
             <summary className="block list-none [&::-webkit-details-marker]:hidden">{row}</summary>
-            <ul className="mt-1.5 space-y-1 text-xs text-qn-muted">
+            <ul className="mb-1.5 space-y-1 text-xs text-qn-muted">
               {details.map((part) => <li key={part.name} className="flex justify-between gap-3">
                 <span className="min-w-0 truncate">{part.label}</span>
                 <span className="shrink-0 tabular-nums">{formatContextWindowTokens(part.tokens)}</span>

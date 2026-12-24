@@ -121,6 +121,7 @@ export async function startNodeGateway(options: NodeGatewayOptions) {
   })
   // 停机期间到达的撤销在开放监听前生效。
   await routes.apply(options.statements)
+  let roster = JSON.stringify(options.statements)
 
   const pipes = new Set<TLSSocket>()
   const pipeToDaemon = (secure: TLSSocket): boolean => {
@@ -227,7 +228,11 @@ export async function startNodeGateway(options: NodeGatewayOptions) {
   return {
     get port() { return port },
     async applyRoster(statements: AccountStatement[]): Promise<void> {
+      const changed = JSON.stringify(statements) !== roster
+      roster = JSON.stringify(statements)
       await routes.apply(statements)
+      // 正连着的手机据此重新读取名单，及时看到改名和新设备。
+      if (changed) router.emit('account.ready', {})
     },
     setPrefs(value: unknown): void {
       const previous = sanitizeAppSettings(prefs ?? {})

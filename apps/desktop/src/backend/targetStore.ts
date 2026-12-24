@@ -66,7 +66,8 @@ function parseTargetNode(x: unknown): DirectTarget['node'] {
   const lan = Array.isArray(x.lan)
     ? x.lan.filter((item): item is string => typeof item === 'string' && LAN_ADDRESS.test(item)).slice(0, 8)
     : []
-  return { memberId: x.memberId, ...(lan.length ? { lan } : {}) }
+  const name = typeof x.name === 'string' && x.name ? { name: x.name.slice(0, 128) } : {}
+  return { memberId: x.memberId, ...name, ...(lan.length ? { lan } : {}) }
 }
 
 function parseSshDirect(x: unknown): SshDirect | null {

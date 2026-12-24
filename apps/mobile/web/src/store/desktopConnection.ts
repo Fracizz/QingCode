@@ -106,7 +106,11 @@ export type DesktopConnectionActions = {
   removeConnection: (id: string) => Promise<void>
   /** 账户名单变化时整体替换连接列表，不涉及移除 */
   replaceConnections: (connections: Connection[]) => Promise<void>
-  activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: { startup?: boolean; restore?: boolean }) => Promise<void>
+  activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: {
+    startup?: boolean; restore?: boolean
+    /** 临时改用另一条连接，下次启动仍用原来的 */
+    temporary?: boolean
+  }) => Promise<void>
   deactivate: () => void
   retryRecovery: (force?: boolean) => Promise<boolean>
 }
@@ -808,7 +812,7 @@ export function createDesktopConnection({
       }
       if (!info && hasHubLoginCode(form.paste)) {
         // 登录码是账号凭据，识别后不留在可见的粘贴框里。
-        set({ form: { ...form, paste: '', testing: false, error: t('这是 Hub 登录码，请在电脑上用它登录 Hub，再点「生成配对信息」，把配对信息导入手机。') } })
+        set({ form: { ...form, paste: '', testing: false, error: t('这是 Hub 登录码，请在电脑上用它登录 Hub，再点「添加手机」，把配对信息导入手机。') } })
         return false
       }
       if (!info) {
@@ -941,6 +945,7 @@ export function createDesktopConnection({
           desktopName: result.desktopName || draft.name,
           createdAt: previous?.createdAt ?? Date.now(),
           pairingId: makeId(),
+          ...(previous?.linkedNode && previous.fp === fp ? { linkedNode: previous.linkedNode } : {}),
           ...(lan ? { lan } : {}),
         }
         const connections = previous
@@ -1162,7 +1167,7 @@ export function createDesktopConnection({
       void get().refreshStatuses('reuse')
     },
 
-    activate: async (id, page = 'workspace', { startup = false, restore = page === 'workspace' } = {}) => {
+    activate: async (id, page = 'workspace', { startup = false, restore = page === 'workspace', temporary = false } = {}) => {
       const state = get()
       const conn = state.connections.find((item) => item.id === id)
       if (!conn) return
@@ -1236,7 +1241,7 @@ export function createDesktopConnection({
         error: null,
         notice: null,
       })
-      void persistActive(id)
+      if (!temporary) void persistActive(id)
       const chat = pendingRestore
       const [quotaCache, restoredLocally] = await Promise.all([
         restoreQuotaReadings(conn),

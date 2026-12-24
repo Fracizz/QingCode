@@ -403,6 +403,7 @@ export function WorkspaceHome() {
       {projectList?.loading && projects.length === 0 ? <Loading text={t('正在读取项目…')} /> : (
         <>
           {/* 新建会话从各项目分组标题的 + 进入，顶部不再放全局入口。 */}
+          <div className="qn-workspace-tools">
           {isSessions && <div className="qn-list-label qn-session-toolbar">
             <ThreadListToggle label={threadFilter ? threadFilterLabel : t('全部对话')} count={threadCount} expanded={threadListExpanded}
               controls={threadListId} onToggle={toggleThreadList} />
@@ -436,6 +437,7 @@ export function WorkspaceHome() {
               <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
             </button>}
           </div>}
+          </div>
           {threadFilterOpen && <ThreadFilterDialog counts={filterCounts} total={totalThreadCount} selected={threadFilter}
             onClose={() => setThreadFilterOpen(false)} onSelect={(filter) => {
               selectThreadFilter(filter)

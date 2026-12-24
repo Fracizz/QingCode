@@ -11,7 +11,8 @@ import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { ConnectionStatus } from '../types'
 import { useAccount } from '../accountState'
-import { AccountEntry, AccountMachines } from './AccountMachines'
+import { useDevices } from '../devices'
+import { AccountEntry, AccountMachines, Latency } from './AccountMachines'
 import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
 import { WorkbenchEntry } from './WorkbenchEntry'
@@ -40,8 +41,9 @@ function probeTone(status: ConnectionStatus): 'warn' | 'danger' | 'muted' {
 export function ConnectionsPage() {
   const connections = useApp((s) => s.connections)
   const hasAccount = useAccount((s) => s.accountId !== null)
-  // 账户机器单独成组，下面的列表只放逐台配对的电脑。
-  const paired = connections.filter((conn) => !conn.accountNode)
+  const devices = useDevices()
+  // 账户机器单独成组，下面的列表只放不在账户里的配对电脑。
+  const paired = devices.filter((device) => !device.node).flatMap((device) => device.routes)
   const statuses = useApp((s) => s.connectionStatus)
   const versionErrors = useApp((s) => s.connectionVersionErrors)
   const latencies = useApp((s) => s.connectionLatencyMs)
@@ -51,6 +53,8 @@ export function ConnectionsPage() {
   const mock = useApp((s) => s.mock)
   const gatewayConnected = useApp(gatewayAvailable)
   const needsRepair = useApp((s) => s.needsRepair)
+  const online = devices.filter((device) => device.routes.some((conn) => !needsRepair[conn.id] && !versionErrors[conn.id] &&
+    (conn.id === activeId && gatewayConnected || statuses[conn.id] === 'online'))).length
   const beginRepair = useApp((s) => s.beginRepair)
   const activate = useApp((s) => s.activate)
   const openAddForm = useApp((s) => s.openAddForm)
@@ -113,9 +117,9 @@ export function ConnectionsPage() {
         label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} connection="reuse" onRefresh={refreshStatuses}>
         <header className="qn-workspace-title">
           <div className="qn-workspace-context">
-            <span className="text-[13px]">{[hasAccount && paired.length === 0 ? t('账户中有 {count} 台设备', { count: connections.length })
+            <span className="text-[13px]">{[hasAccount ? t('共 {count} 台设备', { count: devices.length })
               : webRepair || paired.length === 0 ? t('尚未配对电脑') : paired.length === 1 ? t('已配对 1 台电脑')
-                : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
+                : t('已配对 {count} 台电脑', { count: paired.length }), hasAccount && online > 0 && t('{count} 台在线', { count: online }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
             <div className="flex">
               {connections.length > 0 && !webRepair && (
                 <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>
@@ -140,8 +144,8 @@ export function ConnectionsPage() {
               <button type="button" aria-pressed={viaHub} onClick={() => setViaHub(true)}>{t('不在一起')}</button>
             </div>}
             {viaHub ? <ol className="qn-onboard-steps">
-              <li><span>1</span>{t('打开「设置 → 远程访问 → QingCode Hub」，粘贴登录码登录')}</li>
-              <li><span>2</span>{t('打开「通过 Hub 共享这台电脑」，再点「生成配对信息」')}</li>
+              <li><span>1</span>{t('打开「设置 → 远程访问 → 我的设备」，粘贴登录码登录')}</li>
+              <li><span>2</span>{t('在「我的设备」点「添加手机」')}</li>
               <li><span>3</span>{t('5 分钟内用手机扫二维码，手机无需登录 Hub')}</li>
             </ol> : <ol className="qn-onboard-steps">
               <li><span>1</span>{t('打开 QingCode Next，点左下角的手机图标')}</li>
@@ -159,11 +163,11 @@ export function ConnectionsPage() {
               ? t('通过自托管的 QingCode Hub 中转，登录码由 Hub 管理员提供。电脑上的 QingCode 需要一直开着。')
               : t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。'))
               .split(/(?<=[，。])/).map((part) => <span key={part}>{part}</span>)}</p>
-            {!browserBuild && <p className="qn-onboard-hint">{t('已在电脑上创建账户时，直接扫描或粘贴「我的设备」里的加入码。')}</p>}
+            {!browserBuild && <p className="qn-onboard-hint">{t('已在电脑上创建账户时，在「我的设备」点「添加手机」，扫码后自动加入账户。')}</p>}
           </div>
         ) : (
           <>
-            {!browserBuild && <AccountMachines />}
+            {!browserBuild && <AccountMachines onMenu={setMenu} />}
             {hasAccount && paired.length > 0 && <h2 className="qn-machines-title">{t('单独配对的电脑')}</h2>}
             <div className="qn-connection-list">
               {paired.map((conn) => {
@@ -184,10 +188,11 @@ export function ConnectionsPage() {
                       </span>
                       <span className="qn-row-copy qn-connection-details">
                         <span className="qn-list-primary qn-clamp-2">{connectionName(conn.name)}</span>
-                        <span className="qn-subtitle qn-connection-address">{current && connections.length > 1 ? t('当前电脑 · ') : ''}{isHubHost(conn.host) ? 'Hub · ' : ''}{formatConnectionAddress(conn.host, conn.port)}</span>
+                        <span className="qn-subtitle qn-connection-address">{isHubHost(conn.host) ? 'Hub · ' : ''}{formatConnectionAddress(conn.host, conn.port)}</span>
                         <span className="qn-connection-status">
                           <Badge tone={tone}>{label}</Badge>
-                          {latency != null && <span className="text-[11px] text-qn-muted tabular-nums" title={t('手机到电脑的 HTTPS 探测耗时')}>{latency} ms</span>}
+                          {latency != null && <Latency ms={latency} />}
+                          {current && !connected && connections.length > 1 && <span className="text-[11px] text-qn-muted">{t('当前电脑')}</span>}
                         </span>
                       </span>
                     </button>
@@ -244,7 +249,8 @@ export function ConnectionsPage() {
       )}
       {pendingDelete && (
         <Dialog title={browserBuild ? t('退出登录') : t('删除连接')} onClose={() => { if (!signingOut) setPendingDelete(null) }}>
-          <p className="mb-4 text-sm text-qn-muted">{browserBuild ? t('退出后需要重新登录才能访问这台电脑。') : t('删除后需要重新配对才能访问这台电脑。')}</p>
+          <p className="mb-4 text-sm text-qn-muted">{browserBuild ? t('退出后需要重新登录才能访问这台电脑。') : devices.some((device) => device.node && device.routes.some((conn) => conn.id === pendingDelete))
+            ? t('删除后仍可通过账户连接这台电脑，但看不到经它连接的 SSH 主机。需要时重新配对。') : t('删除后需要重新配对才能访问这台电脑。')}</p>
           <div className="flex gap-2">
             <Button className="flex-1" disabled={signingOut} onClick={() => setPendingDelete(null)}>{t('取消')}</Button>
             <Button className="flex-1" variant="danger" disabled={signingOut} onClick={() => void confirmRemoval(pendingDelete)}>
@@ -319,7 +325,7 @@ export function ConnectionFormPage() {
         {!isEdit && (!imported || reimport) && (
           <Card className="mb-3">
             <p className="mb-3 text-sm">{t('在同一 Wi-Fi 时用直连。在电脑上打开「设置 → 远程访问 → 直连访问」，扫「Android 配对」的二维码，或点「复制连接信息」后在这里导入。')}</p>
-            <p className="mb-3 text-xs text-qn-muted">{t('不在同一 Wi-Fi 时用 Hub。在电脑的「QingCode Hub」页点「生成配对信息」，手机无需登录 Hub。两种方式选一种即可。')}</p>
+            <p className="mb-3 text-xs text-qn-muted">{t('不在同一 Wi-Fi 时用 Hub。在电脑的「我的设备」页点「添加手机」，手机无需登录 Hub。两种方式选一种即可。')}</p>
             {getWindowNativePort() && (
               <Button className="mb-2 w-full" disabled={scanning} onClick={() => void scan()}>
                 {scanning ? t('正在扫码…') : t('扫码导入')}

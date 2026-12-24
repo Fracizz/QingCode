@@ -50,11 +50,13 @@ function TargetGlyph({
   target: Target
   className: string
 }) {
-  const Icon = target.kind === 'ssh' ? Server : target.kind === 'direct' ? Zap : Monitor
+  const Icon = target.kind === 'local' ? Monitor : target.kind === 'direct' && !target.node ? Zap : Server
   return <Icon className={className} aria-hidden />
 }
 
 export function targetSubtitle(target: Target): string {
+  // 账户设备的地址是 Hub 内部域名，写出来看不懂，也不是实际走的线路。
+  if (target.kind === 'direct' && target.node) return `${t('我的设备')} · ${t('自动选择局域网或 Hub')}`
   if (target.kind === 'direct') return `${target.host}:${target.port} · ${t('直连')}`
   if (target.kind === 'ssh') {
     return `${target.username}@${target.host}${target.port === 22 ? '' : `:${target.port}`}${target.direct ? ` · ${t('直连加速')}` : ''}`
@@ -81,8 +83,10 @@ function TargetMenu({
   const active = isTargetActive(state)
   const showUpdate = inSidebar && canShowServerUpdate(target, status)
   const upToDate = status?.serverUpToDate === true
+  // 账户设备的地址和授权随名单更新，删掉也会再出现，改名和移除都在「我的设备」。
+  const accountNode = target.kind === 'direct' && target.node !== undefined
   const moreLabel = t('更多操作')
-  if (target.kind === 'local' && !inSidebar) return null
+  if ((target.kind === 'local' || accountNode) && !inSidebar) return null
   return (
     <Menu onOpenChange={onOpenChange}>
       <MenuTrigger asChild>
@@ -114,12 +118,12 @@ function TargetMenu({
         {showUpdate && target.kind !== 'local' && <MenuSeparator />}
         {target.kind !== 'local' && (
           <>
-          <MenuItem icon={<Pencil size={14} />} onSelect={() => actions.onEdit(target)}>
+          {!accountNode && <MenuItem icon={<Pencil size={14} />} onSelect={() => actions.onEdit(target)}>
             {t('编辑连接')}
-          </MenuItem>
-          <MenuItem icon={<KeyRound size={14} />} onSelect={() => actions.onForgetSecret(target.id)}>
+          </MenuItem>}
+          {!accountNode && <MenuItem icon={<KeyRound size={14} />} onSelect={() => actions.onForgetSecret(target.id)}>
             {t('忘记已保存的密码')}
-          </MenuItem>
+          </MenuItem>}
           {inSidebar && (
             <MenuItem
               icon={<EyeOff size={14} />}
@@ -131,10 +135,10 @@ function TargetMenu({
               {active ? t('断开并从侧栏移除') : t('从侧栏移除')}
             </MenuItem>
           )}
-          <MenuSeparator />
-          <MenuItem danger icon={<Trash2 size={14} />} onSelect={() => void remove(target.id)}>
+          {!accountNode && <MenuSeparator />}
+          {!accountNode && <MenuItem danger icon={<Trash2 size={14} />} onSelect={() => void remove(target.id)}>
             {t('删除连接')}
-          </MenuItem>
+          </MenuItem>}
           </>
         )}
       </MenuContent>

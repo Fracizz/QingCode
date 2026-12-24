@@ -71,8 +71,9 @@ it('Claude 行显示终端状态，打开时交给终端页核对当前会话', 
       termId: 'term-1', cwd: '/project', startedAt: 0, alive: false, agent: { kind: 'claude', sessionId: 'session' }, exit: { code: 0, signal: null, reason: 'hibernated' },
     }]))
     expect(host.querySelector('[aria-label="终端已休眠，点按查看记录"]')).not.toBeNull()
-    await act(() => useApp.setState({ agentSettings: null }))
-    await act(() => host.querySelector<HTMLButtonElement>('.qn-thread-content')!.click())
+    // 旧电脑没有 Agent 设置接口，核对后仍不支持终端。
+    await act(() => useApp.setState({ agentSettings: null, legacyAgentSettings: true, loadAgentSettings: vi.fn(async () => undefined) }))
+    await act(async () => host.querySelector<HTMLButtonElement>('.qn-thread-content')!.click())
     expect(useTerminalLaunch.getState().request).toBeNull()
     expect(useToasts.getState().items.at(-1)?.message).toContain('请在电脑上开启手机终端')
     expect(openThread).not.toHaveBeenCalled()
@@ -81,6 +82,83 @@ it('Claude 行显示终端状态，打开时交给终端页核对当前会话', 
     host.remove()
     useApp.setState(previous, true)
     vi.unstubAllGlobals()
+  }
+})
+
+const terminalSettings = { defaultAgent: 'codex', agents: {}, agentTerminals: true, terminalEnabled: true } as const
+
+it('电脑设置还没读到时先等待，读到后直接打开终端', async () => {
+  const previous = useApp.getState()
+  let release!: () => void
+  const loadAgentSettings = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
+  useApp.setState({ activeId: 'desktop', eventsConnected: true, eventsError: null, agentSettings: null, legacyAgentSettings: false, loadAgentSettings })
+  try {
+    const opened = openWorkspaceThread(thread, project)
+    expect(useApp.getState().openingThread).toMatchObject({ desktopId: 'desktop', agent: 'claude', threadId: thread.id })
+    expect(useToasts.getState().items).toEqual([])
+    useApp.setState({ agentSettings: terminalSettings })
+    release()
+    await expect(opened).resolves.toBe(true)
+    expect(useTerminalLaunch.getState().request).toMatchObject({ launch: { kind: 'claude', from: 'session' } })
+    expect(useApp.getState().openingThread).toBeNull()
+    expect(useToasts.getState().items).toEqual([])
+  } finally {
+    useApp.setState(previous, true)
+  }
+})
+
+it('重连期间继续等待，连上后重新读取设置再打开', async () => {
+  const previous = useApp.getState()
+  const loadAgentSettings = vi.fn(async () => {
+    if (useApp.getState().eventsConnected) useApp.setState({ agentSettings: terminalSettings })
+  })
+  useApp.setState({ activeId: 'desktop', eventsConnected: false, eventsError: null, agentSettings: null, legacyAgentSettings: false, loadAgentSettings })
+  try {
+    const opened = openWorkspaceThread(thread, project)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useApp.getState().openingThread).not.toBeNull()
+    useApp.setState({ eventsConnected: true })
+    await expect(opened).resolves.toBe(true)
+    expect(loadAgentSettings).toHaveBeenCalledTimes(2)
+    expect(useTerminalLaunch.getState().request).not.toBeNull()
+  } finally {
+    useApp.setState(previous, true)
+  }
+})
+
+it('读不到设置时如实提示，等待中改去别处则不再打开', async () => {
+  const previous = useApp.getState()
+  useApp.setState({ activeId: 'desktop', eventsConnected: true, eventsError: null, agentSettings: null, legacyAgentSettings: false,
+    loadAgentSettings: vi.fn(async () => undefined) })
+  try {
+    await expect(openWorkspaceThread(thread, project)).resolves.toBe(false)
+    expect(useToasts.getState().items.map((item) => item.message)).toEqual(['暂时读不到电脑上的 Agent 设置，请稍后重试。'])
+    expect(useApp.getState().openingThread).toBeNull()
+
+    clearToasts()
+    useApp.setState({ loadAgentSettings: vi.fn(() => new Promise<void>(() => {})) })
+    const opened = openWorkspaceThread(thread, project)
+    useApp.getState().cancelPendingNavigation()
+    await expect(opened).resolves.toBe(false)
+    useApp.setState({ agentSettings: terminalSettings })
+    expect(useTerminalLaunch.getState().request).toBeNull()
+    expect(useToasts.getState().items).toEqual([])
+  } finally {
+    useApp.setState(previous, true)
+  }
+})
+
+it('电脑刚开启手机终端时，打开前重新读取旧设置', async () => {
+  const previous = useApp.getState()
+  useApp.setState({ activeId: 'desktop', eventsConnected: true, agentSettings: { ...terminalSettings, terminalEnabled: false },
+    loadAgentSettings: vi.fn(async () => { useApp.setState({ agentSettings: terminalSettings }) }) })
+  try {
+    await expect(openWorkspaceThread(thread, project)).resolves.toBe(true)
+    expect(useTerminalLaunch.getState().request).toMatchObject({ launch: { kind: 'claude', from: 'session' } })
+    expect(useToasts.getState().items).toEqual([])
+  } finally {
+    useApp.setState(previous, true)
   }
 })
 

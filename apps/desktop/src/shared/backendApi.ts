@@ -110,8 +110,8 @@ export type DirectTarget = {
   enabled?: boolean
   /** 证书 DER 的 SHA-256，小写十六进制 */
   fingerprint: string
-  /** 账户互联自动添加的节点（T61）：token 由账户登录取得；host/port 是 Hub 地址，lan 是局域网候选 `IPv4:端口` */
-  node?: { memberId: string; lan?: string[] }
+  /** 账户互联自动添加的节点（T61）：token 由账户登录取得；host/port 是 Hub 地址，lan 是局域网候选 `IPv4:端口`；name 是账户名单里的名称，用来区分用户是否单独改过名 */
+  node?: { memberId: string; name?: string; lan?: string[] }
 }
 
 export type DirectTargetInput = {
@@ -267,6 +267,10 @@ export type AccountMachine = {
   platform?: string
   /** 本机可用来管理它的连接 */
   targetId?: string
+  /** 这台电脑的客户端身份，在 clients 里；界面把两者显示成一台设备 */
+  desktopId?: string
+  /** 节点证书指纹，用来对应 Hub 上的登记 */
+  fingerprint?: string
   local: boolean
   online: boolean
   autostart?: boolean
@@ -276,7 +280,11 @@ export type AccountMachine = {
   links: { memberId: string; via?: AccountLinkVia }[]
   error?: string
 }
-export type AccountClient = { memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number }
+export type AccountClient = {
+  memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number
+  /** 这台手机与本机的配对 id，最后一个是正在使用的；界面把配对和成员显示成一台设备 */
+  pairings?: string[]
+}
 export type AccountStatus = {
   state: 'none' | 'member' | 'manager'
   accountId?: string
@@ -563,6 +571,8 @@ export interface BackendMethods {
   'account.addMachine': { params: { targetId: string; autostart?: boolean }; result: AccountStatus }
   /** 仅管理电脑，签发撤销并在 Hub 撤销设备 */
   'account.removeMember': { params: { memberId: string }; result: AccountStatus }
+  /** 仅管理电脑。同一台电脑的客户端和节点一起改名，随名单同步 */
+  'account.rename': { params: { memberId: string; name: string }; result: AccountStatus }
   'account.setAutostart': { params: { targetId: string; enabled: boolean }; result: AccountStatus }
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }
