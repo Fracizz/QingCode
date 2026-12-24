@@ -1,3 +1,4 @@
+import { SlowSendNotice } from './SlowSendNotice'
 import { useQuestionPanel } from './QuestionPanel'
 import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
@@ -388,6 +389,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} retrying={running} retry={view?.retry} />}
       </ChatReadingArea>
       </ChatFind>
+      <SlowSendNotice chatKey={chatKey} />
       <ChatInputArea questions={questions.panel} composer={<Composer
           key={ownerKey}
           queuedEdit={queueEdit.actions}

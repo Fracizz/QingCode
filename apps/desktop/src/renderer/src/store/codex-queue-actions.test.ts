@@ -237,8 +237,10 @@ describe('排队消息操作', () => {
 
     notifyTurn('turn/completed', 'active', 'completed')
     await vi.waitFor(() => expect(methods()).toEqual(['turn/start']))
-    notifyTurn('turn/started', 'second', 'inProgress')
-    notifyTurn('turn/completed', 'second', 'completed')
+    // 假 backend 用请求 ID 作轮次 ID。事件可以先于 Promise 结算，必须与回包指向同一轮。
+    const second = calls()[0]!.id
+    notifyTurn('turn/started', second, 'inProgress')
+    notifyTurn('turn/completed', second, 'completed')
     await vi.waitFor(() => expect(methods()).toEqual(['turn/start', 'thread/compact/start']))
     // 回执到了但压缩轮次还没开始：不抢发下一条。
     expect(pending().map((item) => item.text)).toEqual(['/compact', '后发的'])

@@ -124,6 +124,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   private turns = 0
   private closed = false
   private readonly ids = new IdMapper()
+  // 只保留短期标识，不缓存正文、附件或跨连接复用旧轮次状态。断开客户端时仍须挡住同一次重投。
+  private readonly submissions = new Map<string, { requestId: string; expires: number }>()
   private readonly buffer: ReplayBuffer
   private readonly pending = new PendingRequests()
   private readonly turnTiming = new TurnTiming()
@@ -265,12 +267,28 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       // 仅读取会话路径的请求也会传 includeTurns: false，不能借此在非 SDK 模式下读取正文。
       const metadata = (method === 'thread/resume' && params?.excludeTurns === true) ||
         (method === 'thread/read' && params?.includeTurns === false && params.qingcodeStoragePathOnly !== true)
+      const userId = params?.clientUserMessageId
+      const submissionKey = method === 'turn/start' && typeof threadId === 'string' && threadId.length <= 512 &&
+        typeof userId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(userId)
+        ? JSON.stringify([threadId, userId]) : undefined
+      if (submissionKey && (this.submissions.get(submissionKey)?.expires ?? 0) > Date.now()) {
+        this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: {
+          code: -32000, message: '该消息已提交，请核对对话，避免重复发送。', data: { code: 'delivery_unconfirmed' },
+        } } })
+        return
+      }
       const daemonId = this.ids.allocate(clientId, originalId, {
+        submissionKey,
         remoteMethod: direct ? method : undefined,
         historyThreadId: method === 'thread/turns/list' && typeof threadId === 'string' ? threadId : undefined,
         firstPage: metadata && historyPageSize && typeof threadId === 'string' && threadId.trim()
           ? { threadId, limit: historyPageSize } : undefined,
       })
+      if (submissionKey) {
+        this.submissions.delete(submissionKey)
+        this.submissions.set(submissionKey, { requestId: daemonId, expires: Date.now() + 120_000 })
+        if (this.submissions.size > 1024) this.submissions.delete(this.submissions.keys().next().value!)
+      }
       this.sendToAgent({ ...outgoing, id: daemonId })
       return
     }
@@ -302,6 +320,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     this.turns = 0
     this.pending.clear()
     this.ids.clear()
+    this.submissions.clear()
     this.turnTiming.clear()
     this.threadUsage.clear()
     this.closeAgent()
@@ -329,6 +348,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'response') {
       const forwarded = this.ids.take(msg.id)
       if (!forwarded) return
+      // 明确拒绝后允许原队列项重试。过期请求的回包不能释放新请求的标识。
+      const key = forwarded.submissionKey
+      if (key && msg.error && this.submissions.get(key)?.requestId === forwarded.daemonId) this.submissions.delete(key)
       const result = this.decorateHistory(
         this.threadUsage.history(this.turnTiming.history(msg.result, forwarded.historyThreadId)), forwarded.historyThreadId,
       )

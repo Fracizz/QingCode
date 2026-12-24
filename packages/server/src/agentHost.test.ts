@@ -118,3 +118,23 @@ it('合并后超过帧上限时仅返回元数据，元数据本身超限时保�
   host.receive({ id: host.sent[3]!.id, result: { data: [] } })
   expect(replies[1]).toEqual({ clientId: 2, msg: { id: 7, error: OVERSIZE_RESPONSE } })
 })
+
+it.each(['codex', 'claude', 'pi'])('%s 跨客户端重连挡住同一消息的重复提交，明确拒绝后允许再试', agent => {
+  const { host, replies } = harness(agent)
+  const params = { threadId: 'thread', clientUserMessageId: 'af5db714-8a60-47f7-85c2-705835515bed', input: [] }
+  const send = (id: number, threadId = params.threadId) =>
+    host.handleClientMessage(id, { id, method: 'turn/start', params: { ...params, threadId } })
+  send(1)
+  send(2)
+  expect(host.sent).toHaveLength(1)
+  expect(replies.at(-1)).toMatchObject({ clientId: 2, msg: { id: 2, error: { data: { code: 'delivery_unconfirmed' } } } })
+  host.receive({ id: host.sent[0]!.id, error: { code: -32602, message: 'invalid' } })
+  send(3)
+  expect(host.sent).toHaveLength(2)
+  host.receive({ id: host.sent[1]!.id, result: { turn: { id: 'turn' } } })
+  host.detach(3)
+  send(4)
+  expect(host.sent).toHaveLength(2)
+  send(5, 'other')
+  expect(host.sent).toHaveLength(3)
+})

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride } from '@qn/codex-client'
+import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride, turnReceiptObserver } from '@qn/codex-client'
 import { DEFAULT_AGENT_CONVERSATION_MODES, agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import type { MobileRecoveryPhase } from '../diagnostics'
@@ -54,6 +54,7 @@ interface MobileRpcOptions {
 }
 
 export class MobileRpc {
+  private readonly receipts = new Set<(targetId: string, agent: unknown, msg: unknown) => void>()
   private readonly approvals = new Map<string, Map<JsonRpcId, readonly string[]>>()
   private readonly replays = new Map<string, { sinceSeq: number; result: Promise<unknown>; signal: AbortSignal | undefined }>()
   private readonly queue = new MobileQueueRelay({
@@ -66,6 +67,7 @@ export class MobileRpc {
   observeRouterEvent(name: string, payload: unknown): void {
     // 代发队列靠轮次事件判断何时续发；点对点回复（seq 为 null）不是轮次通知。
     if (name === 'codex.recv' && isRecord(payload) && typeof payload.seq === 'number' && typeof payload.targetId === 'string') {
+      for (const receive of this.receipts) receive(payload.targetId, payload.agent ?? 'codex', payload.msg)
       this.queue.onNotification(payload.targetId, payload.agent, payload.msg, payload.seq)
       this.observeApproval(payload.targetId, payload.agent, payload.msg)
     }
@@ -516,12 +518,31 @@ export class MobileRpc {
   private awaitAgentReply(params: JsonRecord, signal: AbortSignal, timeoutMessage = '发送结果未确认'): Promise<unknown> {
     return new Promise<unknown>((resolve, reject) => {
       signal.throwIfAborted()
-      const abort = () => reject(new RouterError('timeout', timeoutMessage))
-      signal.addEventListener('abort', abort, { once: true })
-      // 回包跟随原请求，手机更换事件流时仍可确认结果。
+      let settled = false
+      let release: (() => void) | undefined
+      const abort = () => finish(() => reject(new RouterError('timeout', timeoutMessage)))
       const finish = (action: () => void) => {
+        if (settled) return
+        settled = true
         signal.removeEventListener('abort', abort)
+        release?.()
         action()
+      }
+      signal.addEventListener('abort', abort, { once: true })
+      const msg = isRecord(params.msg) ? params.msg : undefined
+      const args = isRecord(msg?.params) ? msg.params : undefined
+      const agent = params.agent ?? 'codex'
+      const steer = msg?.method === 'turn/steer'
+      if (msg && (msg.method === 'turn/start' || steer) && isAgentKind(agent) && typeof args?.clientUserMessageId === 'string' &&
+        typeof args.threadId === 'string') {
+        const observe = turnReceiptObserver({ agent, clientId: args.clientUserMessageId, threadId: args.threadId, steer })
+        const receive = (target: string, source: unknown, event: unknown) => {
+          if (target !== params.targetId || source !== agent) return
+          const turn = observe(event)
+          if (turn) finish(() => resolve({ id: msg.id, result: steer ? { turnId: turn.id } : { turn } }))
+        }
+        this.receipts.add(receive)
+        release = () => this.receipts.delete(receive)
       }
       void this.options.router.invoke('codex.send', params, {
         signal,

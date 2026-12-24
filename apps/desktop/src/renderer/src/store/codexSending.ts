@@ -3,7 +3,7 @@ import {
   isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
-  setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
+  sendWithReceipt, setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, type ServerNotification, type UserInput,
 } from '@qn/codex-client'
 import { agentChatEnabled } from '@qn/protocol'
@@ -44,10 +44,11 @@ export function createCodexSending({ get, set }: CodexStore, {
   const { configDirFor, ensureOpen, flushDeltas, patchSession, sessionFor } = sessions
   const { checkingCachedHistory, refreshThreadListsFor, rememberLocalThread, threadNavigationToken } = threads
   const { dropSide, patchSide, restoreSavedSides } = sides
-  const turns = createCodexTurns({ get, set }, { patchSession, pausePending })
+  const turns = createCodexTurns({ get, set }, { patchSession, pausePending, ensureOpen })
   const { addPendingUser, removePendingUser, reopenThreadForSending, startTurn, interruptAndWait, inheritThreadPrefs } = turns
 
   const steers = new Map<string, SteerRecord>()
+  let lastFailedSend: string | undefined
   const steerTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const steerKeys = (chat: ChatAddress) => [...steers.values()].filter((record) => pendingSendKey(record.chat) === pendingSendKey(chat))
 
@@ -147,6 +148,16 @@ export function createCodexSending({ get, set }: CodexStore, {
     await startThreadCompaction(session.rpc, threadId, instructions)
   }
 
+  // 迟到回执只消费原队列项。用户编辑或已重新发送时，不动新的内容。
+  function lateQueue(chat: ChatAddress, sent: PendingSend) {
+    return (message: string) => {
+      const item = get().pendingSends[pendingSendKey(chat)]?.find(entry => entry.id === sent.id)
+      if (item && item.input === sent.input && !item.sending && item.error === message) {
+        get().removePendingSend(chat, sent.id)
+      }
+    }
+  }
+
   async function flushPending(chat: ChatAddress, retry = false): Promise<void> {
     const key = pendingSendKey(chat)
     const state = get()
@@ -174,7 +185,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     if (pendingUser) addPendingUser(session.key, chat.threadId, pendingUser)
     else setCompacting(key, true)
     try {
-      if (pendingUser) await startTurn(session, chat.threadId, next.input, next.overrides, pendingUser)
+      if (pendingUser) await startTurn(session, chat.threadId, next.input, next.overrides, pendingUser, undefined, lateQueue(chat, next))
       else await startQueuedCompaction(session, chat.threadId, next.compactInstructions)
       updatePending(chat, (list) => list.filter((item) => item.id !== next.id))
     } catch (err) {
@@ -334,6 +345,13 @@ export function createCodexSending({ get, set }: CodexStore, {
       let committed = !preview
       let submitted = false
       let submittedSteer = false
+      const late = (message: string) => {
+        options?.onLateDelivery?.()
+        if (lastFailedSend !== pendingUser.id) return
+        if (options?.sideKey) {
+          if (get().sideChats[options.sideKey]?.error === message) patchSide(options.sideKey, { error: null })
+        } else if (get().error === message) report(null)
+      }
       const commitPreview = (threadId: string, item = pendingUser) => {
         if (!preview) return
         committed = true
@@ -438,7 +456,9 @@ export function createCodexSending({ get, set }: CodexStore, {
             steers.set(record.clientId, record)
             try {
               submittedSteer = true
-              await steerTurn(session.rpc, threadId, latest.turnId, adaptTurnInput(agent, input), pendingUser.id)
+              const id = threadId
+              await sendWithReceipt({ ...turns.delivery(session, id, pendingUser.id, late), steer: true },
+                () => steerTurn(session.rpc, id, latest.turnId, adaptTurnInput(agent, input), pendingUser.id))
               acceptSteer(record)
               return true
             } catch (err) {
@@ -480,7 +500,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           }
         }
         commitPreview(threadId)
-        await startTurn(session, threadId, input, overrides, pendingUser, () => { submitted = true })
+        await startTurn(session, threadId, input, overrides, pendingUser, () => { submitted = true }, late)
         return true
       } catch (err) {
         const id = threadId ?? DRAFT_THREAD_ID
@@ -490,8 +510,10 @@ export function createCodexSending({ get, set }: CodexStore, {
           const state = committed ? session.state : addOptimisticUser(session.state, id, pendingUser)
           return { ...session, state: markOptimisticUserFailed(state, id, pendingUser.id, sendError) }
         })
+        lastFailedSend = pendingUser.id
         report(friendlyError(err, t('发送消息失败')))
         if (chat && mode === 'immediate') pausePending(chat, t('立即发送未完成，队列已暂停'))
+        else if (chat && submitted && sendError === 'unconfirmed') pausePending(chat, t('队列已暂停'))
         return false
       } finally {
         if (chatKey) {
@@ -573,7 +595,8 @@ export function createCodexSending({ get, set }: CodexStore, {
       }
       steers.set(record.clientId, record)
       try {
-        await steerTurn(session.rpc, chat.threadId, plan.turnId, adaptTurnInput(chat.agent, item.input), pendingUser.id)
+        await sendWithReceipt({ ...turns.delivery(session, chat.threadId, pendingUser.id, lateQueue(chat, item)), steer: true },
+          () => steerTurn(session.rpc, chat.threadId, plan.turnId, adaptTurnInput(chat.agent, item.input), pendingUser.id))
         acceptSteer(record)
         updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         return true
@@ -630,7 +653,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         stopped = true
         addPendingUser(session.key, chat.threadId, pendingUser)
-        await startTurn(session, chat.threadId, item.input, item.overrides, pendingUser)
+        await startTurn(session, chat.threadId, item.input, item.overrides, pendingUser, undefined, lateQueue(chat, item))
         updatePending(chat, (list) => list.filter((entry) => entry.id !== id))
         return true
       } catch (err) {

@@ -321,6 +321,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   draftText: string
   draftImages: readonly DraftImage[]
   approvalSubmitting: Record<string, boolean>
+  slowSends?: Record<string, () => void>
   sending: boolean
   sendPreviews: Record<string, Extract<ItemView, { kind: 'user' }> & { awaitingFirstEcho?: true }>
   compactingThreads: Record<string, true>

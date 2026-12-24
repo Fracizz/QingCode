@@ -56,6 +56,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 文件 diff | ◐ | ✓ | ◐ | pi 优先使用原生补丁，缺少补丁时按参数生成预览。 |
 | 计划 / TODO | ◐ | ✓ | — | Claude 终端使用 CLI，SDK 映射计划工具。 |
 | 中断 | ◐ | ✓ | ✓ | Claude 终端聊天以 Esc 中断，CLI 可能把原提示词放回输入框，pi 先清队列。 |
+| 结构化消息送达确认 | ✓ | ✓ | ✓ | RPC 回包或同一消息 ID 的正式回显可确认。Claude SDK 入队后通知开始，Codex 使用 clientId，pi 开始预览早于原生 prompt 受理，须等回包、正式用户条目或成功结束。原生 prompt 明确拒绝时保留草稿。目标服务对同一会话的 turn/start 按消息 UUID 去重，保留 2 分钟，最多 1024 条。送达只表示已受理。 |
 | 运行中错误与重试提示 | ◐ | ◐ | ✓ | Claude 终端在 CLI 内展示，SDK 对话显示重试、拒答后更换模型和 Hook 提醒。pi 使用原生 `auto_retry_start` / `auto_retry_end`。 |
 | 引导（steer） | ◐ | ✓ | ✓ | pi 的原生 `steer` 接受技能和提示模板。 |
 | 轮次外运行 | ◐ | ✓ | ✓ | Claude SDK 对话在后台任务结束后自行续跑时，显示为独立轮次。pi 扩展触发或队列续跑显示为独立轮次。 |

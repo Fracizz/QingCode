@@ -587,9 +587,12 @@ export class PiHost extends JsonRpcAgentHost {
       // 回执到达前本轮可能已经结束，这时的 turnId 属于另一次运行，不能动。
       if (session.turnId === turnId) {
         if (response.success === false) {
-          this.finishTurn(session, 'failed', scalarText(response.error) || 'pi 拒绝了 prompt')
+          const message = scalarText(response.error) || 'pi 拒绝了 prompt'
+          this.finishTurn(session, 'failed', message)
           // 因 pi 正在运行而被拒时，另建轮次接住它，保证能看到、能停止。
           if (session.runActive) this.startAutonomousTurn(session)
+          // 预览已结束，原生拒绝不能继续返回成功的 turn/start 回包，否则客户端会清除草稿。
+          throw new AgentRpcError(-32602, message)
         } else if (scalarText(asRecord(response.data)?.disposition) === 'handled') {
           // handled 表示本次输入没有启动 run，必须自行收尾；扩展命令另行启动的运行则等 agent_settled。
           if (session.runActive) delete session.pendingUserItem

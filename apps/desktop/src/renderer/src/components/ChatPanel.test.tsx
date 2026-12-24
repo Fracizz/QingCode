@@ -1492,6 +1492,61 @@ it('切回同一项目的新对话后恢复正文和切走期间读完的图片'
   }
 })
 
+it.each([false, true])('主聊停止等待后迟到确认只清原稿（继续编辑 %s）', async edit => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const targets = useTargets.getState()
+  const chat = { targetId: 'local', agent: 'codex' as const, threadId: 'slow' }
+  const key = sessionKey(chat.targetId, chat.agent)
+  const transport = new BackendCodexTransport(chat.targetId, chat.agent)
+  const rpc = new CodexRpc(transport)
+  const view: ThreadView = { id: chat.threadId, status: 'idle', activeTurnId: null, pendingApprovals: [], items: [] }
+  let late!: () => void
+  useCodex.setState({
+    currentTargetId: chat.targetId, currentAgent: chat.agent, currentCwd: '/work', currentThreadId: chat.threadId,
+    send: (_, options) => new Promise(resolve => {
+      late = options!.onLateDelivery!
+      useCodex.setState({ slowSends: { [pendingSendKey(chat)]: () => {
+        useCodex.setState({ slowSends: {} })
+        resolve(false)
+      } } })
+    }),
+    sessions: { [key]: {
+      key, targetId: chat.targetId, agent: chat.agent, rpc, transport, state: { threads: { [view.id]: view } },
+      threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
+      opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+  })
+  useTargets.setState({ states: { local: { id: 'local', state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    const area = host.querySelector('textarea')!
+    const type = (text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text)
+      area.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    await type('发给目标机')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click())
+    expect(area.value).toBe('')
+    await act(() => [...host.querySelectorAll('button')].find(button => button.textContent === '停止等待')!.click())
+    expect(area.value).toBe('发给目标机')
+    if (edit) await type('新的内容')
+    await act(() => late())
+    expect(area.value).toBe(edit ? '新的内容' : '')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(targets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['draft', 'running', 'disconnected'] as const)('从主对话快捷标签提交普通文字（%s）', async (initialMode) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

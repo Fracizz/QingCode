@@ -1,3 +1,4 @@
+import { SlowSendNotice } from './SlowSendNotice'
 import { useQuestionPanel } from './QuestionPanel'
 import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
@@ -452,6 +453,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       </ChatReadingArea>
       </ChatFind>
 
+      <SlowSendNotice chatKey={chatKey} />
       <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={terminalChatDraft && currentTargetId ? (!firstRun && <Composer
         key={`terminal:${draftKey}`}
         agent={currentAgent}

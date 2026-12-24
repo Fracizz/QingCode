@@ -132,6 +132,15 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
         [currentAgent]: [...new Set([...(earlier.skills[currentAgent] ?? []), ...(later.skills[currentAgent] ?? [])])] },
     })
     let createdKey: string | null = null
+    // React 可能延后执行草稿更新。以本次独有的对象标记恢复的原稿，后续编辑或合并过的草稿绝不清除。
+    const restored = { ...sent }
+    const onLateDelivery = () => setDrafts(previous => {
+      const key = createdKey ?? draftKey
+      if (previous[key] !== restored) return previous
+      const next = { ...previous }
+      delete next[key]
+      return next
+    })
     let accepted = false
     sendingDraftKeys.current.add(draftKey)
     updateDraft((current) => ({
@@ -141,7 +150,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       skills: { ...current.skills, [currentAgent]: current.skills[currentAgent]?.filter((item) => !skills.includes(item)) },
     }))
     try {
-      accepted = await sendAndFollow(message, { input, mode, onThreadCreated: (threadId) => {
+      accepted = await sendAndFollow(message, { input, mode, onLateDelivery, onThreadCreated: (threadId) => {
         createdKey = JSON.stringify([currentTargetId, currentCwd, currentAgent, threadId])
       } })
     } catch (error) {
@@ -163,7 +172,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       if (hasDraft(remaining)) {
         const key = createdKey ?? draftKey
         const dest = next[key]
-        next[key] = dest ? merge(remaining, dest) : remaining
+        next[key] = dest ? merge(remaining, dest) : !accepted && !hasDraft(source) ? restored : remaining
       }
       return next
     })

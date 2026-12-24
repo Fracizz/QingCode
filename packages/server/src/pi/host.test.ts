@@ -1481,7 +1481,9 @@ describe('PiHost 非 prompt 发起的运行', () => {
     }
     h.request(2, 'turn/start', { input: [{ type: 'text', text: '问' }] })
     await flush()
-    expect(h.notes('turn/completed')).toMatchObject([{ turn: { id: h.turnIdOf(2), status: 'failed' } }])
+    expect(responseFor(h.sent, 2)?.error).toMatchObject({ code: -32602, message: 'Agent is already processing' })
+    const preview = h.notes('turn/started')[0]!.turn as { id: string }
+    expect(h.notes('turn/completed')).toMatchObject([{ turn: { id: preview.id, status: 'failed' } }])
     expect(h.notes('turn/started')).toHaveLength(2)
     expect(h.host.activeTurns).toBe(1)
     h.host.shutdown()

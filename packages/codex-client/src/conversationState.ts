@@ -272,7 +272,7 @@ export function acceptOptimisticUser(s: ConversationState, threadId: string, ite
   const item = thread?.items[index]
   if (!thread || item?.kind !== 'user') return s
   const items = thread.items.slice()
-  items[index] = { ...item, accepted: true }
+  items[index] = { ...item, accepted: true, sendError: undefined }
   return withThread(s, threadId, (view) => ({ ...view, items }))
 }
 

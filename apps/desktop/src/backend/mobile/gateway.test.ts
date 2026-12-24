@@ -1411,6 +1411,30 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
+  it.each(['codex', 'claude', 'pi'] as const)('%s 手机请求丢失回包时只用匹配的会话与消息确认', async agent => {
+    const { token } = await deviceStore.add({ name: '回执测试手机', ip: '127.0.0.1', now })
+    const clientId = 'test-delivery'
+    handleCodexRequest = ({ targetId }) => {
+      const emit = (id: string, threadId: string, source: typeof agent, client: string, seq: number) =>
+        router.emit('codex.recv', { targetId, agent: source, seq, msg: { method: 'turn/completed', params: {
+          threadId, turn: { id, status: 'completed', items: [{ type: 'userMessage', clientId: client, content: ['private'] }] },
+        } } })
+      emit('wrong-agent', 't', agent === 'pi' ? 'codex' : 'pi', clientId, 1)
+      emit('wrong-thread', 'other', agent, clientId, 2)
+      emit('wrong-user', 't', agent, 'other', 3)
+      emit('confirmed', 't', agent, clientId, 4)
+    }
+    try {
+      const response = await requestJson('/rpc', 'POST', { method: 'codex.send', params: {
+        targetId: 'local', agent, replyViaHttp: true,
+        msg: { id: 'original', method: 'turn/start', params: { threadId: 't', input: [], clientUserMessageId: clientId } },
+      } }, token)
+      expect(response.json()).toEqual({ reply: { id: 'original', result: { turn: { id: 'confirmed', status: 'completed' } } } })
+    } finally {
+      handleCodexRequest = undefined
+    }
+  })
+
   it('没有事件流时也能通过 HTTPS 确认该轮已提交', async () => {
     const { token } = await deviceStore.add({ name: '发送测试手机', ip: '127.0.0.1', now })
     const turn = { id: 'turn-1', status: 'inProgress' }

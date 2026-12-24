@@ -1104,7 +1104,6 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const turn = buildTurn(turnId, items, 'inProgress')
     if (!this.claude) throw new AgentHostError('agent_unavailable', 'claude 尚未就绪')
     session.preparingTurn = true
-    let started = false
     try {
       // 若上次恢复已经写入 SDK 历史，清除暂存边界，避免再次从同一点恢复。
       if (session.historyCut && !session.query) await this.readMessages(session)
@@ -1135,26 +1134,16 @@ export class ClaudeBridge extends JsonRpcAgentHost {
           throw new AgentRpcError(-32601, '当前 Claude 对话未提供 /compact')
         }
       }
+      // 客户端可凭含消息 UUID 的开始事件确认受理。先同步入队，失败时不发开始事件。
+      this.pushInput(session, content.blocks, messageId)
       // 通知里带上本轮真正生效的配置；客户端会忽略 v2 形状之外的字段。
       this.notify({
         method: 'turn/started',
         params: { threadId: session.meta.id, turn, ...threadModelConfig(session.settings) },
       })
-      started = true
-      this.pushInput(session, content.blocks, messageId)
     } catch (err) {
       // 准备阶段失败时，session.turnId 可能属于 Claude 自行开始的轮次，只清自己的。
       if (session.turnId === turnId) session.turnId = null
-      // 没有发出开始通知时，完成通知会影响其他并行轮次的计数。
-      if (started) {
-        this.notify({
-          method: 'turn/completed',
-          params: {
-            threadId: session.meta.id,
-            turn: buildTurn(turnId, items, 'failed', describe(err)),
-          },
-        })
-      }
       throw err
     } finally {
       session.preparingTurn = false

@@ -5,6 +5,7 @@ import { flushReadingPositions, rememberReadingPosition } from '../lib/chatReadi
 import { defaultAppSettings } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
+import { BackendCallError } from '../lib/backend'
 import { applyThreadPrefs } from '../lib/threadPrefs'
 import { toThreadSummaries } from '../lib/threads'
 import { composerDraftKey, currentChatKey, currentSideApprovals, currentThreadApprovals, currentThreads, pendingDraftFor, pendingSendKey, threadListFor, useCodex } from './codex'
@@ -2772,5 +2773,79 @@ describe('流式增量合并', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('慢连接下的结构化发送', () => {
+  it('仅补交 backend 明确未转发的请求，重连后复用消息 ID', async () => {
+    useCodex.setState({ currentThreadId: 'unsent' })
+    const attempts: string[] = []
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      if (params?.msg?.method === 'turn/start') {
+        attempts.push((params.msg.params as { clientUserMessageId: string }).clientUserMessageId)
+        if (attempts.length === 1) throw new BackendCallError('not_connected', '目标未连接')
+      }
+      return fakeCall(method, params)
+    })
+    expect(await useCodex.getState().send('尚未发出')).toBe(true)
+    expect(attempts[0]).toBeTruthy()
+    expect(attempts).toEqual([attempts[0], attempts[0]])
+  })
+
+  it.each(['codex', 'claude', 'pi'] as const)('%s 回包丢失时，匹配的正式事件结束发送，超时不会反转结果', async agent => {
+    vi.useFakeTimers()
+    try {
+      const threadId = 'delivery'
+      useCodex.setState({ currentAgent: agent, currentThreadId: threadId })
+      callMock.mockImplementation(async (method: string, params?: CallParams) => {
+        if (params?.msg?.method !== 'turn/start') return fakeCall(method, params)
+        const { clientUserMessageId: clientId, input } = params.msg.params as Record<string, unknown>
+        const items = [{ type: 'userMessage', id: 'server', clientId, content: input }]
+        setTimeout(() => emitRecv({ method: 'turn/started', params: { threadId, turn: { id: 'turn', items, status: 'inProgress' } } }, agent), 100)
+        setTimeout(() => emitRecv({ method: 'turn/completed', params: { threadId, turn: { id: 'turn', items, status: 'completed' } } }, agent), 500)
+        return {}
+      })
+      const result = useCodex.getState().send('请求回包丢失')
+      await vi.advanceTimersByTimeAsync(150)
+      expect(useCodex.getState().sending).toBe(agent === 'pi')
+      await vi.advanceTimersByTimeAsync(400)
+      expect(useCodex.getState().sending).toBe(false)
+      expect(await result).toBe(true)
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(useCodex.getState().error).toBeNull()
+      expect(viewItems(threadId, agent)).toMatchObject([{ kind: 'user', text: '请求回包丢失' }])
+      expect(callMock.mock.calls.filter(([, args]) => args?.msg?.method === 'turn/start')).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each([false, true])('侧聊停止等待后保留草稿，迟到回执只清原稿（继续编辑 %s）', async edit => {
+    vi.useFakeTimers()
+    try {
+      const store = useCodex.getState
+      const parent = { targetId: 'local', agent: 'claude' as const, threadId: 'parent' }
+      const chat = { ...parent, threadId: 'child' }
+      useCodex.setState({ currentAgent: parent.agent, currentThreadId: parent.threadId })
+      const key = currentChatKey(store())
+      const side = { ...newSideChat(parent, '/project'), threadId: chat.threadId, open: true, draft: '追问' }
+      useCodex.setState({ sideChats: { [key]: side } })
+      let acknowledge!: () => void
+      callMock.mockImplementation(async (method: string, params?: CallParams) => {
+        if (params?.msg?.method !== 'turn/start') return fakeCall(method, params)
+        acknowledge = () => emitRecv({ id: params.msg?.id, result: { turn: { id: 'child-turn', status: 'inProgress', items: [] } } }, 'claude')
+        return {}
+      })
+      const sending = store().sendSide('追问', 'queue')
+      await vi.advanceTimersByTimeAsync(4100)
+      expect(store().slowSends?.[pendingSendKey(parent)]).toBeUndefined()
+      store().slowSends![pendingSendKey(chat)]!()
+      expect(await sending).toBe(false)
+      expect(store().sideChats[key]?.draft).toBe('追问')
+      if (edit) store().setSideDraft('新草稿')
+      acknowledge()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(store().sideChats[key]?.draft).toBe(edit ? '新草稿' : '')
+      expect(store().sideChats[key]?.error).toBeNull()
+      expect(callMock.mock.calls.some(([, args]) => args?.msg?.method === 'turn/interrupt')).toBe(false)
+    } finally { vi.useRealTimers() }
   })
 })

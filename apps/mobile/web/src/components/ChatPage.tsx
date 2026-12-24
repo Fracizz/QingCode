@@ -23,7 +23,7 @@ import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
-import { activeConnection } from '../store/chatState'
+import { activeConnection, selectedSendAddress, sendKey } from '../store/chatState'
 import { chatTimeline, isChatVisible, replyProgressLabel } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
@@ -158,6 +158,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const thread = useApp((s) => s.threads.find((item) => item.id === selectedThreadId && item.agent === selectedAgent))
   const preferences = useWorkspacePreferences()
   const sending = useApp((s) => s.sending)
+  const stopWaiting = useApp(state => {
+    const address = selectedSendAddress(state)
+    return address ? state.slowSends?.[sendKey(address)] : undefined
+  })
   const setDraftText = useApp((s) => s.setDraftText)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const resuming = useResumeGrace()
@@ -727,6 +731,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           openLabel={progressSheet === 'tasks' ? t('后台任务') : progressSheet === 'subagents' ? t('子代理') : undefined} />}
         queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />}
         notices={<>
+        {stopWaiting && <Note message={t('消息确认较慢，仍在等待…')} actionLabel={t('停止等待')} onAction={stopWaiting} />}
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
           <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">
             <Note key={chatKey} tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}

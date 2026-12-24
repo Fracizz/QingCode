@@ -1,6 +1,7 @@
 import type { JsonRpcId } from '@qn/protocol'
 
 interface ForwardOptions {
+  submissionKey?: string
   historyThreadId?: string
   remoteMethod?: string
   /** 首次请求只记下要读的页。接续请求保留原回包，随请求一起在断线或退出时释放。 */

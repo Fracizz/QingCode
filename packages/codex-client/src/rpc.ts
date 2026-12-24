@@ -135,7 +135,8 @@ export class CodexRpcError extends Error {
 export function isMessageDeliveryUnconfirmed(error: unknown): boolean {
   if (!(error instanceof CodexRpcError)) return false
   const code = isRecord(error.data) ? error.data.code : undefined
-  return code === 'network' || code === 'timeout' || code === 'port_replaced' ||
+  return code === 'network' || code === 'timeout' || code === 'port_replaced' || code === 'closed' ||
+    code === 'disconnected' || code === 'delivery_unconfirmed' ||
     error.message.startsWith('Codex request timed out:')
 }
 

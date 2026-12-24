@@ -2,6 +2,7 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
+  '该消息已提交，请核对对话，避免重复发送。': 'This message was already submitted. Check the conversation before sending again.',
   '排队消息已变化，请刷新后重试。': 'The queue has changed. Refresh and try again.',
   '子代理记录已变化': 'The subagent transcript has changed.',
   '终端会话已变化，请重新连接': 'Terminal session changed. Reconnect to continue.',

@@ -22,6 +22,7 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
   let readHeld = false
   let releaseRead: (() => void) | undefined
   let lostReply: string | undefined
+  let acknowledge!: () => void
   let sendUnavailable = false
   const actualOnStream = gateway.onStream.bind(gateway)
   vi.spyOn(gateway, 'onStream').mockImplementation((listener) => actualOnStream((message) => {
@@ -47,6 +48,16 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     }
     if (method === 'codex.send' && msg?.method === 'turn/start' && msg.params?.input?.[0]?.text === '结果丢失') {
       lostReply = msg.id
+    }
+    if (method === 'codex.send' && msg?.method === 'turn/start' && msg.params?.input?.[0]?.text === '没有任何回执') {
+      return {}
+    }
+    if (method === 'codex.send' && msg?.method === 'turn/start' && msg.params?.input?.[0]?.text === '手动停止等待') {
+      acknowledge = () => state().handleGatewayEvent({
+        name: 'codex.recv', payload: { targetId: 'local', agent: 'codex', seq: null,
+          msg: { id: msg.id, result: { turn: { id: 'late', status: 'completed', items: [] } } } },
+      })
+      return {}
     }
     if (sendUnavailable && method === 'codex.send' && msg?.method === 'turn/start') {
       throw Object.assign(new Error('目标未连接'), { code: 'not_connected' })
@@ -240,16 +251,35 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     await expect(advance(state().send('结果丢失'), 30)).resolves.toBe(true)
     await vi.advanceTimersByTimeAsync(900)
     expect(sent('结果丢失')).toHaveLength(1)
-    expect(queue()[0]?.sending).toBe(true)
+    // 回包被丢弃，带同一 clientId 的事件已经证明送达，无须等到超时再手动恢复。
+    expect(queue()).toEqual([])
     await disconnect()
     await vi.advanceTimersByTimeAsync(32_000)
-    expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '结果丢失')).toHaveLength(1)
-    expect(queue()[0]).toMatchObject({ text: '结果丢失', sending: false, error: UNCONFIRMED_QUEUED_SEND })
-    expect(sent('结果丢失')).toHaveLength(1)
-    await advance(state().retryQueuedSend(), 1800)
+    expect(state().error).toBeNull()
     expect(queue()).toEqual([])
     expect(sent('结果丢失')).toHaveLength(1)
     expect(view()?.items.filter((item) => item.kind === 'user' && item.text === '结果丢失')).toHaveLength(1)
+
+    await expect(advance(state().send('无回执前的一轮'), 30)).resolves.toBe(true)
+    await expect(advance(state().send('没有任何回执'), 30)).resolves.toBe(true)
+    await vi.advanceTimersByTimeAsync(32_000)
+    expect(queue()[0]).toMatchObject({ text: '没有任何回执', sending: false, error: UNCONFIRMED_QUEUED_SEND })
+    expect(sent('没有任何回执')).toHaveLength(1)
+    state().removeQueuedSend(queue()[0]!.id)
+
+    state().setDraftText('手动停止等待')
+    const slow = state().send('手动停止等待')
+    await vi.advanceTimersByTimeAsync(4100)
+    state().slowSends![JSON.stringify([conn.id, 'local', 'codex', 't-demo'])]!()
+    expect(await slow).toBe(false)
+    expect(state().draftText).toBe('手动停止等待')
+    expect(state().error).toContain('停止等待')
+    state().setDraftText('接着写下一条')
+    acknowledge()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(state().error).toBeNull()
+    expect(state().draftText).toBe('接着写下一条')
+    expect(sent('手动停止等待')).toHaveLength(1)
 
     opened.mockRejectedValue(new Error('电脑当前不可达'))
     await disconnect()
