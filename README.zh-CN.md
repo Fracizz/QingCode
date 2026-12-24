@@ -43,7 +43,7 @@ Claude 默认使用 SDK 对话，也可以改用为终端界面（TUI）适配�
 
 切换模式不会中断已打开的终端。三种模式都运行你在目标机上安装并登录的 Claude Code，审批由你决定，QingCode 不读取或保存登录凭据。
 
-**额度消耗**：在[我们的实测](./docs/claude-usage.md)中，SDK 使用默认标签时，消耗 5 小时订阅额度的速度约为官方 CLI 的 2 倍。QingCode 在 SDK 请求中如实标明自己的名称 `qingcode`，实测消耗与 CLI 基本持平。Anthropic 没有公布相关计量规则，结果以后可能变化。
+**技能共用**：放在项目或用户 `.agents/skills` 中的技能，三种模式都能用，以 `/agents:技能名` 调用，与 Codex、pi 共用一份。需要 Claude Code 2.1.356 或更高版本。
 
 ## 功能概览
 

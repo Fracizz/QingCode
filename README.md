@@ -43,7 +43,7 @@ Claude uses SDK chat by default. You can switch to terminal chat, which adapts t
 
 Switching modes doesn't interrupt terminals that are already open. All three modes run the Claude Code that you installed and signed in to on the target machine. You make the approval decisions, and QingCode never reads or stores your login credentials.
 
-**Usage limits**: in [our test](./docs/claude-usage.md), the SDK's default label used up the five-hour subscription allowance about twice as fast as the official CLI. QingCode identifies its SDK requests by its own name, `qingcode`, and usage then roughly matched the CLI. Anthropic hasn't published how this is metered, so results may change.
+**Shared skills**: all three modes can use the skills in your project or user `.agents/skills` folder, called as `/agents:skill-name`. Codex and pi share the same copy. Requires Claude Code 2.1.356 or later.
 
 ## At a glance
 
