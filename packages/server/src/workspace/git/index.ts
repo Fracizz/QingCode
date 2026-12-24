@@ -18,10 +18,12 @@ import {
   gitSwitch,
   gitUnstage,
 } from './handlers'
+import { gitWorktreeLocate } from './locate'
 
 export const gitHandlers: WorkspaceHandlers = {
   'git.status': gitStatus,
   'git.branchStatus': gitBranchStatus,
+  'git.worktree.locate': gitWorktreeLocate,
   'git.diff': gitDiff,
   'git.diffStat': gitDiffStat,
   'git.show': gitShow,

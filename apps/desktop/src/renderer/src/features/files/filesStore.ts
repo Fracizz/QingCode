@@ -16,6 +16,7 @@ import {
   failedTab,
   mergeRead,
   pathWatchKey,
+  relocateTab,
   sameReviewFiles,
   upsertTab,
   watchKey,
@@ -217,6 +218,23 @@ function runPreviewedHtml(id: string): void {
   if (runScriptedHtml(tab)) setView(id, 'source')
 }
 
+/** 对话里的相对路径按会话目录解析，文件可能实际在同仓库的另一个工作区。返回是否已改为读取那个文件。 */
+async function openFromWorktree(id: string, revision: number, onReady?: () => void): Promise<boolean> {
+  const active = () => useFiles.getState().tabs.find((item) => item.id === id && item.revision === revision)
+  const tab = active()
+  if (!tab?.searchWorktrees) return false
+  // 旧版 server 没有这个方法，继续显示原来的读取错误。
+  const located = await serverCall(tab.targetId, 'git.worktree.locate', { path: tab.path }).catch(() => null)
+  if (!located?.path || !active()) return false
+  const { tabs, activeId } = useFiles.getState()
+  const result = relocateTab(tabs, id, located.path)
+  if (!result) return false
+  useFiles.setState({ tabs: result.tabs, activeId: activeId === id ? result.id : activeId })
+  if (result.id !== id) forgetEditorState(id)
+  if (result.created || result.retry) startRead(result.id, false, result.created ? onReady : undefined)
+  return true
+}
+
 /** 保留已显示内容时只置 busy，避免刷新把编辑器卸载、丢掉滚动位置。 */
 function startRead(id: string, append: boolean, onReady?: () => void): void {
   const tab = useFiles.getState().tabs.find((item) => item.id === id)
@@ -247,6 +265,7 @@ function startRead(id: string, append: boolean, onReady?: () => void): void {
       })
       onReady?.()
     } catch (err) {
+      if (!append && errorCodeOf(err) === 'not_found' && await openFromWorktree(id, revision, onReady)) return
       const current = useFiles.getState().tabs.find((item) => item.id === id)
       if (!current || current.revision !== revision) return
       useFiles.setState({

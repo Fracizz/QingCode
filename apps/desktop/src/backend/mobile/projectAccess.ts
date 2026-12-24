@@ -96,6 +96,26 @@ export async function mobileProjectFiles(
   })
 }
 
+/** 找到包含该路径的项目，多个项目嵌套时取最近的一个。 */
+function projectScope(projects: unknown, targetId: string, requested: string): { root: string; path: string } | undefined {
+  let scope: { root: string; path: string } | undefined
+  if (!Array.isArray(projects)) return scope
+  for (const project of projects) {
+    if (!isRecord(project) || project.targetId !== targetId || typeof project.path !== 'string') continue
+    // 在桌面上用目标路径的语义比对。目标机仍用真实路径检查链接和凭据文件。
+    const style = /^[A-Za-z]:$/.test(project.path) ? 'windows' : pathStyle(project.path)
+    if (style !== pathStyle(requested) || project.path.includes('\0')) continue
+    const paths = style === 'windows' ? path.win32 : path.posix
+    const root = style === 'windows' ? normalizePath(project.path, style) : project.path
+    const absolute = style === 'windows' ? normalizePath(requested, style) : requested
+    if (!paths.isAbsolute(root) || !paths.isAbsolute(absolute)) continue
+    const relative = paths.relative(root, absolute)
+    if (!relative || relative === '..' || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) continue
+    if (!scope || relative.length < scope.path.length) scope = { root, path: relative.split(paths.sep).join('/') }
+  }
+  return scope
+}
+
 export async function mobileProjectPreview(
   invoke: (method: string, params: unknown) => Promise<unknown>,
   raw: RecordValue,
@@ -116,22 +136,7 @@ export async function mobileProjectPreview(
     return isRecord(result) ? { ...result, path: requested } : result
   }
   const projects = await invoke('projects.list', { targetId })
-  let scope: { root: string; path: string } | undefined
-  if (Array.isArray(projects)) {
-    for (const project of projects) {
-      if (!isRecord(project) || project.targetId !== targetId || typeof project.path !== 'string') continue
-      // 在桌面上用目标路径的语义比对。目标机仍用真实路径检查链接和凭据文件。
-      const style = /^[A-Za-z]:$/.test(project.path) ? 'windows' : pathStyle(project.path)
-      if (style !== pathStyle(requested) || project.path.includes('\0')) continue
-      const paths = style === 'windows' ? path.win32 : path.posix
-      const root = style === 'windows' ? normalizePath(project.path, style) : project.path
-      const absolute = style === 'windows' ? normalizePath(requested, style) : requested
-      if (!paths.isAbsolute(root) || !paths.isAbsolute(absolute)) continue
-      const relative = paths.relative(root, absolute)
-      if (!relative || relative === '..' || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative)) continue
-      if (!scope || relative.length < scope.path.length) scope = { root, path: relative.split(paths.sep).join('/') }
-    }
-  }
+  const scope = projectScope(projects, targetId, requested)
   const request = (method: string, params: RecordValue) => invoke('server.req', { targetId, method, params })
   if (!scope) {
     // 手机的看图页本来就用 base64 请求整张图，旧客户端也能通过这条路径打开。
@@ -147,14 +152,28 @@ export async function mobileProjectPreview(
       throw new RouterError('preview_unsupported', '目标机的服务版本不支持临时图片预览，请在电脑上重新连接目标主机')
     }
   }
+  const preview = async (scope: { root: string; path: string }, file: string): Promise<unknown> => {
+    try {
+      const result = await request('fs.project.preview', {
+        ...scope, offset: params.offset, length: params.length, encoding: params.encoding,
+      })
+      // 保留旧客户端用于显示、复制和续读的目标路径。
+      return isRecord(result) ? { ...result, path: file } : result
+    } catch (error) {
+      if (!(error instanceof RouterError) || error.code !== 'method') throw error
+      return legacyProjectPreview(request, scope, file, params, pathStyle(file) === 'windows')
+    }
+  }
   try {
-    const result = await request('fs.project.preview', {
-      ...scope, offset: params.offset, length: params.length, encoding: params.encoding,
-    })
-    // 保留旧客户端用于显示、复制和续读的目标路径。
-    return isRecord(result) ? { ...result, path: requested } : result
+    return await preview(scope, requested)
   } catch (error) {
-    if (!(error instanceof RouterError) || error.code !== 'method') throw error
-    return legacyProjectPreview(request, scope, requested, params, pathStyle(requested) === 'windows')
+    // 旧客户端不会更新显示路径，只有声明支持的客户端才到其他工作区查找。
+    if (params.searchWorktrees !== true || !(error instanceof RouterError) || error.code !== 'not_found') throw error
+    const located = await request('git.worktree.locate', { path: requested }).catch(() => null)
+    if (!isRecord(located) || typeof located.path !== 'string') throw error
+    const other = projectScope(projects, targetId, located.path)
+    // 手机的读取范围仍限于已添加的项目。
+    if (!other) throw new RouterError('forbidden', `文件在同一仓库的另一个工作区，请先在电脑上将该目录添加为项目：${String(located.root)}`)
+    return preview(other, located.path)
   }
 }

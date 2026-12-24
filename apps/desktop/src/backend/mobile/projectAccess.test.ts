@@ -129,3 +129,21 @@ it('沙箱预览和下载限定在固定根目录，禁止越界、列目录和�
   }
   expect(invoke).toHaveBeenCalledTimes(2)
 })
+
+it('项目中没有该文件时读取同仓库其他工作区，范围仍限于已添加的项目', async () => {
+  const projects = [{ id: 'one', targetId: 'local', path: 'D:\\repo' }, { id: 'two', targetId: 'local', path: 'D:\\repo-go' }]
+  const actual = 'D:\\repo-go\\agent\\view.go'
+  const invokeWith = (saved: unknown[]) => vi.fn(async (method: string, raw: unknown) => {
+    if (method === 'projects.list') return saved
+    const request = raw as { method: string; params: Record<string, unknown> }
+    if (request.method === 'git.worktree.locate') return { path: actual, root: 'D:\\repo-go' }
+    if (request.params.root !== 'D:\\repo-go') throw new RouterError('not_found', '文件不存在')
+    return { path: 'real', content: 'go' }
+  })
+  const path = 'D:/repo/agent/view.go'
+  const read = (saved: unknown[], searchWorktrees?: boolean) =>
+    mobileProjectPreview(invokeWith(saved), { targetId: 'local', params: { path, searchWorktrees } })
+  await expect(read(projects, true)).resolves.toEqual({ path: actual, content: 'go' })
+  await expect(read(projects)).rejects.toMatchObject({ code: 'not_found' })
+  await expect(read(projects.slice(0, 1), true)).rejects.toMatchObject({ code: 'forbidden', message: expect.stringContaining('D:\\repo-go') })
+})

@@ -129,7 +129,7 @@ it('回复链接默认打开内置浏览器，右键可用系统浏览器或复�
     await rightClick(file!)
     await select('打开文件')
     expect(openFile).toHaveBeenCalledExactlyOnceWith({
-      kind: 'file', targetId: 'ssh-target', path: '/workspace/src/a.ts', line: 42, column: 3,
+      kind: 'file', targetId: 'ssh-target', path: '/workspace/src/a.ts', searchWorktrees: true, line: 42, column: 3,
     })
     const path = host.querySelector<HTMLElement>('code [role="button"]')!
     await rightClick(path)

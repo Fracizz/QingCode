@@ -36,6 +36,8 @@ export type FsReadParams = {
   length?: number
   /** 'base64' 强制按二进制读（图片预览）；缺省自动判断 */
   encoding?: 'utf8' | 'base64'
+  /** 仅手机网关使用：文件不存在时到同一仓库的其他工作区查找，结果的 path 为实际路径 */
+  searchWorktrees?: boolean
 }
 
 export type FsReadResult = {
@@ -234,6 +236,8 @@ export interface WorkspaceMethods {
   'git.status': { params: { cwd: string }; result: GitStatusResult }
   'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }
   'git.worktree.list': { params: { cwd: string }; result: { worktrees: ManagedGitWorktree[] } }
+  /** 文件不在当前工作区时，到同一仓库的其他工作区找相对路径相同的文件；找不到时 path 为 null */
+  'git.worktree.locate': { params: { path: string }; result: { path: string; root: string } | { path: null } }
   'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
   'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }
   /** 跨目标迁移代码：目标上报已有提交，源据此生成增量包，客户端分块中转后在目标的新工作区还原 */

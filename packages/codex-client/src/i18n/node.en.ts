@@ -294,6 +294,8 @@ export default {
   '读取 Agent 账户信息失败': 'Could not read Agent account information',
   '该 Agent 请求不允许由手机响应': 'This Agent request cannot be answered from mobile',
   'Agent 审批响应格式无效': 'Invalid Agent approval response',
+  '文件在同一仓库的另一个工作区，请先在电脑上将该目录添加为项目：{path}':
+    'The file is in another worktree of the same repository. Add this folder as a project on your computer first: {path}',
   '手机只能预览已添加项目中的文件': 'Mobile can only preview files in saved projects',
   '文件预览缺少目标或路径': 'File preview requires a target and path',
   '图片预览缺少目标或地址': 'Image preview requires a target and URL',
