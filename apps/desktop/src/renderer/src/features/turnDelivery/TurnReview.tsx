@@ -56,17 +56,20 @@ function useHeadDiffs(targetId: string, cwd: string, files: readonly ReviewFile[
   return diffs
 }
 
-/** 滚动到附近才渲染正文，文件很多时打开和切换布局都不卡。 */
-function useNear(target: RefObject<HTMLElement | null>, root: RefObject<HTMLElement | null>): boolean {
+/**
+ * 滚动到附近才渲染正文，文件很多时打开和切换布局都不卡。
+ * 差异读到之前各文件只有一行高，几十个文件会同时落在附近，所以等 ready 后再判断。
+ */
+function useNear(target: RefObject<HTMLElement | null>, root: RefObject<HTMLElement | null>, ready: boolean): boolean {
   const [near, setNear] = useState(typeof IntersectionObserver === 'undefined')
   useEffect(() => {
-    if (near || !target.current) return
+    if (near || !ready || !target.current) return
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) setNear(true)
     }, { root: root.current, rootMargin: '800px 0px' })
     observer.observe(target.current)
     return () => observer.disconnect()
-  }, [near, target, root])
+  }, [near, ready, target, root])
   return near
 }
 
@@ -81,13 +84,13 @@ function ReviewSection({ file, shown, root, layout, targetId, cwd, referencePath
   beginAnnotation?: BeginAnnotation
 }) {
   const section = useRef<HTMLElement>(null)
-  const near = useNear(section, root)
   const [open, setOpen] = useState(true)
   // 命令又改了有完整记录的文件时，读到新差异之前先留着原来的内容，正在写的批注也不会关掉。
   const [kept, setKept] = useState(shown)
   const loaded = shown.diff !== undefined || !!shown.error
   if (loaded && kept !== shown) setKept(shown)
   const { diff, recorded, error, truncated } = loaded ? shown : kept
+  const near = useNear(section, root, diff !== undefined)
   const { added, removed } = useMemo(() => countDiffLines(diff), [diff])
   const numbered = !recorded || !!file.numbered
   const rows = diff ? Math.min(diff.split('\n').length, PATCH_ROWS) : 0

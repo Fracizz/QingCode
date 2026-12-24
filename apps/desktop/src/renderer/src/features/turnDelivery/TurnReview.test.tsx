@@ -151,6 +151,28 @@ it('没有完整记录的文件读取与 HEAD 的差异，再次改动或刷新�
   expect(section('/repo/cmd.ts').textContent).toContain('+third')
 })
 
+it('读到差异之前不判断是否在附近，避免尚未撑开的文件一起渲染正文', async () => {
+  const seen = new Map<Element, () => void>()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private readonly update: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(element: Element) { seen.set(element, () => this.update([{ isIntersecting: true }])) }
+    disconnect() {}
+  })
+  const finish = new Map<string, () => void>()
+  vi.mocked(serverCall).mockImplementation((_target, _method, params) => new Promise((resolve) => {
+    const { path } = params as { path: string }
+    finish.set(path, () => resolve({ diff: patch(path) } as never))
+  }))
+  await review({ files: [{ path: '/repo/one.ts' }, { path: '/repo/two.ts' }] })
+  expect(seen.size).toBe(0)
+
+  await act(async () => finish.get('/repo/one.ts')!())
+  expect([...seen.keys()]).toEqual([section('/repo/one.ts')])
+  expect(section('/repo/one.ts').querySelector('[data-diff-line]')).toBeNull()
+  await act(() => seen.get(section('/repo/one.ts'))!())
+  expect(section('/repo/one.ts').textContent).toContain('+/repo/one.ts')
+})
+
 it('有完整记录的文件又被命令改动时，读到新差异前保留原来的内容', async () => {
   let finish!: (diff: string) => void
   vi.mocked(serverCall).mockImplementation(() => new Promise((resolve) => { finish = (diff) => resolve({ diff } as never) }))

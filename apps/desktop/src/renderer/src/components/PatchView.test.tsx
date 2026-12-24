@@ -4,10 +4,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FileChangeItem } from './MessageToolDetails'
 import { PatchView } from './PatchView'
+import { highlightTokens } from '../lib/shiki'
 import { TooltipProvider } from './primitives'
 import { MessageFileContext } from './useMessageFileContext'
 
-vi.mock('../lib/shiki', () => ({ highlightTokens: async () => null }))
+vi.mock('../lib/shiki', () => ({ highlightTokens: vi.fn(async () => null) }))
 
 let host: HTMLDivElement
 let root: Root
@@ -72,6 +73,14 @@ it('超过上限先显示开头，再按需追加，只多一小截时直接显�
   await render(<PatchView key="short" diff={patch(230)} path="a.txt" />)
   expect(lines()).toHaveLength(230)
   expect(more()).toBeNull()
+})
+
+it('含超长行的 hunk 不着色，内容完整显示，其他 hunk 照常着色', async () => {
+  vi.mocked(highlightTokens).mockClear()
+  const long = 'x'.repeat(30_000)
+  await render(<PatchView diff={`@@ -1 +1 @@\n-${long}a\n+${long}b\n@@ -9 +9 @@\n-old\n+fresh`} path="a.html" />)
+  expect(vi.mocked(highlightTokens).mock.calls.map(([code]) => code)).toEqual(['old', 'fresh'])
+  expect(lines()).toEqual([`-${long}a`, `+${long}b`, '-old', '+fresh'])
 })
 
 it('文件改动详情里，Codex 的补丁和标明来自真实文件的补丁显示行号', async () => {
