@@ -5,19 +5,19 @@ const DETAILED_MIN_SIZE = 32
 
 const TILE = 'M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z'
 
-/** 边缘微光沿对角线的亮度：[位置, 不透明度]，颜色统一为品牌青。 */
+/** 边缘微光沿对角线的亮度：[位置, 不透明度]，颜色统一为浅薄荷色。 */
 const RIM: ReadonlyArray<readonly [number, number]> = [
-  [0, 0.5],
-  [0.11, 0.53],
-  [0.18, 0.48],
-  [0.32, 0.25],
-  [0.4, 0.1],
-  [0.5, 0.06],
-  [0.6, 0.1],
-  [0.75, 0.38],
-  [0.82, 0.56],
-  [0.89, 0.64],
-  [1, 0.62],
+  [0, 0.63],
+  [0.11, 0.66],
+  [0.18, 0.6],
+  [0.32, 0.31],
+  [0.4, 0.13],
+  [0.5, 0.08],
+  [0.6, 0.13],
+  [0.75, 0.48],
+  [0.82, 0.7],
+  [0.89, 0.8],
+  [1, 0.78],
 ]
 
 /** 微光从边缘向内的衰减：[描边宽度, 灰度]，由宽到窄逐层覆盖。 */
@@ -43,9 +43,9 @@ export function Logo({ size = 16, className = '' }: { size?: number; className?:
       aria-hidden="true"
       className={`shrink-0 ${className}`}
     >
-      {size >= DETAILED_MIN_SIZE ? <DetailedTile /> : <rect width="512" height="512" rx="112" fill="#0D3B35" />}
-      <path fill="#4ECDB5" d="M256 391.58A145 145 0 1 1 376.08 309H309.79A92 92 0 1 0 256 322.86Z" />
-      <rect x="276" y="329" width="150" height="52" rx="11" fill="#FFFFFF" />
+      {size >= DETAILED_MIN_SIZE ? <DetailedTile /> : <rect width="512" height="512" rx="112" fill="#15191A" />}
+      <path fill="#4ECDB5" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H312.33A99 99 0 1 0 256 329.94Z" />
+      <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="#FFFFFF" />
     </svg>
   )
 }
@@ -59,12 +59,12 @@ function DetailedTile() {
         <path id={`${id}-tile`} d={TILE} />
         <clipPath id={`${id}-clip`}><use href={`#${id}-tile`} /></clipPath>
         <linearGradient id={`${id}-face`} x1="0" y1="0" x2="0" y2="512" gradientUnits="userSpaceOnUse">
-          <stop offset="0.08" stopColor="#1A5A51" />
-          <stop offset="0.64" stopColor="#07231F" />
+          <stop offset="0.08" stopColor="#2E3336" />
+          <stop offset="0.64" stopColor="#090B0C" />
         </linearGradient>
         <linearGradient id={`${id}-rim`} x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
           {RIM.map(([offset, opacity]) => (
-            <stop key={offset} offset={offset} stopColor="#4ECDB5" stopOpacity={opacity} />
+            <stop key={offset} offset={offset} stopColor="#D6FFF6" stopOpacity={opacity} />
           ))}
         </linearGradient>
         <mask id={`${id}-falloff`} x="0" y="0" width="512" height="512" maskUnits="userSpaceOnUse">

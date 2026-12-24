@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 自适应图标背景层：与 branding/icon-desktop.svg 底块相同的上浅下深墨绿渐变，起止点按前景的 0.1375 缩放换算。
+<!-- 自适应图标背景层：与 branding/icon-desktop.svg 底块相同的上浅下深近黑渐变，起止点按前景的 0.1375 缩放换算。
      启动器按各自形状裁切，所以不画边缘微光。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -15,8 +15,8 @@
                 android:startY="24.4"
                 android:endX="54"
                 android:endY="63.9"
-                android:startColor="#FF1A5A51"
-                android:endColor="#FF07231F" />
+                android:startColor="#FF2E3336"
+                android:endColor="#FF090B0C" />
         </aapt:attr>
     </path>
 </vector>

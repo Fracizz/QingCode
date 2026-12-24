@@ -214,7 +214,7 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash-face-top { stop-color: var(--color-qn-splash-tile-top); }
 .qn-splash-face-bottom { stop-color: var(--color-qn-splash-tile-bottom); }
-.qn-splash-rim-mark { stop-color: var(--color-qn-splash-mark); }
+.qn-splash-rim-mark { stop-color: var(--color-qn-splash-rim); }
 
 .qn-splash-tile {
   transform-origin: center;
