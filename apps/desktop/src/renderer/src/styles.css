@@ -3,6 +3,7 @@
 @import "@qn/codex-client/browser/inline-attachment.css";
 @import "@qn/codex-client/browser/sent-message.css";
 @import "@qn/codex-client/browser/message-table.css";
+@import "@qn/codex-client/browser/markdown-callout.css";
 
 /* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */
 @custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));

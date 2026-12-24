@@ -396,3 +396,17 @@ it('手机独立 Mermaid 文件可在预览和只读源码间切换，截断文�
     await act(() => root.unmount())
   }
 })
+
+it('VitePress 容器和 GitHub 提示显示为提示框', async () => {
+  const state = viewer('/repo/doc.md')
+  state.file!.content = '::: warning\n写操作**不会**再次确认。\n:::\n\n> [!TIP]\n> 先看预览'
+  const { host, root } = await mount(state)
+  try {
+    const boxes = [...host.querySelectorAll<HTMLElement>('.qn-markdown-file .qn-callout')]
+    expect(boxes.map((box) => box.dataset.kind)).toEqual(['warning', 'tip'])
+    expect(boxes[0]!.querySelector('strong')?.textContent).toBe('不会')
+    expect(host.querySelector('.qn-markdown-file')!.textContent).not.toMatch(/:::|\[!/)
+  } finally {
+    await act(() => root.unmount())
+  }
+})

@@ -3,7 +3,8 @@ import { ContextMenu } from 'radix-ui'
 import { ArrowDownToLine, MessageSquarePlus } from 'lucide-react'
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { fenceFrontMatter, isWebLink, t } from '@qn/codex-client'
+import { fenceFrontMatter, isWebLink, markCallouts, t } from '@qn/codex-client'
+import { markdownCallouts } from '@qn/codex-client/browser/markdownCallouts'
 import { markdownFileHtml } from '@qn/codex-client/browser/markdownFileHtml'
 import { addMarkdownSourceLines, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '../../components/primitives'
@@ -109,7 +110,7 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
       img: ({ node: _node, ...props }) => <MarkdownFileImage {...props} targetId={targetId} cwd={cwd} revision={useContext(RevisionContext)} />,
     }
   }, [targetId, cwd])
-  const source = useMemo(() => fenceFrontMatter(content), [content])
+  const source = useMemo(() => markCallouts(fenceFrontMatter(content)), [content])
   const web = isWebLink(menu.href)
   const location = parseFileHref(menu.href, cwd)
   return (
@@ -141,7 +142,7 @@ export function MarkdownPreview({ content, targetId, cwd, revision, line, locati
           }}
           className="qn-scroll qn-markdown qn-file-preview min-w-0 flex-1 overflow-auto wrap-anywhere px-4 py-3 group-has-[[data-qn-outline]]/markdown:pr-11 @2xl:group-has-[[data-qn-outline-open]]/markdown:pr-4 font-(family-name:--qn-file-preview-font-family) text-[length:var(--qn-editor-font-size,13px)] leading-[1.8] text-qn-text">
           <RevisionContext.Provider value={revision}>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[markdownFileHtml, addHeadingIds, [addMarkdownSourceLines, { wrapText: true }]]}
+          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[markdownCallouts, markdownFileHtml, addHeadingIds, [addMarkdownSourceLines, { wrapText: true }]]}
             urlTransform={previewUrlTransform} components={components}>
             {source}
           </ReactMarkdown>

@@ -207,3 +207,38 @@ it('表格、代码块、任务清单、元数据和内嵌 HTML 按文档排版�
     vi.unstubAllGlobals()
   }
 })
+
+it('VitePress 容器和 GitHub 提示显示为提示框，正文按 Markdown 渲染', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const content = [
+    '前文', '::: warning', '写操作**不会**再次确认。', ':::', '后文', '',
+    '::: tip 步骤', '- 一', '- 二', ':::', '',
+    '::: info', '| a | b |', '| - | - |', '| 1 | 2 |', ':::', '',
+    '::: details 更多', '::: danger', '<b>内层</b>', ':::', ':::', '',
+    '> [!CAUTION]', '> 会覆盖目标库', '', '> 普通引用',
+  ].join('\n')
+  try {
+    await act(() => root.render(<MarkdownPreview content={content} targetId="local" cwd="/project"
+      onAddReference={vi.fn()} onViewSource={vi.fn()} />))
+    const boxes = [...host.querySelectorAll<HTMLElement>('.qn-callout')]
+    expect(boxes.map((box) => box.dataset.kind)).toEqual(['warning', 'tip', 'note', 'details', 'danger', 'danger'])
+    expect(boxes.map((box) => box.querySelector('.qn-callout-title')?.textContent))
+      .toEqual(['警告', '步骤', '说明', '更多', '危险', '危险'])
+    expect(boxes[0]!.querySelector('strong')?.textContent).toBe('不会')
+    expect(boxes[0]!.textContent).not.toContain('后文')
+    expect([boxes[0]!.dataset.qnSourceStart, boxes[0]!.dataset.qnSourceEnd]).toEqual(['2', '4'])
+    expect(boxes[1]!.querySelectorAll('li')).toHaveLength(2)
+    expect(boxes[2]!.querySelectorAll('tbody tr')).toHaveLength(1)
+    expect(boxes[3]!.tagName).toBe('DETAILS')
+    expect(boxes[3]!.contains(boxes[4]!)).toBe(true)
+    expect(boxes[4]!.querySelector('b')?.textContent).toBe('内层')
+    expect(boxes[5]!.textContent.trim()).toBe('危险会覆盖目标库')
+    expect(host.querySelectorAll('blockquote')).toHaveLength(1)
+    expect(host.textContent).not.toMatch(/:::|\[!|qn-callout/)
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

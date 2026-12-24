@@ -6,6 +6,7 @@ import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPrevie
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { addMarkdownSourceLines, markdownSourceStart, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { addHeadingIds } from '@qn/codex-client/browser/markdownHeadings'
+import { markdownCallouts } from '@qn/codex-client/browser/markdownCallouts'
 import { markdownFileHtml } from '@qn/codex-client/browser/markdownFileHtml'
 import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
@@ -281,7 +282,7 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, t
   if (preview && text.length > STREAM_MARKDOWN_BLOCK_LIMIT) return <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
   return (
     <ReactMarkdown remarkPlugins={tree ? undefined : remarkPlugins} components={blockComponents} urlTransform={urlTransform}
-      rehypePlugins={[...(tree ? [markdownTreePlugin(tree)] : []), ...(file ? [markdownFileHtml, addHeadingIds] : []),
+      rehypePlugins={[...(tree ? [markdownTreePlugin(tree)] : []), ...(file ? [markdownCallouts, markdownFileHtml, addHeadingIds] : []),
         ...(showSourceLines ? [addMarkdownSourceLines] : [])]}>
       {tree ? '' : text}
     </ReactMarkdown>
