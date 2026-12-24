@@ -85,7 +85,7 @@ export { CLAUDE_TERMINAL_COMMANDS, isTerminalCompactCommand, isTerminalChatSkill
 export type * from '../../protocol/src/terminalTranscript'
 export * from './terminalChat'
 export * from './terminalModelDefaults'
-export { isTerminalQuestion, type TerminalDecisionView } from './terminalDecision'
+export { isTerminalQuestion, terminalDecisionId, type TerminalDecisionView } from './terminalDecision'
 export { canSendTerminalQueueItem, terminalSkillSteerBlock } from './terminalQueue'
 export { isQueueMessage } from '../../protocol/src/terminalChat'
 export * from './terminalHistory'

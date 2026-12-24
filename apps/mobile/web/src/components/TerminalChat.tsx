@@ -1,4 +1,4 @@
-import { TerminalHistoryLoading, TerminalLive, useTerminalQuestion } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
+import { TerminalHistoryLoading, TerminalLive, useBriefly, useTerminalQuestion } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { useTerminalHistoryFill } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalHistoryFill'
@@ -12,7 +12,7 @@ import {
   backgroundTaskKey, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, inlineAttachmentPaths, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
   isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
-  takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSubmittingId,
+  takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSkillMessage, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
@@ -50,7 +50,7 @@ const emptyDraft: TerminalChatDraft = { text: '', images: [] }
 const emptyItems: ItemView[] = []
 
 export function TerminalChat({
-  desktopId, project, info, sessionId, visible, ready, terminalWritable, readScreen, screenSeq, subscribeScreen, draft = emptyDraft, setDraft, input,
+  desktopId, project, info, sessionId, visible, ready, terminalWritable, attaching = false, readScreen, screenSeq, subscribeScreen, repaintScreen, draft = emptyDraft, setDraft, input,
   historyScope, closeHistory, openFind, inline, onInline, onTerminal, onUnsupported, onHistoryReady, onContinueInNewChat, queueNewChat, onStartupSettled, uploading, pickImages, onFiles, uploadImages,
 }: {
   openFind: RefObject<(() => void) | null>
@@ -63,9 +63,12 @@ export function TerminalChat({
   visible: boolean
   ready: boolean
   terminalWritable: boolean
+  /** 正在接回终端。暂时不可写，但屏幕和状态很快恢复，已显示的审批与提问卡片不撤下。 */
+  attaching?: boolean
   readScreen: () => string[] | null
   screenSeq: () => number
   subscribeScreen?: TerminalChatRpc['subscribeScreen']
+  repaintScreen?: TerminalChatRpc['repaintScreen']
   draft?: TerminalChatDraft
   setDraft: (update: (current: TerminalChatDraft) => TerminalChatDraft) => void
   input: RefObject<HTMLTextAreaElement | null>
@@ -116,9 +119,11 @@ export function TerminalChat({
   const actionPending = useRef(false)
   // CLI 把图片依次放在正文前面，并附上各自的文件路径。按引用顺序粘贴，模型直接对应，不追加附图编号。
   const orderedImages = orderReferencedImages(draft.text, draft.images)
-  // 技能的图片写成正文里的路径引用，保证 /技能名 位于开头。
-  const skillBody = separateTerminalSkillArgs(inlineAttachmentPaths(draft.text, draft.images), state?.skills)
-  const skill = !draft.annotations?.length && isTerminalChatSkill(skillBody, state?.skills)
+  // 技能的图片写成正文里的路径引用，引用接在参数后面，保证 /技能名 位于开头。
+  const skillMessage = (skills: TerminalChatState['skills']) => terminalSkillMessage(
+    separateTerminalSkillArgs(inlineAttachmentPaths(draft.text, draft.images), skills), draft.annotations ?? [], skills)
+  const skillBody = skillMessage(state?.skills)
+  const skill = skillBody !== undefined
   const imagePaths = skill ? [] : orderedImages.map(({ path }) => path)
   const unsupported = useRef(onUnsupported)
   unsupported.current = onUnsupported
@@ -143,6 +148,7 @@ export function TerminalChat({
     const rpc: TerminalChatRpc = {
       screenSeq,
       subscribeScreen,
+      repaintScreen,
       subscribe: (receive) => subscribeTerminalEvents(desktopId, (event) => {
         if (event.targetId === targetId && event.projectId === id) receive(event.name, event.payload)
       }),
@@ -160,7 +166,7 @@ export function TerminalChat({
       controller.current = null
       current.dispose()
     }
-  }, [desktopId, id, targetId, termId, sessionId, historyKey, readScreen, screenSeq, subscribeScreen])
+  }, [desktopId, id, targetId, termId, sessionId, historyKey, readScreen, screenSeq, subscribeScreen, repaintScreen])
 
   useEffect(() => {
     const current = controller.current
@@ -215,10 +221,15 @@ export function TerminalChat({
     jumpToLatest()
   }, [visible, submissionId, submittingId, jumpToLatest])
   // 用户在 QingCode 选了不信任的项目，不在聊天里提供 Claude 的信任选项。
-  const decision = visible && ready && terminalWritable && !(project.trusted === false && state?.decision?.trust) ? state?.decision : undefined
+  const decision = visible && ready && (terminalWritable || attaching) && !(project.trusted === false && state?.decision?.trust) ? state?.decision : undefined
+  const respond = (value: string) => {
+    if (decision && terminalWritable) void controller.current?.respond?.(decision, value)
+  }
+  // 终端状态先于聊天回读到达。稍等卡片，不先闪一下「转到终端」的提示。
+  const awaitingCard = useBriefly(ready && !!state && !state.blocked && info.status?.state === 'blocked' && info.status.kind !== 'auth')
   const question = useTerminalQuestion({
     scope: historyKey, decision, state, mobile: true, latest: jumpToLatest, onTerminal,
-    respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },
+    respond,
   })
   const delivery = useMemo(() => active ? undefined : terminalDelivery(state).view, [active, state])
   const canInput = visible && ready && terminalWritable && !blocked
@@ -247,7 +258,7 @@ export function TerminalChat({
   const sendingMessage = action === 'send' || (action !== 'stop' && state?.sending && !state.permissionTarget)
   // 仅在投递边界将引用卡转为 CLI 正文，引用中的斜杠命令始终保留引文前缀。
   // 图片标签还原为完整文件名。
-  const message = skill ? skillBody : separateTerminalSkillArgs(
+  const message = skillBody ?? separateTerminalSkillArgs(
     joinDraftQuotes(draft.annotations ?? [], composeAttachmentText(draft.text, draft.images, []), []), state?.skills)
   // 以 `/目录/文件` 开头的正文是普通消息，CLI 不会当成命令。
   const directive = isTerminalDirective(message, state?.pathMessages)
@@ -263,10 +274,12 @@ export function TerminalChat({
   // 技能和压缩与普通消息一样，终端留有草稿时由 CLI 先暂存再恢复。
   const canStash = state?.canStashPrompt && (!command || skill || isTerminalCompactCommand(message))
   const canResume = canResumeTerminalDraft(state, message, imagePaths)
-  const canSend = !unsupportedCommand && !composing && canInput && (state?.writable || canResume || canStash) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
+  const sendReady = !!(state?.writable || canResume || canStash)
+  // 暂时读不到输入框也允许点发送，由控制器自动恢复并重新核对，发不出时说明原因并保留草稿。
+  const canSend = !unsupportedCommand && !composing && canInput && (sendReady || state?.canAttempt) && !action && !working && !state?.sending && !uploading && Boolean(message.trim() || draft.images.length)
 
   const queueable = isQueueMessage(message, imagePaths, {
-    allowSkill: state?.queueSkills && !draft.annotations?.length && isTerminalChatSkill(message, state.skills),
+    allowSkill: state?.queueSkills && isTerminalChatSkill(message, state.skills),
     allowCompact: state?.queueCompact && !draft.annotations?.length,
     pathMessages: !!state?.pathMessages,
   })
@@ -276,7 +289,7 @@ export function TerminalChat({
   const liveText = canQueue && !draft.images.length && !draft.annotations?.length && isTerminalLiveText(message, state?.pathMessages)
   const canSteer = liveText && !!state?.canSteer
   // 技能只能插入：中断后单独提交，不能写进当前轮。
-  const canInsert = (liveText || (canQueue && !draft.annotations?.length && skill)) && !!state?.canInsert
+  const canInsert = (liveText || (canQueue && skill)) && !!state?.canInsert
   const hasDraft = Boolean(message.trim() || draft.images.length)
   // 运行中无法排队时说明原因，避免发送键看似可用却没有反应。
   const queueBlockedHint = !hasDraft ? undefined : !queueable && directive
@@ -391,10 +404,7 @@ export function TerminalChat({
         actionPending.current = false
       }
       if (controller.current !== current) return
-      if (!draft.annotations?.length &&
-        isTerminalChatSkill(separateTerminalSkillArgs(inlineAttachmentPaths(draft.text, draft.images), skills), skills)) {
-        return setSkillRetry(draft)
-      }
+      if (skillMessage(skills) !== undefined) return setSkillRetry(draft)
     }
     setRejectedCommand(message)
   }
@@ -407,7 +417,7 @@ export function TerminalChat({
   useEffect(() => { retrySkill() }, [skillRetry])
 
   // 排队消息「新对话开始 / 新对话继续」与主聊一致直接发送。新 CLI 启动要几秒，正文先显示在输入框，可写后再发出。
-  const autoSendReady = canSend || canQueue
+  const autoSendReady = (canSend && sendReady) || canQueue
   const autoSend = useEffectEvent(() => {
     if (!autoSendReady || document.hidden || actionPending.current || !takeTerminalAutoSend(draft)) return
     void submit()
@@ -518,7 +528,7 @@ export function TerminalChat({
         {state?.slowSend && <Note message={t('终端响应较慢，仍在等待…')} actionLabel={t('停止等待')} onAction={() => controller.current?.stopWaiting?.()} />}
         {working && !blocked && !canQueue && !unsupportedCommand && queueBlockedHint && !state?.queueBusy && !state?.queueUnverified &&
           <p role="status" className="mb-1 break-words text-sm text-qn-muted">{queueBlockedHint}</p>}
-        {!decision && (blocked
+        {!decision && !awaitingCard && (blocked
           ? <Note tone="warn" message={blockedMessage || t('请在终端处理等待中的操作。')} actionLabel={t('转到终端')} onAction={onTerminal}
             extraAction={ready && terminalWritable && info.status?.kind !== 'auth' && <button type="button" className="qn-note-action" onClick={onInline}>{t('在此处理')}</button>} />
           : state?.notice && <Note message={state.notice} actionLabel={t('转到终端')} onAction={onTerminal} />)}
@@ -527,7 +537,7 @@ export function TerminalChat({
       </>}
       questions={question ? question.panel : decision && <ApprovalDock>
         <TerminalLive mobile state={state} onTerminal={onTerminal}
-          onRespond={(value) => void controller.current?.respond?.(decision, value)} />
+          onRespond={respond} />
       </ApprovalDock>}
       composer={<Composer draftKey={sessionId} resizeHint={empty} text={draft.text} agent="claude" project={project} placeholder={agentPlaceholder('claude')}
           onChangeText={(text) => setDraft((current) => ({
@@ -552,6 +562,7 @@ export function TerminalChat({
           compact={!!decision && !question} running={working && !blocked} sending={!!sendingMessage && !submittingId} interrupting={action === 'stop'} onInterrupt={() => void stop()}
           continueAction={!hasDraft && !quoteDraft ? history.continueAction : undefined}
           canSteer={canSteer}
+          onOpenSkill={(path) => fileActions.openFile({ path })}
           planMode={state?.permissionMode === 'plan' ? {
             disabled: !canCommand || !state.canCyclePermission,
             onExit: () => void setPermissionMode('default'),

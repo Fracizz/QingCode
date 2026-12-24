@@ -173,6 +173,7 @@ export default function TerminalView({
   }, [chatVisible, selection.visited])
   const screenSeq = useCallback(() => session.current?.screenSeq?.() ?? 0, [])
   const readChatScreen = useCallback(() => session.current?.chatScreen() ?? null, [])
+  const repaintScreen = useCallback(() => session.current?.repaint?.(), [])
   const screenParsed = useRef<(() => void) | null>(null)
   const subscribeScreen = useCallback((listener: () => void) => {
     screenParsed.current = listener
@@ -645,8 +646,8 @@ export default function TerminalView({
               visible={chatVisible} focused={chatFocused} welcome={chatVisible && !split ? welcome : undefined}
               header={fullChat && { ...fullChat, viewActions: <div ref={setChatActionsHost} className="flex shrink-0 items-center empty:hidden" /> }}
               seed={chatSeed} sideChat={sideChat && !split} launch={chatLaunch} onLaunchSettled={finishLaunch} compact={compactChat} toolsHost={chatToolsHost}
-              ready={ready} ptyWritable={status.writable && !status.attaching}
-              screen={readChatScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen}
+              ready={ready} ptyWritable={status.writable && !status.attaching} attaching={status.attaching}
+              screen={readChatScreen} screenSeq={screenSeq} subscribeScreen={subscribeScreen} repaintScreen={repaintScreen}
               onShowTerminal={() => split ? session.current?.focus() : showView('terminal')}
               temporaryTerminal={selection.temporary} onHandleHere={selectedView === 'chat' ? handleInPlace : undefined}
               status={chatVisible && focused ? statusSlot?.('chat') : undefined} />

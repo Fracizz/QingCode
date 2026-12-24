@@ -130,7 +130,19 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'old', sinceSeq: 0 }, 'desktop')
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(0)
 
+    // 电脑迟迟未返回时要有等待提示，且悬浮显示，不挤动原终端。
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const reply = request.getMockImplementation()!
+    request.mockImplementation(async (...args) => {
+      if (args[1] === 'mobile.term.open') await gate
+      return reply(...args)
+    })
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
+    expect(pickerName()).toBe('sh 1')
+    expect(host.querySelector('.qn-terminal-creating')?.textContent).toBe('正在新建终端…')
+    await act(async () => release())
+    expect(host.textContent).not.toContain('正在新建终端…')
     expect(pickerName()).toBe('sh 2')
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'new', sinceSeq: 0 }, 'desktop')
 
@@ -156,6 +168,72 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
     await act(() => root.render(<StrictMode><TerminalPanel project={project} /></StrictMode>))
     expect(request.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(1)
     expect(pickerName()).toBe('sh 2')
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial, true)
+    request.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+    restoreDialog()
+  }
+})
+
+it('新建面板打开后断线或重读列表时说明原因，恢复后可直接点击', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialog = mockDialog()
+  const initial = useApp.getState()
+  localStorage.clear()
+  const project = { id: 'project', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const existing: TermInfo = {
+    termId: 'old', cwd: project.path, shell: '/bin/sh', args: [], pid: 1,
+    backend: 'python', supportsResize: false, alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
+  }
+  let listing: PromiseWithResolvers<{ terminals: TermInfo[] }> | undefined
+  const request = vi.mocked(projectRpc).mockImplementation(async (_project, method) => {
+    if (method === 'mobile.term.list') return listing ? listing.promise : { terminals: [existing] }
+    if (method === 'mobile.term.open') return { ...existing, termId: 'new', startedAt: 2 }
+    if (method === 'mobile.term.attach') return { ...existing, mode: 'replay', chunks: [] }
+    return {}
+  })
+  const opens = () => request.mock.calls.filter(([, method]) => method === 'mobile.term.open')
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const start = () => [...host.querySelectorAll('button')].find((button) => button.textContent?.startsWith('在终端中启动 Claude'))
+  try {
+    await act(async () => {
+      useApp.setState({
+        activeId: 'desktop', eventsConnected: true,
+        agentSettings: { defaultAgent: 'claude', agentTerminals: true, terminalEnabled: true, agents: { local: { claude: { enabled: true } } } },
+      })
+      root.render(<TerminalPanel project={project} />)
+    })
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="新建终端"]')!.click())
+    expect(start()?.disabled).toBe(false)
+    expect(host.textContent).not.toContain('连接已中断')
+
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(start()?.disabled).toBe(true)
+    expect(host.textContent).toContain('连接已中断，恢复后即可新建。')
+
+    listing = Promise.withResolvers()
+    await act(() => useApp.setState({ eventsConnected: true }))
+    expect(start()?.disabled).toBe(true)
+    expect(host.textContent).toContain('正在刷新终端列表…')
+
+    // 重读失败时原因和重试入口也要出现在面板里，页面上的提示被面板遮住。
+    await act(async () => listing!.reject(new Error('读取终端超时')))
+    expect(start()?.disabled).toBe(true)
+    const dialog = start()!.closest('dialog')!
+    expect(dialog.textContent).toContain('读取终端超时')
+    listing = undefined
+    await act(async () => [...dialog.querySelectorAll('button')].find((button) => button.textContent === '重试')!.click())
+    expect(start()?.disabled).toBe(false)
+    expect(host.textContent).not.toContain('正在刷新终端列表…')
+    expect(opens()).toHaveLength(0)
+    await act(async () => start()!.click())
+    expect(opens()).toHaveLength(1)
+    expect(start()).toBeUndefined()
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial, true)

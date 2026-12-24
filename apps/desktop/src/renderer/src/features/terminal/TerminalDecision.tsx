@@ -1,5 +1,5 @@
 import { useQuestionDraft, type QuestionDraftKey } from '../../components/questionDraft'
-import { t, type TerminalDecisionView } from '@qn/codex-client'
+import { t, terminalDecisionId, type TerminalDecisionView } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChatAnswerField, ChatApprovalDetail, ChatQuestionOption, ChatRequestButton, ChatRequestCard } from '../../components/ChatRequestCard'
@@ -31,7 +31,7 @@ function PermissionDetail({ text }: { text: string }) {
 
 export function TerminalDecision(props: Props) {
   // 新面板不能沿用上次的草稿和按键焦点。
-  const key = `${props.decision.revision}:${props.decision.screenSeq}`
+  const key = terminalDecisionId(props.decision)
   if (props.decision.kind === 'permission' && !props.decision.confirm && props.decision.options.length >= 2) {
     return <NumberedTerminalApproval key={key} {...props} />
   }

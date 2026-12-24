@@ -1,7 +1,7 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalChatReadResult } from '../../protocol/src/terminalChat'
 import { createTerminalChat, type TerminalChatState } from './terminalChat'
-import { customAnswerEcho, decisionValueAllowed, terminalDecision } from './terminalDecision'
+import { customAnswerEcho, decisionValueAllowed, terminalDecision, terminalDecisionId } from './terminalDecision'
 import { panelIdentity, readTerminalPanel, withLiveCountdown } from './terminalLive'
 
 const divider = '─'.repeat(46)
@@ -185,6 +185,137 @@ it('CLI 重绘推高帧号时保持同一张卡片，点选前自动补读本帧
   await send
   expect(input).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ decisionSeq: 9, action: 'respond', text: '2' }))
   chat.dispose()
+})
+
+describe('等待回答时终端不停重绘', () => {
+  function mount() {
+    vi.useFakeTimers()
+    const world = { seq: 7, gateSeq: 7, revision: 'r1', lines: question as string[] | null, status: page().status, fail: false, gate: true }
+    const shown: (string | undefined)[] = []
+    let current!: TerminalChatState
+    let parsed = () => {}
+    const input = vi.fn(async (_: { decisionSeq?: number; text?: string }) => ({ revision: world.revision }))
+    const chat = createTerminalChat({
+      input, screenSeq: () => world.seq,
+      subscribeScreen: (listener) => { parsed = listener; return () => {} },
+      read: async () => {
+        if (world.fail) throw new Error('断线')
+        return { ...page(), status: world.status, revision: world.revision,
+          decision: world.gate ? { kind: 'question', seq: world.gateSeq } : undefined }
+      },
+    }, () => world.lines, (next) => {
+      current = next
+      if (next.blocked) shown.push(next.decision ? 'card' : next.panel ? 'raw' : 'none')
+    }, { termId: 'term', sessionId: 's' })
+    chat.start()
+    return { world, shown, input, chat, state: () => current,
+      draw: async (lines: string[] | null = world.lines) => {
+        world.lines = lines
+        world.seq++
+        parsed()
+        await vi.advanceTimersByTimeAsync(20)
+      } }
+  }
+
+  it('首次出现时屏幕已比凭据新，也直接显示卡片', async () => {
+    const { world, shown, chat, state } = mount()
+    world.seq = 9
+    await vi.advanceTimersByTimeAsync(50)
+    expect(state().decision?.kind).toBe('question')
+    expect(shown).not.toContain('raw')
+    chat.dispose()
+  })
+
+  it('屏幕落后于凭据时不据旧画面显示卡片', async () => {
+    const { world, chat, state, draw } = mount()
+    world.seq = 5
+    await vi.advanceTimersByTimeAsync(50)
+    expect(state().decision).toBeUndefined()
+    await draw()
+    await draw()
+    expect(state().decision?.kind).toBe('question')
+    chat.dispose()
+  })
+
+  it('读屏为空、残帧、通知换输入版本和偶尔回读失败时都不退回终端原文，卡片标识不变', async () => {
+    const { world, shown, chat, state, draw } = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    const id = terminalDecisionId(state().decision!)
+    shown.length = 0
+    // 回读时 xterm 还在解析。
+    world.lines = null
+    await vi.advanceTimersByTimeAsync(3000)
+    await draw(question)
+    // 重绘到一半，面板缺少底栏或整个读不出。
+    await draw(question.slice(0, -1))
+    await draw([''])
+    await draw(question)
+    // 空闲通知换了输入版本，圆点又恰好闪烁。
+    world.revision = 'r2'
+    world.gateSeq = world.seq
+    world.seq++
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(state().decision?.revision).toBe('r2')
+    world.fail = true
+    await vi.advanceTimersByTimeAsync(1300)
+    await draw()
+    world.fail = false
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(new Set(shown)).toEqual(new Set(['card']))
+    expect(terminalDecisionId(state().decision!)).toBe(id)
+    chat.dispose()
+  })
+
+  it('一直认不出面板、连续回读失败或提问已结束时撤下卡片', async () => {
+    const stuck = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    await stuck.draw(question.slice(0, -1))
+    expect(stuck.state().decision).toBeDefined()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(stuck.state()).toMatchObject({ decision: undefined, panel: { kind: 'question' } })
+    stuck.chat.dispose()
+
+    const offline = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    offline.world.fail = true
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(offline.state().decision).toBeUndefined()
+    offline.chat.dispose()
+
+    const ended = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    ended.world.status = { state: 'working', source: 'hook' }
+    ended.world.lines = null
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(ended.state().decision).toBeUndefined()
+    ended.chat.dispose()
+  })
+
+  it('点选连续遇到新帧时重新核对，只写出一次；作答后同样内容的提问是新卡片', async () => {
+    const { world, input, chat, state, draw } = mount()
+    await vi.advanceTimersByTimeAsync(50)
+    const card = state().decision!
+    input.mockImplementation(async ({ decisionSeq }) => {
+      if (input.mock.calls.length < 4) world.gateSeq = ++world.seq
+      if (decisionSeq !== world.seq) throw new Error('旧帧')
+      world.revision = 'r2'
+      world.gate = false
+      return { revision: 'r2' }
+    })
+    const sent = chat.respond!(card, '2')
+    await vi.advanceTimersByTimeAsync(500)
+    await sent
+    expect(input.mock.calls.map(([{ decisionSeq }]) => decisionSeq)).toEqual([7, 8, 9, 10])
+    expect(state().error).toBeNull()
+    // CLI 还没画出下一题时保留原卡片，不闪出终端原文。
+    expect(state().decision).toBe(card)
+    world.gate = true
+    world.gateSeq = world.seq + 1
+    await draw()
+    await vi.advanceTimersByTimeAsync(1300)
+    expect(terminalDecisionId(state().decision!)).not.toBe(terminalDecisionId(card))
+    chat.dispose()
+  })
 })
 
 it('审批倒计时逐秒重绘时保持同一张卡片，说明显示当前剩余时间，点选遇到新帧自动重试', async () => {

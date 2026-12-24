@@ -81,6 +81,20 @@
   min-height: 44px;
 }
 
+/* 页内新建终端的等待提示：悬浮在工具栏或聊天顶栏下方，不占布局，也不挡住下面的操作。 */
+.qn-terminal-creating {
+  position: absolute;
+  inset-inline: 12px;
+  top: 52px;
+  z-index: 7;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.qn-terminal-panel[data-chat] > .qn-terminal-creating { top: calc(var(--qn-chat-header-height) + 8px); }
+.qn-terminal-creating > .qn-toast { pointer-events: none; }
+
 /* 终端名兼作会话切换入口，长标题只在剩余空间内截断。 */
 .qn-terminal-picker.qn-button {
   justify-content: flex-start;
@@ -213,6 +227,12 @@
 .qn-terminal-stage > .qn-chat-header {
   margin-top: calc(-1 * var(--qn-top));
   padding-top: calc(6px + var(--qn-top));
+}
+
+/* 顶栏上方有错误提示时不再上移，否则提示会被顶栏盖住。 */
+.qn-terminal-panel[data-chat] > .qn-note ~ .qn-terminal-stage > .qn-chat-header {
+  margin-top: 0;
+  padding-top: 6px;
 }
 
 .qn-terminal-raw {

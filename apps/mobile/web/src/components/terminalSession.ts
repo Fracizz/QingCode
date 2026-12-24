@@ -1,4 +1,4 @@
-import { parseOsc52, terminalChatScreen, t } from '@qn/codex-client'
+import { parseOsc52, TERMINAL_CHAT_MIN_ROWS, terminalChatScreen, t } from '@qn/codex-client'
 import '@xterm/xterm/css/xterm.css'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
@@ -45,6 +45,7 @@ export type TerminalControls = {
   readText: () => string
   screenSeq: () => number
   readScreen: () => string[] | null
+  repaint: () => void
   setInteractive: (interactive: boolean) => void
   write: (text: string) => Promise<boolean>
   sendKey: (value: string) => void
@@ -171,11 +172,16 @@ export function mountTerminal(
   const applyDimensions = (size: { cols: number; rows: number }) => {
     if (size.cols !== terminal.cols || size.rows !== terminal.rows) terminal.resize(size.cols, size.rows)
   }
+  const proposeSize = () => {
+    const next = fit.proposeDimensions()
+    // 聊天盖住终端时，键盘弹出会把终端压得很矮，CLI 画不全输入框，聊天便无法核对。
+    return next && !interactive ? { ...next, rows: Math.max(next.rows, TERMINAL_CHAT_MIN_ROWS) } : next
+  }
   const scheduleFit = () => {
     clearTimeout(fitTimer)
     if (!status.writable || !info.supportsResize) return
     fitTimer = setTimeout(() => {
-      const next = fit.proposeDimensions()
+      const next = proposeSize()
       if (!next || next.cols < 1 || next.rows < 1 || (next.cols === dimensions.cols && next.rows === dimensions.rows)) return
       const current = generation
       void rpc<{ cols: number; rows: number }>('resize', { cols: next.cols, rows: next.rows }).then((result) => {
@@ -454,7 +460,10 @@ export function mountTerminal(
   const api: TerminalControls = {
     focus: () => { if (interactive) terminal.focus() },
     setInteractive: (next) => {
-      interactive = next
+      if (interactive !== next) {
+        interactive = next
+        scheduleFit()
+      }
       // 保留 onData（终端仍需应答 CLI 的协议查询），只隔离原视图的人机输入。
       const focused = document.activeElement
       if (!next && focused instanceof HTMLElement && host.contains(focused)) focused.blur()
@@ -480,6 +489,9 @@ export function mountTerminal(
     readScreen: () => {
       if (disposed || !online || !status.writable || replaying || screenWrites) return null
       return terminalChatScreen(terminal.buffer.active, terminal.rows)
+    },
+    repaint: () => {
+      if (!disposed && online && status.writable && info.supportsResize && !replaying) repaint(generation)
     },
     write: (text) => write(encoder.encode(text)),
     sendKey: (value) => {

@@ -103,6 +103,8 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
   const [seedDrafts, setSeedDrafts] = useState<Record<string, TerminalChatDraft>>({})
   const [loadingList, setLoadingList] = useState(false)
   const [busy, setBusy] = useState(false)
+  // busy 也用于关闭终端，这里单独记录正在新建，含普通终端。
+  const [creating, setCreating] = useState(false)
   // 只跟踪本次创建的终端，接回已有空会话时沿用普通接回提示。
   const [newChatTermId, setNewChatTermId] = useState<string | null>(null)
   // 新建对话的等待从点击时算起，页面加载、创建终端和等 CLI 就绪共用一处等待。
@@ -141,6 +143,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     setBusy(true)
     openingNew.current = opensNewSession(agent)
     openingNewChat.current = agent?.newChat === true
+    setCreating(!agent?.from || !!agent.fork)
     if (agent?.newChat) {
       // 页面带来的新建沿用点击时刻，之后在页内新建时从这次点击算起。
       setNewChatSince(launchClick.current ?? Date.now())
@@ -163,6 +166,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
       setError({ message: friendlyError(error, t('新建项目终端失败')), action: 'open', agent, initialView, seed })
     } finally {
       openingNew.current = openingNewChat.current = false
+      setCreating(false)
       setBusy(false)
     }
   }, [desktopId, project])
@@ -339,6 +343,10 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     return !needle || `${title} ${shell}`.toLocaleLowerCase().includes(needle) ? [{ item, title, shell }] : []
   })
   const canOpen = connected && !busy && !loadingList && list !== null && (!error || error.action === 'open' || error.action === 'close')
+
+  // 新建面板打开后仍可能断线、重连或重读列表。此时选项不可点，在面板里说明原因，恢复后自动可点。
+  const openBlocked = canOpen ? null : !connected ? t('连接已中断，恢复后即可新建。')
+    : busy || loadingList || list === null ? t('正在刷新终端列表…') : null
 
   const fork = selected && canOpen && (!targetState || targetState === 'ready') && agentSettings?.terminalEnabled !== false
     ? terminalForkRequest(selectedAgent, launchable, label(selected, selectedIndex)) : undefined
@@ -521,6 +529,9 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
         </div>
       </Dialog>}
       {sheet === 'new' && <Dialog title={t('新建终端')} onClose={() => setSheet(null)}>
+        {openBlocked
+          ? <p className="mb-2 flex items-center gap-2 text-sm text-qn-muted" role="status"><LoadingIcon size={16} />{openBlocked}</p>
+          : !canOpen && error && <Note message={error.message} tone="error" actionLabel={needsTarget ? t('连接目标') : t('重试')} onAction={retry} />}
         <div className="qn-list-group">
           <button type="button" className="qn-row qn-list-row w-full text-left" disabled={!canOpen} onClick={() => { setSheet(null); void open() }}>
             <TerminalIcon size={18} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
@@ -564,6 +575,10 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
       {error && !((sheet === 'close' || sheet === 'switch') && error.action === 'close') && <Note message={error.message} tone="error" actionLabel={needsTarget ? t('连接目标') : t('重试')} onAction={retry} />}
       {!creatingChat && !creatingFork && list === null && connected && !error && <Loading text={t('正在读取可接回的项目终端…')} />}
       {!creatingChat && (list !== null || creatingFork) && !selected && (busy || (termId === undefined && connected && !error)) && <Loading text={t('正在新建终端…')} />}
+      {/* 页内新建时原终端仍在显示，提示悬浮在上面：占用布局会让原终端跟着调整尺寸并重绘。 */}
+      {!creatingChat && selected && creating && <div className="qn-terminal-creating" role="status">
+        <span className="qn-toast"><LoadingIcon size={16} />{t('正在新建终端…')}</span>
+      </div>}
       {!connected && connectionWarning && <Note message={connectionWarning} tone="warn" />}
       {list?.length === 0 && termId !== undefined && !error && !busy && <div className="grid justify-items-center gap-3 py-5">
         <p className="text-center text-sm text-qn-muted">{t('该项目还没有手机终端。')}</p>

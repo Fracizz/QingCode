@@ -43,7 +43,7 @@ import { terminalSkills, type SkillEntry } from '../claude/skills'
 import type { TermChatQueueSummary, TerminalQueueParams } from '@qn/protocol'
 import { TerminalChatQueue } from './chatQueue'
 import { ClaudeTerminalChat } from './terminalChat'
-import { isTaskClockRedraw } from './chatPanel'
+import { isBulletBlink, isTaskClockRedraw } from './chatPanel'
 import { PROGRAM_STATUS_QUERY_REPLY, ProgramStatusTracker } from './programStatus'
 import { LocalUrlTracker, type LocalUrl } from './urlDetect'
 import {
@@ -710,11 +710,11 @@ export class TerminalManager {
     }
   }
 
-  /** 客户端核对过的那一帧之后，是否只有任务详情里的运行时长在变。 */
-  private onlyTaskClockSince(term: Terminal, seq: number | undefined): seq is number {
+  /** 客户端核对过的那一帧之后，是否只有不改变面板内容的重绘：任务详情里的运行时长，或等待作答时闪烁的圆点。 */
+  private onlyRedrawSince(term: Terminal, seq: number | undefined, harmless: (output: string) => boolean): seq is number {
     if (!seq || seq >= term.buffer.lastSeq) return false
     const { chunks, truncated } = term.buffer.since(seq)
-    return !truncated && isTaskClockRedraw(Buffer.concat(chunks.map(({ data }) => Buffer.from(data, 'base64'))).toString())
+    return !truncated && harmless(Buffer.concat(chunks.map(({ data }) => Buffer.from(data, 'base64'))).toString())
   }
 
   private writeChatInput(params: TerminalChatInputParams) {
@@ -728,7 +728,10 @@ export class TerminalManager {
       if (root?.state === 'blocked' && (root.kind === 'auth' || (root.kind && root.kind !== status?.kind && status?.state === 'blocked'))) {
         throw termError('params', '终端面板已变化，请重新查看')
       }
-      const result = chat.input(params, status, (data) => this.writeInput(term, data, false), term.buffer.lastSeq)
+      // 圆点约每 0.6 秒闪一次，链路往返较慢时核对过的帧总会落后，按最新一帧处理。输入版本仍须一致。
+      const lastSeq = term.buffer.lastSeq
+      const answer = this.onlyRedrawSince(term, params.decisionSeq, isBulletBlink) ? { ...params, decisionSeq: lastSeq } : params
+      const result = chat.input(answer, status, (data) => this.writeInput(term, data, false), lastSeq)
       this.broadcast(term, 'term.chatChanged', { termId: term.id, sessionId: params.sessionId })
       return result
     }
@@ -737,7 +740,7 @@ export class TerminalManager {
     }
     if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt' ||
       isTerminalPanelAction(params.action)) this.flush(term)
-    const seq = params.action === 'taskStop' && this.onlyTaskClockSince(term, params.screenSeq) ? params.screenSeq : term.buffer.lastSeq
+    const seq = params.action === 'taskStop' && this.onlyRedrawSince(term, params.screenSeq, isTaskClockRedraw) ? params.screenSeq : term.buffer.lastSeq
     const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), seq)
     // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
     this.notifyChat(term)

@@ -276,12 +276,116 @@ it('仅就绪且尚未首发的新对话略过缺少转录的提示，保留不�
   expect(state().writable).toBe(false)
   expect(state().notice).toBeNull()
   await vi.advanceTimersByTimeAsync(3000)
-  expect(state().notice).toContain('请到终端检查')
+  expect(state()).toMatchObject({ canAttempt: true, notice: expect.stringContaining('仍可直接发送') })
   page.writable = true
   delete page.newChat
   await vi.advanceTimersByTimeAsync(3000)
   expect(state().notice).toContain('尚未读到对话记录')
   chat.dispose()
+})
+
+describe('终端输入框暂时读不到时仍可发送', () => {
+  // 手机弹出键盘后终端只剩几行，CLI 画不出输入框的下边框。
+  const cropped = ['⏺ 回复', rule, '❯\u00a0']
+  async function setup(first: string[] = cropped) {
+    vi.useFakeTimers()
+    const page: TerminalChatReadResult = { revision: '0', entries: [], after: 'end', writable: true, stashPrompt: true,
+      status: { source: 'hook', state: 'done' } }
+    let frame = first
+    let seq = 1
+    let state!: TerminalChatState
+    const repaintScreen = vi.fn()
+    const input = vi.fn(async (p: TerminalChatInputParams) => {
+      seq++
+      if (p.action === 'stashPrompt') frame = ['draft stashed', ...lines().slice(1)]
+      if (p.action === 'paste') frame = lines(p.text)
+      if (p.action === 'submit') {
+        page.submitted = p.sendId
+        frame = lines()
+      }
+      page.revision += '1'
+      return { revision: page.revision }
+    })
+    const chat = createTerminalChat({ input, read: async () => ({ ...page }), screenSeq: () => seq, repaintScreen },
+      () => frame, (next) => { state = next }, { termId: 't', sessionId: 's' })
+    chat.start()
+    await vi.advanceTimersByTimeAsync(0)
+    return { chat, page, input, repaintScreen, state: () => state, show: (next: string[]) => { frame = next; seq++ },
+      actions: () => input.mock.calls.map(([p]) => p.action) }
+  }
+
+  it('不锁住发送，提示后自动重绘一次，画面恢复后撤下提示', async () => {
+    const f = await setup()
+    expect(f.state()).toMatchObject({ writable: false, canAttempt: true, notice: null })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(f.state().notice).toContain('仍可直接发送')
+    expect(f.repaintScreen).toHaveBeenCalledOnce()
+    f.show(lines())
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(f.state()).toMatchObject({ writable: true, canAttempt: false, notice: null })
+    f.chat.dispose()
+  })
+
+  it('点击发送时重绘终端，读到输入框后照常发出', async () => {
+    const f = await setup()
+    f.repaintScreen.mockImplementation(() => { setTimeout(() => f.show(lines()), 800) })
+    const sent = f.chat.send('按推荐实施')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await sent).toBe(true)
+    expect(f.actions()).toEqual(['paste', 'submit'])
+    f.chat.dispose()
+  })
+
+  it('恢复后才看到终端草稿时先由 CLI 暂存', async () => {
+    const f = await setup()
+    f.repaintScreen.mockImplementation(() => f.show(lines('手写草稿')))
+    const sent = f.chat.send('按推荐实施')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await sent).toBe(true)
+    expect(f.actions()).toEqual(['stashPrompt', 'paste', 'submit'])
+    f.chat.dispose()
+  })
+
+  it('始终读不到时不写入终端，说明原因并可再次点击', async () => {
+    const f = await setup()
+    const sent = f.chat.send('按推荐实施')
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(await sent).toBe(false)
+    expect(f.input).not.toHaveBeenCalled()
+    expect(f.state()).toMatchObject({ canAttempt: true, error: expect.stringContaining('可以再次点击发送') })
+    f.show(lines())
+    const again = f.chat.send('按推荐实施')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(await again).toBe(true)
+    expect(f.state().error).toBeNull()
+    f.chat.dispose()
+  })
+
+  it('目标暂不接受输入时等它释放后继续发送', async () => {
+    const f = await setup(lines())
+    f.page.writable = false
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(f.state()).toMatchObject({ writable: false, canAttempt: true })
+    const sent = f.chat.send('按推荐实施')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.input).not.toHaveBeenCalled()
+    f.page.writable = true
+    f.page.revision = 'released'
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await sent).toBe(true)
+    f.chat.dispose()
+  })
+
+  it('停在菜单时立即说明，不等待也不写入', async () => {
+    const f = await setup([rule, ' Pick one', ' ❯ 1. A', '   2. B', ' Enter to select · Esc to cancel'])
+    // 菜单被当作待处理面板时按钮由审批卡片接管，这里只核对控制器不会写入。
+    const sent = f.chat.send('按推荐实施')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await sent).toBe(false)
+    expect(f.input).not.toHaveBeenCalled()
+    expect(f.repaintScreen).not.toHaveBeenCalled()
+    f.chat.dispose()
+  })
 })
 
 it('CLI 启动中尚无 Hook 时显示启动中而非到终端检查，就绪后恢复输入；超过宽限仍未就绪再提示', async () => {
@@ -676,11 +780,14 @@ describe('Claude 终端手写草稿和聊天分别发送', () => {
     } else {
       expect(state.writable).toBe(false)
       if (scenario === '正常') expect(state).toMatchObject({ canStashPrompt: true, notice: null })
-      expect(await chat.send('/model opus')).toBe(false)
+      const command = chat.send('/model opus')
+      if (scenario === '另一端粘贴中') await vi.advanceTimersByTimeAsync(20_000)
+      expect(await command).toBe(false)
       expect(await chat.setPermissionMode?.('plan')).toBe(false)
     }
     const sent = chat.send(message)
-    await vi.advanceTimersByTimeAsync(4100)
+    // 另一端粘贴中会先等目标释放，超时才说明没有发出。
+    await vi.advanceTimersByTimeAsync(scenario === '另一端粘贴中' ? 20_000 : 4100)
     const success = ['正常', '刚输入', '同文'].includes(scenario)
     expect(await sent).toBe(success)
     const actions = input.mock.calls.map(([p]) => p.action)
@@ -2307,8 +2414,13 @@ describe('Claude 终端聊天失败重发', () => {
     await vi.advanceTimersByTimeAsync(1300)
     expect(input).toHaveBeenCalledOnce()
     expect(state.writable).toBe(false)
-    expect(await chat.send(text + '改')).toBe(false)
-    expect(await chat.send(text, ['/tmp/image.png'])).toBe(false)
+    // 目标不接受输入时先等它释放，超时后不写入任何内容。
+    const refused = async (sent: Promise<boolean>) => {
+      await vi.advanceTimersByTimeAsync(state.resumeText === undefined ? 20_000 : 0)
+      expect(await sent).toBe(false)
+    }
+    await refused(chat.send(text + '改'))
+    await refused(chat.send(text, ['/tmp/image.png']))
     if (scenario === '原窗口' || scenario === '重新打开') {
       expect(state.resumeText).toBe(text)
       const sent = chat.send(text)
@@ -2326,7 +2438,7 @@ describe('Claude 终端聊天失败重发', () => {
       expect(input).toHaveBeenCalledOnce()
     } else {
       expect(state.resumeText).toBeUndefined()
-      expect(await chat.send(text)).toBe(false)
+      await refused(chat.send(text))
       expect(input).toHaveBeenCalledOnce()
     }
     chat.dispose()

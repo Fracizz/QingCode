@@ -29,6 +29,14 @@ export function isTaskClockRedraw(output: string): boolean {
   return /^[\d hms]*$/u.test(output.replace(/\x1b\[(?:[\d;]*[A-Hfdm]|\?\d+[hl])|[\b\r\n]/gu, ''))
 }
 
+/**
+ * 等待审批或回答时，CLI 仍让正文前的圆点不停闪烁。只有移动光标、配色和这个圆点的输出不改变面板，
+ * 客户端看到的仍是同一张。清行、清屏、连续空格（可能擦掉文字）、选中标记或其他文字都不算。
+ */
+export function isBulletBlink(output: string): boolean {
+  return !/ {3}/u.test(output) && /^[ ●⏺]*$/u.test(output.replace(/\x1b\[(?:[\d;]*[A-Hfm]|\?(?:25|2026)[hl])|\r/gu, ''))
+}
+
 /** CLI 面板的上边框，输入框和消息正文不使用这个字符画线。 */
 const PANEL_BORDER = '▔'.repeat(8)
 

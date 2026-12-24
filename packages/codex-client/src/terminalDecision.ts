@@ -6,6 +6,8 @@ import { matchesPromptBody, panelIdentity, type TerminalPanel } from './terminal
 import { claudeTrustMenu } from './terminalTrust'
 
 export type TerminalDecisionView = {
+  /** 界面用的卡片标识。同一张面板只是输入版本变化时沿用，草稿、展开状态和滚动位置不丢。 */
+  id?: string
   revision: string
   screenSeq?: number
   /** plan 为计划审批，menu 为 CLI 自行弹出的选择菜单。 */
@@ -27,6 +29,11 @@ export type TerminalDecisionView = {
   review?: boolean
   confirm?: string
   cancel?: string
+}
+
+/** 同一张卡片的稳定标识，换题、换面板时才变化。 */
+export function terminalDecisionId({ id, revision, screenSeq }: Pick<TerminalDecisionView, 'id' | 'revision' | 'screenSeq'>): string {
+  return id ?? `${revision}:${screenSeq}`
 }
 
 const customPlaceholder = 'Type something else'

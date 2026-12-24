@@ -231,8 +231,8 @@ export async function terminalSkillEntries(cwd: string, configDir?: string, agen
 }
 
 export async function terminalSkills(cwd: string, configDir?: string, agentsSkills: readonly SkillEntry[] = []): Promise<TerminalChatSkill[]> {
-  return (await terminalSkillEntries(cwd, configDir, agentsSkills)).map(({ name, description, scope, argumentHint, modelInvocable }) => ({
-    name, description, scope, ...(argumentHint ? { argumentHint } : {}), multilineArgs: true as const,
+  return (await terminalSkillEntries(cwd, configDir, agentsSkills)).map(({ name, description, scope, path, argumentHint, modelInvocable }) => ({
+    name, description, scope, path, ...(argumentHint ? { argumentHint } : {}), multilineArgs: true as const,
     modelInvocable: modelInvocable !== false,
   }))
 }

@@ -10,7 +10,7 @@ import {
   basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
-  takeTerminalDraft, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
+  takeTerminalDraft, terminalDecisionId, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
 import { PanelRightOpen, SlidersHorizontal, SquareTerminal } from 'lucide-react'
@@ -54,7 +54,6 @@ import { useDeliveryFits } from '../turnDelivery/useDeliveryFits'
 import { useReviewSync } from '../turnDelivery/useReviewSync'
 import { terminalConversationDelivery } from './terminalDelivery'
 import { useTerminalBackgroundTasks } from './useTerminalBackgroundTasks'
-import { buildAnnotatedMessage } from '../../lib/annotations'
 import { readImage } from '../../lib/attachmentIo'
 import { attachmentsBlocking, uniqueImageName, type FileAttachment, type ImageAttachment, type SlashItem } from '../../lib/attachments'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../../lib/layout'
@@ -98,9 +97,12 @@ type Props = {
   focused: boolean
   ready: boolean
   ptyWritable: boolean
+  /** 正在接回终端。暂时不可写，但屏幕和状态很快恢复，已显示的审批与提问卡片不撤下。 */
+  attaching?: boolean
   screen: () => string[] | null
   screenSeq: () => number
   subscribeScreen?: TerminalChatRpc['subscribeScreen']
+  repaintScreen?: TerminalChatRpc['repaintScreen']
   onShowTerminal: () => void
   onHandleHere?: () => void
   temporaryTerminal?: boolean
@@ -122,7 +124,7 @@ type Props = {
 const appliedSeeds = new WeakSet<TerminalSideSeed>()
 
 export function TerminalChatPane({
-  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, screen, screenSeq, subscribeScreen, onShowTerminal,
+  agent, targetId, info, sessionId, projectCwd, visible, focused, ready, ptyWritable, attaching = false, screen, screenSeq, subscribeScreen, repaintScreen, onShowTerminal,
   onHandleHere, temporaryTerminal, status, header, welcome, seed, sideChat = false, compact = false, toolsHost, launch, onLaunchSettled,
 }: Props) {
   const { termId } = info
@@ -293,6 +295,7 @@ export function TerminalChatPane({
     const rpc: TerminalChatRpc = {
       screenSeq,
       subscribeScreen,
+      repaintScreen,
       subscribe: (receive) => on('server.evt', (event) => {
         if (event.targetId === targetId && event.name.startsWith('term.')) receive(event.name, event.payload)
       }),
@@ -327,7 +330,7 @@ export function TerminalChatPane({
       chat.dispose()
       release()
     }
-  }, [targetId, termId, sessionId, draftKey, screen, screenSeq, subscribeScreen])
+  }, [targetId, termId, sessionId, draftKey, screen, screenSeq, subscribeScreen, repaintScreen])
 
   useEffect(() => {
     // 停止、切换权限等操作断线即放弃，迅速重连也不补发剩余按键。只有普通消息和技能会等重连后核对再继续。
@@ -364,9 +367,9 @@ export function TerminalChatPane({
   }, [editingIndex, focused, visible])
   const writable = !!(connected && state?.writable && !state.blocked && !state.sending)
   // 只有原样恢复的草稿可以补发回车，快捷操作、切档和新消息仍要求空提示符。
-  const resumeDraft = state?.resumeText === undefined ? null : terminalChatMessage(text, attachments, state.skills)
+  const resumeDraft = state?.resumeText === undefined ? null : terminalChatMessage(text, attachments, state.skills, annotations)
   const canResume = connected && !state?.blocked && !state?.sending && !state?.working && !!resumeDraft &&
-    canResumeTerminalDraft(state, annotations.length ? buildAnnotatedMessage(annotations, resumeDraft.text) : resumeDraft.text, resumeDraft.images)
+    canResumeTerminalDraft(state, resumeDraft.text, resumeDraft.images)
   const revisionScope = JSON.stringify(['terminal', targetId, termId, sessionId])
   const history = useTerminalHistory({
     state, controller, pending: submitting, enabled: visible && ready && ptyWritable,
@@ -379,7 +382,7 @@ export function TerminalChatPane({
   }), [history])
   // 用户在 QingCode 选了不信任的项目，不在聊天里提供 Claude 的信任选项。
   const untrusted = useCwdUntrusted(targetId, projectCwd || cwd)
-  const decision = visible && ready && ptyWritable && !(untrusted && state?.decision?.trust) ? state?.decision : undefined
+  const decision = visible && ready && (ptyWritable || attaching) && !(untrusted && state?.decision?.trust) ? state?.decision : undefined
   const waitingForUser = !decision && (state?.blocked || state?.panel?.kind === 'permission' || state?.panel?.kind === 'question')
   const forkTitle = useCallback(() => threadListFor(useCodex.getState(), targetId, projectCwd || cwd)?.threads
     .find((thread) => thread.id === sessionId && thread.agent === agent)?.title, [targetId, projectCwd, cwd, sessionId, agent])
@@ -428,8 +431,8 @@ export function TerminalChatPane({
   const pending = attachmentsBlocking(attachments)
   // 以 `/目录/文件` 开头的正文是普通消息，CLI 不会当成命令。
   const directive = isTerminalDirective(text, state?.pathMessages)
-  const slashDraft = directive && text.trimStart().startsWith('/') && !annotations.length
-  // 正文中段也能补全技能名。带引用时，开头的命令无法提交，不提供补全。
+  const slashDraft = directive && text.trimStart().startsWith('/')
+  // 正文中段也能补全技能名。
   const completeSkill = (!directive || slashDraft) && canCompleteTerminalSkill(text, state?.pathMessages)
   // 编辑稿也可能是技能调用，重发前同样要拿到当前 PTY 的技能列表。
   const revisionSlash = useRevisionSlashDraft(revisionScope)
@@ -440,17 +443,21 @@ export function TerminalChatPane({
   // 开头和正文中段的已知 /技能名 都显示为标签，Shell 命令和无法提交的命令除外。
   const styleSkills = !directive || slashDraft
   const knownSkills = useMemo(() => styleSkills
-    ? state?.skills?.map(({ name }) => ({ name, path: '' })) ?? [] : [], [styleSkills, state?.skills])
-  // 技能可以带附件，其他命令不行。
+    ? state?.skills?.map(({ name, path = '' }) => ({ name, path })) ?? [] : [], [styleSkills, state?.skills])
+  // 技能可以带附件和注释，其他命令不行。
+  const skillBody = (text: string, skills = state?.skills) => terminalSkillBody(text, attachments, skills, annotations)
   const supportsCommand = (text: string, skills = state?.skills) => !!localCommand(text) ||
     (!attachments.length && isTerminalComposerCommand(text.trim(), state)) ||
-    (!annotations.length && terminalSkillBody(text, attachments, skills) !== undefined)
+    skillBody(text, skills) !== undefined
   const unsupported = directive && !supportsCommand(text)
   // 终端留有草稿时，普通消息、技能和压缩由 CLI 先暂存草稿再提交，其他命令仍要求空输入框。
   const stashReady = connected && state?.canStashPrompt && !state.sending && !state.blocked && !state.working
   const stashCommand = (text: string, skills = state?.skills) => (!attachments.length && isTerminalCompactCommand(text)) ||
-    terminalSkillBody(text, attachments, skills) !== undefined
+    skillBody(text, skills) !== undefined
   const canStash = stashReady && !unsupported && (!slashDraft || stashCommand(text))
+  // 暂时读不到输入框也允许点发送，由控制器自动恢复并重新核对，发不出时说明原因并保留草稿。
+  const attemptReady = connected && state?.canAttempt && !state.sending && !state.blocked && !state.working
+  const canAttempt = attemptReady && !unsupported
   const canCommand = writable && !state?.working
   // CLI 画在输入框下方的原生提示，排在目标状态之前，与终端里的位置一致。
   const hints = state?.inputHints?.length ? state.inputHints.join(' · ') : null
@@ -548,7 +555,7 @@ export function TerminalChatPane({
 
   const sendCommand = async (text: string, skills = state?.skills, onSent?: () => void) => {
     const skill = isTerminalChatSkill(text, skills)
-    if ((!canCommand && !(stashReady && (skill || stashCommand(text)))) || submitting.current) return false
+    if ((!canCommand && !attemptReady && !(stashReady && (skill || stashCommand(text)))) || submitting.current) return false
     submitting.current = true
     // 技能与普通消息一致：立即移出输入框，由消息流里的待发送气泡展示进度；未发出时放回空输入框。
     const pendingDraft = skill
@@ -591,17 +598,17 @@ export function TerminalChatPane({
   }
 
   const canQueueBody = (body: string, images: string[]) => isQueueMessage(body, images, {
-    allowSkill: state?.queueSkills && !annotations.length && isTerminalChatSkill(body, state.skills),
+    allowSkill: state?.queueSkills && isTerminalChatSkill(body, state.skills),
     allowCompact: state?.queueCompact && !attachments.length && !annotations.length,
     pathMessages: !!state?.pathMessages,
   })
-  const queuedDraft = state?.canQueue && terminalChatMessage(text, attachments, state.skills)
+  const queuedDraft = state?.canQueue && terminalChatMessage(text, attachments, state.skills, annotations)
   const canQueue = !!(connected && queuedDraft && !state?.queueUnverified && !state?.queueBusy && !state?.sending && !pending &&
-    canQueueBody(annotations.length ? buildAnnotatedMessage(annotations, queuedDraft.text) : queuedDraft.text, queuedDraft.images))
+    canQueueBody(queuedDraft.text, queuedDraft.images))
   const liveText = canQueue && writable && !attachments.length && !annotations.length && isTerminalLiveText(text, state?.pathMessages)
   const canSteer = liveText && !!state?.canSteer
   // 技能只能插入：中断后单独提交，不能写进当前轮。
-  const liveSkill = canQueue && writable && !annotations.length && terminalSkillBody(text, attachments, state?.skills) !== undefined
+  const liveSkill = canQueue && writable && skillBody(text) !== undefined
   const canInsert = (liveText || liveSkill) && !!state?.canInsert
 
   const sendDuringTurn = async (value: string, mode: 'queue' | 'steer' | 'insert') => {
@@ -609,9 +616,9 @@ export function TerminalChatPane({
     if (!chat || !canQueue || !state?.working || submitting.current || document.hidden) return false
     if (mode === 'steer' && !canSteer || mode === 'insert' && !canInsert) return false
     const original = draftRef.current
-    const message = terminalChatMessage(value, attachments, state.skills)
+    const message = terminalChatMessage(value, attachments, state.skills, annotations)
     if (!message) return false
-    const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
+    const body = message.text
     if (!canQueueBody(body, message.images)) return false
     const pendingDraft = mode === 'queue' ? undefined : takeTerminalDraft(original, { text: '', attachments: [] }, setDraft)
     const clear = () => {
@@ -651,7 +658,7 @@ export function TerminalChatPane({
       if (submitting.current) return false
       // 技能列表可能还没读到或已过期。先重读再判断，避免把可用的技能当成未知命令。
       const chat = controller.current
-      if (text.trimStart().startsWith('/') && !annotations.length) {
+      if (slashDraft) {
         submitting.current = true
         try {
           skills = await chat?.loadSkills?.()
@@ -668,16 +675,16 @@ export function TerminalChatPane({
       }
     }
     if (state?.working) return sendDuringTurn(value, mode === 'immediate' ? 'insert' : mode)
-    const stashSkill = unsupported && stashReady && stashCommand(value, skills)
-    if ((!writable && !stashSkill && ((!canResume && !canStash) || value !== text)) || pending || submitting.current) return false
-    const skill = annotations.length ? undefined : terminalSkillBody(value, attachments, skills)
+    const stashSkill = unsupported && (stashReady || attemptReady) && stashCommand(value, skills)
+    if ((!writable && !stashSkill && ((!canResume && !canStash && !canAttempt) || value !== text)) || pending || submitting.current) return false
+    const skill = skillBody(value, skills)
     if (skill !== undefined || (!attachments.length && supportsCommand(value, skills))) {
       if (!await sendCommand(skill ?? value, skills, recordAttachments)) return false
       setDraft((current) => current.text === input ? { ...current, text: '' } : current)
       return true
     }
     const sentDraft = draftRef.current
-    const message = terminalChatMessage(value, attachments)
+    const message = terminalChatMessage(value, attachments, undefined, annotations)
     if (!message || isTerminalDirective(message.text, state?.pathMessages)) return false
     submitting.current = true
     let sent = false
@@ -686,8 +693,6 @@ export function TerminalChatPane({
     const pendingDraft = takeTerminalDraft(sentDraft, { text: '', attachments: [] }, setDraft)
     try {
       await run(async (chat) => {
-        // 先展开草稿里的附件，再拼引用，避免把引文中的同名标签也展开成路径。
-        const body = annotations.length ? buildAnnotatedMessage(annotations, message.text) : message.text
         // 切走对话后控制器仍会短暂对账，确认送达时同样清除已写回该会话的原稿。
         const onLateConfirmation = () => {
           recordAttachments()
@@ -696,8 +701,8 @@ export function TerminalChatPane({
         const previews = displayAttachments.flatMap((item) => item.targetPath && isImagePath(item.targetPath)
           ? [item.kind === 'image' ? item.dataUrl : item.targetPath] : [])
         const sending = previews.length
-          ? chat.send(body, message.images, onLateConfirmation, previews)
-          : chat.send(body, message.images.length ? message.images : undefined, onLateConfirmation)
+          ? chat.send(message.text, message.images, onLateConfirmation, previews)
+          : chat.send(message.text, message.images.length ? message.images : undefined, onLateConfirmation)
         if (!await sending) return
         // 延迟回执仍由 onLateConfirmation 按同一份草稿清除。
         delivered = true
@@ -745,15 +750,18 @@ export function TerminalChatPane({
   const subagentLauncher = !!subagents.length && <MessageFileContext.Provider value={context}><SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
     renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} /></MessageFileContext.Provider>
-  const pendingCard = decision && { key: decision.revision, label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
+  const pendingCard = decision && { key: terminalDecisionId(decision), label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
+  const respond = (value: string) => {
+    if (decision && ptyWritable) void controller.current?.respond?.(decision, value)
+  }
   const question = useTerminalQuestion({
     scope: JSON.stringify([targetId, info.termId, info.startedAt, sessionId]), decision, state, width,
     latest: scrollToBottom, onTerminal: onShowTerminal,
-    respond: (value) => { if (decision) void controller.current?.respond?.(decision, value) },
+    respond,
   })
   const live = question?.record ?? (ready && <TerminalLive state={state}
     onCloseSide={visible && ptyWritable ? () => void controller.current?.closeSideQuestion?.() : undefined}
-    onRespond={decision ? (value) => void controller.current?.respond?.(decision, value) : undefined}
+    onRespond={decision && respond}
     onTerminal={onShowTerminal}><TurnProgress
       command={showsRunningCommand(reading.visibleFlow) ? undefined : progress?.command} since={visible ? progress?.since : undefined} /></TerminalLive>)
   const tools = visible && <>
@@ -773,7 +781,7 @@ export function TerminalChatPane({
     : state?.working || submittingId || terminalThreadStatus(terminalStatus, true) === 'running' ? 'running'
       : terminalStatus?.state === 'error' ? 'failed' : null
   // 能在聊天里作答时定位到对应卡片，其余情况与输入框上方的提示一样交给终端处理。
-  const attention = decision ? [{ key: decision.revision, title: decision.title, question: isTerminalQuestion(decision) }]
+  const attention = decision ? [{ key: terminalDecisionId(decision), title: decision.title, question: isTerminalQuestion(decision) }]
     : waitingForUser ? [{ key: 'terminal', title: t('终端正在等待审批或回答。'), question: state?.panel?.kind === 'question' || state?.panel?.kind === 'menu' }] : []
   const deliveryCard = showDeliveryCard && <TurnDeliveryCard key={sessionId} chat={{ targetId, agent, threadId: sessionId }}
     view={delivery.view} delivery={summary} cwd={cwd} turnError={delivery.error?.text} attention={attention}
@@ -866,7 +874,7 @@ export function TerminalChatPane({
             }),
           } : {
             attachments: displayAttachments, imageSupport: { allowed: true, reason: null },
-            blockedReason: pending ?? (!unsupported && !writable && !canQueue && !canResume && !canStash
+            blockedReason: pending ?? (!unsupported && !writable && !canQueue && !canResume && !canStash && !canAttempt
               ? t('请到终端检查提示或未发送的输入。') : null),
             onAddFiles: ready ? addFiles : undefined,
             // 草稿附件只有目标路径，这里只接收从消息或主聊草稿复制来的原文件。

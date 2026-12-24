@@ -696,10 +696,13 @@
   transform: rotate(180deg);
 }
 
-.qn-list-row:active,
+.qn-list-row:active:not(:disabled),
 .qn-row-trigger:active {
   background: var(--qn-press);
 }
+
+/* 整行按钮不可用时变淡，避免看起来可点、点了却没有反应。 */
+button.qn-list-row:disabled > * { opacity: 0.45; }
 
 .qn-thread-swipe {
   position: relative;

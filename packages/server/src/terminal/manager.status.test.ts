@@ -928,8 +928,8 @@ describe('Claude 状态 Hook', () => {
       expect(() => manager.chatInput(input)).toThrow()
       const list = await manager.chatRead({ ...binding, includeSkills: true })
       expect(list.skills).toEqual([
-        { name: 'personal', scope: 'user', description: 'test', multilineArgs: true, modelInvocable: true },
-        { name: 'qn-package', scope: 'repo', description: 'test', argumentHint: '[target]', multilineArgs: true, modelInvocable: false },
+        { name: 'personal', scope: 'user', description: 'test', path: path.join(config, 'skills', 'personal', 'SKILL.md'), multilineArgs: true, modelInvocable: true },
+        { name: 'qn-package', scope: 'repo', description: 'test', path: path.join(repo, 'skills', 'qn-package', 'SKILL.md'), argumentHint: '[target]', multilineArgs: true, modelInvocable: false },
       ])
       for (const text of ['/login', '/hidden', '/unknown', '/qn-package /logout', '/qn-package\n/login', '/qn-package\x1b', '/model']) {
         expect(() => manager.chatInput({ ...input, text })).toThrow()
@@ -1141,6 +1141,39 @@ describe('Claude 状态 Hook', () => {
     expect((await read()).decision).toBeUndefined()
     expect(pty.written).toEqual(['2', '1'])
     manager.shutdown()
+  })
+
+  it.each([
+    ['只有圆点在闪烁', ['\x1b[37m\x1b[2m\r●', '\x1b[m\r ', '\x1b[?25l\x1b[m\x1b[37m\x1b[2m\x1b[16;1H●\x1b[26;3H\x1b[?25h'], true],
+    ['选中项已移动', ['\x1b[m\r ', '\x1b[4;3H❯'], false],
+    ['面板已清除', ['\r●', '\x1b[12;1H\x1b[J'], false],
+    ['文字被擦掉', ['\x1b[4;3H      '], false],
+  ])('核对提问卡片后%s时，按面板是否改变决定能否作答，同一次回答不会写出两次', async (_, redraws, accepted) => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager()
+    try {
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+      const pty = ptys[0]!
+      handlers[0]!({ name: 'SessionStart', sessionId })
+      handlers[0]!({ name: 'PreToolUse', sessionId, toolName: 'AskUserQuestion' })
+      const draw = async (data: string) => {
+        pty.emitData(data)
+        await vi.advanceTimersByTimeAsync(20)
+      }
+      await draw('Ask · 水果')
+      const read = () => manager.chatRead({ termId, sessionId })
+      const page = await read()
+      const p = { termId, sessionId, action: 'respond' as const, sendId: 'one', revision: page.revision, decisionSeq: page.decision!.seq, text: '2' }
+      for (const data of redraws) await draw(data)
+      expect((await read()).decision!.seq).toBe(p.decisionSeq + redraws.length)
+      if (accepted) manager.chatInput(p)
+      expect(() => manager.chatInput(p)).toThrow()
+      expect(pty.written).toEqual(accepted ? ['2'] : [])
+      // 作答后没有新画面就不再提供凭据。
+      if (accepted) expect((await read()).decision).toBeUndefined()
+    } finally {
+      manager.shutdown()
+    }
   })
 
   it('恢复方式菜单早于会话确认也可作答，其他聊天输入仍被拒绝，会话确认后菜单保持到作答', async () => {

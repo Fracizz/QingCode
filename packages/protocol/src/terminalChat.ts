@@ -48,6 +48,8 @@ export type TerminalChatSkill = {
   name: string
   description: string
   scope: 'user' | 'repo'
+  /** 目标机上的技能文件，供输入框里的技能标签点击打开。旧服务不提供此项。 */
+  path?: string
   argumentHint?: string
   /** 目标会把技能名与参数分开粘贴，参数可以换行。旧服务只接受单行参数。 */
   multilineArgs?: true

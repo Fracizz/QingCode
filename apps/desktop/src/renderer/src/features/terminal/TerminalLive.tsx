@@ -1,4 +1,4 @@
-import { t, withLiveCountdown, type TerminalChatState } from '@qn/codex-client'
+import { t, terminalDecisionId, withLiveCountdown, type TerminalChatState } from '@qn/codex-client'
 import { SquareTerminal } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { LoadingIcon } from '../../components/LoadingIcon'
@@ -28,6 +28,20 @@ export function TerminalHistoryLoading() {
   return <div className="qn-terminal-history-loading" role="status">
     <LoadingIcon size={14} aria-hidden />{t('正在读取聊天记录…')}
   </div>
+}
+
+/** 条件刚成立时为 true，持续超过等待时长后转为 false。用来给马上会到的内容留出时间。 */
+export function useBriefly(active: boolean, ms = 1200): boolean {
+  const [expired, setExpired] = useState(false)
+  useEffect(() => {
+    if (!active) return
+    const timer = setTimeout(() => setExpired(true), ms)
+    return () => {
+      clearTimeout(timer)
+      setExpired(false)
+    }
+  }, [active, ms])
+  return active && !expired
 }
 
 /** 两端共享的瞬时内容，不写入会话历史，也不参与搜索。 */
@@ -88,7 +102,7 @@ export function useTerminalQuestion({ scope, decision, mobile, width, latest, re
   state: TerminalChatState | null
 }) {
   const [collapsedAt, collapse] = useState<string>()
-  const key = decision?.kind === 'question' ? JSON.stringify([scope, decision.revision, decision.screenSeq]) : undefined
+  const key = decision?.kind === 'question' ? JSON.stringify([scope, terminalDecisionId(decision)]) : undefined
   useEffect(() => {
     if (key) discardResolvedDrafts(scope, [key])
   }, [scope, key])

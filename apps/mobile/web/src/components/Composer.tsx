@@ -188,7 +188,7 @@ export function Composer({
   const terminalSkills = terminal?.state?.skills
   const styleTerminalSkills = !!terminalSkills?.length && !/^[\s\p{Cf}]*!/u.test(text)
   const styledSkills = useMemo(() => styleTerminalSkills && terminalSkills
-    ? [...knownSkills, ...terminalSkills.map(({ name, description, scope }) => ({ name, description, scope, path: '' }))]
+    ? [...knownSkills, ...terminalSkills.map(({ name, description, scope, path = '' }) => ({ name, description, scope, path }))]
     : knownSkills, [knownSkills, styleTerminalSkills, terminalSkills])
   const tokenParts = useMemo(() => splitComposerTokens(text, imagePattern, styledSkills), [text, imagePattern, styledSkills])
   const highlightTokens = tokenParts.some((part) => part.kind !== 'text')
