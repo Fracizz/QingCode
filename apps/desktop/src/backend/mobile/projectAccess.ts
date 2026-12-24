@@ -116,6 +116,26 @@ function projectScope(projects: unknown, targetId: string, requested: string): {
   return scope
 }
 
+/**
+ * 技能多在用户目录里，不属于任何项目。只放行技能目录中的说明文件，并以其所在目录为根，
+ * 目标机照常检查链接和凭据文件，同目录的其他内容仍不可读。
+ */
+function skillScope(requested: string): { root: string; path: string } | undefined {
+  const windows = pathStyle(requested) === 'windows'
+  const paths = windows ? path.win32 : path.posix
+  const absolute = paths.normalize(requested)
+  if (!paths.isAbsolute(absolute)) return
+  const parts = (windows ? absolute.toLowerCase() : absolute).split(paths.sep)
+  const file = parts.pop()!
+  const skill = file.toLowerCase() === 'skill.md' && parts.includes('skills')
+  // Claude 的斜杠命令和 pi 的单文件技能也在技能列表里，文件名不固定，限定在 Agent 自己的目录下。
+  const agentDir = parts.findIndex((part) => /^\.(?:claude|codex|agents|pi)$/.test(part))
+  const command = file.endsWith('.md') && agentDir >= 0 &&
+    parts.slice(agentDir + 1).some((part) => part === 'skills' || part === 'commands')
+  if (!skill && !command) return
+  return { root: paths.dirname(absolute), path: paths.basename(absolute) }
+}
+
 export async function mobileProjectPreview(
   invoke: (method: string, params: unknown) => Promise<unknown>,
   raw: RecordValue,
@@ -136,7 +156,8 @@ export async function mobileProjectPreview(
     return isRecord(result) ? { ...result, path: requested } : result
   }
   const projects = await invoke('projects.list', { targetId })
-  const scope = projectScope(projects, targetId, requested)
+  const project = projectScope(projects, targetId, requested)
+  const scope = project ?? (params.encoding === 'base64' ? undefined : skillScope(requested))
   const request = (method: string, params: RecordValue) => invoke('server.req', { targetId, method, params })
   if (!scope) {
     // 手机的看图页本来就用 base64 请求整张图，旧客户端也能通过这条路径打开。
@@ -168,7 +189,7 @@ export async function mobileProjectPreview(
     return await preview(scope, requested)
   } catch (error) {
     // 旧客户端不会更新显示路径，只有声明支持的客户端才到其他工作区查找。
-    if (params.searchWorktrees !== true || !(error instanceof RouterError) || error.code !== 'not_found') throw error
+    if (!project || params.searchWorktrees !== true || !(error instanceof RouterError) || error.code !== 'not_found') throw error
     const located = await request('git.worktree.locate', { path: requested }).catch(() => null)
     if (!isRecord(located) || typeof located.path !== 'string') throw error
     const other = projectScope(projects, targetId, located.path)

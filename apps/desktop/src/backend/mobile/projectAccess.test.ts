@@ -147,3 +147,27 @@ it('项目中没有该文件时读取同仓库其他工作区，范围仍限于�
   await expect(read(projects)).rejects.toMatchObject({ code: 'not_found' })
   await expect(read(projects.slice(0, 1), true)).rejects.toMatchObject({ code: 'forbidden', message: expect.stringContaining('D:\\repo-go') })
 })
+
+it('项目外只放行技能目录中的说明文件', async () => {
+  const invoke = vi.fn(async (method: string, _params: unknown): Promise<unknown> => method === 'projects.list'
+    ? [{ id: 'one', targetId: 'local', path: '/saved' }] : { content: '# skill' })
+  const preview = (path: string, extra = {}) => mobileProjectPreview(invoke, { targetId: 'local', params: { path, ...extra } })
+  for (const [path, root, file] of [
+    ['C:\\Users\\me\\.claude\\skills\\commit-push\\SKILL.md', 'C:\\Users\\me\\.claude\\skills\\commit-push', 'SKILL.md'],
+    ['/home/me/.codex/skills/.system/plan/SKILL.md', '/home/me/.codex/skills/.system/plan', 'SKILL.md'],
+    ['/opt/claude-config/skills/a/SKILL.md', '/opt/claude-config/skills/a', 'SKILL.md'],
+    ['/home/me/.claude/commands/git/sync.md', '/home/me/.claude/commands/git', 'sync.md'],
+  ] as const) {
+    await expect(preview(path)).resolves.toEqual({ path, content: '# skill' })
+    expect(invoke).toHaveBeenLastCalledWith('server.req', {
+      targetId: 'local', method: 'fs.project.preview', params: { root, path: file },
+    })
+  }
+  invoke.mockClear()
+  for (const path of [
+    '/home/me/.claude/settings.json', '/home/me/.claude/CLAUDE.md', '/home/me/.claude/skills/a/key.txt',
+    '/home/me/.claude/skills/../projects/note.md', '/home/me/skills/note.md', '/home/me/SKILL.md', '.claude/skills/a/SKILL.md',
+  ]) await expect(preview(path)).rejects.toMatchObject({ code: 'forbidden' })
+  await expect(preview('/home/me/.claude/skills/a/SKILL.md', { encoding: 'base64' })).rejects.toMatchObject({ code: 'forbidden' })
+  expect(invoke).not.toHaveBeenCalledWith('server.req', expect.anything())
+})
