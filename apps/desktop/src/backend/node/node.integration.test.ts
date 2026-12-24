@@ -1,4 +1,4 @@
-// T60 §8 验收：真实 Hub、真实打包的 server、两个独立状态目录上的节点，测试同时扮演手机和管理电脑。
+// T61 §8 验收：真实 Hub、真实打包的 server、两个独立状态目录上的节点，测试同时扮演手机和管理电脑。
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'

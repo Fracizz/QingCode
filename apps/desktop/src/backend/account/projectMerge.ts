@@ -1,4 +1,4 @@
-// 项目归位的三方合并（T60 §5）：上次同步快照为基准，本机列表与节点列表各为一方。纯函数，不含 IO。
+// 项目归位的三方合并（T61 §5）：上次同步快照为基准，本机列表与节点列表各为一方。纯函数，不含 IO。
 import type { NodeProject, NodeProjectOp } from '@qn/protocol'
 import type { Project } from '../../shared/backendApi'
 import { comparablePath, isPathWithin, normalizeProjects } from '../projectStore'

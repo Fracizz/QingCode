@@ -15,7 +15,7 @@ function textParam(params: unknown, field: string): string {
 const flag = (params: unknown, field: string): boolean =>
   (params as Record<string, unknown> | undefined)?.[field] === true
 
-// T60：账户互联（account.*）。只面向桌面渲染进程，手机网关与网页工作台不开放。
+// T61：账户互联（account.*）。只面向桌面渲染进程，手机网关与网页工作台不开放。
 export function registerAccountMethods(
   router: BackendRouter,
   options: { targets: AccountTargets; hub(): Promise<AccountHubAccess> },

@@ -1,4 +1,4 @@
-// 节点选路（T60 §5）：先并行试局域网地址，都不通再经 Hub。拨号函数由调用方注入。
+// 节点选路（T61 §5）：先并行试局域网地址，都不通再经 Hub。拨号函数由调用方注入。
 import { isIP } from 'node:net'
 import type { TLSSocket } from 'node:tls'
 

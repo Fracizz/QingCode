@@ -1,4 +1,4 @@
-// T60 账户互联：类型、解析与纯逻辑。手机网页也会引用，不能依赖 node 内置模块。
+// T61 账户互联：类型、解析与纯逻辑。手机网页也会引用，不能依赖 node 内置模块。
 import { isRecord } from './guards'
 
 export type AccountStatement = { payload: string; sig: string }
@@ -269,7 +269,7 @@ export function parseAccountInvite(text: string): AccountInvite | null {
 
 export const ACCOUNT_RECOVERY_PREFIX = 'qnacct1-'
 
-// ---- 节点网关 HTTP 接口（T60 §3）----
+// ---- 节点网关 HTTP 接口（T61 §3）----
 
 export type AccountEnrollRequest = {
   code: string
@@ -311,7 +311,7 @@ export type AccountRosterResult = { statements: AccountStatement[]; lan: string[
 /** `/account/*` 固定的错误码；Bearer 失效沿用网关的 unauthorized。 */
 export type AccountErrorCode = 'account_revoked' | 'account_denied' | 'invalid_code' | 'forbidden' | 'unavailable'
 
-// ---- daemon RPC（T60 §4）----
+// ---- daemon RPC（T61 §4）----
 
 /** 正连着节点的账户成员。via 缺省表示节点分辨不出线路。 */
 export type NodeLink = { memberId: string; via?: 'lan' | 'hub' }

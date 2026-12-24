@@ -1,4 +1,4 @@
-// T60 账户签名的 Node 实现：daemon、节点网关和桌面 backend 共用。
+// T61 账户签名的 Node 实现：daemon、节点网关和桌面 backend 共用。
 // 公钥为 SPKI DER、私钥为 PKCS8 DER、签名为 DER，三者都编码成 base64url。
 import { createECDH, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, timingSafeEqual, verify, type KeyObject } from 'node:crypto'
 import { ACCOUNT_RECOVERY_PREFIX, type AccountStatement, type AccountStatementBody } from '@qn/protocol'

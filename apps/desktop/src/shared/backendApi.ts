@@ -110,7 +110,7 @@ export type DirectTarget = {
   enabled?: boolean
   /** 证书 DER 的 SHA-256，小写十六进制 */
   fingerprint: string
-  /** 账户互联自动添加的节点（T60）：token 由账户登录取得；host/port 是 Hub 地址，lan 是局域网候选 `IPv4:端口` */
+  /** 账户互联自动添加的节点（T61）：token 由账户登录取得；host/port 是 Hub 地址，lan 是局域网候选 `IPv4:端口` */
   node?: { memberId: string; lan?: string[] }
 }
 
@@ -258,7 +258,7 @@ export type HubStatus = {
 }
 export type HubPairingInfo = MobileConnectionInfo & { rows: string[] }
 
-// 账户互联（T60 §5）。密钥、token、签名不出现在任何返回值中，例外只有恢复码和加入链接。
+// 账户互联（T61 §5）。密钥、token、签名不出现在任何返回值中，例外只有恢复码和加入链接。
 /** lan 表示直连，hub 表示经 Hub 中转 */
 export type AccountLinkVia = 'local' | 'ssh' | 'lan' | 'hub'
 export type AccountMachine = {

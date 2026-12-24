@@ -1,4 +1,4 @@
-// 节点网关 HTTP 接口的客户端（T60 §3）。证书固定指纹，响应逐字段校验。
+// 节点网关 HTTP 接口的客户端（T61 §3）。证书固定指纹，响应逐字段校验。
 import { request } from 'node:http'
 import type { TLSSocket } from 'node:tls'
 import {
