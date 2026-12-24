@@ -186,12 +186,6 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
             <PanelRightOpen size={15} aria-hidden />
           </IconButton>
         )}
-        {/* 常驻在顶栏，与终端标签栏的「在对话中继续」对应，方便来回切换。 */}
-        {threadId && AGENT_CAPABILITIES[agent].terminalMode && (
-          <IconButton label={terminalLink ? t('转到终端') : t('在终端中继续')} tooltipSide="bottom" onClick={continueInTerminal}>
-            <SquareTerminal size={15} aria-hidden />
-          </IconButton>
-        )}
         <ChatFindButton />
         <Menu>
           <Tip label={t('对话操作')} side="bottom" className={feedback ? 'hidden' : undefined}>
@@ -219,6 +213,11 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
             {threadId && <MenuItem icon={<MessageSquarePlus size={14} />} onSelect={side ? addSideChat : showSideChat}>
               {side ? t('新建侧边对话') : t('开启侧边对话')}
             </MenuItem>}
+            {threadId && AGENT_CAPABILITIES[agent].terminalMode && (
+              <MenuItem icon={<SquareTerminal size={14} />} onSelect={continueInTerminal}>
+                {terminalLink ? t('转到终端') : t('在终端中继续')}
+              </MenuItem>
+            )}
             <MenuSeparator />
             <MenuItem icon={<RotateCw size={14} />} onSelect={() => void refreshThreads()}>
               {t('刷新对话列表')}

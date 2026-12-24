@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { assert, expect, it, vi } from 'vitest'
+import { agentThreadKey, useAgentTerminals } from '../../features/terminal/agentTerminals'
+import { useTerminalDock } from '../../features/terminal/dockState'
 import { threadKey } from '../../lib/threads'
 import { currentSideChat, useCodex } from '../../store/codex'
 import { threadListKey } from '../../store/codexState'
@@ -9,9 +11,47 @@ import { useProjects } from '../../store/projects'
 import { useUi } from '../../store/ui'
 import { TooltipProvider } from '../primitives'
 import { MainHeader } from './MainHeader'
-import { AGENT_CAPABILITIES, type ThreadActivity } from '@qn/codex-client'
-// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
-;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
+import type { ThreadActivity } from '@qn/codex-client'
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 普通对话从三点菜单分出终端，已关联时转到原终端', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useCodex.getState()
+  const terminals = useAgentTerminals.getState()
+  const dock = useTerminalDock.getState()
+  const openNew = vi.fn()
+  const focus = vi.fn()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const select = async (label: string) => {
+    expect(host.querySelector(`button[aria-label="${label}"]`)).toBeNull()
+    await act(() => host.querySelector('button[aria-label="对话操作"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === label)
+    assert(item)
+    await act(() => item.click())
+  }
+  try {
+    useCodex.setState({ currentTargetId: 'local', currentAgent: agent, currentThreadId: 'parent', currentCwd: '/project' })
+    useTerminalDock.setState({ openNew, focus })
+    await act(() => root.render(<TooltipProvider><MainHeader /></TooltipProvider>))
+    await select('在终端中继续')
+    expect(openNew).toHaveBeenCalledExactlyOnceWith({
+      targetId: 'local', cwd: '/project', agent: expect.objectContaining({ kind: agent, from: 'parent', fork: true }),
+    })
+    const link = { termId: 'active', cwd: '/project' }
+    await act(() => useAgentTerminals.setState({ links: { local: { [agentThreadKey(agent, 'parent')]: link } } }))
+    await select('转到终端')
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ targetId: 'local', ...link })
+    expect(openNew).toHaveBeenCalledOnce()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState(initial, true)
+    useAgentTerminals.setState(terminals, true)
+    useTerminalDock.setState(dock, true)
+    vi.unstubAllGlobals()
+  }
+})
 
 it.each(['codex', 'claude', 'pi'] as const)('%s 点击刷新对话列表后，焦点回到菜单按钮且提示不重开', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -142,6 +182,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 可从会话菜单开启侧聊�
     await openMenu()
     expect(menuItem('开启侧边对话')).toBeUndefined()
     expect(menuItem('创建分支对话')).toBeUndefined()
+    expect(menuItem('在终端中继续')).toBeUndefined()
     await act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
 
     await act(() => useCodex.setState({ currentThreadId: 'parent' }))

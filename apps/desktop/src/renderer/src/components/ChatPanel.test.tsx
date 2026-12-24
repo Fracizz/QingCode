@@ -27,9 +27,6 @@ import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET, type SshTarget } from '../../../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../../shared/browserPreview'
-import { AGENT_CAPABILITIES } from '@qn/codex-client'
-// Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
-;(AGENT_CAPABILITIES.claude as { chat: boolean }).chat = true
 
 it('主聊底栏跟随 Claude、Codex 和 pi 各自的 Git 工作树', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -1645,7 +1642,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊和侧聊在各自顶栏�
     ))
     const buttons = host.querySelectorAll<HTMLButtonElement>('.qn-chat-tools > button[aria-label="查找对话正文"]')
     expect(buttons).toHaveLength(2)
-    expect(buttons[0]!.previousElementSibling?.getAttribute('aria-label')).toBe('在终端中继续')
+    expect(host.querySelector('.qn-chat-tools button[aria-label="在终端中继续"]')).toBeNull()
     expect(buttons[0]!.nextElementSibling?.getAttribute('aria-label')).toBe('对话操作')
     expect(host.querySelector('.qn-chat-find')).toBeNull()
     for (const button of buttons) {
