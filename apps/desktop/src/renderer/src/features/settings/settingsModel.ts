@@ -572,7 +572,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'terminalView',
     section: 'agents',
     title: t('Claude 对话模式'),
-    description: t('默认使用 SDK 对话。终端和终端聊天共用同一个官方 CLI。切换后已打开的终端保持运行。'),
+    description: t('SDK（默认）使用与 Codex 相同的对话页，由官方 Agent SDK 驱动。终端聊天以聊天界面操作官方 CLI，可随时切回终端。终端直接显示官方 CLI 原界面。手机沿用此设置，切换后已打开的终端保持运行。'),
     keywords: ['SDK', '终端对话默认视图', '默认聊天', '默认模式', '终端聊天', 'Claude 默认视图', 'default view', 'terminal chat'], // i18n-ignore: 搜索关键词
   },
   {

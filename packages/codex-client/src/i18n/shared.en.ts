@@ -112,7 +112,7 @@ export default {
   '默认打开聊天视图': 'Open in chat view by default',
   '默认打开终端视图': 'Open in terminal view by default',
   'Claude 对话模式': 'Claude conversation mode',
-  '默认使用 SDK 对话。终端和终端聊天共用同一个官方 CLI。切换后已打开的终端保持运行。': 'SDK chat is the default. Terminal and terminal chat share the same official CLI. Terminals that are already open keep running after you switch.',
+  'SDK（默认）使用与 Codex 相同的对话页，由官方 Agent SDK 驱动。终端聊天以聊天界面操作官方 CLI，可随时切回终端。终端直接显示官方 CLI 原界面。手机沿用此设置，切换后已打开的终端保持运行。': 'SDK (default) uses the same chat page as Codex, powered by the official Agent SDK. Terminal chat puts a chat interface on the official CLI, and you can switch back to the terminal at any time. Terminal shows the official CLI as is. Your phone follows this setting. Terminals that are already open keep running after you switch.',
   '默认使用 SDK 对话': 'Use SDK chat by default',
   '当前目标不支持 Claude SDK 对话，请升级目标服务': 'Update the target service to use Claude SDK chat.',
   '终端聊天': 'Terminal chat',
