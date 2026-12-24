@@ -58,6 +58,16 @@ function parseSshTarget(x: unknown): SshTarget | null {
 }
 
 const FINGERPRINT = /^[0-9a-f]{64}$/
+const MEMBER_ID = /^[0-9a-f]{32}$/
+const LAN_ADDRESS = /^(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}$/
+
+function parseTargetNode(x: unknown): DirectTarget['node'] {
+  if (!isRecord(x) || typeof x.memberId !== 'string' || !MEMBER_ID.test(x.memberId)) return
+  const lan = Array.isArray(x.lan)
+    ? x.lan.filter((item): item is string => typeof item === 'string' && LAN_ADDRESS.test(item)).slice(0, 8)
+    : []
+  return { memberId: x.memberId, ...(lan.length ? { lan } : {}) }
+}
 
 function parseSshDirect(x: unknown): SshDirect | null {
   if (!isRecord(x)) return null
@@ -89,11 +99,13 @@ function parseDirectTarget(x: unknown): DirectTarget | null {
   if (typeof x.port !== 'number' || !Number.isInteger(x.port)) return null
   if (typeof x.fingerprint !== 'string' || !FINGERPRINT.test(x.fingerprint)) return null
   const note = isTargetNote(x.note) ? x.note.trim() : ''
+  const node = parseTargetNode(x.node)
   // token 只在 secrets 里，白名单重建避免写回磁盘。
   return {
     id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint,
     ...(note ? { note } : {}),
     ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
+    ...(node ? { node } : {}),
   }
 }
 
@@ -163,7 +175,7 @@ export function upsertDirectTarget(
 ): { targets: Target[]; target: DirectTarget } {
   const id = input.id && input.id !== 'local' ? input.id : newId
   const previous = targets.find((t) => t.id === id)
-  const { enabled, note: previousNote } = previous?.kind === 'direct' ? previous : {}
+  const { enabled, note: previousNote, node } = previous?.kind === 'direct' ? previous : {}
   const note = input.note ?? previousNote
   const next: DirectTarget = {
     id,
@@ -174,6 +186,8 @@ export function upsertDirectTarget(
     port: input.port,
     fingerprint: input.fingerprint,
     ...(enabled !== undefined ? { enabled } : {}),
+    // 编辑名称、备注不应让账户节点失去身份；指纹换了就是另一台机器。
+    ...(node && previous?.kind === 'direct' && previous.fingerprint === input.fingerprint ? { node } : {}),
   }
   const list = [...targets]
   const existing = list.findIndex((t) => t.id === id)

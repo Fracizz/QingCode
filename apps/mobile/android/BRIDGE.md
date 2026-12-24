@@ -53,6 +53,11 @@
 | `hub.logout` | `{}` | `{}`；清除本机保存的登录信息 |
 | `hub.devices` | `{}` | `{devices:[{id,name,host,port,fingerprint,online,lastSeenAt,bytes,user?}]}`；列出当前 Hub 账号可管理的电脑 |
 | `hub.revoke` | `{id}` | `{ok:true}`；撤销 Hub 中的设备注册 |
+| `account.identity` | `{}` | `{publicKey, deviceName}`，公钥为 SPKI DER 的 base64url（无填充），`deviceName` 为本机机型。首次调用时在 Android Keystore 生成不可导出的 P-256 密钥 |
+| `account.sign` | `{data}` | `{signature}`，SHA256withECDSA 的 DER 签名（base64url）。只接受以 `qn-account-login-v1\n` 开头、UTF-8 1 KiB 以内的内容；不会生成密钥 |
+| `account.verify` | `{publicKey, data, signature}` | `{ok}`。公钥或签名格式不对也返回 `ok:false`；`data` 上限 16 Ki UTF-16 字符 |
+| `account.request` | `{host, port, fp, path, token?, body}` | 节点网关的响应对象。`path` 只允许 `/account/enroll`、`/account/challenge`、`/account/login`、`/account/roster`；`body` 为对象，解压后的响应上限 4 MiB |
+| `account.reset` | `{}` | `{ok:true}`；删除本机账户密钥 |
 | `background.get` | `{}` | 本机后台保持连接开关，默认 `true` |
 | `background.set` | `{enabled}` | 保存并返回开关值 |
 | `background.connection` | `{active}` | 同步当前是否有选中的电脑，返回 `active`。开关开启且有电脑时，由前台 Activity 启动连接服务。 |
@@ -90,6 +95,16 @@ Hub 登录信息使用原生专属的加密存储，登录、状态和退出只�
 系统选择器可等待最多五分钟。图片仅访问系统选择器返回的内容 URI。更新服务器使用系统 HTTPS 证书验证，地址由用户配置，重定向会提示填写直达地址。授权安装前会打开 Android 对应设置，用户返回后可重试。
 
 Activity 返回前台时通过 `window.__qnResume(awayMs)` 传递离开时长。丢失当前默认网络或建立新默认网络时分别调用 `window.__qnNetworkLost()` 和 `window.__qnNetworkAvailable()`。运行中收到配对深链时调用 `window.__qnPairLink(link)`，返回严格 `true` 后清除待处理链接。页面初始化时调用 `pair.pending` 读取冷启动收到的链接，配对仍由用户确认并核对证书指纹。
+
+## 账户互联
+
+`account.*` 的密钥与 `storage.*` 的加密密钥相互独立，私钥不离开 Android Keystore。密钥操作按调用顺序串行执行，`account.request` 与其他网络请求并行。
+
+`account.request` 固定节点证书指纹，`token` 只放 `Authorization` 头。失败时节点返回的 `error.code`（如 `forbidden`）原样放在回调的 `code` 里，`error` 为节点给出的说明；指纹不符为 `fingerprint`，连不上或超时为 `network`。密钥库不可用、密钥不存在或失效为 `storage`，此时页面应引导用户 `account.reset` 后重新加入账户。
+
+节点地址经 Hub 时形如 `<设备 id>.<IPv4>.qnhub.invalid`，`/account/*` 与 `/rpc` 一样拨 IP、用完整主机名做 SNI。
+
+加入链接 `qingcode-next://account?…` 与配对链接共用 `pair.pending` 和 `window.__qnPairLink(link)`，页面按链接开头区分。
 
 ## 页面返回键
 

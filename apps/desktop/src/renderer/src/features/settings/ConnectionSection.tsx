@@ -132,6 +132,8 @@ function SavedConnections({
     <ul className="space-y-1.5 pt-3 first:pt-0">
       {targets.map((target) => {
         const disabled = isTargetDisabled(target)
+        // 账户机器的地址和授权随名单更新，移除要在「我的机器」里操作。
+        const accountNode = target.kind === 'direct' && target.node !== undefined
         const status = states[target.id]
         const state = status?.state ?? 'idle'
         const busy = isTargetBusy(state)
@@ -149,7 +151,7 @@ function SavedConnections({
               <div className="flex items-center gap-2">
                 <span className="truncate text-ui text-qn-text">{targetDisplayName(target)}</span>
                 <span className="rounded-md bg-qn-fg/[0.06] px-1.5 text-ui-xs leading-5 text-qn-muted">
-                  {kindLabel(target)}
+                  {accountNode ? t('我的机器') : kindLabel(target)}
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-2">
@@ -192,7 +194,7 @@ function SavedConnections({
                 <Download size={13} aria-hidden /> {t('强制更新 Server')}
               </button>
             )}
-            {target.kind !== 'local' && onEditTarget && (
+            {target.kind !== 'local' && !accountNode && onEditTarget && (
               <button
                 type="button"
                 className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1"
@@ -201,7 +203,7 @@ function SavedConnections({
                 <Pencil size={13} /> {t('编辑')}
               </button>
             )}
-            {target.kind !== 'local' && onRemoveTarget && (
+            {target.kind !== 'local' && !accountNode && onRemoveTarget && (
               <button
                 type="button"
                 className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1 text-qn-danger"

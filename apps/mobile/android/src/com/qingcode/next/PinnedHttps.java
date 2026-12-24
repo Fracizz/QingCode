@@ -119,6 +119,17 @@ final class PinnedHttps {
   /** eventClient 标明请求来自哪条页面事件流，网关据此只向该流补发回放。 */
   static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body, String eventClient)
     throws Exception {
+    return exchangeJson(target, fingerprint, token, body, eventClient, MAX_RESPONSE_BYTES);
+  }
+
+  /** maxBytes 限制解压后的响应正文，账户接口用比 RPC 更小的上限。 */
+  static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body, int maxBytes)
+    throws Exception {
+    return exchangeJson(target, fingerprint, token, body, null, maxBytes);
+  }
+
+  private static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body,
+    String eventClient, int maxBytes) throws Exception {
     HttpsURLConnection connection = null;
     // 只有发往电脑网关的 RPC 复用连接，配对与 Hub 管理请求仍各用各的。
     boolean reusable = "/rpc".equals(target.getPath());
@@ -142,8 +153,8 @@ final class PinnedHttps {
           output.close();
         }
       }
-      ensureSuccess(connection);
-      String text = readLimited(body(connection));
+      ensureSuccess(connection, maxBytes);
+      String text = readLimited(body(connection), maxBytes);
       // 响应已读完，连接交还系统留给下一次 RPC；disconnect 会直接关闭它。
       keep = reusable;
       return unwrap(parseJson(text));
@@ -263,9 +274,13 @@ final class PinnedHttps {
   }
 
   static void ensureSuccess(HttpsURLConnection connection) throws Exception {
+    ensureSuccess(connection, MAX_RESPONSE_BYTES);
+  }
+
+  private static void ensureSuccess(HttpsURLConnection connection, int maxBytes) throws Exception {
     int status = connection.getResponseCode();
     if (status < 200 || status >= 300) {
-      String text = readLimited(GzipBody.open(connection.getErrorStream(), connection.getContentEncoding()));
+      String text = readLimited(GzipBody.open(connection.getErrorStream(), connection.getContentEncoding()), maxBytes);
       throw httpFailure(status, text);
     }
   }
@@ -276,6 +291,10 @@ final class PinnedHttps {
   }
 
   private static String readLimited(InputStream stream) throws Exception {
+    return readLimited(stream, MAX_RESPONSE_BYTES);
+  }
+
+  private static String readLimited(InputStream stream, int maxBytes) throws Exception {
     if (stream == null) return "";
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     byte[] buffer = new byte[8192];
@@ -284,7 +303,7 @@ final class PinnedHttps {
       int count;
       while ((count = input.read(buffer)) != -1) {
         total += count;
-        if (total > MAX_RESPONSE_BYTES) {
+        if (total > maxBytes) {
           throw new BridgeException("protocol", "电脑返回的数据过大");
         }
         out.write(buffer, 0, count);

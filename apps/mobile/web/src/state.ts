@@ -262,7 +262,8 @@ export function parseConnections(raw: string | null): Connection[] {
     const fp = normalizeFingerprint(entry.fp)
     const host = text(entry.host)
     const port = parsePort(entry.port)
-    if (!id || !token || !fp || !isValidHost(host) || port === null) continue
+    const accountNode = text(entry.accountNode)
+    if (!id || (!token && !accountNode) || !fp || !isValidHost(host) || port === null) continue
     const lan = parseLanEndpoint(entry.lan)
     connections.push({
       id,
@@ -275,6 +276,7 @@ export function parseConnections(raw: string | null): Connection[] {
       createdAt: number(entry.createdAt, 0),
       ...(text(entry.pairingId) ? { pairingId: text(entry.pairingId) } : {}),
       ...(lan ? { lan: formatAddress(lan.host, lan.port) } : {}),
+      ...(accountNode ? { accountNode } : {}),
     })
   }
   return connections

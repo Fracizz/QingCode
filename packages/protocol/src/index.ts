@@ -191,3 +191,4 @@ export {
 } from './terminalChat'
 export * from './imageTitle'
 export type * from './terminalTranscript'
+export * from './account'

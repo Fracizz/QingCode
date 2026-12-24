@@ -64,7 +64,8 @@ export function portableTargets(raw: unknown): ConfigTarget[] {
   return normalizeTargets(raw).flatMap((target): ConfigTarget[] => {
     if (target.kind === 'local' || !target.name.trim() || !target.host.trim() ||
       !Number.isInteger(target.port) || target.port < 1 || target.port > 65535) return []
-    if (target.kind === 'direct') return [target]
+    // 账户互联自动添加的节点由账户名单决定，换一台电脑导入后没有对应的登录身份。
+    if (target.kind === 'direct') return target.node ? [] : [target]
     if (!target.username.trim()) return []
     const { direct: _direct, ...rest } = target
     return [rest]

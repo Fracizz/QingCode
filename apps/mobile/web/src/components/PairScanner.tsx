@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { parseAccountInvite, t } from '@qn/codex-client'
 import { useEffect, useRef, useState } from 'react'
 import { callDevice } from '../client'
 import { parsePairingLink } from '../link'
@@ -7,6 +7,8 @@ import { toast } from '../toast'
 import { Dialog, Loading } from './ui'
 
 const SCAN_INTERVAL_MS = 120
+
+const usableCode = (value: string) => parsePairingLink(value) !== null || parseAccountInvite(value) !== null
 
 function PairScanner({ onResult }: { onResult: (link: string | null) => void }) {
   const video = useRef<HTMLVideoElement>(null)
@@ -56,11 +58,11 @@ function PairScanner({ onResult }: { onResult: (link: string | null) => void }) 
       await node.play()
       if (stopped) return
       setReady(true)
-      const scanFrame = createFrameScanner((value) => parsePairingLink(value) !== null)
+      const scanFrame = createFrameScanner(usableCode)
       const tick = () => {
         if (stopped) return
         const value = scanFrame(node)
-        if (value !== null && parsePairingLink(value)) {
+        if (value !== null && usableCode(value)) {
           finish(value)
           return
         }

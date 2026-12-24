@@ -44,6 +44,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="qingcode-next" android:host="pair" />
+                <data android:scheme="qingcode-next" android:host="account" />
             </intent-filter>
         </activity>
         <service android:name="com.qingcode.next.DesktopConnectionService" android:exported="false"

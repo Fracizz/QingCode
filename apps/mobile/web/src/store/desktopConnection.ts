@@ -1,9 +1,10 @@
 import { clearAgentAuthCache } from '../agentAuthCache'
-import { QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
+import { parseAccountInvite, QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { mobileChatEnabled, DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
+import { offerAccountInvite } from '../accountState'
 import { draftFromInfo, hasHubLoginCode, hubRoutedConnection, isHubHost, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
 import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
@@ -103,7 +104,9 @@ export type DesktopConnectionActions = {
   routeViaHub: (id: string, host: string, port: number) => Promise<void>
   closeForm: () => void
   removeConnection: (id: string) => Promise<void>
-  activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: { startup?: boolean }) => Promise<void>
+  /** 账户名单变化时整体替换连接列表，不涉及移除 */
+  replaceConnections: (connections: Connection[]) => Promise<void>
+  activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: { startup?: boolean; restore?: boolean }) => Promise<void>
   deactivate: () => void
   retryRecovery: (force?: boolean) => Promise<boolean>
 }
@@ -741,6 +744,14 @@ export function createDesktopConnection({
     openEditForm: (id) => {
       const conn = get().connections.find((item) => item.id === id)
       if (!conn) return
+      if (conn.accountNode) {
+        // 账户节点没有配对密码，只能重新登录；被移出账户时由「我的机器」给出指引。
+        const needsRepair = { ...get().needsRepair }
+        delete needsRepair[id]
+        set({ needsRepair })
+        void get().activate(id)
+        return
+      }
       beginNavigation()
       pendingRestore = null
       const page = get().page
@@ -788,6 +799,13 @@ export function createDesktopConnection({
       const form = get().form
       if (!form || form.saving) return false
       const info = parsePairingLink(form.paste)
+      if (!info && !getGateway().browser && parseAccountInvite(form.paste)) {
+        const link = form.paste
+        set({ form: { ...form, paste: '' } })
+        get().closeForm()
+        offerAccountInvite(link)
+        return false
+      }
       if (!info && hasHubLoginCode(form.paste)) {
         // 登录码是账号凭据，识别后不留在可见的粘贴框里。
         set({ form: { ...form, paste: '', testing: false, error: t('这是 Hub 登录码，请在电脑上用它登录 Hub，再点「生成配对信息」，把配对信息导入手机。') } })
@@ -1134,7 +1152,17 @@ export function createDesktopConnection({
       void get().refreshStatuses('reuse')
     },
 
-    activate: async (id, page = 'workspace', { startup = false } = {}) => {
+    replaceConnections: async (connections) => {
+      set({ connections })
+      try {
+        await persistConnections(connections)
+      } catch (err) {
+        set({ error: friendlyError(err, t('保存连接失败')) })
+      }
+      void get().refreshStatuses('reuse')
+    },
+
+    activate: async (id, page = 'workspace', { startup = false, restore = page === 'workspace' } = {}) => {
       const state = get()
       const conn = state.connections.find((item) => item.id === id)
       if (!conn) return
@@ -1158,7 +1186,7 @@ export function createDesktopConnection({
       invalidateThreadRefresh()
       invalidateViewer()
       resetSessions()
-      pendingRestore = page === 'workspace' ? savedChat(id) ?? null : null
+      pendingRestore = restore ? savedChat(id) ?? null : null
       clearTimeout(restoreRetry)
       restoreRetry = undefined
       restoreTask = null
@@ -1212,7 +1240,7 @@ export function createDesktopConnection({
       const chat = pendingRestore
       const [quotaCache, restoredLocally] = await Promise.all([
         restoreQuotaReadings(conn),
-        page === 'workspace' ? get().restoreLocalConversation(chat ?? undefined).catch(() => false) : false,
+        restore ? get().restoreLocalConversation(chat ?? undefined).catch(() => false) : false,
       ])
       if (epoch !== desktopEpoch || get().activeId !== id) return
       if (restoredLocally && pendingRestore === chat) pendingRestore = null

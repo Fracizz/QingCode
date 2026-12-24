@@ -65,7 +65,8 @@ public final class HubIpRouteTest {
     server.start();
     int port = server.getAddress().getPort();
     try {
-      for (String path : List.of("/probe", "/pair", "/rpc", "/events")) {
+      for (String path : List.of("/probe", "/pair", "/rpc", "/events",
+        "/account/enroll", "/account/challenge", "/account/login", "/account/roster")) {
         URL url = new URL("https", ROUTE, port, path + "?example=1");
         check((ROUTE + " " + path + "?example=1").equals(request(url, context(trust))), "missing device SNI");
       }
@@ -84,7 +85,7 @@ public final class HubIpRouteTest {
         request(new URL("https", ROUTE, port, "/rpc"), SSLContext.getDefault());
         throw new AssertionError("untrusted device accepted");
       } catch (SSLHandshakeException expected) {
-        check(requests.get() == 5, "HTTP sent before certificate verification");
+        check(requests.get() == 9, "HTTP sent before certificate verification");
       }
       clientPorts.clear();
       PinnedFactories factories = new PinnedFactories();

@@ -23,7 +23,7 @@ import { loadSecret } from './secretStore'
 import { validateTargetInput } from './targetInput'
 import { readTargets, setSshDirect, withTargetMutation } from './targetStore'
 import { scheduleProjectMutation } from './scheduleProjects'
-import { TargetManager } from './targets'
+import { TargetManager, type TargetManagerOptions } from './targets'
 import type { BackendEmit, RemoteServerCommand, TargetCredentials } from './types'
 
 const isRecord = (x: unknown): x is Record<string, unknown> =>
@@ -83,7 +83,10 @@ function grantName(): string {
   return `QingCode Next @ ${hostname()}`.slice(0, 80)
 }
 
-export function registerTargetMethods(router: BackendRouter, diagnostics?: BackendDiagnostics): TargetManager {
+export function registerTargetMethods(
+  router: BackendRouter, diagnostics?: BackendDiagnostics,
+  account: Pick<TargetManagerOptions, 'nodeAuth' | 'onEnrollRequest'> = {},
+): TargetManager {
   const emit: BackendEmit = (name, payload) => {
     router.emit(name as BackendEvent, payload as BackendEvents[BackendEvent])
   }
@@ -97,6 +100,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     },
     onRetry: (id, attempt, delay, reason) => diagnostics?.retry(id, attempt, delay, reason),
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
+    ...account,
   })
   router.onPortDetach(() => manager.closeBrowserPreviews())
   const connecting = new Map<string, symbol>()

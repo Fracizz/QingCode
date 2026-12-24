@@ -1,13 +1,13 @@
 import { readFile, rm } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { encodeWebQr } from '@qn/codex-client'
 import type { HubDevice, HubPairingInfo, HubStatus } from '../../shared/backendApi'
 import { writeFileAtomically } from '../fileMutation'
 import type { SecretCipher } from '../secretStore'
 import type { MobileCertificate } from './cert'
 import { HubClient, HubError, isHubKey, parseHubDevice, parseHubLoginCode, type HubCredentials } from './hubClient'
+import { runHubRelay, type HubRelay } from './hubRelay'
 import { buildConnectionInfo, formatAddress, parseAddress } from './link'
 
 type Registration = { device: HubDevice; secret: string }
@@ -20,7 +20,6 @@ type HubGateway = {
 
 const DISABLED = 'disabled\n'
 const SECURE_STORAGE = { requireSecureStorage: true }
-const MAX_STREAMS = 64
 
 export function isHubLanAddress(address: string): boolean {
   const target = parseAddress(address)
@@ -44,10 +43,6 @@ function parseStoredConfig(plaintext: string): HubConfig {
   const { secret, device } = value.registration
   if (!isHubKey(secret)) throw new Error()
   return { account, enabled: value.enabled, registration: { device: parseHubDevice(device), secret } }
-}
-
-function accessDenied(error: unknown): boolean {
-  return error instanceof HubError && (error.status === 401 || error.status === 403 || error.status === 404)
 }
 
 export class HubService {
@@ -131,6 +126,21 @@ export class HubService {
       this.error = undefined
     }
     return devices
+  }
+
+  /** 账户互联：节点连接 Hub 所需的地址与证书指纹。登录 key 不对外。 */
+  accountHub(): { host: string; port: number; fingerprint: string } | undefined {
+    if (!this.config) return undefined
+    const { host, port, fingerprint } = this.config.account
+    return { host, port, fingerprint }
+  }
+
+  /** 账户互联：用本机的 Hub 登录为一台机器登记设备，返回只属于该设备的密钥。撤销沿用 revoke。 */
+  registerNode(node: { name: string; fingerprint: string }): Promise<Registration> {
+    return this.enqueue(async () => {
+      const config = this.requireAccount()
+      return new HubClient(config.account).registerDevice(config.account.key, node)
+    })
   }
 
   setEnabled(enabled: boolean): Promise<HubStatus> {
@@ -271,9 +281,7 @@ export class HubService {
     await this.gateway.closeHubListener()
   }
 
-  private async prepareRelay(controller: AbortController): Promise<{
-    client: HubClient; secret: string; port: number
-  } | undefined> {
+  private async prepareRelay(controller: AbortController): Promise<HubRelay | undefined> {
     if (this.controller !== controller || !this.certificate) return
     const config = this.requireAccount()
     const certificate = this.certificate
@@ -298,52 +306,29 @@ export class HubService {
     return { client, secret: registration.secret, port }
   }
 
-  private async runRelay(controller: AbortController): Promise<void> {
-    const { signal } = controller
-    // 每个独立 TCP 流都由同一个撤销信号控制，避免关闭共享后留下活动管道。
-    const active = new Set<Promise<void>>()
-    let backoff = 1000
-    let relay: Awaited<ReturnType<HubService['prepareRelay']>>
-    while (!signal.aborted) {
-      try {
-        relay ??= await this.enqueue(() => this.prepareRelay(controller))
-        if (!relay || signal.aborted) return
-        if (active.size >= MAX_STREAMS) await Promise.race(active)
-        if (signal.aborted) return
-        const streams = await relay.client.waitForStreams(relay.secret, signal)
-        if (signal.aborted) return
+  private runRelay(controller: AbortController): Promise<void> {
+    return runHubRelay(controller.signal, {
+      prepare: () => this.enqueue(() => this.prepareRelay(controller)),
+      online: () => {
         this.connection = 'online'
         this.error = undefined
-        backoff = 1000
-        const { client, secret, port } = relay
-        // Hub 已为这批连接计时，全部立即领取，不再受上限阻塞。
-        for (const stream of streams) {
-          const task = client.forwardStream(secret, stream, port, signal).catch(() => undefined)
-          active.add(task)
-          void task.then(() => active.delete(task))
-        }
-      } catch (error) {
-        if (signal.aborted) return
-        if (accessDenied(error)) {
-          await this.enqueue(async () => {
-            if (this.controller !== controller) return
-            this.connection = 'revoked'
-            this.error = 'Hub 拒绝了访问请求。请检查 Hub 账号，再重新启用共享。'
-            await this.stopRelay()
-            // 服务端撤销后清除本机的设备授权，避免随后轮换证书时重新注册。
-            if (this.config) {
-              const next = { account: this.config.account, enabled: false }
-              this.config = next
-              await this.save(next)
-            }
-          }).catch(() => undefined)
-          return
-        }
+      },
+      offline: (error) => {
         this.connection = 'offline'
         this.error = error instanceof HubError ? error.message : '无法启动 Hub 中继。'
-        await delay(backoff, undefined, { signal, ref: false }).catch(() => undefined)
-        backoff = Math.min(backoff * 2, 30_000)
-      }
-    }
+      },
+      denied: () => this.enqueue(async () => {
+        if (this.controller !== controller) return
+        this.connection = 'revoked'
+        this.error = 'Hub 拒绝了访问请求。请检查 Hub 账号，再重新启用共享。'
+        await this.stopRelay()
+        // 服务端撤销后清除本机的设备授权，避免随后轮换证书时重新注册。
+        if (this.config) {
+          const next = { account: this.config.account, enabled: false }
+          this.config = next
+          await this.save(next)
+        }
+      }),
+    })
   }
 }

@@ -2040,3 +2040,106 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 .qn-atomic-host .cm-line > .cm-widgetBuffer:first-child + [data-composer-reference] {
   margin-inline-start: 0;
 }
+
+/* 账户连接关系图：设备 — 连线 — 机器。行高与 AccountGraph.tsx 的 ROW 一致。 */
+.qn-graph {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(72px, 0.7fr) minmax(0, 1fr);
+}
+
+/* 纵向 flex 避免相邻节点的外边距折叠，行距才能和连线坐标一致。 */
+.qn-graph > ul {
+  display: flex;
+  flex-direction: column;
+}
+
+.qn-graph-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  margin-block: 4px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  background: var(--color-qn-inset);
+  transition: opacity var(--qn-motion-short) var(--qn-ease-out);
+}
+
+.qn-graph-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-qn-dim);
+  transition: background-color var(--qn-motion-long) var(--qn-ease-out);
+}
+
+.qn-graph-node[data-state="live"] .qn-graph-dot { background: var(--color-qn-ok); }
+.qn-graph-node[data-state="offline"] .qn-graph-dot { background: none; box-shadow: inset 0 0 0 1.5px var(--color-qn-dim); }
+.qn-graph-node[data-dim] { opacity: 0.45; }
+
+.qn-graph-link,
+.qn-graph-key { --qn-link: var(--color-qn-dim); }
+.qn-graph-link[data-kind="direct"],
+.qn-graph-key[data-kind="direct"] { --qn-link: var(--color-qn-ok); }
+.qn-graph-link[data-kind="hub"],
+.qn-graph-key[data-kind="hub"] { --qn-link: var(--color-qn-accent); }
+
+.qn-graph-link {
+  animation: qn-fade-in var(--qn-motion-long) var(--qn-ease-out) backwards;
+  transition: opacity var(--qn-motion-short) var(--qn-ease-out);
+}
+
+.qn-graph-link[data-dim] { opacity: 0.15; }
+
+.qn-graph-link path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--qn-link) 45%, transparent);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.qn-graph-link[data-kind="unknown"] path { stroke-dasharray: 4 4; }
+.qn-graph-link .qn-graph-flow { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 沿连接方向流动的光点，只在连接存续期间播放。 */
+  .qn-graph-link path.qn-graph-flow {
+    display: inline;
+    stroke: var(--qn-link);
+    stroke-width: 3px;
+    stroke-linecap: round;
+    stroke-dasharray: 0.1 32;
+    animation: qn-graph-flow 1.8s linear infinite;
+  }
+}
+
+@keyframes qn-graph-flow {
+  from { stroke-dashoffset: 32.1; }
+  to { stroke-dashoffset: 0; }
+}
+
+.qn-graph-key {
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--qn-link);
+}
+
+.qn-graph-key[data-kind="unknown"] {
+  background: repeating-linear-gradient(90deg, var(--qn-link) 0 4px, transparent 4px 6px);
+}
+
+.qn-graph-hub {
+  position: absolute;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  background: linear-gradient(var(--color-qn-inset) 0 0) var(--color-qn-elevated);
+  color: var(--color-qn-text);
+  font-size: 12px;
+  translate: -50% 0;
+}

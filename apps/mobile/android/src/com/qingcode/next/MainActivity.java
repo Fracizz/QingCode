@@ -211,7 +211,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     String link = NativeFileRules.pairingLink(intent.getDataString());
     if (link == null) return false;
     pendingPairing.set(link);
-    // 创建 Activity 时去掉链接中的配对密码，避免系统重建时重复导入。
+    // 创建 Activity 时去掉链接中的配对密码或加入码，避免系统重建时重复导入。
     setIntent(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN));
     return true;
   }

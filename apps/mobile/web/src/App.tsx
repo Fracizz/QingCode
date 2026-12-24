@@ -1,10 +1,13 @@
-import { t } from '@qn/codex-client'
+import { parseAccountInvite, t } from '@qn/codex-client'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { TerminalLauncher } from './components/TerminalLauncher'
+import { startAccount } from './account'
+import { offerAccountInvite } from './accountState'
 import { startBrowserBack } from './browserBack'
 import { browserBuild } from './browserGateway'
 import { useConnectionWarning } from './calmWarning'
 import { callDevice } from './client'
+import { AccountInviteDialog } from './components/AccountMachines'
 import { AppUpdateDialog } from './components/AppUpdateDialog'
 import { ConnectionFormPage, ConnectionsPage } from './components/ConnectionPages'
 import { InkBloom } from './components/InkBloom'
@@ -68,11 +71,13 @@ export function App() {
   useEffect(() => {
     const stopObserving = startWorkspaceObserver()
     const dispose = init()
+    const stopAccount = browserBuild ? undefined : startAccount()
     const goBack = () => closeTopSheet() || useApp.getState().goBack()
     window.__qnBack = goBack
     const stopBrowserBack = browserBuild ? startBrowserBack(goBack) : undefined
     return () => {
       stopBrowserBack?.()
+      stopAccount?.()
       stopObserving()
       dispose()
       if (window.__qnBack === goBack) delete window.__qnBack
@@ -83,7 +88,13 @@ export function App() {
     if (!getWindowNativePort()) return
     let disposed = false
     const receive = (link: string) => {
-      if (disposed || !parsePairingLink(link)) return false
+      if (disposed) return false
+      if (parseAccountInvite(link)) {
+        closeTopSheet()
+        offerAccountInvite(link)
+        return true
+      }
+      if (!parsePairingLink(link)) return false
       setPairLink(link)
       return true
     }
@@ -157,6 +168,7 @@ export function App() {
       </>}
       <TerminalLauncher />
       <Toaster />
+      {!booting && <AccountInviteDialog />}
       <AppUpdateDialog ready={!booting} />
     </div>
   )

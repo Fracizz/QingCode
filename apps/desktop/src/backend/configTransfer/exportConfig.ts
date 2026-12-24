@@ -64,8 +64,11 @@ async function collectConfig(
   const issues: ConfigIssue[] = []
   // 只挑选部分连接时，其余连接的地址、设置和报表都不写入文件。
   const picked = has('connections') && connectionIds ? new Set([LOCAL_TARGET.id, ...connectionIds]) : undefined
-  const hasTarget = (id: string) => !picked || picked.has(id)
-  const targets = (await readTargets(userData)).filter(({ id }) => hasTarget(id))
+  const saved = await readTargets(userData)
+  // 账户节点的连接、项目、设置和报表都不随配置文件带走。
+  const nodes = new Set(saved.flatMap((target) => target.kind === 'direct' && target.node ? [target.id] : []))
+  const hasTarget = (id: string) => !nodes.has(id) && (!picked || picked.has(id))
+  const targets = saved.filter(({ id }) => hasTarget(id))
   const config: ConfigFile = {
     format: CONFIG_FORMAT,
     version: CONFIG_VERSION,
@@ -81,7 +84,7 @@ async function collectConfig(
     config.connections = { targets: connections, hostKeys: Object.fromEntries(hostKeys) }
   }
   if (has('projects')) {
-    const projects = await readProjects(userData)
+    const projects = (await readProjects(userData)).filter(({ targetId }) => !nodes.has(targetId))
     config.projects = projectIds ? projects.filter(({ id }) => projectIds.includes(id)) : projects
   }
   if (has('mobile')) config.mobile = await collectMobile(deps.invoke)

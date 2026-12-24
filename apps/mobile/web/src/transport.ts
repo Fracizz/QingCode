@@ -471,6 +471,13 @@ export class EventStreamController {
     if (msg.stream !== stream || this.stream !== stream) return
     if ('event' in msg) {
       this.lastMessageAt = Date.now()
+      if (msg.event.name === 'unauthorized' && this.getConnection()?.accountNode) {
+        // 账户节点先用账户重新登录，登录也被拒绝时再由 openStream 报告。
+        this.closeStream()
+        this.handlers.onClose()
+        this.scheduleRetry()
+        return
+      }
       if (msg.event.name === 'unauthorized' && this.handlers.onRepair) {
         this.stop()
         this.handlers.onRepair('unauthorized', t('设备已被撤销，请重新配对'))

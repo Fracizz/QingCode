@@ -32,6 +32,7 @@ import {
   type WorkspaceThread,
   toggleProjectCollapse,
 } from '../workspace'
+import { MachineSwitcher } from './AccountMachines'
 import { Dialog, Empty, Loading, Note } from './ui'
 import { MarkReadButton } from './MarkReadButton'
 import { NewSessionButton } from './NewSessionButton'
@@ -251,6 +252,7 @@ export function WorkspaceHome() {
   const connected = useApp((s) => s.eventsConnected)
   const repairReason = useApp((s) => s.activeId ? s.needsRepair[s.activeId] : undefined)
   const beginRepair = useApp((s) => s.beginRepair)
+  const accountNode = useApp((s) => Boolean(s.connections.find((item) => item.id === s.activeId)?.accountNode))
   const targets = useApp((s) => s.targets)
   const cachedTargets = useApp((s) => s.cachedQuotaTargets)
   const loadTargets = useApp((s) => s.loadTargets)
@@ -345,10 +347,11 @@ export function WorkspaceHome() {
       label={pageName(isSessions ? 'sessions' : 'projects')} disabled={!desktopId || !!repairReason || (connected && projectList?.loading)}
       connection="reuse" onRefresh={pullRefresh}
       scrollKey={JSON.stringify(['workspace', tab, desktopId])}>
-      {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部直接从内容开始。 */}
+      {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部只放机器切换条。 */}
+      <MachineSwitcher />
       {repairReason && desktopId && (
-        <Note message={repairReason === 'fingerprint' ? t('电脑证书已变化，请核对后重新配对。') : t('电脑已撤销此设备的授权。')}
-          tone="error" actionLabel={t('重新配对')} onAction={() => beginRepair(desktopId)} />
+        <Note message={accountNode ? t('账户登录失败，机器可能已移出账户') : repairReason === 'fingerprint' ? t('电脑证书已变化，请核对后重新配对。') : t('电脑已撤销此设备的授权。')}
+          tone="error" actionLabel={accountNode ? t('重新登录') : t('重新配对')} onAction={() => beginRepair(desktopId)} />
       )}
       {connected && projectList?.error && !repairReason && (
         <Note message={t('读取项目失败，请检查电脑和网络。')} tone="error" actionLabel={t('重试')} onAction={() => void refresh()} />

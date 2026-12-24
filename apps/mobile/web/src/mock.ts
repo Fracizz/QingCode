@@ -1,6 +1,6 @@
 // 浏览器开发模式：无 window.QnNative 时用内存假数据把全部页面点通（多 Agent、只读文件/差异；不触网、不打印凭据）。
 import {
-  AGENT_CAPABILITIES, agentLabel, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
+  encodeAccountInvite, AGENT_CAPABILITIES, agentLabel, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
   QUOTA_ACTIVITY_EVENT, legacyGlobalAccessMode, resolveAccessMode, turnAccessOverride, type AccessDefaults, type MobileTerminalMethod,
 } from '@qn/codex-client'
 import type { TermInfo, TermOutputChunk, ThreadUnreadEntry } from '@qn/protocol'
@@ -22,6 +22,16 @@ export const MOCK_SAMPLE_TEXT = buildConnectionInfo({
   name: MOCK_DEVICE,
   code: MOCK_CODE,
 }).text
+
+/** 账户预览：在连接页粘贴此链接加入，得到两台在线机器和一台离线机器。 */
+const MOCK_ACCOUNT_ID = 'a'.repeat(32)
+const MOCK_NODES = [
+  { id: '1'.repeat(32), name: '工作电脑', host: 'mock-work.invalid', fp: '1'.repeat(64), platform: 'win32' },
+  { id: '2'.repeat(32), name: '验收机 93', host: 'mock-93.invalid', fp: '2'.repeat(64), platform: 'linux' },
+  { id: '3'.repeat(32), name: '家里的 Mac', host: 'mock-mac.invalid', fp: '3'.repeat(64), platform: 'darwin', offline: true },
+]
+const mockNode = (host: unknown) => MOCK_NODES.find((node) => node.host === host)
+export const MOCK_ACCOUNT_LINK = encodeAccountInvite({ host: MOCK_NODES[0]!.host, port: 47391, fp: MOCK_NODES[0]!.fp, name: MOCK_NODES[0]!.name, code: 'mock-join' })
 
 const STORAGE_PREFIX = 'qn-mobile-mock:'
 const SECOND = 1000
@@ -372,7 +382,18 @@ export class MockNativePort implements NativePort {
 
   private handle(method: string, params: JsonRecord): unknown {
     switch (method) {
+      case 'account.identity':
+        return { publicKey: 'bW9jaw', deviceName: '模拟手机' }
+      case 'account.sign':
+        return { signature: 'c2ln' }
+      case 'account.verify':
+      case 'account.reset':
+        return { ok: true }
+      case 'account.request':
+        return this.handleAccount(params)
       case 'probe':
+        if (mockNode(params.host)?.offline) throw new MockError('network', '连接超时')
+        if (mockNode(params.host)) return { fingerprint: mockNode(params.host)!.fp, name: mockNode(params.host)!.name, version: '0.0.1', protocol: 1 }
         return { fingerprint: MOCK_FP, name: MOCK_DEVICE, version: '0.0.1', protocol: 1 }
       case 'pair': {
         const code = str(params.code)
@@ -415,7 +436,29 @@ export class MockNativePort implements NativePort {
     }
   }
 
+  private handleAccount(request: JsonRecord): unknown {
+    if (mockNode(request.host)?.offline) throw new MockError('network', '连接超时')
+    const statement = (member: JsonRecord) => ({ payload: JSON.stringify({ v: 1, account: MOCK_ACCOUNT_ID, type: 'member', member }), sig: 'c2ln' })
+    const phone = { id: 'f'.repeat(32), kind: 'phone', name: '模拟手机', seq: 1, addedAt: 1, publicKey: 'bW9jaw' }
+    const statements = [phone, ...MOCK_NODES.map((node, index) => ({
+      id: node.id, kind: 'node', name: node.name, seq: 1, addedAt: index + 1, fingerprint: node.fp, platform: node.platform, routes: [{ host: node.host, port: 443 }],
+    }))].map(statement)
+    switch (str(request.path)) {
+      case '/account/enroll': return { accountPublicKey: 'cHVi', memberId: phone.id, statements }
+      case '/account/challenge': return { nonce: 'mock-nonce' }
+      case '/account/login': return { token: MOCK_TOKEN, statements, lan: [] }
+      default: return { statements, lan: [] }
+    }
+  }
+
   private handleRpc(request: JsonRecord): unknown {
+    const node = mockNode(request.host)
+    if (node?.offline) throw new MockError('network', '连接超时')
+    if (node && request.method === 'targets.list') return [{ id: 'local', kind: 'local', name: node.name }]
+    if (node && request.method === 'projects.list') {
+      return this.projects.filter((project) => project.targetId === (node.platform === 'linux' ? 'ssh-93' : 'local'))
+        .map((project) => ({ ...project, targetId: 'local' }))
+    }
     const method = str(request.method)
     const params = isRecord(request.params) ? request.params : {}
     if (!isMobileRpcMethod(method)) throw new MockError('forbidden', '该方法不在手机网关白名单内')

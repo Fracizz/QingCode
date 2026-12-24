@@ -20,6 +20,7 @@ import {
 } from '../lib/mobileSettings'
 import { Switch, SwitchField } from '../features/settings/fields'
 import { useMobile } from '../store/mobile'
+import { AccountSettings } from './AccountSettings'
 import { FeedbackRow } from './FeedbackRow'
 import { FormField } from './FormField'
 import { ConnectionQr } from './ConnectionQr'
@@ -283,6 +284,7 @@ export function MobileSettings() {
           <TabsList aria-label={t('远程访问设置')} className="mb-4 mt-2 flex-wrap border-b border-qn-border pb-2">
             <TabsTrigger value="settings">{t('直连访问')}</TabsTrigger>
             <TabsTrigger value="hub">QingCode Hub</TabsTrigger>
+            <TabsTrigger value="account">{t('我的机器')}</TabsTrigger>
             <TabsTrigger value="addresses">{t('连接地址')}</TabsTrigger>
             <TabsTrigger value="devices">{t('已配对设备（{count}）', { count: devices.length })}</TabsTrigger>
             <TabsTrigger value="security">{t('安全')}</TabsTrigger>
@@ -594,8 +596,11 @@ export function MobileSettings() {
             </RouteNote>
             {tab === 'hub' && <HubSettings />}
           </TabsContent>
+          <TabsContent value="account" className="space-y-4">
+            {tab === 'account' && <AccountSettings onOpenHub={() => setTab('hub')} />}
+          </TabsContent>
         </TabsRoot>
-        {(tab === 'settings' || tab === 'addresses' || (dirty && tab !== 'hub')) && (
+        {(tab === 'settings' || tab === 'addresses' || (dirty && tab !== 'hub' && tab !== 'account')) && (
           <div className="mt-4 flex items-center justify-between gap-3 border-t border-qn-border pt-4">
             <span className="text-ui-sm text-qn-muted" role="status">
               {dirty ? t('有未保存的修改') : t('电脑需保持运行，手机才能连接。')}

@@ -58,6 +58,16 @@ export default {
   '电脑返回 HTTP {status}': 'The computer returned HTTP {status}',
   '电脑拒绝了请求': 'The computer rejected the request',
 
+  // 账户互联
+  '账户请求路径不受支持': 'Unsupported account request path',
+  '账户请求内容格式不正确': 'Invalid account request body',
+  '只能签名账户登录内容': 'Only account sign-in content can be signed',
+  '签名校验参数格式不正确': 'Invalid signature verification parameters',
+  '本机账户密钥不存在，请移除账户后重新加入': 'The account key is missing on this phone. Remove the account and join again',
+  '本机账户密钥已失效，请移除账户后重新加入': 'The account key on this phone is no longer valid. Remove the account and join again',
+  '系统密钥库不可用，无法使用账户功能': 'The system keystore is unavailable, so accounts cannot be used',
+  '无法删除本机账户密钥，请重试': 'Cannot delete the account key on this phone. Try again',
+
   // 事件流
   '事件流已断开': 'Event stream disconnected',
   '事件流 60 秒无数据，已断开': 'Event stream disconnected after 60 seconds without data',

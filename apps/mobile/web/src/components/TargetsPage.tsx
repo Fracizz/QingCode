@@ -38,7 +38,7 @@ export function TargetsPage() {
         right={<Button variant="ghost" onClick={() => void Promise.all([loadTargets(), loadAgentSettings()])}
           aria-label={t('刷新目标')}><WorkspaceIcon name="refresh" /></Button>} />
       <div className="qn-body qn-scroll">
-        {repair && conn && <Note tone="error" message={t('请重新配对这台电脑。')} actionLabel={t('重新配对')} onAction={() => beginRepair(conn.id)} />}
+        {repair && conn && <Note tone="error" message={conn.accountNode ? t('账户登录失败，机器可能已移出账户') : t('请重新配对这台电脑。')} actionLabel={conn.accountNode ? t('重新登录') : t('重新配对')} onAction={() => beginRepair(conn.id)} />}
         {connectingTarget?.kind === 'ssh' && <Note message={t('首次连接或 SSH 指纹变化时，请在电脑上确认指纹。')} />}
         {targets.length === 0 ? (error || repair || eventsError ? <Empty>{t('没有可用的目标。')}</Empty> : <Loading text={t('正在读取目标…')} />) : (
           <div className="qn-list-group">

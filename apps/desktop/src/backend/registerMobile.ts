@@ -1,4 +1,5 @@
 import { backendConfig } from './config'
+import type { HubService } from './mobile/hubService'
 import { MobileService } from './mobile/service'
 import { encodePairQr } from './mobile/pairQr'
 import { RouterError, type BackendRouter } from './router'
@@ -9,7 +10,7 @@ let service: MobileService | null = null
 let startup: Promise<void> = Promise.resolve()
 
 // T9：手机网关（mobile.* 设置/设备/连接信息，HTTPS 网关生命周期）。
-export function registerMobileMethods(router: BackendRouter): void {
+export function registerMobileMethods(router: BackendRouter): { hub(): Promise<HubService> } {
   const previous = service
   const ready = startup.then(async () => {
     if (previous) await previous.dispose().catch(() => undefined)
@@ -66,4 +67,6 @@ export function registerMobileMethods(router: BackendRouter): void {
   router.register('mobile.hubRevoke', (params) => currentStartup.then(() => current.hub.revoke(params?.id)))
   router.register('mobile.hubLogout', () => currentStartup.then(() => current.hub.logout()))
   router.register('mobile.hubPairingInfo', () => currentStartup.then(() => current.getHubPairingInfo()))
+  // 账户互联沿用同一份 Hub 登录，登录信息读完后才可用。
+  return { hub: () => currentStartup.then(() => current.hub) }
 }

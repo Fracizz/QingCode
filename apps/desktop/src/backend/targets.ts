@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
 import { createProgressTimeout, type ProgressTimeout, AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
-import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
+import type { AccountLinkVia, AgentKind, AppSettings, BackendMethods, DirectTarget, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
 import { connectDirectTarget } from './directTarget'
@@ -52,6 +52,10 @@ export interface TargetManagerOptions {
   /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
   beforeReady?: (targetId: string, link: TargetLink) => Promise<void>
   autoAcceptHostKey?: boolean
+  /** 账户节点登录：返回新的直连令牌，调用方负责落盘。 */
+  nodeAuth?: (target: DirectTarget, signal: AbortSignal) => Promise<string>
+  /** 本机节点网关转交的账户加入请求。内容含加入码，只交给账户服务。 */
+  onEnrollRequest?: (payload: unknown) => void
   loadSecret?: (id: string, userData?: string) => Promise<TargetCredentials | null>
   saveSecret?: (id: string, credentials: TargetCredentials, userData?: string) => Promise<void>
   createSsh?: LinkFactory<SshLinkContext>
@@ -219,6 +223,30 @@ export class TargetManager {
     if (!server || !this.bundledServerBuild) return false
     const running: BuildInfo = server.builtAt === undefined ? { version: server.version } : { version: server.version, builtAt: server.builtAt }
     return serverNeedsReplace(running, this.bundledServerBuild)
+  }
+
+  /**
+   * 已就绪连接在 daemon 侧的来源：ipc 可做管理写入；accelerated 是走直连加速的 SSH 目标，
+   * 管理写入要另开 SSH 通道；direct 只有直连权限。
+   */
+  connectionOrigin(id: string): 'ipc' | 'accelerated' | 'direct' | null {
+    const session = this.sessions.get(id)
+    if (session?.state !== 'ready' || !session.link) return null
+    if (session.target.kind === 'direct') return 'direct'
+    return session.link.viaDirect ? 'accelerated' : 'ipc'
+  }
+
+  /** 当前连接走的线路，供账户关系图显示。直连加速和手动直连都算直连。 */
+  connectionRoute(id: string): AccountLinkVia | null {
+    const session = this.sessions.get(id)
+    if (session?.state !== 'ready' || !session.link) return null
+    if (session.target.kind === 'local') return 'local'
+    return session.link.route ?? (session.link.viaDirect ? 'lan' : 'ssh')
+  }
+
+  /** 只允许主 token 的方法（账户节点管理）经本机或 SSH 通道发送。 */
+  requestAdmin(id: string, method: string, params?: unknown): Promise<unknown> {
+    return this.requestManagement(id, method, params, '请通过本机或 SSH 连接管理账户节点')
   }
 
   getStateSnapshot(id: string): TargetStateEvent {
@@ -739,6 +767,11 @@ export class TargetManager {
           }
           return
         }
+        if (name === 'node.enroll.request') {
+          // 不经 server.evt 广播给界面和已配对的手机。
+          if (connectedTarget.kind === 'local' && isCurrent()) this.options.onEnrollRequest?.(payload)
+          return
+        }
         if (isCurrent()) {
           this.options.emit('server.evt', { targetId: session.id, name, payload })
         }
@@ -771,13 +804,7 @@ export class TargetManager {
     session.linkClosed = hooks.onClose
     try {
       const link = session.target.kind === 'direct'
-        ? await this.createDirect({
-            target: session.target,
-            token: requireToken(session.credentials.token),
-            hooks,
-            appVersion: this.options.appVersion,
-            signal,
-          })
+        ? await this.openDirect(session, session.target, hooks, signal)
         : session.target.kind === 'local'
         ? await this.createLocal({
             hooks,
@@ -867,6 +894,27 @@ export class TargetManager {
     } catch (err) {
       if (!isCurrent() || session.retryTimer) return
       this.handleFailure(session, err, retryOnFailure)
+    }
+  }
+
+  /** 账户节点的令牌由登录取得；被拒绝时重新登录一次。 */
+  private async openDirect(session: Session, target: DirectTarget, hooks: LinkHooks, signal: AbortSignal): Promise<TargetLink> {
+    const create = (token: string) => this.createDirect({ target, token, hooks, appVersion: this.options.appVersion, signal })
+    const nodeAuth = this.options.nodeAuth
+    if (!target.node || !nodeAuth) return create(requireToken(session.credentials.token))
+    const login = async () => {
+      const token = await nodeAuth(target, signal)
+      signal.throwIfAborted()
+      session.credentials = { ...session.credentials, token }
+      return token
+    }
+    const saved = session.credentials.token
+    if (!saved) return create(await login())
+    try {
+      return await create(saved)
+    } catch (error) {
+      if (!(error instanceof ServerClientError) || error.code !== 'auth' || signal.aborted) throw error
+      return create(await login())
     }
   }
 

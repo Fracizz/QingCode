@@ -159,6 +159,14 @@ export async function readSettings(directory: string): Promise<MobileStoredSetti
   }
 }
 
+const writeListeners = new Set<(directory: string) => void>()
+
+/** 账户节点的手机终端开关跟随电脑，写入后通知订阅者。 */
+export function onMobileSettingsWritten(listener: (directory: string) => void): () => void {
+  writeListeners.add(listener)
+  return () => { writeListeners.delete(listener) }
+}
+
 export async function writeSettings(
   directory: string,
   settings: MobileStoredSettings
@@ -169,6 +177,7 @@ export async function writeSettings(
   await mkdir(directory, { recursive: true })
   await writeFile(tmp, `${JSON.stringify(normalized, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
   await rename(tmp, file)
+  for (const listener of writeListeners) listener(directory)
 }
 
 export class MobileSettingsStore {

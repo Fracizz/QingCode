@@ -1,0 +1,363 @@
+// T60 §8 验收：真实 Hub、真实打包的 server、两个独立状态目录上的节点，测试同时扮演手机和管理电脑。
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { request, type IncomingMessage } from 'node:http'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connect, type TLSSocket } from 'node:tls'
+import { pathToFileURL } from 'node:url'
+import { expect, it, vi } from 'vitest'
+import {
+  ACCOUNT_DIRECT_ALPN, accountLoginMessage,
+  type AccountEnrollRequest, type AccountMember, type AccountStatement, type NodeStatus,
+} from '@qn/protocol'
+import { IpcClient } from '../../../../../packages/server/src/client'
+import {
+  accountIdOf, generateAccountKeyPair, newAccountMemberId, signAccountData, signAccountStatement, type AccountKeyPair,
+} from '../../../../../packages/server/src/account/crypto'
+import { resolvePaths } from '../../../../../packages/server/src/paths'
+import { SocketStream } from '../../../../../packages/server/src/socketStream'
+import { HubClient, parseHubLoginCode } from '../mobile/hubClient'
+import { ServerClient } from '../serverClient'
+
+const executable = process.env.QN_HUB_TEST_BINARY
+
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('No port')
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return address.port
+}
+
+type Endpoint = { port: number; fp: string; servername?: string }
+
+async function secureSocket(endpoint: Endpoint, alpn?: string[]): Promise<TLSSocket> {
+  const socket = connect({
+    host: '127.0.0.1', port: endpoint.port, rejectUnauthorized: false,
+    ...(endpoint.servername ? { servername: endpoint.servername } : {}), ...(alpn ? { ALPNProtocols: alpn } : {}),
+  })
+  socket.setTimeout(8_000, () => socket.destroy(new Error('timeout')))
+  socket.on('error', () => undefined)
+  await once(socket, 'secureConnect')
+  if (createHash('sha256').update(socket.getPeerCertificate().raw).digest('hex') !== endpoint.fp) {
+    socket.destroy()
+    throw new Error('certificate mismatch')
+  }
+  return socket
+}
+
+async function open(endpoint: Endpoint, path: string, body?: object, token?: string): Promise<IncomingMessage> {
+  const socket = await secureSocket(endpoint)
+  return new Promise((resolve, reject) => {
+    const req = request({
+      path, method: body ? 'POST' : 'GET', createConnection: () => socket,
+      headers: { Host: 'qingcode-node', Connection: 'close', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    }, resolve)
+    req.on('error', reject)
+    req.end(body ? JSON.stringify(body) : undefined)
+  })
+}
+
+async function call<T = Record<string, unknown>>(endpoint: Endpoint, path: string, body?: object, token?: string, expected = 200): Promise<T> {
+  const response = await open(endpoint, path, body, token)
+  let text = ''
+  for await (const chunk of response) text += chunk
+  expect({ path, status: response.statusCode, text: response.statusCode === expected ? '' : text })
+    .toEqual({ path, status: expected, text: '' })
+  return JSON.parse(text) as T
+}
+
+const failure = async (endpoint: Endpoint, path: string, body: object | undefined, status: number, code: string, token?: string) =>
+  expect(await call(endpoint, path, body, token, status)).toMatchObject({ error: { code } })
+
+type Phone = { memberId: string; key: AccountKeyPair; statements: AccountStatement[] }
+
+async function loginBody(endpoint: Endpoint, accountId: string, phone: Phone, signFingerprint = endpoint.fp, signer = phone.key) {
+  const { nonce } = await call<{ nonce: string }>(endpoint, '/account/challenge', { memberId: phone.memberId })
+  const signature = signAccountData(signer.privateKey,
+    accountLoginMessage({ accountId, fingerprint: signFingerprint, memberId: phone.memberId, nonce }))
+  return { memberId: phone.memberId, nonce, signature, statements: phone.statements }
+}
+
+type Login = { token: string; memberId: string; statements: AccountStatement[]; lan: string[]; directToken?: string }
+
+/** 读事件流直到出现指定内容。 */
+function watch(response: IncomingMessage) {
+  let text = ''
+  let closed = false
+  response.setEncoding('utf8')
+  response.on('data', (chunk: string) => { text += chunk })
+  response.on('error', () => undefined)
+  response.on('close', () => { closed = true })
+  return {
+    contains: (value: string) => vi.waitFor(() => expect(text).toContain(value), { timeout: 8_000 }),
+    closed: () => vi.waitFor(() => expect(closed).toBe(true), { timeout: 8_000 }),
+  }
+}
+
+async function direct(endpoint: Endpoint, token: string) {
+  const socket = await secureSocket(endpoint, [ACCOUNT_DIRECT_ALPN])
+  socket.setTimeout(0)
+  expect(socket.alpnProtocol).toBe(ACCOUNT_DIRECT_ALPN)
+  let closed = false
+  const client = await ServerClient.connect({
+    stream: new SocketStream(socket), token, clientName: 'test-desktop', clientVersion: '0.0.1',
+    handlers: { onEvent() {}, onCodexRecv() {}, onClose: () => { closed = true } },
+  })
+  return { client, closed: () => vi.waitFor(() => expect(closed).toBe(true), { timeout: 8_000 }) }
+}
+
+function startNode(bundle: string, stateDir: string) {
+  let child: ChildProcess | undefined
+  let ipc: IpcClient | undefined
+  const paths = resolvePaths(stateDir)
+  const events: Array<{ name: string; payload: unknown }> = []
+  let onEvent: (name: string, payload: unknown) => void = () => undefined
+  return {
+    stateDir,
+    events,
+    listen(handler: typeof onEvent) { onEvent = handler },
+    async start() {
+      child = spawn(process.execPath, [bundle, 'daemon', '--state-dir', stateDir], {
+        stdio: 'ignore', windowsHide: true, env: { ...process.env, QN_NODE_LISTEN: '127.0.0.1:0' },
+      })
+      ipc = await vi.waitFor(() => IpcClient.connect(paths), { timeout: 20_000, interval: 200 })
+      ipc.onFrame = (frame) => {
+        if (frame.t !== 'evt') return
+        events.push({ name: String(frame.name), payload: frame.payload })
+        onEvent(String(frame.name), frame.payload)
+      }
+    },
+    async rpc<T = unknown>(method: string, params?: unknown): Promise<T> {
+      return await ipc!.request(method, params, 20_000) as T
+    },
+    async stop() {
+      if (!child || child.exitCode !== null || child.signalCode) return
+      const done = once(child, 'exit')
+      await ipc?.request('server.shutdown', {}, 5_000).catch(() => undefined)
+      const force = setTimeout(() => child?.kill(), 5_000)
+      await done
+      clearTimeout(force)
+      ipc?.close()
+    },
+    async gatewayPid() {
+      return Number((await readFile(join(stateDir, 'node', 'gateway.pid'), 'utf8')).trim())
+    },
+    async endpoint(): Promise<Endpoint> {
+      return await vi.waitFor(async () => {
+        const status = await ipc!.request('node.status', undefined, 5_000) as NodeStatus
+        expect(status.running).toBe(true)
+        return { port: Number(status.lan[0]!.split(':')[1]), fp: status.fingerprint! }
+      }, { timeout: 15_000, interval: 200 })
+    },
+  }
+}
+
+it.runIf(executable)('两个节点独立接受账户成员登录、直连、撤销与重启', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qn-node-'))
+  const outDir = join(root, 'bundle')
+  const bundle = join(outDir, 'qn-server.cjs')
+  const build = pathToFileURL(join(process.cwd(), 'packages/server/build.mjs')).href
+  execFileSync(process.execPath, ['--input-type=module', '-e',
+    `const m = await import(${JSON.stringify(build)}); await m.buildServerBundle(process.argv[1], '0.0.0')`, outDir], { stdio: 'ignore' })
+
+  const a = startNode(bundle, join(root, 'a'))
+  const b = startNode(bundle, join(root, 'b'))
+  let hub: ChildProcess | undefined
+  try {
+    const port = await freePort()
+    const hubArgs = ['-data', join(root, 'hub'), '-host', '127.0.0.1', '-listen', `127.0.0.1:${port}`, '-ports', String(port)]
+    hub = spawn(executable!, hubArgs, { stdio: 'ignore' })
+    const hubLogin = parseHubLoginCode(await vi.waitFor(() => execFileSync(executable!, [...hubArgs, '-login-code'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim(), { timeout: 5_000 }))
+    const hubClient = new HubClient(hubLogin)
+
+    // 管理电脑：账户密钥、节点登记和名单。
+    const account = generateAccountKeyPair()
+    const accountId = accountIdOf(account.publicKey)
+    let seq = Date.now()
+    const statements: AccountStatement[] = []
+    const addMember = (member: Omit<AccountMember, 'seq' | 'addedAt'>): AccountStatement => {
+      const statement = signAccountStatement(account.privateKey,
+        { v: 1, account: accountId, type: 'member', member: { ...member, seq: ++seq, addedAt: seq } })
+      statements.push(statement)
+      return statement
+    }
+    const revoke = (id: string): AccountStatement => {
+      const statement = signAccountStatement(account.privateKey, { v: 1, account: accountId, type: 'revoke', id, seq: ++seq })
+      statements.push(statement)
+      return statement
+    }
+
+    await a.start()
+    await b.start()
+    const nodes = []
+    for (const [node, name] of [[a, 'NodeA'], [b, 'NodeB']] as const) {
+      const { fingerprint } = await node.rpc<{ fingerprint: string }>('node.prepare')
+      const memberId = newAccountMemberId()
+      const registration = await vi.waitFor(() => hubClient.registerDevice(hubLogin.key, { name, fingerprint }),
+        { timeout: 8_500, interval: 550 })
+      addMember({ id: memberId, kind: 'node', name, fingerprint })
+      nodes.push({ node, name, memberId, fingerprint, registration })
+    }
+    for (const { node, name, memberId, registration: { device, secret } } of nodes) {
+      const status = await node.rpc<NodeStatus>('node.enable', {
+        accountPublicKey: account.publicKey, memberId, name,
+        hub: { host: hubLogin.host, port: hubLogin.port, fingerprint: hubLogin.fingerprint },
+        device: { id: device.id, host: device.host, port: device.port }, secret, statements, autostart: false,
+      })
+      expect(status).toMatchObject({ enabled: true, running: true, accountId, memberId, autostart: false })
+    }
+    const [nodeA, nodeB] = nodes as [typeof nodes[number], typeof nodes[number]]
+    let lanA = await a.endpoint()
+    let lanB = await b.endpoint()
+
+    // 只有 A 上的桌面处理加入请求。
+    const codes = new Set(['join-1', 'join-2'])
+    await a.rpc('node.enroll.listen')
+    a.listen((name, payload) => {
+      if (name !== 'node.enroll.request') return
+      const { id, request: enroll } = payload as { id: string; request: AccountEnrollRequest }
+      void (async () => {
+        if (!codes.delete(enroll.code)) {
+          await a.rpc('node.enroll.reply', { id, ok: false, error: { code: 'invalid_code', message: '加入码无效' } })
+          return
+        }
+        const memberId = newAccountMemberId()
+        addMember({ id: memberId, kind: enroll.kind, name: enroll.name, publicKey: enroll.publicKey })
+        await a.rpc('node.roster.merge', { statements })
+        await a.rpc('node.enroll.reply', { id, ok: true, result: { accountPublicKey: account.publicKey, memberId, statements } })
+      })()
+    })
+    const enrollPhone = async (code: string): Promise<Phone> => {
+      const key = generateAccountKeyPair()
+      const joined = await call<{ memberId: string; statements: AccountStatement[] }>(lanA, '/account/enroll',
+        { code, kind: 'phone', name: 'Phone', publicKey: key.publicKey })
+      return { memberId: joined.memberId, key, statements: joined.statements }
+    }
+
+    // §8.1 加入、直连两个节点、列项目、发起 RPC、收事件。
+    expect(await call(lanA, '/probe')).toMatchObject({ account: accountId, memberId: nodeA.memberId, desktopName: 'NodeA' })
+    const phone = await enrollPhone('join-1')
+    const loginA = await call<Login>(lanA, '/account/login', await loginBody(lanA, accountId, phone))
+    const loginB = await call<Login>(lanB, '/account/login', await loginBody(lanB, accountId, phone))
+    expect(loginA.memberId).toBe(nodeA.memberId)
+    expect(loginB.lan).toEqual([`127.0.0.1:${lanB.port}`])
+    expect(loginA.directToken).toBeUndefined()
+    const rpc = <T>(endpoint: Endpoint, token: string, method: string, params?: object) =>
+      call<T>(endpoint, '/rpc', { method, ...(params ? { params } : {}) }, token)
+    for (const [endpoint, login, name] of [[lanA, loginA, 'NodeA'], [lanB, loginB, 'NodeB']] as const) {
+      expect(await rpc(endpoint, login.token, 'targets.list')).toMatchObject([{ id: 'local', kind: 'local', name }])
+      expect(await rpc(endpoint, login.token, 'projects.list', { targetId: 'local' })).toEqual([])
+      expect(await rpc(endpoint, login.token, 'server.req', { targetId: 'local', method: 'ping', params: {} }))
+        .toHaveProperty('serverVersion')
+      expect(await rpc(endpoint, login.token, 'mobile.agents')).toHaveProperty('terminalEnabled', false)
+    }
+    const events = watch(await open(lanA, '/events', undefined, loginA.token))
+    await events.contains('ping')
+    await rpc(lanA, loginA.token, 'server.req', { targetId: 'local', method: 'thread.unread.set', params: { threadId: 'thread-mesh', unread: true } })
+    await events.contains('thread-mesh')
+    expect(await a.rpc('node.status')).toMatchObject({ links: [{ memberId: phone.memberId, via: 'lan' }] })
+    const saved = await rpc(lanA, loginA.token, 'projects.save', { targetId: 'local', path: join(root, 'project'), name: 'demo', trusted: true })
+    expect(saved).toMatchObject({ targetId: 'local', name: 'demo', trusted: false })
+    expect(await a.rpc('node.projects.list')).toMatchObject({ projects: [{ name: 'demo', trusted: false }] })
+    await failure(lanA, '/pair', { code: 'x' }, 404, 'not_found')
+    await failure(lanA, '/rpc', { method: 'server.req', params: { targetId: 'local', method: 'node.disable' } }, 403, 'forbidden', loginA.token)
+
+    // 经 Hub 的同一套接口。
+    const throughHub = (node: typeof nodeB): Endpoint =>
+      ({ port, fp: node.fingerprint, servername: node.registration.device.host })
+    await vi.waitFor(() => call(throughHub(nodeB), '/probe'), { timeout: 35_000, interval: 500 })
+    const viaHub = await call<Login>(throughHub(nodeB), '/account/login', await loginBody(throughHub(nodeB), accountId, phone))
+    expect(await rpc(throughHub(nodeB), viaHub.token, 'targets.list')).toMatchObject([{ name: 'NodeB' }])
+    // 重新登录只换令牌。
+    await failure(lanB, '/rpc', { method: 'targets.list' }, 401, 'unauthorized', loginB.token)
+
+    // 电脑成员拿到直连授权，经 ALPN 直达 daemon，按直连来源受限。
+    const desktopKey = generateAccountKeyPair()
+    const desktop: Phone = { memberId: newAccountMemberId(), key: desktopKey, statements: [] }
+    desktop.statements = [addMember({ id: desktop.memberId, kind: 'desktop', name: 'Laptop', publicKey: desktopKey.publicKey })]
+    const desktopLogin = await call<Login>(lanB, '/account/login', await loginBody(lanB, accountId, desktop))
+    expect(desktopLogin.directToken).toMatch(/^[0-9a-f]{64}$/)
+    const session = await direct(lanB, desktopLogin.directToken!)
+    expect(await session.client.request('node.status')).toMatchObject({ enabled: true, memberId: nodeB.memberId })
+    await expect(session.client.request('node.disable')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(session.client.request('server.shutdown', {})).rejects.toMatchObject({ code: 'forbidden' })
+    expect(await session.client.request('node.projects.apply', { ops: [{ op: 'upsert',
+      project: { path: join(root, 'direct'), name: 'direct', trusted: true, lastOpenedAt: 1 } }] }))
+      .toMatchObject({ projects: [{ name: 'direct', trusted: false }] })
+    await vi.waitFor(() => call(throughHub(nodeB), '/probe'), { timeout: 10_000, interval: 500 })
+    const relayed = await direct(throughHub(nodeB), desktopLogin.directToken!)
+    expect(await relayed.client.request('ping')).toHaveProperty('serverVersion')
+    // 在线成员合并手机与直连电脑，名单接口一并带回。
+    expect(await call(lanB, '/account/roster', { statements: [] }, desktopLogin.token)).toMatchObject({ links: [{ memberId: desktop.memberId }] })
+    relayed.client.close()
+
+    // §8.2 拒绝。
+    const forged = await loginBody(lanA, accountId, phone, lanA.fp, generateAccountKeyPair())
+    await failure(lanA, '/account/login', forged, 401, 'account_denied')
+    const replay = await loginBody(lanA, accountId, phone)
+    loginA.token = (await call<Login>(lanA, '/account/login', replay)).token
+    await failure(lanA, '/account/login', replay, 401, 'account_denied')
+    await failure(lanB, '/account/login', await loginBody(lanB, accountId, phone, lanA.fp), 401, 'account_denied')
+    const stranger = generateAccountKeyPair()
+    const outsider: Phone = { memberId: newAccountMemberId(), key: generateAccountKeyPair(), statements: [] }
+    outsider.statements = [signAccountStatement(stranger.privateKey, { v: 1, account: accountId, type: 'member',
+      member: { id: outsider.memberId, kind: 'phone', name: 'x', publicKey: outsider.key.publicKey, seq: ++seq, addedAt: seq } })]
+    await failure(lanA, '/account/login', await loginBody(lanA, accountId, outsider), 401, 'account_revoked')
+    const enrollAgain = { code: 'join-1', kind: 'phone', name: 'Phone', publicKey: generateAccountKeyPair().publicKey }
+    await failure(lanA, '/account/enroll', enrollAgain, 401, 'invalid_code')
+    await failure(lanB, '/account/enroll', enrollAgain, 403, 'forbidden')
+    await failure(lanA, '/account/roster', { statements: [] }, 401, 'unauthorized', randomUUID())
+
+    // §8.3 节点离线时加入的手机，上线后凭自带声明登录。
+    await b.stop()
+    const late = await enrollPhone('join-2')
+    await b.start()
+    lanB = await b.endpoint()
+    const lateLogin = await call<Login>(lanB, '/account/login', await loginBody(lanB, accountId, late))
+    expect(await rpc(lanB, lateLogin.token, 'projects.list', { targetId: 'local' })).toMatchObject([{ name: 'direct' }])
+    expect(await call(lanB, '/account/roster', { statements: [] }, lateLogin.token)).toMatchObject({ lan: [`127.0.0.1:${lanB.port}`] })
+
+    // §8.6 网关崩溃后自动重启，原令牌继续有效。
+    const before = await a.gatewayPid()
+    process.kill(before)
+    await vi.waitFor(async () => expect(await a.gatewayPid()).not.toBe(before), { timeout: 15_000, interval: 250 })
+    lanA = await a.endpoint()
+    expect(await rpc(lanA, loginA.token, 'targets.list')).toMatchObject([{ name: 'NodeA' }])
+
+    // §8.4 撤销后立即断开事件流和令牌，直连会话一并关闭。
+    const stream = watch(await open(lanA, '/events', undefined, loginA.token))
+    await stream.contains('ping')
+    await a.rpc('node.roster.merge', { statements: [revoke(phone.memberId)] })
+    await stream.closed()
+    await failure(lanA, '/rpc', { method: 'targets.list' }, 401, 'unauthorized', loginA.token)
+    await failure(lanA, '/account/challenge', { memberId: phone.memberId }, 401, 'account_revoked')
+
+    const live = await direct(lanB, (await call<Login>(lanB, '/account/login', await loginBody(lanB, accountId, desktop))).directToken!)
+    await b.rpc('node.roster.merge', { statements: [revoke(desktop.memberId)] })
+    await live.closed()
+    await expect(direct(lanB, desktopLogin.directToken!)).rejects.toThrow()
+
+    // 节点自己被撤销时停止网关。
+    await b.rpc('node.roster.merge', { statements: [revoke(nodeB.memberId)] })
+    await vi.waitFor(async () => expect(await b.rpc('node.status'))
+      .toMatchObject({ enabled: false, running: false, hub: 'revoked' }), { timeout: 10_000, interval: 250 })
+    await expect(open(lanB, '/probe')).rejects.toThrow()
+    expect(await a.rpc('node.disable')).toMatchObject({ enabled: false, running: false, hub: 'disabled' })
+  } finally {
+    await Promise.all([a.stop(), b.stop()])
+    if (hub && hub.exitCode === null) {
+      const done = once(hub, 'exit')
+      hub.kill()
+      await done
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  }
+}, 240_000)

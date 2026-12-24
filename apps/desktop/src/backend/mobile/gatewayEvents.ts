@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import type { Writable } from 'node:stream'
 import { constants, createGzip } from 'node:zlib'
 import { MAX_FRAME_BYTES, type JsonRpcId } from '@qn/protocol'
-import { GZIP_LEVEL, acceptsGzip, clientIp } from './gatewayHttp'
+import { GZIP_LEVEL, acceptsGzip, clientIp, isHubRequest } from './gatewayHttp'
 import type { DeviceStore } from './pairing'
 
 export const EVENT_HEARTBEAT_MS = 20_000
@@ -28,6 +28,7 @@ type EventClient = {
   eventClient: string | undefined
   webOrigin?: string
   ip: string
+  hub: boolean
   res: ServerResponse
   /** 事件写入口：响应本身，或接到响应上的压缩流。 */
   out: Writable
@@ -50,6 +51,7 @@ export class MobileEventStreams {
     private readonly now: () => number,
     private readonly heartbeatMs: number,
     private readonly onDeviceClosed: (deviceId: string) => void,
+    private readonly onChanged: () => void = () => undefined,
   ) {}
 
   open(req: IncomingMessage, res: ServerResponse, deviceId: string, webOrigin?: string): void {
@@ -64,6 +66,7 @@ export class MobileEventStreams {
       eventClient: eventClientId(req),
       ...(webOrigin ? { webOrigin } : {}),
       ip: clientIp(req),
+      hub: isHubRequest(req),
       res,
       out: this.eventOutput(req, res, webOrigin),
       timer: null,
@@ -77,6 +80,7 @@ export class MobileEventStreams {
       drain: undefined,
     }
     this.eventClients.add(client)
+    this.onChanged()
     const cleanup = () => this.closeClient(client)
     req.on('close', cleanup)
     res.on('close', cleanup)
@@ -179,6 +183,13 @@ export class MobileEventStreams {
     return client ? AbortSignal.any([client.replyLifetime.signal]) : AbortSignal.abort()
   }
 
+  /** 每台设备一条，有任一条直连就算直连。 */
+  connected(): Array<{ deviceId: string; hub: boolean }> {
+    const devices = new Map<string, boolean>()
+    for (const { deviceId, hub } of this.eventClients) devices.set(deviceId, hub && (devices.get(deviceId) ?? true))
+    return [...devices].map(([deviceId, hub]) => ({ deviceId, hub }))
+  }
+
   isConnected(deviceId: string): boolean {
     return [...this.eventClients].some((client) => client.deviceId === deviceId)
   }
@@ -279,6 +290,7 @@ export class MobileEventStreams {
     if (client.timer) clearInterval(client.timer)
     client.timer = null
     this.eventClients.delete(client)
+    this.onChanged()
     client.lifetime.abort()
     if (![...this.eventClients].some((candidate) => candidate.deviceId === client.deviceId)) {
       client.replyLifetime.abort()

@@ -203,6 +203,18 @@ export class DeviceStore {
     })
   }
 
+  /** 账户成员每个 id 只保留一条记录：重新登录只换发令牌，待发队列和回执沿用。 */
+  async issue(input: { id: string; name: unknown; ip: string; now?: number }): Promise<string> {
+    return this.exclusive(async (devices) => {
+      const now = input.now ?? this.now()
+      const previous = devices.find((device) => device.id === input.id)
+      const created = makePairedDevice({ id: input.id, name: input.name, ip: input.ip, now })
+      const device = previous ? { ...created.device, pairedAt: previous.pairedAt } : created.device
+      await this.commit([...devices.filter((item) => item.id !== input.id), device])
+      return created.token
+    })
+  }
+
   /**
    * 全表比较而不提前返回，避免令牌摘要的命中位置泄漏时间信息。
    * name 是手机本次上报的机型，旧配对记录据此更新名称，无需重新配对。

@@ -33,7 +33,8 @@ final class HubIpRoute {
   static HttpsURLConnection open(URL target, SSLSocketFactory factory) throws IOException, BridgeException {
     String host = target.getHost();
     String path = target.getPath();
-    if (path.equals("/probe") || path.equals("/pair") || path.equals("/rpc") || path.equals("/events")) {
+    if (path.equals("/probe") || path.equals("/pair") || path.equals("/rpc") || path.equals("/events")
+      || AccountRules.requestPath(path)) {
       if (isDeviceHost(host)) {
         String ipv4 = hubAddress(host);
         // 一条连接同时保留实际拨号地址与设备 SNI；保留 URL 的端口和请求路径。

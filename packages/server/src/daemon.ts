@@ -30,6 +30,9 @@ import {
 import { CodexHost, isCodexAvailable } from './codexHost'
 import { applyAgentEnv, installShim, newAgentToken } from './agentctl/env'
 import { AGENT_REQ_METHODS } from './agentctl/policy'
+import type { AutostartHost } from './account/autostart'
+import { NODE_GATEWAY_CLIENT } from './account/control'
+import { NodeError, NodeService } from './account/service'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
 import { ClaudeAgentsSkills } from './claude/agentsSkills'
 import { ClaudeBridge, createClaudeHost, CLAUDE_CHAT_UNAVAILABLE, metadataMethod, UNAVAILABLE } from './claude/bridge'
@@ -95,6 +98,10 @@ export interface DaemonOptions {
   createClaudeHost?: (hub: AgentHostHub) => AgentHost
   /** Windows 上启动后在后台编译终端宿主 exe，让首次打开终端也不必等 PowerShell 编译；测试不开启。 */
   prepareTerminalHost?: boolean
+  /** qn-server.cjs 的路径，账户节点的网关子进程和开机自启用它；缺省时两者不可用。 */
+  nodeScript?: string
+  /** 测试钩子：替换开机自启的命令执行器，避免改动本机启动项。 */
+  nodeAutostartHost?: AutostartHost
 }
 
 export type DaemonOutcome = 'started' | 'existing'
@@ -116,6 +123,10 @@ interface ClientSession {
   origin: 'ipc' | 'direct' | 'agent'
   peer?: string
   grantId?: string
+  /** 经账户节点网关转接的直连会话所属成员。 */
+  nodeMember?: string
+  /** 节点网关自己的连接：没有界面。 */
+  headless?: true
   /** hello 中声明的客户端版本与构建时间，用于拒绝旧版发起的降级替换。 */
   clientVersion?: string
   clientBuiltAt?: number
@@ -331,6 +342,29 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   })
   let nextClientId = 1
   let shuttingDown = false
+  const node = new NodeService({
+    stateDir: paths.stateDir,
+    customStateDir: paths.customStateDir,
+    runDir: paths.runDir,
+    ...(options.nodeScript ? { script: options.nodeScript } : {}),
+    ...(options.nodeAutostartHost ? { autostartHost: options.nodeAutostartHost } : {}),
+    log: (level, message) => (level === 'warn' ? logger.warn(message) : logger.info(message)),
+    broadcast(name, payload, directPayload) {
+      for (const session of clients.values()) {
+        if (!session.hello || session.origin === 'agent') continue
+        session.conn.send({ t: 'evt', name, payload: session.origin === 'direct' ? directPayload ?? payload : payload })
+      }
+    },
+    send(clientId, name, payload) {
+      const session = clients.get(clientId)
+      if (!session?.hello) return false
+      session.conn.send({ t: 'evt', name, payload })
+      return true
+    },
+    directMembers: () => [...clients.values()].flatMap((session) => session.hello && session.nodeMember ? [session.nodeMember] : []),
+    closeSessions: (match, reason) => closeDirectSessions(
+      (session) => session.nodeMember !== undefined && match(session.nodeMember), reason),
+  })
 
   const sendOk = (session: ClientSession, id: number, result: unknown): void => {
     if (!clients.has(session.id)) return
@@ -389,7 +423,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const broadcastUi = (name: string, payload: unknown): number => {
     let delivered = 0
     for (const session of clients.values()) {
-      if (!session.hello || session.origin === 'agent') continue
+      if (!session.hello || session.origin === 'agent' || session.headless) continue
       session.conn.send({ t: 'evt', name, payload })
       delivered++
     }
@@ -431,6 +465,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       return sendErr(session, id, 'forbidden', `qn 不允许调用 ${method}：只开放查询与界面提醒，命令请用 Agent 自己的工具执行`)
     }
     try {
+      if (method.startsWith('node.')) return sendOk(session, id, await node.handle(method, p, session))
       switch (method) {
         case 'ping':
           return sendOk(session, id, {
@@ -775,7 +810,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       }
     } catch (err) {
       const code =
-        err instanceof AgentHostError || err instanceof WorkspaceError ? err.code : 'internal'
+        err instanceof AgentHostError || err instanceof WorkspaceError || err instanceof NodeError ? err.code : 'internal'
       return sendErr(session, id, code, describe(err))
     }
   }
@@ -806,6 +841,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     clearInterval(idleTimer)
     stopLogMaintenance()
     stopEventLoopProbe()
+    // 尽早结束网关，接替的 daemon 才能沿用原端口。
+    node.dispose()
     schedule.stop()
     runner.stop()
     for (const host of Object.values(hosts)) host.shutdown()
@@ -856,7 +893,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     notifyIdleWaiters()
     // 开着直连时 daemon 就是对外服务，不能空闲退出（否则远端客户端无处可连）。
     // 终端和运行配置归 daemon 所有，断线期间也要保留。
-    const idle = clients.size === 0 && !direct.listening && !schedule.keepAlive && !hasActiveWork()
+    // 账户节点启用时本机同样要对外服务。
+    const idle = clients.size === 0 && !direct.listening && !node.enabled && !schedule.keepAlive && !hasActiveWork()
     if (!idle) {
       idleSince = null
       return
@@ -878,12 +916,16 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         if (!session.hello) {
           let grantId: string | null = null
           let viaAgentToken = false
+          let nodeMember: string | null = null
           const check = origin === 'ipc'
             ? checkHello(raw, {
                 authorize: (candidate) => {
                   if (sameToken(candidate, token)) return true
                   viaAgentToken = sameToken(candidate, agentToken)
-                  return viaAgentToken
+                  if (viaAgentToken) return true
+                  // 节点网关把账户成员的直连原样接到本地管道，凭节点签发的授权按直连对待。
+                  nodeMember = node.matchGrant(candidate)
+                  return nodeMember !== null
                 },
               })
             : checkHello(raw, {
@@ -903,11 +945,18 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           }
           if (grantId) session.grantId = grantId
           if (viaAgentToken) session.origin = 'agent'
+          if (nodeMember !== null) {
+            session.origin = 'direct'
+            session.nodeMember = nodeMember
+            logger.info(`节点直连已接入（成员 ${nodeMember}）`) // i18n-ignore: 仅进日志
+          }
+          if (session.origin === 'ipc' && check.client.name === NODE_GATEWAY_CLIENT) session.headless = true
           session.clientVersion = check.client.version
           if (check.client.builtAt !== undefined) session.clientBuiltAt = check.client.builtAt
           session.protocol = check.protocol
           if (origin === 'direct') logger.info(`直连 ${peer ?? '?'} 已接入（授权 ${grantId ?? '?'}）`) // i18n-ignore: 仅进日志
           session.hello = true
+          if (session.nodeMember) node.linksChanged()
           // 只压缩下行：回复和历史都从这里发出，上行基本是短请求和已压缩的图片。
           const compressed = asRecord(raw)?.compression
           const compress = Array.isArray(compressed) && compressed.includes(COMPRESSION)
@@ -959,7 +1008,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const threadId = asRecord(msg.params)?.threadId
           if (typeof threadId === 'string') unfinished.forget(agent, threadId)
         }
-        if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${origin}`)
+        if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${session.origin}`)
         if (agent === 'claude' && !session.claudeSdk && isJsonRpcRequest(msg) &&
             !metadataMethod(msg.method, asRecord(msg.params) ?? {})) {
           hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: { id: msg.id, error: UNAVAILABLE } })
@@ -967,11 +1016,13 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
             id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
           } })
-        } else hosts[agent].handleClientMessage(session.id, msg ?? parsed.msg, origin === 'direct', parsed.historyPageSize,
+        } else hosts[agent].handleClientMessage(session.id, msg ?? parsed.msg, session.origin === 'direct', parsed.historyPageSize,
           session.remote ? REMOTE_HISTORY_PAGE_BYTES : undefined)
       },
       onClose() {
         clients.delete(id)
+        node.clientClosed(id)
+        if (session.nodeMember) node.linksChanged()
         projectBridge.close(id)
         idleWaiters.delete(id)
         for (const host of Object.values(hosts)) host.detach(id)
@@ -1012,10 +1063,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     }
   }
   const afterDirectReload = <T>(status: T): T => {
-    if (!direct.listening) closeDirectSessions(() => true, '直连已关闭')
+    // 节点网关转接的会话不受直连开关影响。
+    if (!direct.listening) closeDirectSessions((session) => session.nodeMember === undefined, '直连已关闭')
     return status
   }
   await direct.reload().then(afterDirectReload)
+  await node.start()
 
   process.on('SIGINT', () => { void shutdown('SIGINT') })
   process.on('SIGTERM', () => { void shutdown('SIGTERM') })

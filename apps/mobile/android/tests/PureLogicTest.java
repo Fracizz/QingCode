@@ -56,6 +56,7 @@ public final class PureLogicTest {
     check(DeviceNameRules.choose("x".repeat(79) + "\uD83D\uDCF1", null, null).equals("x".repeat(79)), "keep surrogate pairs whole");
     check(DeviceNameRules.headerValue("小米 14+").equals("%E5%B0%8F%E7%B1%B3%2014%2B"), "device name header");
     verifyHubLogin();
+    verifyAccountRules();
     verifyDownloadInputs();
     verifyProjectFileTransfer();
     verifyApkTransfer();
@@ -125,6 +126,48 @@ public final class PureLogicTest {
     check(NativeFileRules.pairingLink("qingcode-next://pair?v=1#fragment") == null, "rejects fragments");
     check(NativeFileRules.pairingLink("qingcode-next://pair") == null, "requires pairing fields");
     check(NativeFileRules.pairingLink("qingcode-next://pair?") == null, "rejects empty query");
+    String invite = "qingcode-next://account?v=1&host=10.0.0.2&port=47391&code=abc";
+    check(invite.equals(NativeFileRules.pairingLink(invite)), "keeps account invites");
+    check(NativeFileRules.pairingLink("qingcode-next://accounts?v=1") == null, "rejects a similar host");
+    check(NativeFileRules.pairingLink("qingcode-next://account/path?v=1") == null, "rejects account paths");
+    check(NativeFileRules.pairingLink("qingcode-next://account") == null, "requires invite fields");
+  }
+
+  private static void verifyAccountRules() throws Exception {
+    for (String path : new String[] { "/account/enroll", "/account/challenge", "/account/login", "/account/roster" }) {
+      check(AccountRules.requestPath(path), "allows " + path);
+    }
+    for (String path : new String[] { null, "", "/rpc", "/account", "/account/", "/account/login/",
+      "/account/login?x=1", "/account/../rpc", "/Account/login" }) {
+      check(!AccountRules.requestPath(path), "rejects path " + path);
+    }
+
+    String prefix = "qn-account-login-v1\n";
+    check(AccountRules.signable(prefix + "account\nfingerprint\nmember\nnonce"), "signs login content");
+    check(AccountRules.signable(prefix + "x".repeat(1024 - prefix.length())), "signs up to 1 KiB");
+    check(!AccountRules.signable(prefix + "x".repeat(1025 - prefix.length())), "rejects oversized content");
+    check(!AccountRules.signable(prefix + "中".repeat(400)), "limits UTF-8 bytes rather than characters");
+    check(!AccountRules.signable("qn-account-login-v1"), "requires the full prefix");
+    check(!AccountRules.signable("x" + prefix), "rejects a shifted prefix");
+    check(!AccountRules.signable(null), "rejects missing content");
+
+    java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("EC");
+    generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+    java.security.KeyPair pair = generator.generateKeyPair();
+    String data = "{\"v\":1,\"name\":\"书房电脑\"}";
+    java.security.Signature signer = java.security.Signature.getInstance("SHA256withECDSA");
+    signer.initSign(pair.getPrivate());
+    signer.update(data.getBytes(StandardCharsets.UTF_8));
+    String publicKey = AccountRules.base64Url(pair.getPublic().getEncoded());
+    String signature = AccountRules.base64Url(signer.sign());
+    check(publicKey.indexOf('=') < 0 && signature.indexOf('=') < 0, "omits base64url padding");
+    check(AccountRules.verify(publicKey, data, signature), "verifies a signature");
+    check(!AccountRules.verify(publicKey, data + " ", signature), "rejects changed content");
+    check(!AccountRules.verify(publicKey, data, AccountRules.base64Url(new byte[70])), "rejects a malformed signature");
+    check(!AccountRules.verify(AccountRules.base64Url(new byte[91]), data, signature), "rejects a malformed key");
+    check(!AccountRules.verify(publicKey + "=", data, signature), "rejects padded input");
+    check(!AccountRules.verify(publicKey, data, "+/"), "rejects standard base64");
+    check(!AccountRules.verify(publicKey, null, signature), "rejects missing data");
   }
 
   private static void verifyHubLogin() throws BridgeException {

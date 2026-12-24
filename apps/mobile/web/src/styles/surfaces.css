@@ -83,6 +83,198 @@
   margin-inline-end: 4px;
 }
 
+/* 账户机器：卡片下面直接列项目，缩进与名称对齐。 */
+.qn-machines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+/* 连接关系：顶部的手机图标向下引线，分到每张机器卡片。 */
+.qn-machines-root {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.qn-machines-root > span {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--color-qn-raised);
+  color: var(--color-qn-muted);
+}
+
+.qn-machines-root .qn-machines-title { margin: 0; }
+
+.qn-machine {
+  position: relative;
+  padding-left: 30px;
+}
+
+.qn-wire,
+.qn-machines-root > span { --qn-link: var(--color-qn-dim); }
+.qn-wire [data-state="direct"],
+.qn-machines-root > [data-state="direct"] { --qn-link: var(--color-qn-ok); }
+.qn-wire [data-state="hub"],
+.qn-machines-root > [data-state="hub"] { --qn-link: var(--color-qn-accent); }
+.qn-wire [data-state="connecting"],
+.qn-machines-root > [data-state="connecting"] { --qn-link: var(--color-qn-warn); }
+
+.qn-machines-root > span[data-state] {
+  background: color-mix(in srgb, var(--qn-link) 16%, var(--color-qn-card));
+  color: var(--qn-link);
+  transition: background-color var(--qn-motion-page) var(--qn-ease-out), color var(--qn-motion-page) var(--qn-ease-out);
+}
+
+.qn-wire {
+  position: absolute;
+  inset: -10px auto 0 0;
+  width: 28px;
+  pointer-events: none;
+}
+
+.qn-wire svg { position: absolute; top: 0; left: 0; }
+
+.qn-wire path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--qn-link) 45%, var(--color-qn-bg));
+  stroke-width: 1.5px;
+  transition: stroke var(--qn-motion-page) var(--qn-ease-out);
+}
+
+.qn-wire [data-state="offline"] path { stroke-dasharray: 3 4; }
+
+.qn-wire-trunk {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 13.25px;
+  width: 1.5px;
+  background: color-mix(in srgb, var(--qn-link) 45%, var(--color-qn-bg));
+}
+
+.qn-wire-trunk[data-state] { animation: qn-fade var(--qn-motion-page) var(--qn-ease-out) backwards; }
+
+.qn-wire .qn-wire-flow { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 光点从手机流向当前机器，连接中和连接存续时播放。 */
+  .qn-wire :is([data-state="direct"], [data-state="hub"], [data-state="connecting"]) .qn-wire-flow {
+    display: inline;
+    stroke: var(--qn-link);
+    stroke-width: 3px;
+    stroke-linecap: round;
+    stroke-dasharray: 0.1 27.9;
+    animation: qn-wire-flow 1.6s linear infinite;
+  }
+
+  .qn-wire-trunk[data-state]::after {
+    position: absolute;
+    inset: 0 -0.75px;
+    background: radial-gradient(circle at 50% 1.5px, var(--qn-link) 1.5px, transparent 2px) 0 0 / 3px 28px repeat-y;
+    animation: qn-wire-trunk 1.6s linear infinite;
+    content: "";
+  }
+}
+
+@keyframes qn-wire-flow {
+  from { stroke-dashoffset: 28; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes qn-wire-trunk {
+  to { background-position-y: 28px; }
+}
+
+/* 机器切换条：横向滑动，触控高度 44px，胶囊本身保持 32px。 */
+.qn-machine-switcher {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 4px;
+  margin-inline: calc(var(--qn-switcher-bleed, 16px) * -1);
+  padding-inline: var(--qn-switcher-bleed, 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.qn-machine-notice {
+  margin: 0 0 8px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+.qn-machine-switcher .qn-chip {
+  position: relative;
+  flex: none;
+  gap: 6px;
+  max-width: 60vw;
+  margin-block: 6px;
+}
+
+.qn-machine-switcher .qn-chip::before {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+
+.qn-machine-switcher .qn-chip > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qn-machine-switcher .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
+
+.qn-machines-title {
+  margin: 4px 2px 0;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.qn-machines-title + .qn-connection-list { margin-top: 8px; }
+
+.qn-machine-projects { padding: 2px 0 2px 24px; }
+
+.qn-machine-projects .qn-row-trigger {
+  width: 100%;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--qn-card-radius);
+}
+
+.qn-machine-project {
+  display: block;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.qn-machine-projects .qn-subtitle {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qn-machine-projects .qn-machine-more {
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+.qn-machine-more svg[data-expanded] { transform: rotate(180deg); }
+
+.qn-machine-empty {
+  padding: 8px 14px 4px 36px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+}
+
 /* Hub 和添加连接合成一组，紧接在电脑卡片下面。 */
 .qn-connection-actions { margin-top: 12px; }
 .qn-connection-actions > .qn-row-trigger {

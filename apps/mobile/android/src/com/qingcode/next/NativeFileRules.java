@@ -15,12 +15,15 @@ final class NativeFileRules {
 
   private NativeFileRules() {}
 
+  // 配对链接和账户加入链接走同一条通道，由页面按主机名区分。
   static String pairingLink(String raw) {
     if (raw == null || raw.length() > 4096) return null;
     String value = raw.trim();
     try {
       URI uri = URI.create(value);
-      if (!"qingcode-next".equalsIgnoreCase(uri.getScheme()) || !"pair".equalsIgnoreCase(uri.getHost())
+      String host = uri.getHost();
+      if (!"qingcode-next".equalsIgnoreCase(uri.getScheme())
+        || !("pair".equalsIgnoreCase(host) || "account".equalsIgnoreCase(host))
         || uri.getPort() != -1 || uri.getRawUserInfo() != null || uri.getRawQuery() == null || uri.getRawQuery().isEmpty()
         || uri.getRawFragment() != null) return null;
       String path = uri.getRawPath();

@@ -10,6 +10,8 @@ import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { ConnectionStatus } from '../types'
+import { useAccount } from '../accountState'
+import { AccountEntry, AccountMachines } from './AccountMachines'
 import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
 import { WorkbenchEntry } from './WorkbenchEntry'
@@ -37,6 +39,9 @@ function probeTone(status: ConnectionStatus): 'warn' | 'danger' | 'muted' {
 
 export function ConnectionsPage() {
   const connections = useApp((s) => s.connections)
+  const hasAccount = useAccount((s) => s.accountId !== null)
+  // 账户机器单独成组，下面的列表只放逐台配对的电脑。
+  const paired = connections.filter((conn) => !conn.accountNode)
   const statuses = useApp((s) => s.connectionStatus)
   const versionErrors = useApp((s) => s.connectionVersionErrors)
   const latencies = useApp((s) => s.connectionLatencyMs)
@@ -108,8 +113,9 @@ export function ConnectionsPage() {
         label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} connection="reuse" onRefresh={refreshStatuses}>
         <header className="qn-workspace-title">
           <div className="qn-workspace-context">
-            <span className="text-[13px]">{[webRepair || connections.length === 0 ? t('尚未配对电脑') : connections.length === 1 ? t('已配对 1 台电脑')
-              : t('已配对 {count} 台电脑', { count: connections.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
+            <span className="text-[13px]">{[hasAccount && paired.length === 0 ? t('账户中有 {count} 台机器', { count: connections.length })
+              : webRepair || paired.length === 0 ? t('尚未配对电脑') : paired.length === 1 ? t('已配对 1 台电脑')
+                : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
             <div className="flex">
               {connections.length > 0 && !webRepair && (
                 <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>
@@ -121,11 +127,11 @@ export function ConnectionsPage() {
               </Button>
             </div>
           </div>
-          {(browserBuild || connections.length > 0) && <h1 className="qn-hero-title">QingCode</h1>}
+          {(browserBuild || hasAccount || connections.length > 0) && <h1 className="qn-hero-title">QingCode</h1>}
         </header>
         {booting ? <Loading text={t('正在读取已保存的连接…')} /> : browserBuild && (webRepair || connections.length === 0) ? (
           <BrowserLoginForm needsRepair={webRepair} loadError={webRepair ? null : loadError} />
-        ) : connections.length === 0 ? (
+        ) : connections.length === 0 && !hasAccount ? (
           <div className="qn-onboard">
             <h1 className="qn-hero-title">QingCode</h1>
             <p className="qn-onboard-lead">{t('用手机接着跟电脑上的 AI 对话。先在电脑上做这三步：')}</p>
@@ -152,11 +158,14 @@ export function ConnectionsPage() {
             <p className="qn-onboard-hint">{viaHub
               ? t('通过自托管的 QingCode Hub 中转，登录码由 Hub 管理员提供。电脑上的 QingCode 需要一直开着。')
               : t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。')}</p>
+            {!browserBuild && <p className="qn-onboard-hint">{t('已在电脑上创建账户时，直接扫描或粘贴「我的机器」里的加入码。')}</p>}
           </div>
         ) : (
           <>
+            {!browserBuild && <AccountMachines />}
+            {hasAccount && paired.length > 0 && <h2 className="qn-machines-title">{t('单独配对的电脑')}</h2>}
             <div className="qn-connection-list">
-              {connections.map((conn) => {
+              {paired.map((conn) => {
                 const current = conn.id === activeId
                 const repair = needsRepair[conn.id]
                 const incompatible = !!versionErrors[conn.id]
@@ -192,7 +201,8 @@ export function ConnectionsPage() {
             </div>
           </>
         )}
-        {!browserBuild && !booting && (nativeHub || connections.length > 0) && <div className="qn-list-group qn-connection-actions">
+        {!browserBuild && !booting && (nativeHub || hasAccount || connections.length > 0) && <div className="qn-list-group qn-connection-actions">
+          <AccountEntry />
           {nativeHub && (
             <button type="button" className="qn-row-trigger" aria-haspopup="dialog" aria-label={t('管理 Hub 设备')}
               aria-describedby="qn-hub-entry-hint" onClick={() => setShowHub(true)}>
@@ -204,7 +214,7 @@ export function ConnectionsPage() {
               <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
             </button>
           )}
-          {connections.length > 0 && (
+          {(hasAccount || connections.length > 0) && (
             <button type="button" className="qn-row-trigger" onClick={openAddForm}>
               <span className="qn-connection-icon" aria-hidden><Plus size={20} strokeWidth={1.75} /></span>
               <span className="qn-row-copy qn-list-primary">{t('添加连接')}</span>

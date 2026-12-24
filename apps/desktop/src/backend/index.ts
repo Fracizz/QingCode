@@ -18,6 +18,7 @@ import {
 import { removeSecret, updateSecret } from './secretStore'
 import { isDirectInput, validateDirectInput } from './directInput'
 import { validateTargetInput } from './targetInput'
+import { registerAccountMethods } from './registerAccount'
 import { registerConfigTransferMethods } from './registerConfigTransfer'
 import { registerDataMethods } from './registerData'
 import { registerMobileMethods } from './registerMobile'
@@ -94,11 +95,23 @@ const notImplemented: BackendMethod[] = [
   'codex.send',
 ]
 // 各模块在自己的文件里注册，避免并行开发时同时改本文件。
-const targetManager = registerTargetMethods(router, diagnostics)
+// 账户节点的连接令牌由账户登录取得，账户服务在目标管理器之后创建。
+const targetManager: ReturnType<typeof registerTargetMethods> = registerTargetMethods(router, diagnostics, {
+  nodeAuth: (target) => account.nodeAuth(target),
+  onEnrollRequest: (payload) => account.handleEnrollRequest(payload),
+})
 registerDataMethods(router)
-registerMobileMethods(router)
+const mobile = registerMobileMethods(router)
 registerSettingsMethods(router)
 registerConfigTransferMethods(router)
+const account = registerAccountMethods(router, { targets: {
+  state: (id) => targetManager.getState(id),
+  connectionOrigin: (id) => targetManager.connectionOrigin(id),
+  connectionRoute: (id) => targetManager.connectionRoute(id),
+  request: (id, method, params) => targetManager.request(id, method, params),
+  requestAdmin: (id, method, params) => targetManager.requestAdmin(id, method, params),
+  updateTarget: (target) => targetManager.updateTarget(target),
+}, hub: mobile.hub })
 router.registerNotImplemented(notImplemented)
 
 function adaptPort(port: Electron.MessagePortMain): WirePort {

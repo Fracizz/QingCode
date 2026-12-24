@@ -19,6 +19,21 @@ function buildTime() {
   return Number.isSafeInteger(epoch) && epoch > 0 ? epoch * 1000 : Date.now()
 }
 
+// 节点网关复用的手机网关按 Vite 的 `?raw` 引入样式文本，这里按同样语义打包。
+const rawText = {
+  name: 'raw-text',
+  setup(context) {
+    context.onResolve({ filter: /\?raw$/ }, (args) => ({
+      path: path.resolve(args.resolveDir, args.path.slice(0, -'?raw'.length)),
+      namespace: 'raw-text',
+    }))
+    context.onLoad({ filter: /.*/, namespace: 'raw-text' }, async (args) => ({
+      contents: await readFile(args.path, 'utf8'),
+      loader: 'text',
+    }))
+  },
+}
+
 export async function buildServerBundle(outDir, version) {
   const outFile = path.join(outDir, 'qn-server.cjs')
   await mkdir(outDir, { recursive: true })
@@ -45,6 +60,7 @@ const __qn_import_meta_url = require('node:url').pathToFileURL(__filename).href;
     },
     // 原生 claude 二进制（每平台约 400MB）不打包；始终用目标机已安装的 claude。
     external: ['@anthropic-ai/claude-agent-sdk-*'],
+    plugins: [rawText],
     logLevel: 'warning',
   })
 

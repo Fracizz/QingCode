@@ -1,0 +1,219 @@
+# T60 账户互联：机器各自接入 Hub，手机直达任意项目
+
+同一账户下的多台电脑、SSH 主机和手机互相可达。手机进入某台机器上的项目时直接连接那台机器，不要求任何电脑开机。本卡取代 [MVP §9.1](../mvp.md)「手机只连电脑」的限制，原有的经电脑访问方式保留，用于兜底不能访问外网的 SSH 主机。
+
+## 1. 术语与原则
+
+- **节点**：一台机器上的 daemon，加上由它拉起的「节点网关」子进程。每个节点有自己的 TLS 证书，证书指纹就是它的身份。
+- **成员**：账户里的节点、手机或电脑客户端。
+- **账户密钥**：ECDSA P-256。由第一台电脑生成，存在该电脑的系统安全存储中。持有它的电脑叫**管理电脑**，可导出恢复码，在另一台电脑导入后也成为管理电脑。
+- **成员名单**：一组由账户密钥签名的声明。各节点自行验证签名。携带者无需可信，任何成员都可以转交。
+- Hub 只负责转发和在线状态，服务端程序和接口不改。Hub 返回的设备列表、指纹不作为信任依据。
+- 账户只管访问权限。不读取、不同步任何 Agent 凭据，各机器仍由用户在官方程序中分别登录。
+- 不做 P2P 打洞。局域网能直连就直连，否则走 Hub。
+
+已知限制：撤销一台管理电脑不能收回它已掌握的账户密钥，此时须新建账户。离线节点在下次被任一已更新成员联系到时才得知撤销。手机网页版受同源限制，不支持账户。Windows 和 macOS 的自启在用户登录后生效。
+
+## 2. 签名与声明
+
+`packages/protocol/src/account.ts` 只放类型、解析和纯逻辑，不依赖 node 内置模块，供手机共用。Node 侧签名在 `packages/server/src/account/crypto.ts`。
+
+- 公钥：SPKI DER 的 base64url。签名：`SHA256withECDSA`，DER 编码的 base64url。签名对象是 UTF-8 字符串原文，不做 JSON 规范化。
+- `accountId` = 账户公钥 SPKI DER 的 SHA-256 十六进制前 32 位。
+- 成员 id：32 位小写十六进制随机数。保留 id `root`，表示直接用账户密钥登录，仅供管理电脑使用。
+
+```ts
+export type AccountStatement = { payload: string; sig: string }
+export type AccountRoute = { host: string; port: number }
+export type AccountMemberKind = 'node' | 'phone' | 'desktop'
+export type AccountMember = {
+  id: string
+  kind: AccountMemberKind
+  name: string
+  /** 单调递增，同一 id 取最大值。使用毫秒时间戳，并保证大于该成员上一条声明 */
+  seq: number
+  addedAt: number
+  /** phone / desktop：登录用公钥 */
+  publicKey?: string
+  /** node：证书 DER 的 SHA-256，小写十六进制 */
+  fingerprint?: string
+  /** node：Hub 上的访问地址，host 形如 <设备 id>.<IPv4>.qnhub.invalid 或域名 */
+  routes?: AccountRoute[]
+  platform?: string
+  /** node：哪个 desktop 成员的本机节点，用于界面归类 */
+  desktopId?: string
+}
+/** payload 解析后的内容 */
+export type AccountStatementBody =
+  | { v: 1; account: string; type: 'member'; member: AccountMember }
+  | { v: 1; account: string; type: 'revoke'; id: string; seq: number }
+export type AccountRoster = { members: AccountMember[]; revoked: string[] }
+
+export function parseStatementBody(payload: string): AccountStatementBody | null
+/** 只接受 verify 通过且 account 匹配的声明；同一 id 一旦撤销永久失效；返回去重后的声明（每个 id 至多一条 member 和一条 revoke）与名单 */
+export function mergeStatements(accountId: string, lists: readonly (readonly AccountStatement[])[], verify: (s: AccountStatement) => boolean): { statements: AccountStatement[]; roster: AccountRoster }
+export const ACCOUNT_LOGIN_PREFIX = 'qn-account-login-v1\n'
+export function accountLoginMessage(input: { accountId: string; fingerprint: string; memberId: string; nonce: string }): string // PREFIX + 四项用 \n 连接
+export const ACCOUNT_LINK_PREFIX = 'qingcode-next://account?'
+export type AccountInvite = { host: string; port: number; fp: string; name: string; code: string; lan?: string }
+export function encodeAccountInvite(invite: AccountInvite): string // v=1&host&port&fp&name&code[&lan]
+export function parseAccountInvite(text: string): AccountInvite | null // 从任意文本中提取
+export const ACCOUNT_RECOVERY_PREFIX = 'qnacct1-'
+```
+
+上限：声明最多 512 条，单条 payload 4 KiB，超出时拒绝。所有来自网络的字段都要校验类型和长度。
+
+## 3. 节点网关（无界面子进程）
+
+`qn-server.cjs node [--state-dir D]`，由 daemon 拉起并看护。存在 `<stateDir>/node/config.json` 且 `enabled` 时启动，崩溃后指数退避重启（1 秒到 60 秒）。daemon 退出或 IPC 断开时它退出。节点启用期间 daemon 不空闲退出。
+
+- 复用 `apps/desktop/src/backend/mobile` 的网关、事件流、队列、回执、终端和 `HubClient`，入口放在 `apps/desktop/src/backend/node/`。由 `packages/server/build.mjs` 一起打进 `qn-server.cjs`。它只有一个目标 `{id:'local', kind:'local', name:<机器名>}`，经本机 IPC（主 token）连接 daemon。不得引入 `ssh2`、Electron 和 React。daemon 主流程不加载它。
+- 监听一个 TLS 端口，证书复用 `<stateDir>/tls`（与直连同一份）。优先 `0.0.0.0:47391`，被占用时换空闲端口并记住。Hub 转来的流接到仅回环的同类监听，来源标记为 `hub`，失败计数和限速不能把所有 Hub 来访者算成同一个 `127.0.0.1`。
+- ALPN：`qn-direct` 的连接在 TLS 终止后原样转接到 daemon IPC，其他（含未带 ALPN）走 HTTPS 网关。节点 TLS 设置 `ALPNProtocols` 时必须同时包含 `http/1.1` 和 `qn-direct`，否则安卓客户端会被 `no_application_protocol` 拒绝。
+- 节点网关不提供 `/pair`，没有配对密码，不提供手机网页、工作台和 Web Push。
+- 目标机 Node 最低版本沿用现有要求，构建目标 `node18`。`AbortSignal.any` 等新接口需确认可用或自行实现。
+
+HTTP 接口（JSON，错误为非 2xx 和 `{"error":{"code","message"}}`，与现有网关一致）：
+
+| 路径 | 说明 |
+| --- | --- |
+| `GET /probe` | 现有返回值，另加 `account: accountId`、`memberId` |
+| `POST /account/enroll` | `{code, kind:'phone'\|'desktop', name, publicKey, node?:{fingerprint,name,platform}}` → `{accountPublicKey, memberId, statements, node?:{memberId, hub:{host,port,fingerprint}, device:{id,host,port}, secret}}`。只在管理电脑的本机节点可用，转交给桌面处理，其他节点返回 `forbidden` |
+| `POST /account/challenge` | `{memberId}` → `{nonce}`，60 秒内单次有效，未使用的数量有上限 |
+| `POST /account/login` | `{memberId, nonce, signature, statements?}` → `{token, desktopName, memberId, accountPublicKey, statements, lan, directToken?}`。先合并携带的声明再查成员，因此新手机可以自证。`memberId` 是节点自己的 id，`lan` 是本机私网 `IPv4:端口` 列表。`directToken` 只发给 desktop 和 `root` |
+| `POST /account/roster` | Bearer。`{statements}` → `{statements, lan, links?}`。`lan` 与 login 的同义，手机令牌长期有效，靠它刷新局域网地址。`links` 同 `NodeStatus.links`，供桌面关系图使用 |
+
+- `/account/*` 的错误码固定如下，客户端按码处理：
+  - 401 `account_revoked`：成员已撤销或不在名单里（login、challenge）。challenge 只能拒绝已撤销的 id，不在名单里的新成员要到 login 合并完自带声明后才能判定。
+  - 401 `account_denied`：签名或 nonce 无效。
+  - `invalid_code`：加入码错误、过期或已用。
+  - `forbidden`：这台不是管理电脑。
+  - `unavailable`：桌面未在线处理加入请求。
+  - Bearer 失效沿用现有的 401 `unauthorized`。
+- 登录签名原文为 `accountLoginMessage`，其中 `fingerprint` 是节点自己的证书指纹，防止签名被转到别的节点使用。
+- 登录成功后写入现有 `DeviceStore`，设备 id 固定为成员 id，重新登录只换 token，待发队列和操作回执因此保持连续。
+- 名单更新后，对已撤销的成员立即撤销 `DeviceStore` 记录、断开事件流，并删除对应直连授权。节点发现自己被撤销时停止节点网关并把 `enabled` 置为 false。
+
+## 4. daemon RPC
+
+除特别注明外，只允许 `ipc` 来源（本机与 SSH），直连会话返回 `forbidden`。
+
+```ts
+'node.prepare': params void → { fingerprint: string; hostname: string; platform: string }
+'node.enable': { accountPublicKey: string; memberId: string; name: string; hub: { host: string; port: number; fingerprint: string }; device: { id: string; host: string; port: number }; secret: string; statements: AccountStatement[]; autostart: boolean } → NodeStatus
+'node.disable': void → NodeStatus           // 停止网关、移除自启、删除配置与名单
+'node.status': void → NodeStatus            // 直连会话也可调用，此时不返回 error 细节
+'node.autostart': { enabled: boolean } → NodeStatus
+'node.roster.merge': { statements: AccountStatement[] } → { statements: AccountStatement[] }
+'node.prefs.put': { settings: unknown } → { ok: true }   // 桌面为此目标筛选后的设置，目标 id 已改写为 local
+'node.projects.list': void → { projects: NodeProject[] }              // 直连会话可用
+'node.projects.apply': { ops: NodeProjectOp[] } → { projects: NodeProject[] } // 直连会话可用，但忽略其 trusted
+'node.enroll.listen': void → { ok: true }   // 桌面声明由自己处理加入请求
+'node.enroll.reply': { id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } } → { ok: true }
+
+export type NodeStatus = {
+  enabled: boolean; running: boolean
+  hub: 'disabled' | 'connecting' | 'online' | 'offline' | 'revoked'
+  accountId?: string; memberId?: string; name?: string; fingerprint?: string
+  autostart: boolean; autostartSupported: boolean; lan: string[]; error?: string
+  links?: { memberId: string; via?: 'lan' | 'hub' }[]   // 正连着这台机器的手机和电脑
+}
+export type NodeProject = { id: string; path: string; name: string; trusted: boolean; hidden?: boolean; group?: boolean; groupPath?: string; extraDirs?: string[]; lastOpenedAt: number }
+export type NodeProjectOp =
+  | { op: 'upsert'; project: Omit<NodeProject, 'id'> }
+  | { op: 'remove'; path: string }
+```
+
+事件：`node.status`（NodeStatus）、`node.projects.changed`（`{projects}`）、`node.enroll.request`（`{id, request}`，只发给声明过监听的 ipc 会话，30 秒无回复则失败）。
+
+- 项目表是 daemon 的权威数据，存 `<stateDir>/node/projects.json`，按路径归一后去重，路径大小写规则与 `projectStore.ts` 的 `comparablePath` 一致。
+- 节点网关的 `projects.list/save` 读写这张表，手机新增的项目 `trusted` 为 false。
+- 含 Hub 设备密钥的配置文件权限为 0600。日志不得出现密钥、token、签名、加入码。
+- IPC 握手除主 token 外也接受直连授权 token。使用后者的会话按 `direct` 来源处理，沿用现有限制，供 `qn-direct` 转接使用。
+
+### 开机自启
+
+`node.enable` 且 `autostart` 为真时安装，`node.disable` 时移除，可单独开关。启动脚本 `<stateDir>/node/autostart.*` 在 daemon 每次启动时按当前程序路径重写，升级后不会失效。脚本执行 `ensure`。
+
+- Linux：systemd 用户服务并尝试 `loginctl enable-linger`，没有 systemd 时用 crontab `@reboot`。macOS：LaunchAgent。Windows：`HKCU\...\Run` 加隐藏窗口的脚本。
+- 不要求管理员权限。失败时不影响节点启用，原因写入 `NodeStatus.error`。
+
+## 5. 桌面 backend
+
+新增 `apps/desktop/src/backend/account/`。账户密钥和 desktop 成员私钥用 `SecretCipher`（`requireSecureStorage: true`）加密，存 `userData/account/`。
+
+```ts
+export type AccountMachine = {
+  memberId: string; name: string; platform?: string
+  /** 本机可用来管理它的连接 */
+  targetId?: string
+  local: boolean; online: boolean; autostart?: boolean; autostartSupported?: boolean
+  addedAt: number; error?: string
+}
+export type AccountClient = { memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number }
+export type AccountStatus = {
+  state: 'none' | 'member' | 'manager'
+  accountId?: string
+  /** Hub 登录沿用现有 mobile.hubLogin */
+  hubEndpoint?: string
+  machines: AccountMachine[]
+  clients: AccountClient[]
+  /** 可以加入但尚未加入的连接 */
+  candidates: { targetId: string; name: string; connected: boolean }[]
+  /** 尚未收到最新名单的机器数 */
+  pendingSync: number
+  error?: string
+}
+'account.status': { live?: boolean } | void → AccountStatus        // live 表示关系图正在显示，会询问没有连接的机器
+'account.create': { autostart?: boolean } → AccountStatus       // 需已登录 Hub。生成密钥，登记本机 desktop 成员，并把本机启用为节点
+'account.join': { code: string; autostart?: boolean } → AccountStatus // 加入链接或恢复码
+'account.leave': void → AccountStatus                            // 停用本机节点，删除本机保存的密钥
+'account.recoveryCode': void → { code: string }                  // 仅管理电脑
+'account.invite': void → { link: string; rows: string[]; expiresAt: number } // 仅管理电脑，5 分钟单次码
+'account.addMachine': { targetId: string; autostart?: boolean } → AccountStatus // 仅管理电脑
+'account.removeMember': { memberId: string } → AccountStatus      // 仅管理电脑，签发撤销并在 Hub 撤销设备
+'account.setAutostart': { targetId: string; enabled: boolean } → AccountStatus
+事件 'account.changed': AccountStatus
+```
+
+- **登记**：由管理电脑用自己的 Hub 登录为机器登记设备，只把该设备的密钥交给目标机。Hub 登录码不下发。
+- **名单同步**：名单变化、连接就绪和每 5 分钟各同步一次。有连接的走 `node.roster.merge`，其余用 `root` 或 desktop 成员登录后调用 `/account/roster`。
+- **其他机器自动出现**：账户里没有对应连接的节点，自动成为 `DirectTarget`，带 `node: { memberId; lan?: string[] }`，token 由登录取得，失效时自动重新登录一次。已有 SSH 或直连目标通过 `node.status` 的 `memberId` 识别为同一台机器时，不再显示自动添加的那份。撤销或离开账户后移除自动添加的目标。
+- **选路**：带 `node` 的目标先试局域网地址（1.5 秒），再走 Hub。Hub 地址 `<id>.<IPv4>.qnhub.invalid` 拨 IP、SNI 用完整主机名。TLS 握手带 ALPN `qn-direct`，并照常固定指纹。经节点的连接每 45 秒发一次 `ping`，避免 Hub 的 2 分钟空闲断开。
+- **项目归位**：节点启用的目标以 daemon 的项目表为准。桌面保存上次同步的快照，与本地列表比较得出新增、修改和删除，作为 `ops` 提交，再用返回的完整列表更新本地。首次同步取并集。本地项目 id 保持不变。收到 `node.projects.changed` 时更新并发出现有的 `projects.changed`。
+- **设置下发**：连接就绪和设置变化时，经 ipc 来源的连接用 `node.prefs.put` 下发该目标的 Agent 路径、启用状态、对话模式、访问模式等手机网关需要的字段，不含其他目标的数据和任何凭据。手机终端开关沿用这台电脑「安全」页的设置，随同下发，默认关闭。
+
+- **连接关系**：`AccountMachine.links` 列出此刻连着该机器的成员，`via` 为 `local`、`ssh`、`lan` 或 `hub`。本机发起的连接由桌面填写，其余来自 `node.status` 事件和 `/account/roster`。别的电脑直连某台机器时节点分辨不出线路，`via` 留空，界面显示「线路未知」。「我的机器」打开期间，没有连接的机器约每 10 秒询问一次。连接信息只留在内存。
+
+## 6. Android 原生桥
+
+| method | params | result |
+| --- | --- | --- |
+| `account.identity` | `{}` | `{publicKey, deviceName}`，首次调用时在 Android Keystore 生成不可导出的 P-256 密钥 |
+| `account.sign` | `{data}` | `{signature}`，只接受以 `qn-account-login-v1\n` 开头、1 KiB 以内的内容 |
+| `account.verify` | `{publicKey, data, signature}` | `{ok}` |
+| `account.request` | `{host, port, fp, path, token?, body}` | 响应 JSON。`path` 只允许 `/account/enroll`、`/account/challenge`、`/account/login`、`/account/roster` |
+| `account.reset` | `{}` | `{ok:true}`，删除密钥 |
+
+深链 `qingcode-next://account?…` 与现有 `pair` 链接走同一套 `pair.pending` 和 `__qnPairLink`。`HubIpRoute` 需放行 `/account/*`。
+
+## 7. 手机界面
+
+- 扫描加入码后保存账户名单，每个节点成为一条带 `accountNode` 的连接，令牌由登录取得，失效时自动重新登录。
+- 连接页的「我的机器」按机器列出在线状态和项目，点项目直接进入。离线机器保留上次的项目列表。
+- 手机图标向下引线连到每台机器：当前机器的连线点亮并标「直连」或「经 Hub」，在线为实线，离线为虚线。
+- 会话和项目页顶部有机器切换条，点一下换机器并留在当前列表，不跳进上次的对话。它包含账户机器和单独配对的电脑，只有一条连接时不显示。
+
+## 8. 验收
+
+1. `go build` 出真实 Hub，两个独立状态目录各运行一个节点，用模拟手机完成：加入、直连两个节点、列项目、发起 RPC、收事件。全程没有桌面网关参与。
+2. 拒绝：伪造签名、错误账户、重放 nonce、把 A 节点的登录签名用于 B 节点、复用加入码、已撤销成员。
+3. 节点离线时加入的新手机，在节点上线后凭自带声明直接登录。
+4. 撤销手机后，在线节点立即断开它的事件流和令牌。
+5. 两份桌面配置对同一节点的项目列表双向一致，删除能传播。
+6. 杀掉节点网关后自动重启。daemon 升级后节点恢复，自启脚本指向新程序。
+7. 直连、SSH、原有手机配对和 Hub 共享的现有测试全部通过。
+
+仓库里的 Hub 检查 Unix 目录权限，在 Windows 上无法启动。Windows 上跑集成测试（`QN_HUB_TEST_BINARY`）要用放宽该检查的测试构建。
+
+待真机验收：Android Keystore 签名、扫码与深链加入、应用重启后自动登录；Windows、Linux、macOS 的开机自启。

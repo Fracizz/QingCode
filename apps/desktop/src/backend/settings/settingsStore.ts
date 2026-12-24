@@ -15,6 +15,14 @@ export async function readAppSettings(userData: string): Promise<AppSettings> {
   }
 }
 
+const writeListeners = new Set<(userData: string) => void>()
+
+/** 账户节点需要跟着电脑的设置走，写入后通知订阅者。 */
+export function onAppSettingsWritten(listener: (userData: string) => void): () => void {
+  writeListeners.add(listener)
+  return () => { writeListeners.delete(listener) }
+}
+
 /** 先写同目录 .tmp 再 rename，避免写到一半留下损坏文件。 */
 export async function writeAppSettings(userData: string, settings: AppSettings): Promise<void> {
   const normalized = sanitizeAppSettings(settings)
@@ -26,4 +34,5 @@ export async function writeAppSettings(userData: string, settings: AppSettings):
     mode: 0o600,
   })
   await rename(tmp, file)
+  for (const listener of writeListeners) listener(userData)
 }

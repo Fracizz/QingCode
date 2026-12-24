@@ -90,6 +90,8 @@ export interface Gateway {
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
   openEvents(conn: Connection, signal?: AbortSignal): Promise<string>
   closeEvents(stream: string): Promise<void>
+  /** 当前事件流是否走局域网直连 */
+  viaLan?(conn: Connection): boolean
   readClipboard(): Promise<string>
   storageGet(key: string): Promise<string | null>
   storageSet(key: string, value: string | null): Promise<void>
@@ -106,6 +108,25 @@ type NativeCaller = {
 }
 
 type GatewayEndpoint = Pick<Connection, 'host' | 'port'>
+
+/** 账户节点的令牌由账户登录取得。stale 为刚被拒绝的令牌，此时重新登录。 */
+export type AccountAuth = { token(conn: Connection, stale?: string): Promise<string> }
+let accountAuth: AccountAuth | undefined
+export function setAccountAuth(auth: AccountAuth | undefined): void {
+  accountAuth = auth
+}
+
+/** 令牌被拒时请求尚未执行，重新登录后可以安全地重发一次。 */
+async function withToken<T>(conn: Connection, run: (conn: Connection) => Promise<T>): Promise<T> {
+  if (!conn.accountNode || !accountAuth) return run(conn)
+  const token = await accountAuth.token(conn)
+  try {
+    return await run({ ...conn, token })
+  } catch (err) {
+    if (errorCode(err) !== 'unauthorized') throw err
+    return run({ ...conn, token: await accountAuth.token(conn, token) })
+  }
+}
 
 function connectionParams(conn: Connection, endpoint: GatewayEndpoint = conn): JsonRecord {
   return { host: endpoint.host, port: endpoint.port, fp: conn.fp, token: conn.token }
@@ -155,6 +176,10 @@ export class GatewayClient implements Gateway {
     if (dial && sameConnection(dial.conn, conn)) await dial.opened
     const route = this.lanRoute
     return route && sameConnection(route.conn, conn) ? route.endpoint : conn
+  }
+
+  viaLan(conn: Connection): boolean {
+    return this.lanRoute !== undefined && sameConnection(this.lanRoute.conn, conn)
   }
 
   private readAndroidVersion(): Promise<string | null> {
@@ -233,18 +258,20 @@ export class GatewayClient implements Gateway {
   ): Promise<T> {
     const endpoint = conn.lan ? await this.routedEndpoint(conn) : conn
     if (this.checkGatewayProtocol && endpoint === conn) await this.verifyConnection(conn)
-    const request: JsonRecord = { ...connectionParams(conn, endpoint), method, params }
-    if (agent) request.agent = agent
-    const result =
-      timeoutMs === undefined
-        ? await this.native.call<unknown>('rpc', request)
-        : await this.native.call<unknown>('rpc', request, timeoutMs)
-    return unwrapRpcResult(result) as T
+    return withToken(conn, async (authed) => {
+      const request: JsonRecord = { ...connectionParams(authed, endpoint), method, params }
+      if (agent) request.agent = agent
+      const result =
+        timeoutMs === undefined
+          ? await this.native.call<unknown>('rpc', request)
+          : await this.native.call<unknown>('rpc', request, timeoutMs)
+      return unwrapRpcResult(result) as T
+    })
   }
 
   async openEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted()
-    const lan = this.checkGatewayProtocol && conn.token ? parseLanEndpoint(conn.lan) : null
+    const lan = this.checkGatewayProtocol && (conn.token || conn.accountNode) ? parseLanEndpoint(conn.lan) : null
     if (!lan || (lan.host === conn.host && lan.port === conn.port)) return this.openPrimaryEvents(conn, signal)
     const attempt = { conn, opened: this.openRoutedEvents(conn, lan, signal) }
     this.routeDial = attempt
@@ -290,8 +317,11 @@ export class GatewayClient implements Gateway {
     const cancel = () => { void this.native.call('events.cancelOpen', { attempt }).catch(() => undefined) }
     signal?.addEventListener('abort', cancel, { once: true })
     try {
-      const result = await this.native.call<unknown>('events.open', {
-        ...connectionParams(conn, endpoint), ...(attempt ? { attempt } : {}),
+      const result = await withToken(conn, (authed) => {
+        signal?.throwIfAborted()
+        return this.native.call<unknown>('events.open', {
+          ...connectionParams(authed, endpoint), ...(attempt ? { attempt } : {}),
+        })
       })
       if (typeof result !== 'string' || result === '') {
         throw new NativeRequestError(t('事件流建立失败'), 'events')
@@ -367,7 +397,7 @@ export function callDevice<T>(method: string, params?: unknown, timeoutMs?: numb
 
 export async function deviceConnectionParams(conn: Connection): Promise<JsonRecord> {
   const endpoint = singleton instanceof GatewayClient && conn.lan ? await singleton.routedEndpoint(conn) : conn
-  return connectionParams(conn, endpoint)
+  return withToken(conn, async (authed) => connectionParams(authed, endpoint))
 }
 
 /** 仅供单测注入假网关。 */

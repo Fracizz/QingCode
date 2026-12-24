@@ -63,6 +63,8 @@ export type Connection = {
   createdAt: number
   pairingId?: string
   lan?: string
+  /** 账户节点的成员 id。此类连接由账户名单维护，token 留空，访问时由账户登录取得 */
+  accountNode?: string
   /** 网页版能否打开桌面界面。insecure 表示已授权但当前地址没有加密；电脑版本较旧时缺省。 */
   workbench?: 'ready' | 'insecure' | 'denied'
 }

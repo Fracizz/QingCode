@@ -742,7 +742,7 @@ export default {
   '匹配到 {count} 项设置': 'Matching settings: {count}',
   '默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件': 'Default permissions, install source, and per-target default agent, presets and executables',
   '已保存的本机与远程目标，以及启动时的自动连接': 'Saved local and remote targets, and connecting on startup',
-  '直连、QingCode Hub 与设备配对': 'Direct access, QingCode Hub and device pairing',
+  '直连、QingCode Hub、我的机器与设备配对': 'Direct access, QingCode Hub, my machines, and device pairing',
   '关于': 'About',
   '版本、软件更新与第三方声明': 'Version, software updates, and third-party notice',
   '项目仓库': 'Project repository',

@@ -83,6 +83,8 @@ public final class NativeBridge {
 
   // 按请求顺序读写同一份 Hub 登录，即使 WebView 在请求过程中重建也保持顺序。
   private static final ExecutorService HUB_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
+  // 账户密钥的生成、删除和签名要按顺序执行；逐条验签名单时也不必为每条开一个线程。
+  private static final ExecutorService ACCOUNT_KEY_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
 
   private final Activity activity;
   private final Context appContext;
@@ -199,9 +201,10 @@ public final class NativeBridge {
     }
     final JSONObject finalParams = params;
     final EventDial dial = "events.open".equals(method) ? beginEventDial(params.optString("attempt", "")) : null;
-    final boolean hubMethod = method.startsWith("hub.");
+    final ExecutorService target = method.startsWith("hub.") ? HUB_EXECUTOR
+      : method.startsWith("account.") && !"account.request".equals(method) ? ACCOUNT_KEY_EXECUTOR : executor;
     try {
-      (hubMethod ? HUB_EXECUTOR : executor).execute(new Runnable() {
+      target.execute(new Runnable() {
         @Override public void run() {
           try {
             if (dial != null) openEvents(requestId, finalParams, dial);
@@ -390,6 +393,7 @@ public final class NativeBridge {
     if ("storage.get".equals(method)) return storageGet(params);
     if ("storage.set".equals(method)) return storageSet(params);
     if (method.startsWith("hub.")) return dispatchHub(method, params);
+    if (method.startsWith("account.")) return dispatchAccount(method, params);
     throw new BridgeException("unsupported", "不支持的原生方法");
   }
 
@@ -401,6 +405,17 @@ public final class NativeBridge {
       case "hub.logout": return hub.logout();
       case "hub.devices": return hub.devices();
       case "hub.revoke": return hub.revoke(params.opt("id"));
+      default: throw new BridgeException("unsupported", "不支持的原生方法");
+    }
+  }
+
+  private Object dispatchAccount(String method, JSONObject params) throws Exception {
+    switch (method) {
+      case "account.identity": return NativeAccount.identity();
+      case "account.sign": return NativeAccount.sign(params);
+      case "account.verify": return NativeAccount.verify(params);
+      case "account.request": return NativeAccount.request(params);
+      case "account.reset": return NativeAccount.reset();
       default: throw new BridgeException("unsupported", "不支持的原生方法");
     }
   }
@@ -792,13 +807,13 @@ public final class NativeBridge {
     return value;
   }
 
-  private static String requireFingerprint(JSONObject params) throws BridgeException {
+  static String requireFingerprint(JSONObject params) throws BridgeException {
     String fingerprint = Fingerprints.normalize(params.optString("fp", ""));
     if (fingerprint == null) throw new BridgeException("bad_request", "证书指纹格式不正确");
     return fingerprint;
   }
 
-  private static String requireToken(JSONObject params) throws BridgeException {
+  static String requireToken(JSONObject params) throws BridgeException {
     String token = params.optString("token", "").trim();
     if (token.isEmpty()) throw new BridgeException("bad_request", "缺少连接令牌");
     for (int i = 0; i < token.length(); i++) {

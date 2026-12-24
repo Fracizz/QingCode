@@ -1,0 +1,115 @@
+// 账户各模块共用的依赖与状态读写。
+import type { AccountHub, AccountMember, AccountRoster, AccountStatement } from '@qn/protocol'
+import type { AccountLinkVia, HubDevice, HubStatus, Target, TargetState } from '../../shared/backendApi'
+import { RouterError, type BackendRouter } from '../router'
+import type { SecretCipher } from '../secretStore'
+import { readTargets } from '../targetStore'
+import { accountIdOf } from '../../../../../packages/server/src/account/crypto'
+import type { NodeHttp } from './nodeClient'
+import { mergeAccount, statementsDigest } from './roster'
+import { AccountStore, type AccountKeys, type AccountState } from './store'
+
+/** TargetManager 中账户功能用到的部分。 */
+export type AccountTargets = {
+  state(id: string): TargetState
+  connectionOrigin(id: string): 'ipc' | 'accelerated' | 'direct' | null
+  connectionRoute(id: string): AccountLinkVia | null
+  request(id: string, method: string, params?: unknown): Promise<unknown>
+  requestAdmin(id: string, method: string, params?: unknown): Promise<unknown>
+  updateTarget(target: Target): void
+}
+
+/** HubService 中账户功能用到的部分，登录 key 不经过这里。 */
+export type AccountHubAccess = {
+  status(): Pick<HubStatus, 'endpoint'>
+  accountHub(): AccountHub | undefined
+  registerNode(node: { name: string; fingerprint: string }): Promise<{ device: HubDevice; secret: string }>
+  revoke(id: string): Promise<unknown>
+  devices(): Promise<HubDevice[]>
+}
+
+export type AccountDeps = {
+  userData: string
+  cipher: SecretCipher
+  router: BackendRouter
+  targets: AccountTargets
+  hub(): Promise<AccountHubAccess>
+  http: NodeHttp
+  hostname(): string
+  now(): number
+}
+
+export type Account = {
+  keys: AccountKeys
+  accountId: string
+  manager: boolean
+  state: AccountState
+  roster: AccountRoster
+}
+
+export class AccountCore {
+  readonly store: AccountStore
+  /** 离开账户后递增，让进行中的同步放弃写入。 */
+  generation = 0
+  /** 名单内容变化后触发。 */
+  onRosterChanged: () => void = () => undefined
+
+  constructor(readonly deps: AccountDeps) {
+    this.store = new AccountStore(deps.userData, deps.cipher)
+  }
+
+  async current(): Promise<Account | null> {
+    const keys = await this.store.readKeys()
+    if (!keys) return null
+    const state = await this.store.readState()
+    return {
+      keys, state,
+      accountId: accountIdOf(keys.publicKey),
+      manager: keys.privateKey !== undefined,
+      roster: mergeAccount(keys.publicKey, state.statements).roster,
+    }
+  }
+
+  async require(): Promise<Account> {
+    const account = await this.current()
+    if (!account) throw new RouterError('not_found', '这台电脑还没有加入账户')
+    return account
+  }
+
+  async requireManager(): Promise<Account & { privateKey: string }> {
+    const account = await this.require()
+    if (!account.keys.privateKey) throw new RouterError('forbidden', '只有管理电脑可以执行此操作')
+    return { ...account, privateKey: account.keys.privateKey }
+  }
+
+  member(account: Account, id: string | undefined): AccountMember | undefined {
+    return id ? account.roster.members.find((member) => member.id === id) : undefined
+  }
+
+  /** 合并收到的声明；验签不过的自动丢弃。返回是否有变化。 */
+  async absorb(incoming: readonly AccountStatement[]): Promise<boolean> {
+    const keys = await this.store.readKeys()
+    if (!keys || incoming.length === 0) return false
+    const state = await this.store.readState()
+    const before = statementsDigest(state.statements)
+    if (statementsDigest(mergeAccount(keys.publicKey, state.statements, incoming).statements) === before) return false
+    await this.store.updateState((next) => {
+      next.statements = mergeAccount(keys.publicKey, next.statements, incoming).statements
+    })
+    this.onRosterChanged()
+    return true
+  }
+
+  targets(): Promise<Target[]> {
+    return readTargets(this.deps.userData)
+  }
+
+  /** 本机节点的管理只走 ipc，需要时先把本机连上。 */
+  async connectLocal(): Promise<void> {
+    if (this.deps.targets.connectionOrigin('local') === 'ipc') return
+    await this.deps.router.invoke('target.connect', { id: 'local' })
+    if (this.deps.targets.connectionOrigin('local') !== 'ipc') {
+      throw new RouterError('not_connected', '本机服务未连接，请稍后重试')
+    }
+  }
+}

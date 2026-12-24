@@ -110,6 +110,8 @@ export type DirectTarget = {
   enabled?: boolean
   /** 证书 DER 的 SHA-256，小写十六进制 */
   fingerprint: string
+  /** 账户互联自动添加的节点（T60）：token 由账户登录取得；host/port 是 Hub 地址，lan 是局域网候选 `IPv4:端口` */
+  node?: { memberId: string; lan?: string[] }
 }
 
 export type DirectTargetInput = {
@@ -255,6 +257,40 @@ export type HubStatus = {
   error?: string
 }
 export type HubPairingInfo = MobileConnectionInfo & { rows: string[] }
+
+// 账户互联（T60 §5）。密钥、token、签名不出现在任何返回值中，例外只有恢复码和加入链接。
+/** lan 表示直连，hub 表示经 Hub 中转 */
+export type AccountLinkVia = 'local' | 'ssh' | 'lan' | 'hub'
+export type AccountMachine = {
+  memberId: string
+  name: string
+  platform?: string
+  /** 本机可用来管理它的连接 */
+  targetId?: string
+  local: boolean
+  online: boolean
+  autostart?: boolean
+  autostartSupported?: boolean
+  addedAt: number
+  /** 正连着这台机器的成员，含本机。via 缺省表示线路未知 */
+  links: { memberId: string; via?: AccountLinkVia }[]
+  error?: string
+}
+export type AccountClient = { memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number }
+export type AccountStatus = {
+  state: 'none' | 'member' | 'manager'
+  accountId?: string
+  /** Hub 登录沿用现有 mobile.hubLogin */
+  hubEndpoint?: string
+  machines: AccountMachine[]
+  clients: AccountClient[]
+  /** 可以加入但尚未加入的连接 */
+  candidates: { targetId: string; name: string; connected: boolean }[]
+  /** 尚未收到最新名单的机器数 */
+  pendingSync: number
+  error?: string
+}
+export type AccountInviteInfo = { link: string; rows: string[]; expiresAt: number }
 
 // 明文只存在于内存与 safeStorage 密文之间，禁止写入日志或普通 JSON。
 export type SavedSecret = {
@@ -507,6 +543,23 @@ export interface BackendMethods {
   'mobile.hubRevoke': { params: { id: string }; result: HubStatus }
   'mobile.hubLogout': { params: void; result: HubStatus }
   'mobile.hubPairingInfo': { params: void; result: HubPairingInfo }
+  /** live 让后端向各节点询问在线成员，结果经 account.changed 送达 */
+  'account.status': { params: { live?: boolean } | void; result: AccountStatus }
+  /** 需已登录 Hub。生成账户密钥，登记本机 desktop 成员，并把本机启用为节点 */
+  'account.create': { params: { autostart?: boolean }; result: AccountStatus }
+  /** code 为加入链接或恢复码 */
+  'account.join': { params: { code: string; autostart?: boolean }; result: AccountStatus }
+  /** 停用本机节点，删除本机保存的密钥 */
+  'account.leave': { params: void; result: AccountStatus }
+  /** 仅管理电脑 */
+  'account.recoveryCode': { params: void; result: { code: string } }
+  /** 仅管理电脑，5 分钟单次码 */
+  'account.invite': { params: void; result: AccountInviteInfo }
+  /** 仅管理电脑 */
+  'account.addMachine': { params: { targetId: string; autostart?: boolean }; result: AccountStatus }
+  /** 仅管理电脑，签发撤销并在 Hub 撤销设备 */
+  'account.removeMember': { params: { memberId: string }; result: AccountStatus }
+  'account.setAutostart': { params: { targetId: string; enabled: boolean }; result: AccountStatus }
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }
   /** 配置明细：传 text 时读取配置文件，省略时读取这台电脑的当前配置 */
@@ -524,6 +577,7 @@ export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 
 export interface BackendEvents {
   'projects.changed': { targetId: string }
+  'account.changed': AccountStatus
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent

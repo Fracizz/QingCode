@@ -187,6 +187,8 @@ export const useTargets = create<TargetsState>((set, get) => ({
         targetRevision++
         applyEnabled(id, enabled)
       })
+      // 账户里的机器由 backend 增减，没有单独的目标事件。
+      on('account.changed', () => { void get().load() })
       on('hostKey.prompt', (prompt) => {
         useTargets.setState((s) => ({
           prompts: s.prompts.some((item) => item.promptId === prompt.promptId)

@@ -1,0 +1,498 @@
+// 账户与成员的变更：创建、加入、处理加入请求、登记机器、移除与离开。调用方保证串行执行。
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { encodeWebQr } from '@qn/codex-client'
+import {
+  ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_RECOVERY_PREFIX, encodeAccountInvite, parseAccountInvite,
+  type AccountEnrollRequest, type AccountEnrollResult, type AccountInvite, type AccountMember,
+  type AccountStatement, type NodeEnableParams, type NodeStatus,
+} from '@qn/protocol'
+import type { AccountInviteInfo } from '../../shared/backendApi'
+import { RouterError } from '../router'
+import {
+  accountIdOf, accountPublicKeyOf, decodeRecoveryCode, encodeRecoveryCode, generateAccountKeyPair,
+  isAccountPublicKey, newAccountMemberId,
+} from '../../../../../packages/server/src/account/crypto'
+import type { Account, AccountCore, AccountHubAccess } from './core'
+import { nodeEnroll, nodeProbe } from './nodeClient'
+import { mergeAccount, signMember, signRevoke } from './roster'
+import type { AccountKeys } from './store'
+import type { AccountSync } from './sync'
+
+export const INVITE_TTL_MS = 5 * 60_000
+const HEX64 = /^[0-9a-f]{64}$/
+
+type Prepared = { fingerprint: string; hostname: string; platform: string }
+
+const displayName = (value: string): string =>
+  value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, ACCOUNT_MAX_NAME_LENGTH) || 'QingCode'
+
+const digestOf = (value: string) => createHash('sha256').update(value).digest()
+
+function newMemberKeys(): AccountKeys['member'] {
+  return { id: newAccountMemberId(), ...generateAccountKeyPair() }
+}
+
+function parseEnrollRequest(value: unknown): AccountEnrollRequest | null {
+  const request = value as Partial<AccountEnrollRequest> | null
+  if (!request || typeof request.code !== 'string' || typeof request.name !== 'string' ||
+      (request.kind !== 'phone' && request.kind !== 'desktop') || !isAccountPublicKey(request.publicKey)) return null
+  const node = request.node
+  if (node !== undefined && (request.kind !== 'desktop' || typeof node.fingerprint !== 'string' ||
+      !HEX64.test(node.fingerprint) || typeof node.name !== 'string' || typeof node.platform !== 'string')) return null
+  return request as AccountEnrollRequest
+}
+
+export class AccountMembers {
+  private pending: { code: string; expiresAt: number } | null = null
+
+  constructor(private readonly core: AccountCore, private readonly sync: AccountSync) {}
+
+  private async hubAccount(): Promise<{ hub: AccountHubAccess; address: NonNullable<ReturnType<AccountHubAccess['accountHub']>> }> {
+    const hub = await this.core.deps.hub()
+    const address = hub.accountHub()
+    if (!address) throw new RouterError('not_found', '请先登录 QingCode Hub')
+    return { hub, address }
+  }
+
+  private async requireNone(): Promise<void> {
+    if (await this.core.current()) throw new RouterError('invalid_params', '这台电脑已经在账户中，请先退出账户')
+  }
+
+  private status(targetId: string): Promise<NodeStatus> {
+    return this.core.deps.targets.requestAdmin(targetId, 'node.status') as Promise<NodeStatus>
+  }
+
+  private prepare(targetId: string): Promise<Prepared> {
+    return this.core.deps.targets.requestAdmin(targetId, 'node.prepare') as Promise<Prepared>
+  }
+
+  private async saveStatements(incoming: readonly AccountStatement[]): Promise<void> {
+    const { publicKey } = (await this.core.require()).keys
+    await this.core.store.updateState((state) => {
+      state.statements = mergeAccount(publicKey, state.statements, incoming).statements
+    })
+  }
+
+  /** 生成账户密钥，登记本机 desktop 成员，并把本机启用为节点；失败时不留下账户。 */
+  async create(autostart: boolean): Promise<void> {
+    await this.requireNone()
+    await this.hubAccount()
+    await this.core.connectLocal()
+    const account = generateAccountKeyPair()
+    const member = newMemberKeys()
+    const statement = signMember(account.privateKey, account.publicKey, {
+      id: member.id, kind: 'desktop', name: displayName(this.core.deps.hostname()), publicKey: member.publicKey,
+    }, this.core.deps.now())
+    await this.core.store.writeKeys({ publicKey: account.publicKey, privateKey: account.privateKey, member })
+    try {
+      await this.saveStatements([statement])
+      await this.enableNode('local', autostart)
+    } catch (error) {
+      await this.core.store.clear()
+      throw error
+    }
+  }
+
+  async join(code: string, autostart: boolean): Promise<void> {
+    await this.requireNone()
+    const invite = parseAccountInvite(code)
+    if (invite) return this.joinByInvite(invite, autostart)
+    if (code.trim().startsWith(ACCOUNT_RECOVERY_PREFIX)) return this.recover(code, autostart)
+    throw new RouterError('invalid_params', '请粘贴加入链接或恢复码')
+  }
+
+  private async joinByInvite(invite: AccountInvite, autostart: boolean): Promise<void> {
+    const { core } = this
+    await core.connectLocal()
+    if ((await this.status('local')).enabled) {
+      throw new RouterError('invalid_params', '本机节点仍在运行旧账户，请先退出账户再加入')
+    }
+    const prepared = await this.prepare('local')
+    const member = newMemberKeys()
+    const name = displayName(core.deps.hostname())
+    let enrolled: AccountEnrollResult
+    try {
+      enrolled = await nodeEnroll(core.deps.http, {
+        fingerprint: invite.fp,
+        routes: [{ host: invite.host, port: invite.port }],
+        ...(invite.lan ? { lan: [invite.lan] } : {}),
+      }, {
+        code: invite.code, kind: 'desktop', name, publicKey: member.publicKey,
+        node: { fingerprint: prepared.fingerprint, name: displayName(prepared.hostname), platform: prepared.platform.slice(0, 32) },
+      })
+    } catch (error) {
+      throw new RouterError('connect_failed', error instanceof Error ? error.message : '无法加入账户')
+    }
+    if (!isAccountPublicKey(enrolled.accountPublicKey)) throw new RouterError('invalid_response', '节点返回了无效响应')
+    const { statements, roster } = mergeAccount(enrolled.accountPublicKey, enrolled.statements)
+    // 回包必须用账户密钥签出本机成员，否则无法确认对方持有该账户。
+    const self = roster.members.find((item) => item.id === enrolled.memberId)
+    if (self?.kind !== 'desktop' || self.publicKey !== member.publicKey) {
+      throw new RouterError('invalid_response', '节点返回了无效响应')
+    }
+    const node = enrolled.node
+    if (node && !roster.members.some((item) => item.id === node.memberId && item.fingerprint === prepared.fingerprint)) {
+      throw new RouterError('invalid_response', '节点返回了无效响应')
+    }
+    const enable: NodeEnableParams | undefined = node && {
+      accountPublicKey: enrolled.accountPublicKey, memberId: node.memberId, name: displayName(prepared.hostname),
+      hub: node.hub, device: node.device, secret: node.secret, statements, autostart,
+    }
+    await core.store.writeKeys({
+      publicKey: enrolled.accountPublicKey,
+      member: { ...member, id: enrolled.memberId },
+      ...(enable ? { pendingEnable: enable } : {}),
+    })
+    await core.store.updateState((state) => {
+      state.statements = statements
+      if (node) {
+        state.localNodeId = node.memberId
+        state.targets['local'] = node.memberId
+        state.devices[node.memberId] = node.device.id
+      }
+    })
+    await this.enablePending()
+  }
+
+  /** 加入后启用本机节点；设备密钥只在这里保存过，失败时留到本机下次就绪重试。 */
+  async enablePending(): Promise<void> {
+    const account = await this.core.current()
+    const pending = account?.keys.pendingEnable
+    if (!account || !pending) return
+    try {
+      const status = await this.core.deps.targets.requestAdmin('local', 'node.enable', {
+        ...pending, statements: account.state.statements,
+      }) as NodeStatus
+      await this.core.store.updateKeys(({ pendingEnable: _done, ...keys }) => keys)
+      await this.recordNode('local', pending.memberId, status)
+    } catch (error) {
+      await this.core.store.updateState((state) => {
+        state.nodes[pending.memberId] = {
+          ...state.nodes[pending.memberId], error: error instanceof Error ? error.message : '无法启用本机节点',
+        }
+      })
+    }
+  }
+
+  /** 用恢复码成为管理电脑。名单不在恢复码里，从 Hub 上属于本账户的节点收回。 */
+  private async recover(code: string, autostart: boolean): Promise<void> {
+    const { core } = this
+    const account = decodeRecoveryCode(code)
+    if (!account) throw new RouterError('invalid_params', '恢复码无效，请检查是否抄写完整')
+    const { hub } = await this.hubAccount()
+    const devices = await hub.devices()
+    await core.connectLocal()
+    const member = newMemberKeys()
+    const statement = signMember(account.privateKey, accountPublicKeyOf(account.privateKey), {
+      id: member.id, kind: 'desktop', name: displayName(core.deps.hostname()), publicKey: member.publicKey,
+    }, core.deps.now())
+    await core.store.writeKeys({ publicKey: account.publicKey, privateKey: account.privateKey, member })
+    await this.saveStatements([statement])
+    const accountId = accountIdOf(account.publicKey)
+    // Hub 给出的地址和指纹不作为信任依据：节点身份只认回包里账户签过名的声明。
+    await Promise.allSettled(devices.slice(0, 64).map(async (device) => {
+      const endpoint = { fingerprint: device.fingerprint, routes: [{ host: device.host, port: device.port }] }
+      const probe = await nodeProbe(core.deps.http, endpoint)
+      if (probe.account !== accountId || !probe.memberId) return
+      await this.sync.login({
+        id: probe.memberId, kind: 'node', name: device.name, seq: 0, addedAt: 0,
+        fingerprint: device.fingerprint, routes: endpoint.routes,
+      })
+    }))
+    const found = await core.require()
+    await core.store.updateState((state) => {
+      for (const node of found.roster.members) {
+        const device = node.kind === 'node' ? devices.find((item) => item.fingerprint === node.fingerprint) : undefined
+        if (device) state.devices[node.id] = device.id
+      }
+    })
+    try {
+      await this.enableNode('local', autostart)
+    } catch (error) {
+      // 恢复码已经生效，本机节点可以稍后从「可加入的机器」里添加。
+      if (!(error instanceof Error)) throw error
+    }
+  }
+
+  private async recordNode(targetId: string, memberId: string, status: NodeStatus): Promise<void> {
+    await this.core.store.updateState((state) => {
+      state.targets[targetId] = memberId
+      if (targetId === 'local') state.localNodeId = memberId
+      state.nodes[memberId] = {
+        autostart: status.autostart, autostartSupported: status.autostartSupported, online: true,
+        ...(status.lan.length ? { lan: status.lan } : {}),
+        ...(status.error ? { error: status.error } : {}),
+      }
+    })
+  }
+
+  /** 用本机的 Hub 登录为机器登记设备，只把设备密钥交给目标机。 */
+  async enableNode(targetId: string, autostart: boolean): Promise<void> {
+    const { core } = this
+    const account = await core.requireManager()
+    const status = await this.status(targetId)
+    if (status.enabled && status.accountId && status.accountId !== account.accountId) {
+      throw new RouterError('invalid_params', '该机器已加入其他账户，请先在原账户中停用')
+    }
+    if (status.enabled && status.memberId && core.member(account, status.memberId)) {
+      await this.recordNode(targetId, status.memberId, status)
+      return
+    }
+    const { hub, address } = await this.hubAccount()
+    const prepared = await this.prepare(targetId)
+    const { device, secret } = await hub.registerNode({
+      name: displayName(prepared.hostname), fingerprint: prepared.fingerprint,
+    })
+    let memberId: string
+    let enabled: NodeStatus
+    let statement: AccountStatement
+    try {
+      memberId = newAccountMemberId()
+      statement = this.nodeStatement(account, memberId, prepared, device, targetId === 'local' ? account.keys.member.id : undefined)
+      const params: NodeEnableParams = {
+        accountPublicKey: account.keys.publicKey, memberId, name: displayName(prepared.hostname), hub: address,
+        device: { id: device.id, host: device.host, port: device.port }, secret,
+        statements: mergeAccount(account.keys.publicKey, account.state.statements, [statement]).statements,
+        autostart,
+      }
+      enabled = await core.deps.targets.requestAdmin(targetId, 'node.enable', params) as NodeStatus
+    } catch (error) {
+      await hub.revoke(device.id).catch(() => undefined)
+      // 回包丢失时节点可能已经启用，一并停掉。
+      await core.deps.targets.requestAdmin(targetId, 'node.disable').catch(() => undefined)
+      throw error
+    }
+    await this.saveStatements([statement, ...this.replaced(account, prepared.fingerprint)])
+    await core.store.updateState((state) => { state.devices[memberId] = device.id })
+    await this.recordNode(targetId, memberId, enabled)
+    await this.revokeDevices(account, this.sameMachine(account, prepared.fingerprint))
+  }
+
+  private nodeStatement(
+    account: Account & { privateKey: string }, memberId: string, prepared: Prepared,
+    route: { host: string; port: number }, desktopId: string | undefined,
+  ): AccountStatement {
+    return signMember(account.privateKey, account.keys.publicKey, {
+      id: memberId, kind: 'node', name: displayName(prepared.hostname), fingerprint: prepared.fingerprint,
+      routes: [{ host: route.host, port: route.port }], platform: prepared.platform.slice(0, 32),
+      ...(desktopId ? { desktopId } : {}),
+    }, this.core.deps.now())
+  }
+
+  private sameMachine(account: Account, fingerprint: string): AccountMember[] {
+    return account.roster.members.filter((member) => member.kind === 'node' && member.fingerprint === fingerprint)
+  }
+
+  /** 同一台机器重新加入时撤销旧的节点身份。 */
+  private replaced(account: Account & { privateKey: string }, fingerprint: string): AccountStatement[] {
+    return this.sameMachine(account, fingerprint)
+      .map((member) => signRevoke(account.privateKey, account.keys.publicKey, member, this.core.deps.now()))
+  }
+
+  private async revokeDevices(account: Account, members: readonly AccountMember[]): Promise<void> {
+    if (members.length === 0) return
+    const hub = await this.core.deps.hub()
+    for (const member of members) {
+      const device = account.state.devices[member.id]
+      if (device) await hub.revoke(device).catch(() => undefined)
+    }
+    await this.core.store.updateState((state) => {
+      for (const member of members) delete state.devices[member.id]
+    })
+  }
+
+  async invite(): Promise<AccountInviteInfo> {
+    const { core } = this
+    const account = await core.requireManager()
+    await core.connectLocal()
+    const status = await this.status('local')
+    const node = core.member(account, account.state.localNodeId)
+    const route = node?.routes?.[0]
+    if (!status.enabled || !status.running || !node?.fingerprint || !route) {
+      throw new RouterError('not_connected', '请先在本机启用节点并等待它运行')
+    }
+    await this.listen()
+    const code = randomBytes(16).toString('base64url')
+    const expiresAt = core.deps.now() + INVITE_TTL_MS
+    this.pending = { code, expiresAt }
+    const invite: AccountInvite = {
+      host: route.host, port: route.port, fp: node.fingerprint, name: displayName(core.deps.hostname()), code,
+    }
+    let link = encodeAccountInvite({ ...invite, ...(status.lan[0] ? { lan: status.lan[0] } : {}) })
+    let rows = encodeWebQr(link)
+    // 局域网提示放不进二维码时保留 Hub 地址和同一个加入码。
+    if (!rows && status.lan[0]) {
+      link = encodeAccountInvite(invite)
+      rows = encodeWebQr(link)
+    }
+    return { link, rows: rows ?? [], expiresAt }
+  }
+
+  async listen(): Promise<void> {
+    await this.core.deps.targets.requestAdmin('local', 'node.enroll.listen')
+  }
+
+  /** 节点网关转交的加入请求。 */
+  async enroll(payload: unknown): Promise<void> {
+    const event = payload as { id?: unknown; request?: unknown } | null
+    if (typeof event?.id !== 'string') return
+    const id = event.id
+    const reply = (body: Record<string, unknown>) =>
+      this.core.deps.targets.requestAdmin('local', 'node.enroll.reply', { id, ...body })
+    const reject = (code: 'invalid_code' | 'unavailable', message: string) => reply({ ok: false, error: { code, message } })
+    const account = await this.core.current()
+    const request = parseEnrollRequest(event.request)
+    const pending = this.pending
+    if (!account?.keys.privateKey || !request || !pending || this.core.deps.now() > pending.expiresAt ||
+        !timingSafeEqual(digestOf(request.code), digestOf(pending.code))) {
+      await reject('invalid_code', '加入码无效或已过期')
+      return
+    }
+    // 单次使用：后续步骤失败也要重新生成。
+    this.pending = null
+    const manager = { ...account, privateKey: account.keys.privateKey }
+    const memberId = newAccountMemberId()
+    const statements = [signMember(manager.privateKey, manager.keys.publicKey, {
+      id: memberId, kind: request.kind, name: displayName(request.name), publicKey: request.publicKey,
+    }, this.core.deps.now())]
+    let registered: { hub: AccountHubAccess; deviceId: string; memberId: string; fingerprint: string } | undefined
+    try {
+      let node: AccountEnrollResult['node']
+      if (request.node) {
+        const { hub, address } = await this.hubAccount()
+        const { device, secret } = await hub.registerNode({
+          name: displayName(request.node.name), fingerprint: request.node.fingerprint,
+        })
+        const nodeId = newAccountMemberId()
+        registered = { hub, deviceId: device.id, memberId: nodeId, fingerprint: request.node.fingerprint }
+        statements.push(this.nodeStatement(manager, nodeId, {
+          fingerprint: request.node.fingerprint, hostname: request.node.name, platform: request.node.platform,
+        }, device, memberId), ...this.replaced(manager, request.node.fingerprint))
+        node = { memberId: nodeId, hub: address, device: { id: device.id, host: device.host, port: device.port }, secret }
+      }
+      const result: AccountEnrollResult = {
+        accountPublicKey: manager.keys.publicKey, memberId,
+        statements: mergeAccount(manager.keys.publicKey, manager.state.statements, statements).statements,
+        ...(node ? { node } : {}),
+      }
+      await reply({ ok: true, result })
+    } catch (error) {
+      if (registered) await registered.hub.revoke(registered.deviceId).catch(() => undefined)
+      await reject('unavailable', '无法完成加入，请重新生成加入码').catch(() => undefined)
+      throw error
+    }
+    await this.saveStatements(statements)
+    if (registered) {
+      const { memberId: nodeId, deviceId, fingerprint } = registered
+      await this.core.store.updateState((state) => { state.devices[nodeId] = deviceId })
+      await this.revokeDevices(account, this.sameMachine(account, fingerprint))
+    }
+    this.core.onRosterChanged()
+  }
+
+  async recoveryCode(): Promise<{ code: string }> {
+    return { code: encodeRecoveryCode((await this.core.requireManager()).privateKey) }
+  }
+
+  async addMachine(targetId: string, autostart: boolean): Promise<void> {
+    await this.core.requireManager()
+    const target = (await this.core.targets()).find((item) => item.id === targetId)
+    if (!target) throw new RouterError('not_found', '目标不存在')
+    if (target.kind === 'direct') throw new RouterError('invalid_params', '请用本机或 SSH 连接把机器加入账户')
+    await this.enableNode(targetId, autostart)
+    this.core.onRosterChanged()
+  }
+
+  async removeMember(memberId: string): Promise<void> {
+    const { core } = this
+    const account = await core.requireManager()
+    const member = core.member(account, memberId)
+    if (!member) throw new RouterError('not_found', '账户中没有这个成员')
+    if (member.id === account.keys.member.id) throw new RouterError('invalid_params', '移除本机请使用「退出账户」')
+    const mapped = Object.entries(account.state.targets).find(([, id]) => id === memberId)?.[0]
+      ?? (account.state.localNodeId === memberId ? 'local' : undefined)
+    const revoke = signRevoke(account.privateKey, account.keys.publicKey, member, core.deps.now())
+    await this.saveStatements([revoke])
+    if (member.kind === 'node') {
+      // 先让它知道自己被撤销，再收回 Hub 地址，否则就联系不上了。
+      await this.sync.rosterTo(member).catch(() => undefined)
+      if (mapped && core.deps.targets.connectionOrigin(mapped)) {
+        await core.deps.targets.requestAdmin(mapped, 'node.disable').catch(() => undefined)
+      }
+    }
+    await this.sync.rosterAll()
+    let failure: unknown
+    if (member.kind === 'node') {
+      const hub = await core.deps.hub()
+      try {
+        const device = account.state.devices[memberId] ??
+          (await hub.devices()).find((item) => item.fingerprint === member.fingerprint)?.id
+        if (device) await hub.revoke(device)
+      } catch (error) {
+        failure = error
+      }
+      await core.store.updateState((state) => {
+        delete state.devices[memberId]
+        delete state.synced[memberId]
+        delete state.nodes[memberId]
+        for (const [targetId, id] of Object.entries(state.targets)) if (id === memberId) delete state.targets[targetId]
+        if (state.localNodeId === memberId) delete state.localNodeId
+      })
+    }
+    core.onRosterChanged()
+    if (failure) throw new RouterError('connect_failed', '成员已移除，但 Hub 设备撤销失败，请在 Hub 设备列表中撤销')
+  }
+
+  async setAutostart(targetId: string, enabled: boolean): Promise<void> {
+    await this.core.require()
+    const status = await this.core.deps.targets.requestAdmin(targetId, 'node.autostart', { enabled }) as NodeStatus
+    const memberId = status.memberId
+    if (memberId) await this.recordNode(targetId, memberId, status)
+  }
+
+  /** 停用本机节点，撤下本机在账户里的登记，删除保存的密钥。 */
+  async leave(): Promise<void> {
+    const { core } = this
+    const account = await core.current()
+    let enabled = false
+    try {
+      await core.connectLocal()
+      enabled = (await this.status('local')).enabled
+    } catch (error) {
+      // 不在账户里时，旧版或未连接的本机服务没有节点可停。
+      if (account) throw error
+    }
+    if (enabled) await core.deps.targets.requestAdmin('local', 'node.disable')
+    this.pending = null
+    if (account) {
+      const own = account.roster.members.filter((member) =>
+        member.id === account.keys.member.id || member.id === account.state.localNodeId)
+      const privateKey = account.keys.privateKey
+      if (privateKey) {
+        await this.saveStatements(own.map((member) =>
+          signRevoke(privateKey, account.keys.publicKey, member, core.deps.now())))
+        await this.sync.rosterAll()
+      }
+      const node = own.find((member) => member.kind === 'node')
+      if (node) {
+        try {
+          const hub = await core.deps.hub()
+          const device = account.state.devices[node.id] ??
+            (await hub.devices()).find((item) => item.fingerprint === node.fingerprint)?.id
+          if (device) await hub.revoke(device)
+        } catch {
+          // 未登录 Hub 时设备记录留在 Hub 上，节点已经停用。
+        }
+      }
+    }
+    await this.forget()
+  }
+
+  /** 清掉本机的账户数据和自动添加的连接。 */
+  async forget(): Promise<void> {
+    this.pending = null
+    this.core.generation++
+    await this.core.store.clear()
+    this.core.onRosterChanged()
+  }
+}
