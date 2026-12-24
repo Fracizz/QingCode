@@ -433,7 +433,7 @@
   background: color-mix(in srgb, var(--color-qn-outline) 60%, transparent);
   opacity: 0;
 }
-.qn-composer[data-resize-hint] > * .qn-resizer-line { animation: qn-resize-hint 900ms ease-in-out 400ms 2; }
+.qn-composer[data-resize-hint] > * .qn-resizer-line { animation: qn-resize-hint calc(var(--qn-motion-page) * 3) var(--qn-ease-out) 2; animation-delay: 400ms; }
 @keyframes qn-resize-hint { 50% { opacity: 1; } }
 .qn-composer-resizer > .qn-resizer-grip { display: none; }
 .qn-composer-resizer:is([data-active="true"], :focus-visible) > .qn-resizer-line { background: var(--color-qn-accent); opacity: 1; animation: none; }

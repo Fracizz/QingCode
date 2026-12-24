@@ -330,7 +330,7 @@ export class PiRpcProcess {
     }
     if (child && !this.exited) {
       // 保留事件与请求直到确认退出，失败时还能观察状态和重试。
-      await forceAgentProcess(child, (onExit) => this.onExit(onExit), 'pi 尚未退出，请稍后重试')
+      await forceAgentProcess(child, (onExit) => this.onExit(onExit), 'pi')
     }
     this.closed = true
   }

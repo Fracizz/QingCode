@@ -570,7 +570,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           if (restart) {
             restarting.add(agent)
             try {
-              await hosts[agent].retire()
+              const stoppedPids = await hosts[agent].retire()
               if (shuttingDown) return sendErr(session, id, 'server_busy', 'daemon 正在退出')
               const next = createHost(agent)
               try {
@@ -579,7 +579,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
                 if (shuttingDown) next.shutdown()
                 else hosts[agent] = next
               }
-              return sendOk(session, id, {})
+              const { pid } = next.status()
+              return sendOk(session, id, { stoppedPids, ...(pid === undefined ? {} : { pid }) })
             } finally {
               restarting.delete(agent)
               notifyIdleWaiters()

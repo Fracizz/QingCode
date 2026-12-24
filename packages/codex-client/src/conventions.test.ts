@@ -202,7 +202,7 @@ describe('常驻区域的元素清单（docs/design/ui-shell.md 核心规范 4�
   const regions: Record<string, string> = {
     'components/shell/TitleBar.tsx': 'Logo IconButton button IconButton RateLimitBadge RightPanelControls',
     'components/shell/RightPanelControls.tsx': 'IconButton IconButton IconButton',
-    'components/shell/MainHeader.tsx': 'button SessionStatusBadge IconButton IconButton ChatFindButton IconButton',
+    'components/shell/MainHeader.tsx': 'button SessionStatusBadge IconButton ChatFindButton IconButton',
     'components/TargetStatusItems.tsx': 'StatusDot GitBranchBadge TargetMetrics AgentCliUpdateStatus',
     'components/shell/Sidebar.tsx': 'button button button IconButton IconButton IconButton IconButton SearchField Segmented WorkspaceSearchResults '
       + 'TargetSectionHeader ProjectTree TargetConnectError ProjectTreeStatus MixedProjectTree ErrorNote LegacyBanner '

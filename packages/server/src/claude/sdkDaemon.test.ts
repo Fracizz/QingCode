@@ -535,7 +535,7 @@ describe('daemon 的 agent 分发与协议扩展', () => {
       await client.wait((frame) => frame.t === 'codex.recv' && (frame.msg as Frame).id === 'turn')
       expect(await client.req('codex.status', { agent: 'claude' })).toMatchObject({ activeTurns: 1 })
 
-      await client.req('agent.restart', { agent: 'claude', claudeSdk: true })
+      expect(await client.req('agent.restart', { agent: 'claude', claudeSdk: true })).toEqual({ stoppedPids: [] })
       expect(fs.readFileSync(path.join(project, 'query-closed'), 'utf8')).toBe('closed')
       expect(await client.wait((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
         payload: { agent: 'claude', restarting: true },

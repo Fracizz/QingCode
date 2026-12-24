@@ -22,6 +22,10 @@ describe('parseProcStat', () => {
       pid: 123, ppid: 45, cpuMs: 2000, memory: 300 * 4096, startMs: 50_000,
     })
   })
+  it('标出等待回收的僵尸进程', () => {
+    const text = '123 (codex) Z 45 123 123 0 -1 4194560 100 0 0 0 150 50 0 0 20 0 1 0 5000 0 0 0'
+    expect(parseProcStat(text, 4096)).toMatchObject({ pid: 123, zombie: true })
+  })
   it('残缺内容返回 null', () => {
     expect(parseProcStat('garbage', 4096)).toBeNull()
     expect(parseProcStat('1 (x) S', 4096)).toBeNull()

@@ -333,8 +333,8 @@ export type TermExitInfo = {
   reason?: 'hibernated'
 }
 
-/** Agent 终端空闲自动休眠的默认时长：30 分钟。 */
-export const TERM_HIBERNATE_DEFAULT_MS = 30 * 60 * 1000
+/** Agent 终端空闲自动休眠的默认时长：0，即不休眠。 */
+export const TERM_HIBERNATE_DEFAULT_MS = 0
 /** term.hibernate 允许的非零最小值与最大值，0 表示关闭。 */
 export const TERM_HIBERNATE_MIN_MS = 60 * 1000
 export const TERM_HIBERNATE_MAX_MS = 7 * 24 * 60 * 60 * 1000

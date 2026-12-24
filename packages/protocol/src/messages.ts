@@ -168,7 +168,8 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   }
   'agent.restart': {
     params: ServerMethods['codex.open']['params'] & { agent: AgentKind }
-    result: Record<string, never>
+    /** stoppedPids 为已确认退出的 Agent 进程，原本未运行时为空。Claude 和 pi 在下次使用时才启动，没有 pid。旧服务返回空对象。 */
+    result: { stoppedPids?: number[]; pid?: number }
   }
   'agent.authStatus': {
     params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string; force?: true }

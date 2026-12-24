@@ -3535,7 +3535,9 @@ export const useApp = create<AppState>((set, get, api) => {
               clearPendingApprovals(session)
               patchSession(session.key, (value) => ({
                 ...value,
-                state: failActiveThreads(value.state, t('{agent} 进程已退出', { agent: agentLabel(value.agent) })),
+                state: failActiveThreads(value.state, restarting
+                  ? t('{agent} 的运行任务因强制重启已中断', { agent: agentLabel(value.agent) })
+                  : t('{agent} 进程已退出', { agent: agentLabel(value.agent) })),
                 opened: false,
                 openError: restarting ? null : t('{agent} 进程已退出，下次操作将重新启动', { agent: agentLabel(value.agent) }),
                 restartEpoch: (value.restartEpoch ?? 0) + 1,

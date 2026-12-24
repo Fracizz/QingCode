@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Copy, Download, Monitor, Server } from 'lucide-react'
-import { AGENT_CAPABILITIES, type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesParams, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
+import { AGENT_CAPABILITIES, type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesParams, type ServerParams, type ServerResult, type WorkspaceMethods } from '@qn/protocol'
 import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, preferredTerminalView, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
@@ -56,6 +56,14 @@ function targetAddress(target: Target): string | undefined {
   return target.kind === 'ssh' ? `${target.username}@${address}` : address
 }
 
+/** 只陈述目标服务确认过的结果。旧服务不返回 PID，沿用原提示。 */
+function restartSummary({ stoppedPids, pid }: ServerResult<'agent.restart'>): string {
+  if (!stoppedPids) return t('已重启')
+  const old = stoppedPids.join(', ')
+  if (pid === undefined) return old ? t('已结束旧进程（PID {old}），下次使用时启动', { old }) : t('原本未运行，下次使用时启动')
+  return old ? t('已重启（PID {old} → {pid}）', { old, pid }) : t('原本未运行，已启动（PID {pid}）', { pid })
+}
+
 function AgentRow({
   targetId,
   targetName,
@@ -104,7 +112,7 @@ function AgentRow({
   const [auth, setAuth] = useState<{ key: string; connection: typeof connection; status: AgentAuthStatus }>()
   const [checkingAuth, setCheckingAuth] = useState(false)
   const [confirmRestart, setConfirmRestart] = useState(false)
-  const [restart, setRestart] = useState<{ busy?: boolean; done?: boolean; error?: string }>({})
+  const [restart, setRestart] = useState<{ busy?: boolean; done?: string; error?: string }>({})
   const restartButton = useRef<HTMLButtonElement>(null)
   const installButton = useRef<HTMLButtonElement>(null)
   const [installOpen, setInstallOpen] = useState(false)
@@ -167,8 +175,8 @@ function AgentRow({
     }
     setRestart({ busy: true })
     try {
-      await call('server.req', { targetId, method: 'agent.restart', params })
-      setRestart({ done: true })
+      const result = await call('server.req', { targetId, method: 'agent.restart', params }) as ServerResult<'agent.restart'>
+      setRestart({ done: restartSummary(result) })
       setProbe({ busy: false })
       setAuth(undefined)
       setConfirmRestart(false)
@@ -309,7 +317,7 @@ function AgentRow({
           )}
           {restart.done && (
             <span role="status" className="inline-flex items-center gap-1.5 text-ui-sm text-qn-muted">
-              <Check size={14} className="text-qn-ok" aria-hidden />{t('已重启')}
+              <Check size={14} className="text-qn-ok" aria-hidden />{restart.done}
             </span>
           )}
           {probe.busy && <span role="status" className="text-ui-sm text-qn-muted">{t('正在检测 Agent…')}</span>}

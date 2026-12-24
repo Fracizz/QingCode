@@ -1061,6 +1061,7 @@ export default {
   '目标机上的 QingCode 服务是旧版本，还不支持 {label}。等该目标的对话都结束后，在电脑上重新连接即可更新。': 'The QingCode service on the target is outdated and doesn’t support {label} yet. After its chats finish, reconnect from your computer to update.',
   '{agent} 已在电脑设置中关闭': '{agent} is turned off in the desktop settings',
   '{agent} 进程已退出': 'The {agent} process exited',
+  '{agent} 的运行任务因强制重启已中断': 'Running {agent} tasks were interrupted by a force restart',
   '{agent} 进程已退出，下次操作将重新启动': 'The {agent} process exited. It will restart on your next action',
   '无法保存权限设置，本次修改在手机重启后可能丢失。': 'Couldn’t save the access setting. This change may be lost after restarting.',
   '对话连接未就绪': 'Chat connection not ready',

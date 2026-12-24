@@ -241,10 +241,12 @@ export class PiHost extends JsonRpcAgentHost {
     this.sessions.clear()
   }
 
-  protected override async stopAgentForRestart(): Promise<void> {
+  protected override async stopAgentForRestart(): Promise<number[]> {
     this.opened = false
+    const pids = [...this.rpcProcesses].flatMap(({ pid }) => pid === undefined ? [] : [pid])
     await Promise.all([this.models.stopForRestart(), ...[...this.rpcProcesses].map((rpc) => rpc.forceClose())])
     this.closeAgent()
+    return pids
   }
 
   private async dispatch(msg: RpcRecord): Promise<void> {

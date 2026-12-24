@@ -194,7 +194,7 @@ export interface TerminalManagerOptions {
   agentLaunch?: Partial<AgentLaunchDeps>
   /** 跨项目 CLI 预热的专用空目录；不设则所有 Agent 都按项目预热 */
   roamingDir?: string
-  /** Agent 终端空闲休眠时长，0 关闭；缺省 30 分钟，客户端可经 term.hibernate 修改 */
+  /** Agent 终端空闲休眠时长，0 关闭；缺省关闭，客户端可经 term.hibernate 修改 */
   hibernateMs?: number
   /** 确保专用目录存在（测试注入） */
   ensureRoamingDir?: (dir: string) => Promise<void>

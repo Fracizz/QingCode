@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
 import type { SystemProcessesResult } from '@qn/protocol'
@@ -566,7 +566,9 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       await expect(bridge.req('agent.restart', { agent: 'codex', codexPath, codexHome: 'relative' }))
         .rejects.toThrow('CODEX_HOME')
       expect(await bridge.req('codex.status')).toEqual(before)
-      await bridge.req('agent.restart', { agent: 'codex', codexPath })
+      const restarted = await bridge.req('agent.restart', { agent: 'codex', codexPath })
+      expect(restarted).toEqual({ stoppedPids: [before.pid], pid: expect.any(Number) })
+      expect(restarted.pid).not.toBe(before.pid)
       expect(await observer.take((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
         payload: { agent: 'codex', restarting: true },
       })
@@ -585,6 +587,41 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     } finally {
       bridge.close()
       observer.close()
+    }
+  }, 60_000)
+
+  it('强制重启经外壳启动的 Codex，外壳内的 app-server 忽略 stdin 关闭也要退出', async () => {
+    const pidFile = path.join(root, 'native-codex.pid')
+    const native = path.join(root, 'native-codex.mjs')
+    const shim = path.join(root, 'shim-codex.mjs')
+    // npm 安装的 codex 就是这种结构：Node 外壳继承 stdio 启动原生程序。
+    fs.writeFileSync(native, `
+      import fs from 'node:fs'
+      fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+      // 模拟卡住的 app-server：stdin 关闭或 stdout 断开都不退出。
+      process.exit = () => {}
+      process.stdout.on('error', () => {})
+      await import(${JSON.stringify(pathToFileURL(fakeCodex).href)})
+    `)
+    fs.writeFileSync(shim, `
+      import { spawn } from 'node:child_process'
+      spawn(process.execPath, [${JSON.stringify(native)}], { stdio: 'inherit', windowsHide: true })
+        .on('exit', (code) => process.exit(code ?? 1))
+    `)
+    const shimPath = JSON.stringify([process.execPath, shim])
+    const bridge = new Bridge(bundle, stateDir)
+    try {
+      await bridge.hello(token)
+      await bridge.req('agent.restart', { agent: 'codex', codexPath: shimPath }, 15_000)
+      const shimPid = (await bridge.req('codex.status')).pid as number
+      const nativePid = Number(fs.readFileSync(pidFile, 'utf8'))
+      expect(nativePid).not.toBe(shimPid)
+      const restarted = await bridge.req('agent.restart', { agent: 'codex', codexPath }, 15_000)
+      expect(restarted.stoppedPids).toEqual([shimPid])
+      expect(alive(shimPid)).toBe(false)
+      expect(alive(nativePid)).toBe(false)
+    } finally {
+      bridge.close()
     }
   }, 60_000)
 

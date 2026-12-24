@@ -112,9 +112,21 @@ it('按目标机选择后自动检测，Agent 行可折叠，只有确认后才�
       params: { agent: 'claude', claudeSdk: true, claudePath: 'C:\\bin\\claude.exe', claudeConfigDir: 'C:\\profile' },
     })
     expect(row.querySelector('[role="status"]')?.textContent).toBe('已重启')
+    for (const [result, text] of [
+      [{ stoppedPids: [101], pid: 202 }, '已重启（PID 101 → 202）'],
+      [{ stoppedPids: [101, 102] }, '已结束旧进程（PID 101, 102），下次使用时启动'],
+      [{ stoppedPids: [], pid: 202 }, '原本未运行，已启动（PID 202）'],
+      [{ stoppedPids: [] }, '原本未运行，下次使用时启动'],
+    ] as const) {
+      call.mockResolvedValueOnce(result)
+      await act(() => button(row, '强制重启').click())
+      await act(() => button(document.querySelector('[role="dialog"]')!, '强制重启').click())
+      expect(row.querySelector('[role="status"]')?.textContent).toBe(text)
+    }
+    call.mockClear()
     await act(() => helpSummary.click())
     expect(help.open).toBe(true)
-    expect(call).toHaveBeenCalledTimes(1)
+    expect(call).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()

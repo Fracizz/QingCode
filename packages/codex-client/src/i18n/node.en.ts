@@ -554,6 +554,9 @@ export default {
     'pi failed to switch the thinking level. The message was not sent. Check which levels the model supports',
   'pi 进程提前退出': 'The pi process exited prematurely',
   'pi 尚未退出，请稍后重试': 'Pi is still exiting. Try again shortly',
+  '{agent} 的旧进程未退出（PID {pids}），请重试或在目标机上结束该进程':
+    'The old {agent} process is still running (PID {pids}). Try again, or end it on the target machine',
+  '无法确认 {agent} 的旧进程已退出，请重试': 'Couldn’t confirm that the old {agent} process exited. Try again',
   '未找到 pi 对话': 'pi chat not found',
   'pi 不支持临时分支': 'pi does not support temporary forks',
   'pi 尚未就绪': 'pi is not ready yet',

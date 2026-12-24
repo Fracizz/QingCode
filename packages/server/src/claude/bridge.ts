@@ -70,6 +70,7 @@ import {
 } from '../agentV2'
 import { ClaudeQuota, emptyRateLimitsResponse } from './rateLimits'
 
+import { ClaudeProcess } from './process'
 import { ClaudeServerRequests } from './serverRequests'
 import { buildClaudeThread } from './thread'
 import { ClaudeHistoryCutStore, type ClaudeHistoryCut } from './historyCut'
@@ -138,6 +139,8 @@ export interface ClaudeBridgeOptions {
 interface BridgeSession extends ClaudeHistorySession {
   scope: ClaudeScope
   query: QueryLike | null
+  /** 当前查询的 CLI 进程；测试替身不启动进程时没有。 */
+  process?: ClaudeProcess
   transcriptPath?: string
   /** 已核对过的历史文件路径，用于按文件版本复用历史消息快照。 */
   historyFile?: string
@@ -282,6 +285,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private readonly modelCache: ModelCache
   private readonly skills = new SkillsCatalog()
   private readonly cliVersion = createTerminalVersionProbe()
+  /** 仍在运行的 CLI 进程，包含查询已关闭但尚未退出的。 */
+  private readonly processes = new Set<ClaudeProcess>()
   private readonly pendingCommandLists = new WeakMap<QueryLike, Promise<unknown[]>>()
   private configuredPath: string | undefined
 
@@ -417,12 +422,17 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     this.scopes.clear()
   }
 
-  protected override async stopAgentForRestart(): Promise<void> {
+  protected override async stopAgentForRestart(): Promise<number[]> {
+    const processes = [...this.processes]
     const queries = [...this.scopes.values()].flatMap((scope) =>
       [...scope.sessions.values()].flatMap(({ query }) => query ? [query] : []))
     this.closeAgent()
-    // SDK 的迭代器清理会等待 CLI 子进程退出。
-    await Promise.all(queries.map((query) => query.return?.(undefined)))
+    // SDK 的迭代器清理最多等 2 秒，CLI 卡住时会提前返回，须再确认进程已退出。
+    await Promise.all([
+      ...queries.map((query) => query.return?.(undefined)),
+      ...processes.map((process) => process.stop()),
+    ])
+    return processes.flatMap(({ child }) => child.pid === undefined ? [] : [child.pid])
   }
 
   private currentScope(): ClaudeScope {
@@ -1238,11 +1248,19 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         // 官方环境变量：同时读取附加目录里的 CLAUDE.md，与主项目一样遵循各目录的约定。
         ...(extraDirs.length > 0 ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' } : {}),
       },
-      // stderr 可能包含环境变量或原始请求，只记一次固定摘要。
-      stderr: () => {
-        if (loggedStderr) return
-        loggedStderr = true
-        this.hub.log('claude 有诊断输出') // i18n-ignore: 仅进日志
+      // 保留进程句柄，强制重启时才能确认 CLI 已退出。
+      spawnClaudeCodeProcess: (spawnOptions) => {
+        const process = ClaudeProcess.spawn(spawnOptions, () => {
+          // stderr 可能包含环境变量或原始请求，只记一次固定摘要。
+          if (loggedStderr) return
+          loggedStderr = true
+          this.hub.log('claude 有诊断输出') // i18n-ignore: 仅进日志
+        })
+        session.process = process
+        this.processes.add(process)
+        process.child.once('exit', () => this.processes.delete(process))
+        process.child.once('error', () => { if (process.exited) this.processes.delete(process) })
+        return process.spawned
       },
       // 临时分支在首次查询加载指定前缀，后续继续用同一进程；持久会话可以从磁盘恢复。
       ...(temporaryFork
@@ -1274,9 +1292,10 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         this.onSdkMessage(session, message)
       }
     } catch (err) {
+      const error = await session.process?.describeError(describe(err)) ?? describe(err)
       if (session.query === query) {
         this.hub.log(`agent.query_error agent=claude thread=${logId(session.meta.id)}`, 'warn')
-        this.finishTurn(session, 'failed', { error: describe(err) })
+        this.finishTurn(session, 'failed', { error })
       }
     } finally {
       if (session.query === query) {

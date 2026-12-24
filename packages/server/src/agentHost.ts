@@ -52,7 +52,8 @@ export interface AgentHost {
   status(): { running: boolean; pid?: number; activeTurns: number }
   /** 只读：进程根，供 system.processes 归集；测试替身可省略。 */
   processRoots?(): { pids: number[]; unattributed: number }
-  retire(): Promise<void>
+  /** 结束 Agent 并确认进程已退出，返回结束的 Agent 进程 PID；仍有进程存活时抛错，可再次调用重试。 */
+  retire(): Promise<number[]>
   shutdown(): void
 }
 
@@ -327,7 +328,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     this.closeAgent()
   }
 
-  async retire(): Promise<void> {
+  async retire(): Promise<number[]> {
     if (!this.closed) {
       this.emitExit({ code: null, signal: null }, true)
       this.closed = true
@@ -335,7 +336,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       this.clearReplay()
       this.threadUsage.clear()
     }
-    await this.stopAgentForRestart()
+    return this.stopAgentForRestart()
   }
 
   /** 子类把 agent→client 的原始 JSON-RPC 交给这里统一分配 seq、回放与广播。 */
@@ -493,8 +494,10 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   protected abstract sendToAgent(msg: Record<string, unknown>): void
   protected abstract detachAgent(clientId: number): void
   protected abstract closeAgent(): void
-  protected stopAgentForRestart(): void | Promise<void> {
+  protected async stopAgentForRestart(): Promise<number[]> {
+    const { pid } = this.agentStatus()
     this.closeAgent()
+    return pid === undefined ? [] : [pid]
   }
 }
 

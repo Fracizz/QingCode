@@ -102,6 +102,8 @@ function makeManager(): TerminalManager {
     flushDelayMs: 5,
     now: () => clock,
     agentLaunch: { newSessionId: () => 'session-1', resolveExecutable: () => null },
+    // 升级放行只在开启空闲休眠时发生
+    hibernateMs: 30 * 60_000,
   })
 }
 
@@ -376,7 +378,7 @@ describe('Claude 状态 Hook', () => {
       claudeHooks: channel,
       claudeVersion: async (file) => (file === '/usr/bin/claude' ? options.version ?? '2.1.337' : undefined),
       ...(options.agentsSkills ? { agentsSkills: options.agentsSkills } : {}),
-      ...(options.hibernateMs !== undefined ? { hibernateMs: options.hibernateMs } : {}),
+      hibernateMs: options.hibernateMs ?? 30 * 60_000,
       ...(options.forkClaudeSession ? { forkClaudeSession: options.forkClaudeSession } : {}),
     })
     return { manager, handlers, released, versions, piHandlers }

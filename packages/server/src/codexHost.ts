@@ -21,9 +21,10 @@ import { projectCodexPluginInventory } from './codexPlugins'
 import { CodexBackgroundTerminals, type BackgroundTerminalMethod } from './codexBackgroundTerminals'
 import { expandSkillCwds, threadCwdsOf, withExtraInstructions, withExtraSkillPrompts, withExtraWritableRoots } from './codexExtraDirs'
 import { CodexPromptSuggestions } from './codexPromptSuggestions'
-import { forceAgentProcess } from './forceAgentProcess'
+import { AgentStillRunningError, forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
 import { withCompanionNode } from './nodePath'
+import type { ProcSample } from './processTree'
 import type { ProjectExtraDirs } from './projectDirs'
 
 interface InitDeferred {
@@ -98,6 +99,8 @@ export class CodexHost extends JsonRpcAgentHost {
   private init: InitDeferred | null = null
   private initDone = false
   private initializeResult: unknown = null
+  /** 上次强制结束后仍存活的子进程。此时外壳可能已退出，重试时须继续结束它们。 */
+  private lingering: readonly ProcSample[] = []
   private initCounter = 0
   private readonly loadingThreads = new Set<string>()
   private readonly startingTurns = new Map<string, StartingTurn>()
@@ -322,14 +325,22 @@ export class CodexHost extends JsonRpcAgentHost {
     }
   }
 
-  protected override async stopAgentForRestart(): Promise<void> {
+  protected override async stopAgentForRestart(): Promise<number[]> {
     this.shuttingDown = true
-    const child = this.child
-    if (!child?.pid) return
-    await forceAgentProcess(child, (onExit) => {
-      child.once('exit', onExit)
-      return () => child.removeListener('exit', onExit)
-    }, 'Codex 尚未退出，请稍后重试')
+    const child = this.child?.pid ? this.child : null
+    if (!child && this.lingering.length === 0) return []
+    const pids = child?.pid ? [child.pid] : this.lingering.map(({ pid }) => pid)
+    try {
+      await forceAgentProcess(child, (onExit) => {
+        child?.once('exit', onExit)
+        return () => child?.removeListener('exit', onExit)
+      }, 'Codex', this.lingering)
+      this.lingering = []
+      return pids
+    } catch (error) {
+      if (error instanceof AgentStillRunningError) this.lingering = error.remaining
+      throw error
+    }
   }
 
   private async replaceChild(child: ChildProcess): Promise<void> {
