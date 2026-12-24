@@ -198,6 +198,51 @@ it('家里的电脑粘贴公司电脑的链接，不登录 Hub 就能直接用�
   }
 })
 
+it('刚加入时选择项目，默认全部；之后可以加回来、清掉和切换自动添加', async () => {
+  const [pc, nas] = ready.machines as [AccountStatus['machines'][number], AccountStatus['machines'][number]]
+  const available = [{ path: '/w/a', name: '商城' }, { path: '/w/g', name: '后端', count: 2 }, { path: '/w/h', name: '旧项目', hidden: true }]
+  const office = { ...nas, memberId: 'office', name: '公司电脑', targetId: 'node-office', desktopId: 'boss', projects: { mode: 'ask' as const, available } }
+  account = { ...ready, machines: [pc, nas, office] }
+  const apply = (machines: AccountStatus['machines']) => { account = { ...ready, machines }; return account }
+  others['account.chooseProjects'] = () => apply([pc, nas, { ...office, projects: { mode: 'selected', available: available.slice(1) } }])
+  const before = useTargets.getState()
+  const connect = vi.fn(async () => undefined)
+  useTargets.setState({ connect })
+  try {
+    await render()
+    const chooser = () => host.querySelector<HTMLElement>('[aria-label="选择 公司电脑 上的项目"]')!
+    const boxes = () => Array.from(chooser().querySelectorAll<HTMLElement>('[role="checkbox"]'))
+    // 那边隐藏的项目不列出来。
+    expect(chooser().textContent).toContain('全选（2/2）')
+    expect(chooser().textContent).toContain('后端（2 个项目）')
+    expect(chooser().textContent).not.toContain('旧项目')
+    expect(button('全部添加', chooser())).toBeTruthy()
+    await act(async () => boxes()[0]!.click())
+    expect(button('暂不添加', chooser())).toBeTruthy()
+    await act(async () => boxes()[1]!.click())
+    await click('添加所选（1）', chooser())
+    expect(connect.mock.calls).toEqual([['node-office']])
+    expect(calls('account.chooseProjects')).toEqual([{ memberId: 'office', add: ['/w/a'], auto: false }])
+
+    expect(chooser()).toBeNull()
+    expect(row('公司电脑').textContent).toContain('新项目不自动添加')
+    await click('未添加的项目（2）')
+    // 有电脑在用的机器由它自己决定列表，不提供清除。
+    expect(row('公司电脑').querySelector('[aria-label^="从设备的项目列表清除"]')).toBeNull()
+    await act(async () => row('公司电脑').querySelector<HTMLElement>('[aria-label="添加 旧项目"]')!.click())
+    expect(calls('account.chooseProjects').at(-1)).toEqual({ memberId: 'office', add: ['/w/h'] })
+    await choose('公司电脑', '自动添加新项目')
+    expect(calls('account.chooseProjects').at(-1)).toEqual({ memberId: 'office', auto: true })
+
+    await act(async () => changed!(apply([pc, { ...nas, projects: { mode: 'all', available: [available[0]!] } }])))
+    await click('未添加的项目（1）')
+    await act(async () => row('NAS').querySelector<HTMLElement>('[aria-label^="从设备的项目列表清除"]')!.click())
+    expect(calls('account.chooseProjects').at(-1)).toEqual({ memberId: 'nas', forget: ['/w/a'] })
+  } finally {
+    await act(async () => useTargets.setState(before, true))
+  }
+})
+
 it('Hub 上已有账户时只引导加入，无法确认时才允许新建', async () => {
   hub = signedOut
   account = none

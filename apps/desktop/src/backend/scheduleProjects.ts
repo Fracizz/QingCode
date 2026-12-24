@@ -16,6 +16,17 @@ export function withProjectMutation<T>(mutation: () => Promise<T>): Promise<T> {
   return next
 }
 
+let sharedCheck: ((userData: string, targetId: string) => Promise<boolean>) | undefined
+
+/** 账户里还有别的电脑在用这台机器时，从本机移除项目不能停掉那边的定时任务，也不能清掉附加目录。 */
+export function setSharedProjectCheck(check: typeof sharedCheck): void {
+  sharedCheck = check
+}
+
+export async function isSharedProjectTarget(targetId: string): Promise<boolean> {
+  return await sharedCheck?.(backendConfig.userData, targetId).catch(() => false) ?? false
+}
+
 function projectPathKey(value: string): string {
   const native = /^\/[a-z]:[\\/]/i.test(value) ? value.slice(1) : value
   if (/^[a-z]:(?:[\\/]|$)|^\\\\/i.test(native)) {

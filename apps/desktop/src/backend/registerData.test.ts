@@ -1,12 +1,12 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { backendConfig } from './config'
 import { registerDataMethods } from './registerData'
 import { BackendRouter, RouterError, type WirePort } from './router'
 import { writeProjects } from './projectStore'
-import { scheduleProjectMutation } from './scheduleProjects'
+import { scheduleProjectMutation, setSharedProjectCheck } from './scheduleProjects'
 import { readSecretStore } from './secretStore'
 import { writeTargets } from './targetStore'
 
@@ -187,6 +187,23 @@ describe('registerDataMethods', () => {
       await router.invoke('projects.remove', { id: readded.id })
     },
   )
+
+  it('账户里别的电脑也在用时，移除项目不停掉那边的定时任务，离线也能移除', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const request = vi.fn(async () => { throw new RouterError('not_connected', 'Target disconnected') })
+    const { id } = await router.invoke('projects.save', { targetId: 'ssh-remove', path: '/work/shared', trusted: true }) as { id: string }
+    await scheduleProjectMutation('ssh-remove', 'schedule.upsert', { cwd: '/work/shared', agent: 'codex' }, async () => ({}))
+    router.register('server.req', request)
+    setSharedProjectCheck(async (_userData, targetId) => targetId === 'ssh-remove')
+    try {
+      await router.invoke('projects.remove', { id })
+    } finally {
+      setSharedProjectCheck(undefined)
+    }
+    expect(request).not.toHaveBeenCalled()
+    expect(await router.invoke('projects.list', { targetId: 'ssh-remove' })).toEqual([])
+  })
 
   it('参数校验与旧库缺失给出结构化错误', async () => {
     const port = new FakePort()

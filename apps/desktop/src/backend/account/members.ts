@@ -203,6 +203,9 @@ export class AccountMembers {
         state.targets['local'] = node.memberId
         state.devices[node.memberId] = node.device.id
       }
+      // 发出链接的那台电脑先列出项目，由用户选择要不要全部添加。
+      const source = roster.members.find((item) => item.kind === 'node' && item.fingerprint === invite.fp)
+      if (source) state.projectModes[source.id] = 'ask'
     })
     await this.enablePending()
   }

@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { parseAccountInvite, t, translateMessage } from '@qn/codex-client'
-import { Copy, ExternalLink, FolderPlus, Laptop, Monitor, MonitorSmartphone, Pencil, Power, Server, Smartphone, Trash2 } from 'lucide-react'
+import { Copy, ExternalLink, FolderPlus, Laptop, Monitor, MonitorSmartphone, Pencil, Power, RefreshCw, Server, Smartphone, Trash2 } from 'lucide-react'
 import { githubRepositoryUrl } from '../../../../../../packages/protocol/src/appUpdates'
 import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, HubDevice, HubPairingInfo, MobileDevice } from '../../../shared/backendApi'
 import { openSettings } from '../features/settings/dialogState'
@@ -13,7 +13,7 @@ import { useMobile } from '../store/mobile'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { AccountGraph } from './AccountGraph'
-import { DeviceProjects, JoinedNotice } from './DeviceProjects'
+import { DeviceProjects, JoinedNotice, type ChooseProjects } from './DeviceProjects'
 import { CodeForm, ConfirmBar, DeviceRow, Disclosure, RenameForm } from './DeviceRow'
 import { openForceUpdate } from './ForceUpdateDialog'
 import { HubBar, PhonePairing, useHub } from './HubSettings'
@@ -170,6 +170,18 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     setRenaming(null)
   })
 
+  /** 选择项目要读写那台设备上的项目表，没连接时先连上。 */
+  const chooseProjects = (machine: AccountMachine): ChooseProjects => (choice) => update(async () => {
+    const targetId = machine.targetId!
+    if ((choice.add?.length || choice.forget?.length) && useTargets.getState().states[targetId]?.state !== 'ready') {
+      await useTargets.getState().load()
+      await useTargets.getState().connect(targetId)
+    }
+    const next = await call('account.chooseProjects', { memberId: machine.memberId, ...choice })
+    if (choice.add?.length) useTargets.getState().showInSidebar(targetId)
+    return next
+  })
+
   /** 登录码、加入链接和恢复码共用一个输入框，按内容判断。 */
   function submitCode(code: string) {
     void perform(async () => {
@@ -305,6 +317,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     const bytes = hub.devices.filter((device) => registered(device, machine)).reduce((sum, device) => sum + device.bytes, 0)
     return [
       machine.platform && (PLATFORM_NAMES[machine.platform] ?? machine.platform), autostartText(machine),
+      machine.projects?.mode === 'selected' && t('新项目不自动添加'),
       bytes > 0 && t('经 Hub 传输 {size}', { size: traffic(bytes) }),
     ].filter(Boolean).join(' · ')
   }
@@ -436,7 +449,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
           {panel === 'computer' && (
             <div className="space-y-2 rounded-lg bg-qn-inset p-3">
               {invite && <>
-                <p className="text-ui-sm text-qn-text">{t('在另一台电脑（例如家里的）上打开「设置 → 远程访问 → 我的设备」，粘贴这个链接。这台电脑的项目会直接出现在那边，不用登录 Hub，也不用配置 SSH。')}</p>
+                <p className="text-ui-sm text-qn-text">{t('在另一台电脑（例如家里的）上打开「设置 → 远程访问 → 我的设备」，粘贴这个链接，就能选择要在那边使用哪些项目。不用登录 Hub，也不用配置 SSH。')}</p>
                 <p className="text-ui-sm text-qn-muted">{t('{time} 前有效，只能用一次。粘贴时这台电脑要开着 QingCode。加入的电脑可以使用和管理账户里的全部设备，请勿发给他人。', {
                   time: new Date(invite.expiresAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
                 })}</p>
@@ -461,6 +474,10 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
                 menu={(ready || canSetAutostart(machine) || (!machine.local && machine.targetId)) && <>
                   {!machine.local && machine.targetId && <MenuItem icon={<FolderPlus size={14} />}
                     onSelect={() => useUi.getState().requestTargetOpen(machine.targetId!, true)}>{t('添加项目')}</MenuItem>}
+                  {machine.projects && machine.projects.mode !== 'ask' && <MenuItem icon={<RefreshCw size={14} />} disabled={busy}
+                    onSelect={() => chooseProjects(machine)({ auto: machine.projects!.mode !== 'all' })}>
+                    {machine.projects.mode === 'all' ? t('不再自动添加新项目') : t('自动添加新项目')}
+                  </MenuItem>}
                   {ready && renameItem(machine)}
                   {canSetAutostart(machine) && <MenuItem icon={<Power size={14} />} disabled={busy}
                     onSelect={() => update(() => call('account.setAutostart', { targetId: machine.targetId!, enabled: !machine.autostart }))}>
@@ -473,7 +490,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
                     ? t('移除后，它和账户里的其他设备不能再互相访问，项目和对话不受影响。电脑丢失时，还需退出并新建账户，才能彻底收回访问。')
                     : t('移除后，账户里的手机和电脑不能再直接连接它。设备上的项目和对话不受影响。')}
                   onConfirm={() => update(() => call('account.removeMember', { memberId: machine.memberId }))} />}
-                footer={!machine.local && machine.targetId && <DeviceProjects targetId={machine.targetId} name={machine.name} />}>
+                footer={!machine.local && machine.targetId && <DeviceProjects machine={machine} busy={busy} onChoose={chooseProjects(machine)} />}>
                 {!machine.local && machine.targetId && <button className="qn-button-subtle qn-button-sm shrink-0" type="button"
                   aria-label={t('打开 {name}', { name: machine.name })}
                   onClick={() => useUi.getState().requestTargetOpen(machine.targetId!)}>{t('打开')}</button>}

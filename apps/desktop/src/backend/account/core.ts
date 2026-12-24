@@ -101,6 +101,14 @@ export class AccountCore {
     return this.member(account, id)?.id
   }
 
+  /**
+   * 这台电脑能否决定该机器的项目表：本机自己的节点，或账户里没有别的电脑。
+   * 其余情况下别的电脑也在用，移除和隐藏只改本机的列表。
+   */
+  ownsProjects(account: Account, targetId: string): boolean {
+    return targetId === 'local' || account.roster.members.filter((member) => member.kind === 'desktop').length < 2
+  }
+
   /** 同一台电脑的全部身份：客户端和它的本机节点。手机和单独加入的机器只有自己。 */
   deviceMembers(account: Account, member: AccountMember): AccountMember[] {
     const desktopId = member.kind === 'node' ? this.desktopIdOf(account, member) : member.id

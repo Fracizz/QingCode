@@ -4,12 +4,14 @@ import { isDeepStrictEqual } from 'node:util'
 import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, DirectTarget, Target } from '../../shared/backendApi'
 import { onProjectsWritten } from '../projectStore'
 import { RouterError } from '../router'
+import { setSharedProjectCheck } from '../scheduleProjects'
 import { mobileDirectory, onMobileSettingsWritten } from '../mobile/settings'
 import { onAppSettingsWritten } from '../settings/settingsStore'
 import { autoTargetId, fingerprintOf, reconcileAutoTargets } from './autoTargets'
 import { AccountCore, type Account, type AccountDeps } from './core'
 import { AccountMembers } from './members'
-import { ProjectSync } from './projectSync'
+import { availableProjects } from './projectMerge'
+import { ProjectSync, type ProjectChoice } from './projectSync'
 import { statementsDigest } from './roster'
 import { AccountSync } from './sync'
 
@@ -49,7 +51,10 @@ export class AccountService {
     this.disposers.push(
       this.deps.router.onEmit((name, payload) => this.onEvent(name, payload)),
       onProjectsWritten((userData) => {
-        if (userData === this.deps.userData) this.background(() => this.projects.localChanged())
+        if (userData === this.deps.userData) this.background(async () => {
+          await this.projects.localChanged()
+          await this.publish()
+        })
       }),
       onAppSettingsWritten((userData) => {
         if (userData === this.deps.userData) this.background(() => this.pushAllPrefs())
@@ -58,6 +63,7 @@ export class AccountService {
         if (directory === mobileDirectory(this.deps.userData)) this.background(() => this.pushAllPrefs())
       }),
     )
+    setSharedProjectCheck(async (userData, targetId) => userData === this.deps.userData && await this.projects.shared(targetId))
     this.timer = setInterval(() => this.background(() => this.refresh()), this.interval)
     this.timer.unref?.()
     this.background(async () => {
@@ -70,6 +76,7 @@ export class AccountService {
 
   dispose(): void {
     clearInterval(this.timer)
+    setSharedProjectCheck(undefined)
     for (const dispose of this.disposers.splice(0)) dispose()
   }
 
@@ -120,6 +127,7 @@ export class AccountService {
           ?? (byId.has(autoTargetId(member.id)) ? autoTargetId(member.id) : undefined)
       const info = state.nodes[member.id]
       const desktopId = this.core.desktopIdOf(account, member)
+      const snapshot = local || targetId === undefined ? undefined : state.snapshots[targetId]
       const route = targetId === undefined ? null : this.deps.targets.connectionRoute(targetId)
       const online = route !== null || info?.online === true || this.syncer.hubOnline.has(member.fingerprint ?? '')
       // 本机的线路以自己的连接为准，节点只知道有人连着。
@@ -135,6 +143,8 @@ export class AccountService {
         ...(member.fingerprint ? { fingerprint: member.fingerprint } : {}),
         ...(info?.autostart !== undefined ? { autostart: info.autostart } : {}),
         ...(info?.autostartSupported !== undefined ? { autostartSupported: info.autostartSupported } : {}),
+        ...(snapshot?.memberId === member.id
+          ? { projects: { mode: state.projectModes[member.id] ?? 'all', available: availableProjects(snapshot.entries) } } : {}),
         ...(info?.error ? { error: info.error } : {}),
       }
     })
@@ -283,6 +293,15 @@ export class AccountService {
     return this.change(() => this.members.rename(memberId, name))
   }
 
+  /** 选择在这台电脑使用那台设备上的哪些项目。 */
+  async chooseProjects(memberId: string, choice: ProjectChoice): Promise<AccountStatus> {
+    const machine = (await this.status()).machines.find((item) => item.memberId === memberId && !item.local)
+    if (!machine?.targetId) throw new RouterError('not_found', '设备不存在')
+    await this.projects.choose(machine.targetId, memberId, choice)
+    await this.publish()
+    return this.status()
+  }
+
   setAutostart(targetId: string, enabled: boolean): Promise<AccountStatus> {
     return this.change(() => this.members.setAutostart(targetId, enabled))
   }
@@ -360,7 +379,10 @@ export class AccountService {
     } else if (name === 'server.evt' && typeof payload.targetId === 'string') {
       const targetId = payload.targetId
       if (payload.name === 'node.projects.changed') {
-        this.background(() => this.projects.sync(targetId))
+        this.background(async () => {
+          await this.projects.sync(targetId)
+          await this.publish()
+        })
       } else if (payload.name === 'node.status') {
         this.background(async () => {
           await this.syncer.refreshTarget(targetId)

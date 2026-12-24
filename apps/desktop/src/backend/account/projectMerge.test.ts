@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { NodeProject, NodeProjectOp } from '@qn/protocol'
 import type { Project } from '../../shared/backendApi'
 import { applyProjectOps } from '../../../../../packages/server/src/account/projects'
-import { localProjectViews, planProjectOps, reconcileProjects, type SnapshotEntry } from './projectMerge'
+import { availableProjects, keyOf, localProjectViews, oneSidedProjects, planProjectOps, reconcileProjects, type SnapshotEntry } from './projectMerge'
 
 const TARGET = 'ssh-1'
 
@@ -14,13 +14,18 @@ const remote = (path: string, patch: Partial<NodeProject> = {}): NodeProject => 
 })
 
 /** 按 projectSync 的步骤跑一轮：出操作 → 节点应用 → 回写本机。 */
-function round(projects: Project[], table: NodeProject[], base: SnapshotEntry[] | undefined, acceptsTrust = true) {
+function round(projects: Project[], table: NodeProject[], base: SnapshotEntry[] | undefined, acceptsTrust = true, options: {
+  owner?: boolean; addNew?: boolean; adopt?: string[]; forget?: string[]; deleted?: string[]
+} = {}) {
+  const { owner = true, addNew = true, adopt = [], forget = [], deleted = [] } = options
   const planned = localProjectViews(projects, TARGET)
-  const ops = planProjectOps({ base, local: planned, remote: table, acceptsTrust })
+  const missing = new Set(oneSidedProjects({ base, local: planned, remote: table, owner }).filter((path) => deleted.includes(path)).map(keyOf))
+  const ops = planProjectOps({ base, local: planned, remote: table, acceptsTrust, owner, missing, forget: new Set(forget.map(keyOf)) })
   const applied = applyProjectOps(table, ops, !acceptsTrust)
   let next = 0
   const result = reconcileProjects({
-    targetId: TARGET, projects, planned, base, remote: applied, acceptsTrust, createId: () => `new-${++next}`,
+    targetId: TARGET, projects, planned, base, remote: applied, acceptsTrust, owner, addNew, missing, adopt: new Set(adopt.map(keyOf)),
+    createId: () => `new-${++next}`,
   })
   return { ...result, ops, table: applied }
 }
@@ -44,15 +49,15 @@ describe('项目三方合并', () => {
     expect(second.projects).toEqual(first.projects)
   })
 
-  it('两端的删除都能传播', () => {
+  it('机器自己的电脑移除后节点表跟着变，节点表里少了的由它补回', () => {
     const first = round([local('/a'), local('/b'), local('/c')], [], undefined)
     const fromHere = round(first.projects.filter((item) => item.path !== '/a'), first.table, first.snapshot)
     expect(opKinds(fromHere.ops)).toEqual(['-/a'])
     expect(paths(fromHere.table)).toEqual(['/b', '/c'])
     const fromThere = round(fromHere.projects, fromHere.table.filter((item) => item.path !== '/b'), fromHere.snapshot)
-    expect(fromThere.ops).toEqual([])
-    expect(paths(fromThere.projects)).toEqual(['/c'])
-    expect(paths(fromThere.removed)).toEqual(['/b'])
+    expect(opKinds(fromThere.ops)).toEqual(['+/b'])
+    expect(paths(fromThere.projects)).toEqual(['/b', '/c'])
+    expect(fromThere.removed).toEqual([])
   })
 
   it('只有打开时间变化时删除仍然生效', () => {
@@ -62,17 +67,92 @@ describe('项目三方合并', () => {
     expect(opKinds(result.ops)).toEqual(['-/a'])
   })
 
-  it('删除与修改冲突时保留修改过的项目', () => {
-    const first = round([local('/a'), local('/b')], [], undefined)
-    const renamed = first.table.map((item) => item.path === '/a' ? { ...item, name: '别处改名' } : item)
-    const deletedHere = round(first.projects.filter((item) => item.path !== '/a'), renamed, first.snapshot)
-    expect(deletedHere.ops).toEqual([])
-    expect(deletedHere.projects.find((item) => item.path === '/a')).toMatchObject({ name: '别处改名', trusted: false })
+  describe('别的电脑只管自己的列表', () => {
+    const away = { owner: false }
+    const start = (table: NodeProject[], options = {}) => round([], table, undefined, true, { ...away, ...options })
+    const without = (projects: Project[], path: string) => projects.filter((item) => item.path !== path)
 
-    const modifiedHere = first.projects.map((item) => item.path === '/b' ? { ...item, hidden: true } : item)
-    const deletedThere = round(modifiedHere, first.table.filter((item) => item.path !== '/b'), first.snapshot)
-    expect(opKinds(deletedThere.ops)).toEqual(['+/b'])
-    expect(deletedThere.projects.find((item) => item.path === '/b')?.hidden).toBe(true)
+    it('移除不影响节点表，也不会再冒出来，可以加回来', () => {
+      const first = start([remote('/a', { name: '商城' }), remote('/b')])
+      const removed = round(without(first.projects, '/a'), first.table, first.snapshot, true, away)
+      expect(removed.ops).toEqual([])
+      expect(paths(removed.projects)).toEqual(['/b'])
+      expect(availableProjects(removed.snapshot)).toEqual([{ path: '/a', name: '商城' }])
+      // 那边改过、删掉又重新添加，都不会让它自动回来。
+      const renamed = round(removed.projects, removed.table.map((item) => ({ ...item, name: `${item.name}2` })), removed.snapshot, true, away)
+      const gone = round(renamed.projects, renamed.table.filter((item) => item.path !== '/a'), renamed.snapshot, true, away)
+      expect(availableProjects(gone.snapshot)).toEqual([])
+      const again = round(gone.projects, [...gone.table, remote('/a', { name: '商城' })], gone.snapshot, true, away)
+      expect(paths(again.projects)).toEqual(['/b'])
+      expect(availableProjects(again.snapshot)).toHaveLength(1)
+
+      const back = round(again.projects, again.table, again.snapshot, true, { ...away, adopt: ['/a'] })
+      expect(back.ops).toEqual([])
+      expect(back.projects.find((item) => item.path === '/a')).toMatchObject({ name: '商城', trusted: false })
+      expect(availableProjects(back.snapshot)).toEqual([])
+      expect(round(back.projects, back.table, back.snapshot, true, away).ops).toEqual([])
+    })
+
+    it('移除后自己选目录加回来，沿用那边的名称和信任', () => {
+      const first = start([remote('/a', { name: '商城', trusted: true })])
+      const removed = round([], first.table, first.snapshot, true, away)
+      const back = round([local('/a')], removed.table, removed.snapshot, true, away)
+      expect(back.table[0]).toMatchObject({ name: '商城', trusted: true })
+      expect(back.projects[0]).toMatchObject({ name: '商城', trusted: false })
+    })
+
+    it('那边移除后继续留在本机，不写回去，目录也没了才去掉', () => {
+      const first = start([remote('/a'), remote('/b')])
+      const kept = round(first.projects, [], first.snapshot, true, { ...away, deleted: ['/b'] })
+      expect(kept.ops).toEqual([])
+      expect(paths(kept.projects)).toEqual(['/a'])
+      expect(paths(kept.removed)).toEqual(['/b'])
+      const renamed = kept.projects.map((item) => ({ ...item, name: '改名' }))
+      const next = round(renamed, [], kept.snapshot, true, away)
+      expect(next.ops).toEqual([])
+      expect(next.projects).toMatchObject([{ path: '/a', name: '改名' }])
+      // 本机移除的项目目录也没了，节点表一并清掉。
+      expect(opKinds(round([], first.table, first.snapshot, true, { ...away, deleted: ['/a'] }).ops)).toEqual(['-/a'])
+    })
+
+    it('隐藏两边互不影响，新增的项目会写给节点', () => {
+      const first = start([remote('/a'), remote('/b')])
+      const here = [...first.projects.map((item) => item.path === '/a' ? { ...item, hidden: true } : item), local('/c', { hidden: true })]
+      const there = first.table.map((item) => item.path === '/b' ? { ...item, hidden: true } : item)
+      const result = round(here, there, first.snapshot, true, away)
+      expect(opKinds(result.ops)).toEqual(['+/c'])
+      expect(result.table.filter((item) => item.hidden).map((item) => item.path)).toEqual(['/b'])
+      expect(paths(result.projects.filter((item) => item.hidden))).toEqual(['/a', '/c'])
+      expect(round(result.projects, result.table, result.snapshot, true, away).ops).toEqual([])
+    })
+
+    it('移除项目组不会拆掉那边的分组，加回时带上成员', () => {
+      const table = [remote('/g', { group: true }), remote('/g/a', { groupPath: '/g' }), remote('/g/b', { groupPath: '/g' })]
+      const first = start(table)
+      const kept = first.projects.filter((item) => item.path === '/g/a').map(({ groupId: _groupId, ...item }) => item)
+      const removed = round(kept, first.table, first.snapshot, true, away)
+      expect(removed.ops).toEqual([])
+      expect(removed.table).toEqual(table)
+      expect(removed.projects).toMatchObject([{ path: '/g/a' }])
+      expect(removed.projects[0]?.groupId).toBeUndefined()
+      expect(availableProjects(removed.snapshot)).toEqual([{ path: '/g', name: 'g', count: 1 }])
+      const back = round(removed.projects, removed.table, removed.snapshot, true, { ...away, adopt: ['/g', '/g/a', '/g/b'] })
+      expect(back.ops).toEqual([])
+      const group = back.projects.find((item) => item.path === '/g')!
+      expect(back.projects.filter((item) => item.groupId === group.id)).toHaveLength(2)
+    })
+
+    it('只选一部分时新项目不自动添加，清掉的不再列出', () => {
+      const first = start([remote('/a'), remote('/b', { hidden: true })], { addNew: false })
+      expect(first.projects).toEqual([])
+      expect(availableProjects(first.snapshot)).toEqual([{ path: '/a', name: 'a' }, { path: '/b', name: 'b', hidden: true }])
+      const chosen = round([], first.table, first.snapshot, true, { ...away, addNew: false, adopt: ['/b'] })
+      expect(chosen.projects).toMatchObject([{ path: '/b' }])
+      expect(chosen.projects[0]?.hidden).toBeUndefined()
+      const forgotten = round(chosen.projects, [...chosen.table, remote('/new')], chosen.snapshot, true, { ...away, addNew: false, forget: ['/a'] })
+      expect(opKinds(forgotten.ops)).toEqual(['-/a'])
+      expect(availableProjects(forgotten.snapshot).map((item) => item.path)).toEqual(['/new'])
+    })
   })
 
   it('两端改不同字段都保留，附加目录按增删合并', () => {
@@ -144,7 +224,7 @@ describe('项目三方合并', () => {
     ]
     const result = reconcileProjects({
       targetId: TARGET, projects: meanwhile, planned, base: first.snapshot, remote: first.table,
-      acceptsTrust: true, createId: () => 'x',
+      acceptsTrust: true, owner: true, addNew: true, createId: () => 'x',
     })
     expect(paths(result.projects)).toEqual(['/b', '/c'])
     expect(result.projects.find((item) => item.path === '/b')?.name).toBe('刚改的')
@@ -157,7 +237,7 @@ describe('项目三方合并', () => {
     const planned = localProjectViews([other, local('/a')], TARGET)
     const result = reconcileProjects({
       targetId: TARGET, projects: [other, local('/a')], planned, base: undefined, remote: [],
-      acceptsTrust: true, createId: () => 'x',
+      acceptsTrust: true, owner: true, addNew: true, createId: () => 'x',
     })
     expect(paths(result.projects)).toEqual(['/a', '/o'])
   })

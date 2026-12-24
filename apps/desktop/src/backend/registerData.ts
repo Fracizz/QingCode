@@ -16,7 +16,7 @@ import {
 import { defaultProjectSourcePaths, isDirectory, scanProjectSources } from './projectSources'
 import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { RouterError, type BackendRouter } from './router'
-import { pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
+import { isSharedProjectTarget, pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
 import { removeSecret } from './secretStore'
 import { readAppSettings } from './settings/settingsStore'
 import { readSavedTargetIds, readTargets } from './targetStore'
@@ -51,13 +51,14 @@ export function removeRegisteredProject(router: BackendRouter, id: string, targe
     const current = await readProjects(backendConfig.userData)
     const project = current.find((item) => item.id === id && (targetId === undefined || item.targetId === targetId))
     if (!project) return false
-    if (project.trusted || project.hasSchedules) await pauseProjectSchedules(router, project)
+    const shared = await isSharedProjectTarget(project.targetId)
+    if (!shared && (project.trusted || project.hasSchedules)) await pauseProjectSchedules(router, project)
     await authorized?.()
     // 旧数据可能有重复 id，代理移除只影响发起连接里的记录。
     await writeProjects(backendConfig.userData, targetId === undefined
       ? removeProject(current, id)
       : current.filter((item) => item !== project))
-    if (project.extraDirs) {
+    if (project.extraDirs && !shared) {
       void syncTargetExtraDirs(router, project.targetId, [{ ...project, extraDirs: [] }])
     }
     return true

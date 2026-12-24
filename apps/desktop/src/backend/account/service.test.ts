@@ -40,6 +40,8 @@ class Machine {
   revoked = false
   statements: AccountStatement[] = []
   projects: NodeProject[] = []
+  /** 已经从磁盘删掉的目录 */
+  readonly deleted = new Set<string>()
   prefs: unknown
   online = true
   /** 账户互联之前的版本，没有 node.* 方法。 */
@@ -79,7 +81,7 @@ class Machine {
   async handle(method: string, params: any, origin: 'ipc' | 'direct'): Promise<unknown> {
     this.calls.push(method)
     if (this.legacy) throw new RouterError('method', `未知方法: ${method}`)
-    if (origin === 'direct' && !['node.status', 'node.projects.list', 'node.projects.apply'].includes(method)) {
+    if (origin === 'direct' && !['node.status', 'node.projects.list', 'node.projects.apply', 'fs.stat'].includes(method)) {
       throw new RouterError('forbidden', 'ipc only')
     }
     switch (method) {
@@ -106,6 +108,9 @@ class Machine {
       case 'node.projects.apply':
         this.projects = applyProjectOps(this.projects, params.ops, origin === 'direct')
         return { projects: this.projects }
+      case 'fs.stat':
+        if (this.deleted.has(params.path)) throw new RouterError('not_found', 'ENOENT')
+        return { path: params.path, kind: 'dir', size: 0, mtimeMs: 0 }
       case 'node.enroll.listen': return { ok: true }
       case 'node.enroll.reply': this.enrollReplies.get(params.id)?.(params); return { ok: true }
       default: throw new RouterError('method', method)
@@ -505,6 +510,12 @@ describe('账户服务', () => {
     const [auto] = await laptop.autoTargets()
     laptop.connect(auto!.id)
     await laptop.service.idle()
+    // 刚加入时先列出来，由用户选择。
+    const office = async () => (await laptop.service.status()).machines.find((item) => item.targetId === auto!.id)!
+    expect(await laptop.projects(auto!.id)).toEqual([])
+    expect((await office()).projects).toEqual({ mode: 'ask', available: [{ path: '/work/app', name: 'app' }] })
+    await laptop.service.chooseProjects((await office()).memberId, { add: ['/work/app'], auto: true })
+    expect((await office()).projects).toEqual({ mode: 'all', available: [] })
     expect(await laptop.projects(auto!.id)).toMatchObject([{ path: '/work/app', trusted: false }])
 
     await laptop.addProject(auto!.id, '/work/other')
@@ -515,10 +526,50 @@ describe('账户服务', () => {
 
     await writeProjects(laptop.userData, (await readProjects(laptop.userData)).filter((item) => item.path !== '/work/app'))
     await laptop.service.idle()
+    // 只从这台电脑消失，那边和节点表都不变，也不停掉那边的定时任务。
+    expect(desktop.local.projects.map((item) => item.path)).toEqual(['/work/app', '/work/other'])
+    expect((await office()).projects?.available).toEqual([{ path: '/work/app', name: 'app' }])
+    laptop.router.emit('server.evt', { targetId: auto!.id, name: 'node.projects.changed', payload: {} })
+    await laptop.service.idle()
+    expect((await laptop.projects(auto!.id)).map((item) => item.path)).toEqual(['/work/other'])
+    await laptop.service.chooseProjects((await office()).memberId, { add: ['/work/app'] })
+    expect((await laptop.projects(auto!.id)).map((item) => item.path).sort()).toEqual(['/work/app', '/work/other'])
+
+    // 公司移除后家里继续用，目录也删掉时才一起去掉。
+    const leave = async (path: string) => {
+      await writeProjects(desktop.userData, (await readProjects(desktop.userData)).filter((item) => item.path !== path))
+      await desktop.service.idle()
+      laptop.router.emit('server.evt', { targetId: auto!.id, name: 'node.projects.changed', payload: {} })
+      await laptop.service.idle()
+    }
+    await leave('/work/app')
     expect(desktop.local.projects.map((item) => item.path)).toEqual(['/work/other'])
-    desktop.router.emit('server.evt', { targetId: 'local', name: 'node.projects.changed', payload: {} })
-    await desktop.service.idle()
-    expect((await desktop.projects('local')).map((item) => item.path)).toEqual(['/work/other'])
+    expect(await laptop.projects(auto!.id)).toHaveLength(2)
+    desktop.local.deleted.add('/work/other')
+    await leave('/work/other')
+    expect((await laptop.projects(auto!.id)).map((item) => item.path)).toEqual(['/work/app'])
+  })
+
+  it('刚加入时只选一部分，之后的新项目不自动添加；未连接时不能添加', async () => {
+    const { desktop, laptop } = await joined()
+    await desktop.addProject('local', '/work/app')
+    await desktop.addProject('local', '/work/api')
+    const [auto] = await laptop.autoTargets()
+    laptop.connect(auto!.id)
+    await laptop.service.idle()
+    const office = async () => (await laptop.service.status()).machines.find((item) => item.targetId === auto!.id)!
+    const { memberId } = await office()
+    await laptop.service.chooseProjects(memberId, { add: ['/work/app'], auto: false })
+    await desktop.addProject('local', '/work/new')
+    laptop.router.emit('server.evt', { targetId: auto!.id, name: 'node.projects.changed', payload: {} })
+    await laptop.service.idle()
+    expect((await laptop.projects(auto!.id)).map((item) => item.path)).toEqual(['/work/app'])
+    expect((await office()).projects).toEqual({
+      mode: 'selected', available: [{ path: '/work/api', name: 'api' }, { path: '/work/new', name: 'new' }],
+    })
+    await laptop.disconnect(auto!.id)
+    await expect(laptop.service.chooseProjects(memberId, { add: ['/work/new'] })).rejects.toThrow('设备未连接')
+    await expect(laptop.service.chooseProjects('nobody', { auto: true })).rejects.toThrow('设备不存在')
   })
 
   it('本机项目列表损坏时从节点恢复，不把丢失当成删除', async () => {

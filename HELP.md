@@ -207,10 +207,18 @@ The graph at the top of **My devices** shows which phones and computers are conn
 **Use your work computer's projects at home.**
 
 1. On the work computer, select **Add computer**, copy the join link, and send it to yourself. Leave that computer on with QingCode open.
-2. Install QingCode on the home computer, open **My devices**, and paste the link. The work computer and its projects appear in the sidebar, with the same sessions and status you see at work and no SSH setup.
+2. Install QingCode on the home computer, open **My devices**, and paste the link. The work computer's projects are listed with all of them selected. Select **Add all**, or clear the ones you don't need first. Your choices appear in the sidebar, with the same sessions and status you see at work and no SSH setup.
 3. From then on, select a project name under the work computer to open it. To use a new folder, select **Add project** in its **⋯** menu. Once joined, the work computer only needs to be on and connected. The QingCode window can be closed.
 
-It works the other way round too. For servers in the account, select **Open**. Both computers share one project list, so removing a project at home also removes it from the list at work. Files are not affected.
+It works the other way round too. For servers in the account, select **Open**.
+
+**Each computer manages its own project list.**
+
+- Removing or hiding a project at home only affects the list at home. The list, scheduled tasks, and files at work stay as they are. A project removed at work can still be used at home.
+- To add one back, expand **Not added** below that device in **My devices** and select **Add**.
+- If you chose **Add all** at first, projects added there later appear automatically, but ones you removed don't come back. If you chose only some, new projects wait under **Not added**. You can switch this in the device's **⋯** menu.
+- Phones show the projects of the device they connect to. You can clear unused server projects under **Not added**, which also hides them on phones.
+- Update both computers to a version that supports this. An older version still tries to remove projects from the other computer's list.
 
 Agents still sign in separately on each device. All computers in the account are equal and can add, rename, and remove devices. A computer must be signed in to the Hub before you add phones or servers from it. Computers that joined with 0.0.13-beta.28 or earlier get these actions automatically once both sides are updated and open.
 

@@ -12,6 +12,13 @@ function textParam(params: unknown, field: string): string {
   return value
 }
 
+function pathsParam(params: unknown, field: string): string[] {
+  const value = (params as Record<string, unknown> | undefined)?.[field]
+  if (value === undefined) return []
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string' && item)) throw new RouterError('invalid_params', '参数无效')
+  return value as string[]
+}
+
 const flag = (params: unknown, field: string): boolean =>
   (params as Record<string, unknown> | undefined)?.[field] === true
 
@@ -42,6 +49,11 @@ export function registerAccountMethods(
   router.register('account.addMachine', (params) => service.addMachine(textParam(params, 'targetId'), flag(params, 'autostart')))
   router.register('account.removeMember', (params) => service.removeMember(textParam(params, 'memberId')))
   router.register('account.rename', (params) => service.rename(textParam(params, 'memberId'), textParam(params, 'name')))
+  router.register('account.chooseProjects', (params) => service.chooseProjects(textParam(params, 'memberId'), {
+    add: pathsParam(params, 'add'),
+    forget: pathsParam(params, 'forget'),
+    ...(typeof params?.auto === 'boolean' ? { auto: params.auto } : {}),
+  }))
   router.register('account.setAutostart', (params) => service.setAutostart(textParam(params, 'targetId'), flag(params, 'enabled')))
   service.start()
   return service
