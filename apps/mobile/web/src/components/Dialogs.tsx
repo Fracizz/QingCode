@@ -1,5 +1,5 @@
 import { t } from '@qn/codex-client'
-import { ArrowUp, ChevronRight, Folder, HardDrive } from 'lucide-react'
+import { ArrowUp, ChevronRight, Folder, HardDrive, Square, SquareCheck } from 'lucide-react'
 import { useState } from 'react'
 import { joinPath } from '../state'
 import { useApp } from '../store'
@@ -57,6 +57,7 @@ export function DirectoryDialog() {
   const directory = useApp((s) => s.directory)
   const browse = useApp((s) => s.browseDirectory)
   const close = useApp((s) => s.closeDirectory)
+  const toggle = useApp((s) => s.toggleDirectory)
   const choose = useApp((s) => s.chooseDirectory)
   if (!directory) return null
 
@@ -102,18 +103,36 @@ export function DirectoryDialog() {
           {directory.entries.length === 0 && (
             <div className="py-4 text-center text-xs text-qn-muted">{t('此目录下没有子目录')}</div>
           )}
-          {directory.entries.map((entry) => (
-            <button
-              key={entry.name}
-              type="button"
-              className="qn-row border-b border-qn-divider"
-              onClick={() => void browse(joinPath(directory.path, entry.name))}
-            >
-              <Folder size={18} strokeWidth={1.75} className="shrink-0 text-qn-accent" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-              <ChevronRight size={16} className="text-qn-dim" aria-hidden />
-            </button>
-          ))}
+          {directory.entries.map((entry) => {
+            const path = joinPath(directory.path, entry.name)
+            const checked = directory.selected.includes(path)
+            return (
+              <div key={entry.name} className="flex items-stretch border-b border-qn-divider">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  aria-label={t('勾选 {name}', { name: entry.name })}
+                  disabled={directory.saving}
+                  className="grid min-h-[44px] w-11 shrink-0 place-items-center"
+                  onClick={() => toggle(path)}
+                >
+                  {checked ? <SquareCheck size={18} className="text-qn-accent" aria-hidden />
+                    : <Square size={18} className="text-qn-muted" aria-hidden />}
+                </button>
+                <button
+                  type="button"
+                  disabled={directory.saving}
+                  className="qn-row min-w-0 flex-1"
+                  onClick={() => void browse(path)}
+                >
+                  <Folder size={18} strokeWidth={1.75} className="shrink-0 text-qn-accent" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                  <ChevronRight size={16} className="text-qn-dim" aria-hidden />
+                </button>
+              </div>
+            )
+          })}
         </div>
       )}
       <div className="flex gap-2">
@@ -123,10 +142,11 @@ export function DirectoryDialog() {
         <Button
           className="flex-1"
           variant="primary"
-          disabled={!directory.path || directory.saving}
+          disabled={!directory.path || directory.loading || directory.saving}
           onClick={() => void choose()}
         >
-          {directory.saving ? t('保存中…') : t('选择此目录')}
+          {directory.saving ? t('保存中…')
+            : directory.selected.length ? t('添加已选 {count} 项', { count: directory.selected.length }) : t('选择此目录')}
         </Button>
       </div>
     </Dialog>

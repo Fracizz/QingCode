@@ -937,6 +937,32 @@ describe('TargetManager 直连加速', () => {
     }
   })
 
+  it('SSH 部署只要还有进度就不超时，停滞后才报错', async () => {
+    vi.useFakeTimers()
+    const createSsh = vi.fn((_context: SshLinkContext) => new Promise<TargetLink>(() => {}))
+    const manager = new TargetManager({
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '1', emit: vi.fn(), createSsh,
+      loadSecret: async () => ({ password: 'saved' }),
+    })
+    try {
+      const startup = manager.connect({ ...target, direct: undefined }, {}, false, true)
+      await vi.advanceTimersByTimeAsync(0)
+      const context = createSsh.mock.calls[0]![0]
+      for (let percent = 10; percent <= 90; percent += 10) {
+        context.hooks.onState('deploying', `上传 server（0.8 MB，${percent}%）`)
+        await vi.advanceTimersByTimeAsync(50_000)
+      }
+      expect(manager.getState(target.id)).toBe('deploying')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await startup
+      expect(manager.getState(target.id)).toBe('error')
+      expect(context.signal?.aborted).toBe(true)
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
   it('手动 SSH 连接超时后释放拨号，下一次连接忽略旧通道的迟到结果', async () => {
     vi.useFakeTimers()
     const emit = vi.fn()

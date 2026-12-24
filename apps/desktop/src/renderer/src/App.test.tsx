@@ -472,8 +472,7 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
     expect(name.value).toBe(' 我的项目 ')
     const saves = () => rpc.mock.calls.filter(([method]) => method === 'projects.save')
     expect(saves()).toHaveLength(0)
-
-    await act(() => button(modal, '创建项目').click())
+    // 选好目录直接确认信任，取消后可从创建对话框重试。
     expect(dialog('信任此项目？')).toBeTruthy()
     await act(() => dialog('信任此项目？').querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
     expect(name.value).toBe(' 我的项目 ')
@@ -556,6 +555,9 @@ it.each([false, true])('选中包含多个仓库的目录时可作为项目组�
       projects = [...projects, saved]
       return saved
     }
+    if (method === 'server.req' && request?.method === 'fs.list') {
+      return { path: '/projects', entries: ['api', 'web'].map((name) => ({ name, kind: 'dir' })) }
+    }
     if (method === 'server.req' && request?.method === 'fs.findRepos') {
       return { path: '/projects', isRepo: false, truncated: false, repos: [
         { path: '/projects/api', name: 'api', depth: 1 },
@@ -592,6 +594,26 @@ it.each([false, true])('选中包含多个仓库的目录时可作为项目组�
 
   try {
     await act(() => root.render(<App />))
+    if (hasProject) {
+      // 勾选多个目录：信任只问新目录，已保存的项目不传信任选择。
+      await act(() => useUi.getState().openDirectoryPicker(LOCAL_TARGET.id))
+      for (const name of ['api', 'web']) {
+        await act(() => [...dialog('选择项目目录').querySelectorAll('label')]
+          .find((item) => item.textContent === `勾选 ${name}`)!.querySelector('button')!.click())
+      }
+      await act(() => button(dialog('选择项目目录'), '选择勾选的目录').click())
+      const trust = dialog('信任此项目？')
+      expect(trust.textContent).toContain('/projects/web')
+      expect(trust.textContent).not.toContain('/projects/api')
+      await act(() => button(trust, '信任').click())
+      expect(rpc.mock.calls.filter(([method]) => method === 'projects.save').map(([, params]) => params)).toEqual([
+        { targetId: LOCAL_TARGET.id, path: '/projects/api', trusted: undefined, hidden: false },
+        { targetId: LOCAL_TARGET.id, path: '/projects/web', trusted: true, hidden: false },
+      ])
+      projects = projects.filter(({ path }) => path === '/projects/api').slice(0, 1)
+      await act(() => useProjects.getState().load(LOCAL_TARGET.id))
+      rpc.mockClear()
+    }
     await act(() => useUi.getState().openDirectoryPicker(LOCAL_TARGET.id))
     await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
     expect(dialog('信任此项目？')).toBeUndefined()

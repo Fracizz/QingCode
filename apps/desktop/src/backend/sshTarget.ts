@@ -109,10 +109,12 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
       token: deployed.ensure.token,
       clientVersion: context.appVersion,
       requestTimeoutMs: 60_000,
+      compress: true,
       handlers: {
         onEvent: hooks.onEvent,
         onCodexRecv: hooks.onCodexRecv,
         onClose: (err) => finish(err),
+        onReceiving: hooks.onReceiving,
       },
     })
 

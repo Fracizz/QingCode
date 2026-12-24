@@ -48,6 +48,7 @@ import {
   writeDaemonJson,
   type ServerPaths,
 } from './paths'
+import { COMPRESSION, deflateCodec } from '@qn/protocol/src/compression'
 import { SocketStream } from './socketStream'
 import { readSystemMetrics } from './systemMetrics'
 import { closeProcessScanner, createProcessSampler, defaultProcessSamplerDeps } from './processScan'
@@ -118,6 +119,8 @@ interface ClientSession {
   clientBuiltAt?: number
   /** 本连接协商后的协议号；以后升协议时按它决定对旧客户端的行为。 */
   protocol?: number
+  /** 经网络连接（协商了压缩），历史按较小的页返回。 */
+  remote?: true
 }
 
 // 管理方法和状态栏写入仅接受持有主 token 的 IPC 连接。
@@ -137,6 +140,8 @@ interface ShutdownFarewell {
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const DEFAULT_IDLE_CHECK_MS = 5_000
 const HELLO_TIMEOUT_MS = 10_000
+/** 远程连接单页历史的软上限，与手机网关的首页上限一致；更早内容由客户端翻页读取。 */
+const REMOTE_HISTORY_PAGE_BYTES = 512 * 1024
 
 export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> {
   const paths = resolvePaths(options.stateDir)
@@ -884,13 +889,21 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           session.protocol = check.protocol
           if (origin === 'direct') logger.info(`直连 ${peer ?? '?'} 已接入（授权 ${grantId ?? '?'}）`) // i18n-ignore: 仅进日志
           session.hello = true
+          // 只压缩下行：回复和历史都从这里发出，上行基本是短请求和已压缩的图片。
+          const compressed = asRecord(raw)?.compression
+          const compress = Array.isArray(compressed) && compressed.includes(COMPRESSION)
           session.conn.send({
             t: 'welcome',
             protocol: check.protocol,
             serverVersion: options.version,
             ...(options.builtAt !== undefined ? { builtAt: options.builtAt } : {}),
             pid: process.pid,
+            ...(compress ? { compression: COMPRESSION } : {}),
           })
+          if (compress) {
+            session.conn.compress(deflateCodec)
+            session.remote = true
+          }
           return
         }
         const parsed = parseClientMessage(raw)
@@ -931,7 +944,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
             id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
           } })
-        } else hosts[agent].handleClientMessage(session.id, msg ?? parsed.msg, origin === 'direct', parsed.historyPageSize)
+        } else hosts[agent].handleClientMessage(session.id, msg ?? parsed.msg, origin === 'direct', parsed.historyPageSize,
+          session.remote ? REMOTE_HISTORY_PAGE_BYTES : undefined)
       },
       onClose() {
         clients.delete(id)

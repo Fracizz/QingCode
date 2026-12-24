@@ -82,6 +82,7 @@ type AppSettingsPatch = {
 ## 导入与导出
 
 - `ConfigTransferSection` 调用 `config.describe`（明细）、`config.export` 和 `config.import`，文件经 main 的系统对话框读写（`main/configFile.ts`）。
+- 导出可逐个挑选连接和项目（`connectionIds` / `projectIds`，全选时省略）。新增按目标保存的设置要在 `exportConfig.ts` 的 `settingsForTargets` 登记，避免带出未选连接的内容。
 - 格式、校验与加密在 `backend/configTransfer/configFile.ts`，对应关系在 `matchConfig.ts`，合并写入在 `importConfig.ts`。格式不兼容的改动要提升 `CONFIG_VERSION`。
 - 新增 `settings.json` 字段会随 `sanitizeAppSettings` 自动导出。若它能放宽权限或指定可执行文件，要在 `mergeImportedSettings` 里受 `keepTrust` 控制。
 - 新增 `localStorage` 偏好要在 `configPreferences.ts` 登记，值里含连接或项目 id 的放入对应列表以便换算。

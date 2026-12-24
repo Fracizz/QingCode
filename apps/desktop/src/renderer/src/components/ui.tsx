@@ -1,5 +1,5 @@
 import type { ComponentProps, ComponentPropsWithRef, ReactNode } from 'react'
-import { Check, X } from 'lucide-react'
+import { Check, Minus, X } from 'lucide-react'
 import { Checkbox as RadixCheckbox, Dialog } from 'radix-ui'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -143,12 +143,15 @@ export function Modal({
 
 export function Checkbox({
   checked,
+  indeterminate = false,
   onChange,
   children,
   disabled,
   className,
 }: {
   checked: boolean
+  /** 下级只选中一部分；点击后按全选处理 */
+  indeterminate?: boolean
   onChange: (value: boolean) => void
   children: ReactNode
   disabled?: boolean
@@ -158,13 +161,13 @@ export function Checkbox({
   return (
     <label className={cn('flex items-center gap-2 text-ui text-qn-text', disabled && 'cursor-not-allowed opacity-55', className)}>
       <RadixCheckbox.Root
-        checked={checked}
+        checked={indeterminate ? 'indeterminate' : checked}
         disabled={disabled}
         onCheckedChange={(value) => onChange(value === true)}
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border border-qn-outline bg-qn-field text-white outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=checked]:border-qn-outline-hover data-[state=checked]:bg-qn-accent"
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border border-qn-outline bg-qn-field text-white outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=checked]:border-qn-outline-hover data-[state=checked]:bg-qn-accent data-[state=indeterminate]:border-qn-outline-hover data-[state=indeterminate]:bg-qn-accent"
       >
         <RadixCheckbox.Indicator className="qn-check-indicator">
-          <Check size={12} strokeWidth={3} />
+          {indeterminate ? <Minus size={12} strokeWidth={3} /> : <Check size={12} strokeWidth={3} />}
         </RadixCheckbox.Indicator>
       </RadixCheckbox.Root>
       <span>{children}</span>

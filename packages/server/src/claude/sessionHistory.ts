@@ -1,10 +1,11 @@
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
+import { isImageOnlyTitle } from '@qn/protocol'
 import { asRecord, buildTurn, scalarText, type Json, type SessionMeta, type V2Item, type V2Notification } from '../agentV2'
 import type { ArchiveStore } from '../archiveStore'
 import { historyReadMode, listHistoryItems, listHistoryTurns, type HistoryPageCache } from '../historyPages'
 import { nativeAgentCwd } from '../workspace/paths'
 import type { ContextWindowStore } from './contextWindows'
-import { claudeHistoryPreview, lastContextUsage, lastReplyModel, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
+import { claudeHistoryPreview, claudeImageTitleText, lastContextUsage, lastReplyModel, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
 import { liveItems, type MapState } from './items'
 import { threadModelConfig, type ClaudeSettings } from './models'
 import type { ClaudeSessionReader } from './sessionReader'
@@ -30,7 +31,10 @@ export interface ClaudeHistorySession {
 }
 
 // 跟随当前配置目录的元数据缓存。只复用文件大小和毫秒修改时间都未变的检查结果。
-type ListedMeta = SessionMeta & { historyCheck?: { size: number; modified: number; preview: string | null } }
+type ListedMeta = SessionMeta & { historyCheck?: { size: number; modified: number; preview: string | null }
+  /** 代替图片空标题的正文。首条正文不会再变，找到后一直沿用。 */
+  imageTitle?: { size: unknown; modified: unknown; text: string }
+}
 
 async function readListPreview(
   reader: ClaudeSessionReader, info: unknown, meta: ListedMeta, previous?: ListedMeta,
@@ -51,6 +55,27 @@ async function readListPreview(
     // 读不到时保留入口，下次刷新再核对。
     return ''
   }
+}
+
+/** Claude 给图片消息生成的标题常常只有 `Image`，彼此重名又说明不了内容，改用图片后面的正文。 */
+async function replaceImageTitle(
+  reader: ClaudeSessionReader, info: unknown, meta: ListedMeta, previous?: ListedMeta,
+): Promise<void> {
+  if (!isImageOnlyTitle(meta.name?.trim() || meta.preview || '')) return
+  const { fileSize: size, lastModified: modified } = asRecord(info) ?? {}
+  const cached = previous?.cwd === meta.cwd ? previous.imageTitle : undefined
+  if (cached && (cached.text || (cached.size === size && cached.modified === modified))) meta.imageTitle = cached
+  else {
+    try {
+      meta.imageTitle = { size, modified, text: claudeImageTitleText(await reader.getSessionMessages(meta.id, { dir: meta.cwd })) }
+    } catch {
+      // 读不到时沿用原标题，下次刷新再试。
+      return
+    }
+  }
+  if (!meta.imageTitle.text) return
+  delete meta.name
+  meta.preview = meta.imageTitle.text
 }
 
 export async function listClaudeThreads(
@@ -94,6 +119,7 @@ export async function listClaudeThreads(
           }
           meta.preview = preview ?? ''
         }
+        await replaceImageTitle(reader, info, meta, previous)
         listed.push(meta)
       }
       // 工作台只取最近一批，不能让过滤掉的空记录挤走更早的对话。

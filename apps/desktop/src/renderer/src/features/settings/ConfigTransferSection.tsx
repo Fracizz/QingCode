@@ -11,6 +11,7 @@ import { FormField } from '../../components/FormField'
 import { Select } from '../../components/primitives'
 import { Badge, Checkbox, ErrorNote, Spinner } from '../../components/ui'
 import { call } from '../../lib/backend'
+import { cn } from '../../lib/cn'
 import { friendlyError } from '../../lib/errors'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
@@ -43,7 +44,18 @@ function exportFileName(now = new Date()): string {
   return `qingcode-config-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.json`
 }
 
-function sectionSummary(section: ConfigSection, overview: ConfigOverview): string {
+/** 导出时逐项挑选的连接与项目 id。 */
+type ConfigPicks = { connections: string[]; projects: string[] }
+type PickableSection = keyof ConfigPicks
+
+const isPickable = (section: ConfigSection): section is PickableSection => section === 'connections' || section === 'projects'
+const itemIds = (section: PickableSection, overview: ConfigOverview): string[] => overview[section].map(({ id }) => id)
+
+function sectionSummary(section: ConfigSection, overview: ConfigOverview, picks?: ConfigPicks): string {
+  if (picks && isPickable(section) && picks[section].length < overview[section].length) {
+    const count = { selected: picks[section].length, total: overview[section].length }
+    return section === 'connections' ? t('已选 {selected} / {total} 个连接', count) : t('已选 {selected} / {total} 个项目', count)
+  }
   switch (section) {
     case 'connections':
       return t('{count} 个连接，{hostKeys} 条主机指纹', { count: overview.connections.length, hostKeys: overview.hostKeys })
@@ -101,25 +113,57 @@ function MobileDetails({ mobile }: { mobile: ConfigMobileInfo }) {
   )
 }
 
-function SectionDetails({ section, overview }: { section: ConfigSection; overview: ConfigOverview }): ReactNode {
+type PickHandler = (section: PickableSection, id: string, checked: boolean) => void
+
+/** 明细里的名称；可逐项挑选时带复选框。 */
+function ItemName({ section, id, name, picks, disabled, onPick }: {
+  section: PickableSection
+  id: string
+  name: string
+  picks?: ConfigPicks
+  disabled?: boolean
+  onPick?: PickHandler
+}) {
+  if (!picks) return <span className="wrap-anywhere text-qn-text">{name}</span>
+  return (
+    <Checkbox className="text-ui-sm" checked={picks[section].includes(id)} disabled={disabled}
+      onChange={(checked) => onPick?.(section, id, checked)}>
+      <span className="wrap-anywhere">{name}</span>
+    </Checkbox>
+  )
+}
+
+function SectionDetails({ section, overview, picks, disabled, onPick }: {
+  section: ConfigSection
+  overview: ConfigOverview
+  picks?: ConfigPicks
+  disabled?: boolean
+  onPick?: PickHandler
+}): ReactNode {
+  const pickProps = { picks, disabled, onPick }
+  const indent = picks && 'pl-6'
   const targets = useTargets((state) => state.targets)
   if (section === 'mobile') return overview.mobile ? <MobileDetails mobile={overview.mobile} /> : null
   if (section === 'connections' && overview.connections.length > 0) {
     return (
       <ul className="space-y-2">
-        {overview.connections.map((item) => (
-          <li key={item.id}>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="wrap-anywhere text-qn-text">{item.name}</span>
-              <Badge>{item.kind === 'ssh' ? 'SSH' : t('直连')}</Badge>
-              {item.exists && <Badge tone="accent">{t('已存在')}</Badge>}
-            </div>
-            <p className="wrap-anywhere font-mono text-qn-muted select-text">
-              {[item.address, item.auth && AUTH_LABELS[item.auth], item.keyPath].filter(Boolean).join(' · ')}
-            </p>
-            {item.note && <p className="wrap-anywhere whitespace-pre-wrap text-qn-muted select-text">{item.note}</p>}
-          </li>
-        ))}
+        {overview.connections.map((item) => {
+          const projects = overview.projects.filter(({ targetId }) => targetId === item.id).length
+          return (
+            <li key={item.id}>
+              <div className="flex flex-wrap items-center gap-2">
+                <ItemName section={section} id={item.id} name={item.name} {...pickProps} />
+                <Badge>{item.kind === 'ssh' ? 'SSH' : t('直连')}</Badge>
+                {picks && projects > 0 && <Badge>{t('{count} 个项目', { count: projects })}</Badge>}
+                {item.exists && <Badge tone="accent">{t('已存在')}</Badge>}
+              </div>
+              <p className={cn('wrap-anywhere font-mono text-qn-muted select-text', indent)}>
+                {[item.address, item.auth && AUTH_LABELS[item.auth], item.keyPath].filter(Boolean).join(' · ')}
+              </p>
+              {item.note && <p className={cn('wrap-anywhere whitespace-pre-wrap text-qn-muted select-text', indent)}>{item.note}</p>}
+            </li>
+          )
+        })}
       </ul>
     )
   }
@@ -131,7 +175,7 @@ function SectionDetails({ section, overview }: { section: ConfigSection; overvie
         {overview.projects.map((item) => (
           <li key={`${item.targetId}:${item.path}`}>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="wrap-anywhere text-qn-text">{item.name}</span>
+              <ItemName section={section} id={item.id} name={item.name} {...pickProps} />
               <Badge>{targetName(item.targetId)}</Badge>
               {item.group && <Badge>{t('项目组')}</Badge>}
               {item.trusted && <Badge tone="ok">{t('已信任')}</Badge>}
@@ -139,7 +183,7 @@ function SectionDetails({ section, overview }: { section: ConfigSection; overvie
               {item.extraDirs > 0 && <Badge>{t('{count} 个附加目录', { count: item.extraDirs })}</Badge>}
               {item.exists && <Badge tone="accent">{t('已存在')}</Badge>}
             </div>
-            <p className="wrap-anywhere font-mono text-qn-muted select-text">{item.path}</p>
+            <p className={cn('wrap-anywhere font-mono text-qn-muted select-text', indent)}>{item.path}</p>
           </li>
         ))}
       </ul>
@@ -153,29 +197,47 @@ const hasDetails = (section: ConfigSection, overview: ConfigOverview): boolean =
     : section === 'connections' ? overview.connections.length > 0
       : section === 'projects' && overview.projects.length > 0
 
-function SectionPicker({ overview, selected, disabled, onChange }: {
+function SectionPicker({ overview, selected, disabled, onChange, picks, onPick }: {
   overview: ConfigOverview
   selected: readonly ConfigSection[]
   disabled: boolean
   onChange: (sections: ConfigSection[]) => void
+  /** 传入后可在明细里逐项挑选连接和项目 */
+  picks?: ConfigPicks
+  onPick?: PickHandler
 }) {
+  const partial = (section: ConfigSection): boolean =>
+    picks !== undefined && isPickable(section) && picks[section].length > 0 && picks[section].length < overview[section].length
+  // 这些项目仍可导出，用于恢复到已有该连接的电脑。
+  const detached = picks ? overview.projects.filter(({ id, targetId }) => picks.projects.includes(id) &&
+    overview.connections.some((item) => item.id === targetId) && !picks.connections.includes(targetId)).length : 0
   return (
     <ul className="space-y-1.5">
       {CONFIG_SECTIONS.filter((section) => overview.sections.includes(section)).map((section) => (
         <li key={section} className="rounded-lg bg-qn-inset px-3 py-2">
-          <Checkbox checked={selected.includes(section)} disabled={disabled}
+          <Checkbox checked={selected.includes(section)} indeterminate={partial(section)} disabled={disabled}
             onChange={(checked) => onChange(CONFIG_SECTIONS.filter((item) => item === section ? checked : selected.includes(item)))}>
             {SECTION_LABELS[section]}
           </Checkbox>
-          <p className="pl-6 text-ui-sm leading-5 text-qn-muted">{sectionSummary(section, overview)}</p>
+          <p className="pl-6 text-ui-sm leading-5 text-qn-muted">{sectionSummary(section, overview, picks)}</p>
+          {section === 'connections' && picks && overview.connections.length > 0 && (
+            <p className="pl-6 text-ui-sm leading-5 text-qn-muted">{t('勾选或取消连接时，它的项目会一起勾选或取消。')}</p>
+          )}
+          {section === 'projects' && detached > 0 && (
+            <p className="pl-6 text-ui-sm leading-5 text-qn-muted">
+              {t('{count} 个已选项目的连接未导出，只能导入到已有该连接的电脑。', { count: detached })}
+            </p>
+          )}
           {hasDetails(section, overview) && (
             <details className="qn-details group pl-6 text-ui-sm">
               <summary className="flex w-fit list-none items-center gap-1 rounded-md text-qn-muted hover:text-qn-text [&::-webkit-details-marker]:hidden">
                 <ChevronRight size={13} className="shrink-0 transition-transform group-open:rotate-90" aria-hidden />
-                {t('查看{name}明细', { name: SECTION_LABELS[section] })}
+                {picks && isPickable(section)
+                  ? t('选择要导出的{name}', { name: SECTION_LABELS[section] })
+                  : t('查看{name}明细', { name: SECTION_LABELS[section] })}
               </summary>
               <div className="qn-scroll mt-1.5 max-h-72 overflow-y-auto pb-1 leading-5">
-                <SectionDetails section={section} overview={overview} />
+                <SectionDetails section={section} overview={overview} picks={picks} disabled={disabled} onPick={onPick} />
               </div>
             </details>
           )}
@@ -220,6 +282,7 @@ function Panel({ itemId, action, children }: { itemId: string; action?: ReactNod
 function ExportPanel() {
   const [overview, setOverview] = useState<ConfigOverview | null>(null)
   const [selected, setSelected] = useState<ConfigSection[]>([...CONFIG_SECTIONS])
+  const [picks, setPicks] = useState<ConfigPicks>({ connections: [], projects: [] })
   const [includeSecrets, setIncludeSecrets] = useState(false)
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -229,16 +292,53 @@ function ExportPanel() {
 
   const load = () => {
     setError(null)
-    void call('config.describe', { preferences: collectPreferences() }).then(setOverview, (err: unknown) =>
-      setError(friendlyError(err, t('读取当前配置失败'))))
+    void call('config.describe', { preferences: collectPreferences() }).then((current) => {
+      setPicks({ connections: itemIds('connections', current), projects: itemIds('projects', current) })
+      setOverview(current)
+    }, (err: unknown) => setError(friendlyError(err, t('读取当前配置失败'))))
   }
   useEffect(load, [])
 
+  /** 勾选或取消若干连接或项目。项目跟随所属连接；反过来单独取消项目不影响连接。 */
+  const pickItems = (current: ConfigOverview, section: PickableSection, ids: readonly string[], checked: boolean, sections = selected) => {
+    const apply = (kind: PickableSection, changed: readonly string[]) =>
+      itemIds(kind, current).filter((id) => changed.includes(id) ? checked : picks[kind].includes(id))
+    const projects = section === 'projects' ? ids
+      : current.projects.filter(({ targetId }) => ids.includes(targetId)).map(({ id }) => id)
+    const next: ConfigPicks = {
+      connections: section === 'connections' ? apply('connections', ids) : picks.connections,
+      projects: apply('projects', projects),
+    }
+    setPicks(next)
+    // 有明细的部分以逐项勾选为准，全部取消即不导出该部分。
+    setSelected(CONFIG_SECTIONS.filter((item) =>
+      isPickable(item) && current[item].length > 0 ? next[item].length > 0 : sections.includes(item)))
+  }
+
+  const changeSections = (current: ConfigOverview, next: ConfigSection[]) => {
+    const toggled = CONFIG_SECTIONS.find((section) => next.includes(section) !== selected.includes(section))
+      // 部分选中时点击为全选，所选部分本身没有变化。
+      ?? CONFIG_SECTIONS.find((section) => isPickable(section) && next.includes(section) && picks[section].length < current[section].length)
+    if (toggled && isPickable(toggled)) pickItems(current, toggled, itemIds(toggled, current), next.includes(toggled), next)
+    else setSelected(next)
+  }
+
+  // 配对密码随远程访问导出，其余密码随所属连接导出。
+  const connectionSecrets = overview?.connections.filter(({ hasSecret }) => hasSecret) ?? []
+  const secretCount = connectionSecrets.filter(({ id }) => picks.connections.includes(id)).length +
+    (overview && selected.includes('mobile') ? overview.secrets - connectionSecrets.length : 0)
+  const withSecrets = includeSecrets && secretCount > 0
+
   const tooShort = password.length > 0 && password.length < MIN_CONFIG_PASSWORD_LENGTH
   const mismatch = confirmation.length > 0 && confirmation !== password
-  const passwordReady = !includeSecrets || (password.length >= MIN_CONFIG_PASSWORD_LENGTH && confirmation === password)
+  const passwordReady = !withSecrets || (password.length >= MIN_CONFIG_PASSWORD_LENGTH && confirmation === password)
 
-  async function run() {
+  async function run(current: ConfigOverview) {
+    // 全选时不传 id，读取明细后新增的连接和项目也会导出。
+    const partialIds = (section: PickableSection) =>
+      selected.includes(section) && picks[section].length < current[section].length ? picks[section] : undefined
+    const connectionIds = partialIds('connections')
+    const projectIds = partialIds('projects')
     setBusy(true)
     setError(null)
     setDone(null)
@@ -246,7 +346,9 @@ function ExportPanel() {
       const { text, skipped } = await call('config.export', {
         sections: selected,
         preferences: collectPreferences(),
-        ...(includeSecrets ? { password } : {}),
+        ...(connectionIds ? { connectionIds } : {}),
+        ...(projectIds ? { projectIds } : {}),
+        ...(withSecrets ? { password } : {}),
       })
       if (!await window.qn.saveConfigFile?.(exportFileName(), text)) return
       setDone({ skipped })
@@ -264,16 +366,17 @@ function ExportPanel() {
       <ErrorNote message={error} onRetry={overview ? undefined : load} onClose={() => setError(null)} />
       {!overview ? !error && <Spinner label={t('正在读取当前配置…')} /> : (
         <>
-          <SectionPicker overview={overview} selected={selected} disabled={busy} onChange={setSelected} />
+          <SectionPicker overview={overview} selected={selected} disabled={busy} picks={picks}
+            onChange={(next) => changeSections(overview, next)} onPick={(section, id, checked) => pickItems(overview, section, [id], checked)} />
           {overview.secrets > 0 && (
             <div className="space-y-2">
-              <Checkbox checked={includeSecrets} disabled={busy} onChange={setIncludeSecrets}>
-                {t('包含已保存的密码（{count} 条）', { count: overview.secrets })}
+              <Checkbox checked={withSecrets} disabled={busy || secretCount === 0} onChange={setIncludeSecrets}>
+                {t('包含已保存的密码（{count} 条）', { count: secretCount })}
               </Checkbox>
               <p className="pl-6 text-ui-sm leading-5 text-qn-muted">
                 {t('包括 SSH 密码与私钥口令、直连令牌和手机配对密码，仅随所选的连接和远程访问导出，并用下面的口令加密。口令不会保存，忘记后无法恢复。')}
               </p>
-              {includeSecrets && (
+              {withSecrets && (
                 <div className="grid gap-3 pl-6 sm:grid-cols-2">
                   <FormField label={t('加密口令')} error={tooShort ? t('加密口令至少 8 个字符') : null}>
                     {(field) => <input {...field} type="password" autoComplete="new-password" className="qn-input" value={password}
@@ -291,7 +394,7 @@ function ExportPanel() {
             {t('文件会列出主机地址、用户名和项目路径，请妥善保管。不包含 Agent 登录凭据、私钥文件、已配对设备的授权、Hub 登录、浏览器保存的密码，以及目标机上的对话和定时任务。')}
           </p>
           <button type="button" className="qn-button flex items-center gap-1.5"
-            disabled={busy || selected.length === 0 || !passwordReady} onClick={() => void run()}>
+            disabled={busy || selected.length === 0 || !passwordReady} onClick={() => void run(overview)}>
             <Download size={14} aria-hidden /> {busy ? t('正在导出…') : t('导出配置…')}
           </button>
         </>

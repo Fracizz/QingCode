@@ -1,12 +1,13 @@
 import { PassThrough } from 'node:stream'
 import { FrameDecoder, PROTOCOL_VERSION, encodeFrame, type FramedStream } from '@qn/protocol'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ServerClient, ServerClientError, toFramedStream } from './serverClient'
 
 interface FakeServer {
   stream: FramedStream
   received: Record<string, unknown>[]
   send(msg: unknown): void
+  write(bytes: Uint8Array): void
   close(): void
 }
 
@@ -33,6 +34,7 @@ function fakeServer(): FakeServer {
     send: (msg) => {
       toClient.write(encodeFrame(msg))
     },
+    write: (bytes) => { toClient.write(bytes) },
     close: () => toClient.end(),
   }
 }
@@ -195,5 +197,53 @@ describe('ServerClient', () => {
     server.send({ t: 'error', code: 'server_restart', message: '目标机 Server 正在从 v1 切换到 v2' })
     await tick()
     expect(reason).toMatchObject({ code: 'server_restart', message: '目标机 Server 正在从 v1 切换到 v2' })
+  })
+})
+
+describe('慢网', () => {
+  const connect = async (extra: object = {}) => {
+    const server = fakeServer()
+    const onReceiving = vi.fn()
+    const promise = ServerClient.connect({
+      stream: server.stream, token: 'a'.repeat(64), requestTimeoutMs: 800,
+      handlers: { onEvent() {}, onCodexRecv() {}, onClose() {}, onReceiving }, ...extra,
+    })
+    await tick()
+    return { server, onReceiving, promise }
+  }
+
+  it('按需声明压缩；旧 Server 不回应时继续收明文', async () => {
+    const plain = await connect()
+    expect(plain.server.received[0]).not.toHaveProperty('compression')
+    const { server, promise } = await connect({ compress: true })
+    expect(server.received[0]).toMatchObject({ t: 'hello', compression: ['deflate-raw'] })
+    server.send({ t: 'welcome', protocol: PROTOCOL_VERSION, serverVersion: '1', pid: 1 })
+    const client = await promise
+    const reply = client.request('ping')
+    server.send({ t: 'res', id: 1, ok: true, result: 'pong' })
+    await expect(reply).resolves.toBe('pong')
+    client.close()
+  })
+
+  it('大回包还在传输时，它和排在后面的请求都不超时，停滞后才超时', async () => {
+    const { server, promise, onReceiving } = await connect()
+    server.send({ t: 'welcome', protocol: PROTOCOL_VERSION, serverVersion: '1', pid: 1 })
+    const client = await promise
+    const large = client.request('large')
+    const queued = client.request('queued').catch((err: unknown) => err)
+    const frame = encodeFrame({ t: 'res', id: 1, ok: true, result: 'x'.repeat(100_000) })
+    const now = vi.spyOn(Date, 'now')
+    const started = Date.now()
+    for (let i = 0; i < 4; i++) {
+      // 续时最多每秒一次，用时钟推进越过节流。
+      now.mockReturnValue(started + (i + 1) * 1000)
+      server.write(frame.subarray(i * 25_000, i === 3 ? undefined : (i + 1) * 25_000))
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    }
+    now.mockRestore()
+    await expect(large).resolves.toHaveLength(100_000)
+    expect(onReceiving).toHaveBeenCalled()
+    await expect(queued).resolves.toMatchObject({ code: 'timeout' })
+    client.close()
   })
 })

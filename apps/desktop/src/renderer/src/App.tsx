@@ -134,7 +134,7 @@ export default function App() {
   const projectTrigger = useRef<HTMLButtonElement | null>(null)
   const projectFolderTrigger = useRef<HTMLButtonElement | null>(null)
   const createdProject = useRef<Project | null>(null)
-  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string; mode?: CreateProjectMode; members?: string[] } | null>(null)
+  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string; name?: string; mode?: CreateProjectMode; members?: string[] } | null>(null)
   const [savingProject, setSavingProject] = useState(false)
   const [projectSaveError, setProjectSaveError] = useState<string | null>(null)
   const projectTarget = targets.find(({ id }) => id === projectDraft?.targetId)
@@ -157,6 +157,13 @@ export default function App() {
     targetId: string
     path: string
     name?: string
+    fromCreateDialog: boolean
+  } | null>(null)
+  // 一次选了多个目录：已保存的沿用原信任状态，其余统一询问一次。
+  const [pendingBatch, setPendingBatch] = useState<{
+    targetId: string
+    paths: string[]
+    newPaths: string[]
     fromCreateDialog: boolean
   } | null>(null)
   // 所选目录下有多个仓库时，改为询问导入方式。
@@ -523,6 +530,41 @@ export default function App() {
     }
   }
 
+  const saveBatch = async ({ targetId, paths, newPaths, fromCreateDialog }: NonNullable<typeof pendingBatch>, trusted?: boolean) => {
+    const failed: string[] = []
+    await saveProject({ targetId, path: paths[0]!, fromCreateDialog }, trusted, async () => {
+      let last: Project | null = null
+      for (const path of paths) {
+        const saved = await useProjects.getState().add(targetId, path, newPaths.includes(path) ? trusted : undefined)
+        if (saved) last = saved
+        else failed.push(path)
+      }
+      return last
+    })
+    // 全部失败时 saveProject 已提示原因，这里只补充部分失败的目录。
+    if (failed.length && failed.length < paths.length) {
+      useCodex.setState({ notice: t('以下项目添加失败：{paths}', { paths: failed.join('\n') }) })
+    }
+  }
+
+  const confirmProjects = async (targetId: string, paths: string[], fromCreateDialog: boolean) => {
+    if (!fromCreateDialog && targetId !== selectedId) selectTarget(targetId)
+    if (fromCreateDialog) setSavingProject(true)
+    try {
+      const projects = await call('projects.list', { targetId })
+      const newPaths = paths.filter((path) => !projects.some((item) => isSamePath(item.path, path)))
+      const batch = { targetId, paths, newPaths, fromCreateDialog }
+      if (newPaths.length) setPendingBatch(batch)
+      else await saveBatch(batch)
+    } catch (err) {
+      const error = friendlyError(err, t('加载项目失败'))
+      if (fromCreateDialog) setProjectSaveError(error)
+      else useCodex.setState({ notice: error })
+    } finally {
+      if (fromCreateDialog) setSavingProject(false)
+    }
+  }
+
   const importProjects = async (project: NonNullable<typeof pendingProject>, choice: ProjectImportChoice) => {
     const { targetId, name } = project
     const store = useProjects.getState()
@@ -679,8 +721,9 @@ export default function App() {
             setProjectSaveError(null)
             setProjectDraft((draft) => draft?.targetId === targetId ? draft : { targetId, path: '' })
           }}
-          onBrowse={(id) => {
+          onBrowse={(id, name) => {
             setProjectSaveError(null)
+            setProjectDraft((draft) => draft && { ...draft, name })
             setProjectHostId(id)
             requestConnect(id)
           }}
@@ -753,8 +796,13 @@ export default function App() {
           onCloseAutoFocus={projectDraft ? restoreProjectFolderFocus : undefined}
           onConfirm={(path) => {
             closeProjectBrowser()
+            // 选好目录直接确认信任，不必再点「创建项目」；取消时回到创建对话框并保留所选目录。
             if (projectDraft) setProjectDraft((draft) => draft && { ...draft, path })
-            else void confirmProject(projectHost.id, path, false)
+            void confirmProject(projectHost.id, path, Boolean(projectDraft), projectDraft?.name)
+          }}
+          onConfirmMany={(paths) => {
+            closeProjectBrowser()
+            void confirmProjects(projectHost.id, paths, Boolean(projectDraft))
           }}
         />
       )}
@@ -766,6 +814,10 @@ export default function App() {
           onConfirm={(path) => {
             useUi.getState().closeDirectoryPicker()
             void confirmProject(pickerTargetId, path, false)
+          }}
+          onConfirmMany={(paths) => {
+            useUi.getState().closeDirectoryPicker()
+            void confirmProjects(pickerTargetId, paths, false)
           }}
         />
       )}
@@ -783,7 +835,7 @@ export default function App() {
       )}
       {pendingProject && (
         <TrustProjectDialog
-          path={pendingProject.path}
+          paths={[pendingProject.path]}
           onClose={() => setPendingProject(null)}
           onChoose={(trusted) => {
             setPendingProject(null)
@@ -791,9 +843,19 @@ export default function App() {
           }}
         />
       )}
+      {pendingBatch && (
+        <TrustProjectDialog
+          paths={pendingBatch.newPaths}
+          onClose={() => setPendingBatch(null)}
+          onChoose={(trusted) => {
+            setPendingBatch(null)
+            void saveBatch(pendingBatch, trusted)
+          }}
+        />
+      )}
       {pendingWorkspace && (
         <TrustProjectDialog
-          path={pendingWorkspace.project.path}
+          paths={[pendingWorkspace.project.path]}
           onClose={() => setPendingWorkspace(null)}
           onChoose={(trusted) => {
             setPendingWorkspace(null)

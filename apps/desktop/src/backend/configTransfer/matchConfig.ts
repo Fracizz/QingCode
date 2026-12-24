@@ -71,6 +71,7 @@ export function describeConfig(
     projects: (config.projects ?? []).map((project) => {
       const targetId = resolve(project.targetId)
       return {
+        id: project.id,
         name: project.name,
         path: project.path,
         targetId: project.targetId,

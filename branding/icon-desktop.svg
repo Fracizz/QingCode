@@ -2,9 +2,9 @@
      Logo.tsx（32px 及以上）、桌面与手机的 index.html 进场页内联同一造型，改动时一并同步。
      标题栏、侧栏、托盘等小尺寸用扁平版 icon.svg，手机主屏用 icon-home.svg；圆环与光标条的几何、配色必须一致，且保持纯色。
      边框参照 Orca：连续曲率圆角、边缘微光、外缘柔和阴影。
-     自己的特点：左上是中性白光，右下是品牌青 #4ECDB5，像圆环的光落在边缘上。青色只留在边缘，不要向底块内部晕开。
-     底块是上灰下黑的竖向渐变：顶部微光融进被照亮的面，底部微光浮在黑底上。改回纯色底，微光就会变成一圈描边。
-     微光由 rim（沿对角线的亮度：左上最亮、右下次之、另两角几乎没有）乘以 falloff（从边缘向内约 11 单位线性降到 0）得到。
+     自己的特点：墨绿底，微光全部用品牌青 #4ECDB5，像圆环的光落在边缘上；不要改回银白微光和黑底，那是 Orca 的样子。青色只留在边缘，不要向底块内部晕开。
+     底块是上浅下深的墨绿竖向渐变：顶部微光融进被照亮的面，底部微光浮在深底上。改回纯色底，微光就会变成一圈描边。
+     微光由 rim（沿对角线的亮度：右下最亮、左上次之、另两角几乎没有）乘以 falloff（从边缘向内约 11 单位线性降到 0）得到。
      falloff 用逐层变窄变亮的描边画成，每层覆盖上一层，所以衰减是线性的；不要改成半透明叠加，那样内缘会出现硬边。
      底块只在 in-tile 裁一次边，阴影只画模糊层；多层各自抗锯齿会让小尺寸圆角发黑、起台阶。
      底块占 0–512，四周留白由 viewBox 给出；scripts/render-icons.cjs 按输出尺寸把留白取成整数像素，避免边缘发虚。
@@ -17,18 +17,18 @@
       <feGaussianBlur stdDeviation="4.5"/>
     </filter>
     <linearGradient id="face" x1="0" y1="0" x2="0" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0.08" stop-color="#333437"/>
-      <stop offset="0.64" stop-color="#020203"/>
+      <stop offset="0.08" stop-color="#1A5A51"/>
+      <stop offset="0.64" stop-color="#07231F"/>
     </linearGradient>
     <linearGradient id="rim" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.62"/>
-      <stop offset="0.07" stop-color="#FFFFFF" stop-opacity="0.65"/>
-      <stop offset="0.11" stop-color="#FFFFFF" stop-opacity="0.66"/>
-      <stop offset="0.18" stop-color="#FFFFFF" stop-opacity="0.60"/>
-      <stop offset="0.25" stop-color="#FFFFFF" stop-opacity="0.48"/>
-      <stop offset="0.32" stop-color="#FFFFFF" stop-opacity="0.31"/>
-      <stop offset="0.4" stop-color="#FFFFFF" stop-opacity="0.13"/>
-      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="0" stop-color="#4ECDB5" stop-opacity="0.5"/>
+      <stop offset="0.07" stop-color="#4ECDB5" stop-opacity="0.52"/>
+      <stop offset="0.11" stop-color="#4ECDB5" stop-opacity="0.53"/>
+      <stop offset="0.18" stop-color="#4ECDB5" stop-opacity="0.48"/>
+      <stop offset="0.25" stop-color="#4ECDB5" stop-opacity="0.38"/>
+      <stop offset="0.32" stop-color="#4ECDB5" stop-opacity="0.25"/>
+      <stop offset="0.4" stop-color="#4ECDB5" stop-opacity="0.1"/>
+      <stop offset="0.5" stop-color="#4ECDB5" stop-opacity="0.06"/>
       <stop offset="0.6" stop-color="#4ECDB5" stop-opacity="0.10"/>
       <stop offset="0.68" stop-color="#4ECDB5" stop-opacity="0.21"/>
       <stop offset="0.75" stop-color="#4ECDB5" stop-opacity="0.38"/>
@@ -60,6 +60,6 @@
     <rect width="512" height="512" fill="url(#face)"/>
     <rect width="512" height="512" fill="url(#rim)" mask="url(#falloff)"/>
   </g>
-  <path fill="#4ECDB5" d="M256 391.58A145 145 0 1 1 376.08 309H310.24A90 90 0 1 0 256 336.33Z"/>
+  <path fill="#4ECDB5" d="M256 391.58A145 145 0 1 1 376.08 309H309.79A92 92 0 1 0 256 322.86Z"/>
   <rect x="276" y="329" width="150" height="52" rx="11" fill="#FFFFFF"/>
 </svg>

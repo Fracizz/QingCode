@@ -205,10 +205,12 @@ export default {
     '{reason}\nChoose an installation method for the remote system on the Node.js website. Run node -v after installation, then retry the connection. {url}',
   '内置 Node 校验失败，已取消部署': 'The bundled Node failed verification. Deployment cancelled',
   '上传 Node 运行时（{size}）': 'Uploading the Node runtime ({size})',
+  '上传 Node 运行时（{size}，{percent}%）': 'Uploading the Node runtime ({size}, {percent}%)',
   '远端无法执行内置 Node（目录可能挂载为 noexec）':
     'The remote host cannot run the bundled Node (the directory may be mounted noexec)',
   '检测远端环境': 'Checking the remote environment',
   '上传 server（{size}）': 'Uploading the server ({size})',
+  '上传 server（{size}，{percent}%）': 'Uploading the server ({size}, {percent}%)',
   '远端 server 校验失败，已拒绝启动': 'The remote server failed verification. Startup refused',
   '正在强制更新 Server': 'Forcing a Server update',
   '启动 daemon': 'Starting the daemon',

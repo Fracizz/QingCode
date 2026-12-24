@@ -1,4 +1,5 @@
 import { isTargetDisabled, mergeTargetListStates, t, translateMessage } from '@qn/codex-client'
+import { createProgressTimeout } from '@qn/protocol'
 import { create } from 'zustand'
 import { LOCAL_TARGET } from '../../../shared/backendApi'
 import type {
@@ -119,14 +120,16 @@ export function restoreTargetConnection(id: string, autoConnect: boolean): Promi
   }
   return new Promise((resolve) => {
     const finish = (ready: boolean) => {
-      clearTimeout(timer)
+      timer.clear()
       unsubscribe()
       resolve(ready)
     }
-    const timer = setTimeout(() => finish(false), TARGET_CONNECTION_TIMEOUT_MS)
+    // 连接进入新阶段或上传有进度时重新计时，慢网部署不会中途放弃等待。
+    const timer = createProgressTimeout(TARGET_CONNECTION_TIMEOUT_MS, () => finish(false), Infinity)
     const unsubscribe = useTargets.subscribe((next, previous) => {
       const status = next.states[id]
-      if (status === previous.states[id] || !status || isTargetBusy(status.state)) return
+      if (status === previous.states[id] || !status) return
+      if (isTargetBusy(status.state)) return timer.extend()
       finish(status.state === 'ready')
     })
     if (!busy) void connect(id)

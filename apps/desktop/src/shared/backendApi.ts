@@ -441,6 +441,8 @@ export interface BackendMethods {
   }
   /** 读取本机 ~/.ssh 的主机列表与默认私钥路径，不读取私钥内容 */
   'ssh.localHosts': { params: undefined; result: LocalSshHosts }
+  /** 用户点击眼睛图标时取回已保存的密码或口令明文。仅限电脑窗口，网页工作台和手机不可用 */
+  'target.revealSecret': { params: { id: string }; result: string }
   'target.forgetSecret': { params: { id: string }; result: void }
   /** 经 SSH 在远端开启直连并为本机签发授权，结果写回目标配置；之后连接优先直连 */
   'target.enableDirect': { params: EnableDirectParams; result: SshTarget }
@@ -525,6 +527,8 @@ export interface BackendEvents {
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
+  /** 正在从目标接收较大的回包，约每秒一次。等待该目标回复的界面据此续时。 */
+  'target.receiving': { targetId: string }
   'target.enabled': { id: string; enabled: boolean }
   'target.removed': { id: string }
   'browserPreview.closed': { id: string }

@@ -69,7 +69,7 @@ import {
   type UserInput,
   type TerminalLaunchModel,
   defaultBrowsePath,
-  t,
+  t, withoutLeadingImages,
   terminalLaunchModel,
   translateMessage,
 } from '@qn/codex-client'
@@ -220,6 +220,8 @@ export type DirectoryState = {
   parent: string | null
   /** Windows 目标的盘符，其他目标为空。 */
   drives: string[]
+  /** 已勾选的目录完整路径，切换目录时保留。 */
+  selected: string[]
   loading: boolean
   error: string | null
   saving: boolean
@@ -349,6 +351,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   openDirectory: () => Promise<void>
   browseDirectory: (path: string) => Promise<void>
   closeDirectory: () => void
+  toggleDirectory: (path: string) => void
   chooseDirectory: () => Promise<void>
   /**
    * skipFailed：后台刷新（如 turn 完成后）不重试已确认打不开的 Agent，避免反复拉起。
@@ -730,7 +733,7 @@ export const useApp = create<AppState>((set, get, api) => {
     const cwd = freshThreads.get(key)
     if (cwd === undefined) return
     freshThreads.delete(key)
-    const text = input.flatMap((item) => item.type === 'text' ? [item.text] : []).join('\n').trim()
+    const text = withoutLeadingImages(input.flatMap((item) => item.type === 'text' ? [item.text] : []).join('\n').trim())
     // 引用批注排在正文前面，标题优先取正文首行。
     const lines = text.split('\n').map((line) => line.trim()).filter(Boolean)
     const now = Date.now()
@@ -2101,7 +2104,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const targetId = get().selectedTargetId
       if (!conn || !targetId) return
       const epoch = desktopConnection.desktopEpoch
-      const directory: DirectoryState = { path: '', entries: [], parent: null, drives: [], loading: true, error: null, saving: false }
+      const directory: DirectoryState = { path: '', entries: [], parent: null, drives: [], selected: [], loading: true, error: null, saving: false }
       set({ directory })
       try {
         const home = await serverRpc<{ path: string; drives?: string[] }>(conn, {
@@ -2111,7 +2114,12 @@ export const useApp = create<AppState>((set, get, api) => {
         })
         if (epoch !== desktopConnection.desktopEpoch || get().directory !== directory) return
         set({ directory: { ...directory, drives: home.drives ?? [] } })
-        await get().browseDirectory(defaultBrowsePath(home))
+        const start = defaultBrowsePath(home)
+        await get().browseDirectory(start)
+        if (epoch !== desktopConnection.desktopEpoch) return
+        // 默认起点不可读时退回主目录；用户已进入其他目录或关闭弹窗时不处理。
+        const opened = get().directory
+        if (start !== home.path && opened?.path === start && opened.error) await get().browseDirectory(home.path)
       } catch (err) {
         if (epoch !== desktopConnection.desktopEpoch || get().directory !== directory) return
         desktopConnection.markRepairError(conn, epoch, err)
@@ -2126,7 +2134,8 @@ export const useApp = create<AppState>((set, get, api) => {
       const epoch = desktopConnection.desktopEpoch
       const current = get().directory
       const drives = current?.drives ?? []
-      const pending: DirectoryState = { path, entries: current?.entries ?? [], parent: parentPath(path), drives, loading: true, error: null, saving: false }
+      const selected = current?.selected ?? []
+      const pending: DirectoryState = { path, entries: current?.entries ?? [], parent: parentPath(path), drives, selected, loading: true, error: null, saving: false }
       set({ directory: pending })
       try {
         const result = await serverRpc<FsListResult>(conn, {
@@ -2142,6 +2151,7 @@ export const useApp = create<AppState>((set, get, api) => {
             entries: entries.filter((entry) => entry.kind === 'dir' || entry.kind === 'symlink'),
             parent: parentPath(path),
             drives,
+            selected,
             loading: false,
             error: null,
             saving: false,
@@ -2156,6 +2166,7 @@ export const useApp = create<AppState>((set, get, api) => {
             entries: [],
             parent: parentPath(path),
             drives,
+            selected,
             loading: false,
             error: friendlyError(err, t('读取目录失败')),
             saving: false,
@@ -2166,6 +2177,15 @@ export const useApp = create<AppState>((set, get, api) => {
 
     closeDirectory: () => set({ directory: null }),
 
+    toggleDirectory: (path) => {
+      const directory = get().directory
+      if (!directory || directory.loading || directory.saving) return
+      const selected = directory.selected.includes(path)
+        ? directory.selected.filter((item) => item !== path)
+        : [...directory.selected, path]
+      set({ directory: { ...directory, selected, error: null } })
+    },
+
     chooseDirectory: async () => {
       const conn = activeConnection(get())
       const dir = get().directory
@@ -2174,8 +2194,32 @@ export const useApp = create<AppState>((set, get, api) => {
       const epoch = desktopConnection.desktopEpoch
       const pending = { ...dir, saving: true, error: null }
       set({ directory: pending })
+      if (dir.selected.length > 1) {
+        // 批量添加后留在项目列表；失败的目录保持勾选，方便重试。
+        const added: Project[] = []
+        const failed: string[] = []
+        let failure: unknown
+        for (const path of dir.selected) {
+          try {
+            added.push(...parseProjects([await getGateway().rpc<unknown>(conn, 'projects.save', { targetId, path })]))
+          } catch (err) {
+            failed.push(path)
+            failure ??= err
+          }
+          if (epoch !== desktopConnection.desktopEpoch) return
+        }
+        const ids = new Set(added.map(({ id }) => id))
+        set((state) => ({ projects: [...state.projects.filter(({ id }) => !ids.has(id)), ...added] }))
+        if (failed.length) desktopConnection.markRepairError(conn, epoch, failure)
+        if (get().directory !== pending) return
+        set({ directory: failed.length
+          ? { ...pending, selected: failed, saving: false, error: `${friendlyError(failure, t('添加项目失败'))}\n${failed.join('\n')}` }
+          : null })
+        return
+      }
+      const chosen = dir.selected[0] ?? dir.path
       try {
-        const saved = await getGateway().rpc<unknown>(conn, 'projects.save', { targetId, path: dir.path })
+        const saved = await getGateway().rpc<unknown>(conn, 'projects.save', { targetId, path: chosen })
         if (epoch !== desktopConnection.desktopEpoch || get().directory !== pending) return
         const parsed = parseProjects([saved])
         const project =
@@ -2183,8 +2227,8 @@ export const useApp = create<AppState>((set, get, api) => {
           ({
             id: makeId(),
             targetId,
-            name: dir.path.split(/[\\/]/).filter(Boolean).pop() ?? dir.path,
-            path: dir.path,
+            name: chosen.split(/[\\/]/).filter(Boolean).pop() ?? chosen,
+            path: chosen,
             lastOpenedAt: Date.now(),
           } satisfies Project)
         set((state) => ({

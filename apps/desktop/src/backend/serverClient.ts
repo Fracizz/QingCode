@@ -3,12 +3,15 @@ import {
   PROTOCOL_VERSION,
   acceptServerProtocol,
   attachFramedStream,
+  createProgressTimeout,
   describeServerProtocolIssue,
   isHistoryPageSize,
   parseServerMessage,
   type FramedConnection,
   type FramedStream,
+  type ProgressTimeout,
 } from '@qn/protocol'
+import { COMPRESSION, inflateCodec } from '@qn/protocol/src/compression'
 
 export class ServerClientError extends Error {
   constructor(
@@ -24,6 +27,8 @@ export interface ServerClientHandlers {
   onEvent(name: string, payload: unknown): void
   onCodexRecv(seq: number | null, msg: unknown, agent: AgentKind, replay?: boolean): void
   onClose(err?: Error): void
+  /** 正在接收较大的回包，约每秒一次。 */
+  onReceiving?(): void
 }
 
 export interface ServerClientOptions {
@@ -33,6 +38,8 @@ export interface ServerClientOptions {
   clientVersion?: string
   handshakeTimeoutMs?: number
   requestTimeoutMs?: number
+  /** 经网络连接时请 Server 压缩下行数据 */
+  compress?: boolean
   handlers: ServerClientHandlers
 }
 
@@ -40,7 +47,7 @@ interface Pending {
   method: string
   resolve(value: unknown): void
   reject(err: Error): void
-  timer: ReturnType<typeof setTimeout>
+  timer: ProgressTimeout
 }
 
 interface HandshakeWaiter {
@@ -63,11 +70,14 @@ export class ServerClient {
   private closed = false
   /** server 主动发 error 帧后关闭时，把原因交给 onClose，供重连提示和日志使用。 */
   private closeReason: Error | null = null
+  private receivingAt = 0
 
   private constructor(private readonly options: ServerClientOptions) {
     this.conn = attachFramedStream(options.stream, {
       onMessage: (raw) => this.onMessage(raw),
       onClose: (err) => this.onClose(err),
+      onReceiving: () => this.onReceiving(),
+      ...(options.compress ? { inflate: inflateCodec } : {}),
     })
     this.handshake = new Promise<ServerClient>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -83,6 +93,7 @@ export class ServerClient {
           name: options.clientName ?? 'qingcode-next',
           version: options.clientVersion ?? '0.0.1',
         },
+        ...(options.compress ? { compression: [COMPRESSION] } : {}),
       })
     })
   }
@@ -123,10 +134,10 @@ export class ServerClient {
     }
     const id = this.nextId++
     return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = createProgressTimeout(timeoutMs ?? this.options.requestTimeoutMs ?? 30_000, () => {
         this.pending.delete(id)
         reject(new ServerClientError('timeout', `等待 ${method} 响应超时`))
-      }, timeoutMs ?? this.options.requestTimeoutMs ?? 30_000)
+      })
       this.pending.set(id, { method, resolve, reject, timer })
       this.conn.send({
         t: 'req',
@@ -183,7 +194,7 @@ export class ServerClient {
         const waiter = this.pending.get(msg.id)
         if (!waiter) return
         this.pending.delete(msg.id)
-        clearTimeout(waiter.timer)
+        waiter.timer.clear()
         if (msg.ok) waiter.resolve(msg.result)
         else waiter.reject(new ServerClientError(String(msg.error.code), msg.error.message))
         return
@@ -205,6 +216,15 @@ export class ServerClient {
     }
   }
 
+  /** 回包按顺序到达，大回包传输期间排在后面的请求也一起续时。 */
+  private onReceiving(): void {
+    const now = Date.now()
+    if (now - this.receivingAt < 1000) return
+    this.receivingAt = now
+    for (const entry of this.pending.values()) entry.timer.extend()
+    this.options.handlers.onReceiving?.()
+  }
+
   private onClose(err?: Error): void {
     if (this.closed) return
     this.closed = true
@@ -221,7 +241,7 @@ export class ServerClient {
       waiter.reject(err)
     }
     for (const entry of this.pending.values()) {
-      clearTimeout(entry.timer)
+      entry.timer.clear()
       entry.reject(err)
     }
     this.pending.clear()

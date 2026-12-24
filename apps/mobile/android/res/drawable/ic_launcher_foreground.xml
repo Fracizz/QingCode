@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 前景沿用 branding/icon.svg 的 512 坐标系，以底块中心 (256,256) 对准画布中心 (54,54) 缩放 0.1375，
-     图形宽约 45dp，位置与母版一致（按质心做了视觉居中）。光标条右下角距中心约 29dp，在 33dp 安全圆内。纯色，无渐变。 -->
+     图形宽约 45dp，位置与母版一致。光标条右下角距中心约 29dp，在 33dp 安全圆内。纯色，无渐变。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -13,7 +13,7 @@
         android:translateY="18.8">
         <path
             android:fillColor="#FF4ECDB5"
-            android:pathData="M256,391.58A145,145 0,1 1,376.08 309H310.24A90,90 0,1 0,256 336.33Z" />
+            android:pathData="M256,391.58A145,145 0,1 1,376.08 309H309.79A92,92 0,1 0,256 322.86Z" />
         <path
             android:fillColor="#FFFFFFFF"
             android:pathData="M287,329h128a11,11 0,0 1,11 11v30a11,11 0,0 1,-11 11h-128a11,11 0,0 1,-11 -11v-30a11,11 0,0 1,11 -11z" />

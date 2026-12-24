@@ -1041,6 +1041,39 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     }
   })
 
+  it('只有图片的自动标题换成图片后面的正文，找到后不再重读历史', async () => {
+    const image = { type: 'image' }
+    const user = (content: unknown, extra = {}) => ({ message: { role: 'user', content }, ...extra })
+    const text = (value: string) => ({ type: 'text', text: value })
+    const sessions = [
+      { sessionId: 'later', customTitle: 'Image', lastModified: 5_000, fileSize: 1 },
+      { sessionId: 'cli', summary: '[Image #1]', lastModified: 4_000, fileSize: 1 },
+      { sessionId: 'none', customTitle: 'Image attachment', lastModified: 3_000, fileSize: 1 },
+      { sessionId: 'failed', customTitle: 'Image', lastModified: 2_000, fileSize: 1 },
+      { sessionId: 'titled', customTitle: '[Image #2]偶现问题', lastModified: 1_000, fileSize: 1 },
+    ]
+    const read = vi.fn(async (id: string) => {
+      if (id === 'failed') throw new Error('unavailable')
+      if (id === 'none') return [user([image])]
+      if (id === 'cli') return [user('后台通知', { origin: { kind: 'task-notification' } }), user([text('[Image #1] 对齐按钮\n第二行'), image], { origin: { kind: 'human' } })]
+      return [user([image]), user([text('[Image: source: C:\\\\1.png]')], { isMeta: true }), user([image, text('[image.png] 这是啥？')])]
+    })
+    const h = harness({ listSessions: async () => sessions, getSessionMessages: read })
+    await h.bridge.open({})
+    try {
+      const list = async (id: string) => (await call(h, id, 'thread/list', { cwd: '/work' })).result as { data: Array<{ name: string | null; preview: string }> }
+      const titles = ({ data }: Awaited<ReturnType<typeof list>>) => data.map(({ name, preview }) => name || preview)
+      const expected = ['这是啥？', '对齐按钮', 'Image attachment', 'Image', '偶现问题']
+      expect(titles(await list('first'))).toEqual(expected)
+      read.mockClear()
+      sessions[0]!.lastModified++
+      expect(titles(await list('again'))).toEqual(expected)
+      expect(read.mock.calls.map(([id]) => id)).toEqual(['failed'])
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('空历史和本地命令不进列表，已命名、图片、技能、回复和读取失败的会话保留', async () => {
     const sessions = [
       { sessionId: 'empty', summary: '  ' }, { sessionId: 'cd', summary: '/cd' },

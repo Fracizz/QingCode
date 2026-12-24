@@ -4,7 +4,7 @@ import {
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   requestSubagents, sessionStatus,
   sendWithReceipt, setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
-  supportsSubagentRequests, t, userItemFromInput, type ServerNotification, type UserInput,
+  supportsSubagentRequests, t, userItemFromInput, withoutLeadingImages, type ServerNotification, type UserInput,
 } from '@qn/codex-client'
 import { agentChatEnabled } from '@qn/protocol'
 import { canContinueQueued, isPendingBranch, replacePendingText } from './pendingQueue'
@@ -746,7 +746,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         if (!sideKey || forked) {
           rememberLocalThread(pendingSendKey({ ...chat, threadId }), chat.targetId, {
             id: threadId,
-            title: thread.name || pendingUser.text.split('\n')[0]?.trim() || t('未命名对话'),
+            title: thread.name || withoutLeadingImages(pendingUser.text).trim().split('\n')[0]?.trim() || t('未命名对话'),
             preview: thread.preview || pendingUser.text,
             cwd: thread.cwd || cwd || '',
             createdAt: toTimestamp(thread.createdAt) || undefined,

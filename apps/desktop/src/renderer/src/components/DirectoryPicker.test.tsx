@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { BackendCallError, call } from '../lib/backend'
 import { DirectoryPicker } from './DirectoryPicker'
-import type { EmptyState, ErrorNote, IconButton, Modal } from './ui'
+import type { Checkbox, EmptyState, ErrorNote, IconButton, Modal } from './ui'
 
 vi.mock('../lib/backend', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/backend')>()),
@@ -13,6 +13,9 @@ vi.mock('../lib/backend', async (importOriginal) => ({
 
 vi.mock('./ui', () => ({
   Modal: ({ children, footer }: ComponentProps<typeof Modal>) => <section>{children}{footer}</section>,
+  Checkbox: ({ checked, disabled, onChange, children }: ComponentProps<typeof Checkbox>) => (
+    <label><input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />{children}</label>
+  ),
   EmptyState: ({ children }: ComponentProps<typeof EmptyState>) => <div>{children}</div>,
   ErrorNote: ({ message }: ComponentProps<typeof ErrorNote>) => message ? <div role="alert">{message}</div> : null,
   IconButton: ({ label, size: _size, ...props }: ComponentProps<typeof IconButton>) => <button aria-label={label} {...props} />,
@@ -86,6 +89,43 @@ it('Windows 只有 C 盘时从主目录开始，不显示磁盘切换', async ()
   await act(() => root.render(<DirectoryPicker targetId="local" onClose={vi.fn()} onConfirm={confirm} />))
   expect(host.querySelector<HTMLInputElement>('input')?.value).toBe('C:\\Users\\test')
   expect(host.querySelector('[aria-label="切换磁盘"]')).toBeNull()
+})
+
+it('Linux root 用户从 /home 开始，/home 不可读时退回主目录', async () => {
+  request.mockResolvedValueOnce({ path: '/root' }).mockResolvedValueOnce(list('/home', 'code'))
+  await act(() => root.render(<DirectoryPicker targetId="ssh-a" onClose={vi.fn()} onConfirm={confirm} />))
+  expect(host.querySelector<HTMLInputElement>('input')?.value).toBe('/home')
+
+  request.mockResolvedValueOnce({ path: '/root' })
+    .mockRejectedValueOnce(new BackendCallError('not_found', 'ENOENT'))
+    .mockResolvedValueOnce(list('/root', 'app'))
+  await act(() => root.render(<DirectoryPicker targetId="ssh-b" onClose={vi.fn()} onConfirm={confirm} />))
+  expect(host.querySelector<HTMLInputElement>('input')?.value).toBe('/root')
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(button('app')).toBeTruthy()
+})
+
+it('可跨目录勾选多个项目，只勾选一个时按单个目录处理', async () => {
+  const confirmMany = vi.fn()
+  request.mockResolvedValueOnce({ path: '/home/dev' }).mockResolvedValueOnce(list('/home/dev', 'api', 'more'))
+  await act(() => root.render(
+    <DirectoryPicker targetId="ssh" onClose={vi.fn()} onConfirm={confirm} onConfirmMany={confirmMany} />,
+  ))
+  const check = (name: string) => act(() => [...host.querySelectorAll('label')]
+    .find((item) => item.textContent === '勾选 ' + name)!.querySelector('input')!.click())
+  await check('api')
+  await click('选择勾选的目录')
+  expect(confirm).toHaveBeenCalledExactlyOnceWith('/home/dev/api')
+
+  request.mockResolvedValueOnce(list('/home/dev/more', 'web'))
+  await click('more')
+  await check('web')
+  expect(host.querySelector('[role="status"]')?.textContent).toBe('已选 2 项')
+  await click('选择勾选的目录')
+  expect(confirmMany).toHaveBeenCalledExactlyOnceWith(['/home/dev/api', '/home/dev/more/web'])
+
+  await click('清空勾选')
+  expect(button('选择当前目录')).toBeTruthy()
 })
 
 it('盘符后缺少斜杠时提示完整路径格式，修正后可进入目录', async () => {

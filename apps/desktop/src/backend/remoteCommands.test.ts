@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { brotliCompressSync } from 'node:zlib'
 import { execFile } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,7 +16,7 @@ import {
   buildWindowsServerCommand,
   parseJsonLine,
   buildShaCommand,
-  buildUploadCommand,
+  buildInstallCommand,
   formatSize,
   nodeMajor,
   parentPosixPath,
@@ -29,7 +32,7 @@ import {
   buildWindowsFallbackProbeCommand,
   buildWindowsProbeCommand,
   buildWindowsShaCommand,
-  buildWindowsUploadCommand,
+  buildWindowsInstallCommand,
   isPosixProbe,
   parseWindowsProbe,
   windowsSftpPath,
@@ -59,8 +62,25 @@ describe('POSIX 转义', () => {
     expect(buildConnectCommand('/usr/bin/node', path)).toContain('connect --stdio')
     expect(buildShaCommand('/usr/bin/sha256sum', path)).toContain('2>/dev/null || true')
     expect(buildMkdirCommand("/root/it's")).toContain('chmod 700')
-    expect(buildUploadCommand('/tmp/x.tmp', path)).toContain('mv -f')
+    expect(buildInstallCommand("/opt/no'de", '/tmp/x.tmp', path)).toMatch(/^'\/opt\/no'\\''de' -e '/)
   })
+})
+
+it('安装命令解压上传的包、清理临时文件并输出落盘内容的校验值', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'qn-install-'))
+  try {
+    const content = 'console.log("服务")\n'.repeat(500)
+    const tmp = join(dir, 'x.tmp').replaceAll('\\', '/')
+    const dest = join(dir, 'qn-server.cjs').replaceAll('\\', '/')
+    await writeFile(tmp, brotliCompressSync(content))
+    const source = /Buffer\.from\('([^']+)'/.exec(buildWindowsInstallCommand(tmp, dest))![1]!
+    const { stdout } = await promisify(execFile)(process.execPath, ['-e', Buffer.from(source, 'base64url').toString()])
+    expect(await readdir(dir)).toEqual(['qn-server.cjs'])
+    expect(await readFile(dest, 'utf8')).toBe(content)
+    expect(parseRemoteSha(stdout)).toBe(createHash('sha256').update(content).digest('hex'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 describe('远端探测解析', () => {
@@ -231,7 +251,7 @@ describe('Windows 远端', () => {
     const script = 'C:/Users/a b/qn.cjs'
     for (const [command, args] of [
       [buildWindowsShaCommand(script, nodePath, 'C:/Users/a b'), '"-e"'],
-      [buildWindowsUploadCommand(`${script}.tmp`, script, nodePath), '"-e"'],
+      [buildWindowsInstallCommand(`${script}.tmp`, script, nodePath), '"-e"'],
       [buildWindowsEnsureCommand(script, nodePath), `"${script}" "ensure" "--replace"`],
       [buildWindowsEnsureCommand(script, nodePath, '--force-replace'), `"${script}" "ensure" "--force-replace"`],
       [buildWindowsEnsureCommand(script, nodePath, ''), `"${script}" "ensure"`],
@@ -254,7 +274,7 @@ describe('Windows 远端', () => {
       buildWindowsProbeCommand(),
       prepare,
       buildWindowsShaCommand(path),
-      buildWindowsUploadCommand(`${path}.tmp`, path),
+      buildWindowsInstallCommand(`${path}.tmp`, path),
     ]) {
       expect(command).toMatch(/^node -e "eval\(Buffer\.from\('[A-Za-z0-9_-]+','base64'\)\.toString\(\)\)"$/)
     }

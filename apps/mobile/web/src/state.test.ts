@@ -128,6 +128,11 @@ describe('parseConnections', () => {
 })
 
 describe('toThreadSummaries / formatTime', () => {
+  it('标题用图片后面的正文，去掉附图说明', () => {
+    const [thread] = toThreadSummaries([{ id: 'a', preview: '[a.png] [b.png] 对齐\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [a.png]\n2. [b.png]' }])
+    expect(thread).toMatchObject({ title: '对齐', preview: '对齐' })
+  })
+
   it('按更新时间倒序（与电脑侧栏一致），兼容秒级时间戳', () => {
     const summaries = toThreadSummaries({
       data: [

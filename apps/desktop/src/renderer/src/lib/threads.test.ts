@@ -95,15 +95,22 @@ describe('会话悬浮摘要', () => {
   })
 
   it('在截断摘要前去掉自动附件说明，保留正文里的引用和技能', () => {
-    const title = '[image.png] 改为新增项目'
+    const title = '改为新增项目'
     const body = '/review 核对图片和 [项目说明]'
     const file = '/project/' + '说明'.repeat(80) + '.md'
-    const raw = `${title}\n${body}\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [image.png]\n\n附件文件（请按需读取）：\n- 项目说明: ${file}`
+    const raw = `[image.png] ${title}\n${body}\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [image.png]\n\n附件文件（请按需读取）：\n- 项目说明: ${file}`
     const [thread] = toThreadSummaries([{ id: 'attachments', preview: raw }])
     expect(thread!.title).toBe(title)
     expect(threadPreviewText(thread!)).toBe(body)
     expect(threadPreviewText({ title, preview: raw })).toBe(body)
     expect(threadPreviewText({ title: '示例', preview: '/review [image.png]' })).toBe('/review [image.png]')
+  })
+
+  it('标题用图片后面的正文，只有图片时保留图片名', () => {
+    const titles = toThreadSummaries([
+      { id: 'a', preview: '[image.png] 这是啥？', updatedAt: 2 }, { id: 'b', preview: '[image.png]', updatedAt: 1 },
+    ]).map(({ title }) => title)
+    expect(titles).toEqual(['这是啥？', '[image.png]'])
   })
 
   it('保留用户撰写的非标准附图编号段落', () => {

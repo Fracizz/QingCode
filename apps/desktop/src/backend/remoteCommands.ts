@@ -151,8 +151,20 @@ export function buildMkdirCommand(dir: string): string {
   return `mkdir -p ${posixQuote(dir)} && chmod 700 ${posixQuote(dir)}`
 }
 
-export function buildUploadCommand(tmp: string, dest: string): string {
-  return `chmod 600 ${posixQuote(tmp)} && mv -f ${posixQuote(tmp)} ${posixQuote(dest)}`
+/** 解压上传的 server 包并就位，输出落盘内容的校验值（格式同 sha256sum）。Node 18 起自带 brotli，不依赖远端工具。 */
+function installScript(tmp: string, dest: string): string {
+  return [
+    "const fs = require('fs')",
+    `const tmp = ${JSON.stringify(tmp)}, dest = ${JSON.stringify(dest)}, out = tmp + '.out'`,
+    "fs.writeFileSync(out, require('zlib').brotliDecompressSync(fs.readFileSync(tmp)), { mode: 0o600 })",
+    'fs.renameSync(out, dest)',
+    'fs.unlinkSync(tmp)',
+    "console.log(require('crypto').createHash('sha256').update(fs.readFileSync(dest)).digest('hex') + '  qn')",
+  ].join('\n')
+}
+
+export function buildInstallCommand(nodePath: string, tmp: string, dest: string): string {
+  return `${posixQuote(nodePath)} -e ${posixQuote(nodeExpression(installScript(tmp, dest)))}`
 }
 
 export type EnsureFlag = '--replace' | '--force-replace' | ''
@@ -387,8 +399,8 @@ export function buildWindowsShaCommand(file: string, nodePath?: string, prepareD
   ].join('\n'), nodePath)
 }
 
-export function buildWindowsUploadCommand(tmp: string, dest: string, nodePath?: string): string {
-  return nodeEval(`require('fs').renameSync(${JSON.stringify(tmp)}, ${JSON.stringify(dest)})`, nodePath)
+export function buildWindowsInstallCommand(tmp: string, dest: string, nodePath?: string): string {
+  return nodeEval(installScript(tmp, dest), nodePath)
 }
 
 export function buildWindowsEnsureCommand(script: string, nodePath = 'node', flag: EnsureFlag = '--replace'): string {

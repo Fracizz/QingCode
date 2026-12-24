@@ -1,17 +1,22 @@
 import { createReadStream } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { once } from 'node:events'
+import net from 'node:net'
 import { pipeline } from 'node:stream/promises'
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2'
 import { fingerprintFromKey } from './hostKeys'
 import { redactToken } from './remoteCommands'
 import type { SshLinkContext, SshTestContext, TargetCredentials } from './types'
 
-const READY_TIMEOUT_MS = 20_000
+const READY_TIMEOUT_MS = 45_000
 // 等待用户确认主机指纹的时间不计入握手超时；ssh2 自带的 readyTimeout 只作兜底上限。
 const HOST_KEY_PROMPT_MAX_MS = 5 * 60_000
 const KEEPALIVE_INTERVAL_MS = 15_000
+/** 连接上完全没有数据流动超过该时间，才判定已断开。 */
+const KEEPALIVE_DEAD_MS = 60_000
 const EXEC_TIMEOUT_MS = 30_000
+/** ssh2 默认每块 32 KB，超过部分服务端的单次写入上限时会拆开，后半段全排到队尾，进度要等传完才更新。 */
+const UPLOAD_CHUNK_BYTES = 30 * 1024
 const MAX_EXEC_OUTPUT = 1024 * 1024
 
 interface ExecResult {
@@ -236,14 +241,29 @@ export async function execChecked(client: Client, command: string, timeoutMs?: n
   return result
 }
 
-export function sftpUpload(client: Client, localPath: string, remotePath: string, label = '上传 server 失败'): Promise<void> {
-  return new Promise((resolve, reject) => {
+export function sftpUpload(
+  client: Client, localPath: string, remotePath: string, label = '上传 server 失败',
+  onProgress?: (sent: number, total: number) => void,
+): Promise<void> {
+  return new Promise((settle, fail) => {
+    const cleanup = () => {
+      client.removeListener('error', disconnected)
+      client.removeListener('close', disconnected)
+    }
+    const resolve = () => { cleanup(); settle() }
+    const reject = (cause: Error) => { cleanup(); fail(cause) }
+    // 连接断开后 fastPut 可能不再回调，由连接事件结束等待。
+    const disconnected = (cause?: Error) => reject(new Error(`${label}：${redactToken(cause?.message ?? 'SSH 连接已断开')}`))
+    client.on('error', disconnected)
+    client.on('close', disconnected)
     client.sftp((err, sftp) => {
       if (err) {
         reject(new Error(`打开 SFTP 失败：${redactToken(err.message)}`))
         return
       }
-      sftp.fastPut(localPath, remotePath, (cause) => {
+      sftp.fastPut(localPath, remotePath, {
+        chunkSize: UPLOAD_CHUNK_BYTES, step: (sent, _chunk, total) => onProgress?.(sent, total),
+      }, (cause) => {
         try {
           ;(sftp as unknown as { end(): void }).end()
         } catch {
@@ -274,6 +294,28 @@ export function openConnectChannel(client: Client, command: string): Promise<Cli
   })
 }
 
+/**
+ * ssh2 自带的保活只数未答复的探测包。大文件上传会把探测包堵在发送队列里，慢网下超过一分钟就误判断线，
+ * 所以改为看连接上有没有数据流动：收到字节，或积压的数据仍在被对端接收，都算连接正常。
+ */
+export function watchLiveness(
+  socket: Pick<net.Socket, 'bytesRead' | 'bytesWritten' | 'writableLength' | 'destroy' | 'once'>,
+  intervalMs = KEEPALIVE_INTERVAL_MS, deadMs = KEEPALIVE_DEAD_MS,
+): void {
+  let read = socket.bytesRead
+  let flushed = 0
+  let aliveAt = Date.now()
+  const timer = setInterval(() => {
+    const sent = socket.bytesWritten - socket.writableLength
+    if (socket.bytesRead !== read || (socket.writableLength > 0 && sent > flushed)) aliveAt = Date.now()
+    read = socket.bytesRead
+    flushed = sent
+    if (Date.now() - aliveAt >= deadMs) socket.destroy(new Error('Keepalive timeout'))
+  }, intervalMs)
+  timer.unref()
+  socket.once('close', () => clearInterval(timer))
+}
+
 /** 建立到目标机的 SSH 连接（认证 + 主机指纹确认），连接测试与正式连接共用。 */
 export async function dialTarget(context: SshTestContext, signal?: AbortSignal, interactive = true): Promise<{ client: Client; stopVerifying: () => void }> {
   const { target, gate } = context
@@ -282,13 +324,18 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
   // 握手超时后 ssh2 会销毁 Client；迟到的指纹确认不能再回调已失效的 verify。
   let verifyingClient = true
   let promptPending = false
+  const sock = net.connect({ host: target.host, port: target.port })
+  // ssh2 会上报连接错误；这里只避免它接管前的错误无人监听。
+  sock.on('error', () => undefined)
   const config: ConnectConfig = {
+    sock,
     host: target.host,
     port: target.port,
     username: target.username,
     readyTimeout: READY_TIMEOUT_MS + HOST_KEY_PROMPT_MAX_MS,
     keepaliveInterval: KEEPALIVE_INTERVAL_MS,
-    keepaliveCountMax: 3,
+    // 只借它定期发探测包，是否断线由 watchLiveness 判断。
+    keepaliveCountMax: Number.MAX_SAFE_INTEGER,
     hostVerifier: (key: Buffer, verify: (valid: boolean) => void) => {
       const decide = (accepted: boolean): void => {
         if (!verifyingClient || signal?.aborted) return
@@ -312,9 +359,11 @@ export async function dialTarget(context: SshTestContext, signal?: AbortSignal, 
 
   try {
     const client = await openSshClient(config, () => promptPending, signal)
+    watchLiveness(sock)
     return { client, stopVerifying: () => { verifyingClient = false } }
   } catch (err) {
     verifyingClient = false
+    sock.destroy()
     throw err
   }
 }

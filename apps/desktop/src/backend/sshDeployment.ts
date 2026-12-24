@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, readFileSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { brotliCompress, constants } from 'node:zlib'
 import type { Client } from 'ssh2'
 import { sshNodeInstallHint } from '../shared/sshNodeInstall'
 import {
@@ -10,7 +13,7 @@ import {
   buildProbeCommand,
   buildServerCommand,
   buildShaCommand,
-  buildUploadCommand,
+  buildInstallCommand,
   buildRuntimeInstallCommand,
   buildRuntimeSelfTestCommand,
   buildWindowsConnectCommand,
@@ -19,7 +22,7 @@ import {
   buildWindowsProbeCommand,
   buildWindowsServerCommand,
   buildWindowsShaCommand,
-  buildWindowsUploadCommand,
+  buildWindowsInstallCommand,
   formatSize,
   isPosixProbe,
   parentPosixPath,
@@ -80,6 +83,24 @@ interface RuntimeCandidate {
   sha256: string
 }
 
+const compress = promisify(brotliCompress)
+/** 质量 9 在 0.5 秒内把约 4 MB 的包压到 0.8 MB；更高质量要多花数秒，慢网上省不回来。 */
+const BUNDLE_QUALITY = 9
+const PROGRESS_INTERVAL_MS = 1000
+
+/** 上传并按秒报告进度。进度同时用来延长连接时限，慢网下只要还在传就不会被中断。 */
+async function uploadWithProgress(
+  client: Client, localPath: string, remotePath: string, onProgress: (percent: number) => void, label?: string,
+): Promise<void> {
+  let reportedAt = 0
+  await sftpUpload(client, localPath, remotePath, label, (sent, total) => {
+    const now = Date.now()
+    if (now - reportedAt < PROGRESS_INTERVAL_MS || sent >= total) return
+    reportedAt = now
+    onProgress(Math.floor(sent / total * 100))
+  })
+}
+
 /** 清单不存在时返回 null，让调用方退回「需要 Node ≥ 18」的原有提示。 */
 async function readRuntimeManifest(directory: string): Promise<RuntimeManifest | null> {
   let raw: string
@@ -135,9 +156,11 @@ async function installRuntimeNode(
       size += chunk.length
     }
     if (hash.digest('hex') !== sha256) throw new Error('内置 Node 校验失败，已取消部署')
-    onState(`上传 Node 运行时（${formatSize(size)}）`)
+    const label = formatSize(size)
+    onState(`上传 Node 运行时（${label}）`)
     const tmp = `${dir}/.node.tmp-${randomUUID()}`
-    await sftpUpload(client, localPath, tmp, '上传 Node 运行时失败')
+    await uploadWithProgress(client, localPath, tmp,
+      (percent) => onState(`上传 Node 运行时（${label}，${percent}%）`), '上传 Node 运行时失败')
     await execChecked(client, buildRuntimeInstallCommand(tmp, nodePath))
     remoteSha = parseRemoteSha((await execChecked(client, shaCommand)).stdout)
     if (remoteSha !== sha256) throw new Error('内置 Node 校验失败，已取消部署')
@@ -174,7 +197,7 @@ function commandsFor(probe: RemoteProbe): RemoteCommandSet {
     const { nodePath } = probe
     return {
       sha: (file, prepareDir) => buildWindowsShaCommand(file, nodePath, prepareDir),
-      install: (tmp, dest) => buildWindowsUploadCommand(tmp, dest, nodePath),
+      install: (tmp, dest) => buildWindowsInstallCommand(tmp, dest, nodePath),
       ensure: (script, flag) => buildWindowsEnsureCommand(script, nodePath, flag),
       connect: (script) => buildWindowsConnectCommand(script, nodePath),
       server: (script, args) => buildWindowsServerCommand(script, args, nodePath),
@@ -183,7 +206,7 @@ function commandsFor(probe: RemoteProbe): RemoteCommandSet {
   }
   return {
     sha: (file, prepareDir) => buildShaCommand(probe.sha256sumPath, file, prepareDir),
-    install: buildUploadCommand,
+    install: (tmp, dest) => buildInstallCommand(probe.nodePath, tmp, dest),
     ensure: (script, flag) => buildEnsureCommand(probe.nodePath, script, flag),
     connect: (script) => buildConnectCommand(probe.nodePath, script),
     server: (script, args) => buildServerCommand(probe.nodePath, script, args),
@@ -241,15 +264,24 @@ export async function deployServer(
 
   const script = serverInstallPath(probe.home, bundle.version, bundle.sha256)
   const dir = parentPosixPath(script)
-  const shaCommand = commands.sha(script)
-
   let remoteSha = parseRemoteSha((await execChecked(client, commands.sha(script, dir))).stdout)
   if (remoteSha !== bundle.sha256) {
-    onState(`上传 server（${formatSize(bundle.size)}）`)
+    const packed = await compress(await readFile(bundle.path), { params: {
+      [constants.BROTLI_PARAM_QUALITY]: BUNDLE_QUALITY, [constants.BROTLI_PARAM_SIZE_HINT]: bundle.size,
+    } })
+    signal?.throwIfAborted()
+    const label = formatSize(packed.byteLength)
+    onState(`上传 server（${label}）`)
     const tmp = `${dir}/.qn-server.cjs.tmp-${randomUUID()}`
-    await sftpUpload(client, bundle.path, commands.sftpPath(tmp))
-    await execChecked(client, commands.install(tmp, script))
-    remoteSha = parseRemoteSha((await execChecked(client, shaCommand)).stdout)
+    const local = await mkdtemp(join(tmpdir(), 'qn-server-'))
+    try {
+      const file = join(local, 'qn-server.cjs.br')
+      await writeFile(file, packed)
+      await uploadWithProgress(client, file, commands.sftpPath(tmp), (percent) => onState(`上传 server（${label}，${percent}%）`))
+    } finally {
+      await rm(local, { recursive: true, force: true }).catch(() => undefined)
+    }
+    remoteSha = parseRemoteSha((await execChecked(client, commands.install(tmp, script))).stdout)
     if (remoteSha !== bundle.sha256) throw new Error('远端 server 校验失败，已拒绝启动')
   }
 

@@ -206,6 +206,15 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     }
   })
 
+  router.register('target.revealSecret', async (params) => {
+    const target = await requireSshTarget(requireId(params))
+    const secret = await loadSecret(target.id)
+    // 只回当前认证方式对应的一项，不带出直连令牌。
+    const value = target.auth.kind === 'password' ? secret?.password : target.auth.kind === 'key' ? secret?.passphrase : undefined
+    if (!value) throw new RouterError('not_found', '没有已保存的密码或口令')
+    return value
+  })
+
   router.register('ssh.localHosts', () => readLocalSshHosts())
 
   router.register('target.forceUpdate', (params) => manager.forceUpdate(requireId(params)))

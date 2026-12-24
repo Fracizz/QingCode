@@ -1,4 +1,5 @@
 /** getSessionMessages / listSessions 的历史 → v2 Thread/turns/items（纯函数）。 */
+import { isImageOnlyTitle, withoutLeadingImages } from '@qn/protocol'
 import { emptyMapState, mapHistoryMessage } from './items'
 import { isForkNotice, peerMessage } from './injected'
 import { isLocalSlashCommand, parseLocalCommand } from './localCommand'
@@ -54,7 +55,7 @@ export function sessionInfoToMeta(info: unknown, fallbackCwd: string): SessionMe
     cwd: scalarText(record.cwd) || fallbackCwd,
     // SDK 在没有真实提问时以 /clear 等本地命令作标题：跳过它们，都没有时由列表核对历史。
     preview,
-    ...(typeof record.customTitle === 'string' ? { name: record.customTitle } : {}),
+    ...(typeof record.customTitle === 'string' ? { name: withoutLeadingImages(record.customTitle) } : {}),
     ...(msToSeconds(record.createdAt) !== undefined
       ? { createdAt: msToSeconds(record.createdAt) }
       : {}),
@@ -64,12 +65,18 @@ export function sessionInfoToMeta(info: unknown, fallbackCwd: string): SessionMe
   }
 }
 
+/** 排除子代理、系统说明、压缩摘要和注入的消息。新版 CLI 给用户自己发送的消息标 `human`，旧版没有来源。 */
+function isUserPrompt(row: Json | null | undefined): boolean {
+  const origin = asRecord(row?.origin)
+  return !row?.parent_tool_use_id && !row?.isMeta && !row?.isCompactSummary && (!origin || origin.kind === 'human')
+}
+
 /** null 表示空记录或只有本地命令。图片、回复、工具结果和未知消息没有可用标题时仍保留入口。 */
 export function claudeHistoryPreview(messages: unknown[]): string | null {
   for (const entry of messages) {
     const row = asRecord(entry)
     const message = asRecord(row?.message ?? entry)
-    if (message?.role !== 'user' || row?.parent_tool_use_id || row?.isMeta || row?.isCompactSummary || row?.origin) return ''
+    if (message?.role !== 'user' || !isUserPrompt(row)) return ''
     const content = message.content
     const local = parseLocalCommand(content)
     if (local) {
@@ -85,6 +92,24 @@ export function claudeHistoryPreview(messages: unknown[]): string | null {
     return text.startsWith('<') || isInterruptMarker(message) ? '' : text.slice(0, 160)
   }
   return null
+}
+
+/** 首条带正文的用户消息的首行，跳过图片标签。只发图片时看后面的消息，都没有正文时返回空串。 */
+export function claudeImageTitleText(messages: unknown[]): string {
+  for (const entry of messages) {
+    const row = asRecord(entry)
+    const message = asRecord(row?.message ?? entry)
+    if (message?.role !== 'user' || !isUserPrompt(row)) continue
+    const { content } = message
+    if (parseLocalCommand(content) || isInterruptMarker(message)) continue
+    const text = typeof content === 'string' ? content : (Array.isArray(content) ? content.map(asRecord) : [])
+      .flatMap((block) => block?.type === 'text' ? [scalarText(block.text)] : []).join('\n')
+    const line = withoutLeadingImages(text).trim().split('\n')[0]!.trim()
+    // i18n-ignore: 客户端附在正文末尾的附图、附件说明，见 codex-client 的 IMAGE_NOTE
+    if (!line || line.startsWith('<') || /^(?:附图编号|附件文件)（/u.test(line) || isImageOnlyTitle(line)) continue
+    return line.slice(0, 160)
+  }
+  return ''
 }
 
 export function threadListResponse(sessions: SessionMeta[], limit?: number, statusFor?: (id: string) => ThreadStatus): Json {

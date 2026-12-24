@@ -41,6 +41,19 @@ function decodeFileResponse(payload: Uint8Array): unknown {
   return { t: 'res', id: meta.id, ok: true, result: new BinaryFileChunk(content, meta.size, meta.version) }
 }
 
+/** 压缩流的一段。0x01 不可能是 JSON 的首字节；只在握手协商后发送，旧版本不会收到。 */
+export class CompressedChunk {
+  constructor(readonly bytes: Uint8Array) {}
+}
+
+export function encodeCompressedFrame(bytes: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(5 + bytes.byteLength)
+  new DataView(frame.buffer).setUint32(0, bytes.byteLength + 1, false)
+  frame[4] = 1
+  frame.set(bytes, 5)
+  return frame
+}
+
 export function encodeFrame(msg: unknown): Uint8Array {
   if (isRecord(msg) && msg.t === 'res' && msg.ok === true && isNumber(msg.id) && msg.result instanceof BinaryFileChunk) {
     return encodeFileResponse(msg.id, msg.result)
@@ -93,7 +106,9 @@ export class FrameDecoder {
       let msg: unknown
       try {
         const payload = frame.subarray(4)
-        msg = payload[0] === 0 ? decodeFileResponse(payload) : JSON.parse(utf8Decoder.decode(payload))
+        msg = payload[0] === 0 ? decodeFileResponse(payload)
+          : payload[0] === 1 ? new CompressedChunk(payload.subarray(1))
+            : JSON.parse(utf8Decoder.decode(payload))
       } catch (cause) {
         this.reset()
         throw new FrameError('json', `invalid frame payload: ${describe(cause)}`)
@@ -101,6 +116,11 @@ export class FrameDecoder {
       messages.push(msg)
     }
     return messages
+  }
+
+  /** 正在接收、尚未收齐的帧的总长度；没有时为 0。 */
+  get incomplete(): number {
+    return this.buffered >= 4 ? this.peekLength() : 0
   }
 
   private peekLength(): number {

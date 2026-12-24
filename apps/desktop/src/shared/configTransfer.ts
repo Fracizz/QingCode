@@ -23,11 +23,14 @@ export type ConfigConnectionInfo = {
   address: string
   auth?: 'password' | 'key' | 'agent'
   keyPath?: string
+  /** 仅导出前的明细附带：这台电脑上保存了它的密码、口令或令牌 */
+  hasSecret?: boolean
   /** 这台电脑上已有同一连接 */
   exists: boolean
 }
 
 export type ConfigProjectInfo = {
+  id: string
   name: string
   path: string
   targetId: string
@@ -72,6 +75,10 @@ export type ConfigOverview = {
 
 export type ConfigExportParams = {
   sections: ConfigSection[]
+  /** 只导出这些连接，主机指纹、密码、按目标保存的设置和用量报表随之筛选；省略则全部导出 */
+  connectionIds?: string[]
+  /** 只导出这些项目；省略则全部导出 */
+  projectIds?: string[]
   /** 传入时用它加密导出已保存的密码；省略则不导出 */
   password?: string
   /** 界面偏好只存在渲染进程的 localStorage，由渲染进程收集 */

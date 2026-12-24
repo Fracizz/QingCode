@@ -24,7 +24,7 @@ type Channel = EventEmitter & { stderr: EventEmitter }
 type Done = (error?: unknown) => void
 type Sftp = EventEmitter & {
   end(): void
-  fastPut(local: string, remote: string, done: Done): void
+  fastPut(local: string, remote: string, options: object, done: Done): void
   createWriteStream(remote: string): WriteStream
 }
 
@@ -62,7 +62,7 @@ vi.mock('ssh2', () => ({
       const events = new EventEmitter()
       const sftp: Sftp = Object.assign(events, {
         end() { events.emit('close') },
-        fastPut(local: string, remote: string, done: Done) {
+        fastPut(local: string, remote: string, _options: object, done: Done) {
           uploads.push(local)
           void copyFile(local, remote).then(() => done(), done)
         },
@@ -220,7 +220,7 @@ it.skipIf(process.platform !== 'linux').each(['node-runtime', 'server/node-runti
       expect(remoteCommands).toHaveLength(5)
       expect(remoteCommands.filter((command) => command.includes('mkdir') && command.includes('sha256sum'))).toHaveLength(2)
       expect(handshake).toHaveBeenCalledTimes(2)
-      expect(uploads).toEqual([join(runtime, 'node'), join(server, 'qn-server.cjs')])
+      expect(uploads).toEqual([join(runtime, 'node'), expect.stringMatching(/qn-server\.cjs\.br$/)])
     } finally {
       handshake.mockRestore()
       await rm(home, { recursive: true, force: true })

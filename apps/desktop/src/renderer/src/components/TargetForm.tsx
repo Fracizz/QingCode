@@ -475,6 +475,17 @@ export function TargetForm({
     }
   }
 
+  const hasSavedSecret = initial?.kind === 'ssh' && !!initial.hasSavedSecret && draft.authKind === initial.auth.kind
+  const revealSecret = async () => {
+    if (!sshId) return undefined
+    try {
+      return await call('target.revealSecret', { id: sshId })
+    } catch (err) {
+      if (alive.current) setError(friendlyError(err, t('读取已保存的密码失败')))
+      return undefined
+    }
+  }
+
   const secretLabel = draft.authKind === 'key'
     ? t('私钥口令（可选）')
     : initial ? t('密码（留空则使用已保存的密码）') : t('密码（连接时使用）')
@@ -696,7 +707,10 @@ export function TargetForm({
           )}
           {!disabled && (draft.authKind === 'password' || draft.authKind === 'key') && (
             <>
-              <PasswordInput placeholder={initial?.kind === 'ssh' && initial.hasSavedSecret ? t('{label}（已保存，留空沿用）', { label: secretLabel }) : secretLabel}
+              <PasswordInput key={draft.authKind}
+                // 网页工作台不能取回电脑上保存的明文。
+                onReveal={hasSavedSecret && !isWebWorkbench() ? revealSecret : undefined}
+                placeholder={hasSavedSecret ? t('{label}（已保存，留空沿用）', { label: secretLabel }) : secretLabel}
                 value={draft.authKind === 'key' ? draft.passphrase : draft.password}
                 onChange={(e) => patch(draft.authKind === 'key' ? { passphrase: e.target.value } : { password: e.target.value })} />
               <Checkbox checked={draft.remember} onChange={(value) => patch({ remember: value })}>

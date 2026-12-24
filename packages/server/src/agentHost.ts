@@ -47,7 +47,7 @@ export interface AgentHost {
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
   replayPage(cursor: AgentReplayCursor, budget?: number): Omit<AgentReplayPage, 'accessModes'>
-  handleClientMessage(clientId: number, msg: unknown, direct?: boolean, historyPageSize?: number): void
+  handleClientMessage(clientId: number, msg: unknown, direct?: boolean, historyPageSize?: number, historyPageBytes?: number): void
   detach(clientId: number): void
   status(): { running: boolean; pid?: number; activeTurns: number }
   /** 只读：进程根，供 system.processes 归集；测试替身可省略。 */
@@ -230,7 +230,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     return { events: page.messages, lastSeq, truncated: page.truncated, next: null }
   }
 
-  handleClientMessage(clientId: number, msg: unknown, direct = false, historyPageSize?: number): void {
+  handleClientMessage(clientId: number, msg: unknown, direct = false, historyPageSize?: number, historyPageBytes?: number): void {
     if (!isRecord(msg)) return
     const kind = classifyJsonRpc(msg)
     if (kind === 'invalid') {
@@ -282,7 +282,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         remoteMethod: direct ? method : undefined,
         historyThreadId: method === 'thread/turns/list' && typeof threadId === 'string' ? threadId : undefined,
         firstPage: metadata && historyPageSize && typeof threadId === 'string' && threadId.trim()
-          ? { threadId, limit: historyPageSize } : undefined,
+          ? { threadId, limit: historyPageSize, bytes: historyPageBytes } : undefined,
+        historyPage: historyPage(outgoing, historyPageBytes),
       })
       if (submissionKey) {
         this.submissions.delete(submissionKey)
@@ -358,6 +359,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         ...msg, id: forwarded.originalId, ...(result === msg.result ? {} : { result }),
       })
       if (forwarded.firstPage && this.requestFirstPage(forwarded, response)) return
+      if (this.shrinkHistoryPage(forwarded, response)) return
       const { clientId, metadata } = forwarded
       if (metadata && isRecord(response)) {
         const qingcodeHistoryPage = 'error' in response ? { error: response.error } : { result: response.result }
@@ -399,7 +401,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   private requestFirstPage(forwarded: ForwardedRequest, response: unknown): boolean {
     if (!forwarded.firstPage || !isRecord(response) || !isRecord(response.result)) return false
-    const { threadId, limit } = forwarded.firstPage
+    const { threadId, limit, bytes } = forwarded.firstPage
     const { thread, turnsBackwardsCursor } = response.result
     if (!isRecord(thread) || thread.id !== threadId ||
       (thread.turns != null && (!Array.isArray(thread.turns) || thread.turns.length))) return false
@@ -413,8 +415,23 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       remoteMethod: forwarded.remoteMethod ? method : undefined,
       historyThreadId: threadId,
       metadata: { ...response, result: response.result },
+      historyPage: historyPage(outgoing, bytes),
     })
     this.sendToAgent({ ...outgoing, id })
+    return true
+  }
+
+  /** 游标由 Agent 生成，缩短一页时按能放下的轮数重读，不在本地截断。单轮超限时原样返回。 */
+  private shrinkHistoryPage(forwarded: ForwardedRequest, response: unknown): boolean {
+    const page = forwarded.historyPage
+    if (!page || !isRecord(response) || !isRecord(response.result) || !Array.isArray(response.result.data)) return false
+    let bytes = 0
+    const overflow = response.result.data.findIndex((turn) => (bytes += Buffer.byteLength(JSON.stringify(turn))) > page.bytes)
+    const keep = Math.max(1, overflow)
+    if (overflow < 0 || keep === response.result.data.length) return false
+    const { clientId, originalId, remoteMethod, historyThreadId, metadata } = forwarded
+    const id = this.ids.allocate(clientId, originalId, { remoteMethod, historyThreadId, metadata })
+    this.sendToAgent({ ...page.request, params: { ...page.request.params, limit: keep }, id })
     return true
   }
 
@@ -479,6 +496,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   protected stopAgentForRestart(): void | Promise<void> {
     this.closeAgent()
   }
+}
+
+function historyPage(request: Record<string, unknown>, bytes: number | undefined) {
+  const { method, params } = request
+  return bytes && method === 'thread/turns/list' && isRecord(params) && params.itemsView === 'full'
+    ? { bytes, request: { ...request, params } } : undefined
 }
 
 function deriveAgentVersion(initialize: unknown): string | undefined {

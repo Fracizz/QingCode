@@ -615,6 +615,9 @@ export function createCodexSessions({ get, set }: CodexStore, {
           set({ notice: t('{agent} 进程已退出，请重试', { agent: agentLabel(exitedAgent) }) })
         }
       }),
+      on('target.receiving', ({ targetId }) => {
+        for (const session of Object.values(get().sessions)) if (session.targetId === targetId) session.rpc.extendPending()
+      }),
       on('target.state', (payload) => {
         if (payload.state !== 'ready') {
           resetThreadLists(payload.id)

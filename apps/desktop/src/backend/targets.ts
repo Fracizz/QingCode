@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
-import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
+import { createProgressTimeout, type ProgressTimeout, AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
 import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
@@ -148,7 +148,7 @@ function describe(err: unknown): string {
 
 const DISCONNECTED = '连接已断开'
 const RESUME_DISCONNECTED = '系统唤醒后连接已失效'
-const RESUME_PING_TIMEOUT_MS = 5_000
+const RESUME_PING_TIMEOUT_MS = 15_000
 
 /** 诊断日志只记失败类别，不记原文：原文可能带地址等目标信息。 */
 function failureCode(err: unknown): string {
@@ -308,7 +308,8 @@ export class TargetManager {
     let stop!: () => void
     const stopped = new Promise<void>((resolve) => { stop = resolve })
     signal.addEventListener('abort', stop, { once: true })
-    const timer = setTimeout(() => {
+    // 每进入新阶段、每次上传进度都重新计时，停滞才算超时。
+    const timer = createProgressTimeout(startup ? STARTUP_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS, () => {
       if (generation !== session.generation || signal.aborted) return
       controller.abort()
       const link = session.link
@@ -316,16 +317,16 @@ export class TargetManager {
       link?.close()
       const detail = startup ? '启动时连接或更新远端 Server 超时，请手动重试' : '目标连接或 Server 更新超时，请重试'
       this.handleFailure(session, detail, !startup && !forceReplace)
-    }, startup ? STARTUP_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS)
+    }, Infinity)
     const open = async () => {
       if (prepare) await prepare(signal)
       if (signal.aborted) return
-      await this.open(session, generation, options, signal, () => clearTimeout(timer))
+      await this.open(session, generation, options, signal, timer)
     }
     try {
       await Promise.race([open(), stopped])
     } finally {
-      clearTimeout(timer)
+      timer.clear()
       signal.removeEventListener('abort', stop)
       if (session.connectController === controller) session.connectController = null
     }
@@ -716,7 +717,7 @@ export class TargetManager {
 
   private async open(
     session: Session, generation: number, { forceReplace, autoRetry, startup }: ConnectionOptions,
-    signal: AbortSignal, onReady: () => void,
+    signal: AbortSignal, timer: ProgressTimeout,
   ): Promise<void> {
     const retryOnFailure = !startup && !forceReplace
     const isCurrent = () => generation === session.generation && session.desired && !signal.aborted
@@ -725,6 +726,7 @@ export class TargetManager {
     let connectedLink: TargetLink | undefined
     const hooks: LinkHooks = {
       onState: (state, detail) => {
+        if (isCurrent()) timer.extend()
         // 自动重连期间保留当前提示，避免探测环境和部署的进度反复盖掉连接失败。
         if (isCurrent() && !autoRetry) this.setState(session, state, detail)
       },
@@ -745,6 +747,9 @@ export class TargetManager {
         if (!isCurrent()) return
         if (typeof seq === 'number' && seq > session.lastSeq[agent]) session.lastSeq[agent] = seq
         this.options.emit('codex.recv', { targetId: session.id, agent, seq, msg, ...(replay ? { replay: true } : {}) })
+      },
+      onReceiving: () => {
+        if (isCurrent()) this.options.emit('target.receiving', { targetId: session.id })
       },
       onClose: (err) => {
         if (!isCurrent() || !opened) return
@@ -839,7 +844,7 @@ export class TargetManager {
         link.close()
         return
       }
-      onReady()
+      timer.clear()
       session.everReady = true
       session.readyAt = Date.now()
       this.setState(session, 'ready', link.notice)
@@ -873,17 +878,24 @@ export class TargetManager {
         this.setState(session, 'ready', detail)
       }
     }
-    const deploy = (signal: AbortSignal, replaceWhenIdle = false) => this.createSsh({
-      target,
-      credentials: session.credentials,
-      resourcesPath: this.options.resourcesPath,
-      userData: this.options.userData,
-      appVersion: this.options.appVersion,
-      gate: { verify: (host, port, fingerprint) => this.gate.verify(host, port, fingerprint, false) },
-      hooks: { onState() {}, onEvent() {}, onCodexRecv() {}, onClose() {} },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(STARTUP_CONNECT_TIMEOUT_MS)]),
-      replaceWhenIdle,
-    })
+    const deploy = (signal: AbortSignal, replaceWhenIdle = false) => {
+      const stalled = new AbortController()
+      const timer = createProgressTimeout(STARTUP_CONNECT_TIMEOUT_MS,
+        () => stalled.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), Infinity)
+      const task = this.createSsh({
+        target,
+        credentials: session.credentials,
+        resourcesPath: this.options.resourcesPath,
+        userData: this.options.userData,
+        appVersion: this.options.appVersion,
+        gate: { verify: (host, port, fingerprint) => this.gate.verify(host, port, fingerprint, false) },
+        hooks: { onState: () => timer.extend(), onEvent() {}, onCodexRecv() {}, onClose() {} },
+        signal: AbortSignal.any([signal, stalled.signal]),
+        replaceWhenIdle,
+      })
+      void task.then(timer.clear, timer.clear)
+      return task
+    }
     let pending = false
     try {
       // SSH 先准备新版，当前直连继续可用；替换后走既有重连逻辑。

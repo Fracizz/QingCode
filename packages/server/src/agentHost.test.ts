@@ -138,3 +138,36 @@ it.each(['codex', 'claude', 'pi'])('%s 跨客户端重连挡住同一消息的�
   send(5, 'other')
   expect(host.sent).toHaveLength(3)
 })
+
+it.each([
+  { sizes: [100, 100, 700, 100], keep: 2 },
+  { sizes: [2000, 100], keep: 1 },
+])('远程历史页超过字节上限时按能放下的 $keep 轮重读一次，沿用原游标和元数据', ({ sizes, keep }) => {
+  const { host, replies } = harness()
+  const turns = sizes.map((size, i) => ({ id: `t${i}`, text: 'x'.repeat(size) }))
+  host.handleClientMessage(1, resume, false, 8, 800)
+  host.receive({ id: host.sent[0]!.id, result: metadata })
+  host.receive({ id: host.sent[1]!.id, result: { data: turns, nextCursor: null } })
+  expect(replies).toEqual([])
+  expect(host.sent[2]).toEqual({ ...host.sent[1], id: expect.any(String), params: { ...host.sent[1]!.params as object, limit: keep } })
+  // 重读期间内容又变大也不再缩，避免来回请求。
+  const page = { data: turns.slice(0, keep), nextCursor: 'older' }
+  host.receive({ id: host.sent[2]!.id, result: page })
+  expect(host.sent).toHaveLength(3)
+  expect(replies).toEqual([{ clientId: 1, msg: { id: 7, result: { ...metadata, qingcodeHistoryPage: { result: page } } } }])
+})
+
+it('翻页同样受限，单轮超限、非正文分页和本机连接原样返回', () => {
+  const list = { id: 8, method: 'thread/turns/list', params: { threadId: 'a', cursor: 'c', limit: 32, itemsView: 'full' } }
+  const big = { id: 't', text: 'x'.repeat(2000) }
+  const run = (msg: Message, data: unknown[], bytes?: number) => {
+    const { host } = harness()
+    host.handleClientMessage(1, msg, true, undefined, bytes)
+    host.receive({ id: host.sent[0]!.id, result: { data } })
+    return host.sent.map(({ params }) => (params as Message).limit)
+  }
+  expect(run(list, [big, big], 800)).toEqual([32, 1])
+  expect(run(list, [big], 800)).toEqual([32])
+  expect(run({ ...list, params: { ...list.params, itemsView: 'notLoaded' } }, [big, big], 800)).toEqual([32])
+  expect(run(list, [big, big])).toEqual([32])
+})

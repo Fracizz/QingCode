@@ -1,5 +1,5 @@
 // 手机端状态纯逻辑：未知 JSON 的归一化、事件折叠、注释拼接。无 DOM / 网络依赖。
-import { ELICITATION_METHOD, approvalResponse, chatUnavailableMessage, describeThreadError, isChatUnavailableError, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
+import { ELICITATION_METHOD, approvalResponse, chatUnavailableMessage, describeThreadError, isChatUnavailableError, isTargetState, stripUserAttachmentNotes, threadActivityFromStatus, withoutLeadingImages, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
 import { formatAddress, isValidHost, normalizeFingerprint, parseLanEndpoint, parsePort } from './link'
 import type { AgentKind, Connection, Project, SshAuth, Target, TargetState, TargetStateEvent } from './types'
 
@@ -356,7 +356,7 @@ export function toThreadSummaries(value: unknown, agent: AgentKind = 'codex'): T
     if (!isRecord(entry)) continue
     const id = text(entry.id)
     if (!id) continue
-    const preview = cleanThreadText(text(entry.preview))
+    const preview = withoutLeadingImages(stripUserAttachmentNotes(cleanThreadText(text(entry.preview))))
     const activity = threadActivityFromStatus(entry.status)
     const forkedFrom = text(entry.forkedFromId)
     summaries.push({

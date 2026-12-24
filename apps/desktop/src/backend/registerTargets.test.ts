@@ -233,6 +233,35 @@ describe('registerTargetMethods', () => {
     })
   })
 
+  it('查看已保存凭据时只返回当前认证方式对应的一项', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-reveal-secret-'))
+    const originalUserData = backendConfig.userData
+    backendConfig.userData = userData
+    const base = { name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user' } as const
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    const reveal = (id: string) => router.invoke('target.revealSecret', { id })
+    try {
+      await writeTargets(userData, [
+        { ...base, id: 'password', auth: { kind: 'password' } },
+        { ...base, id: 'key', auth: { kind: 'key', keyPath: '/key' } },
+        { ...base, id: 'agent', auth: { kind: 'agent' } },
+        { ...base, id: 'disabled', auth: { kind: 'password' }, enabled: false },
+      ])
+      vi.mocked(loadSecret).mockResolvedValue({ password: 'pw', passphrase: 'phrase', directToken: 'token' })
+      expect(await reveal('password')).toBe('pw')
+      expect(await reveal('key')).toBe('phrase')
+      await expect(reveal('agent')).rejects.toMatchObject({ code: 'not_found' })
+      await expect(reveal('disabled')).rejects.toMatchObject({ code: 'target_disabled' })
+      vi.mocked(loadSecret).mockResolvedValue({ directToken: 'token' })
+      await expect(reveal('password')).rejects.toMatchObject({ code: 'not_found' })
+    } finally {
+      vi.mocked(loadSecret).mockReset()
+      backendConfig.userData = originalUserData
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   it('预览转发仅接受单个合法回环端口', async () => {
     const router = new BackendRouter()
     registerTargetMethods(router)

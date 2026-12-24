@@ -35,6 +35,8 @@ export type Hello = {
   protocol: number
   token: string
   client: ClientInfo
+  /** 客户端能接收的压缩方式。旧 Server 忽略，继续发明文。 */
+  compression?: string[]
 }
 
 export type Welcome = {
@@ -45,6 +47,8 @@ export type Welcome = {
   /** Server 构建时间（毫秒）；旧 Server 不带 */
   builtAt?: number
   pid: number
+  /** 选用的压缩方式，welcome 之后 Server 发出的内容都按它压缩；缺省为明文。 */
+  compression?: string
 }
 
 export type Req = { t: 'req'; id: number; method: string; params?: unknown }

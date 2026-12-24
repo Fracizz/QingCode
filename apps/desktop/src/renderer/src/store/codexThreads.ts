@@ -1,11 +1,12 @@
 import { useSettings } from '../features/settings/settingsStore'
-import { agentChatEnabled } from '@qn/protocol'
+import { agentChatEnabled, createProgressTimeout } from '@qn/protocol'
 import {
   AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isThreadHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
   loadRecentThreadHistory, openThreadHistory, prependThreadHistory, projectPathKey, readEarlierPlan,
   readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
 } from '@qn/codex-client'
 import type { AgentKind, AppSettings } from '../../../shared/backendApi'
+import { on } from '../lib/backend'
 import { hasReadingPosition } from '../lib/chatReadingPositions'
 import { friendlyError, isActiveWriterError } from '../lib/errors'
 import {
@@ -595,7 +596,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
         openingThread: chat, error: null, missingThread: null,
       })
       const timeout = new Error(t('打开对话超时，请检查目标连接后重试'))
-      let timer: ReturnType<typeof setTimeout> | undefined
+      let stopWaiting: (() => void) | undefined
       let confirmed = false
       let timedOut = false
       let writerConflict = false
@@ -672,7 +673,13 @@ export function createCodexThreads({ get, set }: CodexStore, {
         // 目标尚未就绪时，给连接、服务部署和指纹确认预留额外时间。
         const timeoutMs = OPEN_THREAD_TIMEOUT_MS + (targetState && targetState !== 'ready' ? TARGET_CONNECTION_TIMEOUT_MS : 0)
         const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(timeout), timeoutMs)
+          // 连接部署有进度、历史还在传输时重新计时。单个请求由 CodexRpc 限制总时长。
+          const timer = createProgressTimeout(timeoutMs, () => reject(timeout), Infinity)
+          const offReceiving = on('target.receiving', (event) => { if (event.targetId === targetId) timer.extend() })
+          const offState = useTargets.subscribe((next, previous) => {
+            if (next.states[targetId] !== previous.states[targetId]) timer.extend()
+          })
+          stopWaiting = () => { timer.clear(); offReceiving(); offState() }
         })
         await Promise.race([load(), deadline])
       } catch (err) {
@@ -692,7 +699,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
           set({ notice: message })
         }
       } finally {
-        clearTimeout(timer)
+        stopWaiting?.()
         if (timedOut && checkHistory && historyRequests.get(chatKey)?.check === checkHistory) historyRequests.delete(chatKey)
         const current = isCurrent()
         const latestCachedCheck = isLatestCachedCheck()

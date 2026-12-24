@@ -5,7 +5,9 @@ interface ForwardOptions {
   historyThreadId?: string
   remoteMethod?: string
   /** 首次请求只记下要读的页。接续请求保留原回包，随请求一起在断线或退出时释放。 */
-  firstPage?: { threadId: string; limit: number }
+  firstPage?: { threadId: string; limit: number; bytes?: number }
+  /** 整轮历史页的字节上限和原请求；超出时按能放下的轮数重读一次。 */
+  historyPage?: { bytes: number; request: Record<string, unknown> & { params: Record<string, unknown> } }
   metadata?: Record<string, unknown> & { result: Record<string, unknown> }
 }
 

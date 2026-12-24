@@ -1410,7 +1410,7 @@ export function createTerminalChat(
       if (observed) {
         const { check, confirm } = observed
         check.observe(page, after, entries, earlier, observed.revision)
-        const result = check.result(page.submitted)
+        const result = check.result(page.submitted, !!observed.revision)
         if (result === 'accepted' || result === 'verified' || result === 'queued') {
           if (result === 'queued' && submission && observed === submissionCheck) {
             confirmedSteers = [...confirmedSteers, { check, afterId: state.items.at(-1)?.id,
@@ -1439,7 +1439,7 @@ export function createTerminalChat(
       if (lateChecks.length && !earlier) {
         lateChecks = lateChecks.filter((late) => {
           late.check.observe(page, after, entries, earlier, late.revision)
-          const result = late.check.result(page.submitted)
+          const result = late.check.result(page.submitted, !!late.revision)
           if (result !== 'accepted' && result !== 'verified' && result !== 'queued') return result === 'sending' || result === 'submitted'
           late.confirm?.()
           if (late === submissionCheck && submission?.item.sendError) {
@@ -1896,7 +1896,7 @@ export function createTerminalChat(
       const read = refresh()
       await byDeadline(wait ? wait.race(read) : read, deadline)
       // 一次读取失败（如 SSH 抖动）只算一次轮询，不立即判为未确认。
-      const result = latest ? pending.check.result(latest.submitted) : 'sending'
+      const result = latest ? pending.check.result(latest.submitted, !!pending.revision) : 'sending'
       if (result === 'accepted' || result === 'verified' || result === 'queued') return true
       if (result === 'unknown' || result === 'mismatch' || wait?.stopped) return false
       // 按首次收到提交 Hook 后的实际耗时计时。慢 RPC、事件补读和暂时断线都不能重置时限。
@@ -1928,7 +1928,7 @@ export function createTerminalChat(
       if (!page) continue
       pending = pending.filter(({ check, revision, settle }) => {
         check.observe(page, cursor, known, false, revision)
-        const result = check.result(page.submitted)
+        const result = check.result(page.submitted, !!revision)
         if (result === 'accepted' || result === 'verified' || result === 'queued') settle?.()
         return result === 'sending' || result === 'submitted'
       })

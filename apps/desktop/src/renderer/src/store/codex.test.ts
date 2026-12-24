@@ -2729,6 +2729,33 @@ describe('打开历史会话', () => {
     }
   })
 
+  it('历史还在传输时不超时，其他目标的传输不续时', async () => {
+    vi.useFakeTimers()
+    const stop = useCodex.getState().init()
+    try {
+      callMock.mockImplementation((method: string, params?: CallParams) =>
+        method === 'codex.send' && params?.msg?.method === 'thread/resume' ? Promise.resolve({}) : fakeCall(method, params),
+      )
+      const receiving = (targetId: string) => { for (const cb of [...(listeners.get('target.receiving') ?? [])]) cb({ targetId }) }
+      const opening = useCodex.getState().openThread('old')
+      await vi.advanceTimersByTimeAsync(0)
+      for (let i = 0; i < 60; i++) {
+        await vi.advanceTimersByTimeAsync(1000)
+        receiving('local')
+      }
+      expect(useCodex.getState().openingThread?.threadId).toBe('old')
+      for (let i = 0; i < 30; i++) {
+        await vi.advanceTimersByTimeAsync(1000)
+        receiving('other')
+      }
+      await opening
+      expect(useCodex.getState().openingThread).toBeNull()
+    } finally {
+      stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('回包丢失时超时报错并释放打开状态，可再次点击', async () => {
     vi.useFakeTimers()
     try {

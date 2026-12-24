@@ -35,6 +35,8 @@ export interface LinkHooks {
   onEvent(name: string, payload: unknown): void
   onCodexRecv(seq: number | null, msg: unknown, agent: AgentKind, replay?: boolean): void
   onClose(err?: Error): void
+  /** 正在接收较大的回包，供界面侧延长等待。 */
+  onReceiving?(): void
 }
 
 export interface HostKeyVerifier {

@@ -39,7 +39,8 @@ export function CreateProjectDialog({
   actions: TargetActions
   folderButtonRef: Ref<HTMLButtonElement>
   onChangeHost: (targetId: string) => void
-  onBrowse: (targetId: string) => void
+  /** 选好目录后直接进入信任确认，因此带上已填写的名称。 */
+  onBrowse: (targetId: string, name?: string) => void
   onCreate: (targetId: string, path: string, name?: string) => void
   onCreateGroup: (targetId: string, path: string, memberPaths: string[], name?: string) => void
   onClose: () => void
@@ -162,7 +163,7 @@ export function CreateProjectDialog({
                 className="qn-button-subtle inline-flex items-center gap-1.5"
                 type="button"
                 disabled={saving || !target}
-                onClick={() => target && onBrowse(target.id)}
+                onClick={() => target && onBrowse(target.id, name.trim() || undefined)}
               >
                 <FolderPlus size={15} aria-hidden />
                 {path ? t('更换文件夹') : t('添加')}

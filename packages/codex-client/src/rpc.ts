@@ -1,4 +1,5 @@
 import type { McpControlAction } from '../../protocol/src/messages'
+import { createProgressTimeout, type ProgressTimeout } from '../../protocol/src/progressTimeout'
 import type {
   ConsumeAccountRateLimitResetCreditParams,
   ConsumeAccountRateLimitResetCreditResponse,
@@ -145,7 +146,7 @@ type JsonRecord = Record<string, unknown>
 type PendingRequest = {
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
-  timer?: ReturnType<typeof setTimeout>
+  timer?: ProgressTimeout
 }
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -197,11 +198,11 @@ export class CodexRpc {
         reject,
       }
       if (this.timeoutMs > 0) {
-        pending.timer = setTimeout(() => {
+        pending.timer = createProgressTimeout(this.timeoutMs, () => {
           if (this.pending.delete(id)) {
             reject(new CodexRpcError(`Codex request timed out: ${method}`, -32000))
           }
-        }, this.timeoutMs)
+        })
       }
       this.pending.set(id, pending)
 
@@ -214,6 +215,11 @@ export class CodexRpc {
         reject(error)
       }
     })
+  }
+
+  /** 目标正在传来大回包：同一连接按顺序送达，等待中的请求都重新计时。 */
+  extendPending(): void {
+    for (const pending of this.pending.values()) pending.timer?.extend()
   }
 
   onNotification(cb: (n: ServerNotification) => void): () => void {
@@ -246,7 +252,7 @@ export class CodexRpc {
     this.unsubscribe?.()
     this.unsubscribe = null
     for (const pending of this.pending.values()) {
-      if (pending.timer !== undefined) clearTimeout(pending.timer)
+      pending.timer?.clear()
       pending.reject(new Error('CodexRpc disposed'))
     }
     this.pending.clear()
@@ -285,7 +291,7 @@ export class CodexRpc {
   private clearPending(id: RequestId): void {
     const pending = this.pending.get(id)
     if (!pending) return
-    if (pending.timer !== undefined) clearTimeout(pending.timer)
+    pending.timer?.clear()
     this.pending.delete(id)
   }
 }

@@ -419,6 +419,8 @@ export default {
   '切换磁盘': 'Switch drive',
   '此目录下没有子目录': 'No subfolders here',
   '选择此目录': 'Use this folder',
+  '勾选 {name}': 'Check {name}',
+  '添加已选 {count} 项': 'Add selected ({count})',
   '请在电脑上确认主机指纹': 'Confirm the host fingerprint on your computer',
   '读取目标列表失败': 'Failed to load targets',
   '断开失败': 'Failed to disconnect',

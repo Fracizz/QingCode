@@ -79,6 +79,7 @@ export * from './mobile'
 export * from './usageReports'
 
 export { attachFramedStream } from './node'
+export { createProgressTimeout, type ProgressTimeout } from './progressTimeout'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'
 
 export { BINARY_CHUNK_BYTES, PROJECT_CHUNK_BYTES, BinaryFileChunk, isProjectCredentialFile } from './workspace'
@@ -187,4 +188,5 @@ export {
   CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalSkillName, terminalSkillInvocation, canCompleteTerminalSkill, claudeSwitchPrompt, claudeTrustCursor, endsWithClaudeResumeOptions, isTerminalChatCommand, terminalEffortCommandLevel,
   isQueueMessage, isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalModelLabel, isTerminalPanelAction,
 } from './terminalChat'
+export * from './imageTitle'
 export type * from './terminalTranscript'

@@ -63,10 +63,12 @@ export async function connectDirectTarget(context: DirectLinkContext): Promise<T
       token: context.token,
       clientVersion: context.appVersion,
       requestTimeoutMs: 60_000,
+      compress: true,
       handlers: {
         onEvent: context.hooks.onEvent,
         onCodexRecv: context.hooks.onCodexRecv,
         onClose: context.hooks.onClose,
+        onReceiving: context.hooks.onReceiving,
       },
     })
     return {

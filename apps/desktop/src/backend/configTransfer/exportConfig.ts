@@ -1,10 +1,10 @@
 import { hostname } from 'node:os'
-import { LOCAL_TARGET, type HubStatus, type MobileDevice, type MobileSettings } from '../../shared/backendApi'
+import { LOCAL_TARGET, type AppSettings, type HubStatus, type MobileDevice, type MobileSettings } from '../../shared/backendApi'
 import {
   CONFIG_SECTIONS, MAX_CONFIG_FILE_BYTES, MIN_CONFIG_PASSWORD_LENGTH,
   type ConfigExportParams, type ConfigExportResult, type ConfigIssue, type ConfigOverview, type ConfigSection,
 } from '../../shared/configTransfer'
-import { readKnownHosts } from '../hostKeys'
+import { hostKeyId, readKnownHosts } from '../hostKeys'
 import { PAIRING_SECRET_ID, parseSettings } from '../mobile/settings'
 import { readProjects } from '../projectStore'
 import { readImportedUsageReports } from '../registerUsageReports'
@@ -41,13 +41,31 @@ async function collectMobile(invoke: ConfigTransferDeps['invoke']): Promise<Conf
   }
 }
 
+/** 只留下所选目标的 Agent 偏好等设置；与目标无关的设置原样保留。 */
+function settingsForTargets(settings: AppSettings, has: (targetId: string) => boolean): AppSettings {
+  const pick = <T>(record: Record<string, T> | undefined): Record<string, T> =>
+    Object.fromEntries(Object.entries(record ?? {}).filter(([targetId]) => has(targetId)))
+  return {
+    ...settings,
+    agents: pick(settings.agents),
+    defaultAgents: pick(settings.defaultAgents),
+    agentPresets: pick(settings.agentPresets),
+    terminalPrewarm: pick(settings.terminalPrewarm),
+    terminalHibernate: pick(settings.terminalHibernate),
+  }
+}
+
 async function collectConfig(
-  deps: ConfigTransferDeps, sections: readonly ConfigSection[], preferences: Record<string, string> = {},
+  deps: ConfigTransferDeps,
+  { sections, connectionIds, projectIds, preferences = {} }: Omit<ConfigExportParams, 'password'>,
 ): Promise<{ config: ConfigFile; issues: ConfigIssue[] }> {
   const { userData } = deps
   const has = (section: ConfigSection) => sections.includes(section)
   const issues: ConfigIssue[] = []
-  const targets = await readTargets(userData)
+  // 只挑选部分连接时，其余连接的地址、设置和报表都不写入文件。
+  const picked = has('connections') && connectionIds ? new Set([LOCAL_TARGET.id, ...connectionIds]) : undefined
+  const hasTarget = (id: string) => !picked || picked.has(id)
+  const targets = (await readTargets(userData)).filter(({ id }) => hasTarget(id))
   const config: ConfigFile = {
     format: CONFIG_FORMAT,
     version: CONFIG_VERSION,
@@ -57,11 +75,17 @@ async function collectConfig(
     computer: hostname(),
   }
   if (has('connections')) {
-    config.connections = { targets: portableTargets(targets), hostKeys: await readKnownHosts(userData) }
+    const connections = portableTargets(targets)
+    const hosts = new Set(connections.flatMap((target) => target.kind === 'ssh' ? [hostKeyId(target.host, target.port)] : []))
+    const hostKeys = Object.entries(await readKnownHosts(userData)).filter(([host]) => !picked || hosts.has(host))
+    config.connections = { targets: connections, hostKeys: Object.fromEntries(hostKeys) }
   }
-  if (has('projects')) config.projects = await readProjects(userData)
+  if (has('projects')) {
+    const projects = await readProjects(userData)
+    config.projects = projectIds ? projects.filter(({ id }) => projectIds.includes(id)) : projects
+  }
   if (has('mobile')) config.mobile = await collectMobile(deps.invoke)
-  if (has('settings')) config.settings = await readAppSettings(userData)
+  if (has('settings')) config.settings = settingsForTargets(await readAppSettings(userData), hasTarget)
   if (has('preferences')) config.preferences = preferences
   if (has('usage')) {
     const usage: NonNullable<ConfigFile['usage']> = {}
@@ -89,8 +113,13 @@ async function secretIds(userData: string, config: ConfigFile): Promise<Array<{ 
 
 /** 导出前查看这台电脑上的配置明细。 */
 export async function describeCurrentConfig(deps: ConfigTransferDeps, preferences: Record<string, string>): Promise<ConfigOverview> {
-  const { config } = await collectConfig(deps, CONFIG_SECTIONS, preferences)
-  return describeConfig(config, { targets: [LOCAL_TARGET], projects: [] }, (await secretIds(deps.userData, config)).length)
+  const { config } = await collectConfig(deps, { sections: [...CONFIG_SECTIONS], preferences })
+  const secrets = await secretIds(deps.userData, config)
+  const overview = describeConfig(config, { targets: [LOCAL_TARGET], projects: [] }, secrets.length)
+  return {
+    ...overview,
+    connections: overview.connections.map((item) => ({ ...item, hasSecret: secrets.some(({ id }) => id === item.id) })),
+  }
 }
 
 export async function exportConfig(deps: ConfigTransferDeps, params: ConfigExportParams): Promise<ConfigExportResult> {
@@ -99,7 +128,7 @@ export async function exportConfig(deps: ConfigTransferDeps, params: ConfigExpor
   if (password !== undefined && password.length < MIN_CONFIG_PASSWORD_LENGTH) {
     throw new RouterError('invalid_params', '加密口令至少 8 个字符')
   }
-  const { config, issues } = await collectConfig(deps, params.sections, params.preferences)
+  const { config, issues } = await collectConfig(deps, params)
   if (password !== undefined) {
     const secrets: ConfigSecrets = { targets: {} }
     for (const { id, name } of await secretIds(deps.userData, config)) {
