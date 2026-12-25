@@ -191,7 +191,7 @@
   to { background-position-y: 28px; }
 }
 
-/* 机器切换栏：所有设备在同一条轨道里，当前设备凸起，与下方的筛选胶囊区分。整条高 44px，与触控高度一致。 */
+/* 机器切换栏：所有设备在同一条轨道里。它只是辅助信息，轨道和当前项都用半透明底，不抢下方列表的注意力。整条高 44px，与触控高度一致。 */
 .qn-machine-switcher {
   display: flex;
   max-width: 560px;
@@ -199,7 +199,7 @@
   margin-bottom: 4px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--color-qn-segment-track);
+  background: color-mix(in srgb, var(--color-qn-segment-track) 45%, transparent);
 }
 
 .qn-machine-tabs {
@@ -247,9 +247,9 @@
 .qn-machine-tab[data-tone="muted"] { color: var(--color-qn-muted); }
 
 .qn-machine-tab[aria-pressed="true"] {
-  background: var(--color-qn-segment-thumb);
+  background: color-mix(in srgb, var(--color-qn-segment-thumb) 55%, transparent);
   color: var(--color-qn-segment-text);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .qn-machine-tab:not([aria-pressed="true"]):active,

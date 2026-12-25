@@ -48,6 +48,7 @@ let controller: EventStreamController | null = null
 /** 页面重载前关闭原生层事件流，否则旧连接会一直留到应用退出。 */
 export function releaseEventStream(): void {
   controller?.stop()
+  controller?.releaseParked()
 }
 
 export type FormState = {
@@ -166,6 +167,8 @@ export function createDesktopConnection({
   let syncRouteForRetry: (() => boolean) | undefined
   const connectionProbes = new Map<Connection, Promise<void>>()
   const lastProbeAt = new WeakMap<Connection, number>()
+  /** 切走时的主机与额度，和保留的事件流配套，切回时与连接状态在同一次更新里恢复。 */
+  const parkedReadings = new Map<string, Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'>>()
   let appPaused = false
   let suspendedForBackground = false
   let endpointWrite: { id: string; resume: boolean } | undefined
@@ -1089,6 +1092,7 @@ export function createDesktopConnection({
     },
 
     removeConnection: async (id) => {
+      controller?.releaseParked(id)
       if (get().activeId === id && get().eventsConnected && hasVersionedQueue(id)) await takeBackQueues().catch(() => false)
       const wasActive = get().activeId === id
       const connections = get().connections.filter((item) => item.id !== id)
@@ -1185,7 +1189,17 @@ export function createDesktopConnection({
         await takeBackQueues().catch(() => false)
         if (epoch !== desktopEpoch) return
       }
-      controller?.stop()
+      if (state.activeId && state.eventsConnected) {
+        parkedReadings.set(state.activeId, {
+          quotaReadings: state.quotaReadings,
+          cachedQuotaTargets: state.targets.length ? state.targets : state.cachedQuotaTargets,
+        })
+      }
+      controller?.park(Object.values(get().sessions).flatMap((session) => session.transport.pendingReplay() ?? []))
+      const readings = parkedReadings.get(id)
+      parkedReadings.delete(id)
+      // 刚切走又切回时沿用原连接，不等本地存储，界面不会闪过「连接中」。
+      const resumed = !restore && !suspendedForBackground && controller?.canResume(conn) ? readings : undefined
       const epoch = ++desktopEpoch
       beginNavigation()
       invalidateThreadRefresh()
@@ -1221,6 +1235,7 @@ export function createDesktopConnection({
         claudeRateLimits: {},
         quotaReadings: {},
         cachedQuotaTargets: [],
+        ...resumed,
         claudeCosts: {},
         modelPrefs: modelPrefs(id) ?? {},
         selectedAgent: DEFAULT_AGENT,
@@ -1243,13 +1258,15 @@ export function createDesktopConnection({
       })
       if (!temporary) void persistActive(id)
       const chat = pendingRestore
-      const [quotaCache, restoredLocally] = await Promise.all([
-        restoreQuotaReadings(conn),
-        restore ? get().restoreLocalConversation(chat ?? undefined).catch(() => false) : false,
-      ])
-      if (epoch !== desktopEpoch || get().activeId !== id) return
-      if (restoredLocally && pendingRestore === chat) pendingRestore = null
-      set(quotaCache)
+      if (!resumed) {
+        const [quotaCache, restoredLocally] = await Promise.all([
+          restoreQuotaReadings(conn),
+          restore ? get().restoreLocalConversation(chat ?? undefined).catch(() => false) : false,
+        ])
+        if (epoch !== desktopEpoch || get().activeId !== id) return
+        if (restoredLocally && pendingRestore === chat) pendingRestore = null
+        set(quotaCache)
+      }
       restoredDesktopEpoch = epoch
       // 读取本地缓存时可能已经锁屏，等回到前台由恢复流程统一接入。
       if (suspendedForBackground) return

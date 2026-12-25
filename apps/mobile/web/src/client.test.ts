@@ -245,6 +245,24 @@ describe('GatewayClient', () => {
     expect(LAN_CONN).toMatchObject({ host: CONN.host, port: CONN.port })
   })
 
+  it('切到另一台电脑后，原电脑保留的流仍记得局域网线路，关闭后才忘记', async () => {
+    let next = 0
+    const call = vi.fn(async (method: string, _params: unknown) => {
+      if (method === 'probe') return { fingerprint: CONN.fp }
+      return method === 'events.open' ? `s${++next}` : { ok: true }
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+    const first = await gateway.openEvents(LAN_CONN)
+    await gateway.openEvents({ ...CONN, id: 'other' })
+    expect(gateway.viaLan(LAN_CONN)).toBe(true)
+    await gateway.resumeEvents(first)
+    expect(call).toHaveBeenLastCalledWith('events.resume', { stream: first })
+    await gateway.rpc(LAN_CONN, 'targets.list')
+    expect(call).toHaveBeenLastCalledWith('rpc', expect.objectContaining(LAN))
+    await gateway.closeEvents(first)
+    expect(gateway.viaLan(LAN_CONN)).toBe(false)
+  })
+
   it.each(['timeout', 'network', 'fingerprint'])('局域网探测遇到 %s 时仅向公网主地址发送令牌', async (failure) => {
     const call = vi.fn(async (method: string, params: { host: string }) => {
       if (method === 'probe') {

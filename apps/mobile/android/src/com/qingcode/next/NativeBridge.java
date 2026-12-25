@@ -107,6 +107,9 @@ public final class NativeBridge {
   // 每次接入都有新编号，回放只写入当前页面流；后台保活服务无编号。
   private final String eventClientPrefix = newEventClientId();
   private volatile String eventClient;
+  // 切换电脑后原来的流会保留片刻，请求须带上所连电脑那条流的编号。键为证书指纹和令牌。
+  private final ConcurrentHashMap<String, String> eventClients = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, DesktopConnectionService.Endpoint> streamEndpoints = new ConcurrentHashMap<>();
   // 页面执行积压超过上限的流：之后的帧全部丢弃并断开，由页面按游标回放补齐，避免越过缺口推进游标。
   private final java.util.Set<String> overflowedStreams = ConcurrentHashMap.newKeySet();
   private static final long MAX_PENDING_DELIVERY_CHARS = 24L * 1024 * 1024;
@@ -201,6 +204,8 @@ public final class NativeBridge {
     }
     final JSONObject finalParams = params;
     final EventDial dial = "events.open".equals(method) ? beginEventDial(params.optString("attempt", "")) : null;
+    // 与拨号登记一样同步执行，保证先后顺序与页面调用一致。
+    final boolean resumed = "events.resume".equals(method) && resumeEvents(params.optString("stream", ""));
     final ExecutorService target = method.startsWith("hub.") ? HUB_EXECUTOR
       : method.startsWith("account.") && !"account.request".equals(method) ? ACCOUNT_KEY_EXECUTOR : executor;
     try {
@@ -208,6 +213,7 @@ public final class NativeBridge {
         @Override public void run() {
           try {
             if (dial != null) openEvents(requestId, finalParams, dial);
+            else if ("events.resume".equals(method)) replySuccess(requestId, resumed);
             else replySuccess(requestId, dispatch(method, finalParams));
           } catch (BridgeException error) {
             replyFailure(requestId, error.code, error.getMessage());
@@ -519,13 +525,27 @@ public final class NativeBridge {
       agent = ((JSONObject) inner).opt("agent");
     }
     if (agent != null && agent != JSONObject.NULL) body.put("agent", agent);
-    return PinnedHttps.exchangeJson(target, fingerprint, token, body, eventClient);
+    String client = eventClients.get(eventClientKey(fingerprint, token));
+    return PinnedHttps.exchangeJson(target, fingerprint, token, body, client == null ? eventClient : client);
   }
 
   private synchronized EventDial beginEventDial(String attempt) {
     EventDial dial = new EventDial(eventGeneration.get(), attempt);
     disconnectDial(eventDial.getAndSet(dial));
     return dial;
+  }
+
+  private static String eventClientKey(String fingerprint, String token) {
+    return fingerprint + "\n" + token;
+  }
+
+  /** 切回仍开着的流：作废未完成的拨号，后台保活也改回这台电脑。 */
+  private synchronized boolean resumeEvents(String id) {
+    DesktopConnectionService.Endpoint source = streamEndpoints.get(id);
+    if (source == null || !streams.containsKey(id)) return false;
+    abortLatestDial();
+    DesktopConnectionService.bridgeResumed(source);
+    return true;
   }
 
   private void abortLatestDial() {
@@ -567,13 +587,14 @@ public final class NativeBridge {
   private void openEvents(Object requestId, JSONObject params, EventDial dial) throws Exception {
     DesktopConnectionService.Endpoint source = null;
     HttpsURLConnection connection = null;
+    String id = "s" + streamSequence.incrementAndGet();
+    String clientKey = null;
     try {
       checkEventDial(dial);
       String fingerprint = requireFingerprint(params);
       String token = requireToken(params);
       URL target = PinnedHttps.url(params, "/events");
       source = startEventDial(dial, target, fingerprint, token);
-      String id = "s" + streamSequence.incrementAndGet();
       String clientId = eventClientPrefix + "-" + id;
       connection = PinnedHttps.prepareEvents(target, fingerprint, token, clientId);
       dial.connection = connection;
@@ -589,11 +610,16 @@ public final class NativeBridge {
         stream.stop(null, false);
         throw new BridgeException("network", "事件流已断开");
       }
+      clientKey = eventClientKey(fingerprint, token);
+      eventClients.put(clientKey, clientId);
+      streamEndpoints.put(id, source);
       // 用同一工作线程先投递编号，WebView 才能识别紧随其后的首帧或断开回调。
       replySuccess(requestId, id);
       stream.run();
     } finally {
       eventDial.compareAndSet(dial, null);
+      streamEndpoints.remove(id);
+      if (clientKey != null) eventClients.remove(clientKey, eventClientPrefix + "-" + id);
       if (source != null) DesktopConnectionService.bridgeClosed(source);
       if (connection != null) connection.disconnect();
     }

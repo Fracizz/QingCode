@@ -64,6 +64,15 @@ public final class DesktopConnectionService extends Service {
     }
   }
 
+  /** 页面切回仍开着的流，保活改为跟随这条流所连的电脑。 */
+  static void bridgeResumed(Endpoint source) {
+    synchronized (LOCK) {
+      endpoint = source;
+      bridgeStream = true;
+      if (active != null) active.reset();
+    }
+  }
+
   static void bridgeClosed(Endpoint source) {
     synchronized (LOCK) {
       if (source != endpoint) return;

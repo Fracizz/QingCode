@@ -414,6 +414,8 @@ export class MockNativePort implements NativePort {
         this.emit({ name: 'ping', payload: { mock: true } })
         return id
       }
+      case 'events.resume':
+        return this.streams.has(str(params.stream))
       case 'events.close': {
         const id = str(params.stream)
         this.closeStream(id, null)

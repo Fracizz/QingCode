@@ -91,6 +91,8 @@ export interface Gateway {
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
   openEvents(conn: Connection, signal?: AbortSignal): Promise<string>
   closeEvents(stream: string): Promise<void>
+  /** 重新使用一条仍开着的事件流。可同时保持多条流的网关才提供。 */
+  resumeEvents?(stream: string): Promise<void>
   /** 当前事件流是否走局域网直连 */
   viaLan?(conn: Connection): boolean
   readClipboard(): Promise<string>
@@ -155,7 +157,8 @@ export class GatewayClient implements Gateway {
   private readonly checkedProtocols = new WeakSet<Connection>()
   private readonly protocolErrors = new Map<string, Promise<NativeRequestError>>()
   private routeDial: { conn: Connection; opened: Promise<string> } | undefined
-  private lanRoute: { conn: Connection; endpoint: GatewayEndpoint; stream: string } | undefined
+  /** 走局域网的事件流，键为连接 id。切换设备后原设备的流会保留片刻，因此可能有多条。 */
+  private readonly lanRoutes = new Map<string, { conn: Connection; endpoint: GatewayEndpoint; stream: string }>()
 
   constructor(private readonly native: NativeCaller, private readonly checkGatewayProtocol = false) {}
 
@@ -184,12 +187,20 @@ export class GatewayClient implements Gateway {
     const dial = this.routeDial
     // 等事件流选好地址，RPC 回放与实时事件始终使用同一条流。
     if (dial && sameConnection(dial.conn, conn)) await dial.opened
-    const route = this.lanRoute
-    return route && sameConnection(route.conn, conn) ? route.endpoint : conn
+    return this.lanRouteOf(conn)?.endpoint ?? conn
   }
 
   viaLan(conn: Connection): boolean {
-    return this.lanRoute !== undefined && sameConnection(this.lanRoute.conn, conn)
+    return this.lanRouteOf(conn) !== undefined
+  }
+
+  private lanRouteOf(conn: Connection) {
+    const route = this.lanRoutes.get(conn.id)
+    return route && sameConnection(route.conn, conn) ? route : undefined
+  }
+
+  private forgetLanRoute(stream: string): void {
+    for (const [id, route] of this.lanRoutes) if (route.stream === stream) this.lanRoutes.delete(id)
   }
 
   private readAndroidVersion(): Promise<string | null> {
@@ -315,7 +326,7 @@ export class GatewayClient implements Gateway {
       signal?.throwIfAborted()
       try {
         const stream = await this.openEventEndpoint(conn, lan, signal)
-        if (!signal?.aborted) this.lanRoute = { conn, endpoint: lan, stream }
+        if (!signal?.aborted) this.lanRoutes.set(conn.id, { conn, endpoint: lan, stream })
         return stream
       } catch (err) {
         signal?.throwIfAborted()
@@ -339,7 +350,7 @@ export class GatewayClient implements Gateway {
       signal?.throwIfAborted()
     }
     const stream = await this.openEventEndpoint(conn, conn, signal)
-    if (!signal?.aborted) this.lanRoute = undefined
+    if (!signal?.aborted) this.lanRoutes.delete(conn.id)
     return stream
   }
 
@@ -364,8 +375,12 @@ export class GatewayClient implements Gateway {
   }
 
   async closeEvents(stream: string): Promise<void> {
-    if (this.lanRoute?.stream === stream) this.lanRoute = undefined
+    this.forgetLanRoute(stream)
     await this.native.call('events.close', { stream })
+  }
+
+  async resumeEvents(stream: string): Promise<void> {
+    await this.native.call('events.resume', { stream })
   }
 
   readClipboard(): Promise<string> {
@@ -383,7 +398,7 @@ export class GatewayClient implements Gateway {
 
   onStream(cb: StreamMessageHandler): () => void {
     return this.native.onStream((msg) => {
-      if ('closed' in msg && this.lanRoute?.stream === msg.stream) this.lanRoute = undefined
+      if ('closed' in msg) this.forgetLanRoute(msg.stream)
       cb(msg)
     })
   }
