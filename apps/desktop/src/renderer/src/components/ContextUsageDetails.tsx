@@ -29,11 +29,11 @@ export function ContextUsagePopover({ agent, thread, terminal, rpc, interactive 
       {speed?.active && speed.value && <span className="hidden text-ui-sm tabular-nums text-qn-muted @min-[30rem]:inline"
         data-qn-tip={speed.title} aria-label={`${speed.title} ${speed.value}`}>{speed.value}</span>}
       {interactive ? (
-        <PopoverTrigger asChild><ContextRing tokenUsage={tokenUsage} speed={speed} /></PopoverTrigger>
+        <PopoverTrigger asChild><ContextRing agent={agent} tokenUsage={tokenUsage} speed={speed} /></PopoverTrigger>
       ) : (
         <>
           {open && <PopoverAnchor asChild><span aria-hidden className="w-0 self-stretch" /></PopoverAnchor>}
-          <ContextRing tokenUsage={tokenUsage} speed={speed} />
+          <ContextRing agent={agent} tokenUsage={tokenUsage} speed={speed} />
         </>
       )}
       <PopoverContent
@@ -97,8 +97,10 @@ function UsageGroup({ title, value, children }: { title: string; value?: string;
 
 export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSource) {
   const sdkBreakdown = useContextBreakdown(AGENT_CAPABILITIES[agent].contextBreakdown && !terminal ? rpc : undefined, thread?.id, thread?.tokenUsage)
-  const { overview, recent, session, tools, loadedTools, composition } = contextUsageDetails(terminal ? terminal.tokenUsage : thread?.tokenUsage, agent, thread, terminal)
-  const breakdown = sdkBreakdown ?? composition
+  const { overview, recent, session, tools, loadedTools, composition } = contextUsageDetails(
+    terminal ? terminal.tokenUsage : thread?.tokenUsage, agent, thread, terminal, sdkBreakdown,
+  )
+  const breakdown = sdkBreakdown?.used.length ? sdkBreakdown : composition
   const speed = terminal ? undefined : contextSpeed(thread)
   const speedRows = speed ? tokenSpeedDetails(speed.sample, 'usage') : []
   const percent = overview?.percent ?? 0
@@ -114,11 +116,14 @@ export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSourc
             <span className={cn('font-semibold tabular-nums', percent >= 90 ? 'text-qn-quota-danger'
               : percent >= 75 ? 'text-qn-quota-warn' : 'text-qn-text')}>{percent}%</span>
           </div>
-          <div className="h-1 overflow-hidden rounded-full bg-qn-border-strong" role="progressbar"
+          <div className="relative h-1 rounded-full bg-qn-border-strong" role="progressbar"
             aria-label={t('上下文占用')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
             <div className={cn('h-full rounded-full', percent >= 90 ? 'bg-qn-danger' : percent >= 75 ? 'bg-qn-warn' : 'bg-qn-accent')}
               style={{ width: `${percent}%` }} />
+            {overview.compactMark && <span aria-hidden className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-qn-text"
+              style={{ left: `${overview.compactMark.percent}%` }} />}
           </div>
+          {overview.compactMark && <p className="text-end text-ui-xs tabular-nums text-qn-muted">{overview.compactMark.label}</p>}
           <dl className={cn('grid gap-2 rounded-lg bg-qn-inset px-2.5 py-1.5', overview.stats.length > 3 ? 'grid-cols-2' : 'grid-cols-3')} aria-label="Tokens">
             {overview.stats.map(({ label, count }) => (
               <div key={label} className="min-w-0">
@@ -160,23 +165,31 @@ export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSourc
           </UsageGroup>
         </section>
       ))}
-      {tools && (
-        <section aria-label={tools.title}>
-          <UsageGroup title={tools.title} value={formatTokenCount(tools.total)}>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5 rounded-lg bg-qn-inset px-2.5 py-1.5">
-              {tools.rows.map(({ label, count }, index) => (
-                <div key={`${label}-${index}`} className="flex min-w-0 items-baseline justify-between gap-2">
-                  <dt className="line-clamp-2 min-w-0 wrap-anywhere text-qn-muted" data-qn-tip={label}>{label}</dt>
-                  <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
-                </div>
+      {[tools, loadedTools].map((group) => group && (
+        <section key={group.title} aria-label={group.title}>
+          <UsageGroup title={group.title} value={group.summary}>
+            <ul className="space-y-1.5 rounded-lg bg-qn-inset px-2.5 py-1.5 tabular-nums">
+              {group.rows.map(({ label, count, details }) => (
+                <li key={label}>
+                  <div className="grid grid-cols-[minmax(0,1fr)_30%_3rem] items-center gap-2">
+                    <span className="wrap-anywhere">{label}</span>
+                    <span className="h-1.5" aria-hidden>
+                      <span className="block h-full min-w-[3px] rounded-sm bg-qn-accent" style={{ width: `${count / group.total * 100}%` }} />
+                    </span>
+                    <span className="text-end">{formatTokenCount(count)}</span>
+                  </div>
+                  {details.length > 0 && <dl className="space-y-0.5 ps-3 pt-0.5 text-ui-xs text-qn-muted">
+                    {details.map((tool) => <div key={tool.label} className="flex justify-between gap-2">
+                      <dt className="min-w-0 truncate" data-qn-tip={tool.label}>{tool.label}</dt>
+                      <dd className="shrink-0">{formatTokenCount(tool.count)}</dd>
+                    </div>)}
+                  </dl>}
+                </li>
               ))}
-            </dl>
+            </ul>
           </UsageGroup>
         </section>
-      )}
-      {loadedTools !== null && <p className="flex justify-between text-ui-xs tabular-nums text-qn-muted">
-        <span>{t('已加载记录中的工具调用')}</span><span>{formatTokenCount(loadedTools)}</span>
-      </p>}
+      ))}
       {!speed && !overview && !breakdown && !recent && !session && !tools && !loadedTools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
     </div>
   )

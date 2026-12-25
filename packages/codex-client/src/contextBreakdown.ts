@@ -6,13 +6,15 @@ type ContextPart = { name: string; tokens: number }
 export type ContextCategory = ContextPart & {
   id: string
   /** 内容分类相对窗口上限，Token 分类相对最近上报的总数。 */
-  percent: number
+  percent: number | null
   /** 占用最多的几项，例如各个 MCP 服务或记忆文件。label 用于显示，name 是完整名称。 */
   details: (ContextPart & { label: string })[]
 }
 export type ContextBreakdown = {
   /** 按 Token 分项展示时，标题说明统计范围，与 SDK 的窗口构成区分。 */
   usageTitle?: string
+  /** 只有同一窗口的进度条可以使用此刻度。 */
+  compactAt?: { window: number; tokens: number }
   /** 从多到少排列。 */
   used: ContextCategory[]
   /** 自动压缩前预留、不能用于对话的部分。 */
@@ -56,6 +58,10 @@ export function parseContextBreakdown(value: unknown): ContextBreakdown | null {
   if (!isRecord(value) || value.available !== true || !Array.isArray(value.categories)) return null
   const window = tokenCount(value.window)
   const result: ContextBreakdown = { used: [], reserved: 0, deferred: 0 }
+  const threshold = value.autoCompactThreshold
+  if (typeof threshold === 'number' && Number.isSafeInteger(threshold) && threshold > 0 && threshold < window) {
+    result.compactAt = { window, tokens: threshold }
+  }
   for (const entry of value.categories) {
     if (!isRecord(entry)) continue
     const tokens = tokenCount(entry.tokens)
@@ -67,11 +73,11 @@ export function parseContextBreakdown(value: unknown): ContextBreakdown | null {
       const name = typeof entry.name === 'string' ? entry.name : ''
       if (!id && !name) continue
       result.used.push({ id: id || name, name: categoryLabel(id, name), tokens, details: parts(id, entry.details),
-        percent: window ? tokens / window * 100 : 0 })
+        percent: window ? tokens / window * 100 : null })
     }
   }
   result.used.sort((a, b) => b.tokens - a.tokens)
-  return result.used.length ? result : null
+  return result.used.length || result.compactAt ? result : null
 }
 
 /** 会话进程没有运行、Agent 不支持或目标服务较旧时返回 null，界面不显示分类。 */

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
-import { claudeFastModeNotice, modelSpeedOptions, estimatedTurnUsage, formatContextWindowTokens, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type contextSpeed, type HiddenModels } from '@qn/codex-client'
+import { contextPreviewRows, claudeFastModeNotice, modelSpeedOptions, estimatedTurnUsage, formatContextWindowTokens, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type contextSpeed, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, RotateCw, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -440,10 +440,11 @@ function usageTone(percent: number): string {
 }
 
 /** 悬浮详情卡：标题 + 已用/窗口 + 进度条；只有单轮统计时列出 tokens。 */
-function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
+function ContextUsageCard({ tokenUsage, agent }: { tokenUsage: unknown; agent: AgentKind }) {
   const usage = contextUsage(tokenUsage)
   const turn = estimatedTurnUsage(tokenUsage)
   if (usage) {
+    const rows = contextPreviewRows(tokenUsage, agent)
     const fill = usage.percent >= 90 ? 'bg-qn-danger' : usage.percent >= 75 ? 'bg-qn-warn' : 'bg-qn-accent'
     return (
       <div className="space-y-1.5">
@@ -457,6 +458,13 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
           aria-label={t('上下文占用')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={usage.percent}>
           <div className={cn('h-full rounded-full transition-[width] duration-(--qn-motion-medium)', fill)} style={{ width: `${usage.percent}%` }} />
         </div>
+        {rows.length > 0 && <>
+          <div className="text-ui-xs text-qn-muted">{agent === 'pi' ? t('最近一轮用量') : t('最近上报明细')}</div>
+          <dl className="space-y-0.5 tabular-nums">{rows.map(({ label, count, included }) => <div key={label} className={cn('flex justify-between gap-2', included && 'ps-2 text-qn-muted')}>
+            <dt>{label}</dt>
+            <dd>{formatContextWindowTokens(count)}</dd>
+          </div>)}</dl>
+        </>}
       </div>
     )
   }
@@ -475,7 +483,8 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
  * 用量统一显示为圆环，随 tokenUsage 实时更新；悬浮显示详情卡，点击打开会话用量面板。
  * 没有窗口大小（Claude、pi 只有单轮统计）时只画底环。
  */
-export function ContextRing({ tokenUsage, speed, ...buttonProps }: {
+export function ContextRing({ tokenUsage, agent = 'codex', speed, ...buttonProps }: {
+  agent?: AgentKind
   tokenUsage: unknown
   speed?: ReturnType<typeof contextSpeed>
 } & ComponentPropsWithRef<'button'>) {
@@ -499,7 +508,7 @@ export function ContextRing({ tokenUsage, speed, ...buttonProps }: {
     </span>
   )
   const card = <>
-    {(usage || turn || !speed?.value) && <ContextUsageCard tokenUsage={tokenUsage} />}
+    {(usage || turn || !speed?.value) && <ContextUsageCard tokenUsage={tokenUsage} agent={agent} />}
     {speed?.value && <div className="flex items-baseline justify-between gap-2 pt-1.5">
       <span className="text-qn-muted">{speed.title}</span>
       <span className="shrink-0 tabular-nums text-qn-text">{speed.value}</span>

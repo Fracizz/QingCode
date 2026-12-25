@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextWindowTokens } from './contextUsage'
 import type { ItemView, ThreadView } from './conversation'
+import type { TerminalChatState } from './terminalChat'
 import { describeSubagentItem } from './subagents'
 
 describe('上下文占用', () => {
@@ -115,8 +116,9 @@ describe('会话用量明细', () => {
 
   it.each(['codex', 'claude', 'pi'] as const)('%s 只统计选中轮次内已加载的调用条目', (agent) => {
     const command = { kind: 'command', id: 'shell', status: 'completed', command: 'pwd', output: '' } as const
-    const tool: ItemView = { kind: 'other', id: 'read', type: 'dynamicToolCall', summary: 'read',
-      toolDetails: { name: 'read', result: '' } }
+    const name = agent === 'claude' ? 'Read' : 'read'
+    const tool: ItemView = { kind: 'other', id: 'read', type: 'dynamicToolCall', summary: name,
+      toolDetails: { name, result: '' } }
     const items: ItemView[] = [
       command, tool, { ...tool, id: 'read-2' }, tool,
       { kind: 'other', id: 'result', type: 'functionCallOutput', summary: '' },
@@ -128,25 +130,68 @@ describe('会话用量明细', () => {
       { id: 'live', startedAtMs: null, durationMs: null, itemIds: items.slice(1).map(({ id }) => id) },
       { id: 'latest-history', startedAtMs: null, durationMs: null, itemIds: ['shell'] },
     ] }
-    expect(contextUsageDetails(null, agent, thread).loadedTools).toBe(4)
-    expect(contextUsageDetails(null, agent, thread).tools).toEqual({
-      title: '本轮工具调用', total: 3, rows: [{ label: 'read', count: 2 }, { label: '子代理', count: 1 }],
-    })
+    const { tools, loadedTools } = contextUsageDetails(null, agent, thread)
+    const read = { label: agent === 'codex' ? '其余工具' : '内置工具', count: 2, details: [{ label: name, count: 2 }] }
+    const subagent = { label: '子代理', count: 1, details: [] }
+    const shell = { label: '命令执行', count: 1, details: [] }
+    expect(loadedTools).toEqual({ title: '已加载记录中的工具调用', total: 4, summary: '4', rows: [read, shell, subagent] })
+    expect(tools).toEqual({ title: '本轮工具调用', total: 3, summary: '3', rows: [read, subagent] })
     expect(contextUsageDetails(null, agent, { ...thread, status: 'idle', activeTurnId: null }).tools).toEqual({
-      title: '最近一轮工具调用', total: 1, rows: [{ label: '命令执行', count: 1 }],
+      title: '最近一轮工具调用', total: 1, summary: '1', rows: [shell],
     })
   })
 
-  it('工具较多时合并其余调用，保留总数', () => {
+  it('工具按记录分组，多种 MCP 工具不挤掉命令，一次修改多个文件只算一次', () => {
     const items: ItemView[] = Array.from({ length: 9 }, (_, index) => ({
       kind: 'other', type: 'mcpToolCall', id: `mcp-${index}`, summary: '',
       toolDetails: { name: `MCP · tool_${index}`, result: '' },
     }))
+    items.push(
+      { kind: 'command', id: 'cmd', status: 'completed', command: 'cat a b', output: '', explore: { reads: ['a', 'b'], searches: 0 } },
+      { kind: 'fileChange', id: 'edit', status: 'completed', changes: ['a', 'b'].map(path => ({ path, kind: 'update' })) },
+      { kind: 'other', type: 'webSearch', id: 'web', summary: 'query' },
+    )
     const thread: ThreadView = { id: 'thread', status: 'idle', activeTurnId: null, items, pendingApprovals: [],
       turns: [{ id: 'latest', startedAtMs: null, durationMs: null, itemIds: items.map(({ id }) => id) }] }
-    const { tools } = contextUsageDetails(null, 'codex', thread)
-    expect(tools?.total).toBe(9)
-    expect(tools?.rows).toHaveLength(6)
-    expect(tools?.rows.at(-1)).toEqual({ label: '其余工具', count: 4 })
+    const { tools, loadedTools, composition } = contextUsageDetails(null, 'codex', thread)
+    expect(loadedTools).toBeNull()
+    expect(composition).toBeNull()
+    expect(tools?.total).toBe(12)
+    expect(tools?.rows.map(({ label, count }) => [label, count])).toEqual([
+      ['MCP 工具', 9], ['命令执行', 1], ['文件修改', 1], ['内置工具', 1],
+    ])
+    expect(tools?.rows[0]?.details).toHaveLength(9)
+    expect(tools?.rows[3]?.details).toEqual([{ label: '网页搜索', count: 1 }])
   })
+
+  it('终端聊天只统计实际调用，缺少提问时仅展示已加载记录，重复条目只算一次', () => {
+    const tool: ItemView = { kind: 'other', type: 'dynamicToolCall', id: 'call', summary: 'mcp__catalog__search' }
+    const terminal = { working: true, items: [tool, tool] } as TerminalChatState
+    const usage = contextUsageDetails(null, 'claude', undefined, terminal)
+    expect(usage.tools).toBeNull()
+    expect(usage.loadedTools?.rows).toEqual([{ label: 'MCP 工具', count: 1, details: [{ label: tool.summary, count: 1 }] }])
+    terminal.items.unshift({ kind: 'user', id: 'user', text: 'search' })
+    expect(contextUsageDetails(null, 'claude', undefined, terminal).tools?.total).toBe(1)
+  })
+})
+
+it('压缩刻度必须与当前概览窗口一致，不改变已用比例', () => {
+  const breakdown = { used: [], reserved: 0, deferred: 0, compactAt: { window: 200_000, tokens: 160_000 } }
+  const read = (modelContextWindow: number) => contextUsageDetails({
+    modelContextWindow, last: { totalTokens: 100_000 },
+  }, 'claude', undefined, undefined, breakdown)
+  expect(read(200_000).overview).toMatchObject({ percent: 50, compactMark: { percent: 80, label: '自动压缩阈值 160.00 K' } })
+  expect(read(1_000_000).overview?.compactMark).toBeNull()
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 失败和中断按调用的最后状态统计，不把子代理活动当作额外调用', (agent) => {
+  const command = { kind: 'command', id: 'cmd', status: 'inProgress', command: 'pwd', output: '' } as const
+  const items: ItemView[] = [
+    command, { ...command, status: 'failed' }, { kind: 'fileChange', id: 'edit', status: 'interrupted', changes: [] },
+    describeSubagentItem({ type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'failed' }, 'delegate')!,
+    describeSubagentItem({ type: 'subAgentActivity', kind: 'interrupted' }, 'activity')!,
+  ]
+  const thread: ThreadView = { id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [], items,
+    turns: [{ id: 'latest', itemIds: items.map(item => item.id), startedAtMs: null, durationMs: null }] }
+  expect(contextUsageDetails(null, agent, thread).tools).toMatchObject({ total: 3, summary: '3 · 失败 2 · 中断 1' })
 })

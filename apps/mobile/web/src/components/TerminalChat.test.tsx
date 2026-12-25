@@ -288,6 +288,7 @@ it('终端聊天从空环更新用量，查看分项时保留草稿且不提交�
         last: { totalTokens: 8000, inputTokens: 7000, outputTokens: 1000, cachedInputTokens: 400, cacheWriteInputTokens: 100 } } }))
     await act(() => button('查看上下文，上下文已用 4%').click())
     const text = host.querySelector('[aria-label="对话用量"]')?.textContent
+    expect(host.querySelector('.qn-ctx .qn-ctx-head')?.textContent).toContain('— tok/s')
     expect(text).toContain('其中缓存命中')
     expect(text).toContain('最近一轮工具调用')
     expect(text).toContain('估算')

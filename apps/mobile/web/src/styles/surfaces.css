@@ -117,16 +117,29 @@
   gap: 8px;
   --qn-device-radius: var(--qn-card-radius);
 }
+/* 多台设备共用一张底卡。连线从列表左缘量起，左侧留白只移动本机图标。 */
+.qn-machines:has(> .qn-machine + .qn-machine) {
+  padding: 10px 10px 10px 0;
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+  --qn-device-radius: var(--radius-xl);
+  --qn-phone-inset: 10px;
+  --qn-phone-size: 44px;
+}
+.qn-machines:has(> .qn-machine + .qn-machine) > * {
+  --qn-map-bg: var(--color-qn-card);
+  --qn-map-card: var(--color-qn-raised);
+}
 .qn-machines-phone {
   position: absolute;
   z-index: 2;
   top: 50%;
-  left: 0;
+  left: var(--qn-phone-inset, 0);
   transform: translateY(-50%);
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: var(--qn-phone-size, 52px);
+  height: var(--qn-phone-size, 52px);
   border-radius: 16px;
   background: var(--qn-map-card);
   box-shadow: 0 1px 3px rgb(0 0 0 / 6%);

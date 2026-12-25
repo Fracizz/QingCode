@@ -87,7 +87,12 @@ function largestParts(entries: { name: string; tokens: number }[]): { name: stri
 /** SDK getContextUsage 的分类占用。只保留名称和数量，不转发各项的内容。 */
 export function contextBreakdown(raw: unknown): Json | null {
   const usage = asRecord(raw)
-  if (!usage || !Array.isArray(usage.categories)) return null
+  if (!usage) return null
+  const window = finite(usage.rawMaxTokens) ?? finite(usage.maxTokens)
+  const threshold = usage.isAutoCompactEnabled === true ? finite(usage.autoCompactThreshold) : null
+  // 手动压缩也有预留空间，不能据此推断自动压缩已启用或反算阈值。
+  const autoCompactThreshold = window && threshold && Number.isSafeInteger(threshold) && threshold > 0 && threshold < window
+    ? threshold : undefined
   const list = (value: unknown, name: string) => (Array.isArray(value) ? value : []).flatMap((entry) => {
     const part = asRecord(entry)
     // 按需加载、还没有载入的工具不占窗口。
@@ -99,7 +104,7 @@ export function contextBreakdown(raw: unknown): Json | null {
     memory_files: largestParts(list(usage.memoryFiles, 'path')),
     custom_agents: largestParts(list(usage.agents, 'agentType')),
   }
-  const categories = usage.categories.flatMap((value) => {
+  const categories = (Array.isArray(usage.categories) ? usage.categories : []).flatMap((value) => {
     const entry = asRecord(value)
     const tokens = finite(entry?.tokens)
     if (!entry || tokens === null || tokens <= 0) return []
@@ -107,7 +112,8 @@ export function contextBreakdown(raw: unknown): Json | null {
     const parts = Object.hasOwn(details, id) ? details[id]! : []
     return [{ id, name: scalarText(entry.name), kind: scalarText(entry.kind), tokens, ...(parts.length ? { details: parts } : {}) }]
   })
-  return categories.length ? { window: finite(usage.rawMaxTokens) ?? finite(usage.maxTokens), categories } : null
+  if (!categories.length && !autoCompactThreshold) return null
+  return { window, categories, ...(autoCompactThreshold ? { autoCompactThreshold } : {}) }
 }
 
 /** 子代理一次运行的消耗。工具结果和任务通知的字段名不同。 */

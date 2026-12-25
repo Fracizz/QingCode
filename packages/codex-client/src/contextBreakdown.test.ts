@@ -41,3 +41,12 @@ it('同名的记忆文件带上所在目录', () => {
 it('占比很小时不显示成 0', () => {
   expect([0.005, 1.5, 20.4].map(formatContextPercent)).toEqual(['<0.1%', '1.5%', '20%'])
 })
+
+it('只有阈值时仍能读取，窗口未知时不显示分类百分比', () => {
+  expect(parseContextBreakdown({ available: true, window: 200_000, categories: [], autoCompactThreshold: 160_000 }))
+    .toMatchObject({ used: [], compactAt: { window: 200_000, tokens: 160_000 } })
+  for (const autoCompactThreshold of [-1, 0, NaN, 1.5, '160000', 200_000, 300_000]) {
+    expect(parseContextBreakdown({ ...reply, autoCompactThreshold })?.compactAt).toBeUndefined()
+  }
+  expect(parseContextBreakdown({ ...reply, window: null })?.used[0]?.percent).toBeNull()
+})

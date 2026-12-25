@@ -43,3 +43,13 @@ it('后台任务进度带上 token 和用时，只有用时变化时不重复通
   expect(updateBackgroundTasks(progress({ total_tokens: 500, tool_uses: 2, duration_ms: 9000 }), [task!])).toBeNull()
   expect(updateBackgroundTasks(progress({ total_tokens: 900, tool_uses: 2, duration_ms: 9000 }), [task!])![0]!.progress).toMatchObject({ tokens: 900, durationMs: 9000 })
 })
+
+it('自动压缩阈值必须来自已启用的 SDK 配置且位于完整窗口内', () => {
+  const usage = { rawMaxTokens: 200_000, maxTokens: 120_000, autoCompactThreshold: 160_000, isAutoCompactEnabled: true }
+  expect(contextBreakdown(usage)).toEqual({ window: 200_000, autoCompactThreshold: 160_000, categories: [] })
+  for (const values of [{ isAutoCompactEnabled: false }, { isAutoCompactEnabled: undefined }, { autoCompactThreshold: 0 },
+    { autoCompactThreshold: 200_000 }, { autoCompactThreshold: 1.5 }, { autoCompactThreshold: undefined }]) {
+    expect(contextBreakdown({ ...usage, ...values, categories: [{ kind: 'buffer', tokens: 100 }] }))
+      .not.toHaveProperty('autoCompactThreshold')
+  }
+})

@@ -299,3 +299,14 @@ it('模型按钮区分三种速度，发送时保留所选档位 ID', async () =
     vi.unstubAllGlobals()
   }
 })
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 的悬浮卡只展示最近用量中已有的输入、缓存和输出', (agent) => {
+  const host = document.createElement('div')
+  host.innerHTML = renderToStaticMarkup(<ContextRing agent={agent} tokenUsage={{
+    modelContextWindow: 100_000,
+    last: { totalTokens: 40_000, inputTokens: 39_000, cachedInputTokens: 20_000, outputTokens: 1000 },
+    total: { totalTokens: 5000, inputTokens: 4000, outputTokens: 1000 },
+  }} />)
+  expect(host.querySelector('[data-tip] dl')?.textContent).toBe(agent === 'pi'
+    ? '输入4.00 K输出1.00 K' : '输入39.00 K其中缓存命中20.00 K输出1.00 K')
+})

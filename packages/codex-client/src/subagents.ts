@@ -35,6 +35,8 @@ export type SubagentItemView = {
   detail: string
   /** 实际的委派或协作调用；子代理状态事件没有此标记。 */
   toolCall?: true
+  /** 用量统计只看调用本身的结果，避免从显示文案或子任务状态反推。 */
+  callOutcome?: 'failed' | 'interrupted'
   name?: string
   role?: string
   model?: string
@@ -297,6 +299,7 @@ export function describeSubagentItem(
   item: Record<string, unknown>,
   id: string,
 ): SubagentItemView | undefined {
+  const callOutcome = item.status === 'failed' || item.status === 'interrupted' ? item.status : undefined
   if (item.type === 'collabAgentToolCall') {
     const states = record(item.agentsStates)
     const receivers = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds.map(string).filter(Boolean) : []
@@ -307,7 +310,7 @@ export function describeSubagentItem(
         return { threadId, label: '', status: label(agentStatuses, state.status), result: string(state.message) }
       })
     return {
-      kind: 'subagent', id, toolCall: true, title: label(toolLabels, item.tool) || t('子代理协作'),
+      kind: 'subagent', id, toolCall: true, ...(callOutcome && { callOutcome }), title: label(toolLabels, item.tool) || t('子代理协作'),
       status: label(callStatuses, item.status), detail: string(item.prompt),
       ...(string(item.model) ? { model: string(item.model) } : {}),
       ...(agents.length ? { agents } : {}),
@@ -341,7 +344,7 @@ export function describeSubagentItem(
     })
     const usage = reportedUsage(item.agentUsage)
     return {
-      kind: 'subagent', id, toolCall: true, title: t('委派给子代理'), status: label(callStatuses, item.status), detail,
+      kind: 'subagent', id, toolCall: true, ...(callOutcome && { callOutcome }), title: t('委派给子代理'), status: label(callStatuses, item.status), detail,
       ...(usage ? { usage } : {}),
       ...(item.background === true ? { background: true } : {}),
       ...(string(args.description) ? { name: string(args.description) } : {}),

@@ -15,7 +15,7 @@ function CategoryRow({ category, largest }: { category: ContextCategory; largest
       <span className="block h-full min-w-[3px] rounded-sm bg-qn-accent" style={{ width: `${tokens / largest * 100}%` }} />
     </span>
     <span className="text-end">{formatContextWindowTokens(tokens)}</span>
-    <span className="text-end text-ui-xs text-qn-muted">{formatContextPercent(percent)}</span>
+    <span className="text-end text-ui-xs text-qn-muted">{percent !== null && formatContextPercent(percent)}</span>
   </>
   if (!details.length) return <li className={`${GRID} min-h-6`}>{row}</li>
   return (
