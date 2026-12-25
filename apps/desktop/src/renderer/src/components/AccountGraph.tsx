@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
 import { devicePacket } from '@qn/codex-client/browser/deviceFlow'
-import { ArrowDownLeft, ArrowDownRight, ArrowUpLeft, ArrowUpRight, Monitor, Network, Server, Smartphone, type LucideIcon } from 'lucide-react'
+import { ArrowDownLeft, ArrowDownRight, ArrowUpLeft, ArrowUpRight, type LucideIcon } from 'lucide-react'
 import type { AccountClient, AccountLinkVia, AccountMachine } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
+import { ComputerIcon, HubIcon, PhoneIcon, ServerIcon } from './deviceIcons'
 
 const ROW = 80
 const HUB_ROW = 44
@@ -104,7 +105,7 @@ function GraphNode({ icon: Icon, name, detail, route, state, self, dim, onFocus,
         aria-pressed={selected} onClick={toggle}
         onPointerEnter={(e) => { if (e.pointerType !== 'touch') onFocus(true) }} onPointerLeave={() => onFocus(false)}>
         <span className="qn-device-icon">
-          <Icon size={18} strokeWidth={1.85} aria-hidden />
+          <Icon size={20} strokeWidth={1.8} aria-hidden />
           <span className="qn-graph-dot" aria-hidden />
         </span>
         <span className="min-w-0 flex-1">
@@ -193,7 +194,7 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
     const route = incoming.length === 1 ? incoming[0] : undefined
     return <GraphNode key={id} activity={active.find((link) => link.self) ?? active[0]}
       left={left.some((device) => device.id === id)}
-      icon={client?.kind === 'phone' ? Smartphone : client || self ? Monitor : Server} name={self ? t('{name}（本机）', { name }) : name} self={self}
+      icon={client?.kind === 'phone' ? PhoneIcon : client || self ? ComputerIcon : ServerIcon} name={self ? t('{name}（本机）', { name }) : name} self={self}
       route={route && count === 1 ? kindText(route) : undefined}
       detail={offline ? t('离线') : route && count === 1 ? t('已连接')
         : count ? t('已连 {count} 台设备', { count }) : machine ? t('暂无设备连接') : t('未连接设备')}
@@ -224,7 +225,7 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
               left={left.some((device) => device.id === link.to)} dim={!lit(link)}
               hubY={(several || below) && link.kind === 'hub' ? hubY : undefined} />)}
           </svg>
-          {hub && <span className="qn-graph-hub" style={{ top: hubY }}><Network size={13} />Hub</span>}
+          {hub && <span className="qn-graph-hub" style={{ top: hubY }}><HubIcon size={14} />Hub</span>}
         </div>
         <ul aria-label={t('可连接的设备')}>
           {right.map(renderDevice)}

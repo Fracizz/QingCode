@@ -275,6 +275,7 @@ Radix 浮层经 `primitives.tsx` 自动带上；非 Radix 浮层（斜杠菜单�
 ### 图标与光标
 
 - 电脑和手机界面使用 Lucide 或项目已有的图标。控件禁止使用操作系统或浏览器自带的图标。
+- 「我的设备」和连接关系图中的电脑、服务器、手机、Hub 用两端各自的 `components/deviceIcons.ts`。图形为实心轮廓，共用 `packages/codex-client/browser/deviceIcons.ts`。按钮和菜单仍用 Lucide 线性图标。
 - 按钮、链接、可点击行和拖拽手柄使用默认箭头光标，禁止使用 `pointer`、`grab`、`grabbing` 手形光标。用悬停样式、焦点轮廓或握把图标表达交互。文本编辑、缩放和尺寸调整使用各自的专用光标。
 - 悬停显出的操作统一用 Tailwind 的 `hover:` / `group-hover:`。触屏点按后由 `lib/touch.ts` 给所在分组加属性来显出，首次点按不会触发刚出现的按钮。
 - 输入框的右键菜单由 `EditMenu` 统一提供，打开期间输入框保持焦点。新增输入框无须单独处理。

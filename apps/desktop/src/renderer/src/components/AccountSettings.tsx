@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { parseAccountInvite, t, translateMessage } from '@qn/codex-client'
-import { Copy, ExternalLink, FolderPlus, Laptop, Monitor, MonitorSmartphone, Pencil, Power, RefreshCw, Server, Smartphone, Trash2 } from 'lucide-react'
+import { Copy, ExternalLink, FolderPlus, Laptop, MonitorSmartphone, Pencil, Power, RefreshCw, Server, Smartphone, Trash2 } from 'lucide-react'
 import { githubRepositoryUrl } from '../../../../../../packages/protocol/src/appUpdates'
 import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, HubDevice, HubPairingInfo, MobileDevice } from '../../../shared/backendApi'
 import { openSettings } from '../features/settings/dialogState'
@@ -13,6 +13,7 @@ import { useMobile } from '../store/mobile'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { AccountGraph } from './AccountGraph'
+import { ComputerIcon, PhoneIcon, ServerIcon } from './deviceIcons'
 import { DeviceProjects, JoinedNotice, type ChooseProjects } from './DeviceProjects'
 import { CodeForm, ConfirmBar, DeviceRow, Disclosure, RenameForm } from './DeviceRow'
 import { openForceUpdate } from './ForceUpdateDialog'
@@ -466,7 +467,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
           {!status.machines.length && !computers.length && !phones.length && <EmptyState>{t('还没有设备。')}</EmptyState>}
           <ul className="space-y-1.5">
             {[...status.machines].sort((a, b) => Number(b.local) - Number(a.local)).map((machine) => (
-              <DeviceRow key={machine.memberId} icon={machine.local || machine.desktopId ? Monitor : Server}
+              <DeviceRow key={machine.memberId} icon={machine.local || machine.desktopId ? ComputerIcon : ServerIcon}
                 name={machine.local ? t('{name}（本机）', { name: machine.name }) : machine.name}
                 badge={<Badge tone={machine.online ? 'ok' : 'muted'}>{machine.online ? t('在线') : t('离线')}</Badge>}
                 detail={<>{machineDetail(machine)}{machine.error && <span className="block text-qn-warn">{translateMessage(machine.error)}</span>}</>}
@@ -497,7 +498,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
               </DeviceRow>
             ))}
             {computers.map((client) => (
-              <DeviceRow key={client.memberId} icon={Monitor} name={client.self ? t('{name}（本机）', { name: client.name }) : client.name}
+              <DeviceRow key={client.memberId} icon={ComputerIcon} name={client.self ? t('{name}（本机）', { name: client.name }) : client.name}
                 detail={t('加入于 {time}', { time: new Date(client.addedAt).toLocaleDateString() })} editor={renameEditor(client)}
                 menu={ready && <>{renameItem(client)}{!client.self && removeItem(client.memberId)}</>}
                 confirm={isConfirming(client.memberId, 'remove') && <ConfirmBar danger busy={busy} label={t('确认移除')} onCancel={cancelConfirm}
@@ -507,7 +508,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
             {phones.map(({ id, name, online, client, paired }) => {
               const removable = client && ready
               return (
-                <DeviceRow key={id} icon={Smartphone} name={name}
+                <DeviceRow key={id} icon={PhoneIcon} name={name}
                   badge={<>
                     <Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>
                     {paired?.workbench && <Badge tone="warn">{t('完整工作台')}</Badge>}
@@ -558,7 +559,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
           <ul className="space-y-1.5">
             {status.candidates.map((item) => {
               const outdated = outdatedTarget(item.targetId)
-              return <DeviceRow key={item.targetId} icon={Server} name={item.name}
+              return <DeviceRow key={item.targetId} icon={ServerIcon} name={item.name}
                 detail={<>
                   {!item.connected && t('连接这台设备后即可添加')}
                   {outdated && <span className="block text-qn-warn">{t('Server 不是最新版本，无法添加时请先更新')}</span>}
@@ -579,7 +580,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
           <p className="text-ui-sm text-qn-muted">{t('没有加入账户的电脑，或其他电脑给手机用的共享。撤销后对应的连接立即失效。')}</p>
           <ul className="space-y-1.5">
             {leftovers.map((device) => (
-              <DeviceRow key={device.id} icon={Monitor} name={device.user ? `@${device.user} ${device.name}` : device.name}
+              <DeviceRow key={device.id} icon={ComputerIcon} name={device.user ? `@${device.user} ${device.name}` : device.name}
                 badge={<Badge tone={device.online ? 'ok' : 'muted'}>{device.online ? t('在线') : t('离线')}</Badge>}
                 detail={t('经 Hub 传输 {size}', { size: traffic(device.bytes) })}
                 confirm={isConfirming(device.id, 'remove') && <ConfirmBar danger busy={busy} label={t('确认撤销')} onCancel={cancelConfirm}

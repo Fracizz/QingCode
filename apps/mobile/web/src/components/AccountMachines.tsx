@@ -1,6 +1,6 @@
 import { parseAccountInvite, t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
 import { devicePacket } from '@qn/codex-client/browser/deviceFlow'
-import { ArrowDownLeft, ArrowUpRight, Monitor, Check, ChevronDown, ChevronRight, Ellipsis, LogOut, Server, Smartphone, UserRound } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Ellipsis, LogOut, UserRound } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { joinAccount, leaveAccount } from '../account'
 import { useAccount } from '../accountState'
@@ -12,6 +12,7 @@ import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
+import { ComputerIcon, PhoneIcon, ServerIcon } from './deviceIcons'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
 
 const SLOW_LATENCY_MS = 300
@@ -46,6 +47,9 @@ function useMachineFlow(conn: Connection, online: boolean): DeviceFlow {
   const flow = activity?.conn === conn ? activity.flow : 'idle'
   return flow === 'idle' && running ? 'reply' : flow
 }
+
+/** 能单独配对的是装了桌面端的电脑，只有账户连接的按服务器显示。 */
+const deviceIcon = (device: Device) => device.routes.some((conn) => !conn.accountNode) ? ComputerIcon : ServerIcon
 
 type LiveRoute = 'direct' | 'hub' | 'connecting'
 
@@ -130,7 +134,7 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
             : { tone: 'warn', label: t('检测中…'), online: false }
   const flow = useMachineFlow(conn, expanded && view.online)
   const Arrow = flow === 'send' ? ArrowUpRight : ArrowDownLeft
-  const Icon = paired ? Monitor : Server
+  const Icon = deviceIcon(device)
   return (
     <section className="qn-machine" aria-label={device.name} data-dim={focus && focus !== device.id || undefined}>
       <MachineWire state={route ?? (connecting ? 'connecting' : view.online ? 'online' : 'offline')} flow={flow}
@@ -139,7 +143,7 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
         data-offline={!view.online && view.tone === 'muted' || undefined}>
         <button type="button" className="qn-row-trigger" onClick={() => void activate(conn.id, 'workspace')}>
           <span className="qn-device-icon">
-            <Icon size={18} strokeWidth={1.85} aria-hidden />
+            <Icon size={20} strokeWidth={1.8} aria-hidden />
             <StatusDot tone={view.tone} label={view.label} />
           </span>
           <span className="qn-row-copy qn-connection-details">
@@ -198,7 +202,7 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
       {hasMachines && <div id={panelId} className="qn-machines-panel" inert={collapsed}>
         <div className="overflow-hidden">
           <div className="qn-machines qn-device-map">
-            <span className="qn-machines-phone" aria-hidden><Smartphone size={24} strokeWidth={1.75} /><small>{t('本机')}</small></span>
+            <span className="qn-machines-phone" aria-hidden><PhoneIcon size={26} /><small>{t('本机')}</small></span>
             {machines.map((device, index) => <MachineCard key={device.id} device={device} index={index} onMenu={onMenu} expanded={!collapsed}
               focus={focus} toggle={() => setSelected(focus === device.id ? null : device.id)} />)}
           </div>
@@ -256,9 +260,10 @@ function MachineTab({ device, name }: NamedDevice) {
 
 function MachineOption({ device, name, onDone }: NamedDevice & { onDone: () => void }) {
   const { current, tone, label, select } = useMachineSwitch(device)
+  const Icon = deviceIcon(device)
   return (
     <button type="button" className="qn-row qn-project-filter-option" aria-pressed={current} onClick={() => { select(); onDone() }}>
-      <span className="qn-project-host-icon"><Server size={16} strokeWidth={1.75} aria-hidden /></span>
+      <span className="qn-project-host-icon"><Icon size={16} aria-hidden /></span>
       <span className="min-w-0 flex-1 break-words">{name}</span>
       <Badge tone={tone}>{label}</Badge>
       <Check size={18} className={`shrink-0 text-qn-accent${current ? '' : ' invisible'}`} aria-hidden />
