@@ -203,7 +203,11 @@ const contextTokenFormatter = new Intl.NumberFormat('en-US', {
 })
 
 export function formatContextWindowTokens(value: number): string {
-  return `${contextTokenFormatter.format(value / 1000)} k`
+  // 对话用量统一从 K 起步，避免少量非零用量被舍入成零。
+  if (value > 0 && value < 5) return '<0.01 K'
+  if (value >= 1_000_000_000) return `${contextTokenFormatter.format(value / 1_000_000_000)} B`
+  if (value >= 1_000_000) return `${contextTokenFormatter.format(value / 1_000_000)} M`
+  return `${contextTokenFormatter.format(value / 1000)} K`
 }
 
 /** 缩写 token 数：中文按万、亿进位，英文按 K、M、B。 */

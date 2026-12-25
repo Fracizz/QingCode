@@ -49,8 +49,7 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, onBackground, waitDeadline, stalled, command, since, tokenSpeed }: {
-  tokenSpeed?: TokenSpeed
+export function TurnProgress({ activity, backgroundLabel, onBackground, waitDeadline, stalled, command, since }: {
   activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; stalled?: string | null
   /** 打开后台任务详情，只在显示 backgroundLabel 时可点。 */
   onBackground?: () => void
@@ -64,8 +63,6 @@ export function TurnProgress({ activity, backgroundLabel, onBackground, waitDead
   const paused = activity === 'input' || activity === 'pending'
   const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? backgroundLabel
   const runningCommand = message === undefined ? command : undefined
-  const output = !paused && !message && outputSpeedLabel(tokenSpeed)
-  const input = !paused && !message && inputSpeedLabel(tokenSpeed)
   return (
     <div className="qn-message-activity @container flex min-w-0 items-start gap-2 text-ui leading-6 text-qn-muted">
       <span aria-hidden="true" className="inline-flex h-[1lh] shrink-0 items-center"><ThinkingIndicator paused={paused} /></span>
@@ -79,8 +76,6 @@ export function TurnProgress({ activity, backgroundLabel, onBackground, waitDead
       {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
         data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
       {since !== undefined && !paused && <TurnElapsed since={since} />}
-      {output && <span className="hidden shrink-0 text-ui-sm tabular-nums @sm:inline">{output}</span>}
-      {input && !runningCommand && <span className="hidden shrink-0 text-ui-sm tabular-nums @2xl:inline">{input}</span>}
     </div>
   )
 }
@@ -297,9 +292,8 @@ export const WorkGroup = memo(function WorkGroup({
       summary={<>
         <span className="shrink-0">{workSummaryLabel(durationMs)}</span>
         {shown && <span className={cn('inline-flex', output && '@max-sm:hidden')}><WorkTimeBar time={shown} /></span>}
-        {output && <span className="ml-1 min-w-0 truncate text-ui-sm tabular-nums">
-          <span className="@max-sm:hidden">{output}</span>
-          <span className="@sm:hidden">{outputSpeedLabel(tokenSpeed, true)}</span>
+        {output && <span className="ml-1 min-w-0 truncate text-ui-sm tabular-nums" data-qn-tip={output} aria-label={output}>
+          {outputSpeedLabel(tokenSpeed, true)}
         </span>}
         {input && <span className="ml-2 hidden shrink-0 text-ui-sm tabular-nums @2xl:inline">{input}</span>}
       </>}

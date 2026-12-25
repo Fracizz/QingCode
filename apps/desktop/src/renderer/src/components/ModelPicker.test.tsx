@@ -2,12 +2,13 @@
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { contextSpeed } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
 import { useSettings } from '../features/settings/settingsStore'
 import { toModelOptions } from '../lib/models'
 import { overridesFor, threadPrefsKey, useModels } from '../store/models'
 import { ContextUsageDetails } from './ContextUsageDetails'
-import { ContextRing, ModelPicker, formatTokensPrecise } from './ModelPicker'
+import { ContextRing, ModelPicker } from './ModelPicker'
 
 const { session } = vi.hoisted(() => ({ session: { opened: true, rpc: { request: vi.fn() }, state: { threads: {} } } }))
 vi.mock('../store/codex', () => ({
@@ -34,7 +35,7 @@ it('无上下文窗口时仍显示 Claude 和 pi 的单轮统计', () => {
   const tokenUsage = { last: { totalTokens: 128 }, modelContextWindow: null, estimated: true, estimatedCostUsd: 0.012 }
   const html = renderToStaticMarkup(<ContextRing tokenUsage={tokenUsage} />)
   expect(html).toContain('查看最近一轮用量')
-  expect(html).toContain('128 tokens')
+  expect(html).toContain('0.13 K')
   expect(html).not.toMatch(/费用|\$0\.012/)
   expect(html).not.toContain('上下文已用')
   expect(html).toContain('<svg')
@@ -49,8 +50,19 @@ it('有窗口时在圆环内显示占用数值，悬浮卡列出已用/窗口和
   expect(html).toContain('aria-label="上下文已用 49%"')
   expect(html).toContain('<svg width="22" height="22"')
   expect(html).toContain('tabular-nums">49</span>')
-  expect(html).toContain('126.7k/258.4k')
+  expect(html).toContain('126.70 K / 258.40 K')
   expect(html).toContain('aria-valuenow="49"')
+})
+
+it('用量圆环悬浮卡只补充一行速度，不改变环心数字', () => {
+  const speed = contextSpeed({ id: 't', status: 'idle', activeTurnId: null, items: [], pendingApprovals: [], turns: [{
+    id: 'a', itemIds: [], startedAtMs: null, durationMs: null, tokenSpeed: { output: 130, generationMs: 3000 },
+  }] })
+  const host = document.createElement('div')
+  host.innerHTML = renderToStaticMarkup(<ContextRing tokenUsage={{ last: { totalTokens: 32 }, modelContextWindow: 100 }}
+    speed={speed} onClick={() => undefined} />)
+  expect(host.querySelector('button')?.textContent).toBe('32')
+  expect(host.querySelector('[data-tip]')?.textContent).toContain('最近一轮平均输出≈43.3 tok/s')
 })
 
 it.each([0, 100])('上下文占用为 %i%% 时保留环心读数', (percent) => {
@@ -77,19 +89,12 @@ it('会话用量详情以两位小数显示窗口和 token 分项，并展示工
     turns: [{ id: 'turn', itemIds: ['command'], startedAtMs: null, durationMs: null }],
   }} />)
   expect([...host.querySelectorAll('[aria-label="Tokens"] dd')].map((item) => item.textContent))
-    .toEqual(['112.57 k', '887.43 k', '1000.00 k'])
+    .toEqual(['112.57 K', '887.43 K', '1.00 M'])
   expect([...host.querySelectorAll('section:not([aria-label]) dd')].map((item) => item.textContent))
-    .toEqual(['112.57 k', '111.30 k', '1.27 k', '0.00 k'])
+    .toEqual(['112.57 K', '111.30 K', '1.27 K', '<0.01 K'])
   expect(host.querySelector('[aria-label="最近一轮工具调用"]')?.textContent).toContain('命令执行1')
   expect(host.textContent).toContain('最近上报明细')
   expect(host.textContent).not.toContain('使用建议')
-})
-
-it('详情数字保留一位小数', () => {
-  expect(formatTokensPrecise(950)).toBe('950')
-  expect(formatTokensPrecise(12_000)).toBe('12k')
-  expect(formatTokensPrecise(126_749)).toBe('126.7k')
-  expect(formatTokensPrecise(1_250_000)).toBe('1.3M')
 })
 
 it('pi 草稿自动显示模型，会话启动后立即重取模型', async () => {

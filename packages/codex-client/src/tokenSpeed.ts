@@ -1,6 +1,7 @@
 import { t } from '../../protocol/src/i18n'
 import type { TokenSpeed } from '../../protocol/src/tokenSpeed'
 import { asRecord } from './conversationPayload'
+import type { ThreadView } from './conversationState'
 import { formatStepDuration } from './stepTiming'
 
 export type { TokenSpeed }
@@ -39,17 +40,33 @@ export function inputSpeedLabel(speed?: TokenSpeed) {
   if (value) return t('首请求输入 {rate}', { rate: value })
 }
 
-export function tokenSpeedDetails(speed: TokenSpeed) {
+/** 新一轮还没有采样时不沿用上轮速度。等待审批和输入时保留平均值供查阅，隐藏实时读数。 */
+export function contextSpeed(thread?: ThreadView) {
+  if (!thread) return
+  const running = thread.status === 'running'
+  const turn = running ? thread.turns?.findLast(({ id }) => id === thread.activeTurnId) : thread.turns?.at(-1)
+  if (!turn?.tokenSpeed) return
+  const active = running && thread.activity !== 'pending' && thread.activity !== 'input'
+  const speed = active ? turn.tokenSpeed : { ...turn.tokenSpeed, liveRate: undefined }
+  const value = outputSpeedLabel(speed, true)
+  if (!value && !speed.firstMs) return
+  const title = !value ? t('生成速度') : speed.liveRate ? t('实时输出') : running ? t('本轮平均输出') : t('最近一轮平均输出')
+  return { title, value, active, sample: speed }
+}
+
+export function tokenSpeedDetails(speed: TokenSpeed, mode: 'work' | 'usage' = 'work') {
   const rows: { label: string; value: string }[] = []
   if (speed.firstMs) rows.push({ label: t('首个 Token 等待'), value: formatStepDuration(speed.firstMs) })
   if (speed.input && speed.cached !== undefined && speed.cached <= speed.input) {
-    rows.push({ label: t('首请求输入'), value: `${speed.input.toLocaleString('en-US')} tokens` })
+    if (mode === 'work') rows.push({ label: t('首请求输入'), value: `${speed.input.toLocaleString('en-US')} tokens` })
     rows.push({ label: t('缓存命中率'), value: `${(100 * speed.cached / speed.input).toFixed(1)}%` })
     const value = inputRate(speed)
     if (value) rows.push({ label: t('首请求输入吞吐量'), value })
   }
   if (speed.output && speed.generationMs) {
-    rows.push({ label: t('平均输出速度'), value: rate(speed.output * 1000 / speed.generationMs) })
+    // 用量面板的标题已显示平均值，只有实时读数占用标题时才另列平均值。
+    if (mode === 'work' || speed.liveRate) rows.push({ label: t('平均输出速度'), value: rate(speed.output * 1000 / speed.generationMs) })
+    if (mode === 'usage') return rows
     rows.push({ label: t('计入的输出'), value: `${speed.output.toLocaleString('en-US')} tokens` })
     rows.push({ label: t('采样时长'), value: formatStepDuration(speed.generationMs) })
     if (speed.samples) rows.push({ label: t('采样段数'), value: String(speed.samples) })

@@ -1,6 +1,6 @@
-import { useEffect, useId, useState, type ReactNode } from 'react'
-import { X } from 'lucide-react'
-import { AGENT_CAPABILITIES, contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type CodexRpcLike, type TerminalChatState, type ThreadView } from '@qn/codex-client'
+import { Children, useEffect, useId, useState, type ReactNode } from 'react'
+import { ChevronRight, X } from 'lucide-react'
+import { AGENT_CAPABILITIES, contextSpeed, contextUsageDetails, formatContextWindowTokens, formatTokenCount, t, tokenSpeedDetails, type AgentKind, type CodexRpcLike, type TerminalChatState, type ThreadView } from '@qn/codex-client'
 import { createUseContextBreakdown } from '@qn/codex-client/browser/context-breakdown'
 import { cn } from '../lib/cn'
 import { ContextBreakdownSection } from './ContextBreakdown'
@@ -23,14 +23,17 @@ export function ContextUsagePopover({ agent, thread, terminal, rpc, interactive 
 }) {
   const titleId = useId()
   const tokenUsage = terminal ? terminal.tokenUsage : thread?.tokenUsage
+  const speed = terminal ? undefined : contextSpeed(thread)
   return (
     <PopoverRoot open={open} onOpenChange={onOpenChange}>
+      {speed?.active && speed.value && <span className="hidden text-ui-sm tabular-nums text-qn-muted @min-[30rem]:inline"
+        data-qn-tip={speed.title} aria-label={`${speed.title} ${speed.value}`}>{speed.value}</span>}
       {interactive ? (
-        <PopoverTrigger asChild><ContextRing tokenUsage={tokenUsage} /></PopoverTrigger>
+        <PopoverTrigger asChild><ContextRing tokenUsage={tokenUsage} speed={speed} /></PopoverTrigger>
       ) : (
         <>
           {open && <PopoverAnchor asChild><span aria-hidden className="w-0 self-stretch" /></PopoverAnchor>}
-          <ContextRing tokenUsage={tokenUsage} />
+          <ContextRing tokenUsage={tokenUsage} speed={speed} />
         </>
       )}
       <PopoverContent
@@ -77,10 +80,27 @@ export function ContextCompactAction({ blocked, willQueue, compacting, onConfirm
   )
 }
 
+function UsageGroup({ title, value, children }: { title: string; value?: string; children?: ReactNode }) {
+  const heading = <>
+    <h3 className="font-medium">{title}</h3>
+    {value && <span className="ms-auto text-ui-xs tabular-nums text-qn-muted">{value}</span>}
+  </>
+  if (!Children.toArray(children).length) return <div className="flex items-baseline gap-2">{heading}</div>
+  return <details className="qn-details group/usage">
+    <summary className="flex min-h-6 list-none items-center gap-2 rounded-md hover:bg-qn-hover [&::-webkit-details-marker]:hidden">
+      {heading}
+      <ChevronRight size={14} aria-hidden className={cn('shrink-0 text-qn-muted transition-transform group-open/usage:rotate-90', !value && 'ms-auto')} />
+    </summary>
+    <div className="space-y-1 pt-1">{children}</div>
+  </details>
+}
+
 export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSource) {
   const sdkBreakdown = useContextBreakdown(AGENT_CAPABILITIES[agent].contextBreakdown && !terminal ? rpc : undefined, thread?.id, thread?.tokenUsage)
   const { overview, recent, session, tools, loadedTools, composition } = contextUsageDetails(terminal ? terminal.tokenUsage : thread?.tokenUsage, agent, thread, terminal)
   const breakdown = sdkBreakdown ?? composition
+  const speed = terminal ? undefined : contextSpeed(thread)
+  const speedRows = speed ? tokenSpeedDetails(speed.sample, 'usage') : []
   const percent = overview?.percent ?? 0
   return (
     <div className="space-y-2.5 text-ui-sm leading-[1.35]">
@@ -109,51 +129,55 @@ export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSourc
           </dl>
         </section>
       )}
+      {speed && <UsageGroup title={speed.title} value={speed.value}>
+        {speedRows.length > 0 && <dl className="space-y-1">
+          {speedRows.map(({ label, value }) => <div key={label} className="flex justify-between gap-2">
+            <dt className="text-qn-muted">{label}</dt>
+            <dd className="shrink-0 tabular-nums">{value}</dd>
+          </div>)}
+        </dl>}
+      </UsageGroup>}
       {breakdown && <ContextBreakdownSection breakdown={breakdown} />}
       {[recent, session].map((usage) => usage && (
-        <section className="space-y-1" key={usage.title}>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <h3 className="font-medium">{usage.title}</h3>
-            {usage.tokens !== null && <span className="text-ui-xs tabular-nums text-qn-muted">{formatTokenCount(usage.tokens)} tokens</span>}
-          </div>
-          {usage.rows.length > 0 && (
-            <dl className="space-y-0.5">
-              {usage.rows.map(({ label, count, included }) => (
-                <div key={label} className={cn('flex justify-between gap-3', included && 'pl-3 text-ui-xs text-qn-muted')}>
-                  <dt>{label}</dt>
-                  <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {usage.cacheRate && <p className="flex justify-between text-ui-xs tabular-nums text-qn-muted">
-            <span>{t('缓存命中率')}</span><span>{usage.cacheRate}</span>
-          </p>}
-          {usage.estimatedCost && (
-            <p className="text-ui-xs text-qn-muted">{t('估算费用 {cost}', { cost: usage.estimatedCost })}</p>
-          )}
+        <section key={usage.title}>
+          <UsageGroup title={usage.title} value={usage.tokens !== null ? formatContextWindowTokens(usage.tokens) : undefined}>
+            {usage.rows.length > 0 && (
+              <dl className="space-y-0.5">
+                {usage.rows.map(({ label, count, included }) => (
+                  <div key={label} className={cn('flex justify-between gap-3', included && 'pl-3 text-ui-xs text-qn-muted')}>
+                    <dt>{label}</dt>
+                    <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {usage.cacheRate && <p className="flex justify-between text-ui-xs tabular-nums text-qn-muted">
+              <span>{t('缓存命中率')}</span><span>{usage.cacheRate}</span>
+            </p>}
+            {usage.estimatedCost && (
+              <p className="text-ui-xs text-qn-muted">{t('估算费用 {cost}', { cost: usage.estimatedCost })}</p>
+            )}
+          </UsageGroup>
         </section>
       ))}
       {tools && (
-        <section className="space-y-1" aria-label={tools.title}>
-          <div className="flex items-baseline justify-between gap-3 font-medium">
-            <h3>{tools.title}</h3>
-            <span className="tabular-nums">{formatTokenCount(tools.total)}</span>
-          </div>
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5 rounded-lg bg-qn-inset px-2.5 py-1.5">
-            {tools.rows.map(({ label, count }, index) => (
-              <div key={`${label}-${index}`} className="flex min-w-0 items-baseline justify-between gap-2">
-                <dt className="line-clamp-2 min-w-0 wrap-anywhere text-qn-muted" data-qn-tip={label}>{label}</dt>
-                <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
-              </div>
-            ))}
-          </dl>
+        <section aria-label={tools.title}>
+          <UsageGroup title={tools.title} value={formatTokenCount(tools.total)}>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-0.5 rounded-lg bg-qn-inset px-2.5 py-1.5">
+              {tools.rows.map(({ label, count }, index) => (
+                <div key={`${label}-${index}`} className="flex min-w-0 items-baseline justify-between gap-2">
+                  <dt className="line-clamp-2 min-w-0 wrap-anywhere text-qn-muted" data-qn-tip={label}>{label}</dt>
+                  <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
+                </div>
+              ))}
+            </dl>
+          </UsageGroup>
         </section>
       )}
       {loadedTools !== null && <p className="flex justify-between text-ui-xs tabular-nums text-qn-muted">
         <span>{t('已加载记录中的工具调用')}</span><span>{formatTokenCount(loadedTools)}</span>
       </p>}
-      {!overview && !breakdown && !recent && !session && !tools && !loadedTools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
+      {!speed && !overview && !breakdown && !recent && !session && !tools && !loadedTools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
     </div>
   )
 }

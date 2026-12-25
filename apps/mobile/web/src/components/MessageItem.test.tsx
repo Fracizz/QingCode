@@ -874,7 +874,7 @@ it('回复里目录清单下的文件和嵌套路径都按该目录打开', asyn
   }
 })
 
-it('点按手机工作摘要查看输入估算，收起时只显示平均输出', async () => {
+it('手机工作摘要只显示输出速率数值和单位，点按查看输入和输出明细', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -884,10 +884,12 @@ it('点按手机工作摘要查看输入估算，收起时只显示平均输出'
       tokenSpeed: { firstMs: 1000, input: 1200, cached: 1000, output: 240, generationMs: 3000, samples: 1 },
     }} />))
     const summary = host.querySelector('summary')!
-    expect(summary.textContent).toContain('平均输出 ≈80.0 tok/s')
+    expect(summary.textContent).toContain('≈80.0 tok/s')
+    expect(summary.textContent).not.toContain('平均输出')
     expect(host.textContent).not.toContain('首请求输入')
     await toggle(summary)
     expect(host.querySelector('dl')?.textContent).toContain('首请求输入吞吐量≈200.0 tok/s')
+    expect(host.querySelector('dl')?.textContent).toContain('平均输出速度≈80.0 tok/s')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

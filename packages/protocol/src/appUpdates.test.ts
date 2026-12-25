@@ -120,3 +120,13 @@ it('同版本精确选择 Windows 安装类型，缺少对应安装包时不切�
   expect(await findAppUpdate('0.0.4', 'windows-offline', async () => [release(version, standard)], '')).toBeNull()
   expect(await findAppUpdate('0.0.4', 'windows', async () => [release(version, offline)], '')).toBeNull()
 })
+
+it('本地测试用集成版也只查询 GitHub 正式版', async () => {
+  const read = vi.fn(async () => [
+    release('0.0.6-beta.2', platformAsset('0.0.6-beta.2', 'x64-offline.exe')),
+    release('0.0.5', platformAsset('0.0.5', 'x64-offline.exe')),
+  ])
+  const update = await findAppUpdate('0.0.4-beta.1', 'windows-offline', read, 'qingcode/next')
+  expect(read).toHaveBeenCalledExactlyOnceWith(github)
+  expect(update).toMatchObject({ version: '0.0.5', assets: [{ source: 'GitHub' }] })
+})

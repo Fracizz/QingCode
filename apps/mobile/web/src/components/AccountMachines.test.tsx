@@ -9,6 +9,7 @@ import { useApp } from '../store'
 import type { Connection } from '../types'
 import { useWorkspace } from '../workspace'
 import { AccountMachines, MachineSwitcher } from './AccountMachines'
+import { ConnectionsPage } from './ConnectionPages'
 
 const conn = (id: string, name: string, host: string): Connection => ({
   id, name, host, port: 38500, fp: id.repeat(64).slice(0, 64), token: '', desktopName: name, createdAt: 0, accountNode: `node-${id}`,
@@ -42,6 +43,7 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers()
   await act(() => root.unmount())
+  localStorage.removeItem('qn.mobile.accountMachinesCollapsed')
   host.remove()
   useApp.setState(app, true)
   useAccount.setState(account, true)
@@ -53,6 +55,65 @@ afterEach(async () => {
 const card = (name: string) => host.querySelector(`section[aria-label="${name}"]`)!
 const wire = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-state')
 const flow = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-flow')
+const arrow = (name: string) => card(name).querySelector('.qn-connection-status .qn-flow-label svg')?.classList.contains('lucide-arrow-right')
+
+it('连接页把在线数放到设备标题，收起时仍更新，重新进入记住选择', async () => {
+  gateway.rpc = vi.fn(async () => ({ chatActive: false })) as Gateway['rpc']
+  const { accountNode, ...paired } = work
+  const other = { ...paired, id: 'other', name: '单独电脑' }
+  useApp.setState({
+    booting: false, mock: false, refreshStatuses: vi.fn(),
+    connections: [{ ...paired, id: 'p', linkedNode: accountNode! }, work, server, mac, other],
+    connectionStatus: { p: 'online', a: 'online', c: 'offline', other: 'online' },
+  })
+  await act(() => root.render(<ConnectionsPage />))
+  const toggle = () => host.querySelector<HTMLButtonElement>('h2 button')!
+  const panel = () => document.getElementById(toggle().getAttribute('aria-controls')!)!
+  const header = host.querySelector('header')!
+  expect(header.textContent).toBe('QingCode')
+  expect(header.querySelector('h1')!.parentElement!.querySelector('[aria-label="刷新连接"]')).toBeTruthy()
+  expect(toggle().textContent).toContain('2/3 在线')
+  expect(toggle().getAttribute('aria-expanded')).toBe('true')
+  expect(panel().querySelectorAll('.qn-machine')).toHaveLength(3)
+  await act(() => toggle().click())
+  expect(toggle().getAttribute('aria-expanded')).toBe('false')
+  expect(panel().hasAttribute('inert')).toBe(true)
+  expect(panel().textContent).not.toContain('单独电脑')
+  expect(host.textContent).toContain('单独电脑')
+  await act(() => useApp.setState({ activeId: null, eventsConnected: false, connectionStatus: {} }))
+  expect(toggle().textContent).toContain('0/3 在线')
+  await act(() => root.render(null))
+  await act(() => root.render(<ConnectionsPage />))
+  expect(toggle().getAttribute('aria-expanded')).toBe('false')
+  await act(() => toggle().click())
+  expect(panel().hasAttribute('inert')).toBe(false)
+  expect(toggle().getAttribute('aria-expanded')).toBe('true')
+})
+
+it('收起后暂停查询卡片的对话活动，展开后重新查询', async () => {
+  vi.useFakeTimers()
+  const read = vi.fn(async () => ({ chatActive: false }))
+  gateway.rpc = read as Gateway['rpc']
+  await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
+  expect(read).toHaveBeenCalledTimes(2)
+  const toggle = host.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+  await act(() => toggle.click())
+  read.mockClear()
+  await act(() => vi.advanceTimersByTimeAsync(8000))
+  expect(read).not.toHaveBeenCalled()
+  await act(() => toggle.click())
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('没有设备时不显示折叠箭头，账户移除提示始终可见', async () => {
+  localStorage.setItem('qn.mobile.accountMachinesCollapsed', '1')
+  useApp.setState({ connections: [] })
+  await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
+  expect(host.querySelector('[aria-expanded]')).toBeNull()
+  expect(host.textContent).toContain('账户里还没有设备')
+  await act(() => useAccount.setState({ removed: true }))
+  expect(host.textContent).toContain('这台手机已被移出账户')
+})
 
 it('两台同时回复，发送只改变对应分支，完成后当前连接呼吸、其他在线机器静止', async () => {
   vi.useFakeTimers()
@@ -62,15 +123,20 @@ it('两台同时回复，发送只改变对应分支，完成后当前连接呼�
   await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
   expect(read.mock.calls.map(([conn]) => conn.id)).toEqual([work.id, server.id])
   expect([flow('工作电脑'), flow('开发机'), flow('家里的 Mac')]).toEqual(['reply', 'reply', null])
-  expect(card('工作电脑').textContent).toContain('对话中')
+  expect([arrow('工作电脑'), arrow('开发机'), arrow('家里的 Mac')]).toEqual([false, false, undefined])
+  expect(card('工作电脑').textContent).toContain('回复中')
+  expect(host.querySelectorAll('.qn-wire .qn-device-head')).toHaveLength(2)
   await act(() => noteDeviceSend('mobile.turn.start', {}, server.id))
   expect([flow('工作电脑'), flow('开发机')]).toEqual(['reply', 'send'])
+  expect([arrow('工作电脑'), arrow('开发机')]).toEqual([false, true])
   expect(card('开发机').textContent).toContain('发送中')
   await act(() => vi.advanceTimersByTimeAsync(2500))
   expect(flow('开发机')).toBe('reply')
+  expect(arrow('开发机')).toBe(false)
   busy.clear()
   await act(() => vi.advanceTimersByTimeAsync(2000))
   expect([flow('工作电脑'), flow('开发机')]).toEqual([null, 'idle'])
+  expect(host.querySelector('.qn-flow-label, .qn-device-head')).toBeNull()
   await act(() => useApp.setState({ eventsConnected: false }))
   expect(flow('开发机')).toBe('idle')
   expect(wire('开发机')).toBe('connecting')

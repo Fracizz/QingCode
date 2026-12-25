@@ -83,6 +83,34 @@ describe('retryDelay', () => {
 })
 
 describe('TargetManager', () => {
+  it.each(['tls', 'hub'])('%s 连接就绪后自动发送签名清单，不需要 SSH', async (route) => {
+    const resourcesPath = await mkdtemp(join(tmpdir(), 'qn-direct-update-'))
+    const dir = join(resourcesPath, 'server')
+    await mkdir(dir)
+    const info = { version: '1.1.0', runtimeVersion: '1.1.0+abcdef012345', sha256: 'a'.repeat(64) }
+    const manifest = JSON.stringify({ payload: JSON.stringify(info), signature: 'test' })
+    await writeFile(join(dir, 'qn-server.json'), JSON.stringify(info))
+    await writeFile(join(dir, 'qn-server-update.json'), manifest)
+    const direct = Object.assign(new FakeLink(), { viaDirect: true as const, server: { pid: 1, version: '1.0.0' } })
+    const request = vi.spyOn(direct, 'request').mockResolvedValue({ status: 'queued' })
+    const createSsh = vi.fn()
+    const { manager } = harness(undefined, {
+      resourcesPath, createSsh, createDirect: async () => direct, nodeAuth: async () => 'login',
+    })
+    try {
+      await manager.connect({
+        kind: 'direct', id: route, name: route, host: 'localhost', port: 1234, fingerprint: 'a'.repeat(64),
+        ...(route === 'hub' ? { node: { memberId: 'test' } } : {}),
+      }, route === 'tls' ? { token: 'test' } : {})
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith('server.update', { manifest }, expect.any(Number)))
+      expect(manager.getState(route)).toBe('ready')
+      expect(createSsh).not.toHaveBeenCalled()
+    } finally {
+      manager.shutdown()
+      await rm(resourcesPath, { recursive: true, force: true })
+    }
+  })
+
   it('使用目标的 SSH 连接打开预览，主动关闭与断线都会释放转发', async () => {
     const openBrowserPreview = vi.fn<OpenSshPreview>().mockResolvedValue(12000)
     const { manager, hooks, emitted } = harness(() => Object.assign(new FakeLink(), { openBrowserPreview }))

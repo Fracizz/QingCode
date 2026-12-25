@@ -3,14 +3,27 @@ import { createWriteStream } from 'node:fs'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream } from 'node:stream/web'
+import { isUpdateDownloadHost } from '../../../../packages/protocol/src/appUpdates'
 
 const maxDownloadBytes = 128 * 1024 * 1024
 
 export async function request(url: string, signal: AbortSignal): Promise<Response> {
   try {
-    const response = await fetch(url, { signal, redirect: 'error' })
-    if (response.ok) return response
-    await response.body?.cancel()
+    // 官方直链不跳转。GitHub Release 需要跳转到附件域名，逐跳核对来源。
+    const github = url.startsWith('https://github.com/')
+    for (let hop = 0; hop <= 5; hop++) {
+      if (github) {
+        const endpoint = new URL(url)
+        if (endpoint.protocol !== 'https:' || endpoint.port || endpoint.username || endpoint.password ||
+            !isUpdateDownloadHost(endpoint.hostname, 'GitHub')) break
+      }
+      const response = await fetch(url, { signal, redirect: github ? 'manual' : 'error' })
+      if (response.ok) return response
+      await response.body?.cancel()
+      const location = response.headers.get('location')
+      if (!github || response.status < 300 || response.status >= 400 || !location) break
+      url = new URL(location, url).href
+    }
   } catch {
     signal.throwIfAborted()
   }

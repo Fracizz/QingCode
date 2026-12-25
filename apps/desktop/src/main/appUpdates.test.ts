@@ -22,14 +22,15 @@ vi.mock('electron', () => ({
 }))
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }))
 
-it('启动检查只读取元数据，验证下载后才允许覆盖安装并重启', async () => {
+it.each(['standard', 'offline'])('%s 启动检查只读取对应安装类型，验证下载后才允许覆盖安装并重启', async (variant) => {
+  vi.clearAllMocks()
   const directory = await mkdtemp(join(tmpdir(), 'qn-update-test-'))
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   Object.defineProperty(process, 'platform', { value: 'win32' })
   mocks.getPath.mockReturnValue(directory)
-  await writeFile(join(directory, 'package.json'), JSON.stringify({ qnPackageVariant: 'standard' }))
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ qnPackageVariant: variant }))
   const version = '0.0.4'
-  const name = `QingCode-Next-${version}-x64.exe`
+  const name = `QingCode-Next-${version}-x64${variant === 'offline' ? '-offline' : ''}.exe`
   const payload = Buffer.from('matching installer')
   const digest = createHash('sha256').update(payload).digest('hex')
   let packageBytes = Buffer.from('invalid  installer')
@@ -70,10 +71,10 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
     expect(await concurrent).toMatchObject({ version })
     expect(mocks.request.mock.calls.map(([request]) => request.url)).toEqual([
       'https://api.github.com/repos/Fracizz/QingCode/releases?per_page=100',
-      'https://gitee.com/api/v5/repos/FrancizTest_admin/qing-code/releases?per_page=100',
+      ...(variant === 'offline' ? [] : ['https://gitee.com/api/v5/repos/FrancizTest_admin/qing-code/releases?per_page=100']),
     ])
     expect(await invoke('updates:check')).toMatchObject({ version })
-    expect(mocks.request).toHaveBeenCalledTimes(4)
+    expect(mocks.request).toHaveBeenCalledTimes(variant === 'offline' ? 2 : 4)
     expect(await invoke('updates:install', version)).toBe('unavailable')
     await expect(invoke('updates:download', version, 'GitHub')).rejects.toThrow('integrity')
     expect(mocks.spawn).not.toHaveBeenCalled()
@@ -111,7 +112,7 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
   }
 })
 
-it('离线版按顺序合并 Gitee 离线安装包分片，校验不通过时无法安装', async () => {
+it('标准版按顺序合并 Gitee 安装包分片，校验不通过时无法安装', async () => {
   vi.resetModules()
   vi.clearAllMocks()
   vi.stubGlobal('__QN_GITEE_RELEASE_REPOSITORY__', 'qingcode/next')
@@ -120,10 +121,10 @@ it('离线版按顺序合并 Gitee 离线安装包分片，校验不通过时无
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   Object.defineProperty(process, 'platform', { value: 'win32' })
   mocks.getPath.mockReturnValue(directory)
-  await writeFile(join(directory, 'package.json'), JSON.stringify({ qnPackageVariant: 'offline' }))
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ qnPackageVariant: 'standard' }))
 
   const version = '0.0.4'
-  const name = `QingCode-Next-${version}-x64-offline.exe`
+  const name = `QingCode-Next-${version}-x64.exe`
   const base = `https://gitee.com/qingcode/next/releases/download/next-v${version}/`
   const first = Buffer.from('installer ')
   const second = Buffer.from('content')

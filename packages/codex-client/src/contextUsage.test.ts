@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { contextUsage, contextUsageDetails, estimatedTurnUsage } from './contextUsage'
+import { contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextWindowTokens } from './contextUsage'
 import type { ItemView, ThreadView } from './conversation'
 import { describeSubagentItem } from './subagents'
 
 describe('上下文占用', () => {
+  it('对话用量从 K 起步，概览、分项和累计数使用相同单位规则', () => {
+    expect([0, 3, 5, 128, 61_040, 786_067, 1_000_000, 1_250_000_000].map(formatContextWindowTokens))
+      .toEqual(['0.00 K', '<0.01 K', '0.01 K', '0.13 K', '61.04 K', '786.07 K', '1.00 M', '1.25 B'])
+  })
+
   it('使用最近一轮 token 数，百分比上限为 100', () => {
     expect(contextUsage({ modelContextWindow: 100, last: { totalTokens: 25 }, total: { totalTokens: 500 } })).toEqual({ percent: 25, used: 25, window: 100 })
     expect(contextUsage({ modelContextWindow: 100, last: { totalTokens: 500 } })?.percent).toBe(100)

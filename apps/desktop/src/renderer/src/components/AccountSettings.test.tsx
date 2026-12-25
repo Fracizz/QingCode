@@ -448,6 +448,7 @@ it('关系图只画真实存在的连接，并写明线路', async () => {
   await render()
   const graph = host.querySelector('[aria-label="连接关系"]')!
   expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(2)
+  expect(graph.querySelector('.qn-flow-label, .qn-device-head')).toBeNull()
   // 电脑既是客户端又是节点，只显示一次，列表里也不重复。
   expect([...graph.querySelectorAll('.qn-graph-node .text-ui')].map((item) => item.textContent)).toEqual(['Pixel', 'PC（本机）', 'NAS'])
   expect(rows().map((item) => item.querySelector('.text-ui')?.textContent)).toEqual(['PC（本机）', 'NAS', 'Pixel'])
@@ -470,14 +471,45 @@ it('多台设备分别显示收发，当前电脑只查询已连接目标，第�
   others['server.req'] = { chatActive: true }
   await render()
   const flow = () => [...host.querySelectorAll('.qn-graph-link')].map((line) => line.getAttribute('data-flow'))
+  const labels = () => [...host.querySelectorAll('.qn-graph-node .qn-flow-label')].map((label) =>
+    [label.querySelector('svg')?.classList.contains('lucide-arrow-right'), label.textContent])
   expect(flow()).toEqual(['reply', 'reply'])
+  expect(labels()).toEqual([[false, '回复中'], [false, '回复中']])
   expect(calls('server.req')).toEqual([{ targetId: 't1', method: 'codex.status', params: { agent: 'codex', chatActivity: 'all' } }])
   vi.useFakeTimers()
   try {
     await act(() => noteDeviceSend('codex.send', { targetId: 't1', msg: { method: 'turn/start' } }))
     expect(flow()).toEqual(['send', 'reply'])
+    expect(labels()).toEqual([[true, '发送中'], [false, '回复中']])
     await act(() => vi.advanceTimersByTimeAsync(2500))
     expect(flow()).toEqual(['reply', 'reply'])
+    expect(labels()).toEqual([[false, '回复中'], [false, '回复中']])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('同一目标只查一次，本机发送时只点亮本机线路，断开后恢复其他客户端的状态', async () => {
+  const [pc, nas] = ready.machines as [AccountStatus['machines'][number], AccountStatus['machines'][number]]
+  const remote = { ...nas, online: true, links: [{ memberId: 'p', via: 'hub' as const }] }
+  account = {
+    ...ready, clients: [...ready.clients, phoneClient],
+    machines: [pc, { ...remote, links: [...remote.links, { memberId: 'me', via: 'ssh' }] }],
+  }
+  others['server.req'] = { chatActive: true }
+  await render()
+  expect(calls('server.req')).toHaveLength(1)
+  vi.useFakeTimers()
+  try {
+    await act(() => noteDeviceSend('codex.send', { targetId: 't1', msg: { method: 'turn/start' } }))
+    const graph = host.querySelector('.qn-graph')!
+    expect(graph.querySelector('[data-kind="hub"]')?.getAttribute('data-flow')).toBe('idle')
+    expect(graph.querySelector('[data-kind="local"]')?.getAttribute('data-flow')).toBe('send')
+    expect(graph.querySelectorAll('.qn-flow-label')).toHaveLength(1)
+    await act(async () => changed!({ ...account, machines: [pc, remote] }))
+    expect(graph.querySelector('.qn-flow-label')).toBeNull()
+    expect(graph.textContent).toContain('已连 1 台设备')
+    await act(() => vi.advanceTimersByTimeAsync(2500))
   } finally {
     vi.useRealTimers()
   }

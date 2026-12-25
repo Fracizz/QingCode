@@ -173,6 +173,14 @@ export default {
   '直连不可用（{reason}），改用 SSH': 'Direct connection unavailable ({reason}); switching to SSH',
   '直连不可用（{directReason}），SSH 也失败（{sshReason}）':
     'Direct connection unavailable ({directReason}); SSH also failed ({sshReason})',
+  '远端 Server 更新未完成，稍后重试': 'Remote Server update pending. Retrying later.',
+  'Server 已准备更新，等待空闲切换': 'Server update ready. Waiting for idle time.',
+  '新版 Server 启动失败，已恢复旧版': 'The new Server failed to start. The previous version was restored.',
+  '该版本无法自动更新 Server，请通过本机或 SSH 更新一次': 'Update the Server once locally or over SSH to enable automatic updates.',
+  '仅支持已授权的直连更新': 'Updates require an authorized direct connection.',
+  'Server 更新包校验或暂存失败': 'Could not verify or stage the Server update.',
+  'Server 更新启动失败，保留当前版本': 'Could not start the Server update. Keeping the current version.',
+  'Server 正在准备其他更新': 'The Server is preparing another update.',
   '远端 Server 更新未完成（{reason}）': 'The remote Server update did not finish ({reason})',
 
   // 本机 daemon

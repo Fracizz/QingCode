@@ -115,3 +115,46 @@ it('区分共享库、版本和执行权限问题', () => {
   expect(runtimeFailure('GLIBC_2.28 not found')).toContain('版本过低')
   expect(runtimeFailure('Permission denied')).toContain('noexec')
 })
+
+it('Windows x64 先取 GitHub 按 Node 版本归档的 ZIP，校验后直接复用电脑缓存', async () => {
+  root = await mkdtemp(join(tmpdir(), 'qn-win-cache-'))
+  const asset = (await findRuntimeCandidate(root, { ...linux, os: 'Windows', arch: 'AMD64' }))!
+  expect(asset.mirrorUrl).toBe('https://github.com/Fracizz/QingCode/releases/download/node-runtime-v24.22.3/node-v24.22.3-win-x64.zip')
+  expect(asset.archiveSha256).toBe('e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f')
+  const redirected = 'https://release-assets.githubusercontent.com/asset'
+  const fetch = vi.fn(async (url: string) => url === asset.mirrorUrl ? Response.redirect(redirected) : new Response('archive'))
+  vi.stubGlobal('fetch', fetch)
+  const fixture = { ...asset, archiveSha256: sample.archiveSha256 }
+  const file = await runtimeFile(fixture, root, vi.fn())
+  expect(await runtimeFile(fixture, root, vi.fn())).toBe(file)
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([asset.mirrorUrl, redirected])
+})
+
+it.each(['missing', 'corrupt', 'redirect'])('归档不可用时回退官网，始终校验同一摘要（%s）', async (failure) => {
+  root = await mkdtemp(join(tmpdir(), 'qn-fallback-'))
+  const mirrorUrl = 'https://github.com/Fracizz/QingCode/releases/download/node-runtime-v24.0.0/node-test.tar.gz'
+  const fetch = vi.fn(async (url: string) => {
+    if (url === sample.url) return new Response('archive')
+    if (failure === 'missing') return new Response(null, { status: 404 })
+    if (failure === 'redirect') return Response.redirect('https://not-github.invalid/package')
+    return new Response('corrupt-archive')
+  })
+  vi.stubGlobal('fetch', fetch)
+  const file = await runtimeFile({ ...sample, mirrorUrl }, root, vi.fn())
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([mirrorUrl, sample.url])
+  expect(await readFile(file, 'utf8')).toBe('archive')
+})
+
+it('取消归档下载时不会继续请求官网', async () => {
+  root = await mkdtemp(join(tmpdir(), 'qn-mirror-abort-'))
+  const controller = new AbortController()
+  const fetch = vi.fn(async () => {
+    controller.abort()
+    throw controller.signal.reason
+  })
+  vi.stubGlobal('fetch', fetch)
+  const asset = { ...sample, mirrorUrl: 'https://github.com/Fracizz/QingCode/releases/download/node-runtime-v24.0.0/node-test.tar.gz' }
+  await expect(runtimeFile(asset, root, vi.fn(), controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(await readdir(join(root, 'node-runtime'))).toEqual([])
+})

@@ -74,7 +74,7 @@ export function WorkGroup({ work, onQuote }: { work: WorkGroupEntry; onQuote: (t
       <summary className="qn-tool-row max-w-full flex-wrap">
         <span>{workSummaryLabel(work.durationMs)}</span>
         <ChevronDown size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
-        {output && <span className="text-xs tabular-nums">{output}</span>}
+        {output && <span className="text-xs tabular-nums" aria-label={output}>{outputSpeedLabel(work.tokenSpeed, true)}</span>}
         {work.reply?.completedAtMs !== undefined && <ReplyTime completedAtMs={work.reply.completedAtMs} inline />}
       </summary>
     }>

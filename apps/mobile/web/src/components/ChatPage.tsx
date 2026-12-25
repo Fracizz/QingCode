@@ -746,7 +746,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </ChatReadingArea>}
         status={progress && <RunStrip key={`run:${chatKey}:${view?.activeTurnId}`} text={progress} command={runningCommand(items, activeItemIds)}
           since={turnStartMs(activeTurn)}
-          tokenSpeed={view?.activity === 'pending' || view?.activity === 'input' ? undefined : activeTurn?.tokenSpeed}
           onOpen={progressSheet && (() => changeDockSheet(progressSheet))}
           openLabel={progressSheet === 'tasks' ? t('后台任务') : progressSheet === 'subagents' ? t('子代理') : undefined} />}
         queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />}

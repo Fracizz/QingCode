@@ -184,6 +184,12 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   'agent.updates': { params: AgentUpdatesParams; result: AgentUpdatesResult }
   /** 用户确认后在目标机执行官方升级命令（白名单），以升级后的版本判定成败；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.update': { params: AgentUpdateParams; result: AgentUpdateResult }
+  /** 直连只提交官方签名的更新。目标机无法下载时，电脑经同一连接中转 Brotli 包。 */
+  'server.update': {
+    params: { manifest: string; archive?: string; runtime?: { offset: number; data: string; last: boolean; gzip: boolean } }
+    result: { status: 'current' | 'queued' | 'relay' | 'busy' | 'disabled' | 'cooldown' | 'incompatible' }
+      | { status: 'runtime'; platform: string; sha256: string; offset: number }
+  }
   'server.awaitIdle': { params: void; result: Record<string, never> }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
   /** Agent 经 `qn notify` 请求提醒用户；daemon 广播 evt `ui.notify`。 */

@@ -1,6 +1,6 @@
 import { parseAccountInvite, t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
-import { Check, ChevronDown, ChevronRight, Ellipsis, LogOut, Server, Smartphone, UserRound } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Ellipsis, LogOut, Server, Smartphone, UserRound } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { joinAccount, leaveAccount } from '../account'
 import { useAccount } from '../accountState'
 import { getGateway } from '../client'
@@ -14,6 +14,7 @@ import type { Connection } from '../types'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
 
 const SLOW_LATENCY_MS = 300
+const collapsedKey = 'qn.mobile.accountMachinesCollapsed'
 
 /** 手机到当前机器实际走的线路。事件流建立后才有结论。 */
 function useRoute(conn: Connection | undefined): 'direct' | 'hub' | null {
@@ -53,14 +54,15 @@ function MachineWire({ state, flow, passing, last }: {
 }) {
   const wire = useRef<HTMLSpanElement>(null)
   const [start, setStart] = useState(0)
+  const path = `M14 ${start}V34Q14 44 24 44H28`
   const animated = flow !== 'idle' || state === 'direct' || state === 'hub' || state === 'connecting'
   useLayoutEffect(() => {
     const line = wire.current
     const card = line?.parentElement
     const list = card?.parentElement
-    const phone = list?.querySelector<HTMLElement>('.qn-machines-root')
-    if (!animated || !line || !card || !list || !phone) return
-    const measure = () => setStart(phone.offsetTop + phone.offsetHeight - card.offsetTop - line.offsetTop)
+    if (!animated || !line || !card || !list) return
+    // 列表顶边与手机图标底边对齐，折叠动画只改变外层可见高度。
+    const measure = () => setStart(-card.offsetTop - line.offsetTop)
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
@@ -72,7 +74,8 @@ function MachineWire({ state, flow, passing, last }: {
       {!last && <i className="qn-wire-trunk" />}
       <svg width="28" height="46" data-state={state} data-flow={animated ? flow : undefined}>
         <path d="M14 0V34Q14 44 24 44H28" />
-        {animated && <path d={`M14 ${start}V34Q14 44 24 44H28`} className="qn-device-flow" />}
+        {animated && <path d={path} pathLength={100} className="qn-device-flow" />}
+        {flow !== 'idle' && <path d={path} pathLength={100} className="qn-device-flow qn-device-head" />}
       </svg>
       {passing && <i className="qn-wire-trunk" data-state={passing} />}
     </span>
@@ -92,8 +95,8 @@ export function Latency({ ms }: { ms: number }) {
 type MachineView = { tone: 'ok' | 'warn' | 'danger' | 'muted'; label: string; online: boolean }
 
 /** 顶层机器卡片：只显示名称、状态和线路，点卡片进工作台，项目在那里查看。 */
-function MachineCard({ device, passing, last, onMenu }: {
-  device: Device; passing: LiveRoute | null; last: boolean; onMenu: (id: string) => void
+function MachineCard({ device, passing, last, expanded, onMenu }: {
+  device: Device; passing: LiveRoute | null; last: boolean; expanded: boolean; onMenu: (id: string) => void
 }) {
   const conn = useDeviceRoute(device)
   const paired = device.routes.find((item) => !item.accountNode)
@@ -113,7 +116,8 @@ function MachineCard({ device, passing, last, onMenu }: {
         : probe === 'online' ? { tone: 'ok', label: t('在线'), online: true }
           : probe === 'offline' || probe === 'mismatch' ? { tone: 'muted', label: t('离线'), online: false }
             : { tone: 'warn', label: t('检测中…'), online: false }
-  const flow = useMachineFlow(conn, view.online)
+  const flow = useMachineFlow(conn, expanded && view.online)
+  const Arrow = flow === 'send' ? ArrowRight : ArrowLeft
   return (
     <section className="qn-machine" aria-label={device.name}>
       <MachineWire state={route ?? (connecting ? 'connecting' : view.online ? 'online' : 'offline')} flow={flow} passing={passing} last={last} />
@@ -126,7 +130,12 @@ function MachineCard({ device, passing, last, onMenu }: {
               <Badge tone={view.tone}>{view.label}</Badge>
               {route && <span className="text-[11px] text-qn-muted">{route === 'hub' ? t('经 Hub') : t('直连')}</span>}
               {view.online && latency != null && <Latency ms={latency} />}
-              {flow !== 'idle' && <span className="text-[11px] text-qn-accent">{flow === 'send' ? t('发送中') : t('对话中')}</span>}
+              {flow !== 'idle' && (
+                <span className="qn-flow-label text-[11px] text-qn-accent">
+                  <Arrow size={12} strokeWidth={2.5} aria-hidden />
+                  {flow === 'send' ? t('发送中') : t('回复中')}
+                </span>
+              )}
             </span>
           </span>
         </button>
@@ -139,8 +148,19 @@ function MachineCard({ device, passing, last, onMenu }: {
 }
 
 export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => void }) {
+  const panelId = useId()
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(collapsedKey) === '1' } catch { return false }
+  })
+  const toggle = () => {
+    setCollapsed(!collapsed)
+    try { localStorage.setItem(collapsedKey, collapsed ? '0' : '1') } catch { /* 存储不可用时仍可在当前页折叠。 */ }
+  }
   const activeId = useApp((s) => s.activeId)
   const machines = useDevices().filter((device) => device.node)
+  const online = useApp((s) => machines.filter((device) => device.routes.some((conn) =>
+    !s.needsRepair[conn.id] && !s.connectionVersionErrors[conn.id] &&
+    (conn.id === s.activeId && gatewayAvailable(s) || s.connectionStatus[conn.id] === 'online'))).length)
   const joined = useAccount((s) => s.accountId !== null)
   const removed = useAccount((s) => s.removed)
   const current = machines.findIndex((device) => device.routes.some((conn) => conn.id === activeId))
@@ -149,16 +169,30 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
   const connecting = useConnecting(active?.id ?? '')
   if (!joined) return null
   const live = route ?? (connecting ? 'connecting' : null)
+  const hasMachines = machines.length > 0
   return (
-    <div className="qn-machines">
-      <div className="qn-machines-root">
-        <span data-state={live ?? undefined}><Smartphone size={16} aria-hidden /></span>
-        <h2 className="qn-machines-title">{t('我的设备')}</h2>
-      </div>
+    <div className="qn-machines-group">
+      <h2>
+        <button type="button" className="qn-machines-root qn-pressable" disabled={!hasMachines}
+          aria-expanded={hasMachines ? !collapsed : undefined} aria-controls={hasMachines ? panelId : undefined} onClick={toggle}>
+          <span className="qn-machines-phone" data-state={live ?? undefined}><Smartphone size={16} aria-hidden /></span>
+          {t('我的设备')}
+          {hasMachines && <>
+            <span className="ml-auto font-normal tabular-nums">{t('{online}/{total} 在线', { online, total: machines.length })}</span>
+            <ChevronDown size={18} aria-hidden />
+          </>}
+        </button>
+      </h2>
+      {hasMachines && <div id={panelId} className="qn-machines-panel" inert={collapsed}>
+        <div className="overflow-hidden">
+          <div className="qn-machines">
+            {machines.map((device, index) => <MachineCard key={device.id} device={device} onMenu={onMenu} expanded={!collapsed}
+              passing={index < current ? live : null} last={index === machines.length - 1} />)}
+          </div>
+        </div>
+      </div>}
       {removed ? <Note tone="warn" message={t('这台手机已被移出账户。需要继续使用时，请在电脑上重新生成加入码并扫码。')} />
-        : machines.length === 0 && <Note message={t('账户里还没有设备。请在电脑的「设置 → 远程访问 → 我的设备」中添加。')} />}
-      {machines.map((device, index) => <MachineCard key={device.id} device={device} onMenu={onMenu}
-        passing={index < current ? live : null} last={index === machines.length - 1} />)}
+        : !hasMachines && <Note message={t('账户里还没有设备。请在电脑的「设置 → 远程访问 → 我的设备」中添加。')} />}
     </div>
   )
 }

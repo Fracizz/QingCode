@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextPercent, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type CodexRpcLike, type ContextBreakdown, type TerminalChatState, type ThreadView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextSpeed, contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextPercent, formatContextWindowTokens, formatTokenCount, t, tokenSpeedDetails, type AgentKind, type CodexRpcLike, type ContextBreakdown, type TerminalChatState, type ThreadView } from '@qn/codex-client'
 import { createUseContextBreakdown } from '@qn/codex-client/browser/context-breakdown'
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -24,7 +24,9 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
   const sdkBreakdown = useContextBreakdown(panel && !terminal && AGENT_CAPABILITIES[agent].contextBreakdown ? rpc : undefined, thread?.id, tokenUsage)
   const usage = contextUsage(tokenUsage)
   const turn = estimatedTurnUsage(tokenUsage)
-  const sessionUsage = turn !== null || !!thread?.sessionUsage || (agent === 'codex' && tokenUsage != null)
+  const speed = terminal ? undefined : contextSpeed(thread)
+  const speedRows = panel && speed ? tokenSpeedDetails(speed.sample, 'usage') : []
+  const sessionUsage = !!speed || turn !== null || !!thread?.sessionUsage || (agent === 'codex' && tokenUsage != null)
   if (!terminal && !usage && !sessionUsage && !compact && !panel) return null
 
   const percent = usage?.percent ?? 0
@@ -39,6 +41,8 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
   const close = () => { setInstructions(''); setPanel(null) }
   return (
     <>
+      {speed?.active && speed.value && <span className="qn-composer-speed text-xs tabular-nums text-qn-muted"
+        aria-label={`${speed.title} ${speed.value}`}>{speed.value}</span>}
       <Button variant="ghost" className="qn-icon-button"
         aria-label={busy ? t('正在压缩对话') : !usage && (sessionUsage || terminal) ? t('查看对话用量') : t('查看上下文，{label}', { label })}
         aria-haspopup="dialog" onClick={() => setPanel('usage')}>
@@ -80,10 +84,18 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
                 </dl>
               </section>
             )}
+            {speed && <UsageGroup title={speed.title} value={speed.value} collapsible={speedRows.length > 0}>
+              {speedRows.length > 0 && <dl className="qn-settings-group space-y-1 px-3 py-2 text-sm">
+                {speedRows.map(({ label, value }) => <div key={label} className="flex justify-between gap-2">
+                  <dt className="text-qn-muted">{label}</dt>
+                  <dd className="shrink-0 tabular-nums">{value}</dd>
+                </div>)}
+              </dl>}
+            </UsageGroup>}
             {breakdown && <BreakdownSection breakdown={breakdown} />}
             {[details.recent, details.session].map((section) => section && (
               <UsageGroup key={section.title} title={section.title}
-                value={section.tokens === null ? undefined : `${formatTokenCount(section.tokens)} tokens`}
+                value={section.tokens === null ? undefined : formatContextWindowTokens(section.tokens)}
                 collapsible={section.rows.length > 0}>
                 {section.rows.length > 0 && (
                   <div className="qn-settings-group gap-x-4 gap-y-1 px-3 py-2">
@@ -120,7 +132,7 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
             {details.loadedTools !== null && <p className="qn-ctx-note flex justify-between tabular-nums">
               <span>{t('已加载记录中的工具调用')}</span><span>{formatTokenCount(details.loadedTools)}</span>
             </p>}
-            {!details.overview && !breakdown && !details.recent && !details.session && !details.tools && !details.loadedTools && (
+            {!speed && !details.overview && !breakdown && !details.recent && !details.session && !details.tools && !details.loadedTools && (
               <p className="qn-ctx-note">{t('尚无用量数据')}</p>
             )}
           </div>

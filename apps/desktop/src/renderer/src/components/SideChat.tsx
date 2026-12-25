@@ -381,7 +381,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
             {interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
               backgroundLabel={running ? undefined : backgroundLabel} onBackground={viewBackgroundTask(backgroundTasks)} waitDeadline={waitDeadline} stalled={stalled}
-              command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} tokenSpeed={activeTurn?.tokenSpeed} />}
+              command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
             {chat && chatKey && <MessageFileContext.Provider value={attachmentContext}><ChatApprovals chat={chat}
               chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
               respondApproval={respondApproval} questionRecord={questions.request} /></MessageFileContext.Provider>}

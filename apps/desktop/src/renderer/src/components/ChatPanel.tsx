@@ -448,7 +448,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
             {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
               backgroundLabel={running ? undefined : backgroundLabel} onBackground={viewBackgroundTask(backgroundTasks, showDeliveryCard)} waitDeadline={waitDeadline} stalled={stalled}
-              command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} tokenSpeed={activeTurn?.tokenSpeed} />}
+              command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} questionRecord={questions.request} anchored />}
           </>}>

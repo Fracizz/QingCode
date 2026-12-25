@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
-import { Monitor, Network, Server, Smartphone, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Monitor, Network, Server, Smartphone, type LucideIcon } from 'lucide-react'
 import type { AccountClient, AccountLinkVia, AccountMachine } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 
@@ -55,39 +55,41 @@ export function graphLinks([left, right]: [GraphDevice[], GraphDevice[]]): Graph
   }))
 }
 
-/** 同一目标的多条线共用一次查询。没连上的目标只用账户名单带回的状态。 */
-function TargetLinks({ targetId, links, lit }: {
-  targetId?: string; links: GraphLink[]; lit: (link: GraphLink) => boolean
-}) {
-  const [flow, setFlow] = useState<DeviceFlow>('idle')
+/** 同一目标只订阅一次，设备标签和所有连线共用结果。 */
+function TargetActivity({ targetId, update }: { targetId: string; update: (id: string, flow: DeviceFlow) => void }) {
   useEffect(() => {
-    if (!targetId) return
-    return watchDeviceActivity(targetId, (params) => call('server.req', {
+    const stop = watchDeviceActivity(targetId, (params) => call('server.req', {
       targetId, method: 'codex.status', params,
-    }), document, setFlow)
-  }, [targetId])
-  return links.map((link) => {
-    const direction = !targetId ? (link.active ? 'reply' : 'idle')
-      : flow === 'send' && !link.self ? 'idle' : flow
-    return (
-      <g key={`${link.key}:${link.kind}`} className="qn-graph-link" data-kind={link.kind} data-flow={direction} data-dim={!lit(link) || undefined}>
-        <path d={link.path} />
-        <path d={link.path} className="qn-device-flow" />
-      </g>
-    )
-  })
+    }), document, (flow) => update(targetId, flow))
+    return () => {
+      stop()
+      update(targetId, 'idle')
+    }
+  }, [targetId, update])
+  return null
 }
 
-function GraphNode({ icon: Icon, name, detail, state, dim, onFocus }: {
+type ActiveLink = GraphLink & { flow: DeviceFlow }
+
+function GraphNode({ icon: Icon, name, detail, state, dim, onFocus, activity, left }: {
   icon: LucideIcon; name: string; detail: string; state: 'live' | 'idle' | 'offline'; dim: boolean; onFocus: (active: boolean) => void
+  activity?: ActiveLink; left: boolean
 }) {
+  // 本机也可能是左列的目标，箭头跟随目标一侧的连线方向。
+  const Arrow = (activity?.flow === 'send') !== left ? ArrowRight : ArrowLeft
   return (
     <li className="qn-graph-node" data-state={state} data-dim={dim || undefined}
       onPointerEnter={() => onFocus(true)} onPointerLeave={() => onFocus(false)}>
       <Icon size={16} className="shrink-0 text-qn-muted" aria-hidden />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-ui text-qn-text">{name}</span>
-        <span className="block truncate text-ui-sm text-qn-muted">{detail}</span>
+        {activity && (
+          <span className="qn-flow-label" data-kind={activity.kind}>
+            <Arrow size={13} strokeWidth={2.5} aria-hidden />
+            {activity.flow === 'send' ? t('发送中') : t('回复中')}
+          </span>
+        )}
+        <span className={activity ? 'sr-only' : 'block truncate text-ui-sm text-qn-muted'}>{detail}</span>
       </span>
       <span className="qn-graph-dot" aria-hidden />
     </li>
@@ -99,7 +101,29 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
   const [focus, setFocus] = useState<string | null>(null)
   const columns = graphColumns(clients, machines)
   const [left, right] = columns
-  const links = graphLinks(columns)
+  const [flows, setFlows] = useState(() => new Map<string, DeviceFlow>())
+  const update = useCallback((id: string, flow: DeviceFlow) => {
+    setFlows((prev) => {
+      if ((prev.get(id) ?? 'idle') === flow) return prev
+      const next = new Map(prev)
+      if (flow === 'idle') next.delete(id)
+      else next.set(id, flow)
+      return next
+    })
+  }, [])
+  const routes = graphLinks(columns)
+  const targets = new Map<string, string>()
+  for (const machine of machines) {
+    if (machine.targetId && routes.some((link) => link.to === machine.memberId) &&
+      machine.links.some((link) => clients.some((client) => client.self && client.memberId === link.memberId))) {
+      targets.set(machine.memberId, machine.targetId)
+    }
+  }
+  const links: ActiveLink[] = routes.map((link) => {
+    const target = targets.get(link.to)
+    const flow = target ? flows.get(target) ?? 'idle' : link.active ? 'reply' : 'idle'
+    return { ...link, flow: flow === 'send' && !link.self ? 'idle' : flow }
+  })
   const rows = Math.max(left.length, right.length)
   const viaHub = links.some((link) => link.kind === 'hub')
   const height = rows * ROW + (viaHub ? HUB_ROW : 0)
@@ -111,7 +135,10 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
     // 两台电脑互相连着时只算一台。
     const count = new Set(links.flatMap((link) => link.from === id ? [link.to] : link.to === id ? [link.from] : [])).size
     const offline = machine !== undefined && !machine.online && !count
-    return <GraphNode key={id} icon={client?.kind === 'phone' ? Smartphone : client || self ? Monitor : Server} name={self ? t('{name}（本机）', { name }) : name}
+    const active = links.filter((link) => link.to === id && link.flow !== 'idle' && lit(link))
+    return <GraphNode key={id} activity={active.find((link) => link.self) ?? active[0]}
+      left={left.some((device) => device.id === id)}
+      icon={client?.kind === 'phone' ? Smartphone : client || self ? Monitor : Server} name={self ? t('{name}（本机）', { name }) : name}
       detail={offline ? t('离线') : count ? t('已连 {count} 台设备', { count }) : machine ? t('暂无设备连接') : t('未连接设备')}
       state={offline ? 'offline' : count ? 'live' : 'idle'}
       dim={dim(id)} onFocus={(active) => setFocus(active ? id : null)} />
@@ -126,19 +153,20 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
           {kinds.map((kind) => <li key={kind} className="flex items-center gap-1.5"><i className="qn-graph-key" data-kind={kind} />{kindText(kind)}</li>)}
         </ul>
       </div>
+      {[...new Set(targets.values())].map((id) => <TargetActivity key={id} targetId={id} update={update} />)}
       <div className="qn-graph">
         <ul aria-label={t('手机与电脑')}>
           {left.map(renderDevice)}
         </ul>
         <div className="relative" style={{ height }} aria-hidden>
           <svg className="absolute inset-0 size-full" viewBox={`0 0 100 ${height}`} preserveAspectRatio="none">
-            {machines.map((machine) => {
-              const incoming = links.filter((link) => link.to === machine.memberId)
-              if (!incoming.length) return null
-              const connected = machine.links.some((link) => clients.some((client) => client.self && client.memberId === link.memberId))
-              const targetId = connected ? machine.targetId : undefined
-              return <TargetLinks key={`${machine.memberId}:${targetId ?? ''}`} targetId={targetId} links={incoming} lit={lit} />
-            })}
+            {links.map((link) => (
+              <g key={link.key} className="qn-graph-link" data-kind={link.kind} data-flow={link.flow} data-dim={!lit(link) || undefined}>
+                <path d={link.path} />
+                <path d={link.path} pathLength={100} className="qn-device-flow" />
+                {link.flow !== 'idle' && <path d={link.path} pathLength={100} className="qn-device-flow qn-device-head" />}
+              </g>
+            ))}
           </svg>
           {viaHub && <span className="qn-graph-hub" style={{ height: 28, bottom: (HUB_ROW - 28) / 2 }}><Network size={14} />Hub</span>}
         </div>

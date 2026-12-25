@@ -1,8 +1,8 @@
 // T61 §8 验收：真实 Hub、真实打包的 server、两个独立状态目录上的节点，测试同时扮演手机和电脑。
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { request, type IncomingMessage } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -18,7 +18,10 @@ import { IpcClient } from '../../../../../packages/server/src/client'
 import {
   accountIdOf, generateAccountKeyPair, newAccountMemberId, signAccountData, signAccountStatement, type AccountKeyPair,
 } from '../../../../../packages/server/src/account/crypto'
+import { addGrant, directFiles, writeConfig } from '../../../../../packages/server/src/direct/store'
+import { offerServerUpdate } from '../serverUpgrade'
 import { resolvePaths } from '../../../../../packages/server/src/paths'
+import { recentUpgradeFailure } from '../../../../../packages/server/src/serverFallback'
 import { SocketStream } from '../../../../../packages/server/src/socketStream'
 import { HubClient, parseHubLoginCode } from '../mobile/hubClient'
 import { ServerClient } from '../serverClient'
@@ -100,10 +103,10 @@ function watch(response: IncomingMessage) {
   }
 }
 
-async function direct(endpoint: Endpoint, token: string) {
-  const socket = await secureSocket(endpoint, [ACCOUNT_DIRECT_ALPN])
+async function direct(endpoint: Endpoint, token: string, account = true) {
+  const socket = await secureSocket(endpoint, account ? [ACCOUNT_DIRECT_ALPN] : undefined)
   socket.setTimeout(0)
-  expect(socket.alpnProtocol).toBe(ACCOUNT_DIRECT_ALPN)
+  if (account) expect(socket.alpnProtocol).toBe(ACCOUNT_DIRECT_ALPN)
   let closed = false
   const client = await ServerClient.connect({
     stream: new SocketStream(socket), token, clientName: 'test-desktop', clientVersion: '0.0.1',
@@ -112,7 +115,7 @@ async function direct(endpoint: Endpoint, token: string) {
   return { client, closed: () => vi.waitFor(() => expect(closed).toBe(true), { timeout: 8_000 }) }
 }
 
-function startNode(bundle: string, stateDir: string) {
+function startNode(bundle: string, stateDir: string, env: NodeJS.ProcessEnv = {}) {
   let child: ChildProcess | undefined
   let ipc: IpcClient | undefined
   const paths = resolvePaths(stateDir)
@@ -124,7 +127,7 @@ function startNode(bundle: string, stateDir: string) {
     listen(handler: typeof onEvent) { onEvent = handler },
     async start() {
       child = spawn(process.execPath, [bundle, 'daemon', '--state-dir', stateDir], {
-        stdio: 'ignore', windowsHide: true, env: { ...process.env, QN_NODE_LISTEN: '127.0.0.1:0' },
+        stdio: 'ignore', windowsHide: true, env: { ...process.env, ...env, QN_NODE_LISTEN: '127.0.0.1:0' },
       })
       ipc = await vi.waitFor(() => IpcClient.connect(paths), { timeout: 20_000, interval: 200 })
       ipc.onFrame = (frame) => {
@@ -381,3 +384,111 @@ it.runIf(executable)('两个节点独立接受账户成员登录、直连、撤�
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
   }
 }, 240_000)
+
+// 两种入口都走真实 TLS 和真实进程替换。屏蔽目标机公网 fetch，确保测试只走桌面中转。
+it.runIf(process.platform === 'linux').each(['tls', 'tls-rollback', ...(executable ? ['hub'] : [])])(
+  '签名更新通过 %s 等待任务结束，切换或回滚后保留授权',
+  async (transport) => {
+    const root = await mkdtemp(join(tmpdir(), 'qn-signed-'))
+    const state = join(root, 'state')
+    const old = join(root, 'old')
+    const bundle = join(old, 'qn-server.cjs')
+    const resources = join(root, 'resources')
+    const serverDir = join(resources, 'server')
+    const build = pathToFileURL(join(process.cwd(), 'packages/server/build.mjs')).href
+    const keys = generateKeyPairSync('ed25519')
+    const env = { ...process.env, QINGCODE_SERVER_UPDATE_PUBLIC_KEY:
+      keys.publicKey.export({ format: 'der', type: 'spki' }).toString('base64') }
+    const run = (source: string) => execFileSync(process.execPath, ['--input-type=module', '-e',
+      `import * as m from ${JSON.stringify(build)}; ${source}`, root], { env, stdio: 'ignore' })
+    const stub = join(root, 'offline.cjs')
+    const node = startNode(bundle, state, { NODE_OPTIONS: `--require=${stub}` })
+    let hub: ChildProcess | undefined
+    let next: IpcClient | undefined
+    try {
+      const rollback = transport === 'tls-rollback'
+      await writeFile(stub, [
+        "globalThis.fetch = async () => { throw new Error('offline') }",
+        rollback ? "if (process.argv[2] === 'daemon' && process.argv[1].includes('/bin/0.0.0-')) process.exit(1)" : '',
+      ].join('\n'))
+      run("await m.buildServerBundle(process.argv[1]+'/old', '0.0.0-beta.1'); await m.buildServerBundle(process.argv[1]+'/new', '0.0.0')")
+      execFileSync(process.execPath, ['scripts/sign-server-update.mjs', join(root, 'new'), join(root, 'signed')], {
+        env: { ...env, QINGCODE_SERVER_SIGNING_KEY: keys.privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64') },
+        stdio: 'ignore',
+      })
+      run("await m.installSignedServer(process.argv[1]+'/signed', process.argv[1]+'/resources/server', '0.0.0')")
+      const manifest = await readFile(join(serverDir, 'qn-server-update.json'), 'utf8')
+      const { runtimeVersion } = JSON.parse(await readFile(join(serverDir, 'qn-server.json'), 'utf8'))
+      const port = await freePort()
+      await node.start()
+      let endpoint: Endpoint
+      let token: string
+      if (transport !== 'hub') {
+        const files = directFiles(state)
+        writeConfig(files, { listen: `127.0.0.1:${port}`, allowPublic: false })
+        token = addGrant(files, 'test').token
+        endpoint = { port, fp: (await node.rpc<{ fingerprint: string }>('direct.reload')).fingerprint }
+      } else {
+        const args = ['-data', join(root, 'hub'), '-host', '127.0.0.1', '-listen', `127.0.0.1:${port}`, '-ports', String(port)]
+        hub = spawn(executable!, args, { stdio: 'ignore' })
+        const login = parseHubLoginCode(await vi.waitFor(() => execFileSync(executable!, [...args, '-login-code'],
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(), { timeout: 5_000 }))
+        const account = generateAccountKeyPair()
+        const accountId = accountIdOf(account.publicKey)
+        const { fingerprint } = await node.rpc<{ fingerprint: string }>('node.prepare')
+        const memberId = newAccountMemberId()
+        const name = 'TestNode'
+        const client = new HubClient(login)
+        const { device, secret } = await vi.waitFor(() => client.registerDevice(login.key, { name, fingerprint }),
+          { timeout: 8_500, interval: 550 })
+        const desktop: Phone = { memberId: newAccountMemberId(), key: generateAccountKeyPair(), statements: [] }
+        const now = Date.now()
+        const statements = [
+          signAccountStatement(account.privateKey, { v: 1, account: accountId, type: 'member',
+            member: { id: memberId, kind: 'node', name, fingerprint, addedAt: now, seq: now } }),
+          signAccountStatement(account.privateKey, { v: 1, account: accountId, type: 'member',
+            member: { id: desktop.memberId, kind: 'desktop', name: 'TestDesktop', publicKey: desktop.key.publicKey, addedAt: now, seq: now + 1 } }),
+        ]
+        await node.rpc('node.enable', {
+          accountPublicKey: account.publicKey, memberId, name, hub: { host: login.host, port, fingerprint: login.fingerprint },
+          device: { id: device.id, host: device.host, port: device.port }, secret, statements, autostart: false,
+        })
+        endpoint = { port, fp: fingerprint, servername: device.host }
+        await vi.waitFor(() => call(endpoint, '/probe'), { timeout: 35_000, interval: 500 })
+        token = (await call<Login>(endpoint, '/account/login', await loginBody(endpoint, accountId, desktop))).directToken!
+      }
+      const session = await direct(endpoint, token, transport === 'hub')
+      const client = session.client
+      await expect(client.request('server.shutdown')).rejects.toMatchObject({ code: 'forbidden' })
+      await expect(client.request('server.update', { manifest: manifest.replace('0.0.0', '9.9.9') }))
+        .rejects.toMatchObject({ code: 'invalid_update' })
+      await expect(client.request('server.update', { manifest, archive: 'YWJj' })).rejects.toMatchObject({ code: 'invalid_update' })
+      const { runId } = await node.rpc<{ runId: string }>('run.start', { cwd: root, task: { type: 'command', target: 'sleep 30' } })
+      const link = { request: client.request.bind(client), close() {}, codexSend() {} }
+      expect(await offerServerUpdate(link, resources, runtimeVersion, () => true)).toBe('queued')
+      await new Promise((resolve) => setTimeout(resolve, 5_300))
+      expect((await client.request('ping') as { serverVersion: string }).serverVersion).toContain('0.0.0-beta.1')
+      await node.rpc('run.stop', { runId })
+      await session.closed()
+      next = await vi.waitFor(() => IpcClient.connect(resolvePaths(state)), { timeout: 15_000, interval: 200 })
+      const expected = rollback ? client.serverVersion : runtimeVersion
+      expect(next.serverVersion).toBe(expected)
+      if (rollback) await vi.waitFor(() => {
+        expect(recentUpgradeFailure(resolvePaths(state).runDir, runtimeVersion)).toBeTruthy()
+      }, { timeout: 5_000 })
+      const restored = await vi.waitFor(() => direct(endpoint, token, transport === 'hub'), { timeout: 35_000, interval: 500 })
+      expect(restored.client.serverVersion).toBe(expected)
+      expect(await restored.client.request('server.update', { manifest })).toEqual({ status: rollback ? 'cooldown' : 'current' })
+      restored.client.close()
+      await new Promise((resolve) => setTimeout(resolve, 1_200))
+    } finally {
+      if (!next) next = await IpcClient.connect(resolvePaths(state)).catch(() => undefined)
+      await node.stop()
+      await next?.request('server.shutdown', {}, 2_000).catch(() => undefined)
+      next?.close()
+      hub?.kill()
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
+    }
+  }, 105_000,
+)

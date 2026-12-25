@@ -341,6 +341,10 @@ describe('手机网关纯逻辑', () => {
       ok: false,
       code: 'forbidden',
     })
+    expect(checkRpcWhitelist('server.req', { method: 'server.update' })).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+    })
     expect(checkRpcWhitelist('server.req', {})).toMatchObject({
       ok: false,
       code: 'invalid_params',

@@ -39,6 +39,7 @@ import { ClaudeBridge, createClaudeHost, CLAUDE_CHAT_UNAVAILABLE, metadataMethod
 import { statusLineContext } from './claude/statusLine'
 import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
+import { ServerUpdater, updatePublicKey } from './serverUpdate'
 import { DirectListener } from './direct/listener'
 import { fsHome, fsList } from './fs'
 import { Logger, turnLogFields } from './log'
@@ -495,6 +496,15 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case PROJECT_EXTRA_DIRS_METHOD:
           // 只改变之后启动的 Agent 进程；直连客户端本就能选完全访问，不额外收紧。
           return sendOk(session, id, { entries: projectExtraDirs.set(p?.entries) })
+        case 'server.update': {
+          if (session.origin !== 'direct') return sendErr(session, id, 'forbidden', '仅支持已授权的直连更新')
+          if (!updater) return sendOk(session, id, { status: 'disabled' })
+          try {
+            return sendOk(session, id, await updater.offer(p?.manifest, p?.archive, p?.runtime))
+          } catch {
+            return sendErr(session, id, 'invalid_update', 'Server 更新包校验或暂存失败')
+          }
+        }
         case 'server.awaitIdle':
           if (!blocksUpgrade()) {
             idleWaiters.delete(session.id)
@@ -846,6 +856,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
       }
     }
+    updater?.stop()
     clearInterval(idleTimer)
     stopLogMaintenance()
     stopEventLoopProbe()
@@ -894,11 +905,19 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     }, 100).unref()
   }
 
+  const updater = options.nodeScript && updatePublicKey ? new ServerUpdater({
+    paths, script: options.nodeScript, trusted: updatePublicKey,
+    current: { version: options.version, builtAt: options.builtAt },
+    enabled: () => !shuttingDown && (direct.listening || node.enabled),
+    busy: blocksUpgrade,
+    warn: (message) => logger.warn(message),
+  }) : undefined
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
   let idleSince: number | null = null
   const idleTimer = setInterval(() => {
     // 少数待启动任务失败时没有结束事件，复用原有定时器补查。
     notifyIdleWaiters()
+    updater?.tick()
     // 开着直连时 daemon 就是对外服务，不能空闲退出（否则远端客户端无处可连）。
     // 终端和运行配置归 daemon 所有，断线期间也要保留。
     // 账户节点启用时本机同样要对外服务。

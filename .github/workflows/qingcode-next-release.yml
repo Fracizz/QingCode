@@ -18,6 +18,7 @@ jobs:
       number: ${{ steps.release.outputs.number }}
       base: ${{ steps.release.outputs.base }}
       channel: ${{ steps.release.outputs.channel }}
+      packages: ${{ steps.release.outputs.packages }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -33,58 +34,86 @@ jobs:
           if [[ "$version" == *-beta.* ]]; then channel=beta; fi
           printf 'number=%s\nbase=%s\nchannel=%s\n' "$version" "${version%%-beta.*}" "$channel" >> "$GITHUB_OUTPUT"
 
+          packages=$(node scripts/qn-release-version.mjs packages "$version")
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
+  archive-node:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    concurrency:
+      group: qingcode-node-runtime-archive
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Archive missing Node.js packages by upstream version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/archive-node-runtimes.sh
+
+  server:
+    name: Sign the shared Server bundle
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    env:
+      QINGCODE_SERVER_UPDATE_PUBLIC_KEY: ${{ vars.QINGCODE_SERVER_UPDATE_PUBLIC_KEY }}
+      QN_VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - name: Report unconfigured signing
+        if: env.QINGCODE_SERVER_UPDATE_PUBLIC_KEY == ''
+        run: echo '::warning::Server signing not configured. Hub and TLS Server updates will be disabled.'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: env.QINGCODE_SERVER_UPDATE_PUBLIC_KEY != ''
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: env.QINGCODE_SERVER_UPDATE_PUBLIC_KEY != ''
+        with:
+          node-version: '24'
+      - name: Build the canonical Server
+        if: env.QINGCODE_SERVER_UPDATE_PUBLIC_KEY != ''
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --reporter=append-only
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          node --input-type=module -e 'import { buildServerBundle } from "./packages/server/build.mjs"; await buildServerBundle("server-build", process.env.QN_VERSION)'
+          node server-build/qn-server.cjs version
+      - name: Sign the Server manifest
+        id: sign
+        if: env.QINGCODE_SERVER_UPDATE_PUBLIC_KEY != ''
+        env:
+          QINGCODE_SERVER_SIGNING_KEY: ${{ secrets.QINGCODE_SERVER_SIGNING_KEY }}
+        run: |
+          node scripts/sign-server-update.mjs server-build signed-server
+          echo 'signed=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: package-signed-server
+          path: signed-server/
+          if-no-files-found: error
+          compression-level: 0
+
   package:
     name: Package ${{ matrix.platform }} (${{ matrix.variant }})
-    needs: version
+    needs: [version, server]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: windows-x64
-            runner: windows-2025
-            suffix: x64.exe
-            variant: standard
-          - platform: windows-x64
-            runner: windows-2025
-            suffix: x64-offline.exe
-            variant: offline
-          - platform: android
-            runner: windows-2025
-            suffix: android.apk
-            variant: standard
-          - platform: linux-x64
-            runner: ubuntu-24.04
-            suffix: linux-x64.tar.gz
-            variant: standard
-          - platform: linux-x64
-            runner: ubuntu-24.04
-            suffix: linux-x64-offline.tar.gz
-            variant: offline
-          - platform: macos-arm64
-            runner: macos-26
-            suffix: macos-arm64.dmg
-            arch: arm64
-            variant: standard
-          - platform: macos-arm64
-            runner: macos-26
-            suffix: macos-arm64-offline.dmg
-            arch: arm64
-            variant: offline
-          - platform: macos-x64
-            runner: macos-15-intel
-            suffix: macos-x64.dmg
-            arch: x64
-            variant: standard
-          - platform: macos-x64
-            runner: macos-15-intel
-            suffix: macos-x64-offline.dmg
-            arch: x64
-            variant: offline
+        include: ${{ fromJSON(needs.version.outputs.packages) }}
     env:
       QN_VERSION: ${{ needs.version.outputs.number }}
       QN_ARTIFACT: QingCode-Next-${{ needs.version.outputs.number }}-${{ matrix.suffix }}
+      QINGCODE_SERVER_UPDATE_PUBLIC_KEY: ${{ vars.QINGCODE_SERVER_UPDATE_PUBLIC_KEY }}
       QINGCODE_PACKAGE_VARIANT: ${{ matrix.variant }}
       QINGCODE_PACKAGE_CHANNEL: ${{ needs.version.outputs.channel }}
       QINGCODE_PACKAGE_BASE_VERSION: ${{ needs.version.outputs.base }}
@@ -101,12 +130,20 @@ jobs:
         run: |
           corepack enable
           pnpm install --frozen-lockfile --reporter=append-only
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: matrix.platform != 'android' && needs.server.outputs.signed == 'true'
+        with:
+          name: package-signed-server
+          path: signed-server
       - name: Prepare Electron and build the desktop app
         if: matrix.platform != 'android'
         shell: bash
         run: |
           # 同一标签的两种桌面包使用相同的 Server 构建时间。
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          if [[ "${{ needs.server.outputs.signed }}" == true ]]; then
+            echo "QINGCODE_SIGNED_SERVER_DIR=$GITHUB_WORKSPACE/signed-server" >> "$GITHUB_ENV"
+          fi
           pnpm --filter @qn/desktop exec install-electron
           pnpm build
       - name: Build Windows NSIS installer
@@ -197,11 +234,22 @@ jobs:
             macOS) resources="$(find apps/desktop/release/ci -maxdepth 2 -name qingcode.app -type d -print)/Contents/Resources" ;;
           esac
           test -s "$resources/server/qn-server.cjs"
+          if [[ -n "$QINGCODE_SIGNED_SERVER_DIR" ]]; then
+            cmp signed-server/qn-server-update.json "$resources/server/qn-server-update.json"
+          fi
           test ! -e "$resources/server/node-runtime/manifest.json"
           if [[ "$QINGCODE_PACKAGE_VARIANT" == offline ]]; then
             test -s "$resources/node-runtime/manifest.json"
             test -s "$resources/node-runtime/LICENSE"
             test -s "$resources"/node-runtime/node-*-linux-x64.gz
+            test -s "$resources"/node-runtime/node-*-win-x64.zip
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              pins=apps/desktop/src/shared/nodeRuntimes.json
+              win="node-$(jq -r '.["win-x64"].version' "$pins")-win-x64"
+              expected=$(jq -r '.["win-x64"].sha256' "$pins")
+              actual=$(unzip -p "$resources/node-runtime/$win.zip" "$win/node.exe" | sha256sum)
+              test "${actual%% *}" = "$expected"
+            fi
           else
             test ! -e "$resources/node-runtime"
           fi
@@ -245,13 +293,15 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [version, package, hub]
+    needs: [version, server, package, hub]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
       QN_VERSION: ${{ needs.version.outputs.number }}
       QN_CHANNEL: ${{ needs.version.outputs.channel }}
+      QN_PACKAGES: ${{ needs.version.outputs.packages }}
+      QN_SERVER_SIGNED: ${{ needs.server.outputs.signed }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -267,13 +317,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           assets=()
-          for suffix in x64.exe x64-offline.exe android.apk linux-x64.tar.gz linux-x64-offline.tar.gz \
-              macos-arm64.dmg macos-arm64-offline.dmg macos-x64.dmg macos-x64-offline.dmg \
-              hub-linux-x64.tar.gz hub-linux-arm64.tar.gz; do
+          mapfile -t suffixes < <(jq -r '.[].suffix' <<< "$QN_PACKAGES")
+          [[ "${#suffixes[@]}" -eq 5 && "$QN_CHANNEL" == beta || "${#suffixes[@]}" -eq 9 && "$QN_CHANNEL" == stable ]]
+          for suffix in "${suffixes[@]}" hub-linux-x64.tar.gz hub-linux-arm64.tar.gz; do
             asset="QingCode-Next-$QN_VERSION-$suffix"
             test -s "release-assets/$asset"
             assets+=("$asset")
           done
+          if [[ "$QN_SERVER_SIGNED" == true ]]; then
+            test -s release-assets/qn-server.cjs.br
+            test -s release-assets/qn-server-update.json
+            assets+=(qn-server.cjs.br qn-server-update.json)
+          fi
           checksum="SHA256SUMS-$QN_VERSION.txt"
           (cd release-assets && sha256sum "${assets[@]}" > "$checksum" && sha256sum -c "$checksum")
           assets+=("$checksum")
@@ -291,18 +346,14 @@ jobs:
             {
               printf '[离线工具插件 · Plugin downloads](%s/%s/blob/%s/%s)\n\n' \
                 "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$plugin_list"
+              echo '默认下载标准版。带 `-offline` 的集成版内置 Linux x64（glibc）和 Windows x64 远端专用 Node.js。'
+              echo
+              echo 'Choose the standard download by default. The `-offline` edition bundles Node.js for Linux x64 (glibc) and Windows x64 SSH hosts.'
+              echo
               cat "$notes"
             } > "$stable_notes"
             notes="$stable_notes"
           fi
-          {
-            echo '默认下载标准版。文件名带 `-offline` 的桌面版额外内置 Linux x64（glibc）SSH 主机所需的 Node。'
-            echo
-            echo 'Choose the standard desktop download by default. The `-offline` build bundles Node for Linux x64 (glibc) SSH hosts.'
-            echo
-            cat "$notes"
-          } > "$RUNNER_TEMP/qingcode-release-notes.md"
-          notes="$RUNNER_TEMP/qingcode-release-notes.md"
           release_url=$(gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag \
             --title "QingCode Next $QN_VERSION" --notes-file "$notes" "${flags[@]}")
           printf '[QingCode Next %s](%s)\n' "$QN_VERSION" "$release_url" >> "$GITHUB_STEP_SUMMARY"

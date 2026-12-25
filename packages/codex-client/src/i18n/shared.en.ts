@@ -1,7 +1,13 @@
 // 键为中文原文，值为英文。
 export default {
+  '发送中': 'Sending',
+  '回复中': 'Replying',
   '输出 {rate}': 'Output {rate}',
   '平均输出 {rate}': 'Avg. output {rate}',
+  '生成速度': 'Generation speed',
+  '实时输出': 'Live output',
+  '本轮平均输出': 'Avg. output this turn',
+  '最近一轮平均输出': 'Avg. output last turn',
   '首请求输入 {rate}': 'First input {rate}',
   '首个 Token 等待': 'Time to first token',
   '首请求输入': 'First request input',

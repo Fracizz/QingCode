@@ -138,7 +138,7 @@ async function readOffers(
     if (typeof tag !== 'string' || !tag.startsWith('next-v')) return []
     const version = tag.slice('next-v'.length)
     if (!versionParts(version) || compareUpdateVersions(version, current) <= 0) return []
-    if (!current.includes('-beta.') && (version.includes('-beta.') || release.prerelease)) return []
+    if ((platform === 'windows-offline' || !current.includes('-beta.')) && (version.includes('-beta.') || release.prerelease)) return []
     return [{ release, tag, version }]
   }).sort((a, b) => compareUpdateVersions(b.version, a.version))
 
@@ -203,7 +203,7 @@ export async function findAppUpdate(
 ): Promise<AppUpdate | null> {
   if (!versionParts(current)) return null
   const repositories: Repository[] = [{ source: 'GitHub', slug: githubReleaseRepository }]
-  if (gitee && repositoryPattern.test(gitee)) repositories.push({ source: 'Gitee', slug: gitee })
+  if (platform !== 'windows-offline' && gitee && repositoryPattern.test(gitee)) repositories.push({ source: 'Gitee', slug: gitee })
   const results = await Promise.allSettled(repositories.map((repo) => readOffers(repo, current, platform, read)))
   const responses = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
   if (!responses.length) throw new Error('Could not read QingCode releases')

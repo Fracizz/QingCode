@@ -20,7 +20,7 @@ export interface ServerManifest {
 
 export interface RuntimeManifest {
   version: string
-  targets: Record<string, { file: string; sha256: string; archiveSha256?: string }>
+  targets: Record<string, { version?: string; file: string; sha256: string; archiveSha256?: string }>
 }
 
 export interface EnsureResult {
@@ -278,13 +278,18 @@ export function parseRuntimeManifest(raw: unknown): RuntimeManifest {
         /^[A-Za-z]:/.test(file)) {
       throw new Error('内置 Node 清单无效')
     }
-    const archiveSha256 = value.archiveSha256
-    if (file.endsWith('.gz')) {
-      if (typeof archiveSha256 !== 'string' || !SHA256_PATTERN.test(archiveSha256)) throw new Error('内置 Node 清单无效')
-      targets[key] = { file, sha256: value.sha256, archiveSha256 }
-    } else {
-      targets[key] = { file, sha256: value.sha256 }
+    // 兼容旧清单的全局版本，新目标可单独指定版本。
+    const entry: RuntimeManifest['targets'][string] = { file, sha256: value.sha256 }
+    if (value.version !== undefined) {
+      if (typeof value.version !== 'string' || !/^v\d+\.\d+\.\d+$/.test(value.version)) throw new Error('内置 Node 清单无效')
+      entry.version = value.version
     }
+    if (file.endsWith('.gz') || file.endsWith('.zip')) {
+      const archiveSha256 = value.archiveSha256
+      if (typeof archiveSha256 !== 'string' || !SHA256_PATTERN.test(archiveSha256)) throw new Error('内置 Node 清单无效')
+      entry.archiveSha256 = archiveSha256
+    }
+    targets[key] = entry
   }
   return { version: raw.version, targets }
 }

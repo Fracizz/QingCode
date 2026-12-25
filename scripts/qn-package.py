@@ -135,7 +135,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", choices=("all", "desktop", "android"), default="all",
                         help="构建目标，默认 all（Windows、Android 和 Hub 部署包）")
-    parser.add_argument("--offline", action="store_true", help="桌面版附带 Linux x64 glibc 远端专用 Node，默认标准版")
+    parser.add_argument("--offline", action="store_true", help="集成版附带 Linux x64 glibc 和 Windows x64 远端专用 Node，默认标准版")
     parser.add_argument("--stable", action="store_true", help="打正式版，默认 beta（BT）")
     parser.add_argument("--base-version", help="指定基础版本 X.Y.Z，默认沿用归档中的基础版本")
     parser.add_argument("--remote-only", action="store_true", help="仅保留构建机产物，默认取回本机。不含 Hub 部署包")

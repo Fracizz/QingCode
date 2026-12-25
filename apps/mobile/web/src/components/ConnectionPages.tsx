@@ -53,8 +53,6 @@ export function ConnectionsPage() {
   const mock = useApp((s) => s.mock)
   const gatewayConnected = useApp(gatewayAvailable)
   const needsRepair = useApp((s) => s.needsRepair)
-  const online = devices.filter((device) => device.routes.some((conn) => !needsRepair[conn.id] && !versionErrors[conn.id] &&
-    (conn.id === activeId && gatewayConnected || statuses[conn.id] === 'online'))).length
   const beginRepair = useApp((s) => s.beginRepair)
   const activate = useApp((s) => s.activate)
   const openAddForm = useApp((s) => s.openAddForm)
@@ -117,9 +115,10 @@ export function ConnectionsPage() {
         label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} connection="reuse" onRefresh={refreshStatuses}>
         <header className="qn-workspace-title">
           <div className="qn-workspace-context">
-            <span className="text-[13px]">{[hasAccount ? t('共 {count} 台设备', { count: devices.length })
-              : webRepair || paired.length === 0 ? t('尚未配对电脑') : paired.length === 1 ? t('已配对 1 台电脑')
-                : t('已配对 {count} 台电脑', { count: paired.length }), hasAccount && online > 0 && t('{count} 台在线', { count: online }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
+            {hasAccount ? <h1 className="qn-hero-title text-qn-text">QingCode</h1> : (
+              <span className="text-[13px]">{[webRepair || paired.length === 0 ? t('尚未配对电脑') : paired.length === 1 ? t('已配对 1 台电脑')
+                : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
+            )}
             <div className="flex">
               {connections.length > 0 && !webRepair && (
                 <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>
@@ -131,7 +130,8 @@ export function ConnectionsPage() {
               </Button>
             </div>
           </div>
-          {(browserBuild || hasAccount || connections.length > 0) && <h1 className="qn-hero-title">QingCode</h1>}
+          {!hasAccount && (browserBuild || connections.length > 0) && <h1 className="qn-hero-title">QingCode</h1>}
+          {hasAccount && mock && <span className="text-[13px] text-qn-muted">{t('浏览器预览')}</span>}
         </header>
         {booting ? <Loading text={t('正在读取已保存的连接…')} /> : browserBuild && (webRepair || connections.length === 0) ? (
           <BrowserLoginForm needsRepair={webRepair} loadError={webRepair ? null : loadError} />

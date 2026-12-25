@@ -213,6 +213,26 @@
   padding: 1px 6px 6px 12px;
 }
 
+.qn-composer:not([data-compact]) > .qn-composer-toolbar:has(.qn-composer-speed) { container-type: inline-size; }
+
+/* 窄屏把单位放在数值下方，两个操作键同时出现时优先给模型和用量环留空间。 */
+.qn-composer-speed {
+  text-align: center;
+  line-height: 1.2;
+}
+
+@container (width < 390px) {
+  .qn-composer-speed { width: min-content; }
+}
+
+@container (width < 310px) {
+  .qn-composer-speed { display: none; }
+}
+
+@container (width < 370px) {
+  .qn-composer-actions:has(.qn-send-button) .qn-composer-speed { display: none; }
+}
+
 .qn-composer-tools {
   display: flex;
   flex: 1 1 0;

@@ -36,13 +36,44 @@
 node scripts/validate-release-notes.mjs docs/release-notes/next-v0.0.5-beta.45.md
 ```
 
-## 桌面标准版和离线版
+## 桌面标准版和集成版
 
-本地打包默认出标准版，Beta 和正式版规则相同。`python3 scripts/qn-package.py desktop --offline` 可单独构建 Windows 离线版。省略 `desktop` 时还会构建 Android 和 Hub。直接调用 electron-builder 时设置 `QINGCODE_PACKAGE_VARIANT=offline`。
+本地默认出标准版。单独测试 Windows 集成版可用 `python3 scripts/qn-package.py desktop --offline`。直接调用 electron-builder 时设置 `QINGCODE_PACKAGE_VARIANT=offline`。打集成包时构建机从 Node.js 官网获取 Windows x64 ZIP，也可在构建机设置 `QINGCODE_WINDOWS_NODE_ZIP` 指向预置的官方 ZIP，两种方式都要校验固定摘要。
 
-GitHub 的 `next-v*` 标签流水线为 Windows x64、Linux x64、macOS arm64 和 x64 同时生成两种桌面包。标准版保留原文件名，离线版在扩展名前加 `-offline`，例如 `*-x64-offline.exe`、`*-linux-x64-offline.tar.gz`、`*-macos-arm64-offline.dmg`。Android 和两个架构的 Hub 各构建一次，全部文件列入同一份 SHA256 清单。Gitee 同步两种 Windows 包和一个 APK。Windows 应用内更新沿用当前安装类型，旧包按标准版处理。
+GitHub 的 `next-v*` 标签流水线为 Windows x64、Linux x64、macOS arm64 和 x64 构建标准版。仅正式版额外为这四种目标独立构建集成版，在扩展名前加 `-offline`，例如 `*-x64-offline.exe`。Android 和两个架构的 Hub 各构建一次。Beta 的 7 个产物或正式版的 11 个产物列入同一份 SHA256 清单。Gitee 只同步 Windows 标准版、APK 和校验清单。Windows 集成版仅从 GitHub 获取正式版更新，旧包按标准版处理。
 
-离线版只额外携带 Linux x64（glibc）SSH 主机所需的 Node.js。标准版可按需下载同一版本，两者共用远端缓存。升级该运行时时，同步更新 `apps/desktop/src/shared/linuxNodeRuntime.json` 的版本和两项摘要，以及 `apps/desktop/build/node-runtime/` 的压缩文件与许可。
+### SSH 运行时归档
+
+发版时独立运行 `scripts/archive-node-runtimes.sh`。脚本根据 `apps/desktop/src/shared/nodeRuntimes.json` 按 Node 版本补齐 GitHub 上 `node-runtime-v*` 的官方压缩包，已有同名附件不重复上传。归档使用预发布标记，不占用 Latest，也不参与桌面版本比较。脚本与应用发布并行，归档失败时可单独重试该任务。客户端先查远端私有缓存和电脑本地文件，再尝试 GitHub 归档及 Node.js 官网，均校验固定摘要。
+
+集成版额外携带 Linux x64（glibc）和 Windows x64 运行时。升级运行时时，更新共享清单中的版本、官方压缩包及可执行文件的 SHA-256。Linux x64 还要更新 `apps/desktop/build/node-runtime/` 的单文件 gzip 与许可。Windows x64 使用官方 ZIP，部署时只提取 node.exe。
+
+### Hub 和 TLS 的 Server 签名更新
+
+在 GitHub Actions 配置一对专用的 Ed25519 发布密钥。下表中的值均为单行 Base64。
+
+| 配置位置 | 名称 | 编码 |
+| --- | --- | --- |
+| Repository variables | `QINGCODE_SERVER_UPDATE_PUBLIC_KEY` | 公钥的 SPKI DER |
+| Repository secrets | `QINGCODE_SERVER_SIGNING_KEY` | 私钥的 PKCS#8 DER |
+
+首次配置可在仓库外的受控目录执行以下命令。妥善备份私钥，后续版本复用同一对密钥。私钥只用于独立签名步骤，不能写入仓库、安装包、任务输出或日志。
+
+```sh
+umask 077
+mkdir qn-signing && cd qn-signing || exit 1
+openssl genpkey -algorithm Ed25519 -out key.pem
+openssl pkey -in key.pem -pubout -outform DER | openssl base64 -A > public.b64
+openssl pkcs8 -topk8 -nocrypt -in key.pem -outform DER | openssl base64 -A > private.b64
+```
+
+先设置私钥，再设置公钥。缺少公钥时流水线会给出警告，沿用未签名打包流程，Hub 和 TLS 自动更新关闭。本地默认也不签名。配置公钥后，签名步骤缺失私钥或密钥不匹配都会中止打包。首次安装或更换信任公钥需要通过本机或 SSH 部署一次带新公钥的 Server。
+
+打开签名后，每个标签共用一份 Server。桌面打包时验签，安装包内保留脚本和签名清单。GitHub 另附 `qn-server-update.json` 和 `qn-server.cjs.br`，连同原有产物，Beta 校验清单共 9 项，正式版共 13 项。发布正式版时将对应的 `next-v*` 设为 Latest。Hub 复用已有加密连接转发，不需要保管签名密钥或更新包。
+
+- 运行中的 Server 开启直连监听或账户节点后，首次定时检查在启动约 1 分钟后，此后每 24 小时通过 GitHub Latest 检查正式版，联网失败约 1 小时后重试。关闭这两种入口后停止自动更新。目标机和桌面都不能访问 GitHub 时，已安装的新桌面包仍可提供签名更新。
+- 电脑连接时先发送签名清单。目标机验证发布公钥、版本、最低 Node 版本和脚本摘要，按对应标签下载，无法下载时由电脑中转。正式版拒绝 Beta，Beta 可随较新的 Beta 桌面包升级。只在提高最低 Node 版本且当前运行时不满足时，才会按目标平台准备私有 Node。缺少适配版本时需通过本机或 SSH 更新。
+- 更新先暂存，空闲时通过 `ensure --replace` 复核并切换。启动失败时尝试恢复上一个可用版本，同一失败版本冷却 6 小时。新版本会短暂断开原连接，重连沿用既有授权。签名或摘要校验失败时保留当前服务。
 
 ## QingCode Hub 部署包
 
@@ -56,7 +87,7 @@ python scripts/package_hub.py 0.0.7-beta.67 <输出目录> next-v0.0.7-beta.67
 
 ## Gitee 更新镜像
 
-Windows 和 Android 默认检查 [QingCode 的 Gitee 镜像](https://gitee.com/FrancizTest_admin/qing-code/releases)。构建其他镜像时，用环境变量 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定其 `owner/repo`。GitHub Actions 使用同名仓库变量。本地用 `scripts/qn-package.py` 打包时，它会把该配置传给 Windows 构建机。中文界面在同一个版本可从两处下载时，优先展示 Gitee。
+Windows 标准版和 Android 默认检查 [QingCode 的 Gitee 镜像](https://gitee.com/FrancizTest_admin/qing-code/releases)。构建其他镜像时，用环境变量 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定其 `owner/repo`。GitHub Actions 使用同名仓库变量。本地用 `scripts/qn-package.py` 打包时，它会把该配置传给 Windows 构建机。中文界面在同一个版本可从两处下载时，优先展示 Gitee。
 
 `QingCode Next Gitee Mirror` 使用既有的 `GITEE_TOKEN` 仓库密钥。流水线等到 GitHub 发行版公开、Windows 和 Android 附件齐全，而且 Gitee 上的发行标签与 GitHub 一致后，再上传附件和双语升级说明。Windows 安装包超过单附件大小时会切成分片，客户端校验合并后的文件。两个发布源使用同一份安装包。同一标签指向新提交后重新发布时，脚本先删除 Gitee 上由旧提交构建的发行版，再上传新附件。手动补发时，用 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定镜像，用 `GITEE_ACCESS_TOKEN` 提供发布令牌。
 

@@ -75,10 +75,12 @@ export default function packageConfig(
     directories: { output: join(outputRoot, version) },
     async afterPack({ appOutDir, packager }) {
       // 采用 Electron 最终写入安装包的版本，并在签名前生成每个包独立的 Server 产物。
-      const { buildServerBundle } = await import('../../../packages/server/build.mjs')
+      const { buildServerBundle, installSignedServer } = await import('../../../packages/server/build.mjs')
       // 在独立的打包目录中准备资源，标准版不会复制开发目录里遗留的 Node。
       const resources = packager.getResourcesDir(appOutDir)
-      await buildServerBundle(join(resources, 'server'), packager.appInfo.version)
+      const signed = process.env.QINGCODE_SIGNED_SERVER_DIR
+      if (signed) await installSignedServer(signed, join(resources, 'server'), packager.appInfo.version)
+      else await buildServerBundle(join(resources, 'server'), packager.appInfo.version)
       if (variant === 'offline') await prepareNodeRuntime(join(resources, 'node-runtime'))
     },
     afterAllArtifactBuild({ outDir, artifactPaths }) {

@@ -59,7 +59,7 @@ Get the latest version from [GitHub Releases](https://github.com/Fracizz/QingCod
 | Linux x64 | `*-linux-x64.tar.gz`, then extract and run `qingcode` |
 | Android 8.0+ | `*-android.apk`, which needs a running desktop app |
 
-Choose the standard downloads above for most setups. If your computer is offline and your Linux x64 (glibc) SSH host lacks Node.js, choose the desktop file with `-offline` in its name. Both editions work without installing Node.js on your computer. See [Install notes](#install-notes) for Gatekeeper, Ubuntu, and checksums.
+Choose the standard downloads above for most setups. If your computer is offline and your Windows x64 or Linux x64 (glibc) SSH host lacks Node.js, choose a file with `-offline` in its name from a stable GitHub release. Both editions work without installing Node.js on your computer. See [Install notes](#install-notes) for Gatekeeper, Ubuntu, and checksums.
 
 ### 2. Sign in to an agent
 
@@ -131,7 +131,8 @@ You decide on approvals, either one by one or through the access mode you choose
 - **macOS:** The packages are ad-hoc signed, so Gatekeeper may block the first launch.
 - **Ubuntu:** If your system restricts unprivileged user namespaces, add an AppArmor profile for the `qingcode` executable. See the [Ubuntu release notes](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions).
 - **Android:** The app isn't in app stores. You can also get the APK from the [Gitee mirror](https://gitee.com/FrancizTest_admin/qing-code/releases). The Windows files there are split for in-app updates, so download the full installer from GitHub.
-- **SSH hosts:** QingCode uses an existing Node.js 18 or later when available. Otherwise, the desktop app automatically sets up a private runtime in `~/.qingcode-next/runtimes/` on the host. It leaves your system Node, PATH, and shell configuration alone. Terminals, projects, and agents use your own development environment. The standard edition downloads and caches the runtime on your computer when needed. The offline edition bundles the Linux x64 (glibc) runtime and handles other hosts the same way as the standard edition. Both editions reuse the same cache on the host. The host needs no internet access. For offline setup, put the exact official archive named in the connection message in `node-runtime/` under the desktop app’s data directory.
+- **SSH hosts:** QingCode uses an existing Node.js 18 or later when available. Otherwise, the desktop app automatically sets up a private runtime in `~/.qingcode-next/runtimes/` on the host. It leaves your system Node, PATH, and shell configuration alone. Terminals, projects, and agents use your own development environment. The standard edition downloads the runtime on demand from the GitHub archive, falls back to nodejs.org if needed, and caches the verified file on your computer. The offline edition bundles the Windows x64 and Linux x64 (glibc) runtimes and handles other hosts the same way as the standard edition. Both editions reuse the same cache on the host. The host needs no internet access. For offline setup, put the exact official archive named in the connection message in `node-runtime/` under the desktop app’s data directory.
+- **Remote Server updates.** Builds with a release key check GitHub for stable Server updates when TLS access or an account node is enabled. A newer desktop app can also relay signed updates over TLS or Hub if the host cannot reach GitHub. The Server waits until idle and attempts to restore the previous version if startup fails. Older hosts need one local or SSH deployment of a build with the release key.
 - **Hub server:** Download `*-hub-linux-x64.tar.gz` or `*-hub-linux-arm64.tar.gz` and follow the [Hub deployment guide](./apps/hub/README.md) (Chinese).
 - **Checksums:** Each release includes `SHA256SUMS-<version>.txt`.
 
@@ -142,7 +143,7 @@ You decide on approvals, either one by one or through the access mode you choose
 
 Windows and Android check for updates at startup and on a schedule, at most once every 24 hours in total. You can turn off either check or change the interval under **Software update** in settings. When a version is on both GitHub and Gitee, you can choose the source, even during the download. Updates install only after you confirm.
 
-Stable builds receive stable updates. Beta builds can receive newer beta or stable releases. Windows updates keep your current edition (standard or offline). On macOS and Linux, download new versions from the release page.
+Stable builds receive stable updates. Beta builds can receive newer beta or stable releases. Windows updates keep your current edition. The offline edition receives only stable updates from GitHub. On macOS and Linux, download new versions from the release page.
 
 </details>
 

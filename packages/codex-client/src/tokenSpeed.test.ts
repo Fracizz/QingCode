@@ -2,9 +2,28 @@ import { expect, it } from 'vitest'
 import type { ServerNotification } from './codex-types'
 import { applyNotification, emptyState } from './conversation'
 import { groupTurns } from './turnGroups'
-import { inputSpeedLabel, outputSpeedLabel, parseTokenSpeed, tokenSpeedDetails } from './tokenSpeed'
+import { contextSpeed, inputSpeedLabel, outputSpeedLabel, parseTokenSpeed, tokenSpeedDetails } from './tokenSpeed'
+import type { ThreadView } from './conversationState'
 
 const speed = { firstMs: 500, input: 1600, cached: 1000, output: 180, generationMs: 2000, samples: 2 }
+
+it('对话用量跟随当前轮次，暂停和结束时去掉实时读数，新一轮不沿用旧速度', () => {
+  const sample = { ...speed, liveRate: 43.3 }
+  const thread: ThreadView = {
+    id: 't', items: [], pendingApprovals: [], status: 'running', activeTurnId: 'a',
+    turns: [{ id: 'a', itemIds: [], startedAtMs: null, durationMs: null, tokenSpeed: sample }],
+  }
+  expect(contextSpeed(thread)).toMatchObject({ title: '实时输出', value: '≈43.3 tok/s', active: true })
+  expect(tokenSpeedDetails(sample, 'usage')).toContainEqual({ label: '平均输出速度', value: '≈90.0 tok/s' })
+  for (const activity of ['pending', 'input'] as const) {
+    expect(contextSpeed({ ...thread, activity })).toMatchObject({ title: '本轮平均输出', value: '≈90.0 tok/s', active: false })
+  }
+  expect(contextSpeed({ ...thread, activeTurnId: 'b' })).toBeUndefined()
+  const done = contextSpeed({ ...thread, status: 'idle', activeTurnId: null })
+  expect(done).toMatchObject({ title: '最近一轮平均输出', value: '≈90.0 tok/s', active: false })
+  expect(tokenSpeedDetails(done!.sample, 'usage').map(row => row.label)).toEqual(['首个 Token 等待', '缓存命中率', '首请求输入吞吐量'])
+  expect(contextSpeed({ ...thread, turns: [] })).toBeUndefined()
+})
 
 it('按总采样时间计算输出，首请求排除缓存命中和不可用读数', () => {
   expect(outputSpeedLabel(speed)).toBe('平均输出 ≈90.0 tok/s')

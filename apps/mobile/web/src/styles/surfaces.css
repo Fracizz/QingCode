@@ -84,22 +84,46 @@
 }
 
 /* 账户机器：每台设备一张卡片，只显示名称、状态和线路。 */
+.qn-machines-group { margin-bottom: 8px; }
+
+.qn-machines-panel {
+  display: grid;
+  grid-template-rows: 1fr;
+  /* 从 44px 触控行内的 28px 手机图标下沿开始，左右留出卡片投影。 */
+  margin: -8px -10px 0;
+  transition: grid-template-rows var(--qn-motion-medium) var(--qn-ease-out), opacity var(--qn-motion-medium) var(--qn-ease-out);
+}
+
+.qn-machines-panel[inert] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
 .qn-machines {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  margin-bottom: 16px;
+  padding: 10px;
 }
 
 /* 连接关系：顶部的手机图标向下引线，分到每张机器卡片。 */
 .qn-machines-root {
   display: flex;
+  width: 100%;
+  min-height: 44px;
   align-items: center;
   gap: 10px;
+  padding-right: 8px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.qn-machines-root > span {
+.qn-machines-root > svg { transition: transform var(--qn-motion-medium) var(--qn-ease-out); }
+.qn-machines-root[aria-expanded="true"] > svg { transform: rotate(180deg); }
+
+.qn-machines-phone {
   display: grid;
   flex: none;
   width: 28px;
@@ -110,15 +134,13 @@
   color: var(--color-qn-muted);
 }
 
-.qn-machines-root .qn-machines-title { margin: 0; }
-
 .qn-machine {
   position: relative;
   padding-left: 30px;
 }
 
 .qn-wire,
-.qn-machines-root > span { --qn-link: var(--color-qn-dim); }
+.qn-machines-phone { --qn-link: var(--color-qn-dim); }
 .qn-wire [data-state="direct"],
 .qn-machines-root > [data-state="direct"] { --qn-link: var(--color-qn-ok); }
 .qn-wire [data-state="hub"],
@@ -126,7 +148,7 @@
 .qn-wire [data-state="connecting"],
 .qn-machines-root > [data-state="connecting"] { --qn-link: var(--color-qn-warn); }
 
-.qn-machines-root > span[data-state] {
+.qn-machines-phone[data-state] {
   background: color-mix(in srgb, var(--qn-link) 16%, var(--color-qn-card));
   color: var(--qn-link);
   transition: background-color var(--qn-motion-page) var(--qn-ease-out), color var(--qn-motion-page) var(--qn-ease-out);

@@ -42,7 +42,7 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     await act(() => root.render(<ContextUsage agent="claude" tokenUsage={tokenUsage} />))
     await click('查看对话用量')
     const usage = host.querySelector('[aria-label="对话用量"]')
-    expect(usage?.textContent).toContain('128 tokens')
+    expect(usage?.textContent).toContain('0.13 K')
     expect(usage?.textContent).not.toMatch(/费用|0\.012/)
     expect(usage?.querySelector('progress')).toBeNull()
     // 没有窗口大小时显示空环，保留相同的环径。
@@ -71,9 +71,9 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     const panel = host.querySelector('dialog')
     expect(panel?.querySelector('progress')?.value).toBe(80)
     expect([...panel!.querySelectorAll('[aria-label="Tokens"] dd')].map((item) => item.textContent))
-      .toEqual(['8.00 k', '2.00 k', '10.00 k'])
-    expect(panel?.textContent).toContain('最近一轮用量1,250 tokens')
-    expect(panel?.textContent).toContain('对话累计用量2,500 tokens')
+      .toEqual(['8.00 K', '2.00 K', '10.00 K'])
+    expect(panel?.textContent).toContain('最近一轮用量1.25 K')
+    expect(panel?.textContent).toContain('对话累计用量2.50 K')
     const groups = [...panel!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-sheet > details')]
     expect(groups.map(group => group.getAttribute('aria-label'))).toEqual([
       '最近一轮用量构成', '最近一轮用量', '对话累计用量', '本轮工具调用',
@@ -82,7 +82,7 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     await act(() => groups[2]!.querySelector('summary')!.click())
     expect(groups.map(group => group.open)).toEqual([false, false, true, false])
     expect(groups.slice(1, 3).flatMap(group => [...group.querySelectorAll('dd')].map(item => item.textContent)))
-      .toEqual(['1.20 k', '0.05 k', '2.40 k', '0.10 k'])
+      .toEqual(['1.20 K', '0.05 K', '2.40 K', '0.10 K'])
     expect(panel?.textContent).toContain('估算费用')
     expect(panel?.querySelector('[aria-label="本轮工具调用"]')?.textContent).toContain('read1')
     expect(panel?.textContent).not.toContain('使用建议')
@@ -96,6 +96,25 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     })
     await click('压缩对话')
     expect(onCompact).toHaveBeenLastCalledWith('保留测试结论')
+
+    const showSpeed = (running: boolean) => act(() => root.render(<ContextUsage agent="claude" tokenUsage={null} thread={{
+      id: 'speed', status: running ? 'running' : 'idle', activeTurnId: running ? 'a' : null, pendingApprovals: [], items: [],
+      turns: [{ id: 'a', itemIds: [], startedAtMs: null, durationMs: null,
+        tokenSpeed: { firstMs: 500, input: 200, cached: 100, output: 240, generationMs: 3000, liveRate: 43.3 } }],
+    }} />))
+    await showSpeed(true)
+    expect(host.querySelector('.qn-composer-speed')?.textContent).toBe('≈43.3 tok/s')
+    await showSpeed(false)
+    expect(host.querySelector('.qn-composer-speed')).toBeNull()
+    await click('查看对话用量')
+    const speed = host.querySelector<HTMLDetailsElement>('details[aria-label="最近一轮平均输出"]')!
+    expect(speed.open).toBe(false)
+    expect(speed.querySelector('summary')?.textContent).toBe('最近一轮平均输出≈80.0 tok/s')
+    await act(() => speed.querySelector('summary')!.click())
+    expect(speed.open).toBe(true)
+    expect(speed.textContent).toContain('缓存命中率50.0%')
+    expect(speed.textContent).toContain('首请求输入吞吐量≈200.0 tok/s')
+    expect(host.textContent).not.toContain('尚无用量数据')
   } finally {
     await act(() => root.unmount())
     host.remove()

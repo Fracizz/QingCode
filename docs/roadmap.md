@@ -44,7 +44,7 @@
 | [T58](tasks/T58-quota-warmup.md) | 定时额度预热（Codex、Claude）与独立的 Codex 使用重置卡任务 | 已实现；待 Windows 本机与 Linux SSH 真机验收 |
 | [T59](tasks/T59-cross-host-handoff.md) | 会话跨机器迁移与同仓库跨主机关联 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | [T60](tasks/T60-visual-enhancements.md) | 工作过程、上下文、子代理与资源的可视化增强，桌面「待处理」入口 | 第一批已实现，待三种 Agent 在 Windows 本机与 Linux SSH 实机验收 |
-| [T61](tasks/T61-account-mesh.md) | 账户互联：各设备自行接入 Hub，手机直达任意设备上的项目 | 自动化与双桌面联调已通过，待 Android 真机和三系统自启验收 |
+| [T61](tasks/T61-account-mesh.md) | 账户互联：各设备自行接入 Hub，手机直达任意设备上的项目 | 自动化与双桌面联调已通过，Hub 与 TLS 签名更新已在 Linux 本地验证，待发布密钥配置、Android 真机和三系统自启验收 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，并附 Linux x64 与 arm64 的 Hub 部署包。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 

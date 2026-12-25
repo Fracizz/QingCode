@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
@@ -12,7 +13,7 @@ import { connectLocalTarget } from './localTarget'
 import { redactToken } from './remoteCommands'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
-import { upgradeWhenIdle } from './serverUpgrade'
+import { offerServerUpdate, upgradeWhenIdle } from './serverUpgrade'
 import { readServerManifest } from './sshDeployment'
 import { serverNeedsReplace, type BuildInfo } from '../../../../packages/server/src/versionOrder'
 import { connectSshWithFallback } from './sshFallback'
@@ -180,10 +181,12 @@ export class TargetManager {
   private readonly openSshPreview: typeof connectSshPreview
   private readonly loadSecret: (id: string, userData?: string) => Promise<TargetCredentials | null>
   private readonly updateSecret: typeof updateTargetSecret
+  private readonly signedServer: boolean
   private readonly bundledServerVersion?: string
   private readonly bundledServerBuild?: BuildInfo
 
   constructor(private readonly options: TargetManagerOptions) {
+    this.signedServer = existsSync(join(options.resourcesPath, 'server', 'qn-server-update.json'))
     try {
       const manifest = readServerManifest(options.resourcesPath)
       this.bundledServerVersion = manifest.runtimeVersion
@@ -878,9 +881,9 @@ export class TargetManager {
       this.setState(session, 'ready', link.notice)
       this.resolveWaiters(session)
       if (link.retryUpgrade) this.queueIdleUpgrade(session, link, link.retryUpgrade)
-      if (!forceReplace && session.target.kind === 'ssh' && link.viaDirect &&
-          runningVersion && this.serverNeedsReplace(link.server)) {
-        void this.upgradeRestoredSsh(session, session.target, link)
+      if (!forceReplace && link.viaDirect && runningVersion && this.serverNeedsReplace(link.server)) {
+        if (this.signedServer) void this.upgradeDirect(session, link)
+        else if (session.target.kind === 'ssh') void this.upgradeRestoredSsh(session, session.target, link)
       }
       const remember = session.remember
       if (remember) {
@@ -916,6 +919,44 @@ export class TargetManager {
     } catch (error) {
       if (!(error instanceof ServerClientError) || error.code !== 'auth' || signal.aborted) throw error
       return create(await login())
+    }
+  }
+
+  private async upgradeDirect(session: Session, link: TargetLink): Promise<void> {
+    const connected = () => session.link === link && session.desired && session.state === 'ready'
+    const expected = this.bundledServerVersion
+    if (!expected || !connected()) return
+    const offer = () => offerServerUpdate(link, this.options.resourcesPath, expected, connected, this.options.userData)
+    let status: Awaited<ReturnType<typeof offer>>
+    try {
+      status = await offer()
+    } catch (err) {
+      if (!connected()) return
+      if (err instanceof ServerClientError && err.code === 'invalid_update') {
+        this.setState(session, 'ready', 'Server 更新包校验或暂存失败')
+        return
+      }
+      if (err instanceof ServerClientError && err.code === 'method') status = 'unavailable'
+      else {
+        this.setState(session, 'ready', '远端 Server 更新未完成，稍后重试')
+        this.queueIdleUpgrade(session, link, async () => {
+          const result = await offer()
+          if (connected()) this.setState(session, 'ready', result === 'queued' ? 'Server 已准备更新，等待空闲切换' : undefined)
+          return true
+        })
+        return
+      }
+    }
+    if (!connected() || status === 'current') return
+    if (status === 'queued') {
+      this.setState(session, 'ready', 'Server 已准备更新，等待空闲切换')
+    } else if (status === 'cooldown') {
+      this.setState(session, 'ready', '新版 Server 启动失败，已恢复旧版')
+    } else if (status === 'unavailable' && session.target.kind === 'ssh') {
+      // 旧版没有验签接口，直连加速的 SSH 目标仍能通过原通道引导一次。
+      await this.upgradeRestoredSsh(session, session.target, link)
+    } else {
+      this.setState(session, 'ready', '该版本无法自动更新 Server，请通过本机或 SSH 更新一次')
     }
   }
 
