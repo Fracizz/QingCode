@@ -70,13 +70,13 @@
   --color-qn-ink-4: #3fb6c4;
   /* 进场页标志，与 branding/icon-home.svg 一致，各主题共用。光标条是唯一的光源：圆环离它越近越亮（near → far）。 */
   --color-qn-splash-tile: #0b0f12;
-  --color-qn-splash-ring-near: #f3fff7;
-  --color-qn-splash-ring-light: #b4fbd2;
-  --color-qn-splash-ring-mid: #70f0a6;
-  --color-qn-splash-ring-deep: #46d486;
-  --color-qn-splash-ring-far: #34b774;
-  --color-qn-splash-halo: #20d977;
-  --color-qn-splash-edge: #deffeb;
+  --color-qn-splash-ring-near: #f1fffa;
+  --color-qn-splash-ring-light: #affbe3;
+  --color-qn-splash-ring-mid: #60efc1;
+  --color-qn-splash-ring-deep: #2ed39f;
+  --color-qn-splash-ring-far: #19b486;
+  --color-qn-splash-halo: #0dd89a;
+  --color-qn-splash-edge: #dbfff2;
   --color-qn-splash-cursor: #f0f2f1;
   /* 设置里主题选项的色块：固定展示各主题的页面底色，不随当前主题变化。 */
   --color-qn-swatch-dark: #0e1110;

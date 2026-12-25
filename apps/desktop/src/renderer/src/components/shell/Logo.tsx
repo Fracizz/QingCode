@@ -12,11 +12,11 @@ const CURSOR = { x: 278, y: 336.6, width: 165, height: 57.2, rx: 12 }
 
 /** 圆环颜色：[离光标条的距离, 颜色]。明暗以光标条为光源，越近越亮。 */
 const RING_LIGHT: ReadonlyArray<readonly [number, string]> = [
-  [0, '#F3FFF7'],
-  [0.13, '#B4FBD2'],
-  [0.34, '#70F0A6'],
-  [0.62, '#46D486'],
-  [1, '#34B774'],
+  [0, '#F1FFFA'],
+  [0.13, '#AFFBE3'],
+  [0.34, '#60EFC1'],
+  [0.62, '#2ED39F'],
+  [1, '#19B486'],
 ]
 
 /** 圆环外的微弱光晕，与圆环同心：[离圆心的距离, 不透明度]。 */
@@ -50,7 +50,7 @@ export function Logo({ size = 16, className = '' }: { size?: number; className?:
         <>
           <rect width="512" height="512" rx="112" fill="#0B0F12" />
           <g transform={MARK_TRANSFORM}>
-            <path fill="#55DE91" d={RING} />
+            <path fill="#42DDAF" d={RING} />
             <rect {...CURSOR} fill="#F0F2F1" />
           </g>
         </>
@@ -69,11 +69,11 @@ function DetailedMark() {
           {RING_LIGHT.map(([offset, color]) => <stop key={offset} offset={offset} stopColor={color} />)}
         </radialGradient>
         <radialGradient id={`${id}-halo`} gradientTransform={MARK_TRANSFORM} cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
-          {HALO.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#20D977" stopOpacity={opacity} />)}
+          {HALO.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#0DD89A" stopOpacity={opacity} />)}
         </radialGradient>
         {EDGES.map(({ name, stops }) => (
           <linearGradient key={name} id={`${id}-${name}`} x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
-            {stops.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#DEFFEB" stopOpacity={opacity} />)}
+            {stops.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#DBFFF2" stopOpacity={opacity} />)}
           </linearGradient>
         ))}
       </defs>
