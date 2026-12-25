@@ -252,8 +252,8 @@ Regenerating the certificate unpairs every device, and saved phone connections m
 |---|---|
 | General | Send shortcut, sending while running, default permissions, connect on startup, auto-archive inactive sessions, theme, interface language, font size, interface density, composer shortcut chips |
 | Agent | Default agent for new sessions per target, enable or disable agents, detect versions, executable path (empty = auto-detect) |
-| Connections | Saved local and remote targets |
 | Plugins | Import and manage target-machine tools offline, such as `rg` |
+| Connections | Saved local and remote targets |
 | Mobile access | My devices: QingCode Hub, computers and servers in the account, phones, and phone terminal permission. Direct access: direct mobile access, mobile web, addresses, and certificate |
 | About | Version and third-party notices |
 

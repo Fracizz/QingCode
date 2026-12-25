@@ -170,7 +170,7 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
-    for (const [label, onClick] of [['远程访问', onMobile], ['远程连接', onRemoteConnections], ['设置', onSettings]] as const) {
+    for (const [label, onClick] of [['远程访问', onMobile], ['连接', onRemoteConnections], ['设置', onSettings]] as const) {
       const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
       expect(button.textContent).toBe('')
       expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull()

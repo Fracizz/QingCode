@@ -8,6 +8,7 @@ import { attentionCount } from '../../features/schedule/scheduleApi'
 import { useScheduleSeen } from '../../features/schedule/scheduleSeen'
 import { openScheduleCenter, useSchedules } from '../../features/schedule/scheduleStore'
 import { Segmented } from '../../features/settings/fields'
+import { CONNECTIONS_LABEL } from '../../features/settings/settingsModel'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { orderByIds } from '../../lib/listOrder'
@@ -114,7 +115,7 @@ export function Sidebar({
   const loadError = useTargets((s) => s.error)
   const serverUpdatePending = useTargets((s) => s.targets.some((target) => isServerUpdatePending(s.states[target.id])))
   const sshConnectionFailed = useTargets(hasUnseenSshFailure)
-  const connectionsLabel = [t('远程连接')]
+  const connectionsLabel = [CONNECTIONS_LABEL]
   if (sshConnectionFailed) connectionsLabel.push(t('连接失败'))
   if (serverUpdatePending) connectionsLabel.push(t('Server 待更新'))
   const shown = sidebarTargets(targets, sidebarIds, selectedId)

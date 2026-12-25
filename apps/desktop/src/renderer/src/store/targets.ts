@@ -34,7 +34,7 @@ type TargetsState = {
   connectErrors: Record<string, string>
   /** 按目标记录本次失败的侧栏提示是否已关闭。 */
   dismissedSidebarErrors: Record<string, true>
-  /** 用户在“远程连接”页看过的失败（目标 id → 失败详情），用于熄灭侧栏红点。 */
+  /** 用户在“连接”页看过的失败（目标 id → 失败详情），用于熄灭侧栏红点。 */
   seenErrors: Record<string, string>
   prompts: HostKeyPrompt[]
   loaded: boolean

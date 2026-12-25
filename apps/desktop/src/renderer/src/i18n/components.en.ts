@@ -484,7 +484,6 @@ export default {
   '工作区': 'Workspace',
   '更多工作区操作': 'More workspace actions',
   '远程访问': 'Mobile access',
-  '远程连接': 'Remote connections',
   '设置': 'Settings',
   '帮助文档': 'User guide',
   '在线帮助文档': 'Online user guide',

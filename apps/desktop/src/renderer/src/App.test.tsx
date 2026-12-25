@@ -860,7 +860,7 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并查
 
   try {
     await act(() => root.render(<App />))
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="连接"]')!.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
     const add = button(settings, '新增连接')
@@ -1000,11 +1000,11 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
 
   try {
     await act(() => root.render(<App />))
-    const connections = host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!
+    const connections = host.querySelector<HTMLButtonElement>('[aria-label="连接"]')!
     await act(() => connections.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
-    expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('远程连接')
+    expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('连接')
     const [localRow, remoteRow, directRow] = [...settings.querySelectorAll('section ul li')]
     expect(findButton(localRow!, '强制更新 Server')?.disabled).toBe(true)
     expect(findButton(localRow!, '连接')).toBeUndefined()
@@ -1042,7 +1042,7 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
 
     await act(() => setRemoteVersion(false))
     expect(findButton(remoteRow!, '连接')).toBeUndefined()
-    const updateEntry = host.querySelector('[aria-label="远程连接 · Server 待更新"]')
+    const updateEntry = host.querySelector('[aria-label="连接 · Server 待更新"]')
     expect(updateEntry).toBe(connections)
     expect(updateEntry?.querySelector('[aria-hidden="true"].bg-qn-warn')).toBeTruthy()
     expect(updateEntry?.textContent).toBe('')
@@ -1065,7 +1065,7 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     expect(remoteRow?.textContent).not.toContain('Server 待更新')
     expect(update.disabled).toBe(true)
     await act(() => useUi.setState({ sidebarCollapsed: false }))
-    expect(host.querySelector('[aria-label="远程连接 · Server 待更新"]')).toBeNull()
+    expect(host.querySelector('[aria-label="连接 · Server 待更新"]')).toBeNull()
 
     const enabledSwitch = remoteRow!.querySelector<HTMLButtonElement>('[role="switch"]')!
     expect(enabledSwitch.getAttribute('aria-checked')).toBe('true')
@@ -1121,7 +1121,7 @@ it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查
   useUi.setState({ sidebarCollapsed: true })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const connectionEntry = () => host.querySelector<HTMLButtonElement>('[aria-label="远程连接 · 连接失败"]')
+  const connectionEntry = () => host.querySelector<HTMLButtonElement>('[aria-label="连接 · 连接失败"]')
   const mainAlert = () => host.querySelector('.qn-vt-main [role="alert"]')
 
   try {
@@ -1201,7 +1201,7 @@ it('可从连接设置确认、取消并重试 SSH 安装，成功后自动连�
     .find((item) => item.textContent?.trim() === label)!
   try {
     await act(() => root.render(<App />))
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="连接"]')!.click())
     await act(() => vi.dynamicImportSettled())
     const trigger = button(host, '通过 SSH 安装')
     expect(host.textContent).toContain('远端需要 Node.js')

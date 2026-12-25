@@ -151,10 +151,10 @@ describe('ConfigTransferSection', () => {
     expect(await exported()).toEqual({ ...all, connectionIds: ['ssh-b'], projectIds: ['p3', 'p4'] })
 
     // 部分选中时点击为全选，项目一并恢复。
-    await view.toggle('远程连接')
+    await view.toggle('连接')
     expect(await exported()).toEqual(all)
 
-    await view.toggle('远程连接')
+    await view.toggle('连接')
     expect(await exported()).toEqual({ ...all, sections: CONFIG_SECTIONS.filter((item) => item !== 'connections'), projectIds: ['p4'] })
     await view.toggle('网站')
     expect(view.host.textContent).toContain('1 个已选项目的连接未导出')
