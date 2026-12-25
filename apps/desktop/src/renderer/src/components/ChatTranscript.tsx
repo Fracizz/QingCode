@@ -7,14 +7,13 @@ import { ApprovalCard } from './ApprovalCard'
 import { MessageItem, messageSpacing, ToolGroup, TurnStopped, WorkGroup } from './MessageItem'
 import { TurnErrorNote } from './TurnErrorNote'
 
-type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item' | 'showStreamingDots'>
+type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item'>
 
 const ENTER_SETTLE_MS = 400
 
-const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, streaming, onReply, onFork, messageOptions, enterSince }: {
+const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, onReply, onFork, messageOptions, enterSince }: {
   item: ItemView
   anchored: boolean
-  streaming: boolean
   onReply?: MessageOptions['onReply']
   onFork?: MessageOptions['onFork']
   messageOptions?: (item: ItemView) => MessageOptions
@@ -29,18 +28,17 @@ const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, stre
   }, [])
   if (isEmptyReasoning(item)) return null
   return <div ref={ref} className={messageSpacing(item)} data-chat-entry={item.id} data-turn-anchor={anchored ? item.id : undefined}>
-    <MessageItem item={item} showStreamingDots={streaming} onReply={onReply} onFork={onFork} {...messageOptions?.(item)} />
+    <MessageItem item={item} onReply={onReply} onFork={onFork} {...messageOptions?.(item)} />
   </div>
 })
 
 export function ChatTranscript({
-  entries, streamingId, messageKeyPrefix, groupKeyPrefix = messageKeyPrefix, anchoredUsers = false, onReply, onFork, messageOptions,
+  entries, messageKeyPrefix, groupKeyPrefix = messageKeyPrefix, anchoredUsers = false, onReply, onFork, messageOptions,
   enterSince, questionRecord, attentionErrorKey,
 }: {
   entries: readonly TurnEntry[]
   questionRecord?: (id: string) => ReactNode
   attentionErrorKey?: string
-  streamingId?: string
   messageKeyPrefix: string
   groupKeyPrefix?: string
   anchoredUsers?: boolean
@@ -65,7 +63,7 @@ export function ChatTranscript({
           if (record) return <div key={key} data-chat-entry={entry.key} tabIndex={-1}>{record}</div>
         }
         return <TranscriptMessage key={key} item={entry.item} anchored={anchoredUsers && entry.item.kind === 'user'}
-          streaming={entry.item.id === streamingId} enterSince={enterSince}
+          enterSince={enterSince}
           onReply={onReply} onFork={onFork} messageOptions={messageOptions} />
       }
     }

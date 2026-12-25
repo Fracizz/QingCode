@@ -25,7 +25,7 @@ import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { cn } from '../lib/cn'
 import { resolveSshPreviewUrl } from '../lib/browserPreview'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
-import { hasPendingSubmission, needsTurnProgress, showsRunningCommand, streamingReplyId } from '../lib/turnGroups'
+import { hasPendingSubmission, needsTurnProgress, showsRunningCommand } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
 import { threadCwd } from '../store/codexState'
 import { browserPreviewScope, closeBrowserPreview, rememberBrowserPreviewUrl, type BrowserPreviewRequest } from '../store/browserPreview'
@@ -124,7 +124,7 @@ const ChatSubagents = memo(function ChatSubagents({ sessionId, threadId, items, 
   const entries = useMemo(() => collectSubagents(items, threadId, threads), [items, threadId, threads])
   const launcher = entries.length ? <SubagentLauncher entries={entries} threads={threads} rpc={rpc} Markdown={ReplyMarkdown}
     inDeliveryCard={!!renderInDelivery}
-    renderItem={(item, showStreamingDots) => <MessageItem key={item.id} item={item} showStreamingDots={showStreamingDots} />} />
+    renderItem={(item) => <MessageItem key={item.id} item={item} />} />
     : null
   return renderInDelivery ? renderInDelivery(launcher) : launcher
 })
@@ -219,7 +219,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const turnStart = visible ? turnStartMs(activeTurn) : undefined
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItems?.includes(item.id))
-  const streamingId = streamingReplyId(view)
   const interrupted = !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
   // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
@@ -453,7 +452,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
               submissions={approvalSubmissions} respondApproval={respondApproval} questionRecord={questions.request} anchored />}
           </>}>
             <TurnStartContext.Provider value={turnStart}>
-              <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId} enterSince={chatShownAt}
+              <ChatTranscript entries={visibleFlow} questionRecord={questions.record} enterSince={chatShownAt}
                 messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onReply={reply} onFork={forkFromMessage}
                 messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
             </TurnStartContext.Provider>

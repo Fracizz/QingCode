@@ -22,7 +22,7 @@
       <stop offset="0.62" stop-color="#52D3BC"/>
       <stop offset="1" stop-color="#45BFAB"/>
     </radialGradient>
-    <radialGradient id="halo" cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
+    <radialGradient id="halo" gradientTransform="translate(256 256) scale(1.08) translate(-256 -256)" cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#2FD9BC" stop-opacity="0.06"/>
       <stop offset="0.275" stop-color="#2FD9BC" stop-opacity="0.1"/>
       <stop offset="0.443" stop-color="#2FD9BC" stop-opacity="0.15"/>
@@ -44,8 +44,10 @@
   <use href="#tile" y="3" fill="#000000" fill-opacity="0.24" filter="url(#shadow)"/>
   <use href="#tile" fill="#0B0F12"/>
   <use href="#tile" fill="url(#halo)"/>
-  <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
-  <path stroke="url(#edge-outer)" stroke-width="3.5" d="M256 403.69A157.75 157.75 0 1 1 386.15 314.6"/>
-  <path stroke="url(#edge-inner)" stroke-width="3.5" d="M256 346.42A100.75 100.75 0 1 1 318.06 314.6"/>
-  <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="#FFFFFF"/>
+  <g transform="translate(256 256) scale(1.08) translate(-256 -256)">
+    <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
+    <path stroke="url(#edge-outer)" stroke-width="3.5" d="M256 403.69A157.75 157.75 0 1 1 386.15 314.6"/>
+    <path stroke="url(#edge-inner)" stroke-width="3.5" d="M256 346.42A100.75 100.75 0 1 1 318.06 314.6"/>
+    <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="#FFFFFF"/>
+  </g>
 </svg>

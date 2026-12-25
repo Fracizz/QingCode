@@ -19,7 +19,7 @@ export const SubagentRpcContext = createContext<CodexRpcLike | null>(null)
 const SubagentAvatarsContext = createContext<ReadonlyMap<string, SubagentAvatar> | null>(null)
 
 type SubagentRenderers = {
-  renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
+  renderItem: (item: ItemView) => ReactNode
   Markdown: ComponentType<{ text: string; streaming: boolean }>
 }
 const useSubagentHistory = createUseSubagentHistory({ useEffect, useMemo, useRef, useState }, friendlyError)
@@ -54,7 +54,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
   rpc: CodexRpcLike | null
 } & SubagentRenderers) {
   const {
-    threadId, view, items, streamingId, name, metadata, task, turnError,
+    threadId, view, items, name, metadata, task, turnError,
     reading, loadingEarlier, limit, error, refreshHistory, showEarlier,
   } = useSubagentHistory(entry, live, rpc)
 
@@ -119,7 +119,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
             </Button>
           </div>
         )}
-        <div className="space-y-3">{items.slice(-limit).map((item) => renderItem(item, item.id === streamingId))}</div>
+        <div className="space-y-3">{items.slice(-limit).map(renderItem)}</div>
       </section>}
     </section>
   )

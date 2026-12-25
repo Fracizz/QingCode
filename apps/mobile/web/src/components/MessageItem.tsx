@@ -93,7 +93,6 @@ export function MessageItem({
   onReply,
   agentName,
   active,
-  showStreamingDots,
   onResend,
   imageSupport,
   onOpenRewindMenu,
@@ -112,7 +111,6 @@ export function MessageItem({
   onReply?: (quote: string) => void
   agentName?: string
   active?: boolean
-  showStreamingDots?: boolean
   /** 编辑并重发；不传表示这条消息现在不能改（运行中或该消息无法定位到回退边界）。 */
   onResend?: Resend
   imageSupport?: ImageSupport
@@ -138,7 +136,7 @@ export function MessageItem({
       return (
         <div className="px-1 py-1" aria-label={agentName}>
           {!replyTimeInSummary && !item.streaming && item.completedAtMs !== undefined && item.text.trim() && <ReplyTime completedAtMs={item.completedAtMs} />}
-          <div ref={markdownRef} className={`qn-markdown break-words text-sm${item.streaming && showStreamingDots ? ' qn-streaming' : ''}`}>
+          <div ref={markdownRef} className="qn-markdown break-words text-sm">
             <Markdown text={item.text} streaming={item.streaming === true} />
           </div>
           {showActions && !item.streaming && (
@@ -228,8 +226,8 @@ export function MessageItem({
     }
     case 'subagent':
       return (
-        <SubagentDetails item={item} Markdown={Markdown} renderItem={(child, showDots) => (
-          <FileActionsContext.Provider key={child.id} value={null}><MessageItem item={child} showStreamingDots={showDots} /></FileActionsContext.Provider>
+        <SubagentDetails item={item} Markdown={Markdown} renderItem={(child) => (
+          <FileActionsContext.Provider key={child.id} value={null}><MessageItem item={child} /></FileActionsContext.Provider>
         )} />
       )
     case 'other':

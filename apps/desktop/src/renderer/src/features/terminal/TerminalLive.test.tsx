@@ -53,15 +53,16 @@ it('长时间没有回复时不提示到终端查看', () => {
   expect(document.querySelector('button, [role="status"]')).toBeNull()
 })
 
-it('临时正文沿用聊天的流式样式，正式回复到达时即使预览尚未清理也只显示正式回复', () => {
+it('临时正文沿用聊天样式且不附带闪烁圆点，正式回复到达时即使预览尚未清理也只显示正式回复', () => {
   const user = { kind: 'user', id: 'u', text: '问题' } as const
   render({ items: [user], preview: '临时正文\n**保留屏幕字符**' })
-  expect(document.querySelector('.qn-markdown.qn-streaming p')?.textContent).toBe('临时正文\n**保留屏幕字符**')
+  expect(document.querySelector('.qn-streaming')).toBeNull()
+  expect(document.querySelector('section[aria-label="回复预览"].qn-markdown p')?.textContent).toBe('临时正文\n**保留屏幕字符**')
   expect(document.querySelector('button')).toBeNull()
   render({ items: [user], preview: '临时正文继续' })
-  expect(document.querySelector('.qn-streaming p')?.textContent).toBe('临时正文继续')
+  expect(document.querySelector('section[aria-label="回复预览"] p')?.textContent).toBe('临时正文继续')
   render({ items: [user, { kind: 'agent', id: 'a', text: '正式回复', streaming: false }], preview: '旧预览' })
-  expect(document.querySelector('.qn-streaming')).toBeNull()
+  expect(document.querySelector('section[aria-label="回复预览"]')).toBeNull()
   expect(document.body.textContent).not.toContain('旧预览')
   expect(onTerminal).not.toHaveBeenCalled()
 })

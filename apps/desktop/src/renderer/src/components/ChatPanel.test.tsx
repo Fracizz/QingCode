@@ -1931,6 +1931,7 @@ it('后台会话和隐藏的主聊、侧聊收到增量时不重绘，恢复显�
 
     await append('side', '侧边对话增量')
     expect(host.querySelector('aside[aria-label="侧边对话"]')?.textContent).toContain('输出侧边对话增量')
+    expect(host.querySelector('.qn-streaming')).toBeNull()
     expect(mainRender).not.toHaveBeenCalled()
 
     await render(false)

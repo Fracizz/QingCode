@@ -81,9 +81,9 @@ export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile
   if (state.liveReply) return null
   // 长时间思考属正常，只保留运行状态，不提示到终端查看。
   if (!preview || state.items.findLast((item) => item.kind !== 'reasoning')?.kind !== 'user') return children
-  // PTY 里是已经排版的可见字符，沿用聊天正文的样式与流式指示，等转录到达再渲染 Markdown。
+  // PTY 里是已经排版的可见字符，沿用聊天正文的样式，等转录到达再渲染 Markdown。
   return <section aria-label={t('回复预览')}
-    className={`qn-markdown qn-streaming whitespace-pre-wrap break-words ${mobile ? 'text-sm'
+    className={`qn-markdown whitespace-pre-wrap break-words ${mobile ? 'text-sm'
       : 'font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose'}`}>
     <p>{preview}</p>
   </section>

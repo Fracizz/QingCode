@@ -755,7 +755,7 @@ export function TerminalChatPane({
   })
   const subagentLauncher = !!subagents.length && <MessageFileContext.Provider value={context}><SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
-    renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} /></MessageFileContext.Provider>
+    renderItem={(item) => <MessageItem key={item.id} item={item} />} /></MessageFileContext.Provider>
   const pendingCard = decision && { key: terminalDecisionId(decision), label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
   const respond = (value: string) => {
     if (decision && ptyWritable) void controller.current?.respond?.(decision, value)
@@ -840,7 +840,7 @@ export function TerminalChatPane({
             </>}>
               <MessageFileContext.Provider value={context}>
                 {state && <ChatTranscript entries={reading.visibleFlow} messageKeyPrefix={sessionId}
-                  streamingId={state.liveReply && items.at(-1)?.id} anchoredUsers onReply={reply} onFork={forkFromMessage} messageOptions={messageOptions} />}
+                  anchoredUsers onReply={reply} onFork={forkFromMessage} messageOptions={messageOptions} />}
               </MessageFileContext.Provider>
             </ChatHistoryWindow>
           )}

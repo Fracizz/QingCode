@@ -1,7 +1,7 @@
 import { type ApprovalView, interruptedContinueUserId, interruptedErrorTitle, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry } from '@qn/codex-client'
 import { useId, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { agentLabel } from '../agents'
-import { streamingReplyId, type chatTimeline } from '../chatGroups'
+import type { chatTimeline } from '../chatGroups'
 import { copyWithFeedback } from '../clipboard'
 import { formatTurnError } from '../state'
 import type { AgentKind } from '../types'
@@ -44,7 +44,6 @@ export function ChatTranscript({
   currentStopKey, canContinue, continueTurn, interrupted, submittingId, onCancelSubmit, turnError, retry,
   onQuote, onReply, revisionFor, forkAction,
 }: ChatTranscriptProps) {
-  const streamingId = streamingReplyId(view)
   const questionRequests = view?.pendingApprovals.filter((approval) => approval.questions?.length) ?? []
   const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
@@ -54,7 +53,6 @@ export function ChatTranscript({
       lastVisible={lastVisible} enterFrom={enterFrom} currentStopKey={currentStopKey} agentName={agentLabel(selectedAgent)}
       onQuote={onQuote} onReply={onReply} messageOptions={(item, finalReply) => ({
         active: active.has(item.id),
-        showStreamingDots: item.id === streamingId,
         showActions: finalReply,
         ...(item.kind === 'user' ? revisionFor(item.id) : {}),
         submission: item.kind === 'user' && item.id === submittingId ? { onCancel: onCancelSubmit } : undefined,

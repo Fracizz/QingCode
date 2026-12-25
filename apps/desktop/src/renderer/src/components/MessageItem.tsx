@@ -32,15 +32,15 @@ function ReplyTime({ completedAtMs, className }: { completedAtMs: number; classN
   return time && <time className={className} dateTime={time.dateTime} data-qn-tip={time.full}>{time.label}</time>
 }
 
-function AgentMessage({ id, text, model, streaming, completedAtMs, showStreamingDots, onReply, onFork }: {
-  id: string; text: string; model?: string; streaming: boolean; completedAtMs?: number; showStreamingDots?: boolean
+function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFork }: {
+  id: string; text: string; model?: string; streaming: boolean; completedAtMs?: number
   onReply?: (text: string) => void
   onFork?: (itemId: string) => (() => void) | undefined
 }) {
   const content = useRef<HTMLDivElement>(null)
   return (
     <div className="group/msg">
-      <div ref={content} className={cn('qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose', streaming && showStreamingDots && 'qn-streaming')}>
+      <div ref={content} className="qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose">
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
       {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onReply={onReply} onContinue={onFork?.(id)}
@@ -98,7 +98,6 @@ type MessageItemProps = {
   item: ItemView
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
-  showStreamingDots?: boolean
   onFork?: (itemId: string) => (() => void) | undefined
   onEdit?: EditMessage
   imageSupport?: ImageSupport
@@ -127,7 +126,7 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, showStreamingDots, onReply, onFork, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, onReply, onFork, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
@@ -136,7 +135,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
     case 'agent':
       return item.text.trim()
         ? <AgentMessage id={item.id} text={item.text} model={item.model} streaming={item.streaming === true}
-          completedAtMs={item.completedAtMs} showStreamingDots={showStreamingDots} onReply={onReply} onFork={onFork} />
+          completedAtMs={item.completedAtMs} onReply={onReply} onFork={onFork} />
         : null
     case 'reasoning':
       return (
@@ -191,7 +190,7 @@ function MessageContent({ item, attachmentContext, availableSkills, showStreamin
     case 'subagent':
       // 子代理的对话里也会出现「正在思考」，不能沿用主对话的用时。
       return <TurnStartContext.Provider value={undefined}><SubagentDetails item={item} Markdown={ReplyMarkdown}
-        renderItem={(child, showDots) => <MessageItem key={child.id} item={child} showStreamingDots={showDots} />} /></TurnStartContext.Provider>
+        renderItem={(child) => <MessageItem key={child.id} item={child} />} /></TurnStartContext.Provider>
     case 'other':
       if (item.type === 'contextCompaction') {
         return <p role="status" className="text-ui text-qn-muted">{item.summary}</p>

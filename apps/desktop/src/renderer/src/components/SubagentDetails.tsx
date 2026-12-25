@@ -22,7 +22,7 @@ export const SubagentRpcContext = createContext<CodexRpcLike | null>(null)
 export const SubagentAvatarsContext = createContext<ReadonlyMap<string, SubagentAvatar> | null>(null)
 
 type SubagentRenderers = {
-  renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
+  renderItem: (item: ItemView) => ReactNode
   Markdown: ComponentType<{ text: string; streaming: boolean }>
 }
 const useSubagentHistory = createUseSubagentHistory({ useEffect, useMemo, useRef, useState }, friendlyError)
@@ -60,7 +60,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
   rpc: CodexRpcLike | null
 } & SubagentRenderers) {
   const {
-    threadId, view, items, streamingId, name, metadata, task, turnError,
+    threadId, view, items, name, metadata, task, turnError,
     reading, loadingEarlier, limit, error, refreshHistory, showEarlier,
   } = useSubagentHistory(entry, live, rpc)
 
@@ -84,7 +84,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
         <h4 className="text-ui-sm font-medium text-qn-muted">{t('返回结果')}</h4>
         {/* 结果多为 Markdown 报告，按回复同样的方式渲染（标题、列表、代码），并带复制按钮。 */}
         <div className="min-w-0 rounded-lg bg-qn-bg/60 px-3 py-2">
-          {renderItem({ kind: 'agent', id: `${entry.key}:result`, text: entry.result, streaming: false }, false)}
+          {renderItem({ kind: 'agent', id: `${entry.key}:result`, text: entry.result, streaming: false })}
         </div>
       </section>}
       {entry.activity.length > 0 && (
@@ -124,7 +124,7 @@ function AgentRecord({ entry, live, rpc, renderItem, Markdown }: {
             {loadingEarlier ? t('正在加载更早记录…') : t('查看更早记录')}
           </button>
         )}
-        <div className="space-y-3">{items.slice(-limit).map((item) => renderItem(item, item.id === streamingId))}</div>
+        <div className="space-y-3">{items.slice(-limit).map(renderItem)}</div>
       </section>}
     </section>
   )

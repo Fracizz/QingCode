@@ -15,7 +15,7 @@ import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useTurnStall } from '../lib/useTurnStall'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { threadKey, type ThreadSummary } from '../lib/threads'
-import { hasPendingSubmission, needsTurnProgress, showsRunningCommand, streamingReplyId } from '../lib/turnGroups'
+import { hasPendingSubmission, needsTurnProgress, showsRunningCommand } from '../lib/turnGroups'
 import { currentChatKey, currentSideApprovals, currentSideChat, currentSideKey, currentThreads, pendingSendKey, sideChatStatus, sideKeysOf, threadListFor, useCodex } from '../store/codex'
 import { chatTitle as savedChatTitle, sideChatQuestionTitle } from '../store/chatTitle'
 import { sidePromotionBlock } from '../store/codexState'
@@ -154,7 +154,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     flow: timeline, chatKey: chatKey ?? ownerKey, active: !!sideOpen, visible, hasEarlier: !!historyCursor, loadEarlierHistory: loadSideHistory,
   })
   const { scrollRef, visibleFlow, jumpToEntry, scrollToBottom } = history
-  const streamingId = running ? streamingReplyId(view) : undefined
   const interrupted = !side?.expired && !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
   const agent = sideAgent ?? DEFAULT_AGENT
@@ -390,7 +389,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
               <SubagentAvatarsContext.Provider value={avatars}>
                 <MessageFileContext.Provider value={attachmentContext}>
                   <TurnStartContext.Provider value={turnStart}>
-                    <ChatTranscript entries={visibleFlow} questionRecord={questions.record} streamingId={streamingId}
+                    <ChatTranscript entries={visibleFlow} questionRecord={questions.record}
                       messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers onReply={reply} messageOptions={messageOptions} />
                   </TurnStartContext.Provider>
                 </MessageFileContext.Provider>

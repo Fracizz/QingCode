@@ -1,5 +1,5 @@
 <!-- 手机网页添加到主屏的图标母版：铺满整个方形，圆角由系统裁切，所以不画圆角、阴影和留白。
-     颜色与 icon-desktop.svg 一致；图形按外框居中并缩到 88%，光标条右下角刚好落在 maskable 的安全圆（半径 40%）内，不能再放大。
+     颜色与 icon-desktop.svg 一致；原比例 88% 放大 8% 后略向左上移动，让光标条右下角仍在 maskable 安全圆（半径 40%）内。
      改动后运行 pnpm icons 重新生成 icon-home-512.png。 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
@@ -30,7 +30,7 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" fill="#0B0F12"/>
-  <g transform="translate(256 256) scale(0.88) translate(-263.7 -246.2)">
+  <g transform="translate(256 256) scale(0.9504) translate(-278 -258)">
     <circle cx="243.9" cy="246.4" r="360" fill="url(#halo)"/>
     <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
     <path stroke="url(#edge-outer)" stroke-width="3.5" d="M256 403.69A157.75 157.75 0 1 1 386.15 314.6"/>

@@ -402,6 +402,7 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
     await append('front')
     expect(render).toHaveBeenCalled()
     expect(host.querySelector('.qn-body')?.textContent).toContain('输出继续')
+    expect(host.querySelector('.qn-streaming')).toBeNull()
     await act(() => useApp.setState(({ sessions }) => ({
       sessions: { [session.key]: { ...sessions[session.key]!, openError: '连接失败' } },
     })))

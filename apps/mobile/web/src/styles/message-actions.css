@@ -249,25 +249,6 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   overflow-wrap: anywhere;
 }
 
-/* 正在回复时的三点动效。 */
-.qn-typing-dots { display: inline-flex; gap: 3px; }
-.qn-typing-dots i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--color-qn-accent);
-  animation: qn-typing 1.2s ease-in-out infinite;
-}
-.qn-typing-dots i:nth-child(2) { animation-delay: 0.15s; }
-.qn-typing-dots i:nth-child(3) { animation-delay: 0.3s; }
-@keyframes qn-typing {
-  0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
-  30% { opacity: 1; transform: translateY(-3px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .qn-typing-dots i { animation: none; opacity: 0.8; }
-}
-
 .qn-thinking,
 .qn-turn-interrupted {
   display: flex;

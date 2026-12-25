@@ -1,5 +1,5 @@
 import {
-  mergeSubagentHistory, prependThreadHistory, readSubagentThread, readThreadHistoryPage, streamingReplyId, subagentUsageLabel, t,
+  mergeSubagentHistory, prependThreadHistory, readSubagentThread, readThreadHistoryPage, subagentUsageLabel, t,
   type CodexRpcLike, type ItemView, type SubagentEntry, type ThreadView,
 } from '../src'
 
@@ -57,7 +57,6 @@ export function createUseSubagentHistory(
     const items = useMemo(() => mergeSubagentHistory(
       history?.data.view?.items ?? NO_ITEMS, live?.items ?? NO_ITEMS, history?.beforeRead ?? NO_ITEMS,
     ), [history, live?.items])
-    const streamingId = streamingReplyId(live ?? view ?? undefined)
     const name = history?.data.name || entry.name
     const role = history?.data.role || entry.role
     const model = history?.data.model || entry.model
@@ -99,7 +98,7 @@ export function createUseSubagentHistory(
     }
 
     return {
-      threadId, view, items, streamingId, name, metadata, task, turnError,
+      threadId, view, items, name, metadata, task, turnError,
       reading, loadingEarlier, limit, error, refreshHistory, showEarlier,
     }
   }

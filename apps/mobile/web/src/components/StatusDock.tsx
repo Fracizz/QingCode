@@ -60,7 +60,7 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
   subagents: readonly SubagentEntry[]
   threads?: Readonly<Record<string, ThreadView>>
   rpc: CodexRpcLike | null
-  renderItem: (item: ItemView, showStreamingDots: boolean) => ReactNode
+  renderItem: (item: ItemView) => ReactNode
 }) {
   const backgroundTasks = useBackgroundTasks()
   const { tasks } = backgroundTasks

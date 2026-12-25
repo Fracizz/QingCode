@@ -5,7 +5,8 @@ const DETAILED_MIN_SIZE = 32
 
 const TILE = 'M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z'
 
-/** 圆环，右下角的缺口留给光标条。 */
+/** 只放大圆环、光标和光晕，底块尺寸保持不变。 */
+const MARK_TRANSFORM = 'translate(256 256) scale(1.08) translate(-256 -256)'
 const RING = 'M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z'
 const CURSOR = { x: 278, y: 336.6, width: 165, height: 57.2, rx: 12 }
 
@@ -48,8 +49,10 @@ export function Logo({ size = 16, className = '' }: { size?: number; className?:
       {size >= DETAILED_MIN_SIZE ? <DetailedMark /> : (
         <>
           <rect width="512" height="512" rx="112" fill="#0B0F12" />
-          <path fill="#5CDCC5" d={RING} />
-          <rect {...CURSOR} fill="#FFFFFF" />
+          <g transform={MARK_TRANSFORM}>
+            <path fill="#5CDCC5" d={RING} />
+            <rect {...CURSOR} fill="#FFFFFF" />
+          </g>
         </>
       )}
     </svg>
@@ -65,7 +68,7 @@ function DetailedMark() {
         <radialGradient id={id} cx="318" cy="352" r="330" gradientUnits="userSpaceOnUse">
           {RING_LIGHT.map(([offset, color]) => <stop key={offset} offset={offset} stopColor={color} />)}
         </radialGradient>
-        <radialGradient id={`${id}-halo`} cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
+        <radialGradient id={`${id}-halo`} gradientTransform={MARK_TRANSFORM} cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
           {HALO.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#2FD9BC" stopOpacity={opacity} />)}
         </radialGradient>
         {EDGES.map(({ name, stops }) => (
@@ -76,9 +79,11 @@ function DetailedMark() {
       </defs>
       <path fill="#0B0F12" d={TILE} />
       <path fill={`url(#${id}-halo)`} d={TILE} />
-      <path fill={`url(#${id})`} d={RING} />
-      {EDGES.map(({ name, d }) => <path key={name} stroke={`url(#${id}-${name})`} strokeWidth="3.5" d={d} />)}
-      <rect {...CURSOR} fill="#FFFFFF" />
+      <g transform={MARK_TRANSFORM}>
+        <path fill={`url(#${id})`} d={RING} />
+        {EDGES.map(({ name, d }) => <path key={name} stroke={`url(#${id}-${name})`} strokeWidth="3.5" d={d} />)}
+        <rect {...CURSOR} fill="#FFFFFF" />
+      </g>
     </>
   )
 }

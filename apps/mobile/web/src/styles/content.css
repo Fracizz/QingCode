@@ -78,58 +78,12 @@
   font-size: 14px;
 }
 
-.qn-streaming > :last-child::after,
-.qn-streaming:empty::after {
-  display: inline-block;
-  width: 6px;
-  height: 0.95em;
-  margin-left: 3px;
-  border-radius: 1px;
-  background: var(--color-qn-accent);
-  vertical-align: -0.1em;
-  animation: qn-caret 1s steps(2, start) infinite;
-  content: "";
-}
-
-.qn-streaming > :is(pre, ul, ol, table, .qn-code-block):last-child::after { display: none; }
-
-@keyframes qn-caret { to { visibility: hidden; } }
-
 .qn-markdown p {
   margin: 0 0 12px;
 }
 
 .qn-markdown p:last-child {
   margin-bottom: 0;
-}
-
-/* 用背景画圆点，复制消息或引用选区时不会混入指示文字。 */
-.qn-streaming > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
-.qn-streaming > :is(ul, ol):last-child > li:last-child::after,
-.qn-streaming:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
-  content: '';
-  display: inline-block;
-  width: 1.05em;
-  height: 0.35em;
-  margin-inline-start: 0.3em;
-  vertical-align: 0.12em;
-  color: var(--color-qn-accent);
-  background: radial-gradient(circle closest-side, currentColor 70%, transparent 100%) left center / calc(100% / 3) 100% repeat-x;
-  opacity: 0.65;
-
-  @media (prefers-reduced-motion: no-preference) {
-    animation: qn-streaming-pulse 2.6s ease-in-out infinite;
-  }
-}
-
-@keyframes qn-streaming-pulse {
-  0%, 100% {
-    opacity: 0.42;
-  }
-
-  50% {
-    opacity: 0.78;
-  }
 }
 
 .qn-markdown a {

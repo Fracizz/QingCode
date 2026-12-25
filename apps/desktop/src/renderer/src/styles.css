@@ -1351,28 +1351,7 @@ body.qn-resizing webview {
   margin-bottom: 0;
 }
 
-/* 用背景画圆点，复制消息或引用选区时不会混入指示文字。 */
-.qn-streaming > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
-.qn-streaming > :is(ul, ol):last-child > li:last-child::after,
-.qn-streaming:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
-  content: '';
-  display: inline-block;
-  /* 每格 0.5em、圆点直径约 0.25em，点间留出约一个点宽的间隔，避免挤在一起。 */
-  width: 1.5em;
-  height: 0.35em;
-  margin-inline-start: 0.35em;
-  vertical-align: 0.12em;
-  color: var(--color-qn-brand);
-  background: radial-gradient(circle closest-side, currentColor 70%, transparent 100%) left center / calc(100% / 3) 100% repeat-x;
-  opacity: 0.6;
-
-  @media (prefers-reduced-motion: no-preference) {
-    /* 周期拉长、曲线更平缓，呼吸感更柔和。 */
-    animation: qn-streaming-pulse 3.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  }
-}
-
-@keyframes qn-streaming-pulse {
+@keyframes qn-opacity-pulse {
   0%, 100% {
     opacity: 0.45;
   }
@@ -1421,7 +1400,7 @@ body.qn-resizing webview {
 /* 减少动效：不旋转不缩放，只保留透明度呼吸。 */
 @media (prefers-reduced-motion: reduce) {
   .qn-thinking-indicator:not([data-paused]) .qn-thinking-star {
-    animation: qn-streaming-pulse 2.4s ease-in-out infinite;
+    animation: qn-opacity-pulse 2.4s ease-in-out infinite;
   }
 }
 
@@ -1655,7 +1634,7 @@ body.qn-resizing webview {
   .qn-launch-bar > span {
     width: 100%;
     background: var(--color-qn-brand);
-    animation: qn-streaming-pulse 2.4s ease-in-out infinite;
+    animation: qn-opacity-pulse 2.4s ease-in-out infinite;
   }
 }
 
