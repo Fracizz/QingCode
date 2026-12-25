@@ -135,19 +135,18 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     expect(host.querySelector('section[aria-label="最近一轮平均输出"]')?.textContent).toBe('最近一轮平均输出≈80 tok/s')
     expect(host.textContent).not.toContain('尚无用量数据')
 
-    const heading = () => host.querySelector('.qn-ctx .qn-ctx-head')?.textContent
+    const readings = () => host.querySelector('.qn-ctx-head > h3 + div')?.textContent
     for (const agent of ['codex', 'claude', 'pi'] as const) {
       await showSpeed(true, agent, true)
-      expect(heading()).toMatch(/上下文占用.*实时输出.*≈43 tok\/s.*40%/)
+      expect(readings()).toBe('实时输出 ≈43 tok/s40%')
       expect(host.querySelector('.qn-ctx-sheet > [aria-label="实时输出"]')).toBeNull()
       await showSpeed(false, agent, true)
-      expect(heading()).toMatch(/最近一轮平均输出.*≈80 tok\/s.*40%/)
+      expect(readings()).toBe('最近一轮平均输出 ≈80 tok/s40%')
       expect(host.textContent?.match(/≈80 tok\/s/g)).toHaveLength(1)
     }
     // 只有上下文读数时，不用已用 Token 数推算速度，也不沿用上个会话的读数。
     await act(() => root.render(<ContextUsage agent="claude" tokenUsage={windowUsage} />))
-    expect(heading()).toContain('— tok/s')
-    expect(heading()).not.toContain('≈')
+    expect(readings()).toBe('生成速度 — tok/s40%')
     expect(host.querySelector('.qn-ctx-stats')?.textContent).toContain('102.90 K / 258.40 K')
   } finally {
     await act(() => root.unmount())

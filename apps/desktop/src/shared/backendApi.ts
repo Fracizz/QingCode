@@ -284,11 +284,11 @@ export type AccountMachine = {
 }
 /** 其他设备上的项目怎么出现在这台电脑 */
 export type AccountMachineProjects = {
-  /** ask：刚加入，等用户选择；all：新项目自动添加；selected：只用选中的 */
-  mode: 'ask' | 'all' | 'selected'
   /** 那台设备上有、这台电脑没有添加的项目。项目组只列组本身，count 为成员数 */
   available: { path: string; name: string; hidden?: boolean; count?: number }[]
 }
+/** syncAll 只补齐本次从该设备读到的项目，不订阅以后新增的项目。 */
+export type AccountProjectChoice = { syncAll?: boolean; add?: string[]; forget?: string[] }
 export type AccountClient = {
   memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number
   /** 这台手机与本机的配对 id，最后一个是正在使用的；界面把配对和成员显示成一台设备 */
@@ -583,8 +583,8 @@ export interface BackendMethods {
   'account.removeMember': { params: { memberId: string }; result: AccountStatus }
   /** 同一台电脑的客户端和节点一起改名，随名单同步 */
   'account.rename': { params: { memberId: string; name: string }; result: AccountStatus }
-  /** add、forget 为项目目录，需已连接该设备。forget 从设备的项目表清掉，不影响其他电脑已添加的。auto 决定以后的新项目是否自动添加 */
-  'account.chooseProjects': { params: { memberId: string; add?: string[]; forget?: string[]; auto?: boolean }; result: AccountStatus }
+  /** 需已连接该设备。syncAll 补齐当前项目，add 按目录添加，forget 从设备的项目表清除，不影响其他电脑已添加的项目。 */
+  'account.chooseProjects': { params: { memberId: string } & AccountProjectChoice; result: AccountStatus }
   'account.setAutostart': { params: { targetId: string; enabled: boolean }; result: AccountStatus }
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }

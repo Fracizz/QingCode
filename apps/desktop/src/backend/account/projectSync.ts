@@ -1,6 +1,6 @@
 // 节点启用的目标以 daemon 的项目表为准：比较快照得出操作，提交后用返回的列表更新本机。
 import type { NodeProject } from '@qn/protocol'
-import type { Project } from '../../shared/backendApi'
+import type { AccountProjectChoice, Project } from '../../shared/backendApi'
 import { RouterError } from '../router'
 import { createProjectId, readProjects, readSavedProjects, writeProjects } from '../projectStore'
 import { syncTargetExtraDirs } from '../registerData'
@@ -10,9 +10,6 @@ import { keyOf, localProjectViews, oneSidedProjects, planProjectOps, projectKeys
 
 const signature = (projects: readonly Project[], targetId: string): string =>
   JSON.stringify([...localProjectViews(projects, targetId)])
-
-/** auto 为 true 时，以后新出现的项目自动添加 */
-export type ProjectChoice = { add?: readonly string[]; forget?: readonly string[]; auto?: boolean }
 
 export class ProjectSync {
   private readonly running = new Map<string, Promise<void>>()
@@ -40,19 +37,8 @@ export class ProjectSync {
   }
 
   /** 用户在「我的设备」里选择要用那台机器上的哪些项目。 */
-  choose(targetId: string, memberId: string, choice: ProjectChoice): Promise<void> {
-    return this.enqueue(targetId, async () => {
-      if (choice.add?.length || choice.forget?.length) {
-        if (!this.core.deps.targets.connectionOrigin(targetId)) throw new RouterError('not_connected', '设备未连接，请先打开它再试')
-        await this.run(targetId, choice)
-      }
-      const { auto } = choice
-      if (auto === undefined) return
-      await this.core.store.updateState((state) => {
-        if (auto) delete state.projectModes[memberId]
-        else state.projectModes[memberId] = 'selected'
-      })
-    })
+  choose(targetId: string, memberId: string, choice: AccountProjectChoice): Promise<void> {
+    return this.enqueue(targetId, () => this.run(targetId, { ...choice, memberId }))
   }
 
   /** 从本机移除这个项目时，机器上的定时任务和附加目录是否还有别的电脑在用。 */
@@ -68,7 +54,7 @@ export class ProjectSync {
     return projectKeys(paths.filter((_path, index) => missing[index]))
   }
 
-  /** 本机列表丢失时清掉全部快照，各目标重新取并集，避免把丢失当成删除传给节点。 */
+  /** 本机列表丢失时清掉全部快照，重新读取节点，避免把丢失当成删除传给节点。 */
   async guard(): Promise<void> {
     if (await readSavedProjects(this.core.deps.userData)) return
     const { snapshots } = await this.core.store.readState()
@@ -93,13 +79,17 @@ export class ProjectSync {
     await Promise.allSettled(changed.map((target) => this.sync(target.id)))
   }
 
-  private async run(targetId: string, choice?: ProjectChoice): Promise<void> {
+  private async run(targetId: string, choice?: AccountProjectChoice & { memberId: string }): Promise<void> {
     const { core } = this
     const { userData, targets, router } = core.deps
     const origin = targets.connectionOrigin(targetId)
-    if (!origin) return
+    if (!origin) {
+      if (choice) throw new RouterError('not_connected', '设备未连接，请先打开它再试')
+      return
+    }
     const memberId = await this.memberOf(targetId)
     const account = await core.current()
+    if (choice && (!account || choice.memberId !== memberId)) throw new RouterError('not_found', '设备不存在')
     if (!memberId || !account) return
     const generation = core.generation
     const owner = core.ownsProjects(account, targetId)
@@ -108,7 +98,7 @@ export class ProjectSync {
     await this.guard()
     const state = await core.store.readState()
     const saved = state.snapshots[targetId]
-    // 换了节点身份后旧快照不再适用，按首次同步取并集。
+    // 换了节点身份后旧快照不再适用。
     const base = saved?.memberId === memberId ? saved.entries : undefined
     const known = owner && !acceptsTrust && base ? { knownPaths: base.map((entry) => entry.path) } : undefined
     const listed = await targets.request(targetId, 'node.projects.list', known) as { projects: NodeProject[]; removedByMobile?: string[] }
@@ -125,21 +115,28 @@ export class ProjectSync {
       ? await targets.request(targetId, 'node.projects.apply', { ops }) as { projects: NodeProject[] }
       : listed
 
-    // 添加项目组时带上它的成员。
+    // 以刚读取的节点表为准。只补缺少的项目，避免重复同步时把本机移出组的项目重新归组。
     const adopt = projectKeys(choice?.add ?? [])
-    for (const project of applied.projects) {
-      if (project.groupPath !== undefined && adopt.has(keyOf(project.groupPath))) adopt.add(keyOf(project.path))
+    if (choice?.syncAll) {
+      for (const project of applied.projects) {
+        const key = keyOf(project.path)
+        if (!planned.has(key)) adopt.add(key)
+      }
+    } else if (adopt.size) {
+      // 单独添加项目组时带上它的成员。
+      for (const project of applied.projects) {
+        if (project.groupPath !== undefined && adopt.has(keyOf(project.groupPath))) adopt.add(keyOf(project.path))
+      }
     }
 
     const outcome = await withProjectMutation(async () => {
       // 期间可能离开了账户或删掉了连接，不能把结果写回去。
       if (generation !== core.generation || !(await core.targets()).some((item) => item.id === targetId)) return
       const current = await readProjects(userData)
-      const mode = (await core.store.readState()).projectModes[memberId]
       const result = reconcileProjects({
         targetId, projects: current, planned, base, remote: applied.projects, acceptsTrust, owner, missing, adopt,
-        // 快照丢失后按首次同步恢复，选过的项目不会因此消失。
-        addNew: mode === undefined || (mode === 'selected' && base === undefined),
+        // 本机仍接收手机添加的项目，其他设备只更新已有项目和待选列表。
+        addNew: targetId === 'local',
         createId: createProjectId,
       })
       this.seen.set(targetId, signature(result.projects, targetId))
@@ -147,11 +144,10 @@ export class ProjectSync {
       if (changed) await writeProjects(userData, result.projects)
       await core.store.updateState((next) => {
         next.snapshots[targetId] = { memberId, entries: result.snapshot }
-        // 那台电脑还没有项目，没什么可选的，以后有了直接添加。
-        if (next.projectModes[memberId] === 'ask' && !applied.projects.length) delete next.projectModes[memberId]
       })
       return { ...result, changed }
     })
+    if (!outcome && choice) throw new RouterError('not_found', '设备不存在')
     if (!outcome?.changed) return
     router.emit('projects.changed', { targetId })
     for (const project of [...outcome.removed, ...outcome.revoked]) {

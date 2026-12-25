@@ -120,6 +120,8 @@ export function App() {
   }, [booting, pairLink, savingPair])
 
   useEffect(() => {
+    // 从顶部切换设备时保留当前列表，从连接页进入仍默认显示会话。
+    if (useWorkspace.getState().deviceRefresh?.desktopId === activeId) return
     useWorkspace.setState({ tab: 'sessions' })
   }, [activeId])
 

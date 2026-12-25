@@ -61,6 +61,8 @@ const MAX_SESSIONS = 100
 const PROJECT_LIST_MAX_AGE_MS = 15_000
 const defaultProjects: ProjectList = { items: [], loading: false, error: false, loaded: false }
 const projectListReadAt = new WeakMap<Connection, number>()
+// 同一连接对象会在 A → B → A 后继续使用，仅比较连接无法识别第一次的旧回包。
+let workspaceEpoch = 0
 
 /** 目录弹窗和主机项目页共用工作台缓存，写入成功后立即显示结果。 */
 export function updateWorkspaceProjects(conn: Connection, saved: Project[], removed?: Project) {
@@ -77,18 +79,19 @@ export function updateWorkspaceProjects(conn: Connection, saved: Project[], remo
 const PROJECT_LIST_RETRY_MS = 600
 const RETRYABLE_RPC_CODES = new Set(['network', 'timeout'])
 
-async function readProjectList(connection: Connection): Promise<unknown> {
+async function readProjectList(connection: Connection, epoch: number): Promise<unknown> {
   try {
     return await getGateway().rpc(connection, 'projects.list', {})
   } catch (err) {
     if (!RETRYABLE_RPC_CODES.has(errorCode(err))) throw err
     await new Promise((resolve) => setTimeout(resolve, PROJECT_LIST_RETRY_MS))
-    if (!useApp.getState().connections.includes(connection)) throw err
+    if (epoch !== workspaceEpoch || !useApp.getState().connections.includes(connection)) throw err
     return getGateway().rpc(connection, 'projects.list', {})
   }
 }
 type WorkspaceState = {
   tab: WorkspaceTab
+  deviceRefresh: { desktopId: string; switched: boolean; dueAt: number } | null
   setTab: (tab: WorkspaceTab) => void
   threads: Record<string, WorkspaceThread[]>
   projects: Record<string, ProjectList>
@@ -97,7 +100,7 @@ type WorkspaceState = {
   sortByRecentUpdate: Partial<Record<string, boolean>>
   /** 返回工作台或重开应用时沿用上一次应用的排序，按配对电脑保存在本机。 */
   recentProjectRecency: Partial<Record<string, ReadonlyMap<string, number>>>
-  loadProjects: (desktopId: string, options?: { refreshSettings?: boolean; reuse?: boolean; targetsReady?: Promise<void> }) => Promise<void>
+  loadProjects: (desktopId: string, options?: { refreshSettings?: boolean | 'reuse'; reuse?: boolean; targetsReady?: Promise<void> }) => Promise<void>
 }
 
 const isThread = (row: unknown): row is WorkspaceThread => {
@@ -304,6 +307,7 @@ export function hasWorkspaceTitle(desktopId: string, target: Pick<Project, 'id' 
 
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
   tab: 'sessions',
+  deviceRefresh: null,
   setTab: (tab) => {
     if (get().tab === tab) return
     const app = useApp.getState()
@@ -318,19 +322,28 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   loadProjects: async (desktopId, { refreshSettings = false, reuse = false, targetsReady } = {}) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
     if (!connection || get().projects[desktopId]?.loading) return
+    const epoch = workspaceEpoch
     const patch = (value: Partial<ProjectList>) => set((state) => ({
       projects: {
         ...state.projects,
         [desktopId]: { ...(state.projects[desktopId] ?? defaultProjects), ...value },
       },
     }))
-    const showsSessions = () => get().tab === 'sessions' && useApp.getState().activeId === desktopId
+    const showsSessions = () => epoch === workspaceEpoch && get().tab === 'sessions' && useApp.getState().activeId === desktopId
     const cached = get().projects[desktopId]
-    // 下拉刷新先按已有项目查找会话，不等项目列表和设置返回；两者有变化时再补查。
+    // 切换设备时目标状态和设置已由 activate 发起读取。等它们就绪即可查缓存目录，不必等项目列表。
     const known = refreshSettings && showsSessions() && cached?.loaded ? cached.items : []
-    const early = known.length ? refreshWorkspaceSessions(connection, known, true) : undefined
     const priorAgents = useApp.getState().agentSettings
-    const settings = refreshSettings ? useApp.getState().loadAgentSettings('refresh') : undefined
+    const settings = refreshSettings ? useApp.getState().loadAgentSettings(refreshSettings === 'reuse' ? 'reuse' : 'refresh') : undefined
+    const searchKnown = async () => {
+      if (refreshSettings === 'reuse') {
+        await Promise.all([targetsReady, settings])
+        if (!showsSessions() || !useApp.getState().connections.includes(connection)) return
+      }
+      const targets = useApp.getState().targets
+      return refreshWorkspaceSessions(connection, excludeDisabledTargets(filterWorkspaceTargets(known, targets), targets), true)
+    }
+    const early = known.length ? searchKnown() : undefined
     try {
       let items: Project[]
       if (reuse && cached?.loaded && !cached.error && Date.now() - (projectListReadAt.get(connection) ?? -Infinity) < PROJECT_LIST_MAX_AGE_MS) {
@@ -338,8 +351,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       } else {
         patch({ loading: true, error: false })
         const before = get().projects[desktopId]?.items
-        const data = await readProjectList(connection)
+        const data = await readProjectList(connection, epoch)
         await targetsReady
+        if (epoch !== workspaceEpoch) return
         if (!useApp.getState().connections.includes(connection)) {
           if (get().projects[desktopId]) patch({ loading: false })
           return
@@ -362,6 +376,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         if (items !== cached?.items) persistWorkspace()
       }
       if (!showsSessions()) return
+      items = excludeDisabledTargets(items, useApp.getState().targets)
       if (!refreshSettings) return refreshWorkspaceSessions(connection, items, false)
       const searched = new Set(known.map(projectScope))
       const added = items.filter((project) => !searched.has(projectScope(project)))
@@ -370,7 +385,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       await Promise.all([
         early,
         added.length ? refreshWorkspaceSessions(connection, added, true) : undefined,
-        settings?.then(async () => {
+        refreshSettings === true && settings?.then(async () => {
           if (!showsSessions() || !useApp.getState().connections.includes(connection)) return
           if (addedAgents === priorAgents) return refreshChangedAgents(connection, items, priorAgents)
           const retained = items.filter((project) => searched.has(projectScope(project)))
@@ -381,6 +396,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         }),
       ])
     } catch {
+      if (epoch !== workspaceEpoch) return
       // 本次连接已读到过项目时保留列表、不弹错误条；不更新读取时间，下次进入或刷新会重读。
       const current = get().projects[desktopId]
       if (current) patch({ loading: false, error: !(current.loaded && current.items.length) })
@@ -698,6 +714,7 @@ export function startWorkspaceObserver(): () => void {
   const rediscoverTarget = (desktopId: string, targetId: string) => {
     const app = useApp.getState()
     if (stop || app.page !== 'workspace' || !app.eventsConnected || useWorkspace.getState().tab !== 'sessions') return
+    if (useWorkspace.getState().deviceRefresh?.desktopId === desktopId) return
     const connection = app.connections.find(({ id }) => id === desktopId)
     const projects = useWorkspace.getState().projects[desktopId]?.items.filter((project) => project.targetId === targetId)
     if (connection && projects?.length) void refreshWorkspaceSessions(connection, projects, false).catch(() => undefined)
@@ -797,6 +814,22 @@ export function startWorkspaceObserver(): () => void {
   })
 
   const unsubscribe = useApp.subscribe((now, before) => {
+    if (now.activeId !== before.activeId) {
+      workspaceEpoch += 1
+      const previous = before.activeId
+      const { projects, deviceRefresh } = useWorkspace.getState()
+      if (deviceRefresh && deviceRefresh.desktopId !== now.activeId) {
+        // 配对连接离线时可能自动改用同一台电脑的账户连接，刷新也应跟随新线路。
+        const paired = before.connections.find((item) => item.id === previous)
+        const next = now.connections.find((item) => item.id === now.activeId)
+        useWorkspace.setState({ deviceRefresh: next && paired?.linkedNode && paired.linkedNode === next.accountNode
+          ? { ...deviceRefresh, desktopId: next.id, switched: true } : null })
+      }
+      const list = previous ? projects[previous] : undefined
+      if (previous && list?.loading) {
+        useWorkspace.setState({ projects: { ...projects, [previous]: { ...list, loading: false } } })
+      }
+    }
     if (now.connections !== before.connections) {
       // 重新配对换了证书指纹时，旧缓存可能属于另一台电脑，与草稿、队列一样不能带过去。
       const removed = before.connections.filter((item) => !now.connections.some((connection) => connection.id === item.id && connection.fp === item.fp))

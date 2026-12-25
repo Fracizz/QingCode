@@ -312,6 +312,7 @@ export function WorkspaceHome() {
   const cachedTargets = useApp((s) => s.cachedQuotaTargets)
   const loadTargets = useApp((s) => s.loadTargets)
   const loadProjects = useWorkspace((s) => s.loadProjects)
+  const deviceRefresh = useWorkspace((s) => s.deviceRefresh)
   const projectList = useWorkspace((s) => desktopId ? s.projects[desktopId] : undefined)
   const threadList = useWorkspace((s) => desktopId ? s.threads[desktopId] : undefined) ?? emptyThreads
   const sortByRecentUpdate = useWorkspace((s) => desktopId ? s.sortByRecentUpdate[desktopId] ?? false : false)
@@ -378,16 +379,37 @@ export function WorkspaceHome() {
       projects, query, preferences), orderedGroups.map(workspaceGroupKey))
     : orderedGroups, [narrowed, threadFilter, filterOf, visibleThreads, projects, query, preferences, orderedGroups])
 
-  const refresh = useCallback(async (reuse = false, refreshSettings = false) => {
+  const refresh = useCallback(async (reason: 'enter' | 'pull' | NonNullable<typeof deviceRefresh> = 'pull') => {
     if (!desktopId) return
-    const targetsReady = loadTargets(reuse ? 'reuse' : 'refresh')
+    const reuse = reason === 'enter'
+    const switched = typeof reason === 'object' && reason.switched
+    const refreshSettings = isSessions && !reuse && (switched ? 'reuse' : true)
+    const targetsReady = loadTargets(reuse || switched ? 'reuse' : 'refresh')
+    // 首批目标统一查找。之后才就绪的目标仍由工作台监听器单独补查。
+    if (typeof reason === 'object') void targetsReady.then(() => {
+      if (useWorkspace.getState().deviceRefresh === reason) useWorkspace.setState({ deviceRefresh: null })
+    })
     await Promise.all([targetsReady, loadProjects(desktopId, { reuse, refreshSettings, targetsReady })])
-  }, [desktopId, loadTargets, loadProjects])
+  }, [desktopId, isSessions, loadTargets, loadProjects])
 
-  useEffect(() => { if (connected) void refresh(true) }, [connected, tab, refresh])
+  useEffect(() => {
+    if (connected && useWorkspace.getState().deviceRefresh?.desktopId !== desktopId) void refresh('enter')
+  }, [connected, desktopId, tab, refresh])
+
+  useEffect(() => {
+    if (!connected || !deviceRefresh || deviceRefresh.desktopId !== desktopId) return
+    // 切换立即显示缓存，连续点按只查最后一台。连接耗时也计入等待时间。
+    const timer = setTimeout(() => {
+      const app = useApp.getState()
+      if (app.activeId !== desktopId || !app.eventsConnected || useWorkspace.getState().deviceRefresh !== deviceRefresh) return
+      void refresh(deviceRefresh)
+    }, Math.max(0, deviceRefresh.dueAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [connected, desktopId, deviceRefresh, refresh])
 
   const pullRefresh = async () => {
-    await waitForListRefresh(refresh(false, isSessions))
+    useWorkspace.setState({ deviceRefresh: null })
+    await waitForListRefresh(refresh())
     const workspace = useWorkspace.getState()
     if (desktopId && isSessions && sortByRecentUpdate && workspace.tab === 'sessions'
       && workspace.recentProjectRecency[desktopId] === appliedRecency) refreshWorkspaceProjectOrder(desktopId)

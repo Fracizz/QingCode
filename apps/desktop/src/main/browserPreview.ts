@@ -4,9 +4,9 @@ import { clearTimeout, setTimeout } from 'node:timers'
 import { dialog, ipcMain, session, WebContentsView, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { t } from '@qn/protocol'
 import { findBrowserLoginFields } from '../shared/browserLoginForm'
-import { BROWSER_PREVIEW_ZOOM_LEVELS, browserPreviewZoomShortcut, forwardedPreviewUrl,
+import { BROWSER_PREVIEW_ZOOM_LEVELS, browserPreviewZoomShortcut, forwardedPreviewUrl, isPreviewDimension,
   type BrowserCredentialInput, type BrowserPreviewBounds, type BrowserPreviewEvent, type BrowserPreviewEventPayload,
-  type BrowserPickerMode, type BrowserPreviewMarker, type BrowserPreviewNavigation, type BrowserPreviewZoomAction } from '../shared/browserPreview'
+  type BrowserPickerMode, type BrowserPreviewLayout, type BrowserPreviewMarker, type BrowserPreviewNavigation, type BrowserPreviewZoomAction } from '../shared/browserPreview'
 import { fillBrowserCredential } from './browserCredentialFill'
 import { BrowserCredentials, browserCredentialOrigin, browserCredentialTarget } from './browserCredentials'
 import { cancelBrowserPicker, pickBrowserElement, restoreBrowserMarkers, showBrowserMarkers, type BrowserPickerResult } from './browserPreviewPicker'
@@ -66,6 +66,14 @@ function readBounds(value: unknown): BrowserPreviewBounds | null {
   return { x, y, width, height }
 }
 
+function readLayout(value: unknown): BrowserPreviewLayout | null {
+  const bounds = readBounds(value)
+  if (!bounds) return null
+  const viewport = (value as BrowserPreviewLayout).viewport
+  if (!viewport || !isPreviewDimension(viewport.width) || !isPreviewDimension(viewport.height)) return bounds
+  return { ...bounds, viewport: { width: viewport.width, height: viewport.height } }
+}
+
 function clipBounds(bounds: BrowserPreviewBounds, width: number, height: number, zoom: number): BrowserPreviewBounds | null {
   const x = Math.max(0, Math.ceil(bounds.x * zoom))
   const y = Math.max(0, Math.ceil(bounds.y * zoom))
@@ -85,7 +93,8 @@ class DesktopBrowserPreview {
   private readonly previewSession: Electron.Session
   private readonly view: WebContentsView
   private readonly contents: Electron.WebContents
-  private bounds: BrowserPreviewBounds | null = null
+  private bounds: BrowserPreviewLayout | null = null
+  private viewportScale: number | null = null
   private zoomIndex = BROWSER_PREVIEW_ZOOM_LEVELS.indexOf(100)
   private lockedOrigin: string | null = null
   // 转发前的站点，用来识别网页按原地址发起的跳转。
@@ -139,7 +148,11 @@ class DesktopBrowserPreview {
       this.navigation += 1
       if (!isSameDocument) this.cancelSelection()
     })
-    this.contents.on('did-navigate', (_event, url) => this.reportNavigation(url))
+    this.contents.on('did-navigate', (_event, url) => {
+      // 新文档可能换了渲染进程，需重新应用手机视口。
+      if (this.bounds?.viewport) this.updateBounds()
+      this.reportNavigation(url)
+    })
     this.contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame) return
       this.cancelSelection()
@@ -295,7 +308,7 @@ class DesktopBrowserPreview {
     this.contents.navigationHistory.goToOffset(offset)
   }
 
-  setBounds(bounds: BrowserPreviewBounds | null): void {
+  setBounds(bounds: BrowserPreviewLayout | null): void {
     this.bounds = bounds
     this.updateBounds()
   }
@@ -386,6 +399,19 @@ class DesktopBrowserPreview {
     const bounds = this.bounds && clipBounds(this.bounds, width, height, zoom)
     if (bounds) {
       this.view.setBounds(bounds)
+      const viewport = this.bounds?.viewport
+      if (viewport) {
+        // 面板只决定显示比例，网页排版仍使用指定的 CSS 像素。网页自身的缩放独立生效。
+        const scale = Math.min(bounds.width / viewport.width, bounds.height / viewport.height)
+        this.contents.enableDeviceEmulation({
+          screenPosition: 'desktop', screenSize: viewport, viewSize: viewport,
+          viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, scale,
+        })
+        this.viewportScale = scale
+      } else if (this.viewportScale !== null) {
+        this.contents.disableDeviceEmulation()
+        this.viewportScale = null
+      }
       this.view.setVisible(true)
     } else {
       if (this.contents.isFocused()) this.window.webContents.focus()
@@ -445,7 +471,7 @@ class DesktopBrowserPreview {
 
   private async capture(bounds: BrowserPreviewBounds, selection: symbol): Promise<string | undefined> {
     const { width, height } = this.view.getBounds()
-    const rect = clipBounds(bounds, width, height, this.contents.getZoomFactor())
+    const rect = clipBounds(bounds, width, height, this.contents.getZoomFactor() * (this.viewportScale ?? 1))
     if (!rect) return undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), SCREENSHOT_TIMEOUT_MS) })
@@ -510,7 +536,7 @@ export function registerBrowserPreviewIpc(getWindow: () => BrowserWindow | null,
     preview.openDocument(html)
     return true
   })
-  ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readBounds(bounds)))
+  ipcMain.handle('browser-preview:bounds', (event, owner: unknown, bounds: unknown) => active(event, owner)?.setBounds(readLayout(bounds)))
   ipcMain.handle('browser-preview:back', (event, owner: unknown) => active(event, owner)?.navigateHistory(-1))
   ipcMain.handle('browser-preview:forward', (event, owner: unknown) => active(event, owner)?.navigateHistory(1))
   ipcMain.handle('browser-preview:reload', (event, owner: unknown) => active(event, owner)?.reload())

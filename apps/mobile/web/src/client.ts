@@ -417,7 +417,7 @@ export function createGateway(createMock?: (hub: NativeCallbacks) => NativePort)
   let mock: Promise<NativePort> | undefined
   const port = real ?? createMock?.(hub) ?? {
     request(json: string) {
-      mock ??= import('./mock').then(({ createMockPort }) => createMockPort(hub))
+      mock ??= import('./mock').then(({ createMockPort }) => createMockPort(hub, devicePreviewMode()))
       void mock.then((mockPort) => mockPort.request(json)).catch(() => {
         mock = undefined
         const { id } = JSON.parse(json) as { id: number }
@@ -454,4 +454,11 @@ export function setGateway(gateway: Gateway | null): void {
 
 export function isMockGateway(): boolean {
   return usingMock
+}
+
+/** 仅开发服务器的模拟网关接受预览参数。 */
+export function devicePreviewMode(): 'devices' | 'idle' | undefined {
+  if (!import.meta.env.DEV || !usingMock || typeof window === 'undefined') return
+  const mode = new URLSearchParams(window.location?.search).get('mock')
+  return mode === 'devices' || mode === 'idle' ? mode : undefined
 }

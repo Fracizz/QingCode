@@ -122,7 +122,7 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
     expect(open).toHaveBeenCalledOnce()
     const handle = host.querySelector('[role="separator"][aria-label="调整浏览器宽度"]')!
     const preview = handle.parentElement!
-    pagePane = preview.querySelector('section[aria-label="浏览器"] > div[aria-busy]')!
+    pagePane = preview.querySelector('section[aria-label="浏览器"] div[aria-busy]')!
     vi.spyOn(pagePane, 'getBoundingClientRect').mockImplementation(() => {
       const width = parseFloat(preview.style.width)
       return new DOMRect(window.innerWidth - width, 90, width, 400)

@@ -52,7 +52,7 @@ export function registerAccountMethods(
   router.register('account.chooseProjects', (params) => service.chooseProjects(textParam(params, 'memberId'), {
     add: pathsParam(params, 'add'),
     forget: pathsParam(params, 'forget'),
-    ...(typeof params?.auto === 'boolean' ? { auto: params.auto } : {}),
+    syncAll: flag(params, 'syncAll'),
   }))
   router.register('account.setAutostart', (params) => service.setAutostart(textParam(params, 'targetId'), flag(params, 'enabled')))
   service.start()

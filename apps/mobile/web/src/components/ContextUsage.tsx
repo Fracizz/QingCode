@@ -111,7 +111,7 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
 
 type UsageDetails = ReturnType<typeof contextUsageDetails>
 
-/** 占用比例、进度条和一行读数。模型完整窗口只在与自动压缩窗口不同时另起一行。 */
+/** 占用比例、进度条、窗口读数和输出速度。模型完整窗口只在与自动压缩窗口不同时另起一行。 */
 function Overview({ overview, speed }: {
   overview: NonNullable<UsageDetails['overview']>
   speed: ReturnType<typeof contextSpeed>
@@ -126,15 +126,17 @@ function Overview({ overview, speed }: {
   ]
   return (
     <section className="qn-ctx" aria-label={t('上下文占用')}>
-      <div className="qn-ctx-head">
+      <div className="qn-ctx-head items-center">
         <h3 className="min-w-0 wrap-anywhere">{t('上下文占用')}
           {estimated && <span className="ml-2 text-xs font-normal text-qn-muted">{t('估算')}</span>}
         </h3>
-        <span className="shrink-0 whitespace-nowrap text-sm font-normal tabular-nums text-qn-muted">
-          <span className="sr-only">{speed?.title ?? t('生成速度')} </span>
-          {speed?.value ?? '— tok/s'}
-        </span>
-        <span className={`shrink-0 tabular-nums ${percent >= 75 ? meterColor : ''}`}>{percent}%</span>
+        <div className="flex shrink-0 items-center gap-[12px] whitespace-nowrap tabular-nums">
+          <span className="text-sm font-normal text-qn-muted">
+            <span className="sr-only">{speed?.title ?? t('生成速度')} </span>
+            {speed?.value ?? '— tok/s'}
+          </span>
+          <span className={percent >= 75 ? meterColor : undefined}>{percent}%</span>
+        </div>
       </div>
       <div className="relative">
         <progress className={`qn-meter ${meterColor}`} aria-label={t('上下文已用 {percent}%', { percent })} max={100} value={percent} />

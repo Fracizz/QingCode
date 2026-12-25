@@ -1,4 +1,13 @@
 export type BrowserPreviewBounds = { x: number; y: number; width: number; height: number }
+export type BrowserPreviewSize = Pick<BrowserPreviewBounds, 'width' | 'height'>
+export type BrowserPreviewLayout = BrowserPreviewBounds & { viewport?: BrowserPreviewSize }
+
+export const MIN_PREVIEW_PIXELS = 100
+export const MAX_PREVIEW_PIXELS = 4096
+
+export function isPreviewDimension(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= MIN_PREVIEW_PIXELS && value <= MAX_PREVIEW_PIXELS
+}
 
 export const BROWSER_PREVIEW_ZOOM_LEVELS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300] as const
 export type BrowserPreviewZoomAction = 'in' | 'out' | 'reset'
@@ -99,7 +108,7 @@ export interface BrowserPreviewApi {
   open(owner: string, url: string, options?: { lockOrigin?: boolean; credentialsTarget?: string; originalOrigin?: string }): Promise<boolean>
   // 在隔离的网页视图里打开 HTML 文件内容，脚本可运行；文档内不能跳转到其他页面。
   openDocument(owner: string, html: string): Promise<boolean>
-  setBounds(owner: string, bounds: BrowserPreviewBounds | null): Promise<void>
+  setBounds(owner: string, bounds: BrowserPreviewLayout | null): Promise<void>
   goBack(owner: string): Promise<void>
   goForward(owner: string): Promise<void>
   reload(owner: string): Promise<void>

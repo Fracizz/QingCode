@@ -12,10 +12,12 @@ import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
+import { useWorkspace } from '../workspace'
 import { ComputerIcon, PhoneIcon, ServerIcon } from './deviceIcons'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
 
 const SLOW_LATENCY_MS = 300
+const DEVICE_REFRESH_DELAY_MS = 160
 const collapsedKey = 'qn.mobile.accountMachinesCollapsed'
 
 type Route = 'direct' | 'hub'
@@ -96,7 +98,6 @@ function MachineWire({ state, flow, name, index, focused, toggle }: {
     <button ref={wire} type="button" className="qn-wire" aria-label={t('突出显示 {name} 的线路', { name })} aria-pressed={focused} onClick={toggle}>
       <svg aria-hidden data-state={state} data-flow={connected || packet ? flow : undefined}>
         <path className="qn-device-route" d={path} />
-        {connected && !packet && <circle className="qn-device-pulse" cx={x} cy={y} r={9} />}
         {(connected || packet) && <circle className="qn-device-port" cx={x} cy={y} r={3.5} />}
         {packet && <g className="qn-device-head" style={packet.style}><path d={packet.d} transform={packet.transform} /></g>}
       </svg>
@@ -241,9 +242,21 @@ function useMachineSwitch(device: Device) {
     current, tone, label,
     select: () => {
       // 临时用着账户连接时，配对连接恢复后点一下就换回去。
-      const next = pickRoute(useApp.getState(), device)
+      const app = useApp.getState()
+      const next = pickRoute(app, device)
+      const switched = next.id !== app.activeId
+      if (!app.needsRepair[next.id]) {
+        // 先标记这次选择，复用事件流时 activate 可能同步通知目标已就绪。
+        const pending = useWorkspace.getState().deviceRefresh
+        useWorkspace.setState({ deviceRefresh: {
+          desktopId: next.id,
+          switched: switched || (pending?.desktopId === next.id && pending.switched),
+          dueAt: Date.now() + DEVICE_REFRESH_DELAY_MS,
+        } })
+      }
       // 留在当前列表，不跳进那台机器上次打开的对话。
-      if (next.id !== conn.id || !current || failed) void activate(next.id, 'workspace', { restore: false })
+      if (switched || failed) void activate(next.id, 'workspace', { restore: false })
+      else if (!app.eventsConnected && !connecting) void app.retryRecovery(false)
     },
   }
 }
@@ -303,7 +316,13 @@ function MachineTabs({ items, activeKey }: { items: NamedDevice[]; activeKey: st
     }
   }, [items])
   useEffect(() => {
-    tabs.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
+    // 只滚动设备栏，scrollIntoView 会把刚恢复阅读位置的外层列表也带回顶部。
+    const scroll = tabs.current
+    const selected = scroll?.querySelector('[aria-pressed="true"]')
+    if (!scroll || !selected || !overflowing) return
+    const bounds = scroll.getBoundingClientRect()
+    const item = selected.getBoundingClientRect()
+    scroll.scrollLeft += item.left - bounds.left + (item.width - bounds.width) / 2
   }, [activeKey, overflowing])
   return (
     <nav ref={nav} className="qn-machine-switcher" aria-label={t('切换设备')}>

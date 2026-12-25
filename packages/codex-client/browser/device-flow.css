@@ -73,12 +73,6 @@
 /* 正在用的线路最深，在线待用的是浅实线，只有离线才用虚线。 */
 .qn-wire [data-state="online"]:not([data-flow]) .qn-device-route { stroke-opacity: 0.32; }
 .qn-wire [data-state="offline"] .qn-device-route { stroke-opacity: 0.4; stroke-dasharray: 1 5; }
-.qn-device-pulse {
-  fill: var(--color-qn-flight-reply);
-  opacity: 0.16;
-  transform-box: fill-box;
-  transform-origin: center;
-}
 
 /* 让浏览器沿原曲线移动小图标，避免按帧测量、更新组件或重画整条虚线。 */
 .qn-device-head {
@@ -96,7 +90,9 @@
 [data-flow="reply"] .qn-device-head { offset-rotate: 0deg; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .qn-device-pulse { animation: qn-link-breathe 3.6s ease-in-out infinite; }
+  /* 空闲时只改变整条线的明暗，不表示收发方向。 */
+  [data-flow="idle"] > .qn-device-route { animation: qn-link-breathe 3.6s ease-in-out infinite; }
+  [data-flow="idle"][data-state="connecting"] > .qn-device-route { animation-duration: 1.8s; }
   .qn-device-head {
     display: inline;
     animation: qn-flight 3s linear infinite;
@@ -105,9 +101,12 @@
   [data-flow="reply"] .qn-device-head { animation-direction: reverse; }
 }
 
+:is([inert], [data-reduce-motion]) [data-flow="idle"] > .qn-device-route { animation: none; }
+:is([inert], [data-reduce-motion]) .qn-device-head { display: none; animation: none; }
+
 @keyframes qn-link-breathe {
-  0%, 100% { opacity: 0.08; transform: scale(0.6); }
-  50% { opacity: 0.24; transform: scale(1); }
+  0%, 100% { stroke-opacity: 0.42; }
+  50% { stroke-opacity: 0.88; }
 }
 
 @keyframes qn-flight {

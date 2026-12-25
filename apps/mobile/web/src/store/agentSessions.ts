@@ -53,7 +53,7 @@ export async function connectSavedTarget(conn: Connection, targetId: string, tar
 }
 
 export type AgentSessionActions = {
-  ensureOpen: (targetId: string, agent?: AgentKind, options?: { waitFor?: 'agent' | 'replay' }) => Promise<boolean>
+  ensureOpen: (targetId: string, agent?: AgentKind, options?: { waitFor?: 'agent' | 'replay'; prefetchModels?: boolean }) => Promise<boolean>
   attachOpened: (targetId?: string, targetsReady?: Promise<void>, agent?: AgentKind) => Promise<void>
 }
 
@@ -300,7 +300,7 @@ export function createAgentSessions({
     mobileTerminalView(get().agentSettings, targetId, agent) === 'sdk'
 
   const actions: AgentSessionActions = {
-    ensureOpen: async (targetId, agent = DEFAULT_AGENT, { waitFor } = {}) => {
+    ensureOpen: async (targetId, agent = DEFAULT_AGENT, { waitFor, prefetchModels = true } = {}) => {
       const epoch = connection().desktopEpoch
       const key = sessionKey(targetId, agent)
       if (waitFor) {
@@ -398,8 +398,8 @@ export function createAgentSessions({
           }
           if (agent === 'codex') void get().refreshRateLimits(targetId)
           else if (agent === 'claude') void readClaudeQuota(session)
-          // 打开即预取模型表，弹层打开时不必再等。
-          void get().loadModels(targetId, agent, true)
+          // 仅为工作台列表打开的通道不预取模型。进入对话后 ModelSheet 会加载所选通道。
+          if (prefetchModels) void get().loadModels(targetId, agent, true)
           return true
         } catch (err) {
           if (!isCurrent()) return false

@@ -554,6 +554,7 @@ describe('模拟网关全链路', () => {
     ])
     expect(overlapping).toEqual(workspaceThreads)
     const historyRequests = discovery.mock.calls.filter(([, method]) => method === 'codex.send')
+    expect(historyRequests.some(([, , params]) => (params as { msg?: { method?: string } }).msg?.method === 'model/list')).toBe(false)
     for (const agent of ['claude', 'codex']) {
       expect(historyRequests).toContainEqual([
         edited, 'codex.send', expect.objectContaining({ agent, msg: expect.objectContaining({

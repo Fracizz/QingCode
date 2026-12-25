@@ -165,8 +165,8 @@ export function PullToRefresh({ label, className, scrollKey, children, ...option
   useLayoutEffect(() => {
     const node = main.current
     if (!node || !scrollKey) return
-    const saved = scrollPositions.get(scrollKey)
-    if (saved) node.scrollTop = saved
+    // 换设备时会复用同一个滚动容器，新设备和停在顶部的设备都应回到零。
+    node.scrollTop = scrollPositions.get(scrollKey) ?? 0
     const save = () => { scrollPositions.set(scrollKey, node.scrollTop) }
     node.addEventListener('scroll', save, { passive: true })
     return () => node.removeEventListener('scroll', save)

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { noteDeviceSend } from '@qn/codex-client'
 import { useAccount } from '../accountState'
+import { App } from '../App'
 import { createGateway, setGateway, type Gateway } from '../client'
 import { useApp } from '../store'
 import type { Connection } from '../types'
@@ -17,6 +18,7 @@ const conn = (id: string, name: string, host: string): Connection => ({
 const work = conn('a', '工作电脑', '192.168.1.2')
 const server = conn('b', '开发机', 'b.qnhub.invalid')
 const mac = conn('c', '家里的 Mac', 'c.qnhub.invalid')
+const pairedComputers = [work, server].map(({ accountNode: _node, ...paired }) => paired)
 
 const app = useApp.getState()
 const account = useAccount.getState()
@@ -116,7 +118,7 @@ it('没有设备时不显示折叠箭头，账户移除提示始终可见', asyn
   expect(host.textContent).toContain('这台手机已被移出账户')
 })
 
-it('两台同时回复，发送只改变对应分支，完成后当前连接呼吸、其他在线机器静止', async () => {
+it('两台同时回复，发送只改变对应分支，完成后当前连线呼吸、其他在线机器静止', async () => {
   vi.useFakeTimers()
   const busy = new Set([server.id, work.id])
   const read = vi.fn(async (conn: Connection) => ({ chatActive: busy.has(conn.id) }))
@@ -130,6 +132,7 @@ it('两台同时回复，发送只改变对应分支，完成后当前连接呼�
   await act(() => noteDeviceSend('mobile.turn.start', {}, server.id))
   expect([flow('工作电脑'), flow('开发机')]).toEqual(['reply', 'send'])
   expect([flowLabel('工作电脑'), flowLabel('开发机')]).toEqual(['回复中', '发送中'])
+  expect(host.querySelector('[data-flow="idle"] > .qn-device-route')).toBeNull()
   expect(host.querySelector('.qn-connection-status svg')).toBeNull()
   expect(host.querySelectorAll('.qn-wire .qn-device-head')).toHaveLength(2)
   await act(() => vi.advanceTimersByTimeAsync(2500))
@@ -139,6 +142,7 @@ it('两台同时回复，发送只改变对应分支，完成后当前连接呼�
   await act(() => vi.advanceTimersByTimeAsync(2000))
   expect([flow('工作电脑'), flow('开发机')]).toEqual([null, 'idle'])
   expect(host.querySelector('.qn-flow-label, .qn-device-head')).toBeNull()
+  expect(host.querySelectorAll('[data-flow="idle"] > .qn-device-route')).toHaveLength(1)
   await act(() => useApp.setState({ eventsConnected: false }))
   expect(flow('开发机')).toBe('idle')
   expect(wire('开发机')).toBe('connecting')
@@ -168,7 +172,7 @@ it('后台账户设备的局域网连接释放后，空闲时也能更新为域�
   gateway.viaLan = () => false
   await act(() => vi.advanceTimersByTimeAsync(4000))
   expect(card('工作电脑').textContent).toContain('在线Hub')
-  expect(card('工作电脑').querySelector('.qn-device-pulse')).toBeNull()
+  expect(card('工作电脑').querySelector('.qn-device-port')).toBeNull()
 })
 
 it('合并线路切换后丢弃旧查询，离线不再显示回复', async () => {
@@ -194,8 +198,8 @@ it('各台独立连线，点按线路突出目标，配对卡片仍能切换设�
   expect(card('开发机').textContent).toContain('Hub')
   expect(card('工作电脑').textContent).toContain('直连')
   expect(card('家里的 Mac').textContent).not.toContain('Hub')
-  expect(card('开发机').querySelector('.qn-device-pulse')).not.toBeNull()
-  expect(card('家里的 Mac').querySelector('.qn-device-pulse')).toBeNull()
+  expect(card('开发机').querySelector('.qn-device-port')).not.toBeNull()
+  expect(card('家里的 Mac').querySelector('.qn-device-port')).toBeNull()
   const branch = card('开发机').querySelector<HTMLButtonElement>('.qn-wire')!
   await act(() => branch.click())
   expect(branch.getAttribute('aria-pressed')).toBe('true')
@@ -208,6 +212,7 @@ it('各台独立连线，点按线路突出目标，配对卡片仍能切换设�
   gateway.viaLan = (item) => item.id === server.id
   await act(() => useApp.setState({ eventsConnected: false }))
   expect(wire('开发机')).toBe('connecting')
+  expect(card('开发机').querySelector('[data-flow="idle"] > .qn-device-route')).not.toBeNull()
   expect(card('开发机').textContent).toContain('连接中…')
   expect(card('开发机').textContent).not.toMatch(/Hub|直连/)
   await act(() => useApp.setState({ eventsConnected: true }))
@@ -234,6 +239,71 @@ it('只有一台机器时不显示切换条', async () => {
   useApp.setState({ connections: [server] })
   await act(() => root.render(<MachineSwitcher />))
   expect(host.textContent).toBe('')
+})
+
+it('快速切换立即显示各自缓存，只刷新最后一台，重复点当前设备不重连', async () => {
+  vi.useFakeTimers()
+  const loadTargets = vi.fn(async () => {})
+  const loadProjects = vi.fn(async () => {})
+  const activate = vi.fn(async (activeId: string) => {
+    useApp.setState({ activeId, eventsConnected: true })
+  })
+  useApp.setState({ page: 'workspace', booting: false, init: () => () => {}, activate, loadTargets, connections: pairedComputers,
+    targets: [{ id: 'local', name: '本机', kind: 'local' }] })
+  useWorkspace.setState({ loadProjects, projects: Object.fromEntries([work, server].map(({ id }) => [id, {
+    items: [{ id, name: '项目-' + id, targetId: 'local', path: '/' + id, lastOpenedAt: 0 }],
+    loaded: true, loading: false, error: false,
+  }])) })
+  await act(() => root.render(<App />))
+  await act(() => useWorkspace.getState().setTab('projects'))
+  const select = (index: number) => act(() => host.querySelectorAll<HTMLButtonElement>('.qn-machine-tab')[index]!.click())
+  const main = host.querySelector('main')!
+  main.scrollTop = 180
+  main.dispatchEvent(new Event('scroll'))
+  loadTargets.mockClear()
+  loadProjects.mockClear()
+  await select(0)
+  expect(host.textContent).toContain('项目-a')
+  expect(main.scrollTop).toBe(0)
+  await act(() => vi.advanceTimersByTime(80))
+  await select(1)
+  expect(host.textContent).toContain('项目-b')
+  expect(main.scrollTop).toBe(180)
+  expect(useWorkspace.getState().tab).toBe('projects')
+  expect(loadProjects).not.toHaveBeenCalled()
+  await act(() => vi.advanceTimersByTime(200))
+  expect(loadProjects).toHaveBeenCalledExactlyOnceWith(server.id, expect.objectContaining({ reuse: false, refreshSettings: false }))
+  expect(loadTargets).toHaveBeenCalledExactlyOnceWith('reuse')
+  await act(() => useWorkspace.getState().setTab('sessions'))
+  loadProjects.mockClear()
+  loadTargets.mockClear()
+  activate.mockClear()
+  await select(1)
+  await select(1)
+  await act(() => vi.advanceTimersByTime(200))
+  expect(activate).not.toHaveBeenCalled()
+  expect(loadTargets).toHaveBeenCalledExactlyOnceWith('refresh')
+  expect(loadProjects).toHaveBeenCalledExactlyOnceWith(server.id, expect.objectContaining({ reuse: false, refreshSettings: true }))
+  expect(host.querySelector('.qn-pull-indicator')).toBeNull()
+})
+
+it('切换后等连接就绪再刷新会话，复用激活时发起的目标与设置查询', async () => {
+  vi.useFakeTimers()
+  const loadProjects = vi.fn(async () => {})
+  const loadTargets = vi.fn(async () => {})
+  useWorkspace.setState({ loadProjects, tab: 'sessions' })
+  useApp.setState({ page: 'workspace', booting: false, init: () => () => {}, loadTargets, connections: pairedComputers,
+    activate: async (activeId) => useApp.setState({ activeId, eventsConnected: false }) })
+  await act(() => root.render(<App />))
+  loadProjects.mockClear()
+  loadTargets.mockClear()
+  await act(() => host.querySelector<HTMLButtonElement>('.qn-machine-tab')!.click())
+  await act(() => vi.advanceTimersByTime(500))
+  expect(loadProjects).not.toHaveBeenCalled()
+  await act(() => useApp.setState({ eventsConnected: true }))
+  await act(() => vi.advanceTimersByTime(1))
+  expect(loadTargets).toHaveBeenCalledExactlyOnceWith('reuse')
+  expect(loadProjects).toHaveBeenCalledExactlyOnceWith(work.id, expect.objectContaining({ reuse: false, refreshSettings: 'reuse' }))
 })
 
 it('同一台电脑的配对和账户连接合成一台，优先走配对，连不上时改走账户', async () => {

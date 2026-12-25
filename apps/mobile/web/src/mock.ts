@@ -6,7 +6,7 @@ import {
 import type { TermInfo, TermOutputChunk, ThreadUnreadEntry } from '@qn/protocol'
 import { buildConnectionInfo, normalizeFingerprint } from './link'
 import type { NativeCallbacks, NativePort } from './native'
-import type { AgentKind, GatewayEvent, Project, Target } from './types'
+import type { AgentKind, Connection, GatewayEvent, Project, Target } from './types'
 
 export const MOCK_FP = '0123456789abcdef'.repeat(4)
 export const MOCK_CODE = 'mock1234'
@@ -25,12 +25,24 @@ export const MOCK_SAMPLE_TEXT = buildConnectionInfo({
 
 /** 账户预览：在连接页粘贴此链接加入，得到两台在线机器和一台离线机器。 */
 const MOCK_ACCOUNT_ID = 'a'.repeat(32)
-const MOCK_NODES = [
+type MockNode = {
+  id: string; name: string; host: string; fp: string; platform: string
+  offline?: boolean; rttMs?: number; replying?: boolean
+}
+const MOCK_NODES: MockNode[] = [
   { id: '1'.repeat(32), name: '工作电脑', host: 'mock-work.invalid', fp: '1'.repeat(64), platform: 'win32' },
   { id: '2'.repeat(32), name: '验收机 93', host: 'mock-93.invalid', fp: '2'.repeat(64), platform: 'linux' },
   { id: '3'.repeat(32), name: '家里的 Mac', host: 'mock-mac.invalid', fp: '3'.repeat(64), platform: 'darwin', offline: true },
 ]
-const mockNode = (host: unknown) => MOCK_NODES.find((node) => node.host === host)
+// 保持两台机器同时回复，便于反复检查切换、折叠和窄屏换行。
+const PREVIEW_LAN_HOST = '192.168.1.15'
+const PREVIEW_NODES: MockNode[] = [
+  { id: '1'.repeat(32), name: 'COM-XF', host: 'com-xf.qnhub.invalid', fp: MOCK_FP, platform: 'win32', rttMs: 57 },
+  { id: '2'.repeat(32), name: 'WinDev', host: 'windev.qnhub.invalid', fp: '2'.repeat(64), platform: 'win32', rttMs: 47, replying: true },
+  { id: '3'.repeat(32), name: 'Ubuntu', host: 'ubuntu.qnhub.invalid', fp: '3'.repeat(64), platform: 'linux', rttMs: 55, replying: true },
+  { id: '4'.repeat(32), name: 'MINI-PC', host: 'mini-pc.qnhub.invalid', fp: '4'.repeat(64), platform: 'linux', rttMs: 362 },
+  { id: '5'.repeat(32), name: 'MacBook', host: 'macbook.qnhub.invalid', fp: '5'.repeat(64), platform: 'darwin', offline: true },
+]
 export const MOCK_ACCOUNT_LINK = encodeAccountInvite({ host: MOCK_NODES[0]!.host, port: 47391, fp: MOCK_NODES[0]!.fp, name: MOCK_NODES[0]!.name, code: 'mock-join' })
 
 const STORAGE_PREFIX = 'qn-mobile-mock:'
@@ -340,7 +352,33 @@ export class MockNativePort implements NativePort {
   private accessDefaults?: AccessDefaults
   private readonly unread = new Map<string, Map<string, ThreadUnreadEntry>>()
 
-  constructor(private readonly hub: NativeCallbacks) {}
+  private readonly nodes: MockNode[]
+
+  constructor(private readonly hub: NativeCallbacks, private readonly preview?: 'devices' | 'idle') {
+    this.nodes = preview ? PREVIEW_NODES : MOCK_NODES
+    if (!preview) return
+    // 独立的模拟存储。刷新时恢复样例名单，保留切换选择、草稿等操作数据。
+    const computer = this.nodes[0]!
+    const paired: Connection = {
+      id: 'preview-pc', name: computer.name, desktopName: computer.name, linkedNode: computer.id,
+      host: PREVIEW_LAN_HOST, port: MOCK_PORT, fp: computer.fp, token: MOCK_TOKEN, createdAt: 0,
+    }
+    const nodes: Connection[] = this.nodes.map((node, index) => ({
+      id: 'node-' + node.id, name: node.name, desktopName: node.name, accountNode: node.id,
+      host: node.host, port: 443, fp: node.fp, token: '', createdAt: index + 1,
+    }))
+    this.writeStorage('account', JSON.stringify({ accountId: MOCK_ACCOUNT_ID, ...this.enrollment(), tokens: {}, lan: {} }))
+    this.writeStorage('connections', JSON.stringify([paired, ...nodes]))
+    const active = this.readStorage('active')
+    if (active !== paired.id && !nodes.some((node) => node.id === active)) this.writeStorage('active', preview === 'idle' ? paired.id : nodes[2]!.id)
+    this.threads.get('codex')!.push({
+      id: 't-srv', name: '检查部署脚本', preview: '帮我检查服务启动顺序', cwd: '/root/srv', updatedAt: Math.floor(Date.now() / SECOND) - 600,
+    })
+  }
+
+  private node(host: unknown) {
+    return this.nodes.find((item) => item.host === host)
+  }
 
   setGlobalAccessMode(defaults: AccessDefaults): void {
     this.accessDefaults = defaults
@@ -392,10 +430,12 @@ export class MockNativePort implements NativePort {
         return { ok: true }
       case 'account.request':
         return this.handleAccount(params)
-      case 'probe':
-        if (mockNode(params.host)?.offline) throw new MockError('network', '连接超时')
-        if (mockNode(params.host)) return { fingerprint: mockNode(params.host)!.fp, name: mockNode(params.host)!.name, version: '0.0.1', protocol: 1, rttMs: 32 }
+      case 'probe': {
+        const node = this.preview && params.host === PREVIEW_LAN_HOST ? this.nodes[0] : this.node(params.host)
+        if (node?.offline) throw new MockError('network', '连接超时')
+        if (node) return { fingerprint: node.fp, name: node.name, version: '0.0.1', protocol: 1, rttMs: node.rttMs ?? 32 }
         return { fingerprint: MOCK_FP, name: MOCK_DEVICE, version: '0.0.1', protocol: 1 }
+      }
       case 'pair': {
         const code = str(params.code)
         const fp = normalizeFingerprint(params.fp)
@@ -408,6 +448,7 @@ export class MockNativePort implements NativePort {
       case 'rpc':
         return this.handleRpc(params)
       case 'events.open': {
+        if (this.node(params.host)?.offline) throw new MockError('network', '连接超时')
         const id = `s${this.nextStream++}`
         const stream: Stream = { id, heartbeat: null }
         this.streams.set(id, stream)
@@ -439,15 +480,21 @@ export class MockNativePort implements NativePort {
     }
   }
 
-  private handleAccount(request: JsonRecord): unknown {
-    if (mockNode(request.host)?.offline) throw new MockError('network', '连接超时')
+  private enrollment() {
     const statement = (member: JsonRecord) => ({ payload: JSON.stringify({ v: 1, account: MOCK_ACCOUNT_ID, type: 'member', member }), sig: 'c2ln' })
     const phone = { id: 'f'.repeat(32), kind: 'phone', name: '模拟手机', seq: 1, addedAt: 1, publicKey: 'bW9jaw' }
-    const statements = [phone, ...MOCK_NODES.map((node, index) => ({
+    const statements = [phone, ...this.nodes.map((node, index) => ({
       id: node.id, kind: 'node', name: node.name, seq: 1, addedAt: index + 1, fingerprint: node.fp, platform: node.platform, routes: [{ host: node.host, port: 443 }],
     }))].map(statement)
+    return { accountPublicKey: 'cHVi', memberId: phone.id, statements }
+  }
+
+  private handleAccount(request: JsonRecord): unknown {
+    if (this.node(request.host)?.offline) throw new MockError('network', '连接超时')
+    const enrolled = this.enrollment()
+    const { statements } = enrolled
     switch (str(request.path)) {
-      case '/account/enroll': return { accountPublicKey: 'cHVi', memberId: phone.id, statements }
+      case '/account/enroll': return enrolled
       case '/account/challenge': return { nonce: 'mock-nonce' }
       case '/account/login': return { token: MOCK_TOKEN, statements, lan: [] }
       default: return { statements, lan: [] }
@@ -455,7 +502,7 @@ export class MockNativePort implements NativePort {
   }
 
   private handleRpc(request: JsonRecord): unknown {
-    const node = mockNode(request.host)
+    const node = this.node(request.host)
     if (node?.offline) throw new MockError('network', '连接超时')
     if (node && request.method === 'targets.list') return [{ id: 'local', kind: 'local', name: node.name }]
     if (node && request.method === 'projects.list') {
@@ -478,6 +525,7 @@ export class MockNativePort implements NativePort {
       case 'mobile.agents':
         return { ...MOCK_AGENT_SETTINGS, ...this.mobileAccessSettings() }
       case 'mobile.account.enroll':
+        if (this.preview && request.host === PREVIEW_LAN_HOST) return { ...this.enrollment(), localNodeId: this.nodes[0]!.id }
         throw new MockError('not_found', '这台电脑还没有加入账户')
       case 'mobile.agentAuth':
       case 'usageReports.list':
@@ -528,7 +576,7 @@ export class MockNativePort implements NativePort {
         return project
       }
       case 'server.req':
-        return this.serverReq(params)
+        return this.serverReq(params, node)
       case 'codex.send': {
         const agent = agentOf(params.agent ?? request.agent)
         const msg = isRecord(params.msg) ? params.msg : {}
@@ -624,7 +672,7 @@ export class MockNativePort implements NativePort {
     }
   }
 
-  private serverReq(params: JsonRecord): unknown {
+  private serverReq(params: JsonRecord, node?: MockNode): unknown {
     const method = str(params.method)
     if (!isMobileServerMethod(method)) throw new MockError('forbidden', '该 server.req 方法不在手机网关白名单内')
     const inner = isRecord(params.params) ? params.params : {}
@@ -652,6 +700,7 @@ export class MockNativePort implements NativePort {
         this.emitQuotaActivity(str(params.targetId, 'local'), agent, true)
         return { lastSeq: this.seq, truncated: false, mobileAccessModes: agent !== 'pi' }
       case 'codex.status':
+        if (this.preview && inner.chatActivity) return { chatActive: this.preview === 'devices' && !!node?.replying }
         return { running: agent !== 'pi', pid: 4242, activeTurns: 0 }
       case 'agent.authStatus':
         return { status: agent === 'pi' ? 'unknown' : 'loggedIn' }
@@ -700,7 +749,7 @@ export class MockNativePort implements NativePort {
     const turns = this.turns.get(key) ?? []
     const last = turns.at(-1)
     const active = last?.status === 'inProgress' ? last : null
-    const history = (): MockTurn[] => !this.revertedHistory.has(key) && (threadId === 't-demo' || threadId === 'c-demo') ? [
+    const history = (): MockTurn[] => !this.revertedHistory.has(key) && (threadId === 't-demo' || threadId === 'c-demo' || threadId === 't-srv') ? [
       {
         id: `turn-history-${threadId}`, status: 'completed',
         items: [
@@ -1124,7 +1173,7 @@ export class MockNativePort implements NativePort {
   }
 
   private storageKey(key: string): string {
-    return `${STORAGE_PREFIX}${key}`
+    return `${STORAGE_PREFIX}${this.preview ? this.preview + ':' : ''}${key}`
   }
 
   private readStorage(key: string): string | null {
@@ -1145,6 +1194,6 @@ export class MockNativePort implements NativePort {
   }
 }
 
-export function createMockPort(hub: NativeCallbacks): NativePort {
-  return new MockNativePort(hub)
+export function createMockPort(hub: NativeCallbacks, preview?: 'devices' | 'idle'): NativePort {
+  return new MockNativePort(hub, preview)
 }

@@ -1,7 +1,7 @@
 // 账户功能的入口：串行化变更，响应连接与 daemon 事件，定时同步，汇总状态。
 import { ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_MAX_STATEMENTS, type AccountEnrollResult } from '@qn/protocol'
 import { isDeepStrictEqual } from 'node:util'
-import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, DirectTarget, Target } from '../../shared/backendApi'
+import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountProjectChoice, AccountStatus, DirectTarget, Target } from '../../shared/backendApi'
 import { onProjectsWritten } from '../projectStore'
 import { RouterError } from '../router'
 import { setSharedProjectCheck } from '../scheduleProjects'
@@ -12,7 +12,7 @@ import { autoTargetId, fingerprintOf, reconcileAutoTargets } from './autoTargets
 import { AccountCore, type Account, type AccountDeps } from './core'
 import { AccountMembers, machineName } from './members'
 import { availableProjects } from './projectMerge'
-import { ProjectSync, type ProjectChoice } from './projectSync'
+import { ProjectSync } from './projectSync'
 import { statementsDigest } from './roster'
 import { AccountSync } from './sync'
 
@@ -154,7 +154,7 @@ export class AccountService {
         ...(info?.autostart !== undefined ? { autostart: info.autostart } : {}),
         ...(info?.autostartSupported !== undefined ? { autostartSupported: info.autostartSupported } : {}),
         ...(snapshot?.memberId === member.id
-          ? { projects: { mode: state.projectModes[member.id] ?? 'all', available: availableProjects(snapshot.entries) } } : {}),
+          ? { projects: { available: availableProjects(snapshot.entries) } } : {}),
         ...(info?.error ? { error: info.error } : {}),
       }
     })
@@ -304,7 +304,7 @@ export class AccountService {
   }
 
   /** 选择在这台电脑使用那台设备上的哪些项目。 */
-  async chooseProjects(memberId: string, choice: ProjectChoice): Promise<AccountStatus> {
+  async chooseProjects(memberId: string, choice: AccountProjectChoice): Promise<AccountStatus> {
     const machine = (await this.status()).machines.find((item) => item.memberId === memberId && !item.local)
     if (!machine?.targetId) throw new RouterError('not_found', '设备不存在')
     await this.projects.choose(machine.targetId, memberId, choice)

@@ -13,7 +13,8 @@ import { useSetting } from '../settings/settingsStore'
 import { BrowserAddressHistory, useBrowserAddressHistory } from './BrowserAddressHistory'
 import { BrowserCredentialsDialog } from './BrowserCredentialsDialog'
 import {
-  formatPreviewSelection, parsePreviewAddress, previewMarkers, previewScreenshotFile, replacePreviewOrigin, upsertPreviewNote, type PreviewNote,
+  formatPreviewSelection, parsePreviewAddress, phonePreset, previewMarkers, previewScreenshotFile, replacePreviewOrigin, upsertPreviewNote,
+  type PhoneViewport, type PreviewDevice, type PreviewNote,
 } from './previewModel'
 import { PreviewNotes } from './PreviewNotes'
 import { PreviewViewControls } from './PreviewViewControls'
@@ -85,7 +86,9 @@ function BrowserPreviewSurface({
   const [credentialOffer, setCredentialOffer] = useState<BrowserCredentialOffer | null>(null)
   const [owner, setOwner] = useState<string | null>(null)
   const [zoom, setZoom] = useState(100)
-  const [viewportWidth, setViewportWidth] = useState<number | null>(null)
+  const [device, setDevice] = useState<PreviewDevice>('responsive')
+  const [phone, setPhone] = useState<PhoneViewport>(() => phonePreset('19.5:9', 390))
+  const viewport = device === 'phone' ? phone : null
   const [viewControlsOpen, setViewControlsOpen] = useState(false)
   const viewControlsId = useId()
   const [status, setStatus] = useState<PageStatus>('empty')
@@ -394,7 +397,10 @@ function BrowserPreviewSurface({
     let previous: string | undefined
     const sync = () => {
       const { x, y, width, height } = element.getBoundingClientRect()
-      const bounds = width > 0 && height > 0 ? { x, y, width, height } : null
+      const bounds = width > 0 && height > 0 ? {
+        x, y, width, height,
+        ...(viewport && { viewport: { width: viewport.width, height: viewport.height } }),
+      } : null
       const serialized = JSON.stringify(bounds)
       if (previous === serialized) return
       previous = serialized
@@ -410,7 +416,7 @@ function BrowserPreviewSurface({
       window.removeEventListener('resize', sync)
       window.removeEventListener('scroll', sync, true)
     }
-  }, [browser, owner, showPage, pageCovered])
+  }, [browser, owner, showPage, pageCovered, viewport])
 
   const cancelPicking = useCallback(() => {
     if (!pickingDraft.current) return
@@ -660,8 +666,8 @@ function BrowserPreviewSurface({
           onClose={() => setHistoryQuery(null)} onChoose={submitAddress} />}
       </form>
       {owner && showPage && <Collapse id={viewControlsId} open={viewControlsOpen} className="shrink-0">
-        <PreviewViewControls zoom={zoom} viewportWidth={viewportWidth} disabled={pageCovered}
-          onZoom={changeZoom} onViewportChange={setViewportWidth} />
+        <PreviewViewControls zoom={zoom} device={device} phone={phone} disabled={pageCovered}
+          onZoom={changeZoom} onDeviceChange={setDevice} onPhoneChange={setPhone} />
       </Collapse>}
       {accountsOpen && browser?.credentials && <BrowserCredentialsDialog key={target} api={browser.credentials} target={target}
         currentOrigin={status === 'ready' && pageUrl ? parsePreviewAddress(pageUrl)?.origin : undefined}
@@ -682,13 +688,18 @@ function BrowserPreviewSurface({
         {selecting === 'region' && t('拖动框选矩形区域 · Esc 退出')}
         {selecting === 'element' && t('点击网页中的元素开始批注，按 Esc 退出选取。')}
       </p>
-      <div ref={pane} className="grid min-h-0 w-full flex-1 place-items-center self-center overflow-hidden bg-qn-bg" aria-busy={loading}
-        style={viewportWidth === null ? undefined : { maxWidth: viewportWidth * zoom / 100 }}>
-        {loading && <Spinner label={t('正在加载网页…')} />}
-        {status === 'empty' && <EmptyState className="flex flex-col items-center gap-2">
-          <Globe size={20} aria-hidden="true" />
-          {browser ? t('输入网址、开发服务器地址或端口。') : t('内置浏览器不可用。')}
-        </EmptyState>}
+      <div className="grid min-h-0 flex-1 place-items-center overflow-hidden [container-type:size]">
+        <div ref={pane} aria-busy={loading} className="grid min-h-0 w-full place-items-center overflow-hidden bg-qn-bg"
+          style={viewport ? {
+            width: `min(100cqw, ${viewport.width}px, 100cqh * ${viewport.width} / ${viewport.height})`,
+            aspectRatio: `${viewport.width} / ${viewport.height}`,
+          } : { height: '100%', maxWidth: device === 'tablet' ? 768 * zoom / 100 : undefined }}>
+          {loading && <Spinner label={t('正在加载网页…')} />}
+          {status === 'empty' && <EmptyState className="flex flex-col items-center gap-2">
+            <Globe size={20} aria-hidden="true" />
+            {browser ? t('输入网址、开发服务器地址或端口。') : t('内置浏览器不可用。')}
+          </EmptyState>}
+        </div>
       </div>
       {notes.length > 0 && <PreviewNotes notes={notes} activeId={activeNote} listRef={noteList} sendKey={sendKey}
         canAttachScreenshot={canAttachScreenshot} canPick={canPick && !selecting} canSubmit={!draftMismatch}

@@ -554,6 +554,66 @@ describe('最近会话的新结果标记', () => {
     }
   })
 
+  it('切回同一台电脑立即重查，迟到的项目快照不能覆盖这次结果', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const first = Promise.withResolvers<Project[]>()
+    const other = { ...conn, id: 'other' }
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementationOnce(async () => await first.promise as never).mockResolvedValueOnce([remote])
+    setGateway(gateway)
+    useApp.setState({ connections: [conn, other], activeId: conn.id, page: 'workspace', targets, eventsConnected: false })
+    useWorkspace.setState({ tab: 'projects', projects: {} })
+    const stop = startWorkspaceObserver()
+    try {
+      const pending = workspace.loadProjects(conn.id)
+      useApp.setState({ activeId: other.id })
+      useApp.setState({ activeId: conn.id })
+      await workspace.loadProjects(conn.id)
+      expect(rpc).toHaveBeenCalledTimes(2)
+      first.resolve([laptop])
+      await pending
+      expect(useWorkspace.getState().projects[conn.id]).toMatchObject({ items: [remote], loading: false, error: false })
+    } finally {
+      stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('切回时跳过项目缓存，按已有目录并行查三种 Agent，只为新增目录补查', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const projects = Promise.withResolvers<Project[]>()
+    const discover = vi.fn(async (_items: readonly Project[], _manual?: boolean, _agent?: string) => [])
+    const settings = vi.fn(async () => {})
+    const rpc = vi.spyOn(gateway, 'rpc').mockResolvedValueOnce([laptop])
+      .mockImplementationOnce(async () => await projects.promise as never)
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', targets, eventsConnected: true,
+      loadAgentSettings: settings, discoverWorkspaceSessions: discover })
+    useWorkspace.setState({ tab: 'projects', projects: {} })
+    try {
+      await workspace.loadProjects(conn.id)
+      useWorkspace.setState({ tab: 'sessions' })
+      const loading = workspace.loadProjects(conn.id, { refreshSettings: 'reuse', targetsReady: Promise.resolve() })
+      await vi.waitFor(() => expect(discover).toHaveBeenCalledTimes(3))
+      expect(settings).toHaveBeenCalledExactlyOnceWith('reuse')
+      expect(rpc).toHaveBeenCalledTimes(2)
+      projects.resolve([laptop, remote])
+      await loading
+      expect(discover.mock.calls.map(([items, manual, agent]) => [items.map(({ id }) => id), manual, agent]))
+        .toEqual([laptop, remote].flatMap((item) => ['codex', 'claude', 'pi'].map((agent) => [[item.id], true, agent])))
+    } finally {
+      projects.resolve([])
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
   it('读取项目时添加或移除目录，旧回包不会覆盖新列表', async () => {
     const gateway = createGateway()
     const app = useApp.getState()

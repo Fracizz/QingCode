@@ -155,7 +155,7 @@ it('首次使用时一个输入框既能登录 Hub 也能加入账户，三步�
   expect(host.textContent!.split('手机连上了')).toHaveLength(2)
 })
 
-it('家里的电脑粘贴公司电脑的链接，不登录 Hub 就能直接用公司的项目', async () => {
+it('家里的电脑粘贴公司电脑的链接，提示手动同步并可打开已添加的项目', async () => {
   const before = useTargets.getState()
   const fp = 'a'.repeat(64)
   const link = `qingcode-next://account?v=1&host=d.qnhub.invalid&port=1&fp=${fp}&name=x&code=c`
@@ -175,7 +175,11 @@ it('家里的电脑粘贴公司电脑的链接，不登录 Hub 就能直接用�
     // 只连发出链接的那台，其他设备要用时再打开。
     expect(connect.mock.calls).toEqual([['node-office']])
     expect(useTargets.getState().sidebarIds).toEqual(['node-office'])
-    expect(host.textContent).toContain('「公司电脑」已显示在侧栏')
+    expect(host.textContent).toContain('「公司电脑」已显示在侧栏，点击「同步全部项目」')
+    expect(calls('account.chooseProjects')).toEqual([])
+    await click('同步全部项目', row('公司电脑'))
+    expect(calls('account.chooseProjects')).toEqual([{ memberId: 'office', syncAll: true }])
+    expect(row('公司电脑').textContent).toContain('项目已同步')
     // 已经能用了，登录 Hub 收起来，不催用户。
     expect(host.querySelector('details:not([open]) input[type="password"]')).toBeTruthy()
 
@@ -199,46 +203,63 @@ it('家里的电脑粘贴公司电脑的链接，不登录 Hub 就能直接用�
   }
 })
 
-it('刚加入时选择项目，默认全部；之后可以加回来、清掉和切换自动添加', async () => {
+it('每台远程设备都能手动同步，也可单独添加项目或清除服务器上的项目', async () => {
   const [pc, nas] = ready.machines as [AccountStatus['machines'][number], AccountStatus['machines'][number]]
   const available = [{ path: '/w/a', name: '商城' }, { path: '/w/g', name: '后端', count: 2 }, { path: '/w/h', name: '旧项目', hidden: true }]
-  const office = { ...nas, memberId: 'office', name: '公司电脑', targetId: 'node-office', desktopId: 'boss', projects: { mode: 'ask' as const, available } }
+  const office = { ...nas, memberId: 'office', name: '公司电脑', targetId: 'node-office', desktopId: 'boss', projects: { available } }
   account = { ...ready, machines: [pc, nas, office] }
   const apply = (machines: AccountStatus['machines']) => { account = { ...ready, machines }; return account }
-  others['account.chooseProjects'] = () => apply([pc, nas, { ...office, projects: { mode: 'selected', available: available.slice(1) } }])
+  others['account.chooseProjects'] = () => apply([pc, nas, { ...office, projects: { available: available.slice(1) } }])
   const before = useTargets.getState()
   const connect = vi.fn(async () => undefined)
   useTargets.setState({ connect })
   try {
     await render()
-    const chooser = () => host.querySelector<HTMLElement>('[aria-label="选择 公司电脑 上的项目"]')!
-    const boxes = () => Array.from(chooser().querySelectorAll<HTMLElement>('[role="checkbox"]'))
-    // 那边隐藏的项目不列出来。
-    expect(chooser().textContent).toContain('全选（2/2）')
-    expect(chooser().textContent).toContain('后端（2 个项目）')
-    expect(chooser().textContent).not.toContain('旧项目')
-    expect(button('全部添加', chooser())).toBeTruthy()
-    await act(async () => boxes()[0]!.click())
-    expect(button('暂不添加', chooser())).toBeTruthy()
-    await act(async () => boxes()[1]!.click())
-    await click('添加所选（1）', chooser())
+    expect(button('同步全部项目', row('PC（本机）'))).toBeUndefined()
+    expect(button('同步全部项目', row('NAS'))).toBeTruthy()
+    expect(button('同步全部项目', row('公司电脑'))).toBeTruthy()
+    expect(await menuLabels('公司电脑')).not.toContain('自动添加新项目')
+    await click('未添加的项目（3）')
+    expect(row('公司电脑').textContent).toContain('后端（2 个项目）')
+    await act(async () => row('公司电脑').querySelector<HTMLElement>('[aria-label="添加 商城"]')!.click())
     expect(connect.mock.calls).toEqual([['node-office']])
-    expect(calls('account.chooseProjects')).toEqual([{ memberId: 'office', add: ['/w/a'], auto: false }])
-
-    expect(chooser()).toBeNull()
-    expect(row('公司电脑').textContent).toContain('新项目不自动添加')
-    await click('未添加的项目（2）')
+    expect(calls('account.chooseProjects')).toEqual([{ memberId: 'office', add: ['/w/a'] }])
+    expect(row('公司电脑').textContent).toContain('未添加的项目（2）')
     // 有电脑在用的机器由它自己决定列表，不提供清除。
     expect(row('公司电脑').querySelector('[aria-label^="从设备的项目列表清除"]')).toBeNull()
     await act(async () => row('公司电脑').querySelector<HTMLElement>('[aria-label="添加 旧项目"]')!.click())
     expect(calls('account.chooseProjects').at(-1)).toEqual({ memberId: 'office', add: ['/w/h'] })
-    await choose('公司电脑', '自动添加新项目')
-    expect(calls('account.chooseProjects').at(-1)).toEqual({ memberId: 'office', auto: true })
+    await click('同步全部项目', row('公司电脑'))
+    expect(calls('account.chooseProjects').at(-1)).toEqual({ memberId: 'office', syncAll: true })
+    expect(row('公司电脑').textContent).toContain('项目已同步')
+    expect(button('同步全部项目', row('NAS'))).toBeTruthy()
 
-    await act(async () => changed!(apply([pc, { ...nas, projects: { mode: 'all', available: [available[0]!] } }])))
+    await act(async () => changed!(apply([pc, { ...nas, projects: { available: [available[0]!] } }])))
     await click('未添加的项目（1）')
     await act(async () => row('NAS').querySelector<HTMLElement>('[aria-label^="从设备的项目列表清除"]')!.click())
     expect(calls('account.chooseProjects').at(-1)).toEqual({ memberId: 'nas', forget: ['/w/a'] })
+  } finally {
+    await act(async () => useTargets.setState(before, true))
+  }
+})
+
+it('同步时连接失败不会报成功，可以重试', async () => {
+  const before = useTargets.getState()
+  const connect = vi.fn(async () => useTargets.setState({ connectErrors: { t1: '设备无法连接' } }))
+  useTargets.setState({ connect })
+  try {
+    await render()
+    await click('同步全部项目', row('NAS'))
+    expect(connect.mock.calls).toEqual([['t1']])
+    expect(calls('account.chooseProjects')).toEqual([])
+    expect(host.textContent).toContain('设备无法连接')
+    expect(button('同步全部项目', row('NAS'))?.disabled).toBe(false)
+    await act(async () => useTargets.setState({ states: { t1: { id: 't1', state: 'ready' } }, connectErrors: {} }))
+    await click('同步全部项目', row('NAS'))
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(calls('account.chooseProjects')).toEqual([{ memberId: 'nas', syncAll: true }])
+    expect(useTargets.getState().sidebarIds).toContain('t1')
+    expect(row('NAS').textContent).toContain('项目已同步')
   } finally {
     await act(async () => useTargets.setState(before, true))
   }
@@ -449,6 +470,7 @@ it('关系图只画真实存在的连接，并写明线路', async () => {
   const graph = host.querySelector('[aria-label="连接关系"]')!
   expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(2)
   expect(graph.querySelector('.qn-flow-label, .qn-device-head')).toBeNull()
+  expect(graph.querySelectorAll('.qn-graph-link[data-flow="idle"] > .qn-device-route')).toHaveLength(2)
   // 电脑既是客户端又是节点，只显示一次，列表里也不重复。
   expect([...graph.querySelectorAll('.qn-graph-node .text-ui')].map((item) => item.textContent)).toEqual(['Pixel', 'PC（本机）', 'NAS'])
   expect(rows().map((item) => item.querySelector('.text-ui')?.textContent)).toEqual(['PC（本机）', 'NAS', 'Pixel'])
@@ -475,6 +497,7 @@ it('多台设备分别显示收发，当前电脑只查询已连接目标，第�
     [label.querySelector('svg')?.classList.contains('lucide-qn-send'), label.textContent])
   expect(flow()).toEqual(['reply', 'reply'])
   expect(host.querySelectorAll('.qn-graph-link .qn-device-head')).toHaveLength(2)
+  expect(host.querySelector('.qn-graph-link[data-flow="idle"]')).toBeNull()
   const device = host.querySelector<HTMLButtonElement>('.qn-graph > ul:last-child button')!
   await act(() => device.click())
   expect(host.querySelectorAll('.qn-graph-link[data-dim]')).toHaveLength(1)

@@ -109,7 +109,7 @@ import { announceAccountReady } from './accountState'
 import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
 import { useMobilePreferences } from './mobilePreferences'
 import { getWindowNativePort } from './native'
-import { callDevice, getGateway, serverRpc, type Gateway } from './client'
+import { callDevice, devicePreviewMode, getGateway, serverRpc, type Gateway } from './client'
 import type { DraftImage } from './composerLogic'
 import {
   parsePrefs,
@@ -1112,7 +1112,7 @@ export const useApp = create<AppState>((set, get, api) => {
     const existing = state.sessions[sessionKey(targetId, agent)]
     const sdk = mobileTerminalView(state.agentSettings, targetId, agent) === 'sdk'
     if (existing?.opened && !existing.linkInterrupted && !desktopConnection.reconnectTask && !!existing.claudeSdk === sdk) return existing
-    if (!(await get().ensureOpen(targetId, agent, { waitFor: 'agent' })) || epoch !== desktopConnection.desktopEpoch) return null
+    if (!(await get().ensureOpen(targetId, agent, { waitFor: 'agent', prefetchModels: false })) || epoch !== desktopConnection.desktopEpoch) return null
     const session = get().sessions[sessionKey(targetId, agent)]
     return session?.opened ? session : null
   }
@@ -1716,7 +1716,7 @@ export const useApp = create<AppState>((set, get, api) => {
         .flatMap(([key, value]) => value === true ? [[key, true] as const] : []))
       set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads), localDrafts: restoreLocalDrafts(local, connections),
         threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false, error: null })
-      if (activeId) await get().activate(activeId, webSession ? 'connections' : 'workspace', { startup: true })
+      if (activeId) await get().activate(activeId, webSession || devicePreviewMode() ? 'connections' : 'workspace', { startup: true })
       else void get().refreshStatuses('reuse')
       return true
     } catch (err) {
@@ -2393,7 +2393,7 @@ export const useApp = create<AppState>((set, get, api) => {
           const isTargetCurrent = () => initialConfig === config() && isCurrent() && linkEpoch === targetLinkEpochs.get(targetId)
             && restartEpoch === get().sessions[key]?.restartEpoch
           // Claude 默认只读会话元数据，打开不会启动 CLI，但 daemon 对它总是报告未运行，只接已运行的 Agent 会漏掉电脑上的会话。
-          // 下拉刷新是用户明确要求，未运行的 Codex 和 pi 也一并打开。
+          // 下拉刷新、切换设备和重选当前设备时，未运行的 Codex 和 pi 也一并打开。
           const opens = manual || agent === 'claude'
           // 活动触发的读取独立于进入工作台时已发出的查询，后者可能在新轮次保存前取到了旧时间。
           const reuse = currentSession?.opened && !currentSession.linkInterrupted && !desktopConnection.reconnectTask

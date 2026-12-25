@@ -2095,17 +2095,20 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   left: 50%;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 9px;
+  gap: 5px;
+  padding: 6px 11px;
   border-radius: 999px;
-  background: var(--qn-map-card);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
-  color: var(--color-qn-muted);
-  font-size: 11px;
+  background: color-mix(in srgb, var(--color-qn-text) 10%, var(--qn-map-card));
+  color: var(--qn-strong);
+  font-size: clamp(14px, var(--text-ui), 16px);
+  font-weight: 600;
+  line-height: 20px;
   translate: -50% -50%;
 }
+.qn-graph-hub svg { flex: none; }
 
 @container (max-width: 415px) {
+  .qn-graph-hub { gap: 3px; padding-inline: 6px; font-size: 14px; }
   .qn-graph-node button { gap: 7px; padding-inline: 7px; }
   .qn-graph-node { --qn-device-icon-size: 26px; }
   .qn-graph-node .text-ui { font-size: 13px; }

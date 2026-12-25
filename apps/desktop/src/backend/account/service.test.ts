@@ -595,9 +595,9 @@ describe('账户服务', () => {
     // 刚加入时先列出来，由用户选择。
     const office = async () => (await laptop.service.status()).machines.find((item) => item.targetId === auto!.id)!
     expect(await laptop.projects(auto!.id)).toEqual([])
-    expect((await office()).projects).toEqual({ mode: 'ask', available: [{ path: '/work/app', name: 'app' }] })
-    await laptop.service.chooseProjects((await office()).memberId, { add: ['/work/app'], auto: true })
-    expect((await office()).projects).toEqual({ mode: 'all', available: [] })
+    expect((await office()).projects).toEqual({ available: [{ path: '/work/app', name: 'app' }] })
+    await laptop.service.chooseProjects((await office()).memberId, { syncAll: true })
+    expect((await office()).projects).toEqual({ available: [] })
     expect(await laptop.projects(auto!.id)).toMatchObject([{ path: '/work/app', trusted: false }])
 
     await laptop.addProject(auto!.id, '/work/other')
@@ -651,6 +651,75 @@ describe('账户服务', () => {
     expect(await laptop.projects(auto!.id)).toMatchObject([{ path: '/work/app' }])
   })
 
+  it('同步全部只补齐所选设备的最新项目，后续自动更新已有项目，新增项目等下次点击', async () => {
+    const { desktop, laptop } = await joined()
+    const [target] = await laptop.autoTargets()
+    const id = target!.id
+    const memberId = target!.node!.memberId
+    laptop.connect(id)
+    await laptop.service.idle()
+    // 首次连接时列表为空，后续也不能切回自动添加。
+    await desktop.addProject('local', '/work/app')
+    await laptop.service.refresh()
+    expect(await laptop.projects(id)).toEqual([])
+
+    // 本机尚未收到事件时也要读取节点最新列表。
+    await desktop.addProject('local', '/work/api')
+    await laptop.addProject('local', '/own')
+    await laptop.service.chooseProjects(memberId, { syncAll: true })
+    const first = await laptop.projects(id)
+    expect(first.map((item) => item.path).sort()).toEqual(['/work/api', '/work/app'])
+    expect(first.every((item) => !item.trusted)).toBe(true)
+    expect((await laptop.projects('local')).map((item) => item.path)).toEqual(['/own'])
+    await laptop.service.chooseProjects(memberId, { syncAll: true })
+    expect(await laptop.projects(id)).toEqual(first)
+
+    await writeProjects(desktop.userData, (await readProjects(desktop.userData)).map((item) =>
+      item.path === '/work/app' ? { ...item, name: '新版', extraDirs: ['/shared'] } : item))
+    await desktop.service.idle()
+    await desktop.addProject('local', '/work/new')
+    laptop.router.emit('server.evt', { targetId: id, name: 'node.projects.changed', payload: {} })
+    await laptop.service.idle()
+    expect(await laptop.projects(id)).toHaveLength(2)
+    expect((await laptop.projects(id)).find((item) => item.path === '/work/app')).toMatchObject({ name: '新版', extraDirs: ['/shared'] })
+    await laptop.disconnect(id)
+    await expect(laptop.service.chooseProjects(memberId, { syncAll: true })).rejects.toThrow('设备未连接')
+    laptop.connect(id)
+    await laptop.service.idle()
+    expect(await laptop.projects(id)).toHaveLength(2)
+    await laptop.service.chooseProjects(memberId, { syncAll: true })
+    expect((await laptop.projects(id)).map((item) => item.path).sort()).toEqual(['/work/api', '/work/app', '/work/new'])
+  })
+
+  it('同步全部恢复移除过的项目和组成员，保留本机隐藏和移出组的选择', async () => {
+    const { desktop, laptop } = await joined()
+    const [target] = await laptop.autoTargets()
+    const id = target!.id
+    const sync = () => laptop.service.chooseProjects(target!.node!.memberId, { syncAll: true })
+    const defaults = { trusted: true, lastOpenedAt: 1 }
+    desktop.local.projects = [
+      { ...defaults, id: 'g', path: '/g', name: '组', group: true },
+      { ...defaults, id: 'a', path: '/g/a', name: 'A', groupPath: '/g' },
+      { ...defaults, id: 'b', path: '/g/b', name: 'B', groupPath: '/g', hidden: true },
+    ]
+    laptop.connect(id)
+    await laptop.service.idle()
+    await sync()
+    const first = await laptop.projects(id)
+    const group = first.find((item) => item.group)!
+    expect(first.filter((item) => item.groupId === group.id)).toHaveLength(2)
+    expect(first.some((item) => item.hidden || item.trusted)).toBe(false)
+    const { groupId: _groupId, ...a } = first.find((item) => item.path === '/g/a')!
+    await writeProjects(laptop.userData, [group, { ...a, hidden: true }])
+    await laptop.service.idle()
+    await sync()
+    const second = await laptop.projects(id)
+    expect(second).toHaveLength(3)
+    expect(second.find((item) => item.id === a.id)).toEqual({ ...a, hidden: true })
+    expect(second.find((item) => item.path === '/g/b')).toMatchObject({ groupId: group.id, trusted: false })
+    expect(desktop.local.projects.find((item) => item.id === 'b')?.hidden).toBe(true)
+  })
+
   it('刚加入时只选一部分，之后的新项目不自动添加；未连接时不能添加', async () => {
     const { desktop, laptop } = await joined()
     await desktop.addProject('local', '/work/app')
@@ -660,17 +729,17 @@ describe('账户服务', () => {
     await laptop.service.idle()
     const office = async () => (await laptop.service.status()).machines.find((item) => item.targetId === auto!.id)!
     const { memberId } = await office()
-    await laptop.service.chooseProjects(memberId, { add: ['/work/app'], auto: false })
+    await laptop.service.chooseProjects(memberId, { add: ['/work/app'] })
     await desktop.addProject('local', '/work/new')
     laptop.router.emit('server.evt', { targetId: auto!.id, name: 'node.projects.changed', payload: {} })
     await laptop.service.idle()
     expect((await laptop.projects(auto!.id)).map((item) => item.path)).toEqual(['/work/app'])
     expect((await office()).projects).toEqual({
-      mode: 'selected', available: [{ path: '/work/api', name: 'api' }, { path: '/work/new', name: 'new' }],
+      available: [{ path: '/work/api', name: 'api' }, { path: '/work/new', name: 'new' }],
     })
     await laptop.disconnect(auto!.id)
     await expect(laptop.service.chooseProjects(memberId, { add: ['/work/new'] })).rejects.toThrow('设备未连接')
-    await expect(laptop.service.chooseProjects('nobody', { auto: true })).rejects.toThrow('设备不存在')
+    await expect(laptop.service.chooseProjects('nobody', { syncAll: true })).rejects.toThrow('设备不存在')
   })
 
   it('本机项目列表损坏时从节点恢复，不把丢失当成删除', async () => {

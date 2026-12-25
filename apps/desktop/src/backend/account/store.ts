@@ -23,9 +23,6 @@ export type AccountKeys = {
 
 export type NodeInfo = { autostart?: boolean; autostartSupported?: boolean; lan?: string[]; error?: string; online?: boolean }
 
-/** ask：刚加入，等用户选择；selected：只用选中的，新项目不自动添加 */
-export type ProjectMode = 'ask' | 'selected'
-
 export type AccountState = {
   statements: AccountStatement[]
   localNodeId?: string
@@ -39,14 +36,12 @@ export type AccountState = {
   /** 连接 id → 最近下发的设置摘要 */
   prefs: Record<string, string>
   snapshots: Record<string, { memberId: string; entries: SnapshotEntry[] }>
-  /** 节点成员 id → 那台机器新出现的项目怎么处理，没有记录时自动添加 */
-  projectModes: Record<string, ProjectMode>
   /** 手机成员 id → 它在本机的配对记录 id，最后一个是正在使用的配对 */
   phones: Record<string, string[]>
 }
 
 export const emptyState = (): AccountState => ({
-  statements: [], devices: {}, synced: {}, targets: {}, nodes: {}, prefs: {}, snapshots: {}, projectModes: {}, phones: {},
+  statements: [], devices: {}, synced: {}, targets: {}, nodes: {}, prefs: {}, snapshots: {}, phones: {},
 })
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -64,7 +59,6 @@ function parseState(raw: unknown): AccountState {
     nodes: recordOf(raw.nodes),
     prefs: recordOf(raw.prefs),
     snapshots: recordOf(raw.snapshots),
-    projectModes: recordOf(raw.projectModes),
     phones: Object.fromEntries(Object.entries(recordOf<unknown>(raw.phones)).filter((entry): entry is [string, string[]] =>
       Array.isArray(entry[1]) && entry[1].every((id) => typeof id === 'string'))),
   }

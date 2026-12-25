@@ -81,8 +81,9 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   const [accountNotice, setAccountNotice] = useState<AccountAutoCreateResult | { error: string } | null>(null)
   const [invite, setInvite] = useState<AccountInviteInfo | null>(null)
   const [inviteNotice, setInviteNotice] = useState<'joined' | 'expired' | null>(null)
-  /** 刚加入时发出链接的那台电脑，它的项目直接显示到侧栏 */
+  /** 刚加入时发出链接的那台电脑，提示用户手动同步项目 */
   const [joinedFrom, setJoinedFrom] = useState<string | null>(null)
+  const [projectSync, setProjectSync] = useState<{ memberId: string; done: boolean } | null>(null)
   const [knownMembers, setKnownMembers] = useState<string[]>([])
   const [pairing, setPairing] = useState<HubPairingInfo | null>(null)
   const [pairNotice, setPairNotice] = useState<'paired' | 'expired' | null>(null)
@@ -96,6 +97,12 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   const [adding, setAdding] = useState<{ done: number; total: number } | null>(null)
 
   useEffect(() => on('account.changed', setStatus), [])
+
+  useEffect(() => {
+    if (!projectSync?.done) return
+    const timer = window.setTimeout(() => setProjectSync(null), 3000)
+    return () => window.clearTimeout(timer)
+  }, [projectSync])
 
   useEffect(() => {
     if (busy) return
@@ -173,14 +180,24 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
 
   /** 选择项目要读写那台设备上的项目表，没连接时先连上。 */
   const chooseProjects = (machine: AccountMachine): ChooseProjects => (choice) => update(async () => {
+    const { memberId } = machine
     const targetId = machine.targetId!
-    if ((choice.add?.length || choice.forget?.length) && useTargets.getState().states[targetId]?.state !== 'ready') {
-      await useTargets.getState().load()
-      await useTargets.getState().connect(targetId)
+    if (choice.syncAll) setProjectSync({ memberId, done: false })
+    try {
+      if (useTargets.getState().states[targetId]?.state !== 'ready') {
+        await useTargets.getState().load()
+        await useTargets.getState().connect(targetId)
+        const error = useTargets.getState().connectErrors[targetId]
+        if (error) throw new Error(error)
+      }
+      const next = await call('account.chooseProjects', { memberId, ...choice })
+      if (choice.syncAll || choice.add?.length) useTargets.getState().showInSidebar(targetId)
+      if (choice.syncAll) setProjectSync({ memberId, done: true })
+      return next
+    } catch (error) {
+      setProjectSync(null)
+      throw error
     }
-    const next = await call('account.chooseProjects', { memberId: machine.memberId, ...choice })
-    if (choice.add?.length) useTargets.getState().showInSidebar(targetId)
-    return next
   })
 
   /** 登录码、加入链接和恢复码共用一个输入框，按内容判断。 */
@@ -196,7 +213,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
           setJoinedFrom(source.memberId)
           await useTargets.getState().load()
           useTargets.getState().showInSidebar(source.targetId)
-          // 连上后项目自动同步过来，不用等它完成。
+          // 先读取可选列表，等待用户手动添加。
           void useTargets.getState().connect(source.targetId)
         }
         return
@@ -318,7 +335,6 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     const bytes = hub.devices.filter((device) => registered(device, machine)).reduce((sum, device) => sum + device.bytes, 0)
     return [
       machine.platform && (PLATFORM_NAMES[machine.platform] ?? machine.platform), autostartText(machine),
-      machine.projects?.mode === 'selected' && t('新项目不自动添加'),
       bytes > 0 && t('经 Hub 传输 {size}', { size: traffic(bytes) }),
     ].filter(Boolean).join(' · ')
   }
@@ -475,10 +491,6 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
                 menu={(ready || canSetAutostart(machine) || (!machine.local && machine.targetId)) && <>
                   {!machine.local && machine.targetId && <MenuItem icon={<FolderPlus size={14} />}
                     onSelect={() => useUi.getState().requestTargetOpen(machine.targetId!, true)}>{t('添加项目')}</MenuItem>}
-                  {machine.projects && machine.projects.mode !== 'ask' && <MenuItem icon={<RefreshCw size={14} />} disabled={busy}
-                    onSelect={() => chooseProjects(machine)({ auto: machine.projects!.mode !== 'all' })}>
-                    {machine.projects.mode === 'all' ? t('不再自动添加新项目') : t('自动添加新项目')}
-                  </MenuItem>}
                   {ready && renameItem(machine)}
                   {canSetAutostart(machine) && <MenuItem icon={<Power size={14} />} disabled={busy}
                     onSelect={() => update(() => call('account.setAutostart', { targetId: machine.targetId!, enabled: !machine.autostart }))}>
@@ -492,9 +504,19 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
                     : t('移除后，账户里的手机和电脑不能再直接连接它。设备上的项目和对话不受影响。')}
                   onConfirm={() => update(() => call('account.removeMember', { memberId: machine.memberId }))} />}
                 footer={!machine.local && machine.targetId && <DeviceProjects machine={machine} busy={busy} onChoose={chooseProjects(machine)} />}>
-                {!machine.local && machine.targetId && <button className="qn-button-subtle qn-button-sm shrink-0" type="button"
-                  aria-label={t('打开 {name}', { name: machine.name })}
-                  onClick={() => useUi.getState().requestTargetOpen(machine.targetId!)}>{t('打开')}</button>}
+                {!machine.local && machine.targetId && <>
+                  <button type="button" className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1" disabled={busy}
+                    aria-label={t('同步 {name} 的全部项目', { name: machine.name })}
+                    onClick={() => chooseProjects(machine)({ syncAll: true })}>
+                    <RefreshCw size={14} aria-hidden />
+                    <span aria-live="polite">{projectSync?.memberId === machine.memberId
+                      ? projectSync.done ? t('项目已同步') : t('正在同步项目…')
+                      : t('同步全部项目')}</span>
+                  </button>
+                  <button className="qn-button-subtle qn-button-sm shrink-0" type="button"
+                    aria-label={t('打开 {name}', { name: machine.name })}
+                    onClick={() => useUi.getState().requestTargetOpen(machine.targetId!)}>{t('打开')}</button>
+                </>}
               </DeviceRow>
             ))}
             {computers.map((client) => (

@@ -70,7 +70,6 @@ function GraphWire({ link, dim, left, width, hubY }: {
     <g className="qn-graph-link" data-kind={link.kind} data-flow={flow} data-dim={dim || undefined}>
       <path d={path} className="qn-device-route" />
       <circle className="qn-device-port" cx={x1} cy={startY} r={3.5} />
-      {!packet && <circle className="qn-device-pulse" cx={x2} cy={endY} r={9} />}
       <circle className="qn-device-port" cx={x2} cy={endY} r={3.5} />
       {packet && <g className="qn-device-head" style={packet.style}><path d={packet.d} transform={packet.transform} /></g>}
     </g>
@@ -223,7 +222,7 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
               left={left.some((device) => device.id === link.to)} dim={!lit(link)}
               hubY={(several || below) && link.kind === 'hub' ? hubY : undefined} />)}
           </svg>
-          {hub && <span className="qn-graph-hub" style={{ top: hubY }}><HubIcon size={14} />Hub</span>}
+          {hub && <span className="qn-graph-hub" style={{ top: hubY }}><HubIcon size={18} strokeWidth={2.5} />Hub</span>}
         </div>
         <ul aria-label={t('可连接的设备')}>
           {right.map(renderDevice)}

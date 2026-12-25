@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { BrowserPreviewSelection } from '../../../../shared/browserPreview'
-import { annotationKeyAction, previewMarkers, upsertPreviewNote, type PreviewNote } from './previewModel'
+import { annotationKeyAction, maxPhoneWidth, phonePreset, previewMarkers, upsertPreviewNote, type PreviewNote } from './previewModel'
+
+it('竖屏比例以宽度换算整数高度，从大尺寸切回预设时高度不超限', () => {
+  expect(phonePreset('19.5:9', 390)).toEqual({ ratio: '19.5:9', width: 390, height: 845 })
+  expect(phonePreset('16:9', 390).height).toBe(693)
+  expect(phonePreset('16:9', 4096)).toEqual({ ratio: '16:9', width: 2304, height: 4096 })
+  expect(maxPhoneWidth('custom')).toBe(4096)
+})
 
 const key = (init: Partial<{ key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }>) =>
   ({ key: 'Enter', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...init })

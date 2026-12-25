@@ -95,7 +95,6 @@
   transition: grid-template-rows var(--qn-motion-medium) var(--qn-ease-out), opacity var(--qn-motion-medium) var(--qn-ease-out);
 }
 .qn-machines-panel[inert] { grid-template-rows: 0fr; opacity: 0; }
-.qn-machines-panel[inert] .qn-device-pulse { animation: none; }
 .qn-machines-root {
   display: flex;
   width: 100%;
