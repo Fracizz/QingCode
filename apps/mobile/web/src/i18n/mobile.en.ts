@@ -876,6 +876,8 @@ export default {
   '暂无上下文用量': 'No context usage yet',
   '正在压缩对话': 'Compacting chat',
   '查看对话用量': 'View chat usage',
+  '更多用量': 'More usage',
+  '总结较早的对话以缩短上下文，不恢复账号额度。': 'Shortens the context. Account quota isn’t restored.',
   '查看上下文，{label}': 'View context, {label}',
   '上下文': 'Context',
   '正在压缩对话…': 'Compacting chat…',

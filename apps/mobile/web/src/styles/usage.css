@@ -533,6 +533,23 @@
 
 .qn-ctx-toggle::-webkit-details-marker { display: none; }
 
+/* 展开后的分组比外层标题低一级。 */
+.qn-ctx-more .qn-ctx-head { font-size: 14px; font-weight: 400; }
+
+/* 读数排成一行，放不下时换行。 */
+.qn-ctx-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-ctx-stats > div { display: flex; gap: 6px; }
+.qn-ctx-stats dd { color: var(--color-qn-text); }
+
 .qn-ctx-note {
   margin: 0;
   color: var(--color-qn-muted);

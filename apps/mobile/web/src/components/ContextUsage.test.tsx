@@ -71,17 +71,22 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     const panel = host.querySelector('dialog')
     expect(panel?.querySelector('progress')?.value).toBe(80)
     expect([...panel!.querySelectorAll('[aria-label="Tokens"] dd')].map((item) => item.textContent))
-      .toEqual(['8.00 K', '2.00 K', '10.00 K'])
+      .toEqual(['8.00 K / 10.00 K', '2.00 K'])
     expect(panel?.textContent).toContain('最近一轮用量1.25 K')
     expect(panel?.textContent).toContain('对话累计用量2.50 K')
-    const groups = [...panel!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-sheet > details')]
+    // 概览以外的分组默认收进一行，手机不重复显示与最近用量相同的 Token 构成。
+    const outer = [...panel!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-sheet > details')]
+    expect(outer.map(group => [group.getAttribute('aria-label'), group.open])).toEqual([['更多用量', false]])
+    await act(() => outer[0]!.querySelector('summary')!.click())
+    expect(outer[0]!.open).toBe(true)
+    const groups = [...outer[0]!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-more > details')]
     expect(groups.map(group => group.getAttribute('aria-label'))).toEqual([
-      '最近一轮用量构成', '最近一轮用量', '对话累计用量', '本轮工具调用',
+      '最近一轮用量', '对话累计用量', '本轮工具调用',
     ])
     expect(groups.every(group => !group.open)).toBe(true)
-    await act(() => groups[2]!.querySelector('summary')!.click())
-    expect(groups.map(group => group.open)).toEqual([false, false, true, false])
-    expect(groups.slice(1, 3).flatMap(group => [...group.querySelectorAll('dd')].map(item => item.textContent)))
+    await act(() => groups[1]!.querySelector('summary')!.click())
+    expect(groups.map(group => group.open)).toEqual([false, true, false])
+    expect(groups.slice(0, 2).flatMap(group => [...group.querySelectorAll('dd')].map(item => item.textContent)))
       .toEqual(['1.20 K', '0.05 K', '2.40 K', '0.10 K'])
     expect(panel?.textContent).toContain('估算费用')
     expect(panel?.querySelector('[aria-label="本轮工具调用"]')?.textContent).toContain('read1')

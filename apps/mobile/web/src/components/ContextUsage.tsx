@@ -36,7 +36,15 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
   const meterColor = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-accent'
   const busy = compact?.busy === true
   const details = panel ? contextUsageDetails(tokenUsage, agent, thread, terminal) : null
-  const breakdown = sdkBreakdown ?? details?.composition
+  // 按 Token 拆分的构成与「最近上报明细」是同一组数，手机只列明细，占用构成仅在有内容分类时显示。
+  const groups = details ? [
+    sdkBreakdown && <BreakdownSection key="breakdown" breakdown={sdkBreakdown} />,
+    ...[details.recent, details.session].map((section) => section && <TokenSection key={section.title} section={section} />),
+    details.tools && <ToolSection key="tools" tools={details.tools} />,
+    details.loadedTools !== null && <p key="loaded" className="qn-ctx-note flex justify-between tabular-nums">
+      <span>{t('已加载记录中的工具调用')}</span><span>{formatTokenCount(details.loadedTools)}</span>
+    </p>,
+  ].filter(Boolean) : []
   const supportsInstructions = AGENT_CAPABILITIES[agent].compactInstructions && thread?.compactInstructions
   const close = () => { setInstructions(''); setPanel(null) }
   return (
@@ -62,26 +70,7 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
         <Dialog title={t('对话用量')} onClose={close}>
           {/* 数据区单独滚动，压缩操作固定在底部。滚到顶时仍可下拉收起弹层。 */}
           <div className="qn-model-sheet-body qn-ctx-sheet" onTouchStart={(event) => { if (event.currentTarget.scrollTop > 0) event.stopPropagation() }}>
-            {details.overview && (
-              <section className="qn-ctx" aria-label={t('上下文占用')}>
-                <div className="qn-ctx-head">
-                  <h3>{t('上下文占用')}
-                    <span className="ml-2 text-xs font-normal text-qn-muted">tokens</span>
-                    {details.overview.estimated && <span className="ml-2 text-xs font-normal text-qn-muted">{t('估算')}</span>}
-                  </h3>
-                  <span className={`shrink-0 tabular-nums ${percent >= 75 ? color : ''}`}>{percent}%</span>
-                </div>
-                <progress className={`qn-meter ${meterColor}`} aria-label={label} max={100} value={percent} />
-                <dl className={`qn-settings-group grid gap-2 px-3 py-2 ${details.overview.stats.length > 3 ? 'grid-cols-2' : 'grid-cols-3'}`} aria-label="Tokens">
-                  {details.overview.stats.map(({ label, count }) => (
-                    <div key={label} className="min-w-0">
-                      <dt className="text-xs text-qn-muted">{label}</dt>
-                      <dd className="text-sm font-medium tabular-nums wrap-anywhere">{formatContextWindowTokens(count)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            )}
+            {details.overview && <Overview overview={details.overview} percent={percent} label={label} meterColor={meterColor} />}
             {speed && <UsageGroup title={speed.title} value={speed.value} collapsible={speedRows.length > 0}>
               {speedRows.length > 0 && <dl className="qn-settings-group space-y-1 px-3 py-2 text-sm">
                 {speedRows.map(({ label, value }) => <div key={label} className="flex justify-between gap-2">
@@ -90,47 +79,17 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
                 </div>)}
               </dl>}
             </UsageGroup>}
-            {breakdown && <BreakdownSection breakdown={breakdown} />}
-            {[details.recent, details.session].map((section) => section && (
-              <UsageGroup key={section.title} title={section.title}
-                value={section.tokens === null ? undefined : formatContextWindowTokens(section.tokens)}
-                collapsible={section.rows.length > 0}>
-                {section.rows.length > 0 && (
-                  <div className="qn-settings-group gap-x-4 gap-y-1 px-3 py-2">
-                    <dl className="min-w-0 space-y-0.5">
-                      {section.rows.map(({ label, count, included }) => (
-                        <div key={label} className={`flex items-baseline justify-between gap-2 ${included ? 'ps-3 text-xs text-qn-muted' : 'text-sm'}`}>
-                          <dt className="min-w-0">{label}</dt>
-                          <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </div>
-                )}
-                {section.cacheRate && <p className="qn-ctx-note flex justify-between px-3 pt-1 tabular-nums">
-                  <span>{t('缓存命中率')}</span><span>{section.cacheRate}</span>
-                </p>}
-                {section.estimatedCost && (
-                  <p className="qn-ctx-note px-3 pt-1">{t('估算费用 {cost}', { cost: section.estimatedCost })}</p>
-                )}
-              </UsageGroup>
-            ))}
-            {details.tools && (
-              <UsageGroup title={details.tools.title} value={formatTokenCount(details.tools.total)}>
-                <dl className="qn-settings-group grid grid-cols-2 gap-x-3 gap-y-1 px-3 py-2 text-xs">
-                  {details.tools.rows.map(({ label, count }, index) => (
-                    <div key={`${label}-${index}`} className="flex min-w-0 items-baseline justify-between gap-2">
-                      <dt className="line-clamp-2 min-w-0 wrap-anywhere text-qn-muted" title={label}>{label}</dt>
-                      <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </UsageGroup>
-            )}
-            {details.loadedTools !== null && <p className="qn-ctx-note flex justify-between tabular-nums">
-              <span>{t('已加载记录中的工具调用')}</span><span>{formatTokenCount(details.loadedTools)}</span>
-            </p>}
-            {!speed && !details.overview && !breakdown && !details.recent && !details.session && !details.tools && !details.loadedTools && (
+            {/* 有概览时其余分组收进一行。只有一组，或没有概览可看时直接列出。 */}
+            {details.overview && groups.length > 1 ? (
+              <details className="group/more min-w-0" aria-label={t('更多用量')}>
+                <summary className="qn-ctx-head qn-ctx-toggle">
+                  <h3>{t('更多用量')}</h3>
+                  <ChevronRight size={16} className="shrink-0 text-qn-muted transition-transform group-open/more:rotate-90" aria-hidden />
+                </summary>
+                <div className="qn-ctx-more">{groups}</div>
+              </details>
+            ) : groups}
+            {!speed && !details.overview && groups.length === 0 && (
               <p className="qn-ctx-note">{t('尚无用量数据')}</p>
             )}
           </div>
@@ -152,7 +111,7 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
                 <p className="qn-ctx-note">
                   {!busy && compact.blockedReason ? compact.blockedReason
                     : !busy && compact.willQueue ? t('当前一轮和已排队的内容处理完后开始压缩。')
-                    : t('压缩会总结较早的对话，让后续回复使用更短的上下文。账号已用额度不会恢复。')}
+                    : t('总结较早的对话以缩短上下文，不恢复账号额度。')}
                 </p>
               </>
             )}
@@ -160,6 +119,74 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
         </Dialog>
       )}
     </>
+  )
+}
+
+type UsageDetails = ReturnType<typeof contextUsageDetails>
+
+/** 占用比例、进度条和一行读数。模型完整窗口只在与自动压缩窗口不同时另起一行。 */
+function Overview({ overview, percent, label, meterColor }: {
+  overview: NonNullable<UsageDetails['overview']>; percent: number; label: string; meterColor: string
+}) {
+  const { used, window, modelWindow, estimated } = overview
+  const stats = [
+    { label: t('已用'), value: `${formatContextWindowTokens(used)} / ${formatContextWindowTokens(window)}` },
+    { label: t('剩余'), value: formatContextWindowTokens(Math.max(0, window - used)) },
+    ...(modelWindow === undefined ? [] : [{ label: t('模型完整窗口'), value: formatContextWindowTokens(modelWindow) }]),
+  ]
+  return (
+    <section className="qn-ctx" aria-label={t('上下文占用')}>
+      <div className="qn-ctx-head">
+        <h3>{t('上下文占用')}
+          {estimated && <span className="ml-2 text-xs font-normal text-qn-muted">{t('估算')}</span>}
+        </h3>
+        <span className={`shrink-0 tabular-nums ${percent >= 75 ? meterColor : ''}`}>{percent}%</span>
+      </div>
+      <progress className={`qn-meter ${meterColor}`} aria-label={label} max={100} value={percent} />
+      <dl className="qn-ctx-stats" aria-label="Tokens">
+        {stats.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+    </section>
+  )
+}
+
+function TokenSection({ section }: { section: NonNullable<UsageDetails['recent'] | UsageDetails['session']> }) {
+  return (
+    <UsageGroup title={section.title}
+      value={section.tokens === null ? undefined : formatContextWindowTokens(section.tokens)}
+      collapsible={section.rows.length > 0}>
+      {section.rows.length > 0 && (
+        <dl className="qn-settings-group space-y-0.5 px-3 py-2">
+          {section.rows.map(({ label, count, included }) => (
+            <div key={label} className={`flex items-baseline justify-between gap-2 ${included ? 'ps-3 text-xs text-qn-muted' : 'text-sm'}`}>
+              <dt className="min-w-0">{label}</dt>
+              <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {section.cacheRate && <p className="qn-ctx-note flex justify-between px-3 pt-1 tabular-nums">
+        <span>{t('缓存命中率')}</span><span>{section.cacheRate}</span>
+      </p>}
+      {section.estimatedCost && (
+        <p className="qn-ctx-note px-3 pt-1">{t('估算费用 {cost}', { cost: section.estimatedCost })}</p>
+      )}
+    </UsageGroup>
+  )
+}
+
+function ToolSection({ tools }: { tools: NonNullable<UsageDetails['tools']> }) {
+  return (
+    <UsageGroup title={tools.title} value={formatTokenCount(tools.total)}>
+      <dl className="qn-settings-group grid grid-cols-2 gap-x-3 gap-y-1 px-3 py-2 text-xs">
+        {tools.rows.map(({ label, count }, index) => (
+          <div key={`${label}-${index}`} className="flex min-w-0 items-baseline justify-between gap-2">
+            <dt className="line-clamp-2 min-w-0 wrap-anywhere text-qn-muted" title={label}>{label}</dt>
+            <dd className="shrink-0 tabular-nums">{formatTokenCount(count)}</dd>
+          </div>
+        ))}
+      </dl>
+    </UsageGroup>
   )
 }
 
@@ -186,13 +213,13 @@ function UsageGroup({ title, value, estimated, collapsible = true, children }: {
 }
 
 /** 上下文由哪些内容占用，从多到少排列，默认折叠。条形只用来比较大小，按最大的一类缩放。 */
-function BreakdownSection({ breakdown: { used, reserved, deferred, usageTitle } }: { breakdown: ContextBreakdown }) {
+function BreakdownSection({ breakdown: { used, reserved, deferred } }: { breakdown: ContextBreakdown }) {
   const notes = [
     reserved > 0 && t('压缩预留 {count}', { count: formatContextWindowTokens(reserved) }),
     deferred > 0 && t('按需加载 {count}，未占用上下文', { count: formatContextWindowTokens(deferred) }),
   ].filter(Boolean)
   return (
-    <UsageGroup title={usageTitle ?? t('占用构成')} estimated={!usageTitle}>
+    <UsageGroup title={t('占用构成')} estimated>
       <ul className="qn-settings-group px-3 py-1.5 text-sm">
         {used.map(({ id, name, tokens, percent, details }) => {
           const row = <span className="flex min-h-7 items-center gap-2">
