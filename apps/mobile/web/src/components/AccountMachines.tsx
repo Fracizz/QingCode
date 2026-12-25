@@ -5,53 +5,59 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { joinAccount, leaveAccount } from '../account'
 import { useAccount } from '../accountState'
 import { getGateway } from '../client'
-import { isHubHost } from '../link'
+import { formatAddress, isHubHost, parseLanEndpoint } from '../link'
 import { pickRoute, useDevices, type Device } from '../devices'
 import { connectionName } from '../names'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
-import { ComputerIcon, PhoneIcon, ReplyIcon, SendIcon, ServerIcon } from './deviceIcons'
+import { ComputerIcon, PhoneIcon, ServerIcon } from './deviceIcons'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
 
 const SLOW_LATENCY_MS = 300
 const collapsedKey = 'qn.mobile.accountMachinesCollapsed'
 
-/** 手机到当前机器实际走的线路。事件流建立后才有结论。 */
-function useRoute(conn: Connection | undefined): 'direct' | 'hub' | null {
-  return useApp((s) => !conn || s.activeId !== conn.id || !gatewayAvailable(s) ? null
-    : isHubHost(conn.host) && !getGateway().viaLan?.(conn) ? 'hub' : 'direct')
+type Route = 'direct' | 'hub'
+
+/** 探测和 RPC 优先复用局域网事件流。账户节点的主地址可以是 Hub 域名，也可能只剩私网地址。 */
+function routeOf(conn: Connection): Route {
+  if (getGateway().viaLan?.(conn)) return 'direct'
+  if (conn.accountNode && !parseLanEndpoint(formatAddress(conn.host, conn.port))) return 'hub'
+  return isHubHost(conn.host) ? 'hub' : 'direct'
 }
 
 /** 已选中这台机器，但事件流还没连上。 */
 const useConnecting = (id: string) => useApp((s) =>
   s.activeId === id && !s.eventsConnected && !s.eventsError && !s.needsRepair[id] && s.connectionStatus[id] !== 'offline')
 
-function useMachineFlow(conn: Connection, online: boolean): DeviceFlow {
-  const [activity, setActivity] = useState<{ conn: Connection; flow: DeviceFlow }>()
+function useMachineActivity(conn: Connection, online: boolean): { flow: DeviceFlow; route: Route | undefined } {
+  const [activity, setActivity] = useState<{ conn: Connection; flow: DeviceFlow; route: Route }>()
   const removed = useAccount((s) => s.removed)
   useEffect(() => {
     if (!online || removed) return
     return watchDeviceActivity(conn.id, (params) => getGateway().rpc(conn, 'server.req', {
       targetId: 'local', method: 'codex.status', params,
     }, undefined, 5000), document, (flow) => {
-      setActivity((prev) => prev?.conn === conn && prev.flow === flow ? prev : { conn, flow })
+      // 后台保留的局域网流到期后，即使对话状态没变也要刷新线路。
+      const route = routeOf(conn)
+      setActivity((prev) => prev?.conn === conn && prev.flow === flow && prev.route === route ? prev : { conn, flow, route })
     })
   }, [conn, online, removed])
   // 当前事件流可以立即反映轮次开始，也包括经配对电脑访问的 SSH 目标。
   const running = useApp((s) => s.activeId === conn.id && gatewayAvailable(s) && Object.values(s.sessions)
     .some((session) => session.opened && !session.linkInterrupted &&
       Object.values(session.state.threads).some((thread) => thread.status === 'running')))
-  if (!online || removed) return 'idle'
-  const flow = activity?.conn === conn ? activity.flow : 'idle'
-  return flow === 'idle' && running ? 'reply' : flow
+  if (!online || removed) return { flow: 'idle', route: undefined }
+  const latest = activity?.conn === conn ? activity : undefined
+  const flow = latest?.flow ?? 'idle'
+  return { flow: flow === 'idle' && running ? 'reply' : flow, route: latest?.route }
 }
 
 /** 能单独配对的是装了桌面端的电脑，只有账户连接的按服务器显示。 */
 const deviceIcon = (device: Device) => device.routes.some((conn) => !conn.accountNode) ? ComputerIcon : ServerIcon
 
-type LiveRoute = 'direct' | 'hub' | 'connecting'
+type LiveRoute = Route | 'connecting'
 
 /** 每台机器有独立的曲线。卡片名称换行或设备增减时，重新对齐本机和卡片中心。 */
 function MachineWire({ state, flow, name, index, focused, toggle }: {
@@ -122,7 +128,6 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
   const repair = useApp((s) => s.needsRepair[conn.id])
   const versionError = useApp((s) => s.connectionVersionErrors[conn.id])
   const latency = useApp((s) => s.connectionLatencyMs[conn.id])
-  const route = useRoute(conn)
   const connecting = useConnecting(conn.id)
   const activate = useApp((s) => s.activate)
   const view: MachineView = repair ? { tone: 'danger', label: t('登录失败'), online: false }
@@ -132,12 +137,12 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
         : probe === 'online' ? { tone: 'ok', label: t('在线'), online: true }
           : probe === 'offline' || probe === 'mismatch' ? { tone: 'muted', label: t('离线'), online: false }
             : { tone: 'warn', label: t('检测中…'), online: false }
-  const flow = useMachineFlow(conn, expanded && view.online)
-  const FlowIcon = flow === 'send' ? SendIcon : ReplyIcon
+  const { flow, route: backgroundRoute } = useMachineActivity(conn, expanded && view.online)
+  const route = view.online ? (connected || !backgroundRoute ? routeOf(conn) : backgroundRoute) : null
   const Icon = deviceIcon(device)
   return (
     <section className="qn-machine" aria-label={device.name} data-dim={focus && focus !== device.id || undefined}>
-      <MachineWire state={route ?? (connecting ? 'connecting' : view.online ? 'online' : 'offline')} flow={flow}
+      <MachineWire state={connected && route ? route : connecting ? 'connecting' : view.online ? 'online' : 'offline'} flow={flow}
         name={device.name} index={index} focused={focus === device.id} toggle={toggle} />
       <div className="qn-device-card" data-current={current || undefined}
         data-offline={!view.online && view.tone === 'muted' || undefined}>
@@ -151,7 +156,6 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
             <span className="qn-connection-status">
               {flow === 'idle' ? <Badge tone={view.tone}>{view.label}</Badge> : (
                 <span className={`qn-flow-label qn-flight-${flow}`}>
-                  <FlowIcon size={14} aria-hidden />
                   {flow === 'send' ? t('发送中') : t('回复中')}
                 </span>
               )}
@@ -223,7 +227,7 @@ function useMachineSwitch(device: Device) {
   const probe = useApp((s) => s.connectionStatus[conn.id])
   const repair = useApp((s) => Boolean(s.needsRepair[conn.id]))
   const versionError = useApp((s) => Boolean(s.connectionVersionErrors[conn.id]))
-  const route = useRoute(conn)
+  const route = connected ? routeOf(conn) : null
   const activate = useApp((s) => s.activate)
   const failed = repair || versionError
   const tone: MachineView['tone'] = failed ? 'danger' : connected ? 'ok' : connecting ? 'warn' : probe === 'online' ? 'ok' : 'muted'

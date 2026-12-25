@@ -28,6 +28,8 @@ let gateway: Gateway
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   gateway = createGateway()
+  // 默认空闲，避免活动查询触发真实的账户加载，覆盖测试设置的设备列表。
+  gateway.rpc = vi.fn(async () => ({ chatActive: false })) as Gateway['rpc']
   setGateway(gateway)
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
@@ -55,10 +57,9 @@ afterEach(async () => {
 const card = (name: string) => host.querySelector(`section[aria-label="${name}"]`)!
 const wire = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-state')
 const flow = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-flow')
-const sending = (name: string) => card(name).querySelector('.qn-connection-status .qn-flow-label svg')?.classList.contains('lucide-qn-send')
+const flowLabel = (name: string) => card(name).querySelector('.qn-flow-label')?.textContent
 
 it('连接页把在线数放到设备标题，收起时仍更新，重新进入记住选择', async () => {
-  gateway.rpc = vi.fn(async () => ({ chatActive: false })) as Gateway['rpc']
   const { accountNode, ...paired } = work
   const other = { ...paired, id: 'other', name: '单独电脑' }
   useApp.setState({
@@ -123,16 +124,17 @@ it('两台同时回复，发送只改变对应分支，完成后当前连接呼�
   await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
   expect(read.mock.calls.map(([conn]) => conn.id)).toEqual([work.id, server.id])
   expect([flow('工作电脑'), flow('开发机'), flow('家里的 Mac')]).toEqual(['reply', 'reply', null])
-  expect([sending('工作电脑'), sending('开发机'), sending('家里的 Mac')]).toEqual([false, false, undefined])
-  expect(card('工作电脑').textContent).toContain('回复中')
+  expect([flowLabel('工作电脑'), flowLabel('开发机'), flowLabel('家里的 Mac')]).toEqual(['回复中', '回复中', undefined])
+  expect(host.querySelector('.qn-connection-status svg')).toBeNull()
   expect(host.querySelectorAll('.qn-wire .qn-device-head')).toHaveLength(2)
   await act(() => noteDeviceSend('mobile.turn.start', {}, server.id))
   expect([flow('工作电脑'), flow('开发机')]).toEqual(['reply', 'send'])
-  expect([sending('工作电脑'), sending('开发机')]).toEqual([false, true])
-  expect(card('开发机').textContent).toContain('发送中')
+  expect([flowLabel('工作电脑'), flowLabel('开发机')]).toEqual(['回复中', '发送中'])
+  expect(host.querySelector('.qn-connection-status svg')).toBeNull()
+  expect(host.querySelectorAll('.qn-wire .qn-device-head')).toHaveLength(2)
   await act(() => vi.advanceTimersByTimeAsync(2500))
   expect(flow('开发机')).toBe('reply')
-  expect(sending('开发机')).toBe(false)
+  expect(flowLabel('开发机')).toBe('回复中')
   busy.clear()
   await act(() => vi.advanceTimersByTimeAsync(2000))
   expect([flow('工作电脑'), flow('开发机')]).toEqual([null, 'idle'])
@@ -142,15 +144,44 @@ it('两台同时回复，发送只改变对应分支，完成后当前连接呼�
   expect(wire('开发机')).toBe('connecting')
 })
 
+it('两台同时经 Hub 回复时都标明线路和延迟，只有当前设备高亮', async () => {
+  gateway.rpc = vi.fn(async () => ({ chatActive: true })) as Gateway['rpc']
+  useApp.setState({
+    connections: [server, mac], connectionStatus: { b: 'online', c: 'online' },
+    connectionLatencyMs: { b: 61, c: 49 },
+  })
+  await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
+  const status = (name: string) => card(name).querySelector('.qn-connection-status')!.textContent
+  expect(status('开发机')).toBe('回复中Hub61 ms')
+  expect(status('家里的 Mac')).toBe('回复中Hub49 ms')
+  expect([wire('开发机'), wire('家里的 Mac')]).toEqual(['hub', 'online'])
+  expect(host.querySelectorAll('.qn-device-card[data-current]')).toHaveLength(1)
+  expect(card('开发机').querySelector('[data-current]')).not.toBeNull()
+})
+
+it('后台账户设备的局域网连接释放后，空闲时也能更新为域名 Hub', async () => {
+  vi.useFakeTimers()
+  gateway.viaLan = (item) => item.id === work.id
+  useApp.setState({ connections: [{ ...work, host: 'node.example.com', lan: '192.168.1.2:38500' }, server] })
+  await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
+  expect(card('工作电脑').textContent).toContain('在线直连')
+  gateway.viaLan = () => false
+  await act(() => vi.advanceTimersByTimeAsync(4000))
+  expect(card('工作电脑').textContent).toContain('在线Hub')
+  expect(card('工作电脑').querySelector('.qn-device-pulse')).toBeNull()
+})
+
 it('合并线路切换后丢弃旧查询，离线不再显示回复', async () => {
   const { accountNode, ...rest } = work
   const paired = { ...rest, id: 'p', linkedNode: accountNode! }
   const slow = Promise.withResolvers<{ chatActive: boolean }>()
   gateway.rpc = vi.fn(async (conn: Connection) => conn.id === 'p' ? slow.promise : { chatActive: false }) as Gateway['rpc']
-  useApp.setState({ connections: [paired, work], activeId: null, eventsConnected: false, connectionStatus: { a: 'online', p: 'online' } })
+  useApp.setState({ connections: [paired, { ...work, host: 'a.qnhub.invalid' }], activeId: null, eventsConnected: false, connectionStatus: { a: 'online', p: 'online' } })
   await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
+  expect(card('工作电脑').textContent).toContain('直连')
   await act(() => useApp.setState({ connectionStatus: { p: 'offline', a: 'online' } }))
   await act(() => slow.resolve({ chatActive: true }))
+  expect(card('工作电脑').textContent).toContain('Hub')
   expect(flow('工作电脑')).toBeNull()
   await act(() => useApp.setState({ connectionStatus: { p: 'offline', a: 'offline' } }))
   expect(wire('工作电脑')).toBe('offline')
@@ -161,7 +192,8 @@ it('各台独立连线，点按线路突出目标，配对卡片仍能切换设�
   await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
   expect([wire('工作电脑'), wire('开发机'), wire('家里的 Mac')]).toEqual(['online', 'hub', 'offline'])
   expect(card('开发机').textContent).toContain('Hub')
-  expect(card('工作电脑').textContent).not.toContain('直连')
+  expect(card('工作电脑').textContent).toContain('直连')
+  expect(card('家里的 Mac').textContent).not.toContain('Hub')
   expect(card('开发机').querySelector('.qn-device-pulse')).not.toBeNull()
   expect(card('家里的 Mac').querySelector('.qn-device-pulse')).toBeNull()
   const branch = card('开发机').querySelector<HTMLButtonElement>('.qn-wire')!
@@ -177,6 +209,7 @@ it('各台独立连线，点按线路突出目标，配对卡片仍能切换设�
   await act(() => useApp.setState({ eventsConnected: false }))
   expect(wire('开发机')).toBe('connecting')
   expect(card('开发机').textContent).toContain('连接中…')
+  expect(card('开发机').textContent).not.toMatch(/Hub|直连/)
   await act(() => useApp.setState({ eventsConnected: true }))
   expect(wire('开发机')).toBe('direct')
   expect(card('开发机').textContent).toContain('直连')
