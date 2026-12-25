@@ -30,6 +30,8 @@ export type ThreadView = {
   tokenUsage?: unknown
   sessionUsage?: unknown
   compactInstructions?: true
+  /** 目标支持在同一对话中更换 Claude 原生会话。 */
+  claudeFirstTurnReset?: true
   subagent?: SubagentThreadMetadata
   historyCursor?: ThreadHistoryCursor | null
   /** 每轮的结果、计时与所含条目，用于显示工作过程和停止提示。 */

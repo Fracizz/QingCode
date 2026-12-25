@@ -567,7 +567,7 @@ describe('TerminalManager 跨项目预热', () => {
     expect(ptys[0]!.written).toEqual([])
   })
 
-  it('续接原会话：领取后先 /cd 再 /resume，SessionStart 带回原会话 id 才算成功', async () => {
+  it.each(['session-9', 'logical-id'])('续接 %s：领取后先 /cd 再 /resume，SessionStart 带回当前原生 id 才算成功', async (from) => {
     const { channel, handlers } = fakeHooks(true)
     const m = makeManager(channel)
     m.prewarm(declare())
@@ -584,7 +584,9 @@ describe('TerminalManager 跨项目预热', () => {
     }
     await warmUp(warm)
 
-    const pending = m.open(req({ cwd: '/other/repo', agent: { kind: 'claude', from: 'session-9' } }), makeCtx())
+    const ctx = makeCtx()
+    if (from === 'logical-id') ctx.claudeSessionId = (id) => id === from ? 'session-9' : id
+    const pending = m.open(req({ cwd: '/other/repo', agent: { kind: 'claude', from } }), ctx)
     await advance(300)
     await advance(300)
     const opened = await pending

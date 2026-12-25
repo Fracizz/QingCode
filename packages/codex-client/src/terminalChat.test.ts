@@ -3930,6 +3930,18 @@ describe('编辑终端聊天的历史消息', () => {
     f.chat.dispose()
   })
 
+  it('首轮已有回复时，原生回退只恢复对话，重发后移除首轮旧内容', async () => {
+    vi.useFakeTimers()
+    const f = rewinding(['原问题'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(f.chat.resend!('u0', '修改后的问题'))).toBe(true)
+    expect(f.keys).toEqual(['submit /rewind', 'rewindUp', 'rewindOpen', 'rewindDown', 'rewindRestore',
+      'Restore conversation', 'rewindClear', 'submit 修改后的问题'])
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(f.texts()).toEqual(['修改后的问题'])
+    f.chat.dispose()
+  })
+
   it('列表先画出、文件改动说明稍后补上时照常选中', async () => {
     vi.useFakeTimers()
     const f = rewinding(['甲', '乙'], { detailAfter: 120 })

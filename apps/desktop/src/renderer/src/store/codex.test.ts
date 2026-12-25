@@ -160,9 +160,10 @@ describe('发送修订', () => {
   })
 
   it.each([
-    ['未保存', true, ['修订内容']],
-    ['已保存', false, ['首条消息', '修订内容']],
-  ])('Claude 首条消息没有输出就中断，原消息%s时的重发结果', async (_name, unsaved, texts) => {
+    ['旧端未保存', false, true, ['修订内容']],
+    ['旧端已保存', false, false, ['首条消息']],
+    ['新版目标已保存', true, true, ['修订内容']],
+  ] as const)('Claude 编辑中断的首轮，%s', async (_name, restart, accepted, texts) => {
     const claude = { targetId: 'local', agent: 'claude', threadId: 'claude-first' } as const
     useCodex.setState({ currentAgent: 'claude', currentThreadId: claude.threadId })
     await useCodex.getState().ensureOpen(claude.targetId, claude.agent)
@@ -173,7 +174,7 @@ describe('发送修订', () => {
       if (method !== 'codex.send' || !msg) return fakeCall(method, params)
       const empty = thread(claude.threadId, [])
       switch (msg.method) {
-        case 'thread/revert': emit({ id: msg.id, ...(unsaved ? { result: { thread: empty } }
+        case 'thread/revert': emit({ id: msg.id, ...(accepted ? { result: { thread: empty } }
           : { error: { code: -32602, message: 'Claude 暂不支持从首轮原地重新发送' } }) }); break
         case 'thread/read': emit({ id: msg.id, result: { thread: empty } }); break
         case 'thread/turns/list': emit({ id: msg.id, result: { data: [], nextCursor: null } }); break
@@ -182,17 +183,18 @@ describe('发送修订', () => {
       }
       return Promise.resolve({})
     })
-    emit({ method: 'thread/started', params: { thread: thread(claude.threadId, [first]) } })
+    emit({ method: 'thread/started', params: { thread: { ...thread(claude.threadId, [first]), claudeFirstTurnReset: restart } } })
     emit({ method: 'turn/completed', params: { threadId: claude.threadId, turn: first } })
 
-    expect(await useCodex.getState().sendRevision(claude, 'first-message', input, { mode: 'replace' })).toBe(true)
+    expect(await useCodex.getState().sendRevision(claude, 'first-message', input, { mode: restart ? 'restart' : 'replace' })).toBe(accepted)
+    expect(sent().some((msg) => msg.method === 'turn/start')).toBe(accepted)
     const items = viewItems(claude.threadId, 'claude')
     expect(items.map((item) => item.kind === 'user' && item.text)).toEqual(texts)
     expect(sent().some((msg) => msg.method === 'thread/read')).toBe(false)
-    expect(useCodex.getState().error).toBeNull()
+    expect(useCodex.getState().error).toBe(accepted ? null : 'Claude 暂不支持从首轮原地重新发送')
   })
 
-  it('临时侧聊的中断消息用原会话重发，并保留输入框草稿与暂停队列', async () => {
+  it('临时侧聊的中断消息无法回退时不发送，并保留输入框草稿与暂停队列', async () => {
     const parent = { ...chat, threadId: 'revision-parent' }
     useCodex.setState({ currentThreadId: parent.threadId })
     const sideKey = currentChatKey(useCodex.getState())
@@ -201,9 +203,10 @@ describe('发送修订', () => {
     useCodex.setState({ sideChats: { [sideKey]: side }, pendingSends: { [pendingSendKey(chat)]: [queued] } })
     emitRecv({ method: 'turn/completed', params: { threadId: chat.threadId, turn: { ...later, status: 'interrupted' } } })
 
-    expect(await useCodex.getState().sendRevision(chat, 'later-message', input, { mode: 'append', sideKey })).toBe(true)
+    expect(await useCodex.getState().sendRevision(chat, 'later-message', input, { mode: 'unavailable', sideKey })).toBe(false)
+    expect(useCodex.getState().sideChats[sideKey]?.error).toContain('无法回退')
     expect(sent().some((msg) => msg.method === 'thread/revert' || msg.method === 'thread/start')).toBe(false)
-    expect(sent().filter((msg) => msg.method === 'turn/start')).toMatchObject([{ params: { threadId: chat.threadId, input } }])
+    expect(sent().some((msg) => msg.method === 'turn/start')).toBe(false)
     expect(viewItems(chat.threadId).find((item) => item.id === 'later-message')).toBeDefined()
     expect(useCodex.getState().sideChats[sideKey]?.draft).toBe('侧聊草稿')
     expect(useCodex.getState().pendingSends[pendingSendKey(chat)]).toEqual([queued])

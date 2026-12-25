@@ -167,19 +167,28 @@ export function canReviseMessage(
 
 export type MessageRevisionMode =
   | 'revert'
-  /** 先请目标移除没有保存过的原消息，目标拒绝时按 append 发送。 */
+  /** 只有目标确认没保存过原消息，才可替换。 */
   | 'replace'
-  | 'append'
+  | 'restart'
+  | 'savedFirst'
+  | 'unavailable'
 
-export function messageRevisionNote(mode: MessageRevisionMode): string {
-  if (mode === 'replace') return t('Claude 未保存原消息时会直接替换，否则在当前对话开启新一轮。')
-  return mode === 'append' ? t('修改后的消息将在当前对话开启新一轮。') : t('这条消息及之后的旧对话将被替换。')
+export type MessageRevisionNote = { text: string; blocked?: boolean }
+
+export function messageRevisionNote(mode: MessageRevisionMode): MessageRevisionNote {
+  switch (mode) {
+    case 'revert': return { text: t('这条消息及之后的旧对话将被替换。') }
+    case 'replace': return { text: t('仅当 Claude 未保存原消息时才能替换。无法替换时会保留修改，不会发送。') }
+    case 'restart': return { text: t('将在当前对话中从头开始。若首轮已保存，Claude 会启用新会话。原消息和回复将从此处移除，文件保持不变。') }
+    case 'savedFirst': return { blocked: true, text: t('当前目标的 Claude SDK 无法回退到已保存的首条消息之前。可复制修改后的内容，在新对话中发送。') }
+    case 'unavailable': return { blocked: true, text: t('无法回退到这条消息之前。可复制修改后的内容，在新对话中发送。') }
+  }
 }
 
-/** 中断的消息可以重发。没有可回退的历史边界时，在原对话开启新一轮。 */
+/** 中断时保留编辑入口。无法回退的消息只允许编辑和复制，不能按普通消息发送。 */
 export function messageRevisionModes(
   view: ThreadView | undefined,
-  caps: { revert: boolean; revertSteeredTurn: boolean; revertFirstTurn: boolean },
+  caps: { revert: boolean; revertSteeredTurn: boolean; revertFirstTurn: boolean; claudeFirstTurnReset?: boolean },
   ephemeral = false,
 ): ReadonlyMap<string, MessageRevisionMode> {
   const modes = new Map<string, MessageRevisionMode>()
@@ -200,8 +209,11 @@ export function messageRevisionModes(
       (item.id !== first || (firstPoint !== null && firstPoint?.kind !== 'start'))
     if (hasBoundary && caps.revert && (stopped || canReviseMessage(caps, false, item.id, openers))) {
       modes.set(item.id, 'revert')
+    } else if (!ephemeral && firstPoint?.kind === 'start' && item.id === first && caps.revert) {
+      if (caps.claudeFirstTurnReset && view.claudeFirstTurnReset) modes.set(item.id, 'restart')
+      else if (item.id === stoppedMessage) modes.set(item.id, item.id === silent ? 'replace' : 'savedFirst')
     } else if (item.id === stoppedMessage) {
-      modes.set(item.id, item.id === silent && owners.has(item.id) ? 'replace' : 'append')
+      modes.set(item.id, 'unavailable')
     }
   }
   return modes

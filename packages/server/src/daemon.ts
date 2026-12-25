@@ -441,6 +441,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       clientId: session.id,
       protocol: session.protocol,
       resolveRg: () => rgPlugin.executables(),
+      claudeSessionId: (id, directory) => hosts.claude instanceof ClaudeBridge ? hosts.claude.nativeSessionId(id, directory) : id,
       emit(name, payload) {
         if (clients.has(session.id)) session.conn.send({ t: 'evt', name, payload: payload ?? null })
       },

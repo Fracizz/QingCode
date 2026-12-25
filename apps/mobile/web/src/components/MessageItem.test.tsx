@@ -693,14 +693,14 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
     const onResend = vi.fn().mockResolvedValue(true)
     const annotated = '> 60 秒节流\n加大一点'
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text: annotated }} onQuote={onQuote} onResend={onResend}
-      resendNote="这条消息及之后的旧对话将被替换。" />))
+      resendNote={{ text: '这条消息及之后的旧对话将被替换。' }} />))
     expect(host.querySelector('figcaption')?.textContent).toBe('引用原文')
     expect(host.querySelector('blockquote')?.textContent).toBe('60 秒节流')
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'reply-sent', text: '> ' + replyQuote('上一条').replace('\n', '\n> ') + '\n\n继续' }} />))
     expect(host.querySelector('figcaption')?.textContent).toBe('回复')
     expect(host.querySelector('blockquote')?.textContent).toBe('上一条')
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text: annotated }} onQuote={onQuote} onResend={onResend}
-      resendNote="这条消息及之后的旧对话将被替换。" />))
+      resendNote={{ text: '这条消息及之后的旧对话将被替换。' }} />))
     expect(host.querySelector('.qn-sent-comment .qn-sent-label')?.textContent).toBe('评论')
     expect(host.querySelector('.qn-sent-comment .qn-sent-response')?.textContent).toBe('加大一点')
     // 与电脑版一致：气泡下常驻复制、编辑。

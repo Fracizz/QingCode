@@ -51,6 +51,8 @@ Agent 交互使用下表所列的官方公开能力，须适用于当前集成�
 
 SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true`。手机网关只从电脑设置派生此字段，并在 `mobile.agents` 下发 `claudeDefaultView`，电脑未下发时手机按终端聊天处理。目标确认 `capabilities.chat: true` 后启用主聊和侧聊，模型与权限模式通过 SDK 设置，审批、提问和 MCP 请求交给用户。普通消息使用流式输入。查询列表、模型或额度不创建对话，不为定时任务自动启用 SDK，Claude 的定时额度预热按 §2.2 走交互式 CLI。终端运行期间如需转入 SDK，从原会话分支。
 
+编辑重发由 `thread/revert` 定位所选轮次。有前序消息时，用官方 SDK 的 `resume` 和 `resumeSessionAt` 恢复到该消息。没有前序消息且首条提问已保存时，目标按 Claude 配置目录将 QingCode 对话 ID 映射到新的 SDK `sessionId`，再使用原工作目录、模型和权限选择启动空白会话。只在 QingCode 状态目录保存映射，旧原生记录保持原样。SDK 列表只显示当前版本，历史、分支、重命名、复制存储位置、终端续接均使用当前原生 ID。删除对话只删除当前原生会话，旧记录不重新出现在列表中。历史轮次 ID 包含所属的原生 ID，防止重发前的请求误回退新历史。未确认回退成功时不追加发送。
+
 ### 2.2 终端对话模式
 
 终端对话模式在 daemon 托管的终端里运行用户自己安装的官方交互式 CLI（`claude`、`codex`、`pi`）。客户端可以展示 CLI 绘制的终端，也可以为同一会话渲染聊天视图，按本节的输入规则操作同一个 PTY。实现见 [启动计划](../packages/server/src/terminal/agentLaunch.ts) 与 [官方参数](../packages/protocol/src/agentTerminal.ts)。

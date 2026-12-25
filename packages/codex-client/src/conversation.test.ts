@@ -80,6 +80,16 @@ it('请求限定可选答复时，审批只保留这些选项', () => {
   expect(ask({})).not.toHaveProperty('decisions')
 })
 
+it('Claude 首轮重发能力随新建和重读对话同步，旧服务不启用', () => {
+  const thread = { id: 'sdk', status: { type: 'idle' }, turns: [], claudeFirstTurnReset: true }
+  const started = applyNotification(emptyState(), note('thread/started', { thread }))
+  expect(started.threads.sdk?.claudeFirstTurnReset).toBe(true)
+  const loaded = loadThread(emptyState(), thread as unknown as LoadableThread)
+  expect(loaded.threads.sdk?.claudeFirstTurnReset).toBe(true)
+  expect(loadThread(loaded, { ...thread, claudeFirstTurnReset: undefined } as unknown as LoadableThread)
+    .threads.sdk?.claudeFirstTurnReset).toBeUndefined()
+})
+
 it('pi 会话通知不改变空闲状态，重读和新一轮用量保留会话统计', () => {
   const thread = { id: 'pi-thread', status: { type: 'idle' }, turns: [], compactInstructions: true } as unknown as LoadableThread
   const threadId = 'pi-thread'

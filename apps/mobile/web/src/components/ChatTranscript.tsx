@@ -1,4 +1,4 @@
-import { type ApprovalView, interruptedContinueUserId, interruptedErrorTitle, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type ThreadView, type TurnRetry } from '@qn/codex-client'
+import { type ApprovalView, interruptedContinueUserId, interruptedErrorTitle, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type MessageRevisionNote, type ThreadView, type TurnRetry } from '@qn/codex-client'
 import { useId, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { agentLabel } from '../agents'
 import type { chatTimeline } from '../chatGroups'
@@ -35,7 +35,7 @@ type ChatTranscriptProps = {
   retry?: TurnRetry
   onQuote: (text: string) => void
   onReply?: (quote: string) => void
-  revisionFor: (itemId: string) => { onResend?: Resend; imageSupport?: ImageSupport; resendNote?: string; revisionScope?: string }
+  revisionFor: (itemId: string) => { onResend?: Resend; imageSupport?: ImageSupport; resendNote?: MessageRevisionNote; revisionScope?: string }
   forkAction: (itemId: string) => (() => void) | undefined
 }
 

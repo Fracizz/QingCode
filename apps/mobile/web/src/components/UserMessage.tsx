@@ -8,7 +8,7 @@ import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw
 import { useContext, useRef, useState } from 'react'
 import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, quoteView, removePlaceholder,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userImageNames, userMessageDraft,
-  type ItemView, type UserInput } from '@qn/codex-client'
+  type ItemView, type MessageRevisionNote, type UserInput } from '@qn/codex-client'
 import { prepareBrowserImages } from '../browserImages'
 import { attachmentBytes, IMAGE_BYTES, MAX_IMAGES } from '../composerLogic'
 import { fileTransferHandlers } from '../fileTransfer'
@@ -57,7 +57,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   /** 编辑时能否粘贴图片。未提供时不接收图片。 */
   imageSupport?: ImageSupport
   onOpenRewindMenu?: () => void
-  resendNote?: string
+  resendNote?: MessageRevisionNote
   revisionScope?: string
   submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
@@ -110,7 +110,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   })
   const localImage = (revision?.attachments ?? attachments).some((item) => item.type === 'localImage')
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
-  const canSave = Boolean(onResend && revision && !localImage && !edit?.readingImages?.length && (revision.text.trim() || revision.attachments.length))
+  const canSave = Boolean(!resendNote?.blocked && onResend && revision && !localImage && !edit?.readingImages?.length && (revision.text.trim() || revision.attachments.length))
   const removedImages = edit?.removedImages ?? []
   const editImages: { index?: number; name: string; preview?: string }[] = [
     ...images.flatMap(({ src, name, preview }, index) => removedImages.includes(index) ? []
@@ -300,7 +300,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
               disabled={saving} onChange={changeBody} /></div>
             {edit.readingImages?.length ? <p className="mt-2 text-xs text-qn-muted" role="status">{t('正在读取图片…')}</p>
               : edit.imageProblem && <p className="mt-2 text-xs text-qn-warn" role="status">{edit.imageProblem}</p>}
-            {resendNote && <p className="mt-2 text-xs text-qn-muted">{resendNote}</p>}
+            {resendNote && <p className="mt-2 text-xs text-qn-muted" role="status">{resendNote.text}</p>}
             {localImage && <p className="mt-2 text-xs text-qn-warn">{t('此消息含目标机本地图片，请在电脑上重发。')}</p>}
             {edit.failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}
             <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!canSave || saving}>

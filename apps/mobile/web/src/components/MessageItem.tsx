@@ -1,7 +1,7 @@
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal, Workflow } from 'lucide-react'
 import { outputSpeedLabel } from '@qn/codex-client'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, type MessageRevisionNote, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
 import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
 import { MessageActions } from './MessageActions'
@@ -105,7 +105,7 @@ export function MessageItem({
   onOpenRewindMenu?: () => void
   revisionScope?: string
   /** 编辑时显示的历史回退说明。 */
-  resendNote?: string
+  resendNote?: MessageRevisionNote
   submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
   retryAction?: ContinueAction

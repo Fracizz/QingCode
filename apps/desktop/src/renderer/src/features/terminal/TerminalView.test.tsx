@@ -1370,11 +1370,13 @@ it.each([false, true])('终端历史编辑和继续保留输入框，回退只�
     error: null, notice: null,
   }
   const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(true)
+  let publish!: (state: TerminalChatState) => void
   const onTerminal = vi.fn()
   const onHandleHere = vi.fn()
   const open = vi.spyOn(useTerminalDock.getState(), 'openNew').mockImplementation(() => {})
   chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({
-    start: () => receive(state), send, dispose: vi.fn(),
+    start: () => { publish = receive; receive(state) }, send, resend, dispose: vi.fn(),
   }))
   const press = (label: string) => act(() => [...document.querySelectorAll('button')]
     .find((element) => element.getAttribute('aria-label') === label || element.textContent?.trim() === label)!.click())
@@ -1400,7 +1402,11 @@ it.each([false, true])('终端历史编辑和继续保留输入框，回退只�
     expect(send).toHaveBeenCalledExactlyOnceWith('继续')
     await press('编辑消息')
     expect(edit()?.value).toBe('原始问题')
-    expect(host.textContent).toContain('修改后的消息将在当前对话开启新一轮。')
+    expect(host.textContent).toContain('当前终端无法自动回退')
+    await press('重新发送')
+    expect(send).toHaveBeenCalledOnce()
+    expect(resend).not.toHaveBeenCalled()
+    await act(() => publish({ ...state, canRewindTo: true }))
     await type(edit()!, '/login')
     await press('重新发送')
     expect(send).toHaveBeenCalledOnce()
@@ -1412,10 +1418,10 @@ it.each([false, true])('终端历史编辑和继续保留输入框，回退只�
     expect(onTerminal).not.toHaveBeenCalled()
     expect(edit()?.value).toBe('修改后')
     expect(input.value).toBe('未发送的草稿')
-    send.mockResolvedValueOnce(false)
+    resend.mockResolvedValueOnce(false)
     await press('重新发送')
-    expect(send).toHaveBeenLastCalledWith('修改后', undefined, expect.any(Function))
-    const late = send.mock.calls.at(-1)![2]
+    expect(resend).toHaveBeenLastCalledWith('u', '修改后', undefined, expect.any(Function), undefined)
+    const late = resend.mock.calls.at(-1)![3]
     await type(edit()!, '收到迟到的回执前已修改')
     await act(() => late())
     expect(edit()?.value).toBe('收到迟到的回执前已修改')
@@ -2197,11 +2203,11 @@ it('刚发出就停止、原文退回终端输入框时，仍可编辑这条消�
     loading: false, hasEarlier: false, sending: false, working: false, blocked: false, writable: false,
     error: null, notice: null,
   }
-  const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(true)
   let push!: (next: TerminalChatState) => void
   chat.create.mockImplementationOnce((_rpc, _screen, receive) => {
     push = receive
-    return { start: () => receive(state), send, dispose: vi.fn() }
+    return { start: () => receive(state), resend, dispose: vi.fn() }
   })
   const button = (label: string) => [...host.querySelectorAll('button')]
     .find((element) => element.getAttribute('aria-label') === label || element.textContent?.trim() === label)
@@ -2212,7 +2218,7 @@ it('刚发出就停止、原文退回终端输入框时，仍可编辑这条消�
     </TooltipProvider>))
     // 目标不支持暂存时无法越过终端里的草稿。
     expect(button('编辑消息')).toBeUndefined()
-    await act(() => push({ ...state, canStashPrompt: true }))
+    await act(() => push({ ...state, canStashPrompt: true, returnedPromptId: 'u' }))
     // 回退菜单要求空输入框，此时不提供。
     expect(button('打开回退菜单')).toBeUndefined()
     await act(() => button('编辑消息')!.click())
@@ -2223,7 +2229,7 @@ it('刚发出就停止、原文退回终端输入框时，仍可编辑这条消�
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(() => button('重新发送')!.click())
-    expect(send).toHaveBeenCalledExactlyOnceWith('原始问题 只读分析', undefined, expect.any(Function))
+    expect(resend).toHaveBeenCalledExactlyOnceWith('u', '原始问题 只读分析', undefined, expect.any(Function), undefined)
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -2274,6 +2280,7 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
     expect(send).toHaveBeenLastCalledWith('/rewind')
     expect(onHandleHere).toHaveBeenCalledOnce()
     send.mockClear()
+    await act(() => publish({ ...state, canRewindTo: true }))
     await press('编辑消息')
     expect(edit()?.value).toBe('/commit-push all')
     // 技能不在当前 PTY 的列表里就仍然拒绝，避免把任意命令包装成技能发出去。
@@ -2282,11 +2289,10 @@ it('终端聊天的技能消息可改了重发，气泡上的回退入口打开 
     expect(send).not.toHaveBeenCalled()
     await type(edit()!, '/commit-push all 再打包')
     await press('重新发送')
-    expect(send).toHaveBeenLastCalledWith('/commit-push all 再打包', undefined, expect.any(Function))
+    expect(resend).toHaveBeenCalledExactlyOnceWith('u', '/commit-push all 再打包', undefined, expect.any(Function), undefined)
     expect(edit()).toBeNull()
     // 目标支持时先退回到这条消息之前，不再在后面追加一轮。
-    send.mockClear()
-    await act(() => publish({ ...state, canRewindTo: true }))
+    resend.mockClear()
     await press('编辑消息')
     expect(host.textContent).toContain('这条消息及之后的对话将被替换，已改动的文件保持不变。')
     await press('重新发送')
@@ -2435,11 +2441,11 @@ it('终端聊天带图的引用消息显示引用卡片，编辑后重新上传�
   const image = 'data:image/jpeg;base64,AAAA'
   const state: TerminalChatState = {
     items: [{ kind: 'user', id: 'u', text: '> 原回复\n\n[shot.png]样式对齐', images: [image] }],
-    history: { hasUser: true, editable: new Set(['u']) },
+    canRewindTo: true, history: { hasUser: true, editable: new Set(['u']) },
     loading: false, hasEarlier: false, sending: false, working: false, blocked: false, writable: true, error: null, notice: null,
   }
-  const send = vi.fn().mockResolvedValue(true)
-  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({ start: () => receive(state), send, dispose: vi.fn() }))
+  const resend = vi.fn().mockResolvedValue(true)
+  chat.create.mockImplementationOnce((_rpc, _screen, receive) => ({ start: () => receive(state), resend, dispose: vi.fn() }))
   const press = (label: string) => act(async () => [...document.querySelectorAll('button')]
     .find((element) => element.getAttribute('aria-label') === label || element.textContent?.trim() === label)!.click())
   const edit = () => host.querySelector<HTMLTextAreaElement>('[aria-label="编辑已发送的消息"]')
@@ -2457,14 +2463,14 @@ it('终端聊天带图的引用消息显示引用卡片，编辑后重新上传�
     chat.upload.mockReset()
     chat.upload.mockRejectedValueOnce(new Error('磁盘已满'))
     await press('重新发送')
-    expect(send).not.toHaveBeenCalled()
+    expect(resend).not.toHaveBeenCalled()
     expect(host.textContent).toContain('磁盘已满')
     expect(edit()?.value).toBe('[shot.png]改成圆角')
     chat.upload.mockResolvedValueOnce({ paths: ['/work/shot.jpg'], skipped: [], pasted: [false], sourceIndices: [0] })
     await press('重新发送')
     // 扩展名以图片实际格式为准，正文仍引用原文件名。
     expect(chat.upload.mock.calls.at(-1)![2][0].file).toMatchObject({ name: 'shot.jpg', type: 'image/jpeg', size: 3 })
-    expect(send).toHaveBeenCalledExactlyOnceWith('> 原回复\n\n[shot.png]改成圆角', ['/work/shot.jpg'], expect.any(Function), [image])
+    expect(resend).toHaveBeenCalledExactlyOnceWith('u', '> 原回复\n\n[shot.png]改成圆角', ['/work/shot.jpg'], expect.any(Function), [image])
     expect(edit()).toBeNull()
     // 编辑时粘贴的图片与原图一起上传，按正文里的标签命名。
     await press('编辑消息')
@@ -2478,7 +2484,7 @@ it('终端聊天带图的引用消息显示引用卡片，编辑后重新上传�
     chat.upload.mockResolvedValueOnce({ paths: ['/work/shot.jpg', '/work/shot-2.png'], skipped: [], pasted: [false, false], sourceIndices: [0, 1] })
     await press('重新发送')
     expect(chat.upload.mock.calls.at(-1)![2].map(({ file }: { file: File }) => file.name)).toEqual(['shot.jpg', 'shot-2.png'])
-    expect(send).toHaveBeenLastCalledWith(expect.stringContaining('[shot-2.png]'), ['/work/shot.jpg', '/work/shot-2.png'],
+    expect(resend).toHaveBeenLastCalledWith('u', expect.stringContaining('[shot-2.png]'), ['/work/shot.jpg', '/work/shot-2.png'],
       expect.any(Function), [image, 'data:image/png;base64,cA=='])
     expect(edit()).toBeNull()
   } finally {

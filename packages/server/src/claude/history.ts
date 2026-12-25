@@ -206,7 +206,7 @@ export function lastContextUsage(messages: unknown[]): (Json & { totalTokens: nu
  * 按用户输入切分 turns，后台任务通知、工具回执与回复都归属当前 turn。
  */
 export function sessionMessagesToThread(
-  meta: SessionMeta,
+  meta: SessionMeta & { nativeId?: string },
   messages: unknown[],
   config: ThreadConfig = {},
   taskDeliveryIds?: ReadonlyMap<string, string>,
@@ -263,7 +263,8 @@ export function sessionMessagesToThread(
     const prompt = role === 'user' && hasUserText(apiMessage.content) && !injected
     // 中断之后系统又写入通知或消息时另起一轮，中断提示留在原处。
     if (!current || (current.interrupted && injected) || (prompt && (steer?.startsTurn ?? true))) {
-      current = { id: `turn-${meta.id}-${index}`, itemIds: [], firstMessageId: messageId, lastMessageId: '',
+      // 首轮重发后下标从零开始。带上原生 ID，防止另一端的旧回退请求命中新会话。
+      current = { id: `turn-${meta.nativeId ?? meta.id}-${index}`, itemIds: [], firstMessageId: messageId, lastMessageId: '',
         ...(prompt && messageId ? { promptMessageId: messageId } : {}) }
       open.push(current)
     }

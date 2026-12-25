@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
 import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, quoteView, removePlaceholder, sentMessageParts,
   splitComposerTokens, splitSentInlineCode, t, userImageNames,
-  userFileReferences, userMessageDraft, type ItemView, type UserInput } from '@qn/codex-client'
+  userFileReferences, userMessageDraft, type ItemView, type MessageRevisionNote, type UserInput } from '@qn/codex-client'
 import { copySentMessage } from '../features/composer/draftClipboard'
 import { RevisionEditor } from '../features/composer/RevisionEditor'
 import { ImageAttachmentChip } from '../features/composer/ImageAttachmentChip'
@@ -41,7 +41,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   onEdit?: EditMessage
   /** 编辑时能否粘贴图片。未提供时不接收图片。 */
   imageSupport?: ImageSupport
-  editNote?: string
+  editNote?: MessageRevisionNote
   revisionScope?: string
   onRewind?: () => void
   onOpenRewindMenu?: () => void
@@ -150,7 +150,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     read: imageSupport && ((files) => readRevisionImages(files, imageSupport, editImages.length)),
   })
   const hasText = Boolean(revision?.text.trim())
-  const canSave = Boolean(onEdit && revision && !edit?.readingImages?.length && (hasText || revision.attachments.length))
+  const canSave = Boolean(!editNote?.blocked && onEdit && revision && !edit?.readingImages?.length && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
   // 发出后、记录确认前在时间旁显示发送中，与主聊一致。
   const pendingSteerLabel = item.pendingSteer ? t('等待读取引导…') : item.pending ? t('正在发送…') : undefined
@@ -328,7 +328,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               onChange={changeBody}
               onKeyDownCapture={onRevisionKeyDown}
             />
-            {editNote && <div className="px-1 text-ui-sm text-qn-muted">{editNote}</div>}
+            {editNote && <div className="px-1 text-ui-sm text-qn-muted" role="status">{editNote.text}</div>}
             {edit.readingImages?.length ? <div role="status" className="px-1 text-ui-sm text-qn-muted">{t('正在读取图片…')}</div>
               : edit.imageProblem && <div role="status" className="px-1 text-ui-sm text-qn-warn">{edit.imageProblem}</div>}
             {edit.failed && <div role="status" className="px-1 text-ui-sm text-qn-warn">{t('发送失败，修改已保留')}</div>}

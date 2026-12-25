@@ -178,6 +178,7 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
           activity,
           activeTurnId: status === 'idle' ? null : current.activeTurnId,
         }
+        if (thread?.claudeFirstTurnReset === true) next.claudeFirstTurnReset = true
         const subagent = thread && subagentThreadMetadata(thread)
         if (subagent) next.subagent = subagent
         if (status !== 'error' && (status !== 'running' || current.status !== 'running')) next = clearError(next)

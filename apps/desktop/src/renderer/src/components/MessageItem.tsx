@@ -1,7 +1,7 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
 import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
 import { outputSpeedLabel, type TokenSpeed } from '@qn/codex-client'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
@@ -107,7 +107,7 @@ type MessageItemProps = {
   /** 回复整条 Agent 消息；不传时不显示入口。 */
   onReply?: (text: string) => void
   /** 重发会分出新会话时的说明；有值时编辑框里常驻显示。 */
-  editNote?: string
+  editNote?: MessageRevisionNote
   /** 由用户在原终端另选历史消息和恢复范围。 */
   onOpenRewindMenu?: () => void
   /** 把文件回到这条消息所在轮次开始前。 */

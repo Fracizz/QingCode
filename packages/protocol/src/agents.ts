@@ -30,8 +30,10 @@ export type AgentCapabilities = {
   revert: boolean
   /** 回退目标可为轮次内的引导消息，按该消息所属轮次回退。 */
   revertSteeredTurn: boolean
-  /** 没有前序消息时也可从第一轮重新开始。 */
+  /** 在同一原生会话中从第一轮重新开始。 */
   revertFirstTurn: boolean
+  /** Claude SDK 可更换原生会话，保留 QingCode 对话 ID。还须核对目标返回的对话字段。 */
+  claudeFirstTurnReset?: boolean
   compact: boolean
   /** 原生手动压缩可以接受用户填写的保留重点。 */
   compactInstructions: boolean
@@ -126,7 +128,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   },
   claude: {
     serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, claudeFirstTurnReset: true, compact: true, steer: true, skills: true,
     compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,

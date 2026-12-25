@@ -1356,8 +1356,9 @@ it('从终端操作触屏查找正文，切回终端只提供输出搜索，草�
   }
 })
 
-it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿', async () => {
+it('手机终端历史消息可以继续和回退重发，保留原草稿', async () => {
   const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(false)
   const methods = ['showModal', 'close'] as const
   for (const name of methods) Object.defineProperty(HTMLDialogElement.prototype, name, {
     configurable: true, value(this: HTMLDialogElement) { this.open = name === 'showModal' },
@@ -1365,9 +1366,9 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
   try {
     createChat.mockImplementation((_rpc, _screen, push) => ({
       start: () => push({
-        ...state, items: [{ kind: 'user', id: 'u', text: '原始问题' }], rewindPicker: true,
+        ...state, canRewindTo: true, items: [{ kind: 'user', id: 'u', text: '原始问题' }], rewindPicker: true,
         history: { hasUser: true, editable: new Set(['u']), interruptedUserId: 'u' },
-      }), send, dispose() {},
+      }), send, resend, dispose() {},
     }))
     await mount('chat')
     flushXterm()
@@ -1387,11 +1388,11 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '新一轮问题')
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    send.mockResolvedValueOnce(false)
     await act(() => button('重新发送').click())
-    expect(send).toHaveBeenLastCalledWith('新一轮问题', undefined, expect.any(Function))
+    expect(resend).toHaveBeenCalledExactlyOnceWith('u', '新一轮问题', undefined, expect.any(Function), undefined)
+    expect(send).toHaveBeenCalledOnce()
     expect(field.value).toBe('新一轮问题')
-    await act(() => send.mock.calls.at(-1)![2]())
+    await act(() => resend.mock.calls.at(-1)![3]())
     expect(host.querySelector('.qn-revision-editor')).toBeNull()
     expect(chatInput().value).toBe('未发送的草稿')
   } finally {
@@ -1403,11 +1404,11 @@ it('编辑带图的已发消息时显示缩略图和图片标签，移除后只�
   const long = '12345678901234567890abcdefg.png'
   const urls = ['YQ==', 'Yg==', 'Yw=='].map((data) => `data:image/png;base64,${data}`)
   const note = (names: string[]) => '\n\n附图编号（按本条消息中图片的先后顺序）：\n' + names.map((name, index) => `${index + 1}. [${name}]`).join('\n')
-  const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({
-    start: () => push({ ...state, history: { hasUser: true, editable: new Set(['u']) },
+    start: () => push({ ...state, canRewindTo: true, history: { hasUser: true, editable: new Set(['u']) },
       items: [{ kind: 'user', id: 'u', text: `看 [a.png] [${long}] [c.png]${note(['a.png', long, 'c.png'])}`, images: urls }] }),
-    send, dispose() {},
+    resend, dispose() {},
   }))
   await mount('chat')
   flushXterm()
@@ -1429,18 +1430,18 @@ it('编辑带图的已发消息时显示缩略图和图片标签，移除后只�
   })
   expect(dialog.querySelectorAll('.qn-composer-image')).toHaveLength(1)
   await act(() => button('重新发送').click())
-  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-  expect(send).toHaveBeenCalledWith(`只看 [${long}]`, [`/work/pasted files/${long}`], expect.any(Function), [urls[1]])
+  await vi.waitFor(() => expect(resend).toHaveBeenCalledOnce())
+  expect(resend).toHaveBeenCalledWith('u', `只看 [${long}]`, [`/work/pasted files/${long}`], expect.any(Function), [urls[1]])
 })
 
 it('编辑已发消息时粘贴的图片显示缩略图和标签，与正文一起上传重发，也可移除', async () => {
-  const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(true)
   const urls = ['data:image/png;base64,YQ==', 'data:image/png;base64,Yg==']
   const prepare = vi.spyOn(browserImages, 'prepareBrowserImages').mockResolvedValue({ skipped: 1, heifUnsupported: 0, overLimit: 0,
     images: [{ name: 'a.png', mime: 'image/png', dataUrl: urls[0]! }, { name: 'b.png', mime: 'image/png', dataUrl: urls[1]! }] })
   createChat.mockImplementation((_rpc, _screen, push) => ({
-    start: () => push({ ...state, history: { hasUser: true, editable: new Set(['u']) }, items: [{ kind: 'user', id: 'u', text: 'fix' }] }),
-    send, dispose() {},
+    start: () => push({ ...state, canRewindTo: true, history: { hasUser: true, editable: new Set(['u']) }, items: [{ kind: 'user', id: 'u', text: 'fix' }] }),
+    resend, dispose() {},
   }))
   await mount('chat')
   flushXterm()
@@ -1459,8 +1460,8 @@ it('编辑已发消息时粘贴的图片显示缩略图和标签，与正文一�
     await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="移除图片 a.png"]')!.click())
     expect(field.value).not.toContain('a.png')
     await act(() => button('重新发送').click())
-    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-    expect(send).toHaveBeenCalledWith(expect.stringMatching(/fix.*\[b\.png\]|\[b\.png\].*fix/), ['/work/pasted files/b.png'], expect.any(Function), [urls[1]])
+    await vi.waitFor(() => expect(resend).toHaveBeenCalledOnce())
+    expect(resend).toHaveBeenCalledWith('u', expect.stringMatching(/fix.*\[b\.png\]|\[b\.png\].*fix/), ['/work/pasted files/b.png'], expect.any(Function), [urls[1]])
   } finally {
     prepare.mockRestore()
   }
@@ -2079,7 +2080,7 @@ it.each(['permission', 'question'] as const)('用户主动在聊天内处理 %s�
   expect(raw.hasAttribute('inert')).toBe(true)
 })
 
-it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜单时临时显示原终端', async () => {
+it('历史编辑区禁止追加发送，仅支持且确认打开菜单时临时显示原终端', async () => {
   const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
   const resend = vi.fn().mockResolvedValue(true)
   const methods = ['showModal', 'close'] as const
@@ -2100,7 +2101,11 @@ it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜�
     flushXterm()
     await act(() => editMessage('原聊天草稿'))
     await act(() => button('编辑消息').click())
-    expect(host.textContent).toContain('修改后的消息将在当前对话开启新一轮。')
+    expect(host.textContent).toContain('当前终端无法自动回退')
+    expect(button('重新发送').disabled).toBe(true)
+    await act(() => button('重新发送').click())
+    expect(send).not.toHaveBeenCalled()
+    expect(resend).not.toHaveBeenCalled()
     expect(button('打开回退菜单')).toBeUndefined()
     await act(() => publish({ ...loaded, rewindPicker: true }))
     expect(host.textContent).toContain('恢复代码会修改工作目录中的文件。')

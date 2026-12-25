@@ -105,7 +105,7 @@ it('Claude 保留原会话 ID，并在 daemon 重开后从已保存的回退边�
   }
 })
 
-it('首条消息未保存就中断时可移除并用原进程重发，已保存时仍拒绝', async () => {
+it('首条消息未保存就中断时用原进程重发，已保存时换用新会话', async () => {
   let saved: unknown[] = []
   const h = harness({ getSessionMessages: async () => saved })
   const send = async (id: string, threadId: string, text: string, uuid: string) => {
@@ -140,7 +140,10 @@ it('首条消息未保存就中断时可移除并用原进程重发，已保存�
     // 后面的轮次已经保存时，不能只从界面移除更早的消息。
     expect((await call(h, 'revert-late', 'thread/revert', { threadId, beforeTurnId: firstTurn })).error?.code).toBe(-32602)
     saved = saved.slice(1)
-    expect((await call(h, 'revert-2', 'thread/revert', { threadId, beforeTurnId: secondTurn })).error?.code).toBe(-32602)
+    expect((await call(h, 'revert-2', 'thread/revert', { threadId, beforeTurnId: secondTurn })).result)
+      .toMatchObject({ thread: { id: threadId, turns: [] } })
+    expect(h.queries[0]?.closed).toBe(true)
+    expect(h.bridge.nativeSessionId(threadId)).not.toBe(threadId)
   } finally {
     h.bridge.shutdown()
   }
@@ -183,12 +186,123 @@ interface Harness {
   queries: FakeQuery[]
 }
 
+it('首轮重发跨重启保留对话 ID，列表去重，后续恢复、分支、重命名和删除只操作新会话', async () => {
+  const stateDir = mkdtempSync(path.join(tmpdir(), 'qn-claude-binding-'))
+  const threadId = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000001'
+  const info = (sessionId: string, summary: string) => ({ sessionId, summary, cwd: '/work', lastModified: 1000 })
+  const infos = [info(threadId, '原问题')]
+  const message = (uuid: string, role: string, text: string) =>
+    ({ uuid, message: { id: uuid, role, content: [{ type: 'text', text }] } })
+  const original = [message('old-user', 'user', '原问题'), message('old-reply', 'assistant', '旧回复')]
+  const saved = new Map([[threadId, original]])
+  const forkSession = vi.fn(async () => ({ sessionId: 'fork' }))
+  const renameSession = vi.fn(async () => {})
+  const deleteSession = vi.fn(async () => {})
+  const options = {
+    stateDir, forkSession, renameSession, deleteSession,
+    listSessions: async ({ limit, offset = 0 } = {} as { limit?: number; offset?: number }) =>
+      infos.slice(offset, limit ? offset + limit : undefined),
+    getSessionInfo: async (id: string) => infos.find((row) => row.sessionId === id),
+    getSessionMessages: async (id: string) => saved.get(id) ?? [],
+  }
+  let h = harness(options)
+  const reopen = async () => {
+    h.bridge.shutdown()
+    h = harness(options)
+    await h.bridge.open({})
+  }
+  const read = async (id: string) => (await call(h, id, 'thread/read', { threadId, includeTurns: true })).result
+  const list = async (id: string, limit?: number) => (await call(h, id, 'thread/list', { cwd: '/work', limit })).result
+  const reset = async (id: string, beforeTurnId: string) => call(h, id, 'thread/revert', { threadId, beforeTurnId })
+  try {
+    await h.bridge.open({})
+    expect(await read('old')).toMatchObject({ thread: { id: threadId, claudeFirstTurnReset: true, turns: [{ id: `turn-${threadId}-0` }] } })
+    expect((await reset('cut', `turn-${threadId}-0`)).result).toMatchObject({ thread: { id: threadId, turns: [] } })
+    const native = h.bridge.nativeSessionId(threadId)
+    expect(native).not.toBe(threadId)
+    expect(h.bridge.nativeSessionId(threadId, '/other')).toBe(threadId)
+    expect(await list('pending')).toMatchObject({ data: [{ id: threadId, preview: '' }] })
+    await reopen()
+    expect(await read('empty')).toMatchObject({ thread: { id: threadId, turns: [] } })
+    const input = [{ type: 'text', text: '修订' }]
+    expect((await call(h, 'send', 'turn/start', { threadId, input })).error).toBeUndefined()
+    const query = h.queries[0]!
+    expect(query.options?.sessionId).toBe(native)
+    expect(query.options?.resume).toBeUndefined()
+    const { value } = await (query.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next()
+    expect(value.session_id).toBe(native)
+    expect(h.recv.find(({ msg }) => msg.method === 'turn/started')?.msg.params).toMatchObject({ threadId })
+    infos.push(info(native, '修订'))
+    saved.set(native, [message(value.uuid, 'user', '修订'), message('new-reply', 'assistant', '新回复')])
+    query.emit({ type: 'result', subtype: 'success', session_id: native })
+    await until(() => hasNote(h, 'turn/completed'))
+    expect(await list('listed', 1)).toMatchObject({ data: [{ id: threadId, preview: '修订' }] })
+    await reopen()
+    expect(await list('again')).toMatchObject({ data: [{ id: threadId, preview: '修订' }] })
+    const fresh = await read('current')
+    expect(fresh).toMatchObject({ thread: { id: threadId, turns: [{ id: `turn-${native}-0` }] } })
+    expect(JSON.stringify(fresh)).not.toContain('旧回复')
+    expect((await reset('stale', `turn-${threadId}-0`)).error?.code).toBe(-32602)
+    expect((await call(h, 'fork', 'thread/fork', { threadId, excludeTurns: true })).error).toBeUndefined()
+    expect(forkSession).toHaveBeenCalledWith(native, expect.objectContaining({ dir: '/work' }))
+    await call(h, 'rename', 'thread/name/set', { threadId, name: '手动标题' })
+    expect(renameSession).toHaveBeenCalledWith(native, '手动标题', { dir: '/work' })
+    await call(h, 'next', 'turn/start', { threadId, input })
+    expect(h.queries[0]?.options?.resume).toBe(native)
+    h.queries[0]!.emit({ type: 'result', subtype: 'success', session_id: native })
+    await until(() => hasNote(h, 'turn/completed'))
+    expect((await reset('cut-again', `turn-${native}-0`)).error).toBeUndefined()
+    const latest = h.bridge.nativeSessionId(threadId)
+    expect(latest).not.toBe(native)
+    infos.push(info(latest, '再次重发'))
+    await reopen()
+    expect(await list('repeated')).toMatchObject({ data: [{ id: threadId, preview: '再次重发' }] })
+    await call(h, 'delete', 'thread/delete', { threadId })
+    expect(deleteSession).toHaveBeenCalledExactlyOnceWith(latest, { dir: '/work' })
+    await reopen()
+    expect(await list('removed')).toMatchObject({ data: [] })
+    expect((await call(h, 'missing', 'thread/read', { threadId })).error?.code).toBe(-32602)
+    expect(saved.get(threadId)).toBe(original)
+  } finally {
+    h.bridge.shutdown()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+it('首轮重发无法写入映射时保留原对话，不通知客户端清空历史', async () => {
+  const stateDir = mkdtempSync(path.join(tmpdir(), 'qn-claude-binding-'))
+  const threadId = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000001'
+  const h = harness({
+    stateDir,
+    getSessionInfo: async () => ({ sessionId: threadId, cwd: '/work', summary: '原问题', lastModified: 1000 }),
+    getSessionMessages: async () => [{ uuid: 'u', message: { role: 'user', content: '原问题' } }],
+  })
+  try {
+    await h.bridge.open({})
+    const read = async (id: string) => (await call(h, id, 'thread/read', { threadId, includeTurns: true })).result
+    const original = await read('original')
+    expect(original).toMatchObject({ thread: { turns: [{ id: `turn-${threadId}-0` }] } })
+    writeFileSync(path.join(stateDir, 'claude-bindings'), 'blocked')
+    const reset = await call(h, 'cut', 'thread/revert', { threadId, beforeTurnId: `turn-${threadId}-0` })
+    expect(reset.error?.code).toBe(-32603)
+    expect(hasNote(h, 'thread/reverted')).toBe(false)
+    expect(h.bridge.nativeSessionId(threadId)).toBe(threadId)
+    expect(await read('after')).toMatchObject({ thread: { turns: [{ id: `turn-${threadId}-0` }] } })
+  } finally {
+    h.bridge.shutdown()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
 function harness(options: {
   failResolve?: boolean
   version?: string
   loadSdk?: boolean
   accountInfo?: QueryLike['accountInfo']
   listSessions?: ClaudeDeps['listSessions']
+  getSessionInfo?: ClaudeDeps['getSessionInfo']
+  renameSession?: ClaudeDeps['renameSession']
+  deleteSession?: ClaudeDeps['deleteSession']
   getSessionMessages?: ClaudeDeps['getSessionMessages']
   forkSession?: ClaudeDeps['forkSession']
   sessionReader?: ClaudeBridgeOptions['sessionReader']
@@ -220,7 +334,9 @@ function harness(options: {
       return query
     },
     listSessions: options.listSessions ?? (async () => [oldSession]),
-    getSessionInfo: async (id) => id === oldSession.sessionId ? oldSession : undefined,
+    getSessionInfo: options.getSessionInfo ?? (async (id) => id === oldSession.sessionId ? oldSession : undefined),
+    renameSession: options.renameSession,
+    deleteSession: options.deleteSession,
     forkSession: options.forkSession,
     getSessionMessages: options.getSessionMessages ?? (async () => [
       {

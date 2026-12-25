@@ -119,13 +119,19 @@ describe('停止后的继续消息', () => {
       turns: [stopped('one', 'u1'), stopped('two', 'retry')],
     }
     expect(messageRevisionModes(view, caps).get('u1')).toBe(kind === 'claude' ? 'replace' : 'revert')
-    // 已有输出说明 Claude 保存过原消息，首轮只能开启新一轮。
+    // 已有输出说明 Claude 保存过原消息，首轮无法回退。
     const replied = { ...view, items: [user('u1'), agent('a1')], turns: [stopped('one', 'u1', 'a1')] }
-    expect(messageRevisionModes(replied, caps).get('u1')).toBe(kind === 'claude' ? 'append' : 'revert')
-    expect([...messageRevisionModes(view, caps, true)]).toEqual([['u1', 'append']])
+    expect(messageRevisionModes(replied, caps).get('u1')).toBe(kind === 'claude' ? 'savedFirst' : 'revert')
+    if (kind === 'claude') {
+      const current = { ...replied, claudeFirstTurnReset: true as const }
+      expect(messageRevisionModes(current, caps).get('u1')).toBe('restart')
+      expect(messageRevisionModes({ ...current, status: 'idle', activity: 'completed', turns: [turn('one', 'u1', 'a1')] }, caps).get('u1')).toBe('restart')
+      expect(messageRevisionModes(current, caps, true).get('u1')).toBe('unavailable')
+    }
+    expect([...messageRevisionModes(view, caps, true)]).toEqual([['u1', 'unavailable']])
     expect(messageRevisionModes({ ...view, status: 'running' }, caps).size).toBe(0)
     const later = { ...view, items: [user('earlier'), ...view.items], turns: [turn('prior', 'earlier'), ...view.turns!] }
     expect(messageRevisionModes(later, caps).get('u1')).toBe('revert')
-    expect([...messageRevisionModes({ ...view, turns: undefined, items: [user('old')] }, caps)]).toEqual([['old', 'append']])
+    expect([...messageRevisionModes({ ...view, turns: undefined, items: [user('old')] }, caps)]).toEqual([['old', 'unavailable']])
   })
 })

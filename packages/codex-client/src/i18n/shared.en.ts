@@ -470,9 +470,16 @@ export default {
   '这条消息及之后的对话将被替换，已改动的文件保持不变。': 'This message and the conversation after it will be replaced. Files already changed stay as they are.',
   '未能回退到这条消息，对话没有变化，修改已保留。可打开回退菜单手动选择。':
     'Could not rewind to this message. The conversation is unchanged and your edit is kept. You can open the rewind menu to choose manually.',
-  'Claude 未保存原消息时会直接替换，否则在当前对话开启新一轮。':
-    'If Claude did not save the original message, it will be replaced. Otherwise the edited message will start a new turn in this conversation.',
-  '修改后的消息将在当前对话开启新一轮。': 'The edited message will start a new turn in this conversation.',
+  '将在当前对话中从头开始。若首轮已保存，Claude 会启用新会话。原消息和回复将从此处移除，文件保持不变。':
+    'Start over in this conversation. If the first turn was saved, Claude will start a new session. The previous messages will disappear from this view. Files stay unchanged.',
+  '仅当 Claude 未保存原消息时才能替换。无法替换时会保留修改，不会发送。':
+    'Only unsaved Claude messages can be replaced. If replacement fails, your edit will be kept and will not be sent.',
+  '当前目标的 Claude SDK 无法回退到已保存的首条消息之前。可复制修改后的内容，在新对话中发送。':
+    'The Claude SDK cannot rewind past the first saved message. You can copy your edit and send it in a new conversation.',
+  '无法回退到这条消息之前。可复制修改后的内容，在新对话中发送。':
+    'Cannot rewind past this message. You can copy your edit and send it in a new conversation.',
+  '当前终端无法自动回退。请检查终端输入框是否为空，以及 Claude Code 是否支持回退。':
+    'Automatic rewind is unavailable. Check that the terminal prompt is empty and Claude Code supports rewind.',
   '已完成': 'Completed',
   '失败': 'Failed',
   '已中断': 'Interrupted',

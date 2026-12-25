@@ -461,8 +461,11 @@ export class TerminalManager {
       }
     }
     // 桌面与手机可能都刚查到空列表。按项目、配置目录和续接 id 合并并发请求。
-    const from = req.agent?.kind === 'claude' && !req.agent.fork ? req.agent.from : undefined
     const configDir = req.agent?.runtime?.claudeConfigDir ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR
+    if (req.agent?.kind === 'claude' && req.agent.from && ctx.claudeSessionId) {
+      req = { ...req, agent: { ...req.agent, from: ctx.claudeSessionId(req.agent.from, configDir) } }
+    }
+    const from = req.agent?.kind === 'claude' && !req.agent.fork ? req.agent.from : undefined
     const resumeKey = from && JSON.stringify([prewarmPathKey(req.cwd), configDir, from])
     if (resumeKey) {
       const inFlight = this.resuming.get(resumeKey)

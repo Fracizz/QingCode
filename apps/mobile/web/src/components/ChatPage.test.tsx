@@ -1316,10 +1316,32 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => useApp.setState({ selectedAgent: 'claude', selectedThreadId: first.id, draftText: '另一条草稿',
       sessions: { 'claude:local': { ...session, agent: 'claude', key: 'claude:local', state: { threads: { [first.id]: first } } } },
     }))
+    const firstWithReply: ThreadView = { ...first,
+      items: [...first.items, { kind: 'agent', id: 'reply', text: '已执行命令', streaming: false }],
+      turns: [{ id: 'first-turn', ...stopped, itemIds: ['first', 'reply'] }],
+    }
+    const showFirst = (thread: ThreadView) => useApp.setState({ sessions: { 'claude:local': {
+      ...useApp.getState().sessions['claude:local']!, state: { threads: { [first.id]: thread } },
+    } } })
+    await act(() => showFirst(firstWithReply))
+    await act(() => continueButton()!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    expect(host.querySelector('dialog')?.textContent).toContain('当前目标的 Claude SDK 无法回退')
+    const blockedSubmit = host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!
+    expect(blockedSubmit.disabled).toBe(true)
+    sendRevision.mockClear()
+    await act(() => blockedSubmit.click())
+    expect(sendRevision).not.toHaveBeenCalled()
+    await act(() => showFirst({ ...firstWithReply, claudeFirstTurnReset: true }))
+    expect(host.querySelector('dialog')?.textContent).toContain('将在当前对话中从头开始')
+    expect(host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')?.disabled).toBe(false)
+    await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
+    expect(sendRevision).toHaveBeenCalledExactlyOnceWith('first', '拉取代码', [image], 'restart')
+    await act(() => showFirst(first))
     const firstEdit = continueButton()?.parentElement?.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')
     expect(firstEdit).toBeDefined()
     await act(() => firstEdit?.click())
-    expect(host.querySelector('dialog')?.textContent).toContain('Claude 未保存原消息时会直接替换，否则在当前对话开启新一轮。')
+    expect(host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')?.disabled).toBe(false)
+    expect(host.querySelector('dialog')?.textContent).toContain('仅当 Claude 未保存原消息时才能替换。无法替换时会保留修改，不会发送。')
     expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('拉取代码')
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenLastCalledWith('first', '拉取代码', [image], 'replace')
