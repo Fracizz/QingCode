@@ -30,7 +30,7 @@
 - TypeScript strict、ESM、两空格、单引号。分号沿用文件风格，默认省略。中文注释说明原因。纯逻辑与 I/O 分离，Vitest 单测就近放在 `*.test.ts`。
 - UI 颜色只用 `@theme` token。可输入控件外框对比度 ≥ 3:1，次要文字 ≥ 4.5:1，详见[对比度规范](docs/design/contrast.md)。
 - 电脑和手机界面的控件使用项目图标，禁止用系统或浏览器自带图标。按钮、链接和拖拽手柄沿用箭头光标，操作说明用界面内文案或应用内提示组件。详见[图标与光标规范](docs/design/ui-shell.md#图标与光标)。
-- Node 侧仅用内置模块和任务卡允许的已装依赖。禁止运行 `pnpm install`、`pnpm add`、`npm install` 或下载资源。任何 `package.json`、`pnpm-lock.yaml` 和根配置均不得修改。缺依赖时报告名称和用途，由总管处理。
+- 优先用 Node 内置模块和已装依赖，确有需要时可以新增。用 `pnpm add` 装到实际使用的包，同时提交 `package.json` 和 `pnpm-lock.yaml`，不用 `npm install`。新增前核对许可证、维护状态和安装包体积。以下情况先询问用户：含原生模块或安装脚本、明显增大安装包、需要随 server 部署到目标机、许可证有限制，以及升级 Electron 等核心依赖或修改根配置。
 - 旧项目 `D:\code\qingcode` 只读。禁止执行 `git commit`、`git push`、`git checkout`、`git stash`，由总管审查后提交。
 
 - 提交时禁止给 Claude、Cursor、Codex 添加 `Co-authored-by` 署名，保留真实协作者。新克隆在仓库根运行 `git config --local core.hooksPath .githooks` 启用提交消息过滤。
@@ -46,4 +46,4 @@
 | 全仓回归 | `pnpm check` 运行各包类型检查和 Vitest。 |
 | 平台验收 | 手机 Web 构建用 `pnpm --filter @qn/mobile build:web`。原生改动见 [Android 测试说明](apps/mobile/android/tests/README.md)，Windows 目标见 [Windows 验收说明](docs/windows-acceptance.md)。 |
 
-交付时列出改动文件、实现要点、验证命令及结果、未完成项与假设，以及需总管处理的依赖或跨包接口问题。
+交付时列出改动文件、实现要点、验证命令及结果、未完成项与假设，以及新增的依赖及理由、需总管处理的跨包接口问题。

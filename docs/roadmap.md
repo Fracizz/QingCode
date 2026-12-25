@@ -80,7 +80,7 @@ Agent 交互使用厂商官方公开且适用于当前场景的能力。Claude �
 - 纯逻辑（porcelain 解析、路径与链接解析、diff 处理）与 I/O 分离，纯函数配 Vitest 单测。
 - 单帧上限 16 MiB（mvp.md §4）：读文件限量加分段，二进制不走文本通道。
 - 路径一律绝对路径；相对路径由客户端按会话 cwd 或项目根解析后再请求。
-- server 侧只用 Node 内置模块；Git 直接调用 `git` CLI，缺 git 时返回 `git_missing`。
+- server 侧优先用 Node 内置模块，新增依赖须能随 server 部署到各平台目标机；Git 直接调用 `git` CLI，缺 git 时返回 `git_missing`。
 
 ## 5. 已定决策
 
