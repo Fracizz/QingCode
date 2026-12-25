@@ -224,6 +224,20 @@ const named = (name: string, seq: number) =>
   member({ id: NODE_A, kind: 'node', name, seq, fingerprint: FP_A, routes: [{ host: 'a.example', port: 443 }] })
 const pcNow = () => useApp.getState().connections.find((item) => item.id === 'pc')!
 
+it('账户节点同步 SSH 连接名，手动设备名随下一次名单刷新生效', async () => {
+  const node = { id: NODE_A, kind: 'node' as const, fingerprint: FP_A, routes: [{ host: 'a.example', port: 443 }] }
+  const nameSource = { sshDesktopId: '3'.repeat(32) }
+  statements = [phone, member({ ...node, name: '编译机', nameSource })]
+  await joinAccount(link)
+  expect(connection(NODE_A).name).toBe('编译机')
+  statements = [phone, member({ ...node, name: '编译机二号', seq: 2, nameSource })]
+  await syncRoster(connection(NODE_A), true)
+  expect(connection(NODE_A).name).toBe('编译机二号')
+  statements = [phone, member({ ...node, name: '手动设备名', seq: 3, nameSource: 'manual' })]
+  await syncRoster(connection(NODE_A), true)
+  expect(connection(NODE_A).name).toBe('手动设备名')
+})
+
 it('配对的电脑与它的账户节点对应起来，改名后跟随，单独改过的名称保留', async () => {
   const pc = pairedPc('p1')
   statements = [phone, named('PC', 1), nodeB]

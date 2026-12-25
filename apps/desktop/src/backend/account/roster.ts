@@ -26,11 +26,17 @@ export function signMember(
   })
 }
 
+/** 旧版只有手动改名会重新签发成员声明，初次登记的 seq 等于 addedAt。 */
+export function hasManualName(member: AccountMember): boolean {
+  return member.nameSource === 'manual' || (member.nameSource === undefined && member.seq !== member.addedAt)
+}
+
 export function renameMember(
   privateKey: string, publicKey: string, member: AccountMember, name: string, now: number,
+  nameSource: AccountMember['nameSource'] = 'manual',
 ): AccountStatement {
   return signAccountStatement(privateKey, {
-    v: 1, account: accountIdOf(publicKey), type: 'member', member: { ...member, name, seq: nextAccountSeq(member.seq, now) },
+    v: 1, account: accountIdOf(publicKey), type: 'member', member: { ...member, name, nameSource, seq: nextAccountSeq(member.seq, now) },
   })
 }
 

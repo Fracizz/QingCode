@@ -187,7 +187,7 @@ it('切换条点一下就换机器并留在列表页，点当前机器不重连'
   await act(() => { useApp.setState({ activate }); root.render(<MachineSwitcher />) })
   const chips = [...host.querySelectorAll('button')]
   expect(chips.map((chip) => [chip.textContent, chip.getAttribute('aria-pressed')]))
-    .toEqual([['工作电脑', 'false'], ['开发机经 Hub', 'true'], ['家里的 Mac', 'false']])
+    .toEqual([['工作电脑', 'false'], ['开发机Hub', 'true'], ['家里的 Mac', 'false']])
   await act(() => chips[1]!.click())
   expect(activate).not.toHaveBeenCalled()
   await act(() => chips[0]!.click())
@@ -210,7 +210,7 @@ it('同一台电脑的配对和账户连接合成一台，优先走配对，连�
   useApp.setState({ activate, connections: [paired, work, server], connectionStatus: { p: 'online', [work.id]: 'online', [server.id]: 'online' } })
   await act(() => root.render(<MachineSwitcher />))
   const chips = () => [...host.querySelectorAll('nav button')] as HTMLButtonElement[]
-  expect(chips().map((item) => item.textContent)).toEqual(['工作电脑', '开发机经 Hub'])
+  expect(chips().map((item) => item.textContent)).toEqual(['工作电脑', '开发机Hub'])
   await act(() => chips()[0]!.click())
   expect(activate).toHaveBeenLastCalledWith('p', 'workspace', { restore: false })
   await act(() => useApp.setState({ connectionStatus: { p: 'offline', [work.id]: 'online' } }))
@@ -243,7 +243,7 @@ it('电脑没有告知对应节点时，切换条标出配对的那条', async (
   const { accountNode: _node, ...paired } = { ...work, id: 'p' }
   useApp.setState({ connections: [paired, work, server] })
   await act(() => root.render(<MachineSwitcher />))
-  expect(Array.from(host.querySelectorAll('nav button')).map((item) => item.textContent)).toEqual(['工作电脑（配对）', '工作电脑', '开发机经 Hub'])
+  expect(Array.from(host.querySelectorAll('nav button')).map((item) => item.textContent)).toEqual(['工作电脑（配对）', '工作电脑', '开发机Hub'])
 })
 
 it('切换栏写明当前设备的状态，其他设备的状态留给读屏', async () => {
@@ -269,7 +269,7 @@ it('放不下时才出现「全部设备」，点选后切换并关闭弹层', a
     await act(() => host.querySelector('.qn-machine-tabs')!.dispatchEvent(new Event('scroll')))
     await act(() => host.querySelector<HTMLButtonElement>('.qn-machine-all')!.click())
     const options = [...document.querySelectorAll<HTMLButtonElement>('dialog .qn-project-filter-option')]
-    expect(options.map((item) => item.textContent)).toEqual(['工作电脑在线', '开发机经 Hub', '家里的 Mac离线'])
+    expect(options.map((item) => item.textContent)).toEqual(['工作电脑在线', '开发机Hub', '家里的 Mac离线'])
     await act(() => options[0]!.click())
     expect(activate).toHaveBeenCalledWith(work.id, 'workspace', { restore: false })
     expect(document.querySelector('dialog')).toBeNull()

@@ -227,9 +227,15 @@ export async function readSavedTargetIds(userData: string): Promise<Set<string> 
   return ids
 }
 
+const nameListeners = new Set<(userData: string) => void>()
+
+export function onSshNameChanged(listener: (userData: string) => void): () => void {
+  nameListeners.add(listener)
+  return () => { nameListeners.delete(listener) }
+}
+
 export function writeTargets(userData: string, targets: readonly Target[]): Promise<void> {
-  const file = join(userData, TARGETS_FILE)
-  return withFileMutation(file, () => writeFileAtomically(file, serializeTargets(targets)))
+  return withTargetMutation(userData, (_current, write) => write(targets))
 }
 
 export function withTargetMutation<T>(
@@ -237,6 +243,14 @@ export function withTargetMutation<T>(
   mutate: (current: readonly Target[], write: (next: readonly Target[]) => Promise<void>) => Promise<T>,
 ): Promise<T> {
   const file = join(userData, TARGETS_FILE)
-  return withFileMutation(file, async () =>
-    mutate(await readTargets(userData), (next) => writeFileAtomically(file, serializeTargets(next))))
+  return withFileMutation(file, async () => {
+    const current = await readTargets(userData)
+    return mutate(current, async (next) => {
+      await writeFileAtomically(file, serializeTargets(next))
+      const names = new Map(current.filter((target) => target.kind === 'ssh').map((target) => [target.id, target.name]))
+      if (next.some((target) => target.kind === 'ssh' && names.has(target.id) && names.get(target.id) !== target.name)) {
+        for (const listener of nameListeners) listener(userData)
+      }
+    })
+  })
 }

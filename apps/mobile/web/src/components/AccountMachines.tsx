@@ -228,7 +228,7 @@ function useMachineSwitch(device: Device) {
   const failed = repair || versionError
   const tone: MachineView['tone'] = failed ? 'danger' : connected ? 'ok' : connecting ? 'warn' : probe === 'online' ? 'ok' : 'muted'
   const label = repair ? t('登录失败') : versionError ? t('版本不兼容')
-    : route ? (route === 'hub' ? t('经 Hub') : t('直连'))
+    : route ? (route === 'hub' ? 'Hub' : t('直连'))
       : connecting ? t('连接中…')
         : current ? t('未连接')
           : probe === 'online' ? t('在线')

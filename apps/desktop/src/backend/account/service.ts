@@ -7,9 +7,10 @@ import { RouterError } from '../router'
 import { setSharedProjectCheck } from '../scheduleProjects'
 import { mobileDirectory, onMobileSettingsWritten } from '../mobile/settings'
 import { onAppSettingsWritten } from '../settings/settingsStore'
+import { onSshNameChanged } from '../targetStore'
 import { autoTargetId, fingerprintOf, reconcileAutoTargets } from './autoTargets'
 import { AccountCore, type Account, type AccountDeps } from './core'
-import { AccountMembers } from './members'
+import { AccountMembers, machineName } from './members'
 import { availableProjects } from './projectMerge'
 import { ProjectSync, type ProjectChoice } from './projectSync'
 import { statementsDigest } from './roster'
@@ -50,6 +51,12 @@ export class AccountService {
   start(): void {
     this.disposers.push(
       this.deps.router.onEmit((name, payload) => this.onEvent(name, payload)),
+      onSshNameChanged((userData) => {
+        if (userData === this.deps.userData) this.background(async () => {
+          await this.serial(() => this.members.syncSshNames())
+          await this.publish()
+        })
+      }),
       onProjectsWritten((userData) => {
         if (userData === this.deps.userData) this.background(async () => {
           await this.projects.localChanged()
@@ -67,7 +74,10 @@ export class AccountService {
     this.timer = setInterval(() => this.background(() => this.refresh()), this.interval)
     this.timer.unref?.()
     this.background(async () => {
-      if (await this.core.current()) await this.projects.guard()
+      if (await this.core.current()) {
+        await this.projects.guard()
+        await this.serial(() => this.members.syncSshNames())
+      }
       await this.reconcile()
     })
     // 上次可能在解除配对前就退出了。
@@ -135,7 +145,7 @@ export class AccountService {
         ? (this.syncer.links.get(member.id) ?? []).filter((link) => link.memberId !== keys.member.id) : []
       if (route !== null) links.unshift({ memberId: keys.member.id, via: route })
       return {
-        memberId: member.id, name: member.name, local, addedAt: member.addedAt,
+        memberId: member.id, name: machineName(member, targetId ? byId.get(targetId) : undefined), local, addedAt: member.addedAt,
         online, links,
         ...(member.platform ? { platform: member.platform } : {}),
         ...(targetId ? { targetId } : {}),
@@ -426,6 +436,7 @@ export class AccountService {
     await this.syncer.rosterAll()
     await this.claimKey()
     await this.dropRevokedPhones()
+    await this.serial(() => this.members.syncSshNames())
     await this.reconcile()
     await Promise.allSettled([...this.ready].flatMap((id) => [this.projects.sync(id), this.syncer.pushPrefs(id)]))
     await this.publish()

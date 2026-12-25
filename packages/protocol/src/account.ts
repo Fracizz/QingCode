@@ -8,6 +8,8 @@ export type AccountMember = {
   id: string
   kind: AccountMemberKind
   name: string
+  /** SSH 节点由登记它的电脑同步连接名，手动改名后停止跟随。旧声明没有此字段。 */
+  nameSource?: 'manual' | { sshDesktopId: string }
   /** 单调递增，同一 id 取最大值。使用毫秒时间戳，并保证大于该成员上一条声明 */
   seq: number
   addedAt: number
@@ -85,8 +87,15 @@ export function parseAccountMember(value: unknown): AccountMember | null {
   if (parsedRoutes === null) return null
   if (platform !== undefined && !isText(platform, 32)) return null
   if (desktopId !== undefined && !isAccountMemberId(desktopId)) return null
+  let nameSource: AccountMember['nameSource']
+  if (value.nameSource === 'manual') nameSource = 'manual'
+  else if (value.nameSource !== undefined) {
+    if (kind !== 'node' || !isRecord(value.nameSource) || !isAccountMemberId(value.nameSource.sshDesktopId)) return null
+    nameSource = { sshDesktopId: value.nameSource.sshDesktopId }
+  }
   return {
     id, kind, name, seq, addedAt,
+    ...(nameSource ? { nameSource } : {}),
     ...(publicKey !== undefined ? { publicKey } : {}),
     ...(fingerprint !== undefined ? { fingerprint } : {}),
     ...(parsedRoutes !== undefined ? { routes: parsedRoutes } : {}),

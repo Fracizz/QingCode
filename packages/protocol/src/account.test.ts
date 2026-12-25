@@ -25,12 +25,19 @@ describe('账户声明', () => {
     expect(parseStatementBody(revoke(phoneId, 3).payload)).toEqual({ v: 1, account, type: 'revoke', id: phoneId, seq: 3 })
   })
 
+  it('保留 SSH 名称来源和手动改名标记', () => {
+    for (const nameSource of ['manual' as const, { sshDesktopId: '3'.repeat(32) }]) {
+      expect(parseStatementBody(member({ ...node, nameSource }).payload)).toMatchObject({ member: { nameSource } })
+    }
+  })
+
   it.each([
     ['root 不是可声明的成员', { ...phone, id: 'root' }],
     ['客户端必须带公钥', { ...phone, publicKey: undefined }],
     ['节点必须带指纹', { ...node, fingerprint: undefined }],
     ['指纹需小写十六进制', { ...node, fingerprint: 'F'.repeat(64) }],
     ['名称不能带控制字符', { ...phone, name: 'a\nb' }],
+    ['SSH 名称来源必须是有效的电脑成员 ID', { ...node, nameSource: { sshDesktopId: 'root' } }],
     ['seq 需为非负整数', { ...phone, seq: 1.5 }],
     ['端口越界', { ...node, routes: [{ host: 'x', port: 70000 }] }],
   ])('拒绝：%s', (_title, value) => {

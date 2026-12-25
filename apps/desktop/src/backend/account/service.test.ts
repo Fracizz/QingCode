@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { accountLoginMessage, type AccountStatement, type NodeEnableParams, type NodeProject, type NodeStatus } from '@qn/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  accountIdOf, decodeRecoveryCode, generateAccountKeyPair, verifyAccountSignature,
+  accountIdOf, decodeRecoveryCode, generateAccountKeyPair, signAccountStatement, verifyAccountSignature,
 } from '../../../../../packages/server/src/account/crypto'
 import { applyProjectOps } from '../../../../../packages/server/src/account/projects'
 import type { DirectTarget, HubDevice, Project, SshTarget, Target } from '../../shared/backendApi'
@@ -19,6 +19,7 @@ import { NodeRequestError, type NodeHttp } from './nodeClient'
 import { mergeAccount } from './roster'
 import { DEFAULT_MOBILE_SETTINGS, mobileDirectory, writeSettings } from '../mobile/settings'
 import { AccountService } from './service'
+import { AccountStore } from './store'
 
 // 密文与明文不同即可，同时核对账户密钥要求安全存储。
 const cipher: SecretCipher = {
@@ -314,13 +315,19 @@ class Desktop {
     await this.service.idle()
   }
 
-  async ssh(id: string, machine: Machine): Promise<void> {
+  async ssh(id: string, machine: Machine, name = machine.hostname): Promise<void> {
     this.admin.set(id, machine)
     const target: SshTarget = {
-      id, kind: 'ssh', name: machine.hostname, host: machine.hostname, port: 22, username: 'u', auth: { kind: 'agent' },
+      id, kind: 'ssh', name, host: machine.hostname, port: 22, username: 'u', auth: { kind: 'agent' },
     }
     await writeTargets(this.userData, [...await readTargets(this.userData), target])
     this.connect(id)
+    await this.service.idle()
+  }
+
+  async renameSsh(id: string, name: string): Promise<void> {
+    await withTargetMutation(this.userData, (targets, write) =>
+      write(targets.map((target) => target.id === id ? { ...target, name } : target)))
     await this.service.idle()
   }
 
@@ -441,6 +448,80 @@ describe('账户服务', () => {
     await desktop.service.idle()
     expect(server.prefs).toMatchObject({ terminalEnabled: true })
     expect(desktop.local.prefs).toMatchObject({ terminalEnabled: true })
+  })
+
+  it('SSH 加入前后同名，连接改名同步到手机名单，手动设备名优先且重启后保留', async () => {
+    const { world, desktop } = await office()
+    const server = world.machine('localhost')
+    await desktop.ssh('ssh-1', server, '构建机')
+    expect((await desktop.service.status()).candidates[0]?.name).toBe('构建机')
+    const added = await desktop.service.addMachine('ssh-1')
+    await desktop.service.idle()
+    const machine = added.machines.find((item) => item.targetId === 'ssh-1')!
+    expect(machine.name).toBe('构建机')
+    const rosterName = () => mergeAccount(server.config!.accountPublicKey, server.statements).roster.members
+      .find((item) => item.id === machine.memberId)?.name
+    expect(rosterName()).toBe('构建机')
+    await desktop.renameSsh('ssh-1', '构建机二号')
+    expect(rosterName()).toBe('构建机二号')
+    await desktop.renameSsh('ssh-1', '构建机三号')
+    expect(rosterName()).toBe('构建机三号')
+    await desktop.service.rename(machine.memberId, '自定义设备名')
+    await desktop.service.idle()
+    await desktop.renameSsh('ssh-1', '新连接名')
+    await desktop.restart()
+    expect((await desktop.service.status()).machines.find((item) => !item.local)?.name).toBe('自定义设备名')
+    expect(rosterName()).toBe('自定义设备名')
+    expect((await readTargets(desktop.userData)).find((item) => item.id === 'ssh-1')?.name).toBe('新连接名')
+  })
+
+  it.each([false, true])('旧名单启动时只修正默认主机名，旧版已手动改名=%s', async (manual) => {
+    const { world, desktop } = await office()
+    const server = world.machine('localhost')
+    await desktop.ssh('ssh-1', server, '构建机')
+    await desktop.service.addMachine('ssh-1')
+    await desktop.service.idle()
+    desktop.service.dispose()
+    const store = new AccountStore(desktop.userData, cipher)
+    const keys = (await store.readKeys())!
+    const memberId = server.config!.memberId
+    const { roster } = mergeAccount(keys.publicKey, server.statements)
+    const { nameSource: _source, ...node } = roster.members.find((item) => item.id === memberId)!
+    const legacy = signAccountStatement(keys.privateKey!, {
+      v: 1, account: accountIdOf(keys.publicKey), type: 'member',
+      member: { ...node, name: manual ? '旧设备名' : server.hostname, seq: node.addedAt + Number(manual) },
+    })
+    const state = await store.updateState((draft) => {
+      draft.statements = draft.statements.map((item) => JSON.parse(item.payload).member?.id === memberId ? legacy : item)
+    })
+    server.statements = desktop.local.statements = state.statements
+    await desktop.restart()
+    const expected = manual ? '旧设备名' : '构建机'
+    expect((await desktop.service.status()).machines.find((item) => !item.local)?.name).toBe(expected)
+    expect(mergeAccount(keys.publicKey, server.statements).roster.members.find((item) => item.id === memberId)?.name).toBe(expected)
+  })
+
+  it('同一台机器在不同电脑上可用不同的 SSH 名称，另一台电脑手动改名后两端都沿用', async () => {
+    const { world, desktop, laptop } = await joined()
+    const server = world.machine('localhost')
+    await desktop.ssh('ssh-1', server, '编译机')
+    await desktop.service.addMachine('ssh-1')
+    await desktop.service.idle()
+    await laptop.service.refresh()
+    await laptop.service.idle()
+    expect((await laptop.autoTargets()).map((item) => item.name)).toContain('编译机')
+    await laptop.ssh('ssh-2', server, '笔记本上的连接')
+    const node = (await laptop.service.status()).machines.find((item) => item.targetId === 'ssh-2')!
+    expect(node.name).toBe('笔记本上的连接')
+    await desktop.service.refresh()
+    expect((await desktop.service.status()).machines.find((item) => item.memberId === node.memberId)?.name).toBe('编译机')
+    await laptop.service.rename(node.memberId, '统一设备名')
+    await laptop.service.idle()
+    await desktop.service.refresh()
+    await desktop.renameSsh('ssh-1', '其他名称')
+    for (const client of [desktop, laptop]) {
+      expect((await client.service.status()).machines.find((item) => item.memberId === node.memberId)?.name).toBe('统一设备名')
+    }
   })
 
   it('加入链接单次有效且会过期', async () => {

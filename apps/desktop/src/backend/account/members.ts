@@ -6,7 +6,7 @@ import {
   type AccountEnrollRequest, type AccountEnrollResult, type AccountInvite, type AccountKeyRequest, type AccountKeyResult, type AccountMember,
   type AccountStatement, type NodeEnableParams, type NodeStatus,
 } from '@qn/protocol'
-import type { AccountAutoCreateResult, AccountInviteInfo } from '../../shared/backendApi'
+import type { AccountAutoCreateResult, AccountInviteInfo, Target } from '../../shared/backendApi'
 import { RouterError } from '../router'
 import {
   accountIdOf, accountPublicKeyOf, decodeRecoveryCode, encodeRecoveryCode, generateAccountKeyPair,
@@ -14,7 +14,7 @@ import {
 } from '../../../../../packages/server/src/account/crypto'
 import { KEY_PENDING_MESSAGE, type Account, type AccountCore, type AccountHubAccess } from './core'
 import { nodeEnroll, nodeProbe } from './nodeClient'
-import { mergeAccount, renameMember, signMember, signRevoke } from './roster'
+import { hasManualName, mergeAccount, renameMember, signMember, signRevoke } from './roster'
 import type { AccountKeys } from './store'
 import type { AccountSync } from './sync'
 
@@ -26,6 +26,10 @@ type Prepared = { fingerprint: string; hostname: string; platform: string }
 
 const displayName = (value: string): string =>
   value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, ACCOUNT_MAX_NAME_LENGTH) || 'QingCode'
+
+export function machineName(member: AccountMember, target: Target | undefined): string {
+  return target?.kind === 'ssh' && target.name.trim() && !hasManualName(member) ? displayName(target.name) : member.name
+}
 
 const digestOf = (value: string) => createHash('sha256').update(value).digest()
 
@@ -314,7 +318,7 @@ export class AccountMembers {
   }
 
   /** 用本机的 Hub 登录为机器登记设备，只把设备密钥交给目标机。 */
-  async enableNode(targetId: string, autostart: boolean): Promise<void> {
+  private async enableNode(targetId: string, autostart: boolean, sshName?: string): Promise<void> {
     const { core } = this
     const account = await core.requireKey()
     const status = await this.status(targetId)
@@ -327,6 +331,7 @@ export class AccountMembers {
     }
     const { hub, address } = await this.hubAccount()
     const prepared = await this.prepare(targetId)
+    // Hub 的独立设备列表仍用系统主机名，连接别名仅在账户内同步。
     const { device, secret } = await hub.registerNode({
       name: displayName(prepared.hostname), fingerprint: prepared.fingerprint,
     })
@@ -335,9 +340,11 @@ export class AccountMembers {
     let statement: AccountStatement
     try {
       memberId = newAccountMemberId()
-      statement = this.nodeStatement(account, memberId, prepared, device, targetId === 'local' ? account.keys.member.id : undefined)
+      const node = this.nodeStatement(account, memberId, prepared, device,
+        targetId === 'local' ? account.keys.member.id : undefined, sshName)
+      statement = node.statement
       const params: NodeEnableParams = {
-        accountPublicKey: account.keys.publicKey, memberId, name: displayName(prepared.hostname), hub: address,
+        accountPublicKey: account.keys.publicKey, memberId, name: node.name, hub: address,
         device: { id: device.id, host: device.host, port: device.port }, secret,
         statements: mergeAccount(account.keys.publicKey, account.state.statements, [statement]).statements,
         autostart,
@@ -358,14 +365,20 @@ export class AccountMembers {
   private nodeStatement(
     account: Account & { privateKey: string }, memberId: string, prepared: Prepared,
     route: { host: string; port: number }, desktopId: string | undefined,
-  ): AccountStatement {
-    return signMember(account.privateKey, account.keys.publicKey, {
-      // 同一台机器重新加入时沿用改过的名称。
-      id: memberId, kind: 'node', name: this.sameMachine(account, prepared.fingerprint).at(-1)?.name ?? displayName(prepared.hostname),
+    sshName?: string,
+  ): { name: string; statement: AccountStatement } {
+    // 同一台机器重新加入时，手动设备名及其优先级一起保留。
+    const previous = this.sameMachine(account, prepared.fingerprint).at(-1)
+    const manual = previous && hasManualName(previous)
+    const name = manual ? previous.name : displayName(sshName?.trim() || previous?.name || prepared.hostname)
+    const nameSource = manual ? 'manual' : sshName ? { sshDesktopId: account.keys.member.id } : undefined
+    const statement = signMember(account.privateKey, account.keys.publicKey, {
+      id: memberId, kind: 'node', name, ...(nameSource ? { nameSource } : {}),
       fingerprint: prepared.fingerprint,
       routes: [{ host: route.host, port: route.port }], platform: prepared.platform.slice(0, 32),
       ...(desktopId ? { desktopId } : {}),
     }, this.core.deps.now())
+    return { name, statement }
   }
 
   private sameMachine(account: Account, fingerprint: string): AccountMember[] {
@@ -468,7 +481,7 @@ export class AccountMembers {
         registered = { hub, deviceId: device.id, memberId: nodeId, fingerprint: request.node.fingerprint }
         statements.push(this.nodeStatement(signer, nodeId, {
           fingerprint: request.node.fingerprint, hostname: request.node.name, platform: request.node.platform,
-        }, device, memberId), ...this.replaced(signer, request.node.fingerprint))
+        }, device, memberId).statement, ...this.replaced(signer, request.node.fingerprint))
         node = { memberId: nodeId, hub: address, device: { id: device.id, host: device.host, port: device.port }, secret }
       }
       const result: AccountEnrollResult = {
@@ -590,8 +603,36 @@ export class AccountMembers {
     const target = (await this.core.targets()).find((item) => item.id === targetId)
     if (!target) throw new RouterError('not_found', '目标不存在')
     if (target.kind === 'direct') throw new RouterError('invalid_params', '请用本机或 SSH 连接把设备加入账户')
-    await this.enableNode(targetId, autostart)
+    await this.enableNode(targetId, autostart, target.kind === 'ssh' ? target.name : undefined)
     this.core.onRosterChanged()
+  }
+
+  /** 只有登记这台服务器的电脑可把 SSH 名称写入名单，避免多台电脑的别名互相覆盖。 */
+  async syncSshNames(): Promise<void> {
+    const { core } = this
+    const account = await core.current()
+    if (!account?.keys.privateKey) return
+    const { keys, state, roster } = account
+    const targets = new Map((await core.targets()).map((target) => [target.id, target]))
+    const sshTargets = new Map<string, Target>()
+    for (const [id, node] of Object.entries(state.targets)) {
+      const target = targets.get(id)
+      if (target?.kind === 'ssh' && !sshTargets.has(node)) sshTargets.set(node, target)
+    }
+    const changes: AccountStatement[] = []
+    for (const member of roster.members) {
+      if (member.kind !== 'node' || member.desktopId || member.id === state.localNodeId) continue
+      const name = machineName(member, sshTargets.get(member.id))
+      if (name === member.name) continue
+      // 旧声明未记录名称来源，依据本机是否保存了 Hub 登记信息判断。
+      const source = member.nameSource
+      if (source === 'manual' || (source ? source.sshDesktopId !== keys.member.id : !state.devices[member.id])) continue
+      // 自动改名只递增一位，避免升级时用当前时间盖过其他电脑尚未同步的手动改名。
+      changes.push(renameMember(account.keys.privateKey, keys.publicKey, member, name, member.seq + 1, { sshDesktopId: keys.member.id }))
+    }
+    if (!changes.length) return
+    await this.saveStatements(changes)
+    core.onRosterChanged()
   }
 
   /** 重新签发成员声明，新名称随名单同步到各处。电脑在名单里有客户端和节点两个身份，一起改。 */
@@ -601,7 +642,8 @@ export class AccountMembers {
     const member = core.member(account, memberId)
     if (!member) throw new RouterError('not_found', '账户中没有这个成员')
     const next = displayName(name)
-    const changed = core.deviceMembers(account, member).filter((item) => item.name !== next)
+    const changed = core.deviceMembers(account, member).filter((item) => item.name !== next ||
+      (item.kind === 'node' && !hasManualName(item)))
     if (!changed.length) return
     await this.saveStatements(changed.map((item) =>
       renameMember(account.privateKey, account.keys.publicKey, item, next, core.deps.now())))
