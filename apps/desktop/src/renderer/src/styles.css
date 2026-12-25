@@ -113,10 +113,11 @@
 
 :root {
   color-scheme: dark;
-  /* 浮层子树内重定向的 hover/active/border，见 .qn-surface-float。 */
+  /* 浮层子树内重定向的 hover/active/border/muted，见 .qn-surface-float。 */
   --qn-float-hover: #333333;
   --qn-float-active: #383838;
   --qn-float-border: #454545;
+  --qn-float-muted: var(--color-qn-muted);
   --qn-card-shadow: 0 1px 2px rgb(0 0 0 / 0.24), 0 4px 14px rgb(0 0 0 / 0.14);
   /* 用量图表与额度、统计卡片同底。 */
   --qn-usage-surface: var(--color-qn-inset);
@@ -218,11 +219,13 @@
  */
 /* 灰色（护眼）：中性灰低对比底色（去掉 GitHub Dark Dimmed 的蓝色偏色，亮度按原值保持），正文不用纯白、彩色降饱和，长时间看不刺眼。 */
 html[data-theme="gray"] {
-  --color-qn-chrome: #1e1e1e;
+  --color-qn-chrome: #222222;
   --color-qn-bg: #262626;
-  --color-qn-sidebar: #1e1e1e;
+  --color-qn-sidebar: #222222;
   --color-qn-panel: #2d2d2d;
   --color-qn-card: #2f2f2f;
+  /* 灰色卡片底较亮，分隔线多混一点正文色才够 1.4:1。 */
+  --color-qn-card-divider: color-mix(in srgb, var(--color-qn-text) 14%, var(--color-qn-card));
   --color-qn-elevated: #323232;
   --color-qn-float: #323232;
   --color-qn-hover: #323232;
@@ -234,13 +237,14 @@ html[data-theme="gray"] {
   --color-qn-border: #434343;
   --color-qn-border-strong: #525252;
   --color-qn-outline: #808080;
-  --color-qn-outline-hover: #959595;
+  /* 焦点轮廓会压在分段控件的选中填充上，需 ≥ 3:1。 */
+  --color-qn-outline-hover: #a4a4a4;
   --color-qn-composer: #323232;
   --color-qn-composer-control: #494949;
   --color-qn-text: #d7d7d7;
   --color-qn-prose: #cfcfcf;
-  --color-qn-bubble: #3c3c3c;
-  --color-qn-muted: #a4a4a4;
+  --color-qn-bubble: #3b3b3b;
+  --color-qn-muted: #a6a6a6;
   --color-qn-dim: #949494;
   --color-qn-brand: #5fd0b8;
   --color-qn-accent: #539bf5;
@@ -249,7 +253,12 @@ html[data-theme="gray"] {
   --color-qn-field: #222222;
   --qn-float-hover: #3b3b3b;
   --qn-float-active: #424242;
+  /* 浮层的悬停和按下填充较亮，次要文字提亮一档以保持 4.5:1。 */
+  --qn-float-muted: #b0b0b0;
   --qn-float-border: #4b4b4b;
+  /* 灰色的开关轨道较亮，滑块提亮后悬停时仍有 3:1。 */
+  --qn-switch-thumb-off: #b0b0b0;
+  --qn-switch-thumb-on: #ececec;
   --qn-scrollbar: #4b4b4b;
   --qn-strong: #ececec;
   --qn-selection: #2e4c73;
@@ -791,7 +800,7 @@ button:disabled {
 
   /*
    * 浮层表面（菜单、弹出面板、提示、斜杠菜单、划词工具条、Toast）：浮在正文之上，必须和下面的内容拉开层次。
-   * 用独立底色与投影分层，子树内重定向 hover/active/border，以便行的状态在浮层上仍然清楚。
+   * 用独立底色与投影分层，子树内重定向 hover/active/border/muted，以便行的状态在浮层上仍然清楚。
    */
   .qn-surface-float {
     border-radius: var(--radius-xl);
@@ -801,6 +810,7 @@ button:disabled {
     --color-qn-hover: var(--qn-float-hover);
     --color-qn-active: var(--qn-float-active);
     --color-qn-border: var(--qn-float-border);
+    --color-qn-muted: var(--qn-float-muted);
   }
 
   /* 对话浮层更贴近锚点，用更短的投影。 */
