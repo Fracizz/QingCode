@@ -1,5 +1,5 @@
 import { getLocale, t } from '@qn/codex-client'
-import { RefreshCw, Unlink } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { callDevice } from '../client'
 import { formatConnectionAddress, normalizeFingerprint, parsePairingLink } from '../link'
@@ -37,6 +37,15 @@ type HubRow = { device: HubDevice; connection?: Connection; active?: Connection;
 function sortRows(rows: HubRow[]): HubRow[] {
   const rank = (row: HubRow) => row.active ? 0 : row.reachable ? 1 : 2
   return [...rows].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? b.device.lastSeenAt - a.device.lastSeenAt : 0))
+}
+
+/** 今年内省去年份，窄屏上状态和传输量仍能排在一行。 */
+function lastSeenLabel(at: number): string {
+  const date = new Date(at)
+  return date.toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN', {
+    ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
 }
 
 export function HubConnections({ onClose }: { onClose: () => void }) {
@@ -193,7 +202,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                             {!sharedUser && device.user && <span>@{device.user}</span>}
                             {!reachable && device.lastSeenAt > 0
                               ? <span>{t('最近在线 {time}', {
-                                time: new Date(device.lastSeenAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN', { dateStyle: 'short', timeStyle: 'short' }),
+                                time: lastSeenLabel(device.lastSeenAt),
                               })}</span>
                               : null}
                             {device.bytes > 0 && <span>{t('已传输 {size}', { size: formatBytes(device.bytes) })}</span>}
@@ -217,9 +226,9 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                             onClose()
                           }, t('保存连接失败'))
                         }}>{!connection ? t('配对') : viaHub ? t('查看主机') : active ? t('改用 Hub') : t('连接')}</Button>}
-                        <Button variant="ghost" className="qn-hub-icon text-qn-muted" disabled={pending} aria-expanded={confirmRevoke === device.id}
+                        <Button variant="ghost" className="qn-hub-action qn-hub-revoke" disabled={pending} aria-expanded={confirmRevoke === device.id}
                           aria-label={t('撤销 {name} 的 Hub 共享', { name })} onClick={() => setConfirmRevoke(confirmRevoke === device.id ? null : device.id)}>
-                          <Unlink size={18} strokeWidth={1.75} aria-hidden />
+                          {t('撤销共享')}
                         </Button>
                       </div>
                       {confirmRevoke === device.id && (

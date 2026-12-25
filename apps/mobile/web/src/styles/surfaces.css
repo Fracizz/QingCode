@@ -314,18 +314,35 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 60px;
-  padding: 7px 4px 7px 12px;
+  min-height: 56px;
+  padding: 6px 4px 6px 12px;
 }
 
 .qn-hub-row .qn-connection-status { margin-top: 2px; }
 
+/* 可见部分收成小胶囊，触控高度仍为 44px。 */
 .qn-hub-action {
+  position: relative;
   flex-shrink: 0;
-  min-height: 44px;
-  min-width: 60px;
-  padding-inline: 12px;
+  min-height: 32px;
+  min-width: 52px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 13px;
 }
+
+.qn-hub-action::before {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+
+.qn-hub-revoke {
+  padding-inline: 8px;
+  color: var(--color-qn-muted);
+}
+
+.qn-hub-revoke[aria-expanded="true"] { color: var(--color-qn-danger); }
 
 /* 每行都有的操作用浅青底，不与页面唯一的主按钮抢眼。 */
 .qn-hub-action[data-accent] {

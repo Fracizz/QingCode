@@ -128,7 +128,8 @@
   box-shadow: 0 8px 30px var(--qn-composer-shadow-focus);
 }
 
-.qn-composer .qn-textarea {
+/* 从输入框打开的弹层在 DOM 里也属于输入框，其中的表单字段要排除，否则会丢掉外框和底色。 */
+.qn-composer .qn-textarea:where(:not(.qn-composer .qn-dialog *)) {
   display: block;
   /* 空草稿只占一行，连同工具行约 93px，给消息多留一行；内容多时长高到约 8 行，键盘弹起时不超过可视高度的 35%，再多就内部滚动。 */
   min-height: var(--qn-composer-min-height);
@@ -141,7 +142,7 @@
   font-size: 16px;
 }
 
-.qn-composer .qn-textarea:focus-visible {
+.qn-composer .qn-textarea:focus-visible:where(:not(.qn-composer .qn-dialog *)) {
   outline: none;
 }
 

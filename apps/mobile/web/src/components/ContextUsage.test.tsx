@@ -100,3 +100,36 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     vi.unstubAllGlobals()
   }
 })
+
+it('占用构成默认折叠，点标题展开', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  const descriptors = methods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const rpc = { request: vi.fn(async () => ({ available: true, window: 200_000, categories: [
+    { id: 'messages', name: 'Messages', kind: 'used', tokens: 80_000 },
+  ] })) }
+  try {
+    await act(async () => root.render(<ContextUsage agent="claude" panel="usage" rpc={rpc as never} onPanelChange={() => {}}
+      tokenUsage={{ last: { totalTokens: 80_000 }, modelContextWindow: 200_000 }}
+      thread={{ id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [], items: [], turns: [] }} />))
+    const summary = [...host.querySelectorAll('summary')].find((item) => item.textContent?.startsWith('占用构成'))!
+    const section = summary.parentElement as HTMLDetailsElement
+    expect(section.open).toBe(false)
+    expect(section.textContent).toContain('对话消息')
+    await act(() => summary.click())
+    expect(section.open).toBe(true)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    methods.forEach((method, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, method, descriptor)
+      else Reflect.deleteProperty(dialog, method)
+    })
+    vi.unstubAllGlobals()
+  }
+})

@@ -166,17 +166,18 @@ function usageColumns<Row extends { included: boolean }>(rows: readonly Row[]): 
   return columns
 }
 
-/** 上下文由哪些内容占用，从多到少排列。条形只用来比较大小，按最大的一类缩放。 */
+/** 上下文由哪些内容占用，从多到少排列，默认折叠。条形只用来比较大小，按最大的一类缩放。 */
 function BreakdownSection({ breakdown: { used, reserved, deferred } }: { breakdown: ContextBreakdown }) {
   const notes = [
     reserved > 0 && t('压缩预留 {count}', { count: formatContextWindowTokens(reserved) }),
     deferred > 0 && t('按需加载 {count}，未占用上下文', { count: formatContextWindowTokens(deferred) }),
   ].filter(Boolean)
   return (
-    <section className="space-y-1.5" aria-label={t('占用构成')}>
-      <div className="qn-ctx-head">
+    <details className="group/breakdown">
+      <summary className="qn-ctx-head qn-ctx-toggle">
         <h3>{t('占用构成')}<span className="ml-2 text-xs font-normal text-qn-muted">{t('估算')}</span></h3>
-      </div>
+        <ChevronRight size={16} className="shrink-0 text-qn-muted transition-transform group-open/breakdown:rotate-90" aria-hidden />
+      </summary>
       <ul className="qn-settings-group px-3 py-1.5 text-sm">
         {used.map(({ id, name, tokens, percent, details }) => {
           const row = <span className="flex min-h-7 items-center gap-2">
@@ -201,8 +202,8 @@ function BreakdownSection({ breakdown: { used, reserved, deferred } }: { breakdo
           </details> : row}</li>
         })}
       </ul>
-      {notes.length > 0 && <p className="qn-ctx-note">{notes.join(' · ')}</p>}
-    </section>
+      {notes.length > 0 && <p className="qn-ctx-note mt-1.5">{notes.join(' · ')}</p>}
+    </details>
   )
 }
 

@@ -171,6 +171,7 @@ export default {
   '撤销后会断开通过 Hub 访问这台电脑的连接。': 'Revoking sharing will disconnect anyone accessing this computer through Hub.',
   '确认撤销': 'Confirm revocation',
   '撤销': 'Revoke',
+  '撤销共享': 'Revoke',
   '撤销 Hub 共享失败。': 'Could not revoke Hub sharing.',
   '请手动粘贴': 'Paste manually',
   '电脑返回的网页会话无效': 'The computer returned an invalid web session',

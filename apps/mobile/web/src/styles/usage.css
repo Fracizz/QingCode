@@ -470,25 +470,38 @@
 .qn-ctx-sheet {
   display: grid;
   gap: 8px;
-  /* 卡片投影不被滚动区裁掉。 */
-  padding-bottom: 4px;
+  /* 被截断的一行在底部渐隐，不和下方输入框混在一起；留白让最后一行滚到底时完整显示。 */
+  padding-bottom: 16px;
+  mask-image: linear-gradient(#000 calc(100% - 16px), transparent);
 }
 
 .qn-ctx-footer {
   display: grid;
-  gap: 6px;
-  padding-top: 4px;
+  gap: 8px;
 }
 
-/* 默认一行，随输入增高。 */
+.qn-ctx-footer .qn-ctx-note { text-align: start; }
+
+/* 默认一行，随输入增高。不画外框，靠填充底色标出输入区域，聚焦时底色变青。 */
 .qn-ctx-footer .qn-textarea {
   flex: 1;
   min-width: 0;
   max-height: 106px;
+  border: 0;
+  background: var(--color-qn-choice);
   field-sizing: content;
 }
 
-.qn-ctx-footer .qn-button { min-height: 44px; }
+.qn-ctx-footer .qn-textarea:focus { background: color-mix(in srgb, var(--color-qn-accent) 6%, var(--color-qn-choice)); }
+.qn-ctx-footer .qn-textarea::placeholder { color: var(--color-qn-muted); }
+
+/* 输入框也是填充色块，按钮用浅青底区分。 */
+.qn-ctx-footer .qn-button {
+  min-height: 44px;
+  background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-panel));
+  color: var(--color-qn-accent);
+  font-weight: 600;
+}
 
 .qn-ctx {
   display: grid;
@@ -503,6 +516,15 @@
   font-size: 15px;
   font-weight: 500;
 }
+
+/* 整行可点，触控高度 44px。 */
+.qn-ctx-toggle {
+  min-height: 44px;
+  align-items: center;
+  list-style: none;
+}
+
+.qn-ctx-toggle::-webkit-details-marker { display: none; }
 
 .qn-ctx-note {
   margin: 0;

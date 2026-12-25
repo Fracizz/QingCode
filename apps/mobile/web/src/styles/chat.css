@@ -334,7 +334,7 @@
 
 .qn-chat-surface .qn-markdown,
 .qn-chat-surface .qn-user-bubble,
-.qn-chat-surface .qn-composer .qn-textarea {
+.qn-chat-surface .qn-composer .qn-textarea:where(:not(.qn-composer .qn-dialog *)) {
   font-size: var(--chat-font, 16px);
 }
 
