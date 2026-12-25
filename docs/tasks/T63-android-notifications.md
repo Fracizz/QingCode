@@ -1,8 +1,17 @@
 # T63 Android 对话通知直达与处理
 
-状态：待实现。
+状态：待实现。先做「Agent 主动提醒」，改动小且不依赖原生层。
 
 Android 对话通知点按后只打开应用，不定位到对话。每条通知使用递增的 ID，审批或提问处理完后不会撤下（`NativeBridge.java` 的 `showChatNotification`）。前台服务的常驻通知只显示连接状态。
+
+## Agent 主动提醒
+
+`qn notify` 目前只有电脑会弹出提醒。`ui.notify` 已随 `server.evt` 转发给手机，但手机没有处理。daemon 的 `broadcastUi` 跳过节点网关连接，经账户互联接入的手机收不到。
+
+- Agent 运行 `qn notify` 后，已连接的手机在应用内显示提醒内容。应用在后台时，内容保留到用户返回，开启「是否通知消息」的 Android 另发一条系统通知。
+- 系统通知只写「Agent 发来一条提醒，请打开应用查看」，不带 Agent 写的内容。
+- 经账户互联的节点网关接入的手机同样收到，`ui.open` 仍不转发给节点网关。daemon 无法确认网关后面是否有手机在线，`qn notify` 对此单独说明，不算已送达。
+- 手机断线期间的提醒不补发。锁屏后的网页推送和 `qn open` 在手机上打开文件暂不提供。
 
 ## 第一期
 
@@ -33,4 +42,5 @@ alma `android-native` 下的 `AgentNotifications.kt`、`AgentAlertLedger.kt`、`
 2. 在电脑端处理审批后，手机通知撤下。断网期间处理的，重连后撤下。
 3. 同一对话连续触发多次只留一条，子代理结束不提醒。
 4. 第二期核对重复点按、请求已在别处处理、断网提交和锁屏操作，不重复提交，不误批其他请求。
-5. Codex、Claude SDK、Claude 终端聊天和 pi 按各自能力验证，在 Android 真机上完成。
+5. Agent 在前台、后台和锁屏时各运行一次 `qn notify`，分别经局域网、Hub 和节点网关接入，提醒各出现一次，锁屏不显示内容。
+6. Codex、Claude SDK、Claude 终端聊天和 pi 按各自能力验证，在 Android 真机上完成。
