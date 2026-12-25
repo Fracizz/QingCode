@@ -668,8 +668,20 @@ describe('手机网关 HTTPS 集成', () => {
       const targets = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
       expect(targets.status).toBe(200)
       expect(targets.json()).toEqual([LOCAL_TARGET, remote])
+      const machine = { local: false, online: true, addedAt: 1, links: [] }
+      router.register('account.status', () => ({
+        state: 'ready' as const, clients: [], candidates: [], pendingSync: 0,
+        machines: [
+          { ...machine, memberId: 'a', local: true, targetId: 'local', name: '工作站' },
+          { ...machine, memberId: 'b', targetId: remote.id, name: '构建机' },
+          { ...machine, memberId: 'c', name: '其他节点' },
+        ],
+      }))
+      const renamed = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
+      expect(renamed.json()).toEqual([{ ...LOCAL_TARGET, name: '工作站' }, { ...remote, name: '构建机' }])
     } finally {
       router.register('targets.list', () => [LOCAL_TARGET])
+      router.register('account.status', () => ({ state: 'none' as const, clients: [], machines: [], candidates: [], pendingSync: 0 }))
     }
 
     // 机型随已授权请求更新，缺失或编码损坏时保留上次的名称。

@@ -187,11 +187,11 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
               {devices?.length === 0 && <p className="text-sm text-qn-muted">{t('此 Hub 账号还没有注册电脑。')}</p>}
               {rows.length > 0 && <ul className="qn-hub-list">
                 {rows.map(({ device, connection, active, viaHub, reachable }) => {
-                  const name = connectionName(device.name)
+                  const name = connectionName(connection?.name.trim() || device.name)
                   const address = formatConnectionAddress(device.host, device.port)
                   // 同一台电脑可能既单独配对、又以账户节点注册，名称相同时标出来。
                   const twin = connection && !connection.accountNode &&
-                    rows.some((row) => row.connection?.accountNode && connectionName(row.device.name) === name)
+                    rows.some((row) => row.connection?.accountNode && connectionName(row.connection.name.trim() || row.device.name) === name)
                   return (
                     <li key={device.id}>
                       <div className="qn-hub-row">

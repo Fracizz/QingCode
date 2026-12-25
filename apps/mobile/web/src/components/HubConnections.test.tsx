@@ -131,13 +131,13 @@ it('仅按电脑证书指纹重用已有配对，优先打开 Hub 地址', async
   const lanConnection: Connection = {
     id: 'lan', name: desktop.name, desktopName: desktop.name, fp: desktop.fingerprint, host: '192.168.1.2', port: 38500, createdAt: 1,
   }
-  const hubConnection = { ...lanConnection, id: 'hub', host: desktop.host, port: desktop.port }
+  const hubConnection = { ...lanConnection, id: 'hub', name: '工作电脑', host: desktop.host, port: desktop.port }
   const unrelated = { ...lanConnection, id: 'unrelated', name: laptop.name, host: laptop.host, port: laptop.port }
   useApp.setState({ connections: [lanConnection, unrelated, hubConnection], routeViaHub, openAddForm })
   await act(() => root.render(<ConnectionsPage />))
   expect(host.textContent).not.toContain('qnhub.invalid')
   await act(() => button('管理 Hub 设备').click())
-  await act(() => button('连接 Work PC').click())
+  await act(() => button('连接 工作电脑').click())
   expect(routeViaHub).toHaveBeenCalledExactlyOnceWith('hub', desktop.host, desktop.port)
   expect(host.querySelector('dialog[open]')).toBeNull()
 

@@ -270,7 +270,7 @@
 }
 
 .qn-tool-row::-webkit-details-marker { display: none; }
-.qn-tool-row:active { background: var(--qn-press); }
+.qn-tool-row:not(div):active { background: var(--qn-press); }
 .qn-tool[open] > .qn-tool-row,
 .qn-tool-group[open] > .qn-tool-row { color: var(--color-qn-text); }
 

@@ -224,8 +224,8 @@ export function groupTurns(
     if (live || !process.some((item) => isTool(item) && !isEmptyReasoning(item))) {
       // 后续只有正文时没有新的工作摘要，由前一段显示整轮耗时。仍在运行时先不显示。
       if (estimateDurationFromMessages && turnWork && rest.length) estimate(turnWork)
-      // 简单问答也可展开查看速度，原有中间消息仍保持可见。
-      if (!live && reply && measured && tokenSpeed && (tokenSpeed.output || tokenSpeed.input)) {
+      // 简单问答也显示行内速度，原有中间消息仍保持可见。
+      if (!live && reply && measured && tokenSpeed?.output && tokenSpeed.generationMs) {
         out.push(...groupFlow(process), { kind: 'work', key: `work-speed-${reply.id}`, durationMs: measured.durationMs,
           entries: [], tokenSpeed, reply }, ...groupFlow(rest.slice(finalIndex)))
         return

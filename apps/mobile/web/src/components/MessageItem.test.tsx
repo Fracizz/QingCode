@@ -874,7 +874,7 @@ it('回复里目录清单下的文件和嵌套路径都按该目录打开', asyn
   }
 })
 
-it('手机工作摘要只显示输出速率数值和单位，点按查看输入和输出明细', async () => {
+it('手机工作摘要保留行内速度，无工作步骤时不提供展开入口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
   const root = createRoot(host)
@@ -883,13 +883,20 @@ it('手机工作摘要只显示输出速率数值和单位，点按查看输入�
       kind: 'work', key: 'speed', durationMs: 5000, entries: [],
       tokenSpeed: { firstMs: 1000, input: 1200, cached: 1000, output: 240, generationMs: 3000, samples: 1 },
     }} />))
-    const summary = host.querySelector('summary')!
-    expect(summary.textContent).toContain('≈80 tok/s')
-    expect(summary.textContent).not.toContain('平均输出')
+    expect(host.textContent).toContain('≈80 tok/s')
+    expect(host.textContent).not.toContain('平均输出')
+    expect(host.querySelector('details')).toBeNull()
     expect(host.textContent).not.toContain('首请求输入')
-    await toggle(summary)
-    expect(host.querySelector('dl')?.textContent).not.toContain('吞吐量')
-    expect(host.querySelector('dl')?.textContent).toContain('平均输出速度≈80 tok/s')
+
+    await act(() => root.render(<WorkGroup onQuote={() => {}} work={{
+      kind: 'work', key: 'steps', durationMs: 5000,
+      entries: [{ kind: 'item', key: 'step', item: { kind: 'agent', id: 'step', text: '处理中', streaming: false } }],
+      tokenSpeed: { firstMs: 1000, output: 240, generationMs: 3000 },
+    }} />))
+    await toggle(host.querySelector('summary')!)
+    expect(host.textContent).toContain('处理中')
+    expect(host.textContent).not.toContain('首个 Token 等待')
+    expect(host.textContent).not.toContain('不宜直接比较')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

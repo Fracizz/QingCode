@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import {
   CLAUDE_WAITING_FOR_QUOTA,
   accountReadErrorText,
@@ -143,7 +144,7 @@ function targetKindLabel(target: Target): string {
 
 /** 「用量」标签页：每台主机一张卡片，概览已启用 Agent 的额度状态。 */
 export function UsageHome() {
-  const targets = useApp((s) => s.targets.length > 0 ? s.targets : s.cachedQuotaTargets)
+  const targets = useDisplayTargets('available')
   const activeId = useApp((s) => s.activeId)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const eventsError = useApp((s) => s.eventsError)

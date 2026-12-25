@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { getLocale, t, THREAD_LIST_PAGE_SIZE } from '@qn/codex-client'
 import { Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, FolderMinus, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -98,7 +99,7 @@ function ConfirmProjectChange({ desktopId, project, action, onClose }: {
   const [error, setError] = useState('')
   const online = useApp(gatewayAvailable)
   const { id, targetId, path } = project
-  const host = useApp((s) => s.targets.find((item) => item.id === targetId)?.name)
+  const host = useDisplayTargets().find((item) => item.id === targetId)?.name
   const remove = action === 'remove'
 
   async function confirm() {

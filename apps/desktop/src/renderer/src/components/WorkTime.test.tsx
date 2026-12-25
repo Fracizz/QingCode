@@ -47,7 +47,7 @@ it('命令、其他工具和子代理显示用时，后台和没有计时的步�
 
 it('满 10 秒且有步骤计时的一轮显示时间条，展开后列出各类用时', async () => {
   const time: WorkTime = { thinking: 6_000, command: 12_000, tool: 0, subagent: 2_000, includesApproval: true }
-  const show = (durationMs: number | null, work?: WorkTime) => render(<WorkGroup durationMs={durationMs} time={work} entries={[]} />)
+  const show = (durationMs: number | null, work?: WorkTime) => render(<WorkGroup durationMs={durationMs} time={work} entries={[]} tokenSpeed={{ output: 240, generationMs: 3000 }} />)
   const bar = () => host.querySelector('summary [role="img"]')
   for (const [duration, work] of [[9_999, time], [20_000, undefined], [null, time]] as const) {
     await show(duration, work)
@@ -64,6 +64,8 @@ it('满 10 秒且有步骤计时的一轮显示时间条，展开后列出各类
     host.querySelector('summary')!.click()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
   })
+  expect(host.textContent).not.toContain('平均输出速度')
+  expect(host.textContent).not.toContain('不宜直接比较')
   const legend = [...host.querySelectorAll('ul[aria-label="本轮用时"] li')]
   expect(legend.map((item) => item.textContent)).toEqual(['思考、回复与等待6.0s', '命令12s', '子代理2.0s'])
   // 图例和时间条用同一种颜色。
@@ -73,20 +75,11 @@ it('满 10 秒且有步骤计时的一轮显示时间条，展开后列出各类
   })
 })
 
-it('可展开无工具步骤的速度摘要，显示估算依据和实际计数', async () => {
+it('只有速度时保留行内读数，不提供空的展开入口', async () => {
   await render(<WorkGroup durationMs={5000} entries={[]} tokenSpeed={{
     firstMs: 1000, input: 1200, cached: 1000, output: 240, generationMs: 3000, samples: 1,
   }} />)
-  const summary = host.querySelector('summary')!
-  expect(summary.textContent).not.toContain('平均输出')
-  expect(summary.querySelector('[data-qn-tip="平均输出 ≈80 tok/s"]')?.textContent).toBe('≈80 tok/s')
-  expect(summary.textContent).not.toContain('首请求输入')
-  expect(host.querySelector('dl')).toBeNull()
-  await act(async () => {
-    summary.click()
-    await new Promise<void>((resolve) => setTimeout(resolve, 0))
-  })
-  expect(host.querySelector('dl')?.textContent).toContain('240 tokens')
-  expect(host.querySelector('dl')?.textContent).toContain('平均输出速度≈80 tok/s')
-  expect(host.textContent).toContain('不宜直接比较')
+  expect(host.querySelector('[data-qn-tip="平均输出 ≈80 tok/s"]')?.textContent).toBe('≈80 tok/s')
+  expect(host.querySelector('details')).toBeNull()
+  expect(host.textContent).not.toContain('首请求输入')
 })

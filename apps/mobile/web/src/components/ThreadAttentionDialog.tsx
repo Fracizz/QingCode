@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { t } from '@qn/codex-client'
 import { ChevronRight, CircleAlert, MessageCircleQuestion, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
@@ -11,7 +12,7 @@ import { Badge, Dialog, Empty, Note } from './ui'
 /** 当前电脑上待处理的对话，新的在前。 */
 function useAttentionRows() {
   const desktopId = useApp((state) => state.activeId)
-  const targets = useApp((state) => state.targets)
+  const targets = useDisplayTargets()
   const threads = useWorkspace((state) => desktopId ? state.threads[desktopId] : undefined)
   const projects = useWorkspace((state) => desktopId ? state.projects[desktopId]?.items : undefined)
   const attention = useAttention((state) => state)

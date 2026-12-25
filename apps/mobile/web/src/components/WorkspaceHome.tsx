@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
 import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePlay, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -308,8 +309,8 @@ export function WorkspaceHome() {
   const repairReason = useApp((s) => s.activeId ? s.needsRepair[s.activeId] : undefined)
   const beginRepair = useApp((s) => s.beginRepair)
   const accountNode = useApp((s) => Boolean(s.connections.find((item) => item.id === s.activeId)?.accountNode))
-  const targets = useApp((s) => s.targets)
-  const cachedTargets = useApp((s) => s.cachedQuotaTargets)
+  const targets = useDisplayTargets()
+  const cachedTargets = useDisplayTargets('cached')
   const loadTargets = useApp((s) => s.loadTargets)
   const loadProjects = useWorkspace((s) => s.loadProjects)
   const deviceRefresh = useWorkspace((s) => s.deviceRefresh)

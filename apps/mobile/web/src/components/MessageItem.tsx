@@ -1,6 +1,6 @@
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal, Workflow } from 'lucide-react'
-import { outputSpeedLabel, tokenSpeedDetails, tokenSpeedHint, type TokenSpeed } from '@qn/codex-client'
+import { outputSpeedLabel } from '@qn/codex-client'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
 import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
@@ -54,35 +54,23 @@ export function ToolGroup({ items, onQuote, trail = false }: {
   )
 }
 
-function SpeedDetails({ speed }: { speed: TokenSpeed }) {
-  const hint = tokenSpeedHint(speed)
-  return <div className="mb-2 px-1 text-compact text-qn-muted">
-    <dl className="grid gap-1">
-      {tokenSpeedDetails(speed).map(({ label, value }) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <dt>{label}</dt>
-        <dd className="tabular-nums text-qn-text">{value}</dd>
-      </div>)}
-    </dl>
-    {hint && <p className="mt-1 text-xs leading-5">{hint}</p>}
-  </div>
-}
-
 export function WorkGroup({ work, onQuote }: { work: WorkGroupEntry; onQuote: (text: string) => void }) {
   const output = outputSpeedLabel(work.tokenSpeed)
+  const expandable = work.entries.length > 0
+  const Row = expandable ? 'summary' : 'div'
+  const summary = <Row className="qn-tool-row max-w-full flex-wrap">
+    <span>{workSummaryLabel(work.durationMs)}</span>
+    {expandable && <ChevronDown size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />}
+    {output && <span className="text-xs tabular-nums" aria-label={output}>{outputSpeedLabel(work.tokenSpeed, true)}</span>}
+    {work.reply?.completedAtMs !== undefined && <ReplyTime completedAtMs={work.reply.completedAtMs} inline />}
+  </Row>
+  if (!expandable) return <div className="qn-tool-group qn-work-group">{summary}</div>
   return (
-    <LazyDetails className="qn-tool-group qn-work-group" entryKey={work.key} summary={
-      <summary className="qn-tool-row max-w-full flex-wrap">
-        <span>{workSummaryLabel(work.durationMs)}</span>
-        <ChevronDown size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
-        {output && <span className="text-xs tabular-nums" aria-label={output}>{outputSpeedLabel(work.tokenSpeed, true)}</span>}
-        {work.reply?.completedAtMs !== undefined && <ReplyTime completedAtMs={work.reply.completedAtMs} inline />}
-      </summary>
-    }>
-      {work.tokenSpeed && <SpeedDetails speed={work.tokenSpeed} />}
-      {work.entries.length > 0 && <ToolPages items={work.entries} className="space-y-2"
+    <LazyDetails className="qn-tool-group qn-work-group" entryKey={work.key} summary={summary}>
+      <ToolPages items={work.entries} className="space-y-2"
         renderItem={(entry) => entry.kind === 'tools'
           ? <ToolGroup key={entry.key} items={entry.items} onQuote={onQuote} />
-          : <MessageItem key={entry.key} item={entry.item} onQuote={onQuote} showActions={false} />} />}
+          : <MessageItem key={entry.key} item={entry.item} onQuote={onQuote} showActions={false} />} />
     </LazyDetails>
   )
 }

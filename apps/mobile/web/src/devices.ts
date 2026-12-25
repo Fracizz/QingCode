@@ -1,8 +1,9 @@
 // 同一台电脑可能既单独配对、又在账户里。这里把它们合成一台设备，并决定走哪条连接。
+import { translateMessage } from '@qn/codex-client'
 import { useMemo } from 'react'
 import { connectionName } from './names'
 import { useApp, type AppState } from './store'
-import type { Connection } from './types'
+import type { Connection, Target } from './types'
 
 export type Device = {
   id: string
@@ -43,4 +44,20 @@ export function pickRoute(state: RouteState, device: Device): Connection {
     (state.activeId === conn.id && state.eventsConnected ||
       state.connectionStatus[conn.id] !== 'offline' && state.connectionStatus[conn.id] !== 'mismatch')
   return device.routes.find(usable) ?? device.routes[0]!
+}
+
+/** 节点启动后可能已在账户中改名。只替换该连接自己的本机名，保留其下各远端的独立名称。 */
+export function useDisplayTargets(source: 'live' | 'cached' | 'available' = 'live'): Target[] {
+  const targets = useApp((s) => source === 'cached' || (source === 'available' && !s.targets.length)
+    ? s.cachedQuotaTargets : s.targets)
+  const conn = useApp((s) => s.connections.find((item) => item.id === s.activeId))
+  return useMemo(() => {
+    const name = conn?.name.trim()
+    if (!name || !conn) return targets
+    const local = targets.find((target) => target.kind === 'local')
+    if (!local || local.name === name) return targets
+    // 普通配对连接可能只保存了旧机器名，优先采用电脑刚返回的设备名。
+    if (!conn.accountNode && !conn.linkedNode && name === conn.desktopName && local.name !== translateMessage('本机')) return targets
+    return targets.map((target) => target === local ? { ...target, name: connectionName(name) } : target)
+  }, [targets, conn])
 }

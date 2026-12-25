@@ -349,10 +349,23 @@ export class MobileRpc {
             ? await this.attach(deviceId, eventClientId(req), params)
             : await invoke(method satisfies BackendMethod, params)
       if (method === 'targets.list' && Array.isArray(result)) {
+        // 电脑账户已按手动改名、SSH 名、机器名解析。只返回当前目标的名称，账户状态不下发。
+        const names = new Map<string, string>()
+        if (this.options.accountEnroll) {
+          const status = await invoke('account.status', {}).catch(() => null)
+          if (isRecord(status) && Array.isArray(status.machines)) {
+            for (const machine of status.machines) {
+              if (isRecord(machine) && typeof machine.targetId === 'string' && typeof machine.name === 'string' && machine.name.trim()) {
+                names.set(machine.targetId, machine.name.trim())
+              }
+            }
+          }
+        }
         return sendJson(res, 200, result.map((item: unknown) => {
           if (!isRecord(item)) return item
           const { note: _note, ...target } = item
-          return target
+          const name = typeof target.id === 'string' && names.get(target.id)
+          return name ? { ...target, name } : target
         }))
       }
       // 电脑端隐藏的项目手机端同样不显示；按 id 访问文件、终端仍走未过滤的内部列表。

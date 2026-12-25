@@ -892,7 +892,9 @@ it('回复完成时间交给正文下方的操作条，工作摘要不显示时�
   const reply: ItemView = { kind: 'agent', id: 'reply', text: '已完成', streaming: false, completedAtMs: new Date(2025, 11, 31, 23, 58).getTime() }
   try {
     await act(() => root.render(<>
-      <WorkGroup durationMs={360_000} entries={[]} />
+      <WorkGroup durationMs={360_000} entries={[
+        { kind: 'item', key: 'step', item: { kind: 'agent', id: 'step', text: '处理中', streaming: false } },
+      ]} />
       <MessageItem item={reply} />
     </>))
     expect(host.querySelector('summary')?.textContent).toContain('工作了 6m 0s')

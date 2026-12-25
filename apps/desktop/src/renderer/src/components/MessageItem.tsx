@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
 import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
-import { outputSpeedLabel, tokenSpeedDetails, tokenSpeedHint, type TokenSpeed } from '@qn/codex-client'
+import { outputSpeedLabel, type TokenSpeed } from '@qn/codex-client'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
@@ -248,19 +248,6 @@ export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] 
   )
 })
 
-function SpeedDetails({ speed }: { speed: TokenSpeed }) {
-  const hint = tokenSpeedHint(speed)
-  return <div className="mt-2 max-w-2xl text-ui-sm text-qn-muted">
-    <dl className="grid gap-x-6 gap-y-1 @md:grid-cols-2">
-      {tokenSpeedDetails(speed).map(({ label, value }) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <dt>{label}</dt>
-        <dd className="tabular-nums text-qn-text">{value}</dd>
-      </div>)}
-    </dl>
-    {hint && <p className="mt-2 text-ui-xs leading-5">{hint}</p>}
-  </div>
-}
-
 /** 已结束一轮的过程折叠头（"工作了 4m 56s ⌄"），展开后按原样显示思考与工具步骤。 */
 export const WorkGroup = memo(function WorkGroup({
   durationMs,
@@ -283,19 +270,18 @@ export const WorkGroup = memo(function WorkGroup({
   const shown = durationMs !== null && durationMs >= WORK_TIME_MIN_MS ? time : undefined
   const [chart, setChart] = useState(false)
   const output = outputSpeedLabel(tokenSpeed)
+  const summary = <>
+    <span className="shrink-0">{workSummaryLabel(durationMs)}</span>
+    {shown && <span className={cn('inline-flex', output && '@max-sm:hidden')}><WorkTimeBar time={shown} /></span>}
+    {output && <span className="ml-1 min-w-0 truncate text-ui-sm tabular-nums" data-qn-tip={output} aria-label={output}>
+      {outputSpeedLabel(tokenSpeed, true)}
+    </span>}
+  </>
+  if (!entries.length && !shown) {
+    return <div className="qn-message-activity inline-flex min-h-7 max-w-full items-center gap-1 text-ui text-qn-muted">{summary}</div>
+  }
   return (
-    <ActivityDetails
-      inline
-      summaryClassName="max-w-full"
-      summary={<>
-        <span className="shrink-0">{workSummaryLabel(durationMs)}</span>
-        {shown && <span className={cn('inline-flex', output && '@max-sm:hidden')}><WorkTimeBar time={shown} /></span>}
-        {output && <span className="ml-1 min-w-0 truncate text-ui-sm tabular-nums" data-qn-tip={output} aria-label={output}>
-          {outputSpeedLabel(tokenSpeed, true)}
-        </span>}
-      </>}
-    >
-      {tokenSpeed && <SpeedDetails speed={tokenSpeed} />}
+    <ActivityDetails inline summaryClassName="max-w-full" summary={summary}>
       {shown && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
         <WorkTimeLegend time={shown} />
         {timeline && <button type="button" aria-expanded={chart} onClick={() => setChart(!chart)}

@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
 import { ChevronRight, FolderOpen, PlugZap, Unplug } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -11,7 +12,7 @@ import { WorkspaceIcon } from './WorkspaceHome'
 
 export function TargetsPage() {
   const conn = useApp((s) => s.connections.find((item) => item.id === s.activeId))
-  const targets = useApp((s) => s.targets)
+  const targets = useDisplayTargets()
   const states = useApp((s) => s.targetStates)
   const errors = useApp((s) => s.targetErrors)
   const connectingId = useApp((s) => s.connectingId)

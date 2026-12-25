@@ -31,6 +31,29 @@ async function selectUsageAgent(host: HTMLElement, label: string) {
   expect(host.querySelector('.qn-usage-card')?.getAttribute('aria-label')).toBe(label)
 }
 
+it('账户节点改名后，用量卡片、详情和离线缓存都跟随名单，远端仍显示自己的名称', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const conn = { id: 'node-a', accountNode: 'a', name: '开发机', desktopName: '开发机', host: 'test', port: 1, fp: 'test', createdAt: 0 }
+  const targets = [
+    { id: 'local', kind: 'local', name: 'DESKTOP-OLD' } as const,
+    { id: 'ssh', kind: 'ssh', name: '构建机', host: 'test', port: 22, username: 'dev', auth: { kind: 'agent' } } as const,
+  ]
+  useApp.setState({ activeId: conn.id, connections: [conn], cachedQuotaTargets: targets, loadTargets: vi.fn(), loadAgentSettings: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect([...host.querySelectorAll('.qn-usage-host-name')].map((el) => el.textContent)).toEqual(['开发机', '构建机'])
+    await act(() => useApp.setState({ targets, connections: [{ ...conn, name: '工作站' }] }))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看 工作站 的用量"]')!.click())
+    expect(host.textContent).toContain('工作站')
+    expect(host.textContent).not.toContain('DESKTOP-OLD')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
 it('主机详情每次打开选中该主机默认 Agent，切换和刷新不启动其他 Agent', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const ensureOpen = vi.fn()

@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { t } from '@qn/codex-client'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
@@ -10,7 +11,7 @@ import { Button, Empty, Header, Loading } from './ui'
 import { WorkspaceProjectRow } from './WorkspaceHome'
 
 export function ProjectsPage() {
-  const targets = useApp((s) => s.targets)
+  const targets = useDisplayTargets()
   const selectedTargetId = useApp((s) => s.selectedTargetId)
   const projects = useApp((s) => s.projects)
   const loading = useApp((s) => s.projectsLoading)

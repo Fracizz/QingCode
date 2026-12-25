@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { t } from '@qn/codex-client'
 import { ArrowUp, ChevronRight, Folder, HardDrive, Square, SquareCheck } from 'lucide-react'
 import { useState } from 'react'
@@ -55,7 +56,7 @@ export function CredentialDialog() {
 
 export function DirectoryDialog() {
   const directory = useApp((s) => s.directory)
-  const targetName = useApp((s) => s.targets.find((target) => target.id === s.directory?.targetId)?.name)
+  const targetName = useDisplayTargets().find((target) => target.id === directory?.targetId)?.name
   const browse = useApp((s) => s.browseDirectory)
   const close = useApp((s) => s.closeDirectory)
   const toggle = useApp((s) => s.toggleDirectory)

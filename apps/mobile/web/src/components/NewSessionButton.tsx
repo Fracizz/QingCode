@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { agentAuthStatusLabel, newTerminalConversation, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -50,7 +51,7 @@ export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plu
 }
 
 function ProjectChoices({ projects, onPick }: { projects: readonly Project[]; onPick: (project: Project) => void }) {
-  const targets = useApp((s) => s.targets)
+  const targets = useDisplayTargets()
   const [query, setQuery] = useState('')
   const shown = filterProjects([...projects], targets, query)
   return (
@@ -83,7 +84,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const sessions = useApp((s) => s.sessions)
   const connected = useApp((s) => s.eventsConnected)
   const connectionWarning = useApp((s) => s.eventsError)
-  const target = useApp((s) => s.targets.find((item) => item.id === targetId))
+  const target = useDisplayTargets().find((item) => item.id === targetId)
   const targetState = useApp((s) => s.targetStates[targetId]?.state)
   const targetError = useApp((s) => s.targetErrors[targetId])
   const requestConnect = useApp((s) => s.requestConnect)
