@@ -393,7 +393,9 @@ export interface AccountNodeMethods {
   /** 桌面为此目标筛选后的设置，目标 id 已改写为 local */
   'node.prefs.put': { params: { settings: unknown }; result: { ok: true } }
   /** 直连会话可用 */
-  'node.projects.list': { params: void; result: { projects: NodeProject[] } }
+  'node.projects.list': { params: void | { knownPaths: string[] }; result: { projects: NodeProject[]; removedByMobile?: string[] } }
+  /** 节点手机网关经本机 IPC 管理现有项目。 */
+  'node.projects.manage': { params: { id: string; path: string; action: 'hide' | 'remove' }; result: { ok: true } }
   /** 直连会话可用，但忽略其 trusted */
   'node.projects.apply': { params: { ops: NodeProjectOp[] }; result: { projects: NodeProject[] } }
   'node.enroll.listen': { params: void; result: { ok: true } }

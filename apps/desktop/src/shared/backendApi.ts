@@ -527,6 +527,7 @@ export interface BackendMethods {
     params: { projects: Array<{ path: string; name?: string; lastUsedAt?: number }>; trusted: boolean }
     result: Project[]
   }
+  'mobile.projects.manage': { params: { targetId: string; id: string; path: string; action: 'hide' | 'remove' }; result: void }
   'projects.remove': { params: { id: string }; result: void }
   'legacy.detect': { params: { path?: string }; result: LegacyDetectResult }
   'legacy.import': {

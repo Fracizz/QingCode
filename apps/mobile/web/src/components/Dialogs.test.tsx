@@ -4,9 +4,12 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getGateway } from '../client'
 import { useApp } from '../store'
+import { useWorkspace } from '../workspace'
+import { WorkspaceHome } from './WorkspaceHome'
 import { DirectoryDialog } from './Dialogs'
 
 const original = useApp.getState()
+const workspace = useWorkspace.getState()
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 
@@ -22,6 +25,7 @@ afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
   useApp.setState(original, true)
+  useWorkspace.setState(workspace, true)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -41,7 +45,7 @@ it('跨目录勾选多个项目一次添加，失败的保持勾选并可重试'
     connections: [{ id: 'pc', name: '电脑', url: 'http://pc', token: 'x' }] as never, activeId: 'pc',
     selectedTargetId: 'ssh', projects: [], page: 'projects',
     directory: {
-      path: '/home', parent: '/', drives: [], selected: [], loading: false, error: null, saving: false,
+      targetId: 'ssh', path: '/home', parent: '/', drives: [], selected: [], loading: false, error: null, saving: false,
       entries: [{ name: 'api', kind: 'dir' }, { name: 'more', kind: 'dir' }],
     },
   })
@@ -63,4 +67,70 @@ it('跨目录勾选多个项目一次添加，失败的保持勾选并可重试'
   expect(saves.at(-1)).toBe('/home/more/web')
   expect(useApp.getState().directory).toBeNull()
   expect(useApp.getState().projects).toHaveLength(2)
+})
+
+const conn = { id: 'pc', name: '电脑', desktopName: '电脑', host: 'example.test', port: 38500, fp: 'test', token: '', createdAt: 0 }
+const demo = { id: 'demo', targetId: 'ssh', path: '/work/demo', name: 'Demo', lastOpenedAt: 1 }
+const click = (text: string) => act(async () => [...document.querySelectorAll('button')]
+  .find((button) => button.textContent?.trim() === text)!.click())
+const byLabel = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+
+async function renderProjects() {
+  useApp.setState({
+    connections: [conn], activeId: conn.id, eventsConnected: true, page: 'workspace',
+    selectedTargetId: 'local', projects: [demo], loadTargets: vi.fn(),
+    targets: [{ id: 'local', kind: 'local', name: '本机' },
+      { id: 'ssh', name: '开发机', kind: 'ssh', host: 'dev.test', port: 22, username: 'dev', auth: { kind: 'agent' } }],
+    targetStates: { ssh: { id: 'ssh', state: 'ready' } },
+  })
+  useWorkspace.setState({ tab: 'projects', loadProjects: vi.fn(),
+    projects: { pc: { items: [demo], loaded: true, error: false, loading: false } } })
+  await act(() => root.render(<><WorkspaceHome /><DirectoryDialog /></>))
+}
+
+it('工作台直接在分组主机选目录，取消不改变页面，空主机也能添加', async () => {
+  const rpc = vi.spyOn(getGateway(), 'rpc').mockImplementation(async (_conn, method, params) => {
+    const input = params as { targetId: string; method: string; path: string }
+    if (method === 'server.req') return (input.method === 'fs.home' ? { path: '/work' } : { path: '/work', entries: [] }) as never
+    if (method === 'projects.save') return { id: 'new', name: 'work', targetId: input.targetId, path: input.path } as never
+    throw new Error(method)
+  })
+  await renderProjects()
+  await act(async () => byLabel('在 开发机 添加项目')!.click())
+  expect(rpc.mock.calls.map(([, , params]) => params)).toEqual([
+    { method: 'fs.home', targetId: 'ssh', params: {} },
+    { method: 'fs.list', targetId: 'ssh', params: { path: '/work', dirsOnly: true } },
+  ])
+  await click('取消')
+  expect(useApp.getState()).toMatchObject({ page: 'workspace', selectedTargetId: 'local', directory: null })
+  await act(() => host.querySelector<HTMLButtonElement>('.qn-project-filter')!.click())
+  await click('本机')
+  await act(async () => byLabel('在 本机 添加项目')!.click())
+  await click('选择此目录')
+  expect(rpc.mock.lastCall).toEqual([conn, 'projects.save', { targetId: 'local', path: '/work', hidden: false }])
+  expect(host.textContent).toContain('/work')
+  expect(useApp.getState()).toMatchObject({ page: 'workspace', directory: null, projects: [demo] })
+  expect(useWorkspace.getState().projects.pc?.items.map(({ id }) => id)).toEqual(['new', 'demo'])
+})
+
+it.each([['隐藏', 'hide'], ['移除', 'remove']])('工作台%s项目前说明影响，取消和失败保留项目，成功后两处列表都更新', async (label, action) => {
+  const rpc = vi.spyOn(getGateway(), 'rpc').mockRejectedValueOnce({ code: 'forbidden' }).mockResolvedValue(null)
+  await renderProjects()
+  const open = async () => {
+    await act(() => byLabel('Demo 的项目工具')!.click())
+    await click(`${label}项目`)
+  }
+  await open()
+  expect(document.querySelector('dialog')?.textContent).toContain(action === 'hide' ? '保留项目信任' : '磁盘文件和对话记录会保留')
+  await click('取消')
+  expect(rpc).not.toHaveBeenCalled()
+  await open()
+  await click(`确认${label}`)
+  expect(document.body.textContent).toContain('请更新电脑端')
+  expect(useWorkspace.getState().projects.pc?.items).toEqual([demo])
+  await click(`确认${label}`)
+  expect(rpc.mock.lastCall).toEqual([conn, 'mobile.projects.manage', { targetId: 'ssh', id: 'demo', path: '/work/demo', action }])
+  expect(useWorkspace.getState().projects.pc?.items).toEqual([])
+  expect(useApp.getState().projects).toEqual([])
+  expect(document.querySelector('dialog')).toBeNull()
 })

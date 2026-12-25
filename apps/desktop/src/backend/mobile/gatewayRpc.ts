@@ -332,7 +332,8 @@ export class MobileRpc {
       if (method === 'projects.save' && isRecord(params)) {
         // 手机可以添加或访问项目，信任状态只能通过电脑管理。
         const { targetId, path, name } = params
-        params = { targetId, path, name }
+        // 只有明确重新添加目录才恢复显示，打开对话时的访问记录不改变可见性。
+        params = { targetId, path, name, ...(params.hidden === false ? { hidden: false } : {}) }
       }
       if (method === 'server.req' && isRecord(params) && params.method === 'fs.read') {
         return sendJson(res, 200, await mobileProjectPreview(invoke, params))

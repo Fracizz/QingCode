@@ -5,7 +5,7 @@ import { MOCK_FP } from './mock'
 import { NativeRequestError } from './native'
 import { useApp, type AgentSession } from './store'
 import type { Connection, Project, Target } from './types'
-import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, refreshWorkspaceProjectOrder, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
+import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, refreshWorkspaceProjectOrder, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, updateWorkspaceProjects, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
@@ -548,6 +548,27 @@ describe('最近会话的新结果标记', () => {
       expect(discover).toHaveBeenCalledTimes(3)
     } finally {
       stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('读取项目时添加或移除目录，旧回包不会覆盖新列表', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const rpc = vi.spyOn(gateway, 'rpc').mockResolvedValueOnce([laptop]).mockResolvedValueOnce([remote])
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', targets })
+    useWorkspace.setState({ tab: 'projects', projects: { [conn.id]: { items: [laptop], loading: false, error: false, loaded: true } } })
+    try {
+      const loading = useWorkspace.getState().loadProjects(conn.id)
+      updateWorkspaceProjects(conn, [remote], laptop)
+      await loading
+      expect(rpc).toHaveBeenCalledTimes(2)
+      expect(useWorkspace.getState().projects[conn.id]?.items).toEqual([remote])
+    } finally {
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)

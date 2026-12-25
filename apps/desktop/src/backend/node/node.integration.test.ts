@@ -287,9 +287,17 @@ it.runIf(executable)('两个节点独立接受账户成员登录、直连、撤�
     await rpc(lanA, loginA.token, 'server.req', { targetId: 'local', method: 'thread.unread.set', params: { threadId: 'thread-mesh', unread: true } })
     await events.contains('thread-mesh')
     expect(await a.rpc('node.status')).toMatchObject({ links: [{ memberId: phone.memberId, via: 'lan' }] })
-    const saved = await rpc(lanA, loginA.token, 'projects.save', { targetId: 'local', path: join(root, 'project'), name: 'demo', trusted: true })
+    const saved = await rpc<{ id: string; path: string }>(lanA, loginA.token, 'projects.save', { targetId: 'local', path: join(root, 'project'), name: 'demo', trusted: true })
     expect(saved).toMatchObject({ targetId: 'local', name: 'demo', trusted: false })
     expect(await a.rpc('node.projects.list')).toMatchObject({ projects: [{ name: 'demo', trusted: false }] })
+    const scope = { targetId: 'local', id: saved.id, path: saved.path }
+    await rpc(lanA, loginA.token, 'mobile.projects.manage', { ...scope, action: 'hide', trusted: true })
+    expect(await rpc(lanA, loginA.token, 'projects.list')).toEqual([])
+    expect(await a.rpc('node.projects.list')).toMatchObject({ projects: [{ id: saved.id, hidden: true, trusted: false }] })
+    expect(await rpc(lanA, loginA.token, 'projects.save', { ...scope, hidden: false, trusted: true }))
+      .toMatchObject({ id: saved.id, trusted: false })
+    await rpc(lanA, loginA.token, 'mobile.projects.manage', { ...scope, action: 'remove' })
+    expect(await a.rpc('node.projects.list')).toEqual({ projects: [], removedByMobile: [saved.path] })
     await failure(lanA, '/pair', { code: 'x' }, 404, 'not_found')
     await failure(lanA, '/rpc', { method: 'server.req', params: { targetId: 'local', method: 'node.disable' } }, 403, 'forbidden', loginA.token)
 

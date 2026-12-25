@@ -108,7 +108,8 @@ HTTP 接口（JSON，错误为非 2xx 和 `{"error":{"code","message"}}`，与�
 'node.autostart': { enabled: boolean } → NodeStatus
 'node.roster.merge': { statements: AccountStatement[] } → { statements: AccountStatement[] }
 'node.prefs.put': { settings: unknown } → { ok: true }   // 桌面为此目标筛选后的设置，目标 id 已改写为 local
-'node.projects.list': void → { projects: NodeProject[] }              // 直连会话可用
+'node.projects.list': void | { knownPaths: string[] } → { projects: NodeProject[]; removedByMobile?: string[] }
+'node.projects.manage': { id: string; path: string; action: 'hide' | 'remove' } → { ok: true } // 仅 IPC
 'node.projects.apply': { ops: NodeProjectOp[] } → { projects: NodeProject[] } // 直连会话可用，但忽略其 trusted
 'node.enroll.listen': void → { ok: true }   // 桌面声明由自己处理加入请求
 'node.enroll.reply': { id: string; ok: boolean; result?: unknown; error?: { code: string; message: string } } → { ok: true }
@@ -129,7 +130,8 @@ export type NodeProjectOp =
 事件：`node.status`（NodeStatus）、`node.projects.changed`（`{projects}`）、`node.enroll.request`（`{id, request}`，只发给声明过监听的 ipc 会话，30 秒无回复则失败）。
 
 - 项目表是 daemon 的权威数据，存 `<stateDir>/node/projects.json`，按路径归一后去重，路径大小写规则与 `projectStore.ts` 的 `comparablePath` 一致。
-- 节点网关的 `projects.list/save` 读写这张表，手机新增的项目 `trusted` 为 false。
+- 节点网关的 `projects.list/save` 读写这张表，手机新增的项目 `trusted` 为 false。明确添加已隐藏目录会恢复显示，访问已有项目不改变可见性。
+- 手机网关的 `mobile.projects.manage` 按目标、项目 ID 和路径核对当前可见的项目。节点通过 `node.projects.manage` 隐藏或移除项目，移除记录与项目表一起保存，重新添加同一目录后清除。所属电脑同步时按原快照核对移除记录，避免目录仍在时自动把项目加回来。直连会话只能核对传入的已知路径。
 - 含 Hub 设备密钥的配置文件权限为 0600。日志不得出现密钥、token、签名、加入码。
 - IPC 握手除主 token 外也接受直连授权 token。使用后者的会话按 `direct` 来源处理，沿用现有限制，供 `qn-direct` 转接使用。
 

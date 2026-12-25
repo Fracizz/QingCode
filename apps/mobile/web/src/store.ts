@@ -177,7 +177,8 @@ import { createFileViewer, type FileViewerActions, type ViewerState } from './st
 import { createMobileQuota, type QuotaActions, type RateLimitEntry } from './store/quota'
 import { clearCachedHistory, clearCachedThread, readCachedHistory, saveCachedHistory, type CachedHistory } from './offlineHistory'
 import { OFFLINE_DRAFTS_KEY, OFFLINE_DRAFT_SELECTION_KEY, restoreLocalDrafts, type LocalConversationDraft, type PendingDraftSend } from './offlineDrafts'
-import { readCachedWorkspaceProject } from './workspace'
+import { toast } from './toast'
+import { readCachedWorkspaceProject, updateWorkspaceProjects } from './workspace'
 import { createLocalDraftDelivery } from './store/offlineDraftDelivery'
 
 export { releaseEventStream, type FormState } from './store/desktopConnection'
@@ -217,6 +218,7 @@ type TargetAgentAuth = {
 }
 
 export type DirectoryState = {
+  targetId: string
   path: string
   entries: FsEntry[]
   parent: string | null
@@ -350,7 +352,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   selectTarget: (id: string) => Promise<void>
   selectProject: (id: string, workspace?: WorkspaceProject) => Promise<void>
   cancelPendingNavigation: () => void
-  openDirectory: () => Promise<void>
+  openDirectory: (targetId?: string) => Promise<void>
   browseDirectory: (path: string) => Promise<void>
   closeDirectory: () => void
   toggleDirectory: (path: string) => void
@@ -2113,12 +2115,11 @@ export const useApp = create<AppState>((set, get, api) => {
       desktopConnection.clearRestore()
     },
 
-    openDirectory: async () => {
+    openDirectory: async (targetId = get().selectedTargetId ?? undefined) => {
       const conn = activeConnection(get())
-      const targetId = get().selectedTargetId
       if (!conn || !targetId) return
       const epoch = desktopConnection.desktopEpoch
-      const directory: DirectoryState = { path: '', entries: [], parent: null, drives: [], selected: [], loading: true, error: null, saving: false }
+      const directory: DirectoryState = { targetId, path: '', entries: [], parent: null, drives: [], selected: [], loading: true, error: null, saving: false }
       set({ directory })
       try {
         const home = await serverRpc<{ path: string; drives?: string[] }>(conn, {
@@ -2133,7 +2134,7 @@ export const useApp = create<AppState>((set, get, api) => {
         if (epoch !== desktopConnection.desktopEpoch) return
         // 默认起点不可读时退回主目录；用户已进入其他目录或关闭弹窗时不处理。
         const opened = get().directory
-        if (start !== home.path && opened?.path === start && opened.error) await get().browseDirectory(home.path)
+        if (start !== home.path && opened?.targetId === targetId && opened.path === start && opened.error) await get().browseDirectory(home.path)
       } catch (err) {
         if (epoch !== desktopConnection.desktopEpoch || get().directory !== directory) return
         desktopConnection.markRepairError(conn, epoch, err)
@@ -2143,13 +2144,11 @@ export const useApp = create<AppState>((set, get, api) => {
 
     browseDirectory: async (path) => {
       const conn = activeConnection(get())
-      const targetId = get().selectedTargetId
-      if (!conn || !targetId) return
-      const epoch = desktopConnection.desktopEpoch
       const current = get().directory
-      const drives = current?.drives ?? []
-      const selected = current?.selected ?? []
-      const pending: DirectoryState = { path, entries: current?.entries ?? [], parent: parentPath(path), drives, selected, loading: true, error: null, saving: false }
+      if (!conn || !current || current.saving) return
+      const { targetId } = current
+      const epoch = desktopConnection.desktopEpoch
+      const pending = { ...current, path, parent: parentPath(path), loading: true, error: null }
       set({ directory: pending })
       try {
         const result = await serverRpc<FsListResult>(conn, {
@@ -2161,14 +2160,10 @@ export const useApp = create<AppState>((set, get, api) => {
         const entries = Array.isArray(result.entries) ? result.entries : []
         set({
           directory: {
+            ...pending,
             path: typeof result.path === 'string' && result.path ? result.path : path,
             entries: entries.filter((entry) => entry.kind === 'dir' || entry.kind === 'symlink'),
-            parent: parentPath(path),
-            drives,
-            selected,
             loading: false,
-            error: null,
-            saving: false,
           },
         })
       } catch (err) {
@@ -2176,14 +2171,10 @@ export const useApp = create<AppState>((set, get, api) => {
         desktopConnection.markRepairError(conn, epoch, err)
         set({
           directory: {
-            path,
+            ...pending,
             entries: [],
-            parent: parentPath(path),
-            drives,
-            selected,
             loading: false,
             error: friendlyError(err, t('读取目录失败')),
-            saving: false,
           },
         })
       }
@@ -2203,63 +2194,49 @@ export const useApp = create<AppState>((set, get, api) => {
     chooseDirectory: async () => {
       const conn = activeConnection(get())
       const dir = get().directory
-      const targetId = get().selectedTargetId
-      if (!conn || !dir || !targetId || !dir.path) return
+      if (!conn || !dir?.path || dir.loading || dir.saving) return
+      const { targetId } = dir
+      const fromWorkspace = get().page === 'workspace'
       const epoch = desktopConnection.desktopEpoch
       const pending = { ...dir, saving: true, error: null }
       set({ directory: pending })
-      if (dir.selected.length > 1) {
-        // 批量添加后留在项目列表；失败的目录保持勾选，方便重试。
-        const added: Project[] = []
-        const failed: string[] = []
-        let failure: unknown
-        for (const path of dir.selected) {
-          try {
-            added.push(...parseProjects([await getGateway().rpc<unknown>(conn, 'projects.save', { targetId, path })]))
-          } catch (err) {
-            failed.push(path)
-            failure ??= err
-          }
-          if (epoch !== desktopConnection.desktopEpoch) return
+      const paths = dir.selected.length ? dir.selected : [dir.path]
+      const added: Project[] = []
+      const failed: string[] = []
+      let failure: unknown
+      for (const path of paths) {
+        try {
+          const saved = await getGateway().rpc<unknown>(conn, 'projects.save', { targetId, path, hidden: false })
+          const [project] = parseProjects([saved])
+          if (!project || project.targetId !== targetId || (isRecord(saved) && saved.hidden === true)) throw new Error(t('添加项目失败'))
+          added.push(project)
+        } catch (err) {
+          failed.push(path)
+          failure ??= err
         }
-        const ids = new Set(added.map(({ id }) => id))
-        set((state) => ({ projects: [...state.projects.filter(({ id }) => !ids.has(id)), ...added] }))
-        if (failed.length) desktopConnection.markRepairError(conn, epoch, failure)
-        if (get().directory !== pending) return
-        set({ directory: failed.length
-          ? { ...pending, selected: failed, saving: false, error: `${friendlyError(failure, t('添加项目失败'))}\n${failed.join('\n')}` }
-          : null })
+        if (epoch !== desktopConnection.desktopEpoch) return
+      }
+      if (added.length) {
+        updateWorkspaceProjects(conn, added)
+        if (!fromWorkspace && get().selectedTargetId === targetId) {
+          const ids = new Set(added.map(({ id }) => id))
+          set((state) => ({ projects: [...state.projects.filter(({ id }) => !ids.has(id)), ...added] }))
+        }
+      }
+      if (failed.length) desktopConnection.markRepairError(conn, epoch, failure)
+      if (get().directory !== pending) return
+      if (failed.length) {
+        set({ directory: { ...pending, selected: failed, saving: false, error: `${friendlyError(failure, t('添加项目失败'))}\n${failed.join('\n')}` } })
         return
       }
-      const chosen = dir.selected[0] ?? dir.path
-      try {
-        const saved = await getGateway().rpc<unknown>(conn, 'projects.save', { targetId, path: chosen })
-        if (epoch !== desktopConnection.desktopEpoch || get().directory !== pending) return
-        const parsed = parseProjects([saved])
-        const project =
-          parsed[0] ??
-          ({
-            id: makeId(),
-            targetId,
-            name: chosen.split(/[\\/]/).filter(Boolean).pop() ?? chosen,
-            path: chosen,
-            lastOpenedAt: Date.now(),
-          } satisfies Project)
-        set((state) => ({
-          projects: [...state.projects.filter((item) => item.id !== project.id), project],
-          directory: null,
-          selectedProjectId: project.id,
-          threads: [],
-          agentErrors: {},
-          page: 'threads',
-          threadsReturnPage: 'projects',
-        }))
-        await get().refreshThreads()
-      } catch (err) {
-        if (epoch !== desktopConnection.desktopEpoch || get().directory !== pending) return
-        desktopConnection.markRepairError(conn, epoch, err)
-        set({ directory: { ...pending, saving: false, error: friendlyError(err, t('添加项目失败')) } })
+      // 工作台直接添加后保留主机筛选和列表位置；原主机页单选时仍进入新项目。
+      if (fromWorkspace || added.length > 1) {
+        set({ directory: null })
+        toast(t('已添加 {count} 个项目', { count: added.length }), { tone: 'ok' })
+        return
       }
+      set({ directory: null, selectedProjectId: added[0]!.id, threads: [], agentErrors: {}, page: 'threads', threadsReturnPage: 'projects' })
+      await get().refreshThreads()
     },
 
     ...agentSessions.actions,

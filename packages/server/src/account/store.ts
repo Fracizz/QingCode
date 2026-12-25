@@ -5,7 +5,7 @@ import path from 'node:path'
 import { isAccountMemberId, parseAccountStatements, type AccountStatement, type NodeProject } from '@qn/protocol'
 import type { NodeGatewayConfig } from './control'
 import { isAccountPublicKey } from './crypto'
-import { parseStoredProjects } from './projects'
+import { comparablePath, NODE_PROJECT_LIMIT, parseStoredProjects } from './projects'
 
 export type NodeConfig = NodeGatewayConfig & { enabled: boolean; autostart: boolean }
 export type NodeState = {
@@ -121,12 +121,19 @@ export class NodeStore {
     this.write('prefs.json', settings)
   }
 
-  readProjects(): NodeProject[] {
-    return parseStoredProjects(this.read('projects.json'))
+  readProjects(): { projects: NodeProject[]; removedByMobile: string[] } {
+    const data = this.read('projects.json')
+    const removedByMobile = isRecord(data) && Array.isArray(data.removedByMobile)
+      ? data.removedByMobile.filter((path): path is string => typeof path === 'string' && !!path)
+      : []
+    return { projects: parseStoredProjects(data), removedByMobile }
   }
 
-  writeProjects(projects: readonly NodeProject[]): void {
-    this.write('projects.json', { projects })
+  writeProjects(projects: readonly NodeProject[], removed: readonly string[]): void {
+    // 手机可能在桌面退出时操作。保留移除记录供下次同步，重新添加同一目录时清除。
+    const present = new Set(projects.map((project) => comparablePath(project.path)))
+    const removedByMobile = removed.filter((path) => !present.has(comparablePath(path))).slice(-NODE_PROJECT_LIMIT)
+    this.write('projects.json', { projects, ...(removedByMobile.length ? { removedByMobile } : {}) })
   }
 
   readGrants(): NodeGrant[] {

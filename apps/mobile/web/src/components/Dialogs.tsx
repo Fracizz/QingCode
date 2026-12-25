@@ -55,6 +55,7 @@ export function CredentialDialog() {
 
 export function DirectoryDialog() {
   const directory = useApp((s) => s.directory)
+  const targetName = useApp((s) => s.targets.find((target) => target.id === s.directory?.targetId)?.name)
   const browse = useApp((s) => s.browseDirectory)
   const close = useApp((s) => s.closeDirectory)
   const toggle = useApp((s) => s.toggleDirectory)
@@ -62,7 +63,7 @@ export function DirectoryDialog() {
   if (!directory) return null
 
   return (
-    <Dialog title={t('添加项目')} onClose={close}>
+    <Dialog title={targetName ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')} onClose={close}>
       <div className="qn-mono mb-2 break-all qn-surface p-2 text-[11px]">
         {directory.path || t('（正在读取主目录…）')}
       </div>

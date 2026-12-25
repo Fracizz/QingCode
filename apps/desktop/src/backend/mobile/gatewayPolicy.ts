@@ -88,6 +88,11 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
   if ((method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') && (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId)) {
     return { ok: false, code: 'invalid_params', message: '缺少目标' }
   }
+  if (method === 'mobile.projects.manage' && (!isRecord(params) ||
+      ![params.targetId, params.id, params.path].every((value) => typeof value === 'string' && value.trim()) ||
+      (params.action !== 'hide' && params.action !== 'remove'))) {
+    return { ok: false, code: 'invalid_params', message: '项目操作无效' }
+  }
   if (method === 'server.req') {
     if (!isRecord(params) || typeof params.method !== 'string' || params.method === '') {
       return { ok: false, code: 'invalid_params', message: 'server.req 缺少目标方法' }

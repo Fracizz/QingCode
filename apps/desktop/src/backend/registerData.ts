@@ -45,12 +45,12 @@ export async function syncTargetExtraDirs(router: BackendRouter, targetId: strin
   ).catch(() => undefined)
 }
 
-export function removeRegisteredProject(router: BackendRouter, id: string, targetId?: string, authorized?: () => Promise<unknown>) {
+export function removeRegisteredProject(router: BackendRouter, id: string, targetId?: string, authorized?: () => Promise<unknown>, visiblePath?: string) {
   return withProjectMutation(async () => {
     await authorized?.()
     const current = await readProjects(backendConfig.userData)
     const project = current.find((item) => item.id === id && (targetId === undefined || item.targetId === targetId))
-    if (!project) return false
+    if (!project || (visiblePath !== undefined && (project.hidden || project.path !== visiblePath))) return false
     const shared = await isSharedProjectTarget(project.targetId)
     if (!shared && (project.trusted || project.hasSchedules)) await pauseProjectSchedules(router, project)
     await authorized?.()
@@ -116,6 +116,7 @@ export function registerDataMethods(router: BackendRouter): void {
       (previous?.trusted ?? false) !== project.trusted) {
       if (project.extraDirs || previous?.extraDirs) void syncTargetExtraDirs(router, targetId, [project])
     }
+    if (hidden === false && (!previous || previous.hidden)) router.emit('projects.changed', { targetId })
     return project
   }))
 
@@ -185,6 +186,24 @@ export function registerDataMethods(router: BackendRouter): void {
     await writeProjects(backendConfig.userData, projects)
     return result
   }))
+
+  router.register('mobile.projects.manage', async ({ id, targetId, path, action }) => {
+    if (!id || !targetId || !path || (action !== 'hide' && action !== 'remove')) {
+      throw new RouterError('invalid_params', '项目操作无效')
+    }
+    // 在写锁内核对用户看到的项目，避免旧列表操作到同名目录下重新添加的项目。
+    const changed = action === 'remove'
+      ? await removeRegisteredProject(router, id, targetId, undefined, path)
+      : await withProjectMutation(async () => {
+          const projects = await readProjects(backendConfig.userData)
+          const project = projects.find((item) => item.id === id && item.targetId === targetId && item.path === path && !item.hidden)
+          if (!project) return false
+          await writeProjects(backendConfig.userData, projects.map((item) => item === project ? { ...item, hidden: true } : item))
+          return true
+        })
+    if (!changed) throw new RouterError('not_found', '电脑上找不到该项目，请刷新项目列表')
+    router.emit('projects.changed', { targetId })
+  })
 
   router.register('projects.remove', async (params) => {
     await removeRegisteredProject(router, requireId(params))

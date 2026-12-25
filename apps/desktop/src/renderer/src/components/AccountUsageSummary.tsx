@@ -205,9 +205,9 @@ export function AccountUsageSummary({ entry, opened, now, report }: {
   const today = todayAccountUsageMetric(usage, report, new Date(now))
   const metrics = usage ? accountUsageMetrics(usage, days) : []
   return (
-    <section className="space-y-2" aria-label={t('总用量')} aria-busy={entry?.usageLoading === true}>
+    <section className="space-y-2" aria-label={t('账号总用量')} aria-busy={entry?.usageLoading === true}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <h3 className="font-semibold">{t('总用量')}</h3>
+        <h3 className="font-semibold">{t('账号总用量')}</h3>
         {entry?.usageUpdatedAt != null && (
           <span className="text-ui-xs text-qn-muted">{formatCachedQuotaTime(entry.usageUpdatedAt)}</span>
         )}

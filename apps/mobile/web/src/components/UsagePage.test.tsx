@@ -4,7 +4,9 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import shared from '../../../../../packages/codex-client/src/i18n/shared.en'
-import { setGateway, type Gateway } from '../client'
+import { BrowserGateway } from '../browserGateway'
+import { GatewayClient, setGateway, type Gateway } from '../client'
+import { NativeCallbacks, NativeClient } from '../native'
 import mobile from '../i18n/mobile.en'
 import { useApp } from '../store'
 import { MobileCodexTransport } from '../transport'
@@ -61,13 +63,15 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     const today = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] .qn-usage-stat')]
       .find((tile) => tile.querySelector('dt')?.textContent === '目标机今日用量')
     expect(today?.textContent).toContain('27tokens')
-    expect(today?.textContent).toContain('来源 ccusage 导入报表')
+    expect(today?.closest('section')?.textContent).toContain('来源 ccusage 导入报表')
     const streak = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] .qn-usage-stat')]
       .find((tile) => tile.querySelector('dt')?.textContent === '连续使用')
     expect(streak?.querySelector('strong')?.textContent).toBe('19')
     expect(streak?.querySelector('dd span')?.textContent).toBe('天')
-    const heading = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] h2')].find((item) => item.textContent === '总用量')
+    const heading = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] h2')].find((item) => item.textContent === '账号总用量')
     const account = heading?.closest('section')
+    expect(account?.textContent).toContain('账号今日用量—')
+    expect(account?.textContent).not.toContain('目标机今日用量')
     expect(account?.querySelector('figure[aria-label="用量日历"] button[aria-label="11/30 · 7 tokens"]')).toBeTruthy()
     expect(account?.querySelector('figure[aria-label="每日分类用量"]')).toBeNull()
     const codex = host.querySelector('.qn-usage-card[aria-label="Codex"] [aria-label="目标机历史用量"]')!
@@ -103,9 +107,73 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
       rpc.mockResolvedValue({ codex: { source: 'ccusage', readAt: Date.now(), daily: [{ ...day, totalTokens: 50 }] } })
       await pullToRefresh(host.querySelector('main')!)
       expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: target.id, preferLive: true, refresh: true, timeZone: expect.any(String) })
-      expect(today?.textContent).toContain('50tokens来源 ccusage')
-      expect(today?.textContent).not.toContain('导入报表')
+      expect(today?.textContent).toContain('50tokens')
+      expect(codex.textContent).toContain('来源 ccusage')
+      expect(codex.textContent).not.toContain('导入报表')
     }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    setGateway(null)
+  }
+})
+
+it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，先显示主机今日用量，再单列账号日桶和读取时间', async (platform) => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 11, 25, 19, 9, 8))
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const desktop = {
+    id: 'usage-local', name: 'Desktop', desktopName: 'Desktop', host: 'example.invalid', port: 38500,
+    fp: 'test', token: 'test', createdAt: Date.now(),
+  }
+  const day = { date: '2026-12-25', inputTokens: 5984140, outputTokens: 929303, cacheReadTokens: 345245670, cacheCreationTokens: 0, totalTokens: 352159113 }
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const report = { source: 'ccusage', readAt: Date.now(), timeZone, daily: [day] }
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => { finish = resolve })
+  const rpc = vi.fn(async (_request: unknown) => {
+    await pending
+    return { ok: true, result: { codex: report } }
+  })
+  if (platform === 'Web') {
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => Response.json(await rpc(JSON.parse(String(init.body)))))
+    setGateway(new BrowserGateway(new URL('https://example.invalid')))
+  } else {
+    const hub = new NativeCallbacks()
+    setGateway(new GatewayClient(new NativeClient({
+      request(json) {
+        const { id, method, params } = JSON.parse(json)
+        if (method !== 'rpc') throw new Error(method)
+        void rpc(params).then((result) => hub.deliver(JSON.stringify({ id, ok: true, result })))
+        return '{"queued":true}'
+      },
+    }, hub)))
+  }
+  useApp.setState({
+    activeId: desktop.id, eventsConnected: true, connections: [desktop],
+    targets: [{ id: 'local', name: '本机', kind: 'local' }],
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+    rateLimits: { local: {
+      snapshot: null, account: null, loading: false, error: null, updatedAt: Date.now(),
+      usageUpdatedAt: new Date(2026, 11, 25, 18, 56, 18).getTime(),
+      usage: pickAccountUsage({ summary: {}, dailyUsageBuckets: [{ startDate: day.date, tokens: 29194700 }] }),
+    } },
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(rpc).toHaveBeenCalledWith(expect.objectContaining({ method: 'usageReports.list', params: { targetId: 'local', preferLive: true, timeZone } }))
+    expect(host.textContent).toContain('正在读取历史用量…')
+    expect(host.textContent).not.toContain('2919.47万')
+    await act(() => finish())
+    const card = host.querySelector('.qn-usage-card[aria-label="Codex"]')!
+    expect([...card.querySelectorAll('h2')].map((node) => node.textContent)).toEqual(['额度', '目标机历史用量', '账号总用量', '账号'])
+    expect([...card.querySelectorAll('.qn-usage-stat-today')].map((node) => node.textContent))
+      .toEqual(['目标机今日用量3.52亿tokens', '账号今日用量2919.47万tokens'])
+    expect(card.textContent).toContain(timeZone)
+    expect(card.textContent).toContain('18:56:18')
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -174,7 +242,7 @@ it.each([
     expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Codex', 'Claude', 'Pi'])
     expect(cards.map((card) => [...card.querySelectorAll('.qn-agent-tag')].map((node) => node.textContent))).toEqual([['Codex'], ['Claude'], ['Pi']])
     const codexCard = host.querySelector('.qn-usage-card[aria-label="Codex"]')!
-    expect([...codexCard.querySelectorAll('h2')].map((node) => node.textContent)).toEqual([t('额度'), t('总用量'), t('账号')])
+    expect([...codexCard.querySelectorAll('h2')].map((node) => node.textContent)).toEqual([t('额度'), t('账号总用量'), t('账号')])
     expect([...codexCard.querySelectorAll('.qn-usage-error')].map((node) => node.textContent)).toEqual([quotaHint, usageHint])
     expect(codexCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('账号信息不可用'))
     const claudeCard = host.querySelector('.qn-usage-card[aria-label="Claude"]')!

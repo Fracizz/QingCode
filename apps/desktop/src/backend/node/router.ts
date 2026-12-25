@@ -122,11 +122,16 @@ export function createNodeRouter(options: NodeRouterOptions): BackendRouter {
     const current = (await listProjects()).find((item) => comparablePath(item.path) === key)
     const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : current?.name ?? projectName(path)
     const { id: _id, ...existing } = current ?? { id: '', trusted: false }
-    const op: NodeProjectOp = { op: 'upsert', project: { ...existing, path, name, lastOpenedAt: Date.now() } }
+    const op: NodeProjectOp = { op: 'upsert', project: { ...existing, path, name, ...(input.hidden === false ? { hidden: false } : {}), lastOpenedAt: Date.now() } }
     const { projects } = await forward('node.projects.apply', { ops: [op] }) as { projects: NodeProject[] }
     const saved = projects.find((item) => comparablePath(item.path) === key)
     if (!saved) throw new RouterError('internal', '项目保存失败')
     return toProject(saved, projects)
+  })
+
+  router.register('mobile.projects.manage', async ({ id, targetId, path, action }) => {
+    localId(targetId)
+    await forward('node.projects.manage', { id, path, action })
   })
 
   router.register('usageReports.list', async (params) => {

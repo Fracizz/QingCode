@@ -263,14 +263,16 @@ describe('手机目标额度展示', () => {
     state.sessions['codex:local'] = { opened: true }
     state.rateLimits.local = {
       snapshot: null, account: null, updatedAt: null, loading: false, error: null,
+      usageUpdatedAt: new Date(2026, 10, 27, 11, 45, 12).getTime(),
       usage: pickAccountUsage({
         summary: { lifetimeTokens: 18_640_000, peakDailyTokens: 452_000, currentStreakDays: 19, longestStreakDays },
         dailyUsageBuckets: [{ startDate: '2026-11-26', tokens: 100_000 }, { startDate: '2026-11-27', tokens: 20_000 }],
       }),
     }
     const html = renderToStaticMarkup(<AgentQuota targetId="local" agent="codex" showUsage />)
-    expect(html).toContain('总用量')
-    expect(html).toContain('<dt>今日用量</dt><dd>2万 tokens</dd>')
+    expect(html).toContain('账号总用量')
+    expect(html).toContain('11:45:12')
+    expect(html).toContain('<dt>账号今日用量</dt><dd>2万 tokens</dd>')
     expect(html).toContain('1864万 tokens')
     expect(html).toContain('12万 tokens')
     expect(html).toContain('45.2万 tokens')
@@ -301,11 +303,11 @@ describe('手机目标额度展示', () => {
       expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: 'remote', agent, preferLive: true, timeZone: expect.any(String) })
       const history = host.querySelector('[aria-label="目标机历史用量"]')
       expect(history?.textContent).toContain('来源 ccusage')
-      expect(history?.textContent).toContain('今日用量41tokens')
+      expect(history?.textContent).toContain('目标机今日用量41tokens')
       const button = [...host.querySelectorAll('button')].find((item) => item.textContent === '刷新')
       await act(() => button?.click())
       expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: 'remote', agent, preferLive: true, refresh: true, timeZone: expect.any(String) })
-      expect(history?.textContent).toContain('今日用量87tokens')
+      expect(history?.textContent).toContain('目标机今日用量87tokens')
       expect(state.ensureOpen).not.toHaveBeenCalled()
     } finally {
       await act(() => root.unmount())
@@ -322,7 +324,9 @@ describe('手机目标额度展示', () => {
       fp: 'test', token: 'test', createdAt: Date.now(),
     }
     const day = { date: '2026-12-02', totalTokens: 50, inputTokens: 50, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 }
-    const rpc = vi.fn().mockResolvedValue({})
+    let failReport!: (reason: Error) => void
+    const pendingReport = new Promise<never>((_, reject) => { failReport = reject })
+    const rpc = vi.fn().mockReturnValueOnce(pendingReport).mockResolvedValue({})
     setGateway({ rpc } as unknown as Gateway)
     state.activeId = desktop.id
     state.connections = [desktop]
@@ -330,6 +334,9 @@ describe('手机目标额度展示', () => {
     const root = createRoot(host)
     try {
       await act(() => root.render(<RateLimitDetails targetId="remote" available showUsage />))
+      expect(host.textContent).toContain('正在读取历史用量…')
+      expect(host.querySelector('[aria-label="Codex 总用量"]')).toBeNull()
+      await act(() => failReport(new Error('offline')))
       expect(state.refreshAccountUsage).not.toHaveBeenCalled()
       expect(host.textContent).toContain('打开 Codex 后可查看')
 
@@ -346,7 +353,9 @@ describe('手机目标额度展示', () => {
       expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: 'remote', agent: 'codex', preferLive: true, refresh: true, timeZone: expect.any(String) })
       // 有 ccusage 报表后只保留目标机历史用量。
       expect(host.querySelector('[aria-label="Codex 总用量"]')).toBeNull()
-      expect(host.querySelector('[aria-label="目标机历史用量"]')?.textContent).toContain('来源 ccusage')
+      const history = host.querySelector('[aria-label="目标机历史用量"]')
+      expect(history?.textContent).toContain('来源 ccusage')
+      expect(history?.textContent).toContain('目标机今日用量50tokens')
     } finally {
       await act(() => root.unmount())
       vi.unstubAllGlobals()

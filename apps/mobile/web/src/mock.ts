@@ -290,6 +290,7 @@ function mockPickedImage(): { name: string; mime: string; dataUrl: string } {
 export class MockNativePort implements NativePort {
   private readonly streams = new Map<string, Stream>()
   private readonly memory = new Map<string, string>()
+  private readonly hiddenProjects = new Set<string>()
   private readonly projects: Project[] = [...MOCK_PROJECTS]
   private readonly terminals = new Map<string, MockTerminal>()
   private readonly turns = new Map<string, MockTurn[]>()
@@ -498,13 +499,22 @@ export class MockNativePort implements NativePort {
       }
       case 'projects.list': {
         const targetId = str(params.targetId)
-        return targetId ? this.projects.filter((p) => p.targetId === targetId) : [...this.projects]
+        return this.projects.filter((p) => (!targetId || p.targetId === targetId) && !this.hiddenProjects.has(p.id))
+      }
+      case 'mobile.projects.manage': {
+        const index = this.projects.findIndex((p) => p.id === params.id && p.targetId === params.targetId && p.path === params.path)
+        if (index < 0) throw new MockError('not_found', '项目不存在')
+        if (params.action === 'hide') this.hiddenProjects.add(this.projects[index]!.id)
+        else if (params.action === 'remove') this.projects.splice(index, 1)
+        else throw new MockError('invalid_params', '项目操作无效')
+        return null
       }
       case 'projects.save': {
         const targetId = str(params.targetId)
         const path = str(params.path)
         if (!targetId || !path) throw new MockError('invalid_params', '缺少目标或路径')
-        const existing = this.projects.find((p) => p.id === params.id)
+        const existing = this.projects.find((p) => p.targetId === targetId && p.path === path)
+        if (existing && params.hidden === false) this.hiddenProjects.delete(existing.id)
         const project: Project = existing
           ? { ...existing, path, name: str(params.name, existing.name), lastOpenedAt: Date.now() }
           : {

@@ -1,5 +1,5 @@
 import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
-import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePlay, Clock, Cloud, Ellipsis, Folder, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server, type LucideIcon } from 'lucide-react'
+import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePlay, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
@@ -256,6 +256,26 @@ function WorkspaceProjectDetails({ id, targetId, target, threads }: {
   )
 }
 
+function AddProjectButton({ target }: { target: Target }) {
+  const state = useApp((s) => s.targetStates[target.id]?.state)
+  const ready = target.kind === 'local' || state === 'ready'
+  const busy = state === 'connecting' || state === 'deploying'
+  const Icon = ready ? FolderPlus : PlugZap
+  return (
+    <button type="button" className="qn-add-project" disabled={busy}
+      aria-label={ready ? t('在 {name} 添加项目', { name: target.name }) : t('连接 {name}', { name: target.name })}
+      onClick={() => {
+        const app = useApp.getState()
+        if (ready) {
+          app.cancelPendingNavigation()
+          void app.openDirectory(target.id)
+        } else app.requestConnect(target.id)
+      }}>
+      <span><Icon size={16} aria-hidden />{busy ? t('连接中…') : ready ? t('添加项目') : t('连接主机')}</span>
+    </button>
+  )
+}
+
 export function WorkspaceProjectRow({ project, target, onOpen, sortable = false, allowCached = false }: {
   project: Project
   target?: Target
@@ -274,7 +294,7 @@ export function WorkspaceProjectRow({ project, target, onOpen, sortable = false,
         </span>
       </button>
       {available && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
-      <ProjectTools project={project} compact sortable={sortable} />
+      <ProjectTools project={project} compact sortable={sortable} manage />
     </div>
   )
 }
@@ -317,8 +337,9 @@ export function WorkspaceHome() {
     if (allowCached) for (const { targetId } of matched) if (!byTarget.has(targetId)) byTarget.set(targetId, undefined)
     return [...byTarget].map(([targetId, target]) => ({ targetId, target, rows: pinnedFirst(orderWorkspaceProjects(
       matched.filter((item) => item.targetId === targetId), preferences?.projectOrders[targetId]), preferences?.pinnedProjects, workspaceProjectKey) }))
-      .filter(({ rows }) => rows.length > 0)
-  }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached])
+      .filter(({ rows, target }) => rows.length > 0 || (connected && !repairReason && !query.trim() && target &&
+        (activeProjectTarget ? target.id === activeProjectTarget : !projects.length && target.kind === 'local')))
+  }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached, connected, repairReason])
   const visibleThreads = useVisibleWorkspaceThreads(threadList, projects, isSessions)
   const allGroups = useMemo(() => groupWorkspaceThreads(visibleThreads, projects, '', preferences), [visibleThreads, projects, preferences])
   // 记录完整列表的手动顺序，搜索时隐藏的项目也保留原位。
@@ -521,12 +542,13 @@ export function WorkspaceHome() {
                       : <Cloud size={18} strokeWidth={1.75} className="qn-group-icon" data-kind={target?.kind} aria-hidden />}
                     <h2 className="qn-host-title"><ProjectOrigin target={target} /></h2>
                     <span className="qn-group-count">{t('{count} 个项目', { count: rows.length })}</span>
+                    {connected && !repairReason && target && <AddProjectButton target={target} />}
                   </div>
-                  <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}
+                  {!rows.length ? <Empty>{t('此连接下暂无项目。')}</Empty> : <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}
                     label={t('{name} 的项目', { name: target?.name ?? t('离线主机') })} onMove={(from, to) => desktopId && placeWorkspaceProject(desktopId, rows, from, to)}>
                     {(project) => <WorkspaceProjectRow project={project} target={target} sortable={!searching && rows.length > 1} allowCached={allowCached}
                       onOpen={() => void showWorkspaceProject(project)} />}
-                  </SortableList>
+                  </SortableList>}
                 </section>
               )) : (
                 <Empty>

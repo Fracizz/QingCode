@@ -289,8 +289,10 @@ function Body({
               <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
             </section>
 
-            {/* 有 ccusage 报表时只展示目标机历史用量，避免与账号总用量重复。 */}
-            {!report && <AccountUsageSummary entry={entry} opened={opened} now={now} report={report} />}
+            {/* 等目标机报表返回，避免先把账号合计显示在本机用量的位置。 */}
+            {!report && (reportLoading
+              ? <p role="status" className="text-ui-sm text-qn-muted">{t('正在处理用量报表…')}</p>
+              : <AccountUsageSummary entry={entry} opened={opened} now={now} />)}
             {entry?.account && (
               <section className="space-y-2" aria-label={t('账号')}>
                 <h3 className="font-semibold">{t('账号')}</h3>

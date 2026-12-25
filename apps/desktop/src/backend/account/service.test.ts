@@ -41,6 +41,7 @@ class Machine {
   revoked = false
   statements: AccountStatement[] = []
   projects: NodeProject[] = []
+  removedByMobile: string[] = []
   /** 已经从磁盘删掉的目录 */
   readonly deleted = new Set<string>()
   prefs: unknown
@@ -105,7 +106,7 @@ class Machine {
         return this.status()
       case 'node.roster.merge': return { statements: this.merge(params.statements) }
       case 'node.prefs.put': this.prefs = params.settings; return { ok: true }
-      case 'node.projects.list': return { projects: this.projects }
+      case 'node.projects.list': return { projects: this.projects, removedByMobile: this.removedByMobile }
       case 'node.projects.apply':
         this.projects = applyProjectOps(this.projects, params.ops, origin === 'direct')
         return { projects: this.projects }
@@ -629,6 +630,25 @@ describe('账户服务', () => {
     desktop.local.deleted.add('/work/other')
     await leave('/work/other')
     expect((await laptop.projects(auto!.id)).map((item) => item.path)).toEqual(['/work/app'])
+  })
+
+  it('手机移除节点项目后所属电脑不会补回，其他电脑保留自己的项目', async () => {
+    const { desktop, laptop } = await joined()
+    await desktop.addProject('local', '/work/app')
+    const [auto] = await laptop.autoTargets()
+    laptop.connect(auto!.id)
+    await laptop.service.idle()
+    const machine = (await laptop.service.status()).machines.find((item) => item.targetId === auto!.id)!
+    await laptop.service.chooseProjects(machine.memberId, { add: ['/work/app'] })
+    desktop.local.projects = []
+    desktop.local.removedByMobile = ['/work/app']
+    for (const [client, targetId] of [[desktop, 'local'], [laptop, auto!.id]] as const) {
+      client.router.emit('server.evt', { targetId, name: 'node.projects.changed', payload: {} })
+      await client.service.idle()
+    }
+    expect(await desktop.projects('local')).toEqual([])
+    expect(desktop.local.projects).toEqual([])
+    expect(await laptop.projects(auto!.id)).toMatchObject([{ path: '/work/app' }])
   })
 
   it('刚加入时只选一部分，之后的新项目不自动添加；未连接时不能添加', async () => {

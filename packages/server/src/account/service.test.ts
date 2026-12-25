@@ -36,7 +36,9 @@ function setup() {
   let gateway!: GatewaySupervisorOptions
   const sent: Array<{ client: number; name: string; payload: unknown }> = []
   const closed: string[] = []
+  const pauseProjectSchedules = vi.fn()
   const service = new NodeService({
+    pauseProjectSchedules,
     stateDir: root, customStateDir: true, runDir: root, script: '/qn-server.cjs', autostartHost: host,
     log() {}, broadcast() {},
     send: (client, name, payload) => { sent.push({ client, name, payload }); return true },
@@ -55,7 +57,7 @@ function setup() {
     device: { id: 'device', host: 'device.127.0.0.1.qnhub.invalid', port: 1 }, ...extra,
   }, ipc)
   const enroll = () => gateway.request({ method: 'enroll', params: { request: { code: 'c', kind: 'phone', name: 'p', publicKey: 'k' } } })
-  return { service, enable, enroll, commands, sent, closed, gateway: () => gateway }
+  return { service, pauseProjectSchedules, enable, enroll, commands, sent, closed, gateway: () => gateway }
 }
 
 describe('NodeService', () => {
@@ -82,6 +84,26 @@ describe('NodeService', () => {
     await expect(node.service.handle('node.status', undefined, { id: 3, origin: 'agent' })).rejects.toMatchObject({ code: 'forbidden' })
     expect(await node.service.handle('node.status', undefined, direct)).toMatchObject({ enabled: true })
     expect(await node.service.handle('node.projects.list', undefined, direct)).toEqual({ projects: [] })
+  })
+
+  it('节点网关只操作已显示的原项目，移除后保留同步记录，重新添加后清除', async () => {
+    const { service, pauseProjectSchedules } = setup()
+    const add = (trusted: boolean) => service.handle('node.projects.apply', {
+      ops: [{ op: 'upsert', project: { path: '/demo', trusted } }],
+    }, ipc)
+    const { projects: [project] } = await add(true) as { projects: [{ id: string; path: string }] }
+    const input = { ...project, action: 'remove' }
+    await expect(service.handle('node.projects.manage', input, direct)).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(service.handle('node.projects.manage', { ...input, path: '/other' }, ipc)).rejects.toMatchObject({ code: 'not_found' })
+    expect(pauseProjectSchedules).not.toHaveBeenCalled()
+    await service.handle('node.projects.manage', input, ipc)
+    expect(pauseProjectSchedules).toHaveBeenCalledWith('/demo')
+    expect(await service.handle('node.projects.list', undefined, direct)).toEqual({ projects: [] })
+    expect(await service.handle('node.projects.list', { knownPaths: ['/demo', '/other'] }, direct))
+      .toEqual({ projects: [], removedByMobile: ['/demo'] })
+    const fresh = await add(false)
+    expect(await service.handle('node.projects.list', undefined, ipc)).toEqual(fresh)
+    await expect(service.handle('node.projects.manage', input, ipc)).rejects.toMatchObject({ code: 'not_found' })
   })
 
   it('直连授权只发给电脑成员，撤销后失效', async () => {

@@ -61,6 +61,18 @@ const MAX_SESSIONS = 100
 const PROJECT_LIST_MAX_AGE_MS = 15_000
 const defaultProjects: ProjectList = { items: [], loading: false, error: false, loaded: false }
 const projectListReadAt = new WeakMap<Connection, number>()
+
+/** 目录弹窗和主机项目页共用工作台缓存，写入成功后立即显示结果。 */
+export function updateWorkspaceProjects(conn: Connection, saved: Project[], removed?: Project) {
+  if (!useApp.getState().connections.includes(conn)) return
+  const list = useWorkspace.getState().projects[conn.id] ?? defaultProjects
+  const changed = new Set(saved.map(workspaceProjectKey))
+  if (removed) changed.add(workspaceProjectKey(removed))
+  const items = [...saved, ...list.items.filter((item) => !changed.has(workspaceProjectKey(item)))]
+  useWorkspace.setState((state) => ({ projects: { ...state.projects, [conn.id]: { ...list, items } } }))
+  persistWorkspace()
+}
+
 /** Hub 中继偶尔丢掉单个新连接，读取项目这类只读请求在网络类失败后补一次。 */
 const PROJECT_LIST_RETRY_MS = 600
 const RETRYABLE_RPC_CODES = new Set(['network', 'timeout'])
@@ -325,11 +337,17 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         items = cached.items
       } else {
         patch({ loading: true, error: false })
+        const before = get().projects[desktopId]?.items
         const data = await readProjectList(connection)
         await targetsReady
         if (!useApp.getState().connections.includes(connection)) {
           if (get().projects[desktopId]) patch({ loading: false })
           return
+        }
+        // 刷新途中增删了项目，丢弃旧快照，重新取一次完整列表。
+        if (get().projects[desktopId]?.items !== before) {
+          patch({ loading: false })
+          return get().loadProjects(desktopId, { refreshSettings })
         }
         const app = useApp.getState()
         items = filterWorkspaceTargets(parseProjects(data), app.activeId === desktopId ? app.targets : [])

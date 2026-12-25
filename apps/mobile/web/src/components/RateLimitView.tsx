@@ -72,14 +72,21 @@ function useUsageReport(targetId: string, agent: AgentKind, available: boolean, 
       const reports = parseUsageReports(value)
       setReading({ desktopId: connection.id, targetId, agent, report: reports[agent], ccusageMissing: reports.ccusageMissing })
       setLoading(false)
-    }, () => { if (active) setLoading(false) })
+    }, () => {
+      if (!active) return
+      // 首次读取失败也要结束等待，已有的同一目标报表仍可保留。
+      setReading((previous) => previous?.desktopId === connection.id && previous.targetId === targetId && previous.agent === agent
+        ? previous : { desktopId: connection.id, targetId, agent })
+      setLoading(false)
+    })
     return () => { active = false }
   }, [connection, targetId, agent, available, enabled, revision])
 
   const refresh = () => setRevision((value) => value + 1)
   const hintFor = useCcusageInstallHint(connection, targetId, direct, refresh)
   const installHint: UsageInstallHint | undefined = report || !available ? undefined : hintFor(agent, current?.ccusageMissing)
-  return { report, loading: loading && enabled, refresh, installHint }
+  const pending = enabled && !!connection && !current
+  return { report, pending, loading: pending || (loading && enabled && !!connection), refresh, installHint }
 }
 
 function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, showUsage, label }: {
@@ -386,7 +393,7 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
       )}
       <ResetCreditsSummary key={targetId} targetId={targetId} available={available} now={now} />
       {/* 有 ccusage 报表时只展示目标机历史用量，避免与账号总用量重复。 */}
-      {showUsage && !usage.report && (
+      {showUsage && !usage.pending && !usage.report && (
         <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} report={usage.report} />
       )}
       {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} installHint={usage.installHint} />}
@@ -516,6 +523,7 @@ function AccountUsageSummary({ targetId, available, now, report }: {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
+  const updatedAt = useApp((s) => s.rateLimits[targetId]?.usageUpdatedAt)
   const refreshUsage = useApp((s) => s.refreshAccountUsage)
   const opened = useApp((s) => s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
   const today = todayAccountUsageMetric(usage, report, new Date(now))
@@ -530,10 +538,11 @@ function AccountUsageSummary({ targetId, available, now, report }: {
   return (
     <section className="qn-quota-section" aria-label={t('Codex 总用量')}>
       <div className="qn-quota-section-head">
-        <h3 className="qn-quota-title">{t('总用量')}</h3>
+        <h3 className="qn-quota-title">{t('账号总用量')}</h3>
         {loading && <span>{t('刷新中…')}</span>}
       </div>
       {error && <p className="text-xs text-qn-danger">{accountReadErrorText(error)}</p>}
+      {updatedAt != null && <p className="qn-quota-sub px-1">{formatCachedQuotaTime(updatedAt)}</p>}
       {(usage || today.source) && (
         <div className="qn-surface qn-quota-card"><UsageStats usage={usage} today={today} now={now} /></div>
       )}

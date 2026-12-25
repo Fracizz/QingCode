@@ -106,13 +106,18 @@ export class ProjectSync {
     // 直连会话提交的信任值会被节点忽略。
     const acceptsTrust = origin === 'ipc'
     await this.guard()
-    const listed = await targets.request(targetId, 'node.projects.list') as { projects: NodeProject[] }
     const state = await core.store.readState()
     const saved = state.snapshots[targetId]
     // 换了节点身份后旧快照不再适用，按首次同步取并集。
     const base = saved?.memberId === memberId ? saved.entries : undefined
+    const known = owner && !acceptsTrust && base ? { knownPaths: base.map((entry) => entry.path) } : undefined
+    const listed = await targets.request(targetId, 'node.projects.list', known) as { projects: NodeProject[]; removedByMobile?: string[] }
     const planned = await withProjectMutation(async () => localProjectViews(await readProjects(userData), targetId))
-    const missing = await this.findMissing(targetId, oneSidedProjects({ base, local: planned, remote: listed.projects, owner }))
+    // 手机在节点上明确移除的项目，即使目录还在，所属电脑也不应从旧快照补回。其他电脑仍独立管理。
+    const removed = projectKeys(owner ? listed.removedByMobile ?? [] : [])
+    const oneSided = oneSidedProjects({ base, local: planned, remote: listed.projects, owner })
+    const missing = await this.findMissing(targetId, oneSided.filter((path) => !removed.has(keyOf(path))))
+    for (const path of oneSided) if (removed.has(keyOf(path))) missing.add(keyOf(path))
     const ops = planProjectOps({
       base, local: planned, remote: listed.projects, acceptsTrust, owner, missing, forget: projectKeys(choice?.forget ?? []),
     })

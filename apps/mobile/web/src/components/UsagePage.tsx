@@ -26,7 +26,6 @@ import {
   translateMessage,
   windowLabel,
   type AccountUsage,
-  type UsageReport,
   type UsageReports,
   type RateLimitSeverity,
   type RateLimitSnapshot,
@@ -278,9 +277,10 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   const claudeEnabled = agents.includes('claude')
   const [claudeFailed, setClaudeFailed] = useState(false)
   const reportConnection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
-  const [reports, setReports] = useState<UsageReports>({})
+  const [reports, setReports] = useState<UsageReports>()
   const [reportReadFailed, setReportReadFailed] = useState(false)
-  const [reportsLoading, setReportsLoading] = useState(false)
+  const [readingReports, setReadingReports] = useState(false)
+  const reportsLoading = !!reportConnection && (readingReports || !reports)
   const [reportRevision, setReportRevision] = useState(0)
 
   useEffect(() => {
@@ -292,7 +292,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   useEffect(() => {
     if (!reportConnection) return
     let active = true
-    setReportsLoading(true)
+    setReadingReports(true)
     void getGateway().rpc<unknown>(reportConnection, 'usageReports.list', {
       targetId: target.id, preferLive: true, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(reportRevision > 0 ? { refresh: true } : {}),
@@ -300,12 +300,12 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
       if (!active) return
       setReports(parseUsageReports(value))
       setReportReadFailed(false)
-      setReportsLoading(false)
+      setReadingReports(false)
     }, (error: unknown) => {
       // 老版本电脑尚未开放读取，保留原用量界面。
       if (!active) return
-      setReportsLoading(false)
-      setReports((previous) => previous.ccusageMissing ? { ...previous, ccusageMissing: undefined } : previous)
+      setReadingReports(false)
+      setReports((previous) => ({ ...previous, ccusageMissing: undefined }))
       setReportReadFailed(!(error instanceof NativeRequestError && error.code === 'forbidden'))
     })
     return () => { active = false }
@@ -324,7 +324,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
 
   const hintFor = useCcusageInstallHint(reportConnection, target.id, target.kind === 'direct',
     () => setReportRevision((value) => value + 1))
-  const installHint = (agent: 'claude' | 'pi') => available ? hintFor(agent, reports.ccusageMissing) : undefined
+  const installHint = (agent: 'claude' | 'pi') => available ? hintFor(agent, reports?.ccusageMissing) : undefined
 
   return (
     <>
@@ -343,15 +343,16 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
         {codexEnabled && (
           <UsageCard agent="codex">
             <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} onRead={refresh} />
-            <CodexUsageSection targetId={target.id} opened={codexOpened} report={reports.codex} />
+            {/* 主机页优先展示这台设备的用量，账号日桶与主机报表分别读取、分别显示。 */}
+            <UsageHistorySection report={reports?.codex} loading={reportsLoading} />
+            {(reports || !reportConnection) && <CodexUsageSection targetId={target.id} opened={codexOpened} />}
             <CodexAccountSection targetId={target.id} />
-            <UsageHistorySection report={reports.codex} loading={reportsLoading} />
           </UsageCard>
         )}
         {claudeEnabled && (
           <UsageCard agent="claude">
             <ClaudeQuotaSection targetId={target.id} opened={claudeOpened} failed={claudeFailed && available} />
-            <UsageHistorySection report={reports.claude} loading={reportsLoading} installHint={installHint('claude')} />
+            <UsageHistorySection report={reports?.claude} loading={reportsLoading} installHint={installHint('claude')} />
           </UsageCard>
         )}
         {agents.includes('pi') && (
@@ -359,7 +360,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
             <UsageSection agent="pi" title={t('额度')}>
               <p className="qn-usage-empty-text">{t('不提供账号额度数据。打开对话即可查看用量。')}</p>
             </UsageSection>
-            <UsageHistorySection report={reports.pi} loading={reportsLoading} installHint={installHint('pi')} />
+            <UsageHistorySection report={reports?.pi} loading={reportsLoading} installHint={installHint('pi')} />
           </UsageCard>
         )}
       </PullToRefresh>
@@ -481,16 +482,18 @@ function CodexQuotaSection({ targetId, available, opened, onRead }: {
   )
 }
 
-function CodexUsageSection({ targetId, opened, report }: { targetId: string; opened: boolean; report?: UsageReport }) {
+function CodexUsageSection({ targetId, opened }: { targetId: string; opened: boolean }) {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
   const now = useNow()
-  const today = todayAccountUsageMetric(usage, report, new Date(now))
+  const updatedAt = useApp((s) => s.rateLimits[targetId]?.usageUpdatedAt)
+  const today = todayAccountUsageMetric(usage, undefined, new Date(now))
   return (
-    <UsageSection title={t('总用量')} badge={loading && <span className="qn-usage-note ml-auto">{t('刷新中…')}</span>}>
+    <UsageSection title={t('账号总用量')} badge={loading && <span className="qn-usage-note ml-auto">{t('刷新中…')}</span>}>
       {error && <p className="qn-usage-error">{accountReadErrorText(error)}</p>}
-      {(usage || today.source) && <UsageStats usage={usage} today={today} now={now} />}
+      {updatedAt != null && <p className="qn-usage-note">{formatCachedQuotaTime(updatedAt)}</p>}
+      {usage && <UsageStats usage={usage} today={today} now={now} />}
       {!usage && !loading && !error && (
         <p className="qn-usage-empty-text">{opened ? t('暂无用量数据') : t('打开 Codex 后可查看')}</p>
       )}
@@ -499,18 +502,17 @@ function CodexUsageSection({ targetId, opened, report }: { targetId: string; ope
 }
 
 function UsageStats({ usage, today, now }: {
-  usage: AccountUsage | null | undefined; today: ReturnType<typeof todayAccountUsageMetric>; now: number
+  usage: AccountUsage; today: ReturnType<typeof todayAccountUsageMetric>; now: number
 }) {
   const days = recentUsageDays(usage, USAGE_DAYS)
-  const chart = usage && accountUsageChart(usage.daily, new Date(now))
-  const metrics = usage ? accountUsageMetrics(usage, days) : []
+  const chart = accountUsageChart(usage.daily, new Date(now))
+  const metrics = accountUsageMetrics(usage, days)
   return (
     <>
       <dl className="qn-usage-stats">
         <div className="qn-usage-stat qn-usage-stat-today">
           <dt>{today.label}</dt>
           <dd><strong>{today.value}</strong>{today.unit && <span>{today.unit}</span>}</dd>
-          {today.source && <dd className="qn-usage-note">{today.source}</dd>}
         </div>
         {metrics.map((tile) => (
           <div key={tile.label} className="qn-usage-stat">
@@ -520,7 +522,7 @@ function UsageStats({ usage, today, now }: {
         ))}
       </dl>
       {days.length > 0 && <DailyChart days={days} now={now} />}
-      {chart?.latest && <UsageCharts chart={chart} />}
+      {chart.latest && <UsageCharts chart={chart} />}
     </>
   )
 }

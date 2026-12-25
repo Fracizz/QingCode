@@ -104,3 +104,13 @@ describe('手机 Agent 设置下发', () => {
     expect('terminalKeys' in mobileAgentsFromSettings({ agents: {}, terminalShortcuts: { keys: [], hidden: [], collapsed: false } })).toBe(false)
   })
 })
+
+it('手机管理项目只允许指定主机、项目和路径，不能直接调用桌面的移除方法', () => {
+  const params = { targetId: 'local', id: 'p', path: '/demo', action: 'hide' }
+  expect(checkRpcWhitelist('mobile.projects.manage', params).ok).toBe(true)
+  expect(checkRpcWhitelist('mobile.projects.manage', { ...params, action: 'remove' }).ok).toBe(true)
+  for (const bad of [{ path: '' }, { id: null }, { targetId: ' ' }, { action: 'trust' }]) {
+    expect(checkRpcWhitelist('mobile.projects.manage', { ...params, ...bad }).ok).toBe(false)
+  }
+  expect(checkRpcWhitelist('projects.remove', params).ok).toBe(false)
+})

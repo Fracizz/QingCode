@@ -347,6 +347,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const chatActive = (includeTerminals: boolean) => Object.values(hosts).some((host) => host.activeTurns > 0)
     || (includeTerminals && terminalManager().hasWorkingAgent)
   const node = new NodeService({
+    pauseProjectSchedules: (cwd) => { schedule.request('schedule.pauseProject', { cwd }) },
     chatActive: () => chatActive(true),
     stateDir: paths.stateDir,
     customStateDir: paths.customStateDir,

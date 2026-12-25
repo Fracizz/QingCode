@@ -94,6 +94,35 @@ describe('registerDataMethods', () => {
       .toMatchObject({ ok: true, result: [] })
   })
 
+  it('手机隐藏保留信任，恢复后移除复用暂停任务逻辑，过期的项目操作不影响新项目', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const targetId = 'ssh-test'
+    const path = '/demo'
+    const { id } = await router.invoke('projects.save', { targetId, path, trusted: true }) as { id: string }
+    const events = vi.fn()
+    router.onEmit(events)
+    const pause = vi.fn(async () => ({ paused: 1 }))
+    router.register('server.req', pause)
+    const manage = (action: 'hide' | 'remove', changes = {}) =>
+      router.invoke('mobile.projects.manage', { targetId, id, path, action, ...changes })
+    await expect(manage('remove', { targetId: 'local' })).rejects.toMatchObject({ code: 'not_found' })
+    await expect(manage('hide', { path: '/other' })).rejects.toMatchObject({ code: 'not_found' })
+    await manage('hide', { trusted: false, name: 'renamed' })
+    await expect(manage('remove')).rejects.toMatchObject({ code: 'not_found' })
+    expect(await router.invoke('projects.list', { targetId })).toMatchObject([{ id, hidden: true, trusted: true, name: 'demo' }])
+    expect(pause).not.toHaveBeenCalled()
+    expect(await router.invoke('projects.save', { targetId, path, hidden: false })).toMatchObject({ id, trusted: true })
+    await manage('remove')
+    expect(pause).toHaveBeenCalledWith({ targetId, method: 'schedule.pauseProject', params: { cwd: path } })
+    expect(events.mock.calls).toEqual(Array(3).fill(['projects.changed', { targetId }]))
+    const fresh = await router.invoke('projects.save', { targetId, path })
+    expect(fresh).toMatchObject({ trusted: false })
+    await expect(manage('remove')).rejects.toMatchObject({ code: 'not_found' })
+    expect(await router.invoke('projects.list', { targetId })).toEqual([fresh])
+    await writeProjects(userData, [])
+  })
+
   it('导入项目组并可把成员移出项目组', async () => {
     const port = new FakePort()
     const router = new BackendRouter()

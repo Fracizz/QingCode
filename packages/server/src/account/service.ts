@@ -13,7 +13,7 @@ import {
 } from './autostart'
 import type { DaemonToGateway, NodeGatewayRequest, NodeGatewayState } from './control'
 import { accountIdOf, statementVerifier } from './crypto'
-import { applyProjectOps, parseProjectOps } from './projects'
+import { applyProjectOps, comparablePath, parseProjectOps } from './projects'
 import { NodeStore, parseGatewayConfig, type NodeConfig } from './store'
 import { GatewaySupervisor, type GatewaySupervisorOptions } from './supervisor'
 
@@ -38,6 +38,7 @@ export type NodeServiceOptions = {
   send(clientId: number, name: string, payload: unknown): boolean
   /** 经节点转接的直连会话所属成员。 */
   directMembers?(): string[]
+  pauseProjectSchedules?(path: string): void
   /** 供未直连这台机器的电脑刷新关系图，只传目标忙闲。 */
   chatActive?(): boolean
   /** 关闭经节点转接的直连会话。 */
@@ -147,7 +148,32 @@ export class NodeService {
         return this.exclusive(async () => ({ statements: this.mergeRoster(statements) }))
       }
       case 'node.prefs.put': return this.putPrefs(p.settings)
-      case 'node.projects.list': return { projects: this.store.readProjects() }
+      case 'node.projects.list': {
+        const { projects, removedByMobile } = this.store.readProjects()
+        if (session.origin === 'ipc' && removedByMobile.length) return { projects, removedByMobile }
+        // 直连电脑只核对自己快照里的路径，不下发其他已移除目录。
+        if (removedByMobile.length && Array.isArray(p.knownPaths)) {
+          const keys = new Set(removedByMobile.map(comparablePath))
+          const matches = p.knownPaths.filter((path) => typeof path === 'string' && keys.has(comparablePath(path)))
+          if (matches.length) return { projects, removedByMobile: matches }
+        }
+        return { projects }
+      }
+      case 'node.projects.manage': {
+        const { projects, removedByMobile } = this.store.readProjects()
+        const current = projects.find((item) => item.id === p.id && item.path === p.path && !item.hidden)
+        if (!current) throw new NodeError('not_found', '电脑上找不到该项目，请刷新项目列表')
+        if (p.action === 'remove') {
+          if (current.trusted) this.options.pauseProjectSchedules?.(current.path)
+          removedByMobile.push(current.path)
+          projects.splice(projects.indexOf(current), 1)
+        } else if (p.action === 'hide') {
+          current.hidden = true
+        } else throw new NodeError('params', '项目操作无效')
+        this.store.writeProjects(projects, removedByMobile)
+        this.options.broadcast('node.projects.changed', { projects })
+        return { ok: true }
+      }
       case 'node.projects.apply': return { projects: this.applyProjects(p.ops, session.origin === 'direct') }
       case 'node.enroll.listen':
         this.listener = session.id
@@ -332,7 +358,7 @@ export class NodeService {
   private applyProjects(value: unknown, direct: boolean): NodeProject[] {
     const ops = parseProjectOps(value)
     if (!ops) throw new NodeError('params', '项目操作无效')
-    const current = this.store.readProjects()
+    const { projects: current, removedByMobile } = this.store.readProjects()
     let projects: NodeProject[]
     try {
       projects = applyProjectOps(current, ops, direct)
@@ -341,7 +367,7 @@ export class NodeService {
       throw error
     }
     if (JSON.stringify(projects) !== JSON.stringify(current)) {
-      this.store.writeProjects(projects)
+      this.store.writeProjects(projects, removedByMobile)
       this.options.broadcast('node.projects.changed', { projects })
     }
     return projects

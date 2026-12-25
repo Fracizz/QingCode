@@ -286,7 +286,25 @@
 
 /* 项目页按主机分组：主机名、地址和项目数同一行。 */
 .qn-host-heading { gap: 8px; padding-inline: 4px; }
+.qn-add-project {
+  flex: none;
+  min-height: 44px;
+  color: var(--color-qn-accent);
+}
+.qn-add-project > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  background: var(--color-qn-control);
+  font-size: 13px;
+  font-weight: 550;
+}
+.qn-add-project:active > span { background: var(--color-qn-control-active); }
 .qn-host-title {
+  min-width: 0;
   display: flex;
   flex: 1;
   flex-wrap: wrap;
