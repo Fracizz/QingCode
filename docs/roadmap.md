@@ -45,12 +45,18 @@
 | [T59](tasks/T59-cross-host-handoff.md) | 会话跨机器迁移与同仓库跨主机关联 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | [T60](tasks/T60-visual-enhancements.md) | 工作过程、上下文、子代理与资源的可视化增强，桌面「待处理」入口 | 第一批已实现，待三种 Agent 在 Windows 本机与 Linux SSH 实机验收 |
 | [T61](tasks/T61-account-mesh.md) | 账户互联：各设备自行接入 Hub，手机直达任意设备上的项目 | 自动化与双桌面联调已通过，Hub 与 TLS 签名更新已在 Linux 本地验证，待发布密钥配置、Android 真机和三系统自启验收 |
+| [T62](tasks/T62-claude-loop-keepalive.md) | 有定时唤醒的 Claude 对话不被空闲回收和自动升级打断 | 待实现，优先处理 |
+| [T63](tasks/T63-android-notifications.md) | Android 通知直达对话、处理后撤下、常驻显示任务状态，二期支持在通知中审批和回复 | 待实现 |
+| [T64](tasks/T64-worktree-checkpoints.md) | 用影子 Git 仓库为三种 Agent 保存代码快照并支持回滚 | 待实现 |
+| [T65](tasks/T65-chat-content-search.md) | 桌面和手机搜索对话正文 | 待实现 |
+| [T66](tasks/T66-worktree-landed-status.md) | 标出对话改动未提交、未合入或已合入主干 | 待实现 |
+| [T67](tasks/T67-chat-later-and-preload.md) | 对话「稍后处理」，手机按住对话行时提前加载 | 待实现，优先级较低 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，并附 Linux x64 与 arm64 的 Hub 部署包。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 
 ## 3. 后续方向
 
-继续 [T47](tasks/T47-paseo-workspace-and-agent-controls.md) 的两端实机验收。后续方向见[产品方向 §3](product-direction.md)。定时任务由 [T41](tasks/T41-scheduled-tasks.md) 跟踪，额度预热与重置卡过期前自动使用由 [T58](tasks/T58-quota-warmup.md) 跟踪。
+继续 [T47](tasks/T47-paseo-workspace-and-agent-controls.md) 的两端实机验收。T62 至 T67 参考 alma 整理，先做 [T62](tasks/T62-claude-loop-keepalive.md)，再做 [T63](tasks/T63-android-notifications.md)。后续方向见[产品方向 §3](product-direction.md)。定时任务由 [T41](tasks/T41-scheduled-tasks.md) 跟踪，额度预热与重置卡过期前自动使用由 [T58](tasks/T58-quota-warmup.md) 跟踪。
 
 **延后**：远端 server 管理（日志、重启、升级）与系统指标、文件上传和拖放到文件树、桌面安装包签名、浅色主题、多窗口、手机 Git 写操作、连接预热。
 
