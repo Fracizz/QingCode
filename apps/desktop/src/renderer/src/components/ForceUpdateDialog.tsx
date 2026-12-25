@@ -23,7 +23,7 @@ export function ForceUpdateDialog() {
   return (
     <Modal
       title={t('强制更新 Server？')}
-      description={upToDate ? t('已是当前版本') : t('如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。', { name: targetDisplayName(target) })}
+      description={upToDate ? t('已是当前版本') : t('如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。Claude 会话内的定时唤醒和循环将丢失。', { name: targetDisplayName(target) })}
       onClose={close}
       onCloseAutoFocus={(event) => {
         if (!trigger?.isConnected) return

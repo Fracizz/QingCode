@@ -33,7 +33,7 @@
 | [T46](tasks/T46-mcp-and-plugins.md) | MCP 会话详情、Codex 插件清单和离线工具状态 | 已实现；待多平台实机验收 |
 | [T47](tasks/T47-paseo-workspace-and-agent-controls.md) | 待处理、worktree、差异批注、命名预设及三种 Agent 的公开操作 | 待 Windows、SSH 和手机联动验收 |
 | [T48](tasks/T48-composer-input-history.md) | 桌面和手机的纯文本输入历史 | 已实现，待 Windows、Android、iPhone Safari 实机验收 |
-| [T49](tasks/T49-browser-preview.md) | 桌面内置浏览器、元素批注与 SSH 转发 | 待 Windows、Linux SSH 实机验收 |
+| [T49](tasks/T49-browser-preview.md) | 桌面内置浏览器与元素批注，桌面、手机通过 SSH、TLS 和 Hub 预览开发服务 | 待 Windows、Linux SSH 和 Android 实机验收 |
 | [T50](tasks/T50-agent-project-management.md) | 通过远程对话查询、添加和移除电脑项目 | 已接入，待 Windows、SSH 和手机实机验收 |
 | [T51](tasks/T51-terminal-output.md) | 桌面终端输出定位源码与复制可见输出 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | [T52](tasks/T52-agent-terminal-mode.md) | Agent 终端对话模式（按连接 × Agent 默认方式）、电脑与手机互相接管、终端附件与长文本 | 已实现，待三种 Agent 在 Windows 本机、Linux SSH 与手机实机验收 |
@@ -45,28 +45,28 @@
 | [T59](tasks/T59-cross-host-handoff.md) | 会话跨机器迁移与同仓库跨主机关联 | 已实现，待 Windows 本机与 Linux SSH 实机验收 |
 | [T60](tasks/T60-visual-enhancements.md) | 工作过程、上下文、子代理与资源的可视化增强，桌面「待处理」入口 | 第一批已实现，待三种 Agent 在 Windows 本机与 Linux SSH 实机验收 |
 | [T61](tasks/T61-account-mesh.md) | 账户互联：各设备自行接入 Hub，手机直达任意设备上的项目 | 自动化与双桌面联调已通过，Hub 与 TLS 签名更新已在 Linux 本地验证，待发布密钥配置、Android 真机和三系统自启验收 |
-| [T62](tasks/T62-claude-loop-keepalive.md) | 有定时唤醒的 Claude 对话不被空闲回收和自动升级打断 | 待实现，优先处理 |
-| [T63](tasks/T63-android-notifications.md) | `qn notify` 送达手机，Android 通知直达对话、处理后撤下、常驻显示任务状态，二期支持在通知中审批和回复 | 待实现，先做 Agent 主动提醒 |
-| [T64](tasks/T64-worktree-checkpoints.md) | 用影子 Git 仓库为三种 Agent 保存代码快照并支持回滚 | 待实现 |
-| [T65](tasks/T65-chat-content-search.md) | 桌面和手机搜索对话正文 | 待实现 |
-| [T66](tasks/T66-worktree-landed-status.md) | 标出对话改动未提交、未合入或已合入主干 | 待实现 |
-| [T67](tasks/T67-chat-later-and-preload.md) | 对话「稍后处理」，手机按住对话行时提前加载 | 待实现，优先级较低 |
-| [T68](tasks/T68-real-cli-fake-model-tests.md) | 用真实 CLI 和本地假模型服务测试消息送达、启动提示与进程生命周期 | 待实现，与 T62 一起做 |
-| [T69](tasks/T69-mobile-reliability.md) | 手机停止防误触、启动崩溃保护和可导出的连接日志 | 待实现 |
-| [T70](tasks/T70-resume-after-limit.md) | 限额重置后按用户逐次开启的安排继续对话 | 待实现 |
-| [T71](tasks/T71-pr-ci-status.md) | 显示对话分支的 PR 与 CI 状态，二期支持把失败信息交给 Agent 修复 | 待实现，在 T66 之后 |
-| [T72](tasks/T72-android-share-target.md) | 从 Android 系统分享文字和图片到对话草稿 | 待实现，优先级较低 |
-| [T73](tasks/T73-mobile-long-diff.md) | 手机长差异与长文件分块渲染，先测量再决定是否优化 | 待实现，优先级较低 |
-| [T74](tasks/T74-postmortems.md) | 建立事故复盘库，记录反复出现或代价大的问题，发版前对照检查 | 待实现，优先级较低 |
-| [T75](tasks/T75-claude-recap.md) | Claude 终端聊天显示 CLI 自带的进度回顾 | 待实现 |
-| [T76](tasks/T76-one-off-schedule.md) | 单次定时发送，对话忙时等空闲后再发 | 待实现 |
-| [T77](tasks/T77-target-keep-awake.md) | 目标机运行任务时由 daemon 阻止空闲休眠 | 待实现，先复现 |
+| [T62](tasks/T62-claude-loop-keepalive.md) | 有定时唤醒的 Claude 对话不被空闲回收和自动升级打断 | 已实现，待真实 40 分钟及跨平台验收 |
+| [T63](tasks/T63-android-notifications.md) | `qn notify` 送达手机，Android 通知直达对话、处理后撤下、常驻显示任务状态，二期支持在通知中审批和回复 | 已实现，待 Android 真机及多连接验收 |
+| [T64](tasks/T64-worktree-checkpoints.md) | 用影子 Git 仓库为三种 Agent 保存代码快照并支持回滚 | 已实现，待 Windows 和 Linux SSH 验收 |
+| [T65](tasks/T65-chat-content-search.md) | 桌面和手机搜索对话正文 | 已实现，待双端跨平台验收 |
+| [T66](tasks/T66-worktree-landed-status.md) | 标出对话改动未提交、未合入或已合入主干 | 已实现，待 Windows 和 Linux SSH 验收 |
+| [T67](tasks/T67-chat-later-and-preload.md) | 对话「稍后处理」，手机按住对话行时提前加载 | 两项已实现，待真机及跨时区验收 |
+| [T68](tasks/T68-real-cli-fake-model-tests.md) | 用真实 CLI 和本地假模型服务测试消息送达、启动提示与进程生命周期 | 已实现，待 Windows 验收，Codex 终端仍尝试外连 |
+| [T69](tasks/T69-mobile-reliability.md) | 手机停止防误触、启动崩溃保护和可导出的连接日志 | 已实现，待 Android 真机验收 |
+| [T70](tasks/T70-resume-after-limit.md) | 限额重置后按用户逐次开启的安排继续对话 | 已实现，待真实重置及双端同步验收 |
+| [T71](tasks/T71-pr-ci-status.md) | 显示对话分支的 PR 与 CI 状态，二期支持把失败信息交给 Agent 修复 | 两期已实现，待跨平台及进行中检查验收 |
+| [T72](tasks/T72-android-share-target.md) | 从 Android 系统分享文字和图片到对话草稿 | 已实现，待 Android 真机验收 |
+| [T73](tasks/T73-mobile-long-diff.md) | 手机长差异与长文件分块渲染，先测量再决定是否优化 | 已分块并测量浏览器，待双端真机复测 |
+| [T74](tasks/T74-postmortems.md) | 建立事故复盘库，记录反复出现或代价大的问题，发版前对照检查 | 已建立六篇复盘并完成历史版本回查 |
+| [T75](tasks/T75-claude-recap.md) | Claude 终端聊天显示 CLI 自带的进度回顾 | 已实现，待双端实机验收 |
+| [T76](tasks/T76-one-off-schedule.md) | 单次定时发送，对话忙时等空闲后再发 | 已实现桌面入口，待 Windows 和 Linux SSH 验收 |
+| [T77](tasks/T77-target-keep-awake.md) | 目标机运行任务时由 daemon 阻止空闲休眠 | Windows 验收机未开启空闲休眠，待复现 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，并附 Linux x64 与 arm64 的 Hub 部署包。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 
 ## 3. 后续方向
 
-继续 [T47](tasks/T47-paseo-workspace-and-agent-controls.md) 的两端实机验收。T62 至 T77 参考 alma 整理，先做 [T62](tasks/T62-claude-loop-keepalive.md) 和 [T68](tasks/T68-real-cli-fake-model-tests.md)，再做 [T63](tasks/T63-android-notifications.md) 和 [T69](tasks/T69-mobile-reliability.md)。后续方向见[产品方向 §3](product-direction.md)。定时任务由 [T41](tasks/T41-scheduled-tasks.md) 跟踪，额度预热与重置卡过期前自动使用由 [T58](tasks/T58-quota-warmup.md) 跟踪。
+继续 [T47](tasks/T47-paseo-workspace-and-agent-controls.md) 的两端实机验收。T62 至 T77 参考 alma 整理，优先补齐定时唤醒、真实 CLI 与 Android 的实机验收。后续方向见[产品方向 §3](product-direction.md)。定时任务由 [T41](tasks/T41-scheduled-tasks.md) 跟踪，额度预热与重置卡过期前自动使用由 [T58](tasks/T58-quota-warmup.md) 跟踪。
 
 **延后**：远端 server 管理（日志、重启、升级）与系统指标、文件上传和拖放到文件树、桌面安装包签名、浅色主题、多窗口、手机 Git 写操作、连接预热。
 

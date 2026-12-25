@@ -1,6 +1,9 @@
-import { AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
-import { Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { prepareHistory } from '../historyPreload'
+import { LaterPicker } from '../../../../desktop/src/renderer/src/components/LaterPicker'
+import { serverRpc as threadRequest } from '../client'
+import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
+import { Clock, Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
+import { useSyncExternalStore, useLayoutEffect, useRef, useState } from 'react'
 import { closeThreadTerminal, useSeenTerminals, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { mobileChatEnabled, sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
@@ -16,6 +19,7 @@ import {
   threadPreviewLine, useWorkspace, useWorkspacePreferences, type WorkspaceThread,
 } from '../workspace'
 import { useSwipeAction } from './useSwipeAction'
+import { LandedDetails } from './LandedDetails'
 import { TerminalIcon } from './TerminalIcon'
 import { AgentTag, Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
 
@@ -155,10 +159,16 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   /** 待确认关闭的终端；确认期间换了终端时由关闭前的核对拦下。 */
   const [confirmClose, setConfirmClose] = useState<{ desktopId: string; termId: string } | null>(null)
   const [archiveError, setArchiveError] = useState<string | null>(null)
+  const scope = toolsKey(desktopId, thread.targetId)
+  const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
+  const at = laterAt(tools, thread)
+  const [pickingLater, setPickingLater] = useState(false)
   const [menu, setMenu] = useState<'actions' | 'rename' | null>(null)
   const [name, setName] = useState(thread.title)
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState<string | null>(null)
+  const cancelPreload = useRef<(() => void) | undefined>(undefined)
+  useLayoutEffect(() => () => cancelPreload.current?.(), [desktopId, thread.targetId, thread.agent, thread.id])
   const swipe = useSwipeAction(desktopId, () => { if (!opening && !archiving) onOpen() }, archive)
 
   async function archive(confirmed = false) {
@@ -248,7 +258,14 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
       <div className="flex items-center">
         <div className="qn-thread-swipe min-w-0 flex-1">
           <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined}
-            aria-busy={opening} {...swipe.contentProps}>
+            aria-busy={opening} {...swipe.contentProps}
+            onPointerDownCapture={(event) => {
+              if (!swipe.revealed && !terminal && !thread.terminalOnlyId && !opening && !archiving &&
+                event.pointerType === 'touch' && event.isPrimary && event.button === 0) {
+                cancelPreload.current = prepareHistory(useApp.getState, thread)
+              }
+            }}
+            onPointerMoveCapture={() => cancelPreload.current?.()} onPointerCancelCapture={() => cancelPreload.current?.()}>
             <span className="qn-row-copy">
               <span className="qn-thread-line">
                 <span className="qn-list-primary qn-thread-title" data-unread={isUnread || undefined}>
@@ -312,13 +329,26 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
           </div>
         </Dialog>
       )}
+      {pickingLater && desktopId && <Dialog title={t('稍后处理')} onClose={() => setPickingLater(false)}>
+        <LaterPicker at={at} onSave={async (time) => {
+          const conn = useApp.getState().connections.find((item) => item.id === desktopId)
+          if (!conn) throw new Error('Offline')
+          const result = await threadRequest(conn, { targetId: thread.targetId, method: 'thread.later.set',
+            params: { agent: thread.agent, threadId: thread.id, at: time } })
+          threadTools.update(scope, result)
+          setPickingLater(false)
+        }} />
+      </Dialog>}
       {menu && desktopId && (
         <Dialog title={menu === 'rename' ? t('重命名对话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
           {menu === 'actions' ? <div ref={actions} className="qn-sheet-actions">
+            {targetReady && project?.targetId === thread.targetId && project.id === thread.projectId && <LandedDetails project={project} />}
             <SheetAction icon={preference?.pinned ? PinOff : Pin} onClick={() => {
               changeThreadPreference(desktopId, thread, { pinned: !preference?.pinned })
               setMenu(null)
             }}>{preference?.pinned ? t('取消置顶（仅此手机）') : t('置顶（仅此手机）')}</SheetAction>
+            {tools && !thread.terminalOnlyId && <SheetAction icon={Clock} disabled={!targetReady || (!at && ['pending', 'input', 'failed'].includes(status))}
+              onClick={() => { setMenu(null); setPickingLater(true) }}>{t('稍后处理')}{at ? ' · ' + new Date(at).toLocaleString() : ''}</SheetAction>}
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}
             </SheetAction>

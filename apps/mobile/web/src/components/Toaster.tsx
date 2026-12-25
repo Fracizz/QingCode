@@ -1,9 +1,10 @@
-import { describeMissingThread, errorDisplayText, t, translateMessage } from '@qn/codex-client'
+import { agentReminder, describeMissingThread, errorDisplayText, t, translateMessage } from '@qn/codex-client'
 import { Copy, X } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { copyWithFeedback } from '../clipboard'
-import { useApp } from '../store'
+import { callDevice } from '../client'
+import { notificationsEnabled, onServerEvt, useApp } from '../store'
 import { dismissToast, toast, useToasts } from '../toast'
 
 /**
@@ -15,6 +16,21 @@ export function Toaster() {
   const host = useToasts((s) => s.host)
   const notice = useApp((s) => s.notice)
   const error = useApp((s) => s.error)
+  const foreground = useApp((s) => s.foregroundSince !== null)
+  const [reminders, setReminders] = useState<Array<{ title: string; body: string }>>([])
+  const reminder = foreground ? reminders[0] : undefined
+
+  useEffect(() => onServerEvt((desktopId, _targetId, name, payload) => {
+    const state = useApp.getState()
+    if (name !== 'ui.notify' || !state.eventsConnected || state.activeId !== desktopId) return
+    const message = agentReminder(payload)
+    if (!message) return
+    // 仅内存保留最近的提醒，避免切后台时普通提示已经超时，或多条连发相互覆盖。
+    setReminders((items) => [...items.slice(-31), message])
+    if (state.foregroundSince === null && notificationsEnabled()) {
+      void callDevice('notifications.show', { body: message.notification }).catch(() => undefined)
+    }
+  }), [])
 
   useEffect(() => {
     if (!notice) return
@@ -40,9 +56,21 @@ export function Toaster() {
     if (error) toast(error, { tone: 'error' })
   }, [error])
 
-  if (!items.length) return null
+  if (!items.length && !reminder) return null
   const feedback = (
     <div className="qn-toaster">
+      {reminder && (
+        <div className="qn-toast" role="status">
+          <div className="min-w-0 flex-1 max-h-[35dvh] overflow-y-auto whitespace-pre-wrap break-words">
+            <strong>{t('Agent 提醒')}{reminder.title && ` · ${reminder.title}`}</strong>
+            <div>{reminder.body}</div>
+          </div>
+          <button type="button" className="qn-note-close" aria-label={t('关闭提示')}
+            onClick={() => setReminders((items) => items.slice(1))}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
       {items.map((item) => (
         <div key={item.id} className="qn-toast" data-tone={item.tone} role={item.tone === 'error' ? 'alert' : 'status'}>
           {/* 提示可能来自电脑端、daemon 或原生层，统一在展示时翻译。 */}

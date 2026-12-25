@@ -1,5 +1,8 @@
 // 终端托管：终端归 daemon 所有、与连接解耦；连接只是订阅者。
 // 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
+import { withoutTerminalImageMarkers } from '@qn/protocol/src/terminalTranscript'
+import { promptDigest } from '../claude/terminalPromptDigest'
+import type { PendingCheckpoint, WorktreeCheckpoints } from '../workspace/git/checkpoints'
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
@@ -221,6 +224,7 @@ const defaultForkClaudeSession: ForkClaudeSession = async (sessionId, options, c
 }
 
 interface Terminal {
+  checkpoint?: { sessionId: string; sendId: string; digest: string; at: number; snapshot: PendingCheckpoint }
   id: string
   cwd: string
   shell: string
@@ -285,6 +289,8 @@ interface Terminal {
   upgradeIdleSince?: number
   /** 原终端可能有未提交的输入，只有用户回车并确认开工才能解除保护。 */
   manualInput?: 'draft' | 'submitted'
+  codexMenuTail?: string
+  pausedGoalMenu?: boolean
   /** 最近一次界面自动输入或改尺寸的时刻，紧随其后的输出只是重绘，不重新计时 */
   passiveAt?: number
   /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
@@ -371,6 +377,7 @@ export class TerminalManager {
   private readonly forkClaudeSession: ForkClaudeSession
   private readonly piVersion = createTerminalVersionProbe(undefined, wrapPiCommand)
   private stopped = false
+  onThreadReturn?: (agent: AgentKind, threadId: string) => void
   private onWorkEnded?: () => void
 
   constructor(options: TerminalManagerOptions = {}) {
@@ -410,6 +417,17 @@ export class TerminalManager {
     this.resolveBackend = resolver
   }
 
+  checkpoints?: Pick<WorktreeCheckpoints, 'prepare'>
+
+  busyInWorkspace(matches: (cwd?: string) => boolean) {
+    for (const term of this.terminals.values()) {
+      if (!term.agent || !term.proc || !matches(term.agentCwd ?? term.cwd)) continue
+      if (term.hooks.hasWakeups || !confirmedIdle(this.status(term)) || term.program.root?.state === 'working' ||
+          term.program.root?.state === 'blocked' || term.manualInput === 'submitted' || term.chat && !term.chat.canUpgrade) return true
+    }
+    return false
+  }
+
   setWorkEndedListener(listener: (() => void) | undefined): void {
     this.onWorkEnded = listener
   }
@@ -441,7 +459,7 @@ export class TerminalManager {
       if (term.manualInput || term.proc.pendingWriteBytes() || term.queue?.summary(session, now)) return true
       if (term.chat && !term.chat.canUpgrade) return true
       if (term.upgradeIdleSince === undefined || now - term.upgradeIdleSince < TERM_HIBERNATE_MIN_MS) return true
-      if (term.activity.busy || !confirmedIdle(this.status(term))) return true
+      if (term.hooks.hasWakeups || term.activity.busy || !confirmedIdle(this.status(term))) return true
       // Hook 可能先于 CLI 的审批面板上报完成。
       if (term.program.root?.state === 'blocked' || term.program.root?.state === 'working') return true
     }
@@ -586,6 +604,18 @@ export class TerminalManager {
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
     if (!inherited && page.entries.length) delete term.forkTranscript
+    // 回车写出不等于 CLI 已接受。仅用 Hook 确认的本次提交、同一会话、唯一匹配的新记录绑定快照。
+    const pending = term.checkpoint
+    if (pending && !inherited && pending.sessionId === params.sessionId && chat.submitted === pending.sendId) {
+      const recent = page.entries.filter((entry) => entry.kind === 'user' && !entry.steering && entry.sentAt &&
+        entry.sentAt >= pending.at && entry.sentAt <= pending.at + 30_000)
+      const entry = recent[0]
+      if (recent.length === 1 && entry?.kind === 'user' &&
+          (entry.bodyDigest ?? promptDigest(withoutTerminalImageMarkers(entry.text, entry.imageCount ?? 0))) === pending.digest) {
+        delete term.checkpoint
+        await pending.snapshot.bind(entry.id).catch(() => {})
+      }
+    }
     // 旧版 CLI 或丢失提交事件时，用已确认属于当前会话的用户记录兜底。
     if (term.agent?.newChat && page.entries.some((entry) => entry.kind === 'user')) this.finishNewChat(term)
     if (skills && cwd !== (term.agentCwd ?? term.cwd)) skills.length = 0
@@ -708,6 +738,21 @@ export class TerminalManager {
     }
   }
 
+  async submitChatInput(params: TerminalChatInputParams) {
+    const term = this.terminals.get(params.termId)
+    const digest = term?.chat?.checkpointDigest(params)
+    if (!this.checkpoints || !digest || !term || term.agent?.sessionId !== params.sessionId) return this.chatInput(params)
+    const cwd = term.agentCwd ?? term.cwd
+    const snapshot = await this.checkpoints.prepare({ agent: 'claude', threadId: params.sessionId, cwd })
+    // 快照读取期间终端可能被接管，仍走原输入版本和屏幕检查。
+    const at = this.now()
+    const result = this.chatInput(params)
+    if (snapshot && cwd === (term.agentCwd ?? term.cwd)) {
+      term.checkpoint = { snapshot, at, digest, sessionId: params.sessionId, sendId: params.sendId }
+    }
+    return result
+  }
+
   chatInput(params: TerminalChatInputParams) {
     try {
       return this.writeChatInput(params)
@@ -783,6 +828,14 @@ export class TerminalManager {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
     const text = data.toString('utf8')
+    // 合并提交的正文会被菜单吞掉，最后的回车反而会恢复已暂停的目标。保留单独的按键给用户选择。
+    if (user && term.pausedGoalMenu) {
+      if (text.length > 1 && /[\r\n]/.test(text)) throw termError('params', '请先在终端选择是否恢复已暂停的目标，再发送消息')
+      if (/^[\r\n\x1b]$/.test(text)) {
+        term.pausedGoalMenu = false
+        term.codexMenuTail = ''
+      }
+    }
     term.activity.input(this.now())
     if (user && isPassiveTerminalInput(text)) term.passiveAt = this.now()
     else {
@@ -1077,6 +1130,12 @@ export class TerminalManager {
     const text = term.chat?.output(chunk) ?? chunk.toString('utf8')
     // 菜单没有 Hook，也不写会话文件，出现时主动通知聊天补读。
     if (term.chat?.decision?.menuOpen !== menuOpen) this.notifyChat(term)
+    if (term.agent?.kind === 'codex' && term.agent.from) {
+      // ConPTY 可能在提示词或控制序列中间分帧，保留有限的尾部再去除控制序列。
+      term.codexMenuTail = ((term.codexMenuTail ?? '') + text).slice(-4096)
+      if (!term.pausedGoalMenu && /Resumepausedgoal\?.*Resumegoal.*Leavepaused/i.test(
+        terminalPlainText(term.codexMenuTail).replace(/\s+/g, ''))) term.pausedGoalMenu = true
+    }
     const seen = term.program.feed(text)
     if (seen.blocked) term.chat?.blockPicker()
     if (seen.query) this.answerProgramQuery(term)
@@ -1145,6 +1204,7 @@ export class TerminalManager {
   private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
     if (term.restarting) return
     term.hookWatcher?.(event)
+    if (event.sessionId && !event.agentId && event.name === 'UserPromptSubmit') this.onThreadReturn?.('claude', event.sessionId)
     if (event.name === 'MessageDisplay') {
       // 只更新聊天里的临时正文，不参与状态、输入归属和会话跟随判断。
       if (event.sessionId === term.agent?.sessionId && term.liveReply.hook(event)) this.notifyChat(term)
@@ -1226,6 +1286,10 @@ export class TerminalManager {
   /** 状态或会话信息变化时才发 term.activity，隐藏终端只同步键。 */
   private refreshStatus(term: Terminal, withAgent = false): void {
     const status = this.status(term)
+    if (term.agent?.sessionId && (status?.state === 'blocked' || status?.state === 'error' ||
+      (status?.state === 'working' && term.manualInput === 'submitted'))) {
+      this.onThreadReturn?.(term.agent.kind, term.agent.sessionId)
+    }
     if (status?.backgroundTasks) this.ensureTaskTimer()
     if (confirmedIdle(status)) {
       term.upgradeIdleSince ??= this.now()
@@ -1441,7 +1505,7 @@ export class TerminalManager {
       if (!term.agent || !term.proc) continue
       const status = this.status(term)
       // 结束 CLI 会连同后台任务一起终止。
-      if (term.sessionStale || status?.backgroundTasks) {
+      if (term.sessionStale || term.hooks.hasWakeups || status?.backgroundTasks) {
         live = true
         continue
       }

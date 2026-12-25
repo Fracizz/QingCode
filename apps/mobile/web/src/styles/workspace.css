@@ -1047,3 +1047,20 @@ button.qn-list-row:disabled > * { opacity: 0.45; }
     .qn-workspace-tools > .qn-workspace-search { flex: 1 1 260px; min-width: 0; }
   }
 }
+
+.qn-later-picker button,
+button[data-search-result] {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--color-qn-text);
+}
+
+.qn-later-picker button:active,
+button[data-search-result]:active {
+  background: var(--qn-press);
+}
+
+.qn-later-picker button:disabled {
+  color: var(--color-qn-muted);
+}

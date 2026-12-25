@@ -45,6 +45,8 @@ export type AgentCapabilities = {
   commandList: boolean
   /** 把文件回到某一轮开始前。 */
   rewindFiles: boolean
+  /** Git 代码快照与原生 Agent 回滚接口相互独立。 */
+  worktreeCheckpoints?: boolean
   /** 只规划不执行的访问模式。 */
   planMode: boolean
   /** 历史轮次带计划清单，打开会话时可到更早的页里补读最新一份。 */
@@ -75,6 +77,8 @@ export type AgentCapabilities = {
   terminalChatImages?: boolean
   /** 聊天视图可读取主会话最近一次调用的上下文用量。 */
   terminalChatUsage?: boolean
+  /** CLI 会话文件中的离开回顾，仅终端聊天显示。 */
+  terminalChatRecap?: boolean
   terminalChatSkills?: boolean
   terminalDeliveryCheck?: boolean
   terminalSubagents?: boolean
@@ -123,15 +127,15 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   codex: {
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: true,
+    worktreeCheckpoints: true, compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: true,
     sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
   },
   claude: {
     serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, claudeFirstTurnReset: true, compact: true, steer: true, skills: true,
-    compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: true, mcpReload: false,
+    worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: true, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
-    terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
+    terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatRecap: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
     terminalRewindPicker: true, terminalRewindToSince: '2.1.348', terminalSideQuestion: true, terminalChatDecisions: true,
     terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortCommand: true, terminalEffortStatusSince: '2.1.304', terminalStopTaskSince: '2.1.353', terminalFastMode: true,
     terminalCommandPicker: true, terminalChatQueue: true,
@@ -141,7 +145,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: false,
+    worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: true, terminalMode: true, terminalForkNameSince: '0.78.0',
   },
 }

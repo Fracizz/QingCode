@@ -45,6 +45,10 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
       return send({ id, result: {} });
     }
     if (method === 'test/sampleState') return send({ id, result: { samples, cancellations } });
+    if (method === 'test/goal') {
+      send({ method: params.goal ? 'thread/goal/updated' : 'thread/goal/cleared', params });
+      return send({ id, result: {} });
+    }
     if (method === 'test/terminals') {
       terminals = params.terminals;
       return send({ id, result: {} });
@@ -108,6 +112,22 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
     send({ id, result: params });
   });
 `])
+
+it('两个轮次之间的 active 目标阻止空闲退出，暂停或清除后释放', async () => {
+  const { host, request } = harness()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await request('1', 'test/goal', { threadId: 'one', goal: { status: 'active' } })
+    expect(host.hasScheduledWork).toBe(true)
+    await request('2', 'test/goal', { threadId: 'two', goal: { status: 'active' } })
+    await request('3', 'test/goal', { threadId: 'two', goal: { status: 'paused' } })
+    expect(host.hasScheduledWork).toBe(true)
+    await request('4', 'test/goal', { threadId: 'one' })
+    expect(host.hasScheduledWork).toBe(false)
+  } finally {
+    host.shutdown()
+  }
+})
 
 it('按已完成的用户轮次走官方采样，建议可从分页历史恢复，迟到的采样被取消', async () => {
   const { host, request, broadcasts } = harness()
@@ -222,11 +242,32 @@ it.each([undefined, '0.171.0'])('没有启用后台终端或版本 %s 过旧时�
   }
 })
 
-function harness(extraDirs?: ProjectExtraDirs, onRateLimits?: (response: unknown) => void) {
+it('发送前等待 Git 快照，按明确的 turn/start 回执绑定轮次', async () => {
+  const bind = vi.fn(async (_id: string) => {})
+  let accept!: () => void
+  const prepared = new Promise<void>((resolve) => { accept = resolve })
+  const prepare = vi.fn(async () => { await prepared; return { bind } })
+  const { host, request, broadcasts } = harness(undefined, undefined, { prepare })
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await request('1', 'thread/start', { cwd: '/work' })
+    const started = request('2', 'turn/start', { threadId: 'thread', testTurnId: 'first' })
+    expect(prepare).toHaveBeenCalledWith({ agent: 'codex', cwd: '/work', threadId: 'thread' })
+    expect(broadcasts).toHaveLength(0)
+    accept()
+    await started
+    expect(bind).toHaveBeenCalledWith('first')
+  } finally {
+    host.shutdown()
+  }
+})
+
+function harness(extraDirs?: ProjectExtraDirs, onRateLimits?: (response: unknown) => void, checkpoints?: import('./agentHost').AgentHostHub['checkpoints']) {
   const messages: ServerMessage[] = []
   const broadcasts: Record<string, unknown>[] = []
   const logs: string[] = []
   const host = new CodexHost({
+    checkpoints,
     send: (_clientId, message) => {
       encodeFrame(message)
       messages.push(message)

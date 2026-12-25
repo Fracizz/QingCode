@@ -162,6 +162,13 @@ export class PiHost extends JsonRpcAgentHost {
     }, options.createRpc)
   }
 
+  busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
+    for (const session of this.sessions.values()) {
+      if ((session.turnId || session.preparingTurn || session.runActive) && matches(session.meta.cwd)) return true
+    }
+    return false
+  }
+
   get hasPendingTurns(): boolean {
     for (const session of this.sessions.values()) {
       if (session.preparingTurn) return true
@@ -572,11 +579,13 @@ export class PiHost extends JsonRpcAgentHost {
     try {
       const rpc = await this.ensureRpc(session)
       await this.applyModel(session, rpc, params)
+      const checkpoint = !meta.ephemeral && this.hub.checkpoints
+        ? await this.hub.checkpoints.prepare({ agent: 'pi', threadId, cwd: meta.cwd }) : undefined
       // 准备期间 pi 可能已自行开跑（扩展触发或排队续跑），此时发 prompt 会被拒绝。
       if (session.turnId || session.stopping?.forcing) throw busyError()
       session.turnId = turnId
       delete session.promptSuggestion
-      session.pendingUserItem = { id: userItemId, clientId }
+      session.pendingUserItem = { id: userItemId, clientId, ...(checkpoint ? { checkpoint: true } : {}) }
       session.state = emptyMapState()
       session.state.items[userItemId] = userItem
       session.state.order.push(userItemId)
@@ -586,6 +595,7 @@ export class PiHost extends JsonRpcAgentHost {
       const request = rpc.command('prompt', prompt as unknown as RpcRecord)
       pendingPrompt = session.awaitingPrompt = { turnId, task: request }
       const response = await request.finally(() => { delete session.awaitingPrompt })
+      if (response.success !== false) void checkpoint?.bind(userItemId).catch(() => {})
       // 原生命令可以由扩展处理并改变当前模型或默认强度。
       if (nativeCommand) this.models.invalidate(rpc)
       // 回执到达前本轮可能已经结束，这时的 turnId 属于另一次运行，不能动。
@@ -1166,12 +1176,12 @@ export class PiHost extends JsonRpcAgentHost {
     const key = String(timestamp)
     const previous = session.userItemIds.get(key)
     session.userItemIds.set(key, previous === undefined ? identity : null)
-    if (identity.steering || previous?.steering) this.persistSteers(session)
+    if (identity.steering || previous?.steering || identity.checkpoint || previous?.checkpoint) this.persistSteers(session)
   }
 
   private persistSteers(session: PiSession): void {
     if (session.meta.ephemeral) return
-    const entries = [...session.userItemIds].flatMap(([key, identity]) => identity?.steering ? [[key, identity] as const] : [])
+    const entries = [...session.userItemIds].flatMap(([key, identity]) => identity?.steering || identity?.checkpoint ? [[key, identity] as const] : [])
     this.steerHistory.write(session.meta.id, entries)
   }
 

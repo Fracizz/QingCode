@@ -66,7 +66,7 @@ export function sessionInfoToMeta(info: unknown, fallbackCwd: string): SessionMe
 }
 
 /** 排除子代理、系统说明、压缩摘要和注入的消息。新版 CLI 给用户自己发送的消息标 `human`，旧版没有来源。 */
-function isUserPrompt(row: Json | null | undefined): boolean {
+export function isUserPrompt(row: Json | null | undefined): boolean {
   const origin = asRecord(row?.origin)
   return !row?.parent_tool_use_id && !row?.isMeta && !row?.isCompactSummary && (!origin || origin.kind === 'human')
 }

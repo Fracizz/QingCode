@@ -39,7 +39,7 @@ Android 10 及以上从对话下载大文件，传输中确认「下载/QingCode
 
 ## Hub 单端口 TLS 测试
 
-在仓库根目录用 Bash 和 JDK 17 运行回环 HTTPS 测试。测试服务器从真实握手读取 SNI，覆盖四个手机网关路径和四个账户路径、连续 RPC 的连接复用与到期更换、纯 IP 管理连接、错误设备地址和不受信任的证书。
+在仓库根目录用 Bash 和 JDK 17 运行回环 HTTPS 测试。测试服务器从真实握手读取 SNI，覆盖四个手机网关路径和四个账户路径、连续 RPC 的连接复用与到期更换、纯 IP 管理连接、错误设备地址和不受信任的证书。预览测试验证 TLS 升级和双向转发。真机经 Hub 打开 HTTP 开发端口，检查页面加载、热更新、关闭后重开、切换目标和撤销权限。
 
 ```bash
 hub_test_dir=$(mktemp -d)
@@ -47,7 +47,8 @@ keytool -genkeypair -noprompt -alias local -keyalg EC -groupname secp256r1 \
   -dname CN=localhost -validity 1 -keystore "$hub_test_dir/server.p12" \
   -storetype PKCS12 -storepass test-only
 javac --release 17 -encoding UTF-8 -d "$hub_test_dir" \
-  apps/mobile/android/src/com/qingcode/next/{AccountRules,BridgeException,HubIpRoute,PinnedFactories}.java \
-  apps/mobile/android/tests/HubIpRouteTest.java
+  apps/mobile/android/src/com/qingcode/next/{AccountRules,BridgeException,HubIpRoute,PinnedFactories,PreviewTunnel}.java \
+  apps/mobile/android/tests/{HubIpRouteTest,PreviewTunnelTest}.java
+java -cp "$hub_test_dir" com.qingcode.next.PreviewTunnelTest "$hub_test_dir/server.p12"
 java -cp "$hub_test_dir" com.qingcode.next.HubIpRouteTest "$hub_test_dir/server.p12"
 ```

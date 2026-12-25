@@ -78,17 +78,20 @@ it('订阅后按 NDJSON 逐行接收事件，保留跨分块的中文和撤销�
   } })
   vi.stubGlobal('fetch', vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json(SESSION))
-    .mockResolvedValueOnce(new Response(body, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' } })))
+    .mockResolvedValueOnce(new Response(body, { headers: {
+      'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-QingCode-Link-Route': 'hub',
+    } })))
   const gateway = new BrowserGateway(origin)
   const connection = await gateway.browser.readSession()
   const stream = await gateway.openEvents(connection!)
+  expect(gateway.eventStreamRoute(connection!, stream)).toBe('hub')
   const onStream = vi.fn()
   const unsubscribe = gateway.onStream(onStream)
   try {
     await vi.waitFor(() => expect(onStream.mock.calls).toEqual([
       [{ stream, event: { name: 'target.state', payload: '中文' } }],
       [{ stream, event: { name: 'unauthorized' } }],
-      [{ stream, closed: true, error: null }],
+      [{ stream, closed: true, error: null, reason: 'peer_closed' }],
     ]))
   } finally {
     unsubscribe()

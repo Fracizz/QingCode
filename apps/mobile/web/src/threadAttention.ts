@@ -2,7 +2,8 @@ import { useSyncExternalStore } from 'react'
 import { createThreadAttentionCache } from '@qn/codex-client'
 import type { AgentKind, ThreadAttentionEntry } from '@qn/protocol'
 import { serverRpc } from './client'
-import { onServerEvt, useApp } from './store'
+import { useMobilePreferences } from './mobilePreferences'
+import { mobileAlerts, notificationsEnabled, onServerEvt, useApp } from './store'
 
 const cache = createThreadAttentionCache()
 export const attentionScope = (desktopId: string, targetId: string) => JSON.stringify([desktopId, targetId])
@@ -56,6 +57,25 @@ export function startThreadAttention(): () => void {
       void cache.refresh(scope, () => serverRpc(connection, { targetId, method: 'thread.attention.list' }))
     }
   }
+  // 断线时 cache 移除整个 scope。只有明确读到的列表（含空列表）才能撤下通知。
+  let previous = cache.getSnapshot()
+  const updateNotifications = (force = false) => {
+    const current = cache.getSnapshot()
+    const desktopId = useApp.getState().activeId
+    if (desktopId && notificationsEnabled()) {
+      for (const [scope, targetId] of ready) {
+        const entries = current[scope]
+        if (entries && cache.hasSnapshot(scope) && (force || entries !== previous[scope])) {
+          mobileAlerts.attention(desktopId, targetId, entries)
+        }
+      }
+    }
+    previous = current
+  }
+  const unsubscribeAttention = cache.subscribe(updateNotifications)
+  const unsubscribePreferences = useMobilePreferences.subscribe((now, before) => {
+    if (now.chatNotifications && !before.chatNotifications) updateNotifications(true)
+  })
   const unsubscribe = useApp.subscribe((now, before) => {
     if (now.eventsConnected !== before.eventsConnected || now.activeId !== before.activeId || now.connections !== before.connections ||
       now.targetStates !== before.targetStates) sync(now)
@@ -72,6 +92,8 @@ export function startThreadAttention(): () => void {
   })
   sync(useApp.getState())
   return () => {
+    unsubscribePreferences()
+    unsubscribeAttention()
     unsubscribe()
     off()
     for (const scope of ready.keys()) cache.disconnect(scope)

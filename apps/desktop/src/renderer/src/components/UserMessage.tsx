@@ -2,7 +2,7 @@ import { FindQuote } from './ChatFind'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, CircleAlert, Copy, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, History, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
 import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, joinDraftQuotes, quoteView, removePlaceholder, sentMessageParts,
   splitComposerTokens, splitSentInlineCode, t, userImageNames,
   userFileReferences, userMessageDraft, type ItemView, type MessageRevisionNote, type UserInput } from '@qn/codex-client'
@@ -419,15 +419,16 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           {continueAction && (
             <IconButton label={t('继续')} size="sm" {...continueAction}><Play size={14} aria-hidden /></IconButton>
           )}
-          {onRewind ? (
+          {onRewind && (
             <IconButton label={t('回滚文件到此轮开始前')} size="sm" onClick={onRewind}>
               <RotateCcw size={14} />
             </IconButton>
-          ) : onOpenRewindMenu && (
-            // 终端聊天没有按轮回滚：入口与主聊同位置，实际由 CLI 的回退菜单选择消息和范围。
+          )}
+          {onOpenRewindMenu && (
+            // 工作区快照只恢复文件，CLI 菜单还可恢复对话。
             <IconButton label={t('打开回退菜单')} size="sm" onClick={onOpenRewindMenu} tooltip={false}
               data-qn-tip={t('在终端选择历史消息和恢复范围。恢复代码会修改工作目录中的文件。')}>
-              <RotateCcw size={14} />
+              <History size={14} />
             </IconButton>
           )}
         </div>

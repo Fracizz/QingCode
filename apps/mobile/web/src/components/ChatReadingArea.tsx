@@ -6,7 +6,7 @@ import { ChatFloatActions } from './ChatFloatActions'
 import { Button, Empty, Note } from './ui'
 import type { useChatScroll } from './useChatScroll'
 
-type ReadingProps = Pick<ComponentProps<typeof ChatFind>, 'openRef' | 'visible' | 'items' | 'cursor' | 'loadEarlier' | 'children'> & {
+type ReadingProps = Pick<ComponentProps<typeof ChatFind>, 'searchKey' | 'openRef' | 'visible' | 'items' | 'cursor' | 'loadEarlier' | 'children'> & {
   chatKey: string
   entries: readonly { key: string }[]
   scroll: ReturnType<typeof useChatScroll>

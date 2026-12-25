@@ -52,6 +52,12 @@ public final class PureLogicTest {
     check(Fingerprints.normalize("zz") == null, "reject invalid fp");
     check(Fingerprints.normalize(null) == null, "reject null fp");
     verifyPairingLinks();
+    String application = "com.qingcode.companion";
+    check(NativeFileRules.sharedImageAddress("content", "media", "/external/images/1", application), "shared content URI accepted");
+    check(!NativeFileRules.sharedImageAddress("file", null, "/sdcard/photo.png", application), "shared file URI rejected");
+    check(!NativeFileRules.sharedImageAddress("content", application + ".provider", "/photo", application), "own provider rejected");
+    check(!NativeFileRules.sharedImageAddress("content", "docs", "/Android/data/" + application + "/photo", application), "own storage path rejected");
+    check(!NativeFileRules.sharedImageAddress("content", "10@media", "/photo", application), "cross-user URI rejected");
     check(DeviceNameRules.choose(" Xiaomi 14 ", "Xiaomi", "23127PN0CC").equals("Xiaomi 14"), "market name first");
     check(DeviceNameRules.choose("", "samsung", "SM-S9180").equals("samsung SM-S9180"), "manufacturer and model");
     check(DeviceNameRules.choose(null, "HUAWEI", "Huawei P60").equals("Huawei P60"), "no repeated manufacturer");

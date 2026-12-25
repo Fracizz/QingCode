@@ -1,3 +1,4 @@
+import { takeHistory } from './historyPreload'
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
   chatUnavailableMessage,
@@ -16,7 +17,8 @@ import {
   archiveThread,
   CodexRpc,
   completedPlanExit,
-  createChatNotifications,
+  createMobileChatNotifications,
+  type NotificationGuard,
   createDeltaBuffer,
   emptyState,
   failActiveThreads,
@@ -108,7 +110,7 @@ import {
 import { announceAccountReady } from './accountState'
 import { clearAgentAuthCache, parseAgentReadings, targetAuthCache } from './agentAuthCache'
 import { useMobilePreferences } from './mobilePreferences'
-import { getWindowNativePort } from './native'
+import { getWindowNativePort, inLaunchSafeMode } from './native'
 import { callDevice, devicePreviewMode, getGateway, serverRpc, type Gateway } from './client'
 import type { DraftImage } from './composerLogic'
 import {
@@ -397,9 +399,9 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** 停止当前会话的一个后台任务；返回是否已提交。 */
   stopBackgroundTask: (taskId: string) => Promise<boolean>
   interrupt: () => Promise<void>
-  respondApproval: (requestId: RequestId, decision: MobileApprovalDecision) => Promise<boolean>
+  respondApproval: (requestId: RequestId, decision: MobileApprovalDecision, guard?: NotificationGuard) => Promise<boolean>
   /** 回答 Agent 的提问（item/tool/requestUserInput）；answers 为空对象表示跳过。 */
-  respondUserInput: (requestId: RequestId, answers: Record<string, string[]>) => Promise<boolean>
+  respondUserInput: (requestId: RequestId, answers: Record<string, string[]>, guard?: NotificationGuard) => Promise<boolean>
   loadModels: (targetId: string, agent: AgentKind, force?: boolean) => Promise<void>
   /** 用户手动改选只更新当前会话。 */
   setModelPrefs: (targetId: string, agent: AgentKind, prefs: ModelPrefs, threadId: string | null) => void
@@ -505,17 +507,26 @@ export function onWorkspaceActivity(listener: WorkspaceActivityListener): () => 
 
 export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
-const notifications = createChatNotifications()
+export const notificationsEnabled = () => useMobilePreferences.getState().chatNotifications && !!getWindowNativePort()
+export const mobileAlerts = createMobileChatNotifications(({ method, params }) => {
+  const port = getWindowNativePort()
+  if (!port) return
+  if (method === 'notifications.show' && !('termId' in params.address)) {
+    const state = useApp.getState()
+    const selected = selectedSendAddress(state)
+    if (state.page === 'chat' && state.foregroundSince !== null && !state.viewer && selected &&
+      sendKey(selected) === sendKey(params.address)) return
+  }
+  if (port.notificationVersion) void callDevice(method, params).catch(() => undefined)
+  else if (method === 'notifications.show') void callDevice(method, { body: params.body }).catch(() => undefined)
+}, makeId)
+
 /** 读到目标机的终端列表后校准通知基准，列表里已有的结果不再提醒。 */
-export const syncTerminalNotifications = notifications.syncTerminals
+export const syncTerminalNotifications: typeof mobileAlerts.syncTerminals = (...args) => {
+  if (notificationsEnabled()) mobileAlerts.syncTerminals(...args)
+}
 
 export const useApp = create<AppState>((set, get, api) => {
-  const notify = (body: string | null) => {
-    if (body && useMobilePreferences.getState().chatNotifications && getWindowNativePort()) {
-      void callDevice('notifications.show', { body }).catch(() => undefined)
-    }
-  }
-
   let targetListRead: { connection: Connection; epoch: number; streamEpoch: number; expiresAt: number; pending?: Promise<void> } | undefined
   /** 最近一次读到设置时的连接，事件流重连后失效。 */
   let agentSettingsScope: string | undefined
@@ -1581,6 +1592,7 @@ export const useApp = create<AppState>((set, get, api) => {
     requestId: RequestId,
     check: (approval: ApprovalView, agent: AgentKind) => string | null,
     build: (approval: ApprovalView) => unknown,
+    guard?: NotificationGuard,
   ): Promise<boolean> => {
     const state = get()
     const { selectedTargetId, selectedThreadId, selectedAgent, sessions, approvalSubmitting } = state
@@ -1620,8 +1632,9 @@ export const useApp = create<AppState>((set, get, api) => {
         return false
       }
       const pending = current.state.threads[selectedThreadId]?.pendingApprovals
-      if (!pending?.some((item) => item.requestId === requestId)) return false
-      await session.transport.respond(approval.requestId, build(approval))
+      const latest = pending?.find((item) => item.requestId === requestId)
+      if (!latest || (guard && (!notificationsEnabled() || get().foregroundSince === null || guard.raw !== JSON.stringify(latest.raw)))) return false
+      await session.transport.respond(approval.requestId, build(approval), guard)
       acknowledged = true
       // HTTP 确认网关收到响应。桌面也可能先处理，等目标服务同步待处理状态。
       return true
@@ -1716,7 +1729,10 @@ export const useApp = create<AppState>((set, get, api) => {
         .flatMap(([key, value]) => value === true ? [[key, true] as const] : []))
       set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads), localDrafts: restoreLocalDrafts(local, connections),
         threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false, error: null })
-      if (activeId) await get().activate(activeId, webSession || devicePreviewMode() ? 'connections' : 'workspace', { startup: true })
+      if (activeId) {
+        const page = webSession || devicePreviewMode() ? 'connections' : 'workspace'
+        await get().activate(activeId, page, { startup: true, restore: page === 'workspace' && !inLaunchSafeMode() })
+      }
       else void get().refreshStatuses('reuse')
       return true
     } catch (err) {
@@ -2765,7 +2781,9 @@ export const useApp = create<AppState>((set, get, api) => {
           if (!(await awaitEvents())) return false
           streamEpoch = desktopConnection.eventStreamEpoch
           before = get().sessions[key]?.state.threads[id]
-          if (tryFastHistory) result = await readFastHistory()
+          const preloaded = !restoring && !hasRelayedSends() ? takeHistory(get(), targetId, picked, id) : undefined
+          if (preloaded) result = await preloaded
+          if (!result && tryFastHistory && shouldLoad()) result = await readFastHistory()
         }
         if (!shouldLoad()) return false
         if (!result) {
@@ -3207,16 +3225,18 @@ export const useApp = create<AppState>((set, get, api) => {
       if (session && turnId !== null) await interruptTurn(session.rpc, selectedThreadId, turnId)
     },
 
-    respondApproval: (requestId, decision) => replyServerRequest(
+    respondApproval: (requestId, decision, guard) => replyServerRequest(
       requestId,
       (approval, agent) => availableApprovalDecisions(approval, agent).includes(decision) ? null : t('当前请求不支持该审批选项'),
       (approval) => mobileApprovalReply(approval, decision),
+      guard,
     ),
 
-    respondUserInput: (requestId, answers) => replyServerRequest(
+    respondUserInput: (requestId, answers, guard) => replyServerRequest(
       requestId,
       (approval) => approval.questions?.length ? null : t('当前请求不支持该审批选项'),
       (approval) => userAnswerResponse(approval, answers),
+      guard,
     ),
 
     loadModels: (targetId, agent, force = false) => {
@@ -3352,8 +3372,11 @@ export const useApp = create<AppState>((set, get, api) => {
           if (desktopId) {
             deliverTerminalEvent(desktopId, event.payload)
             const terminal = event.payload
-            if (isRecord(terminal) && terminal.name === 'term.activity' && typeof terminal.targetId === 'string') {
-              notify(notifications.terminalEvent(desktopId, terminal.targetId, terminal.payload))
+            if (notificationsEnabled() && isRecord(terminal) && typeof terminal.targetId === 'string' && typeof terminal.projectId === 'string') {
+              if (terminal.name === 'term.activity') mobileAlerts.terminal(desktopId, terminal.targetId, terminal.projectId, terminal.payload)
+              if (terminal.name === 'term.exit' && isRecord(terminal.payload)) {
+                mobileAlerts.terminal(desktopId, terminal.targetId, terminal.projectId, { ...terminal.payload, alive: false })
+              }
             }
           }
           return
@@ -3465,7 +3488,7 @@ export const useApp = create<AppState>((set, get, api) => {
           const key = recvSessionKey(payload)
           if (key) get().sessions[key]?.transport.handleRecv(payload)
           const desktopId = get().activeId
-          if (desktopId) notify(notifications.agentEvent(desktopId, payload))
+          if (desktopId && notificationsEnabled()) mobileAlerts.agentEvent(desktopId, payload)
           if (desktopId && isRecord(payload) && typeof payload.targetId === 'string' && typeof payload.seq === 'number'
             && payload.replay !== true && isRecord(payload.msg)
             && (payload.msg.method === 'thread/started' || payload.msg.method === 'turn/completed')) {
@@ -3488,6 +3511,7 @@ export const useApp = create<AppState>((set, get, api) => {
         }
         case 'server.evt': {
           const payload = isRecord(event.payload) ? event.payload : null
+          if (payload?.name === 'ui.notify' && payload.replay === true) return
           const targetId = typeof payload?.targetId === 'string' ? payload.targetId : ''
           const eventDesktop = get().activeId
           if (eventDesktop && targetId && typeof payload?.name === 'string') {

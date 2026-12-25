@@ -1,5 +1,7 @@
+import { PreviewContext } from '../previewContext'
+import { previewAddress } from '@qn/codex-client'
 import { Copy, Download, ExternalLink, FileText } from 'lucide-react'
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type Ref } from 'react'
+import { useContext, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type Ref } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
@@ -19,6 +21,8 @@ export function MessageLink({ link, children, imageButton }: {
   const longPressed = useRef(false)
   useEffect(() => cancelPress, [])
   const native = Boolean(window.QnNative)
+  const preview = useContext(PreviewContext)
+  const local = link.kind === 'web' && preview ? previewAddress(link.href) : null
 
   function cancelPress() {
     if (!press.current) return
@@ -61,6 +65,11 @@ export function MessageLink({ link, children, imageButton }: {
         event.preventDefault()
         return
       }
+      if (local && preview) {
+        event.preventDefault()
+        preview(local.href)
+        return
+      }
       activate()
     },
   }
@@ -99,6 +108,7 @@ export function MessageLink({ link, children, imageButton }: {
           <SheetAction icon={Copy} onClick={() => copy(link.path)}>{t('复制路径')}</SheetAction>
           {reference && <SheetAction icon={Copy} onClick={() => copy(reference)}>{t('复制引用')}</SheetAction>}
         </> : <>
+          {local && preview && <SheetAction icon={ExternalLink} onClick={() => { close(); preview(local.href) }}>{t('预览开发服务')}</SheetAction>}
           <SheetAction icon={ExternalLink} onClick={() => openExternal(link.href)}>
             {native ? t('在默认浏览器中打开') : t('在新标签页中打开')}
           </SheetAction>

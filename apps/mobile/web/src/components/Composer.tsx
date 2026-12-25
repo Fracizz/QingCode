@@ -1,6 +1,7 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
 import { ComposerResize } from '../../../../desktop/src/renderer/src/features/composer/ComposerResize'
 import { MOBILE_COMPOSER_MIN_HEIGHT } from '../../../../desktop/src/renderer/src/features/composer/composerHeight'
+import { useStopSendGuard } from '../../../../desktop/src/renderer/src/features/composer/useStopSendGuard'
 import {
   AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, canCompleteTerminalSkill, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
@@ -10,7 +11,7 @@ import {
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
 import { ArrowUp, ChevronDown, FoldVertical, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, Reply, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
@@ -381,6 +382,8 @@ export function Composer({
   const canSend = terminal?.canSend ?? (!disabled && !sending && !picking &&
     (!imageUnavailable || images.length === 0) && Boolean(text.trim() || images.length || annotations.length))
   const busy = running || !!compacting
+  const showSend = !running || canSend || sending || (terminal && (text.trim() || terminal.images.length > 0 || annotations.length > 0))
+  const stopGuard = useStopSendGuard(draftKey, running, running && !showSend, true)
   // 没有待发内容时才接管发送键，有草稿仍按正常发送。
   const continuing = !!continueAction && !busy && !canSend && !text.trim() && !images.length && !annotations.length
   const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !text && !busy && !sending && !disabled &&
@@ -783,14 +786,17 @@ export function Composer({
             </Button>}
             {running && (
               <Button variant="ghost" className="qn-stop-button" aria-label={interrupting ? t('正在中断') : t('停止运行')}
-                aria-busy={interrupting} disabled={interrupting || (terminal && (!terminal.available || terminal.busy))} onClick={onInterrupt}>
+                aria-busy={interrupting} disabled={interrupting || (terminal && (!terminal.available || terminal.busy))}
+                onClick={() => { stopGuard.markStop(); onInterrupt?.() }}>
                 {interrupting ? <LoadingIcon size={14} /> : <span className="size-[14px] rounded-[3px] bg-current" aria-hidden />}
               </Button>
             )}
-            {(!running || canSend || sending || (terminal && (text.trim() || previews.length > 0 || annotations.length > 0))) && (
+            {!!showSend && (
               <SendButton running={busy} actualMode={actualMode} sending={sending} continuing={continuing}
                 disabled={continuing ? continueAction!.disabled : !canSend}
                 canSteer={canSteer && !compacting && !commandDraft} steerHint={steerHint} canInsert={terminal?.canInsert}
+                onPress={stopGuard.pointerDown}
+                ignoreClick={stopGuard.ignore}
                 onSend={(mode) => continuing ? continueAction!.onClick() : void submit(mode)} />
             )}
           </div>
@@ -829,7 +835,7 @@ const LONG_PRESS_MS = 450
 const MODE_LABELS: Record<SendMode, string> = { steer: t('引导'), queue: t('排队'), immediate: t('插入') }
 
 /** 发送键：空闲时直接发送；运行中点按走设置里的“运行中发送”，长按（或右键）临时选择发送方式。 */
-function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, canInsert = true, steerHint = t('补充到当前一轮'), onSend }: {
+function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, canInsert = true, steerHint = t('补充到当前一轮'), onSend, onPress, ignoreClick }: {
   running: boolean
   /** 输入框为空且上一轮被停止：点按继续上一轮。 */
   continuing?: boolean
@@ -842,6 +848,8 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
   steerHint?: string
   /** 不传方式表示按设置发送。 */
   onSend: (mode?: SendMode) => void
+  onPress: (event: ReactPointerEvent<HTMLButtonElement>) => void
+  ignoreClick: (event: MouseEvent<HTMLButtonElement>) => boolean
 }) {
   const [open, setOpen] = useState(false)
   const timer = useRef<number | undefined>(undefined)
@@ -866,7 +874,8 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
         title={running ? t('点按{action}，长按选择发送方式', { action: MODE_LABELS[actualMode] }) : undefined}
         aria-haspopup={running ? 'dialog' : undefined}
         disabled={disabled}
-        onPointerDown={() => {
+        onPointerDown={(event) => {
+          onPress(event)
           longPressed.current = false
           if (!running || disabled) return
           cancelPress()
@@ -883,12 +892,12 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
           if (!longPressed.current && !disabled) setOpen(true)
           longPressed.current = true
         }}
-        onClick={() => {
+        onClick={(event) => {
           if (longPressed.current) {
             longPressed.current = false
             return
           }
-          onSend()
+          if (!ignoreClick(event)) onSend()
         }}>
         {sending ? <LoadingIcon size={16} /> : continuing
           ? <Play size={16} strokeWidth={2.5} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}

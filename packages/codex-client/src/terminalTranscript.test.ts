@@ -208,3 +208,17 @@ describe('Claude 终端聊天条目', () => {
     ])
   })
 })
+
+it('翻页回顾只出现一次，后续自动唤醒不继承旧耗时', () => {
+  const recap = { id: 'summary', kind: 'recap', text: '进度' } as const
+  const items = terminalTranscriptItems([
+    { kind: 'user', id: 'user', text: '问题', sentAt: 1000 },
+    { kind: 'thinking', id: 'think', text: '先看看' },
+    { kind: 'assistant', id: 'reply', text: '完成', completedAtMs: 2000 },
+    recap, recap, { kind: 'thinking', id: 'wake', text: '继续' },
+    { kind: 'assistant', id: 'second', text: '完成', completedAtMs: 9000 },
+  ])
+  expect(items.filter((item) => item.kind === 'notice')).toMatchObject([{ text: '回顾：进度' }])
+  expect(terminalActiveTurn(items)).toEqual({ itemIds: ['wake', 'second'] })
+  expect(terminalChatTimeline(items, false).filter((item) => item.kind === 'work').map((item) => item.durationMs)).toEqual([1000, null])
+})

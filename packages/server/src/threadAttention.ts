@@ -121,6 +121,13 @@ export class ThreadAttention {
     }).sort((a, b) => b.at - a.at)
   }
 
+  /** 异步提问可能已被另一端回答，同一对话里仍有其他题不能证明这道题仍有效。 */
+  questionPending(agent: AgentKind, threadId: string, id: string): boolean {
+    const key = keyOf(agent, threadId)
+    return !this.isArchived(key) && !this.historyChecks.has(key) && !this.accepted.get(key)?.has(id) &&
+      Object.hasOwn(this.durable.get(key)?.questions ?? {}, id)
+  }
+
   dismissed(): DismissedQuestions[] {
     return [...this.durable.values()].flatMap(({ agent, threadId, dismissed }) =>
       dismissed ? [{ agent, threadId, dismissed: Object.keys(dismissed) }] : [])

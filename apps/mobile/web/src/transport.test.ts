@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Connection, GatewayEvent } from './types'
+import type { StreamMessageHandler } from './client'
+import type { Connection } from './types'
 import {
   advanceSeq,
   attachResult,
@@ -223,7 +224,7 @@ describe('MobileCodexTransport', () => {
   })
 })
 
-type StreamCb = (msg: { stream: string; event: GatewayEvent } | { stream: string; closed: true; error: string | null }) => void
+type StreamCb = StreamMessageHandler
 
 function fakeStreamGateway() {
   const listeners = new Set<StreamCb>()
@@ -242,6 +243,32 @@ function fakeStreamGateway() {
 }
 
 describe('EventStreamController', () => {
+  it('记录对端关闭和重连的实际线路，不保留底层错误文字', async () => {
+    vi.useFakeTimers()
+    const { gateway, emit } = fakeStreamGateway()
+    const onLink = vi.fn()
+    const controller = new EventStreamController({ ...gateway, eventStreamRoute: (_conn, id) => id === 's1' ? 'lan' : 'hub' },
+      () => CONN, { onLink, onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() })
+    try {
+      gateway.openEvents.mockResolvedValueOnce('s1').mockResolvedValueOnce('s2')
+      controller.start()
+      await vi.advanceTimersByTimeAsync(50)
+      emit({ stream: 's1', closed: true, error: 'url and token', reason: 'peer_closed' })
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(onLink.mock.calls.map(([, entry]) => entry)).toEqual([
+        expect.objectContaining({ phase: 'connecting' }),
+        expect.objectContaining({ phase: 'connected', route: 'lan' }),
+        expect.objectContaining({ phase: 'disconnected', route: 'lan', elapsedMs: 50, reason: 'peer_closed' }),
+        expect.objectContaining({ phase: 'reconnecting' }),
+        expect.objectContaining({ phase: 'reconnected', route: 'hub' }),
+      ])
+      expect(JSON.stringify(onLink.mock.calls.map(([, entry]) => entry))).not.toContain('url and token')
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('回到前台时有新近心跳就沿用原流，超过一次心跳间隔无帧才重连', async () => {
     vi.useFakeTimers()
     const { gateway, emit } = fakeStreamGateway()

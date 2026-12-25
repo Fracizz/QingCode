@@ -42,6 +42,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
 | 模型速度档位 | ◐ | ✓ | — | 结构化会话读取模型的 `serviceTiers`，发送所选档位 ID。Claude 仅 SDK 对话提供：`supportsFastMode` 的模型给出 `fast` 档，经用户确认费用后通过 SDK `settings.fastMode` 或 `applyFlagSettings` 生效，默认关闭。SDK 回报未生效时在对话中提示原因 |
+| 离开回顾（`terminalChatRecap`） | ◐ | — | — | 仅 Claude 终端聊天。按位置显示 CLI 写入的 away_summary，不生成或推测内容，SDK 不展示。 |
 | 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode`，或整份目录都缺少此字段（旧缓存、别名表）时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude 的终端、终端聊天和 SDK 模式均支持。Claude 和 pi 的归档标记由目标机 daemon 保存，不改写会话文件。 |
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | Claude 仅 SDK 模式支持，终端和终端聊天可归档。pi RPC 文档没有删除命令。 |
@@ -50,7 +51,11 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 启动期间，终端聊天即可只读翻阅分支创建时已保存的来源历史，CLI 确认新会话后开放输入，随后切到 CLI 写出的分支记录。从较早的回复分支（`terminalForkFromReply`）时，只继承到该回复为止的历史。pi 通过公开会话头识别分支来源，并向两端同步。 |
 | 电脑版侧聊 | ◐ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |
 | 编辑重发 | ◐ | ✓ | ✓ | Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。Claude SDK 通过 `resumeSessionAt` 保留到所选轮次之前的消息。刚发出就中断且确认未保存的消息可直接替换。目标声明 `claudeFirstTurnReset` 时，已保存的首轮可以在原 QingCode 对话内换用空白的 Claude 原生会话，旧记录保留在 Claude 存储中。旧目标无法回退时保留编辑稿，不追加消息。 |
-| 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ |  |
+| 文件快照和回滚（仅桌面） | ◐ | ✓ | ✓ | Git 工作区由目标服务独立保存快照。须有明确的轮次映射。Claude SDK 优先使用 rewindFiles，终端聊天仅支持可核对的文本提交。 |
+| 等待唤醒 | ◐ | — | — | Claude SDK 和终端 Hook 识别已成功设置的唤醒，延后空闲回收和自动升级。Codex 的活跃目标单独参与忙闲判断。 |
+| 搜索对话正文 | ✓ | ✓ | ✓ | 新版 daemon 只读扫描已信任项目的会话文件，包含已归档对话。 |
+| 稍后处理、工作区合入状态 | ✓ | ✓ | ✓ | 由目标机声明能力。合入状态只依赖本地 Git 引用。 |
+| 手机提前加载历史 | ◐ | ✓ | ✗ | 仅已连接的结构化对话。pi 读取历史可能启动进程。 |
 | 流式正文、思考 | ◐ | ✓ | ✓ | |
 | 工具卡片 | ◐ | ◐ | ◐ | Claude 终端聊天按会话记录显示命令、文件变更和通用工具卡片。其他 Agent 的命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |
 | 文件 diff | ◐ | ✓ | ◐ | pi 优先使用原生补丁，缺少补丁时按参数生成预览。 |
@@ -102,6 +107,8 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 会话累计用量 | ◐ | ✓ | ✓ | Codex 使用 `tokenUsage.total`。Claude SDK 按[官方统计口径](https://code.claude.com/docs/en/agent-sdk/cost-tracking#track-costs-in-streaming-input-mode)合并最新 `modelUsage` 的各模型计数，费用取最新 `total_cost_usd`，不跨轮相加。pi 取 `get_session_stats`。费用仅在返回估算值时显示，账号额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，百分比与 CLI 状态栏一致，按输入 token 除以自动压缩窗口计算。状态栏已转发时用它反推的窗口，否则默认在 400K 附近压缩的 1M 模型按 400K 估算（CLI 2.1.334 起），其余按内置模型窗口，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
 | 账号额度 | ◐ | ✓ | — | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server，pi 提供会话用量。 |
+| 限额重置后继续 | ◐ | ◐ | — | 目标声明 `schedule.capabilities.limitContinuation`，Codex 与 Claude SDK 的持久对话按该轮官方重置时间逐次确认。两端可取消，目标等空闲后发送一次。见 [T70](tasks/T70-resume-after-limit.md)。 |
+| 单次定时发送 | ◐ | ◐ | ◐ | 桌面目标声明 `schedule.capabilities.once` 后可在已有持久对话设置，或在提示词任务中选择运行一次。Claude SDK 与 pi 官方 RPC 支持结构化执行。见 [T76](tasks/T76-one-off-schedule.md)。 |
 | 目标机历史用量报表 | ✓ | ✓ | ✓ | 桌面标题栏、主聊、侧聊和手机的用量详情按目标机和 Agent 优先读取 ccusage。读取不可用时可显示已导入的逐日 JSON。报表数据范围由目标机历史决定。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表) |
 
 表中结论来自代码与单测，没有逐项实机验证。

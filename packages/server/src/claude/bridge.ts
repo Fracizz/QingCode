@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import type { AccountInfo, HookCallback, McpServerStatus, Options, PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
-import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type BackgroundTask, type BackgroundTaskSnapshot, type WakeupSummary, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -29,6 +29,7 @@ import { HistoryPageCache } from '../historyPages'
 import { fileRevision, HistoryMessageCache, type HistoryRevision } from '../historyMessages'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
 import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState, type TurnResultStatus } from './items'
+import { ClaudeWakeups } from './wakeups'
 import { withdrawMessages } from './withdraw'
 import {
   DEFAULT_MODEL,
@@ -166,6 +167,9 @@ interface BridgeSession extends ClaudeHistorySession {
   stopping?: { turnId: string; task: Promise<void>; complete(): void; dispatching: boolean }
   /** 当前 CLI 进程里仍在运行的后台任务，不含 ambient 监听任务。 */
   backgroundTasks: BackgroundTask[]
+  wakeups: ClaudeWakeups
+  wakeup?: WakeupSummary
+  wakeupTimer?: ReturnType<typeof setTimeout>
   rewinding: boolean
   compaction: boolean
   preparingTurn: boolean
@@ -366,6 +370,23 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     return count
   }
 
+  get hasScheduledWork(): boolean {
+    for (const scope of this.scopes.values()) {
+      for (const session of scope.sessions.values()) if (session.wakeups.size) return true
+    }
+    return false
+  }
+
+  busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
+    for (const scope of this.scopes.values()) {
+      for (const session of scope.sessions.values()) {
+        if ((session.turnId || session.preparingTurn || session.rewinding || session.backgroundTasks.length || session.wakeups.size) &&
+          matches(session.meta.cwd)) return true
+      }
+    }
+    return false
+  }
+
   get hasPendingTurns(): boolean {
     for (const scope of this.scopes.values()) {
       for (const session of scope.sessions.values()) {
@@ -379,7 +400,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const threads: BackgroundTaskSnapshot['params']['threads'] = []
     for (const scope of this.scopes.values()) {
       for (const session of scope.sessions.values()) {
-        if (session.backgroundTasks.length) threads.push({ threadId: session.meta.id, tasks: session.backgroundTasks })
+        if (session.backgroundTasks.length || session.wakeup) threads.push({ threadId: session.meta.id, ...this.taskList(session) })
       }
     }
     return { method: 'qingcode/backgroundTasks/snapshot', params: { threads } }
@@ -672,13 +693,23 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         const threadId = scalarText(params.threadId)
         if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
         // 只读本进程的记录，不为此读历史或启动会话（R9）。
-        return { tasks: scope.sessions.get(threadId)?.backgroundTasks ?? [] }
+        return this.taskList(scope.sessions.get(threadId))
       }
       case 'qingcode/backgroundTasks/stop': {
         const threadId = scalarText(params.threadId)
         const taskId = scalarText(params.taskId)
         if (!threadId || !taskId) throw new AgentRpcError(-32602, 'threadId 与 taskId 不能为空')
-        const query = scope.sessions.get(threadId)?.query
+        const session = scope.sessions.get(threadId)
+        const query = session?.query
+        if (taskId.startsWith('wake-')) {
+          if (!session || session.wakeup?.id !== taskId) throw new AgentRpcError(-32602, '唤醒计划已变化，请刷新后重试')
+          // SDK 不提供逐个删除 Cron 的控制接口。只关闭用户确认的空闲进程，不能误杀另一轮或后台命令。
+          if (session.turnId || session.preparingTurn || session.rewinding || session.mcpChanging || session.backgroundTasks.length) {
+            throw new AgentRpcError(-32602, '请先结束当前轮次和其他后台任务，再停止唤醒')
+          }
+          this.closeQuery(session)
+          return {}
+        }
         if (!query?.stopTask) throw new AgentRpcError(-32602, '该对话没有运行中的后台任务')
         await query.stopTask(taskId)
         return {}
@@ -853,8 +884,14 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     }
     assertIdle()
     if (session.rewinding) throw new AgentRpcError(-32602, '正在回滚文件，请稍后重试')
+    const release = dryRun ? undefined : await this.hub.checkpoints?.reserveRewind?.(session.meta.cwd)
+    if (session.rewinding) {
+      release?.()
+      throw new AgentRpcError(-32602, '正在回滚文件，请稍后重试')
+    }
     session.rewinding = true
     try {
+      assertIdle()
       let messageId = session.turnStartIds.get(turnId)
       if (!messageId) {
         const messages = await this.readMessages(session)
@@ -880,6 +917,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       }
     } finally {
       session.rewinding = false
+      release?.()
       this.touch(session)
     }
   }
@@ -1191,6 +1229,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       if (session.historyCut && compact) throw new AgentRpcError(-32602, '请先发送修改后的消息再压缩对话')
       await this.setPermissionMode(session, permissionMode)
       if (session.query && session.input) await this.applySettings(session, next)
+      const checkpoint = !compact && !session.meta.ephemeral && this.hub.checkpoints
+        ? await this.hub.checkpoints.prepare({ agent: 'claude', threadId: session.meta.id, cwd: session.meta.cwd }) : undefined
       // 上面等待期间 Claude 可能已自行开始一轮，覆盖它会让那一轮永远不结束。
       const agentTurnId = session.turnId as string | null
       if (agentTurnId) return appendTo(agentTurnId)
@@ -1217,6 +1257,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       }
       // 客户端可凭含消息 UUID 的开始事件确认受理。先同步入队，失败时不发开始事件。
       this.pushInput(session, content.blocks, messageId)
+      // SDK 历史重建后的轮次编号会变化，首条用户消息 UUID 不变。
+      void checkpoint?.bind(messageId).catch(() => {})
       // 通知里带上本轮真正生效的配置；客户端会忽略 v2 形状之外的字段。
       this.notify({
         method: 'turn/started',
@@ -1269,6 +1311,18 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       }
       return {}
     }
+    const trackWakeups: HookCallback = async (event, _toolUseId, { signal }) => {
+      if (signal.aborted || session.input !== input || event.agent_id || event.session_id !== session.nativeId) return {}
+      if (event.hook_event_name === 'UserPromptSubmit' && session.wakeups.fired(event.source, Date.now())) {
+        // SDK 可能还没有上报 running。先登记自发轮次，避免最后一次唤醒和首条输出之间被升级。
+        if (!session.turnId) session.agentTurnId = this.startAgentTurn(session)
+        this.wakeupsChanged(session)
+      }
+      if (event.hook_event_name === 'Stop' && event.session_crons && session.wakeups.reconcile(event.session_crons, Date.now())) {
+        this.wakeupsChanged(session)
+      }
+      return {}
+    }
     // 附加目录只在启动 Claude 进程时生效，设置变化后由下次启动的会话使用。
     const extraDirs = this.options.extraDirs?.dirsFor(session.meta.cwd) ?? []
     const agentsPlugin = await this.options.agentsSkills?.plugin(this.claude?.version, session.meta.cwd, extraDirs, session.scope.directory || undefined)
@@ -1292,10 +1346,11 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       // 临时会话（侧聊）没有任务列表界面，不声明，停止时一并结束后台任务。
       ...(session.meta.ephemeral ? {} : { perTaskStopAffordance: true }),
       // 有些 CLI 版本不会把 SessionStart 交给 SDK 回调，正常发送时再从 UserPromptSubmit 补记。
-      ...(session.meta.ephemeral ? {} : { hooks: {
-        SessionStart: [{ hooks: [rememberTranscript] }],
-        UserPromptSubmit: [{ hooks: [rememberTranscript] }],
-      } }),
+      hooks: {
+        ...(!session.meta.ephemeral ? { SessionStart: [{ hooks: [rememberTranscript] }] } : {}),
+        UserPromptSubmit: [{ hooks: session.meta.ephemeral ? [trackWakeups] : [rememberTranscript, trackWakeups] }],
+        Stop: [{ hooks: [trackWakeups] }],
+      },
       permissionMode,
       ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
       persistSession: !session.meta.ephemeral,
@@ -1408,6 +1463,9 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     // 新 SDK 是顶层 rate_limit_event；旧 CLI 也可能把它塞进 system 消息。
     if (record?.type === 'rate_limit_event' || record?.subtype === 'rate_limit_event') {
       session.scope.quota.ingest(record.rate_limit_info)
+      if (session.turnId && asRecord(record.rate_limit_info)?.status === 'rejected') {
+        this.hub.rejectedTurn?.(session.meta.id, session.turnId, session.scope.quota.snapshot())
+      }
     }
     if (record?.type === 'system' && record.subtype === 'session_state_changed') {
       session.sdkIdle = record.state === 'idle'
@@ -1448,6 +1506,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       this.notify({ method: PI_SESSION_NOTICE_METHOD, params: { threadId: session.meta.id, ...notice } })
       return
     }
+    if (record && session.wakeups.observe(record, Date.now())) this.wakeupsChanged(session)
     const backgroundTasks = record ? updateBackgroundTasks(record, session.backgroundTasks) : null
     if (backgroundTasks !== null) {
       this.setBackgroundTasks(session, backgroundTasks)
@@ -1482,6 +1541,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       this.probeContextWindow(session)
     }
     if (record?.type === 'result') {
+      if (session.turnId && session.interruptedTurnId === session.turnId) this.cancelWakeups(session)
       delete session.historyUnconfirmed
       const suggestionTurnId = !session.meta.ephemeral && !session.compaction &&
         session.interruptedTurnId !== session.turnId && record.subtype === 'success' && record.is_error !== true
@@ -1705,6 +1765,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     session.scope.historyPages.clear(session.meta.id)
     session.scope.historyMessages.clear(session.meta.id)
     const ctx = { threadId: session.meta.id, turnId, cwd: session.meta.cwd }
+    if (status === 'interrupted') this.cancelWakeups(session)
     const unfinished = closedQuery ? 'interrupted' : status === 'failed' ? 'failed' : 'completed'
     for (const note of finishPendingItems(ctx, session.state, unfinished)) this.notify(note)
     const items = session.state.order.map((id) => session.state.items[id]).filter(isRecord)
@@ -1770,6 +1831,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
 
   private touch(session: BridgeSession): void {
     if (!this.opened) return
+    if (session.wakeups.size) return
     if (session.meta.ephemeral) {
       // 侧聊不落盘，当前目录下不做空闲关闭。切换后等旧侧聊结束再释放。
       if (!session.turnId && !session.preparingTurn && !session.backgroundTasks.length
@@ -1783,7 +1845,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     session.idleTimer = setTimeout(() => {
       session.idleTimer = null
       // 关闭 query 会结束 CLI 进程及其后台任务；任务数变化时会重新计时。
-      if (session.turnId || session.preparingTurn || session.rewinding || session.mcpChanging || session.backgroundTasks.length) return
+      if (session.turnId || session.preparingTurn || session.rewinding || session.mcpChanging || session.backgroundTasks.length || session.wakeups.size) return
       this.closeQuery(session)
     }, this.idleTimeoutMs)
     session.idleTimer.unref?.()
@@ -1794,9 +1856,39 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     return this.deps
   }
 
+  private taskList(session?: BridgeSession) {
+    return { tasks: session?.backgroundTasks ?? [], ...(session?.wakeup ? { wakeup: session.wakeup } : {}) }
+  }
+
+  private wakeupsChanged(session: BridgeSession): void {
+    clearTimeout(session.wakeupTimer)
+    const now = Date.now()
+    session.wakeups.advance(now)
+    if (session.wakeups.size) {
+      session.wakeup = { id: 'wake-' + randomUUID(), count: session.wakeups.size, nextAt: session.wakeups.nextAt }
+      // 超过 Node 定时器上限的日期分段等待。最后一项过期后再完整计算空闲期。
+      session.wakeupTimer = setTimeout(() => this.wakeupsChanged(session),
+        Math.min(2_147_483_647, session.wakeups.checkAt - now))
+      session.wakeupTimer.unref?.()
+    } else delete session.wakeup
+    this.setBackgroundTasks(session, session.backgroundTasks)
+    this.touch(session)
+  }
+
+  private cancelWakeups(session: BridgeSession): void {
+    // 仅中断前台不一定能取消 CLI 内的定时器。没有其他在途工作时同时结束该进程。
+    if (session.wakeup && !session.meta.ephemeral && !session.backgroundTasks.length && !session.pendingSteers.size &&
+        !session.queuedAppends.size && !session.preparingTurn && !session.rewinding && !session.mcpChanging) {
+      this.closeQuery(session)
+      return
+    }
+    session.wakeups.clear()
+    if (session.wakeup) this.wakeupsChanged(session)
+  }
+
   private setBackgroundTasks(session: BridgeSession, tasks: BackgroundTask[]): void {
     session.backgroundTasks = tasks
-    this.notify({ method: 'qingcode/backgroundTasks/updated', params: { threadId: session.meta.id, tasks } })
+    this.notify({ method: 'qingcode/backgroundTasks/updated', params: { threadId: session.meta.id, ...this.taskList(session) } })
   }
 
   private closeQuery(session: BridgeSession): void {
@@ -1824,7 +1916,10 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     session.pendingSteers.clear()
     session.queuedAppends.clear()
     session.stoppedSteers.clear()
-    if (session.backgroundTasks.length === 0) return
+    clearTimeout(session.wakeupTimer)
+    session.wakeups.clear()
+    if (session.backgroundTasks.length === 0 && !session.wakeup) return
+    delete session.wakeup
     // 进程内的后台任务随之结束；桥退出时无需再通知客户端。
     if (this.opened) this.setBackgroundTasks(session, [])
     else session.backgroundTasks = []
@@ -1859,6 +1954,7 @@ function makeSession(
     sdkIdle: false,
     interruptedTurnId: null,
     backgroundTasks: [],
+    wakeups: new ClaudeWakeups(),
     rewinding: false,
     steerHistory: new Map(),
     compaction: false,

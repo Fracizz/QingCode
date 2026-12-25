@@ -239,3 +239,14 @@ it('Agent 受理回答后撤下待答标记，被拒绝时保留，本轮结束�
   expect(service.list()).toEqual([])
   expect(open().list()).toEqual([])
 })
+
+it('通知只可回复尚未处理的原始异步问题，其他题仍待答也不复用', () => {
+  const service = open()
+  for (const id of ['first', 'second']) service.observe('codex', liveItem('t', pendingQuestion(id)))
+  expect(service.questionPending('codex', 't', asyncQuestionId('first', 0))).toBe(true)
+  service.observe('codex', liveItem('t', answerEcho('first')))
+  expect(service.questionPending('codex', 't', asyncQuestionId('first', 0))).toBe(false)
+  expect(service.questionPending('codex', 't', asyncQuestionId('second', 0))).toBe(true)
+  service.dismiss('codex', 't', [asyncQuestionId('second', 0)])
+  expect(service.questionPending('codex', 't', asyncQuestionId('second', 0))).toBe(false)
+})

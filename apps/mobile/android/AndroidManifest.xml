@@ -27,6 +27,7 @@
         android:label="@string/app_name"
         android:theme="@style/QingCodeTheme"
         android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/preview_network"
         android:supportsRtl="true">
         <activity
             android:name="com.qingcode.next.MainActivity"
@@ -40,6 +41,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -47,6 +59,9 @@
                 <data android:scheme="qingcode-next" android:host="account" />
             </intent-filter>
         </activity>
+        <activity android:name="com.qingcode.next.ChatNotificationActivity"
+            android:exported="false" android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
         <service android:name="com.qingcode.next.DesktopConnectionService" android:exported="false"
             android:foregroundServiceType="connectedDevice" android:stopWithTask="true" />
         <!-- 下载在后台继续，划掉任务也不停止，完成或取消后自行退出。 -->

@@ -3,7 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { request, type IncomingMessage } from 'node:http'
+import { request, createServer as createHttpServer, type IncomingMessage } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +19,7 @@ import {
   accountIdOf, generateAccountKeyPair, newAccountMemberId, signAccountData, signAccountStatement, type AccountKeyPair,
 } from '../../../../../packages/server/src/account/crypto'
 import { addGrant, directFiles, writeConfig } from '../../../../../packages/server/src/direct/store'
+import { openDirectPreview } from '../directPreview'
 import { offerServerUpdate } from '../serverUpgrade'
 import { resolvePaths } from '../../../../../packages/server/src/paths'
 import { recentUpgradeFailure } from '../../../../../packages/server/src/serverFallback'
@@ -99,6 +100,8 @@ function watch(response: IncomingMessage) {
   response.on('close', () => { closed = true })
   return {
     contains: (value: string) => vi.waitFor(() => expect(text).toContain(value), { timeout: 8_000 }),
+    count: (value: string) => text.split(value).length - 1,
+    close: () => response.destroy(),
     closed: () => vi.waitFor(() => expect(closed).toBe(true), { timeout: 8_000 }),
   }
 }
@@ -109,7 +112,7 @@ async function direct(endpoint: Endpoint, token: string, account = true) {
   if (account) expect(socket.alpnProtocol).toBe(ACCOUNT_DIRECT_ALPN)
   let closed = false
   const client = await ServerClient.connect({
-    stream: new SocketStream(socket), token, clientName: 'test-desktop', clientVersion: '0.0.1',
+    stream: new SocketStream(socket), token, compress: true, clientName: 'test-desktop', clientVersion: '0.0.1',
     handlers: { onEvent() {}, onCodexRecv() {}, onClose: () => { closed = true } },
   })
   return { client, closed: () => vi.waitFor(() => expect(closed).toBe(true), { timeout: 8_000 }) }
@@ -268,6 +271,11 @@ it.runIf(executable)('两个节点独立接受账户成员登录、直连、撤�
     }
     const events = watch(await open(lanA, '/events', undefined, loginA.token))
     await events.contains('ping')
+    await a.rpc('ui.open', { path: '/not-for-phone' })
+    await a.rpc('ui.notify', { title: 'Agent', body: 'lan-reminder' })
+    await events.contains('lan-reminder')
+    expect(events.count('lan-reminder')).toBe(1)
+    expect(events.count('/not-for-phone')).toBe(0)
     // 手机只打开 A 的事件流。两台机器上的模拟 Agent 同时运行时，B 也必须可见。
     const codexPath = JSON.stringify([process.execPath, join(process.cwd(), 'packages/server/test/fake-codex.mjs')])
     for (const node of [a, b]) {
@@ -307,6 +315,16 @@ it.runIf(executable)('两个节点独立接受账户成员登录、直连、撤�
     await vi.waitFor(() => call(throughHub(nodeB), '/probe'), { timeout: 35_000, interval: 500 })
     const viaHub = await call<Login>(throughHub(nodeB), '/account/login', await loginBody(throughHub(nodeB), accountId, phone))
     expect(await rpc(throughHub(nodeB), viaHub.token, 'targets.list')).toMatchObject([{ name: 'NodeB' }])
+    await b.rpc('ui.notify', { body: 'offline-reminder' })
+    const hubEvents = watch(await open(throughHub(nodeB), '/events', undefined, viaHub.token))
+    await hubEvents.contains('ping')
+    await b.rpc('ui.notify', { body: 'hub-reminder' })
+    await hubEvents.contains('hub-reminder')
+    expect(hubEvents.count('hub-reminder')).toBe(1)
+    expect(hubEvents.count('offline-reminder')).toBe(0)
+    expect(events.count('hub-reminder')).toBe(0)
+    hubEvents.close()
+    await hubEvents.closed()
     // 重新登录只换令牌。
     await failure(lanB, '/rpc', { method: 'targets.list' }, 401, 'unauthorized', loginB.token)
 
@@ -326,6 +344,46 @@ it.runIf(executable)('两个节点独立接受账户成员登录、直连、撤�
     await vi.waitFor(() => call(throughHub(nodeB), '/probe'), { timeout: 10_000, interval: 500 })
     const relayed = await direct(throughHub(nodeB), desktopLogin.directToken!)
     expect(await relayed.client.request('ping')).toHaveProperty('serverVersion')
+    const dev = createHttpServer((req, res) => req.pipe(res))
+    dev.listen(0, '127.0.0.1')
+    await once(dev, 'listening')
+    const preview = new AbortController()
+    try {
+      const address = dev.address()
+      if (!address || typeof address === 'string') throw new Error('Missing dev port')
+      const endpoint = throughHub(nodeB)
+      const [project] = await rpc<Array<{ id: string }>>(endpoint, viaHub.token, 'projects.list', { targetId: 'local' })
+      const params = { action: 'open', projectId: project!.id, targetId: 'local', address: String(address.port) }
+      await failure(endpoint, '/rpc', { method: 'mobile.preview', params }, 403, 'terminal_disabled', viaHub.token)
+      await b.rpc('node.prefs.put', { settings: { terminalEnabled: true } })
+      await vi.waitFor(async () => expect(await rpc(endpoint, viaHub.token, 'mobile.agents')).toMatchObject({ terminalEnabled: true }))
+      const { id } = await rpc<{ id: string }>(endpoint, viaHub.token, 'mobile.preview', params)
+      const phoneStream = await secureSocket(endpoint)
+      try {
+        const switched = once(phoneStream, 'data')
+        phoneStream.write(`GET /preview HTTP/1.1\r\nHost: node\r\nConnection: Upgrade\r\nUpgrade: qn-preview\r\nX-QingCode-Preview: ${id}\r\n\r\n`)
+        expect(String((await switched)[0])).toContain('101 Switching Protocols')
+        const html = once(phoneStream, 'data')
+        phoneStream.write('POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 6\r\n\r\nmobile')
+        expect(String((await html)[0])).toContain('mobile')
+        const closed = once(phoneStream, 'close')
+        await rpc(endpoint, viaHub.token, 'mobile.preview', { action: 'close', id })
+        await closed
+      } finally {
+        phoneStream.destroy()
+        await b.rpc('node.prefs.put', { settings: { terminalEnabled: false } })
+      }
+      for (const link of [session.client, relayed.client]) {
+        const port = await openDirectPreview(link, { port: address.port }, preview.signal, () => preview.abort())
+        const body = Buffer.alloc(520_000, 0xfb)
+        const response = await fetch(`http://127.0.0.1:${port}/`, { method: 'POST', body, signal: AbortSignal.timeout(8000) })
+        expect(Buffer.from(await response.arrayBuffer()).equals(body)).toBe(true)
+      }
+    } finally {
+      preview.abort()
+      dev.closeAllConnections()
+      dev.close()
+    }
     // 在线成员合并手机与直连电脑，名单接口一并带回。
     expect(await call(lanB, '/account/roster', { statements: [] }, desktopLogin.token)).toMatchObject({ links: [{ memberId: desktop.memberId }] })
     relayed.client.close()

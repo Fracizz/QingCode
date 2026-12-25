@@ -288,6 +288,12 @@
   padding: 4px 0;
 }
 
+.qn-code-plain {
+  content-visibility: auto;
+  white-space: pre;
+  padding: 0 12px 0 3.2em;
+}
+
 .qn-code-row {
   display: flex;
   min-width: max-content;

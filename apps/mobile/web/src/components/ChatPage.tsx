@@ -1,9 +1,11 @@
+import { LandedDetails } from './LandedDetails'
+import { PreviewButton, PreviewScope } from './WebPreview'
 import { useQuestionPanel } from '../../../../desktop/src/renderer/src/components/QuestionPanel'
 import { attentionScope, dismissQuestions, useAttention, useDismissedQuestions } from '../threadAttention'
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { searchAddress, AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
@@ -48,6 +50,7 @@ import { DownloadConfirm, ProjectTools, type ProjectToolAction } from './Project
 import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
+import { LimitContinuation } from './LimitContinuation'
 import { SessionSwitcher } from './SessionSwitcher'
 import { skillsKey, useSkills } from '../skills'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
@@ -666,6 +669,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   }
 
   return (
+    <PreviewScope project={project} items={items}>
     <SandboxImageLoaderContext.Provider value={loadSandboxImage}>
       {download && download.desktopId === activeId && download.project.targetId === selectedTargetId && (
         browserBuild ? <BrowserDownloadDialog {...download} /> : (
@@ -681,6 +685,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         switchSession={!wide ? { onClick: switchSession, open: drawerOpen } : undefined}
         actions={(!wide || project || conversationActions.length > 0) && (
           <>
+            <PreviewButton autoHide />
             {/* 常驻新建入口：不必先回到会话列表；无当前项目时由按钮内弹出项目选择。 */}
             {!wide && <NewSessionButton project={project} projects={projects} iconOnly icon={MessageCirclePlus} className="qn-header-icon h-[44px] w-[50px] shrink-0" />}
             {/* 对话中直接进入项目文件、终端等页面，不必先退回项目列表。 */}
@@ -718,7 +723,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </div>
       )}
       <ChatSurface font={chatFont}
-        reading={<ChatReadingArea chatKey={chatKey} items={items} entries={timeline} scroll={scroll} refresh={reconnectPull}
+        reading={<ChatReadingArea searchKey={searchAddress(activeId, selectedTargetId, selectedAgent, selectedThreadId)} chatKey={chatKey} items={items} entries={timeline} scroll={scroll} refresh={reconnectPull}
           cursor={liveHistoryCursor} hasEarlier={!!liveHistoryCursor} loadEarlier={() => loadEarlierHistory(() => {})}
           onQuote={(text) => setQuote({ key: chatKey, text })}
           empty={!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted}
@@ -753,6 +758,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           openLabel={progressSheet === 'tasks' ? t('后台任务') : progressSheet === 'subagents' ? t('子代理') : undefined} />}
         queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />}
         notices={<>
+        {connection && selectedTargetId && selectedThreadId && eventsConnected && targetReady && !versionIncompatible &&
+          !terminalLink && !terminalHibernated && selectedAgent !== 'pi' &&
+          <LimitContinuation key={chatKey} connection={connection} targetId={selectedTargetId} agent={selectedAgent}
+            threadId={selectedThreadId} cwd={!untrusted && project?.trusted !== false ? project?.path : undefined} />}
         {stopWaiting && <Note message={t('消息确认较慢，仍在等待…')} actionLabel={t('停止等待')} onAction={stopWaiting} />}
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
           <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">
@@ -772,6 +781,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         questions={<>
           <PendingApprovals key={`approvals:${chatKey}`} view={view} agent={selectedAgent} offline={threadActionOffline} />
           {questions.panel}
+          {selectedThreadId && project?.trusted && !terminalLink && eventsConnected &&
+            <LandedDetails key={chatKey} project={project} composer />}
         </>}
         composer={<ChatComposer
           key={chatKey}
@@ -882,6 +893,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </Dialog>
       )}
     </SandboxImageLoaderContext.Provider>
+    </PreviewScope>
   )
 }
 

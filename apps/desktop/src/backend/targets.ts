@@ -8,6 +8,7 @@ import { createProgressTimeout, type ProgressTimeout, AGENT_CAPABILITIES, AGENT_
 import type { AccountLinkVia, AgentKind, AppSettings, BackendMethods, DirectTarget, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
+import { openDirectPreview } from './directPreview'
 import { connectDirectTarget } from './directTarget'
 import { connectLocalTarget } from './localTarget'
 import { redactToken } from './remoteCommands'
@@ -475,11 +476,12 @@ export class TargetManager {
     const session = this.sessions.get(targetId)
     const link = session?.link
     if (!session || session.state !== 'ready' || !link) throw new RouterError('not_connected', '请先连接目标')
-    if (session.target.kind !== 'ssh') throw new RouterError('invalid_params', '预览转发仅支持 SSH 目标')
+    if (session.target.kind === 'local') throw new RouterError('invalid_params', '本机无需预览转发')
 
     // 本机端口是网页存储来源的一部分。关闭转发后重开时，优先复用同一端口。
-    const { host, port: sshPort, username } = session.target
-    const hash = createHash('sha256').update(JSON.stringify([targetId, host, sshPort, username, endpoint.host ?? 'localhost', endpoint.port])).digest()
+    const { host, port: targetPort } = session.target
+    const identity = session.target.kind === 'ssh' ? session.target.username : session.target.fingerprint
+    const hash = createHash('sha256').update(JSON.stringify([targetId, host, targetPort, identity, endpoint.host ?? 'localhost', endpoint.port])).digest()
     const route = { ...endpoint, localPort: 20_000 + hash.readUInt16BE() % 10_000 }
     const id = randomUUID()
     const controller = new AbortController()
@@ -487,7 +489,9 @@ export class TargetManager {
     const onDisconnect = () => this.closeBrowserPreview(id, true)
     try {
       let port: number
-      if (link.openBrowserPreview) {
+      if (session.target.kind === 'direct') {
+        port = await openDirectPreview(link, route, controller.signal, onDisconnect)
+      } else if (link.openBrowserPreview) {
         port = await link.openBrowserPreview(route, controller.signal, onDisconnect)
       } else if (link.viaDirect) {
         port = await this.openSshPreview({

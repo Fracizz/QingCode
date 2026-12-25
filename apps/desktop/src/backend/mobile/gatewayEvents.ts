@@ -61,12 +61,14 @@ export class MobileEventStreams {
     res.setHeader('Cache-Control', webOrigin ? 'no-store, no-transform' : 'no-cache, no-transform')
     res.setHeader('Connection', 'keep-alive')
     res.setHeader('X-Accel-Buffering', 'no')
+    const hub = isHubRequest(req)
+    res.setHeader('X-QingCode-Link-Route', hub ? 'hub' : 'lan')
     const client: EventClient = {
       deviceId,
       eventClient: eventClientId(req),
       ...(webOrigin ? { webOrigin } : {}),
       ip: clientIp(req),
-      hub: isHubRequest(req),
+      hub,
       res,
       out: this.eventOutput(req, res, webOrigin),
       timer: null,

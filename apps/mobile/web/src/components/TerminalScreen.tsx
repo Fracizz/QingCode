@@ -9,12 +9,13 @@ import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
 import { copyWithFeedback } from '../clipboard'
 import { fileTransferHandlers } from '../fileTransfer'
-import { isDraftImage } from '../composerLogic'
+import { isDraftImage, MAX_IMAGES } from '../composerLogic'
 import { isAbsolutePath } from '../fileLinks'
 import { useMobilePreferences } from '../mobilePreferences'
 import { projectRpc } from '../projectApi'
 import { friendlyError } from '../state'
-import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath, terminalRelativePath } from '../terminalLaunch'
+import { MOBILE_TERMINAL_UPLOAD_BYTES, terminalPastePath, terminalRelativePath, useTerminalLaunch } from '../terminalLaunch'
+import { appendSharedText, useTerminalShareReceiver, type TerminalShareReceiver } from '../shareDraft'
 import { useApp } from '../store'
 import { addTerminalUploads, terminalUploadNames, type TerminalChatDraft, type TerminalChatImage } from '../terminalChatDraft'
 import type { MobileTerminalKey } from '../agents'
@@ -59,7 +60,7 @@ type ChatView = {
 }
 
 export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, onCloseTerminal, onRename, onFork, onExit, busy, draft, setDraft, chat,
-  chatHeader, onClosePage }: {
+  chatHeader, onClosePage, shareRequestId }: {
   desktopId: string
   project: Project
   info: TermInfo
@@ -75,6 +76,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
   chat?: ChatView
   chatHeader?: ReactNode
   onClosePage?: () => void
+  shareRequestId?: number
 }) {
   const host = useRef<HTMLDivElement>(null)
   const rawView = useRef<HTMLDivElement>(null)
@@ -292,6 +294,57 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     }
     return paths
   }
+  useLayoutEffect(() => {
+    if (shareRequestId === undefined || !ready || !status.writable || uploading || writing) return
+    const sessionId = info.agent?.sessionId
+    const destination = chatVisible ? chat : undefined
+    const stillSelected = () => useTerminalLaunch.getState().request?.id === shareRequestId &&
+      useTerminalShareReceiver.getState().requestId === shareRequestId &&
+      useApp.getState().activeId === desktopId && useApp.getState().eventsConnected &&
+      infoRef.current.agent?.sessionId === sessionId
+    const receiver: TerminalShareReceiver = {
+      requestId: shareRequestId,
+      images: !!destination && canUpload,
+      imageCount: destination?.draft?.images.length ?? 0,
+      maxUpload: TERMINAL_MAX_IMAGES,
+      append: async (payload) => {
+        if (!stillSelected()) return false
+        if (!destination) {
+          if (payload.images.length) return false
+          setDraft((current) => appendSharedText(current, payload.text))
+          return true
+        }
+        const added: Omit<TerminalChatImage, 'name'>[] = []
+        if (payload.images.length) {
+          if (!canUpload || payload.images.length > TERMINAL_MAX_IMAGES ||
+              payload.images.length + (destination.draft?.images.length ?? 0) > MAX_IMAGES) return false
+          setUploading(true)
+          try {
+            const nextName = terminalUploadNames(destination.draft)
+            for (const image of payload.images) {
+              if (!stillSelected()) return false
+              const name = nextName(image.name)
+              const { path } = await projectRpc<{ path: string }>(project, 'mobile.term.upload',
+                { name, data: image.dataUrl.slice(image.dataUrl.indexOf(',') + 1) }, desktopId)
+              if (typeof path !== 'string' || !isAbsolutePath(path) || /[\x00-\x1f\x7f]/.test(path)) return false
+              added.push({ path, preview: image.dataUrl })
+            }
+          } finally {
+            setUploading(false)
+          }
+        }
+        if (!stillSelected() || chatSession.current !== destination.sessionId) return false
+        destination.setDraft((current) => addTerminalUploads(
+          { ...current, text: appendSharedText(current.text, payload.text) }, [], added,
+        ).draft)
+        return true
+      },
+    }
+    useTerminalShareReceiver.setState({ receiver })
+    return () => {
+      if (useTerminalShareReceiver.getState().receiver === receiver) useTerminalShareReceiver.setState({ receiver: null })
+    }
+  })
   const pickImages = (destination?: ChatView) => {
     // Safari 要求系统选图在用户点击产生的激活期间打开。
     if (browserBuild) {

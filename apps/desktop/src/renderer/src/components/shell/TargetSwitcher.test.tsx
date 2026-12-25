@@ -151,6 +151,7 @@ it('选中强制更新菜单项后，只有确认才提交目标 id', async () =
     </TooltipProvider>))
     await click('强制更新 Server')
     expect(container.querySelector('[role="dialog"]')?.textContent).toContain('关闭该目标的终端')
+    expect(container.querySelector('[role="dialog"]')?.textContent).toContain('定时唤醒和循环将丢失')
     expect(forceUpdate).not.toHaveBeenCalled()
 
     await act(() => useTargets.setState({ states: { [target.id]: { id: target.id, state: 'ready', serverUpToDate: true } } }))

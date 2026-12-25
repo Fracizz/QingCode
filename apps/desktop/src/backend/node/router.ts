@@ -1,3 +1,4 @@
+import { scopedThreadParams } from '../threadToolAccess'
 // 节点网关的 RouterGateway：只有 `local` 一个目标，请求经本机 IPC 交给 daemon。
 import { isAgentAuthStatus, parseCcusageReport, USAGE_REPORT_AGENTS, type AgentAuthReadings, type UsageReports } from '@qn/codex-client'
 import {
@@ -6,6 +7,7 @@ import {
 } from '@qn/protocol'
 import { comparablePath, normalizeProjectPath, projectName } from '../../../../../packages/server/src/account/projects'
 import type { Project, Target } from '../../shared/backendApi'
+import { agentRuntime } from '../../shared/agentOpenConfig'
 import { registerPluginMethods } from '../registerPlugins'
 import { BackendRouter, RouterError } from '../router'
 import { sanitizeAppSettings } from '../settings/appSettings'
@@ -67,6 +69,21 @@ export function createNodeRouter(options: NodeRouterOptions): BackendRouter {
     const { method, params: args } = params
     if (DENIED.test(method) || isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '账户节点不提供这项操作')
+    }
+    if (method === 'thread.search' || method === 'git.worktree.landed') {
+      const prefs = sanitizeAppSettings(options.prefs() ?? {}).agents.local
+      return forward(method, scopedThreadParams(method, args, await listProjects(), prefs))
+    }
+    if (method === 'schedule.continuation.enable') {
+      if (!isRecord(args) || (args.agent !== 'codex' && args.agent !== 'claude') || typeof args.cwd !== 'string') {
+        throw new RouterError('invalid_params', '所选对话不支持重置后继续')
+      }
+      const cwd = comparablePath(args.cwd)
+      const project = (await listProjects()).find((item) => item.trusted && !item.hidden && comparablePath(item.path) === cwd)
+      if (!project) throw new RouterError('forbidden', '仅受信任的项目可以保存或运行定时任务')
+      const prefs = sanitizeAppSettings(options.prefs() ?? {}).agents.local?.[args.agent]
+      if (prefs?.enabled === false) throw new RouterError('forbidden', '目标中的 Agent 已停用')
+      return forward(method, { ...args, cwd: project.path, runtime: agentRuntime(args.agent, prefs?.path, prefs?.configDir) })
     }
     const result = await forward(method, args)
     if (method === 'agent.authStatus' && isRecord(result) && isAgentAuthStatus(result.status)) {

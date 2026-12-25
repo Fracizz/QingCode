@@ -1,5 +1,6 @@
 // 文件、Git、终端与运行配置的 server 协议契约。
 // server 实现与渲染进程调用都以此为准；改字段需同时改两侧。
+import type { AgentKind } from './messages'
 import type { TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 
 /** 文件/Git 方法统一错误码；server 以 res.error.code 返回。 */
@@ -212,6 +213,17 @@ export type GitHandoffPackage = {
   skipped: string[]
 }
 
+export type CheckpointChat = { cwd: string; agent: AgentKind; threadId: string }
+export type CheckpointResult = {
+  canRewind: boolean
+  filesChanged: string[]
+  insertions: number
+  deletions: number
+  confirmation?: string
+  undoId?: string
+  shared: boolean
+}
+
 export interface WorkspaceMethods {
   'fs.stat': { params: { path: string }; result: FsStat }
   'fs.read': { params: FsReadParams; result: FsReadResult }
@@ -235,6 +247,12 @@ export interface WorkspaceMethods {
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
   'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }
+  'git.worktree.landed': { params: { cwd: string; id?: string; failureFor?: string }; result: { failureLog?: string; status: import('./threadTools').LandedStatus | null } }
+  'git.checkpoint.list': { params: CheckpointChat; result: { turnIds: string[] } }
+  'git.checkpoint.rewind': {
+    params: CheckpointChat & { turnId: string; confirmation?: string; undoId?: string }
+    result: CheckpointResult
+  }
   'git.worktree.list': { params: { cwd: string }; result: { worktrees: ManagedGitWorktree[] } }
   /** 文件不在当前工作区时，到同一仓库的其他工作区找相对路径相同的文件；找不到时 path 为 null */
   'git.worktree.locate': { params: { path: string }; result: { path: string; root: string } | { path: null } }

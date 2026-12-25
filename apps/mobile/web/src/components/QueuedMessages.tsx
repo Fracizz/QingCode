@@ -182,7 +182,9 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
       setSteeringId(null)
     }
   }
-  const canSendFirst = !running && !resumingId && !steeringId && !edit && !destination
+  const queueBusy = !!(resumingId || steeringId || edit || destination)
+  // 运行中可以解除暂停，等本轮结束再发。恢复归档仍需先等会话空闲。
+  const canResume = connected && !queueBusy && !(running && restoreArchived)
   return (
     <>
       <ChatQueueCard mobile count={queue.length} paused={!!first?.error}
@@ -198,7 +200,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
             {!errorNote.hidden && <span className="min-w-0 flex-1 wrap-anywhere" role="status">
               {restoreArchived ? t('对话已归档') : errorDisplayText(describeThreadError(first.error))}
             </span>}
-            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!connected || !canSendFirst || waitingForLegacyRelay(first) || first.sending || first.saving}
+            <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!canResume || waitingForLegacyRelay(first) || first.sending || first.saving}
               onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : t('继续发送')}</Button>
             {!errorNote.hidden && isUnfinishedForkPoint(first.error) && (
               <button type="button" className="qn-note-action" aria-label={t('复制原始错误')}
@@ -236,7 +238,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                         onClick={() => void steerMessage(message.id)}>{t('引导')}</Button>
                     )}
                     {index === 0 && !running && !message.error && (
-                      <Button variant="ghost" className="qn-queue-steer" disabled={!canSendFirst}
+                      <Button variant="ghost" className="qn-queue-steer" disabled={queueBusy}
                         onClick={() => void sendFirst(message.id)}>{t('立即发送')}</Button>
                     )}
                     {!message.compact && !parseAsyncQuestionReply(message.text) && (

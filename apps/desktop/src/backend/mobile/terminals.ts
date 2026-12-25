@@ -16,7 +16,7 @@ type Subscription = { deviceId: string; projectId: string; targetId: string }
 type Project = { id: string; targetId: string; root: string }
 const termKey = (targetId: string, termId: string) => JSON.stringify([targetId, termId])
 // term.activity 与输出事件一样按已接回的终端定向发给手机，其余终端在重新读列表时同步。
-const eventNames = new Set(['term.data', 'term.exit', 'term.resized', 'term.error', 'term.activity', 'term.chatChanged'])
+const eventNames = new Set(['term.url', 'term.data', 'term.exit', 'term.resized', 'term.error', 'term.activity', 'term.chatChanged'])
 const AGENT_KINDS: readonly AgentKind[] = ['codex', 'claude', 'pi']
 /** 网关请求体上限为 1 MiB，base64 膨胀后原始内容需留出余量。 */
 export const MOBILE_UPLOAD_BYTES = 700 * 1024

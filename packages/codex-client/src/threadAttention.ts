@@ -35,6 +35,7 @@ export function createThreadAttentionCache() {
   let dismissed: Dismissed = {}
   const listeners = new Set<() => void>()
   const requests = new Map<string, ThreadAttentionEvent[]>()
+  const received = new Set<string>()
   const publish = (next: Snapshot) => {
     snapshot = next
     for (const listener of listeners) listener()
@@ -49,6 +50,8 @@ export function createThreadAttentionCache() {
     event.dismissed?.length ? { ...threads, [threadOf(event)]: event.dismissed } : threads
   return {
     getSnapshot: () => snapshot,
+    /** 列表返回前的增量只能证明对应对话的状态，不能据此撤下其他对话的通知。 */
+    hasSnapshot: (scope: string) => received.has(scope),
     /** 用户在任一端关闭、不再作答的异步题。 */
     dismissedQuestions: (scope: string, address: Pick<ThreadAttentionEvent, 'agent' | 'threadId'>): readonly string[] =>
       dismissed[scope]?.[threadOf(address)] ?? NONE,
@@ -67,6 +70,7 @@ export function createThreadAttentionCache() {
         const closed = (Array.isArray(result.dismissed) ? result.dismissed : []).flatMap((item: unknown) =>
           readChange(isRecord(item) ? { ...item, entry: null } : null) ?? [])
         dismissed = { ...dismissed, [scope]: [...closed, ...changes].reduce(noteDismissed, {}) }
+        received.add(scope)
         publish({ ...snapshot, [scope]: changes.reduce(replace, entries) })
       } catch {
         // 老版本或断开时仍使用会话已有状态。
@@ -90,6 +94,7 @@ export function createThreadAttentionCache() {
     },
     disconnect(scope: string): void {
       requests.delete(scope)
+      received.delete(scope)
       // 已关闭的题留到重连后由新列表替换，断线期间不重新弹出。
       if (!Object.hasOwn(snapshot, scope)) return
       const { [scope]: _removed, ...rest } = snapshot

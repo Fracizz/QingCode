@@ -124,7 +124,7 @@ export type ItemView =
     /** target 是操作的对象，例如读取的文件或搜索的内容。 */
     toolDetails?: { name: string; result: string; target?: string } } & StepTiming
   /** 本机提示的 anchor 为对应用户消息 ID；带 tone 的通知来自 Agent。 */
-  | { kind: 'notice'; id: string; text: string; anchor?: string; tone?: 'info' | 'warning' | 'error'; images?: string[]; persistent?: true }
+  | { kind: 'notice'; id: string; text: string; recap?: true; anchor?: string; tone?: 'info' | 'warning' | 'error'; images?: string[]; persistent?: true }
 
 export function backgroundTaskLabel(status: Extract<ItemView, { kind: 'backgroundTask' }>['status']): string {
   if (status === 'failed') return t('后台任务失败')

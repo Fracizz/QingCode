@@ -1,3 +1,4 @@
+import { threadTools, toolsKey } from '@qn/codex-client'
 import {
   applyNotification, applyServerRequest, CodexRpc, createDeltaBuffer, emptyState, failActiveThreads,
   interruptTurn, interruptTurnIdOf, isStreamDelta, t, type ServerNotification, type ServerRequest,
@@ -553,6 +554,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
         if (state.states.local?.state === 'ready' && previous.states.local?.state !== 'ready') checkArchive()
       }),
       on('server.evt', (payload) => {
+        if (payload.name === 'thread.tools') threadTools.update(toolsKey(null, payload.targetId), payload.payload)
         if (payload.name === 'thread.unread') {
           const change = parseUnreadChange(payload.payload)
           if (!change) return

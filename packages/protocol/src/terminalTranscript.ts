@@ -36,6 +36,7 @@ export type TerminalTranscriptEntry = { id: string } & (
       /** Claude 把这条输入交给了进行中的轮次。 */
       steering?: 'currentTurn'
     }
+  | { kind: 'recap'; text: string }
   | { kind: 'assistant' | 'thinking'; text: string; messageId?: string; model?: string; completedAtMs?: number }
   | {
       kind: 'tool'; toolId: string; name: string; command?: string; cwd?: string; change?: TranscriptChange

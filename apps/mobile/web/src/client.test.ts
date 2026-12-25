@@ -102,6 +102,7 @@ describe('GatewayClient', () => {
       port: CONN.port,
       fp: CONN.fp,
       token: CONN.token,
+      linkRoute: true,
     })
     await gateway.closeEvents('s7')
     expect(call).toHaveBeenCalledWith('events.close', { stream: 's7' })
@@ -239,7 +240,7 @@ describe('GatewayClient', () => {
     }
     expect(call.mock.calls).toEqual([
       ['probe', { ...LAN, fp: CONN.fp }, 800],
-      ['events.open', { ...LAN, fp: CONN.fp, token: CONN.token }],
+      ['events.open', { ...LAN, fp: CONN.fp, token: CONN.token, linkRoute: true }],
       ['rpc', { ...LAN, fp: CONN.fp, token: CONN.token, method: 'codex.send', params: { msg: { id: 1 } } }],
     ])
     expect(LAN_CONN).toMatchObject({ host: CONN.host, port: CONN.port })

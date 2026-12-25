@@ -1,3 +1,5 @@
+import { LandedBadge } from '../features/workspace/LandedBadge'
+import { searchAddress } from '@qn/codex-client'
 import { SlowSendNotice } from './SlowSendNotice'
 import { useQuestionPanel } from './QuestionPanel'
 import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
@@ -10,6 +12,7 @@ import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, col
   canSendAfterInterruption, messageRevisionModes, messageRevisionNote, preferredTerminalView, turnOpeningMessages, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { useReply } from './ReplyDraft'
 import { sideChatExcerpt } from '../lib/annotations'
+import { stripAttachmentPlaceholders } from '../lib/attachments'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { useTurnStall } from '../lib/useTurnStall'
 import { getAccessMode } from '../features/access/accessModel'
@@ -17,13 +20,15 @@ import { addTerminalAnnotation, appendProjectFileReference } from '../features/c
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
+import { ChatSchedule } from '../features/schedule/ChatSchedule'
+import { isSamePath, toWorkspaceRoot } from '../features/explorer/treeModel'
 import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { approvalAttention } from '../features/turnDelivery/turnDeliveryModel'
 import { useDeliveryFits } from '../features/turnDelivery/useDeliveryFits'
 import { useReviewSync } from '../features/turnDelivery/useReviewSync'
 import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { cn } from '../lib/cn'
-import { resolveSshPreviewUrl } from '../lib/browserPreview'
+import { resolveRemotePreviewUrl } from '../lib/browserPreview'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
 import { hasPendingSubmission, needsTurnProgress, showsRunningCommand } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
@@ -48,6 +53,7 @@ import { FeedbackRow } from './FeedbackRow'
 import { MissingThreadNote } from './MissingThreadNote'
 import { ModelPicker } from './ModelPicker'
 import { PlanPanel } from './PlanPanel'
+import { useFileCheckpoints } from './useFileCheckpoints'
 import { RewindDialog } from './RewindDialog'
 import { ResizeHandle } from './ResizeHandle'
 import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
@@ -173,8 +179,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const draftKey = useCodex(composerDraftKey)
   const previewTerminalId = useActiveAgentTerminalId()
   const previewTargetId = browserPreview?.targetId
-  const previewUsesSsh = targets.some((target) => target.id === previewTargetId && target.kind === 'ssh')
-  const resolvePreviewUrl = useCallback((url: string) => resolveSshPreviewUrl(previewTargetId ?? '', url), [previewTargetId])
+  const remotePreview = targets.some((target) => target.id === previewTargetId && target.kind !== 'local')
+  const resolvePreviewUrl = useCallback((url: string) => resolveRemotePreviewUrl(previewTargetId ?? '', url), [previewTargetId])
   // 只订阅当前会话里用到的字段：订阅整个 sessions 时，后台会话的每个流式增量也会让对话区整体重渲染。
   const sessionId = currentTargetId ? sessionKey(currentTargetId, currentAgent) : null
   const { opening, opened, openError, directory, rpc, approvalSubmissions } = useCodex(useShallow((s) => {
@@ -211,7 +217,10 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const running = view?.status === 'running'
   const turnOpeners = useMemo(() => running ? noTurnOpeners : turnOpeningMessages(view), [running, view?.items, view?.turns])
   const revisions = useMemo(() => messageRevisionModes(view, revisionCaps), [view, revisionCaps])
-  const [rewinding,setRewinding] = useState<{ key: string | null; turnId: string } | null>(null)
+  const checkpointCwd = statusCwd ?? currentCwd
+  const checkpointIds = useFileCheckpoints(currentTargetId, currentAgent, currentThreadId, checkpointCwd,
+    visible && !!opened && !running && !openingThread, turnOpeners.size)
+  const [rewinding, setRewinding] = useState<{ key: string | null; turnId: string; checkpoint?: { id: string; cwd: string } } | null>(null)
   const approvals = useCodex(currentThreadApprovals)
   const activeTurn = running ? view.turns?.find((turn) => turn.id === view.activeTurnId) : undefined
   const activeItems = activeTurn?.itemIds
@@ -325,6 +334,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const imageSupport = useMemo(() => ({ allowed: imagesAllowed, reason: imagesReason }), [imagesAllowed, imagesReason])
   const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
     const turnId = turnOpeners.get(item.id)
+    // Codex 返回持久轮次 ID，Claude SDK 与 pi 重载后按消息重建轮次。
+    const id = currentAgent === 'codex' ? turnId : item.id
+    const checkpoint = id && checkpointCwd && checkpointIds.has(id) ? { id, cwd: checkpointCwd } : undefined
     const mode = confirmingCurrentThread ? undefined : revisions.get(item.id)
     return {
       availableSkills: skillList?.items,
@@ -333,11 +345,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       imageSupport: mode ? imageSupport : undefined,
       revisionScope: messageChat ? pendingSendKey(messageChat) : undefined,
       editNote: mode ? messageRevisionNote(mode) : undefined,
-      onRewind: !confirmingCurrentThread && rewindFiles && !running && turnId && item.kind === 'user'
-        ? () => setRewinding({ key: chatKey, turnId })
+      onRewind: !confirmingCurrentThread && (rewindFiles || checkpoint) && !running && turnId && item.kind === 'user'
+        ? () => setRewinding({ key: chatKey, turnId, checkpoint })
         : undefined,
     }
-  }, [turnOpeners, revisions, confirmingCurrentThread, messageChat, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey, imageSupport])
+  }, [turnOpeners, revisions, confirmingCurrentThread, messageChat, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey, imageSupport, currentAgent, checkpointCwd, checkpointIds])
 
   const project = projects.find((item) => item.id === selectedProjectId)
   const isDraft = !currentThreadId
@@ -399,7 +411,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       className={cn('qn-enter qn-vt-chat', CHAT_SURFACE_CLASS, previewBesideTerminal && 'hidden')}
       style={{ ['--qn-enter-order' as string]: 2 }}
     >
-      <ChatFind chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
+      <ChatFind searchKey={searchAddress(null, currentTargetId, currentAgent, currentThreadId)} chatKey={chatKey} visible={visible} items={items} entries={flow} scrollRef={scrollRef}
         header={<MainHeader previewOpen={!!browserPreview}
           services={visible && currentTargetId && currentThreadId && !openingThread
             && <ChatServiceButton items={items} source={{ targetId: currentTargetId, cwd: currentCwd ?? '' }} size="auto" />}
@@ -468,6 +480,10 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       </ChatFind>
 
       <SlowSendNotice chatKey={chatKey} />
+      {visible && project?.trusted && project.path === statusCwd && currentTargetId && currentThreadId && !editing && (
+        <LandedBadge key={draftKey} place="composer" targetId={currentTargetId} cwd={project.path}
+          append={(text) => setDraft([draft, text].filter(Boolean).join('\n\n'))} />
+      )}
       <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={terminalChatDraft && currentTargetId ? (!firstRun && <Composer
         key={`terminal:${draftKey}`}
         agent={currentAgent}
@@ -580,6 +596,11 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           </>
         }
       />}>
+        {visible && currentTargetId && currentThreadId && targetState === 'ready' && !terminalLock && !confirmingCurrentThread &&
+          <ChatSchedule key={chatKey ?? undefined} targetId={currentTargetId} agent={currentAgent} threadId={currentThreadId}
+            project={project && currentCwd && !untrustedCwd && isSamePath(toWorkspaceRoot(currentCwd), toWorkspaceRoot(project.path))
+              ? { ...project, targetName: targets.find(({ id }) => id === currentTargetId)?.name ?? '' } : undefined}
+            draft={stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={accessMode} />}
         <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
         {!showDeliveryCard && backgroundTasks && (
           <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />
@@ -608,7 +629,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       </ChatInputArea>
       <ChatCommandDialogs commands={commands} currentTargetId={currentTargetId} currentAgent={currentAgent} access={access} />
       {rewinding && rewinding.key === chatKey && messageChat && (
-        <RewindDialog chat={messageChat} turnId={rewinding.turnId} onClose={() => setRewinding(null)} />
+        <RewindDialog chat={messageChat} turnId={rewinding.turnId} checkpoint={rewinding.checkpoint} native={rewindFiles} onClose={() => setRewinding(null)} />
       )}
     </main>
     {browserPreview && (
@@ -619,7 +640,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
             suspended={!previewVisible}
             draftKey={previewDraftKey} annotationBlock={previewAnnotationBlock}
             canAttachScreenshot={!previewBesideTerminal && attach.imageSupport.allowed}
-            resolveUrl={previewUsesSsh ? resolvePreviewUrl : undefined}
+            resolveUrl={remotePreview ? resolvePreviewUrl : undefined}
             onNavigate={(url) => rememberBrowserPreviewUrl(browserPreview.id, url)}
             onAddAnnotation={(annotation) => annotation.draftKey === previewDraftKey && (previewBesideTerminal
               ? !!currentTargetId && !!currentCwd && addTerminalAnnotation(currentTargetId, currentCwd, annotation.context, annotation.comment)

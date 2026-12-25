@@ -1,4 +1,4 @@
-import { isActiveThread, isTargetDisabled, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
+import { threadTools, toolsKey, type ThreadTools, isActiveThread, isTargetDisabled, isThreadOutcome, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import { create } from 'zustand'
 import { terminalLinkOf, useAgentTerminals } from './agentTerminals'
 import { AGENTS, sessionListConfig, mobileChatEnabled, hasListedTitle, sessionKey, type MobileAgentSettings } from './agents'
@@ -637,7 +637,9 @@ export function startWorkspaceObserver(): () => void {
   const readUnread = async (desktopId: string, targetId: string) => {
     let keys: Set<string> | null
     try {
-      keys = unreadKeysFromList(await unreadReq(targetId, { method: 'thread.unread.list', params: {} }))
+      const result = await unreadReq(targetId, { method: 'thread.unread.list', params: {} }) as { tools?: ThreadTools }
+      threadTools.update(toolsKey(desktopId, targetId), result?.tools)
+      keys = unreadKeysFromList(result)
     } catch {
       return
     }
@@ -673,7 +675,12 @@ export function startWorkspaceObserver(): () => void {
     const { activeId, eventsConnected } = useApp.getState()
     if (!activeId || !eventsConnected) return
     const rows = threads ?? useWorkspace.getState().threads[activeId] ?? []
-    for (const targetId of new Set(rows.map((thread) => thread.targetId))) void pullUnread(activeId, targetId)
+    const ids = new Set(rows.map((thread) => thread.targetId))
+    // 只有已归档对话的目标也需要探测正文搜索能力。
+    if (!threads) {
+      for (const [id, target] of Object.entries(useApp.getState().targetStates)) if (target.state === 'ready') ids.add(id)
+    }
+    for (const targetId of ids) void pullUnread(activeId, targetId)
   }
   const stopNewThreads = useWorkspace.subscribe((now, before) => {
     const { activeId } = useApp.getState()
@@ -695,6 +702,7 @@ export function startWorkspaceObserver(): () => void {
     if (visible) markRead(targetId, agent, threadId)
   }
   const stopServerEvt = onServerEvt((desktopId, targetId, name, payload) => {
+    if (name === 'thread.tools') threadTools.update(toolsKey(desktopId, targetId), payload)
     if (name !== 'thread.unread') return
     const change = parseUnreadChange(payload)
     if (!change) return

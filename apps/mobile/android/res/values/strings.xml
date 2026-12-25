@@ -16,4 +16,14 @@
     <string name="download_check_connection_storage">Check your connection and available storage, then try again</string>
     <string name="download_retry">Open QingCode to try the download again</string>
     <string name="download_cancel">Cancel</string>
+    <string name="chat_allow">Allow</string>
+    <string name="chat_deny">Deny</string>
+    <string name="chat_reply">Reply</string>
+    <string name="chat_activity">%1$d running · %2$d awaiting input</string>
+    <string name="preview_back">Back</string>
+    <string name="preview_reload">Reload</string>
+    <string name="preview_close">Close</string>
+    <string name="launch_safe_renderer_gone">The workspace could not open in safe mode.</string>
+    <string name="launch_safe_retry">Try again</string>
+    <string name="share_inbox_unavailable">Could not save this share. Finish earlier shares and try again.</string>
 </resources>

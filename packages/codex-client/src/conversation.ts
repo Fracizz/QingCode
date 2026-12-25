@@ -202,7 +202,7 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
     case 'qingcode/backgroundTasks/updated': {
       const id = threadIdFrom(params)
       if (!id || !Array.isArray(params.tasks)) return s
-      const tasks = parseBackgroundTasks(params.tasks)
+      const tasks = parseBackgroundTasks(params.tasks, params.wakeup)
       // 没打开过的会话收到空列表时不必为它建视图。
       if (!tasks.length && !ownThread(s, id)) return s
       return withThread(s, id, (thread) => ({ ...thread, backgroundTasks: tasks }))
@@ -213,7 +213,7 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       for (const raw of params.threads) {
         const entry = asRecord(raw)
         const id = idValue(entry?.threadId)
-        const tasks = parseBackgroundTasks(entry?.tasks)
+        const tasks = parseBackgroundTasks(entry?.tasks, entry?.wakeup)
         if (id && tasks.length) tasksByThread.set(id, tasks)
       }
       return applyBackgroundTaskSnapshot(s, tasksByThread)

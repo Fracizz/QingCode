@@ -58,10 +58,26 @@ export const usesMobileAgentHttpReply = (method: string): boolean => agentHttpRe
 export const MOBILE_RPC_METHODS = [
   'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save', 'mobile.projects.manage',
   'usageReports.list', 'plugins.installCcusage', 'plugins.cancelInstall',
-  'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read',
+  'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read', 'mobile.history.cancel',
   'mobile.queue.put', 'mobile.queue.status', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.operation.get',
-  'mobile.account.enroll', 'mobile.image.preview', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
+  'mobile.account.enroll', 'mobile.preview', 'mobile.image.preview', 'mobile.linkDrop', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
 ] as const
+
+export const MOBILE_LINK_DROP_REASONS = [
+  'peer_closed', 'interrupted', 'network_changed', 'heartbeat_timeout', 'background', 'unauthorized', 'switched',
+] as const
+export type MobileLinkDropReason = typeof MOBILE_LINK_DROP_REASONS[number]
+export type MobileLinkRoute = 'lan' | 'hub'
+export type MobileLinkDrop = { at: number; route: MobileLinkRoute; elapsedMs: number; reason: MobileLinkDropReason }
+
+export function parseMobileLinkDrop(value: unknown): MobileLinkDrop | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { at, route, elapsedMs, reason } = value as Partial<MobileLinkDrop>
+  if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || at > 8_640_000_000_000_000 ||
+      typeof elapsedMs !== 'number' || !Number.isSafeInteger(elapsedMs) || elapsedMs < 0 ||
+      (route !== 'lan' && route !== 'hub') || !reason || !MOBILE_LINK_DROP_REASONS.includes(reason)) return undefined
+  return { at, route, elapsedMs, reason }
+}
 
 export type MobileOperationReceipt =
   | { state: 'missing' | 'pending' | 'unknown' }
@@ -70,7 +86,9 @@ export type MobileOperationReceipt =
 /** 手机 server.req 白名单。fs.read 是兼容入口，由网关转成受限的项目预览。 */
 export const MOBILE_SERVER_METHODS = [
   'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status', 'agent.authStatus',
+  'thread.later.set', 'thread.search', 'thread.search.cancel', 'git.worktree.landed',
   'thread.unread.list', 'thread.unread.set', 'thread.attention.list', 'thread.attention.dismiss', 'fs.read',
+  'schedule.continuation.get', 'schedule.continuation.enable', 'schedule.continuation.cancel',
 ] as const satisfies readonly ServerMethod[]
 
 export type MobileFileMethod = typeof MOBILE_FILE_METHODS[number]

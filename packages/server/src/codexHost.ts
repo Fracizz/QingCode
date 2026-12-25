@@ -36,6 +36,7 @@ interface InitDeferred {
 
 type AccessSettings = { approvalPolicy: unknown; approvalsReviewer?: string; sandboxPolicy: Record<string, unknown> }
 type StartingTurn = {
+  checkpoint?: import('./workspace/git/checkpoints').PendingCheckpoint
   threadId: unknown
   completed: Set<string>
   suggestion?: ReturnType<CodexPromptSuggestions['begin']>
@@ -118,6 +119,7 @@ export class CodexHost extends JsonRpcAgentHost {
   private mcpReload: Promise<Record<string, never>> | null = null
   private experimentalSuggestions = false
   private experimentalBackgroundTerminals = false
+  private readonly activeGoals = new Set<string>()
   private readonly ephemeralThreads = new Set<string>()
   /** 对话 ID → 工作目录，用于给只带 threadId 的请求找到项目附加目录。 */
   private readonly threadCwds = new Map<string, string>()
@@ -131,6 +133,14 @@ export class CodexHost extends JsonRpcAgentHost {
     (method, params, timeout) => this.requestManaged(method, params, timeout),
     (message) => this.emit(message),
   )
+
+  get hasScheduledWork(): boolean { return this.activeGoals.size > 0 }
+
+  busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
+    const active = (id: unknown) => matches(typeof id === 'string' ? this.threadCwds.get(id) : undefined)
+    return !!this.backgroundTasks || [...this.startingTurns.values()].some((item) => active(item.threadId)) ||
+      [...this.acknowledgedTurns.values(), ...this.activeGoals].some(active)
+  }
 
   get hasPendingTurns(): boolean {
     return this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0
@@ -281,6 +291,26 @@ export class CodexHost extends JsonRpcAgentHost {
     try {
       const outgoing = this.prepareRequest(msg)
       if (!outgoing) return
+      const starts = outgoing.method === 'turn/start' && typeof outgoing.id === 'string' ? this.startingTurns.get(outgoing.id) : undefined
+      if (this.hub.checkpoints && starts && typeof starts.threadId === 'string' && !this.ephemeralThreads.has(starts.threadId)) {
+        const threadId = starts.threadId
+        const cwd = asRecord(outgoing.params)?.cwd ?? this.threadCwds.get(threadId)
+        if (typeof cwd === 'string' && ![...this.acknowledgedTurns.values()].includes(threadId)) {
+          this.threadCwds.set(threadId, cwd)
+          const requestId = outgoing.id as string
+          // 绑定原始请求与原始子进程。等待期间重启绝不能向新进程发送旧输入。
+          void this.hub.checkpoints.prepare({ agent: 'codex', threadId, cwd }).then((checkpoint) => {
+            if (this.child?.stdin !== stdin || this.startingTurns.get(requestId) !== starts) return
+            starts.checkpoint = checkpoint
+            stdin.write(JSON.stringify(outgoing) + '\n')
+          }).catch(() => {
+            if (this.startingTurns.get(requestId) !== starts) return
+            this.startingTurns.delete(requestId)
+            this.emit({ id: requestId, error: { code: -32000, message: '工作区正在回滚，请稍后重试' } })
+          })
+          return
+        }
+      }
       const line = JSON.stringify(outgoing)
       if (typeof line === 'string') stdin.write(`${line}\n`)
     } catch {
@@ -514,6 +544,7 @@ export class CodexHost extends JsonRpcAgentHost {
       if (pending) {
         this.startingTurns.delete(msg.id)
         const turn = isRecord(msg.result) && isRecord(msg.result.turn) ? msg.result.turn : null
+        if (typeof turn?.id === 'string') void pending.checkpoint?.bind(turn.id).catch(() => {})
         // RPC 响应可能先于 turn/started 通知抵达，配置目录切换也要保护这段间隔。
         if (turn?.status === 'inProgress' && typeof turn.id === 'string' && !pending.completed.has(turn.id)) {
           this.acknowledgedTurns.set(turn.id, pending.threadId)
@@ -541,9 +572,15 @@ export class CodexHost extends JsonRpcAgentHost {
         }
       }
     }
-    this.emit(msg)
     const params = asRecord(msg.params)
     const threadId = params?.threadId
+    // 只看本次进程的现场事件。读取历史目标不会启动执行，也不应阻止升级。
+    if (typeof threadId === 'string') {
+      if (msg.method === 'thread/goal/updated' && asRecord(params?.goal)?.status === 'active') this.activeGoals.add(threadId)
+      else if (msg.method === 'thread/goal/updated' || msg.method === 'thread/goal/cleared' ||
+        msg.method === 'thread/closed' || msg.method === 'thread/deleted' || msg.method === 'thread/archived') this.activeGoals.delete(threadId)
+    }
+    this.emit(msg)
     if (msg.method === 'turn/completed') {
       const turnId = asRecord(params?.turn)?.id
       for (const [id, pending] of this.pendingInterrupts) {
@@ -769,6 +806,7 @@ export class CodexHost extends JsonRpcAgentHost {
     this.managedRequests.clear()
     this.suggestions.clear()
     this.terminals.clear()
+    this.activeGoals.clear()
     this.ephemeralThreads.clear()
     this.loadingThreads.clear()
     this.startingTurns.clear()

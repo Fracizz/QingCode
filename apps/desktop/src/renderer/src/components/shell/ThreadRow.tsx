@@ -1,4 +1,6 @@
-import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
+import { LaterPicker } from '../LaterPicker'
+import { call as threadRequest } from '../../lib/backend'
+import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
@@ -8,6 +10,7 @@ import {
   CircleAlert,
   CircleCheck,
   CirclePause,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -44,6 +47,7 @@ import { openListedThread } from '../../features/terminal/openListedThread'
 import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
 import { requestHandoff } from '../../features/handoff/handoffStore'
 import { useProjects } from '../../store/projects'
+import { LandedBadge } from '../../features/workspace/LandedBadge'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import { useThreadChangeLabel } from './useThreadChangeLabel'
@@ -337,6 +341,7 @@ export const ThreadRow = memo(function ThreadRow({
   sortProps,
   showAgent = true,
   projectCwd,
+  showLanded,
   suffix,
 }: {
   thread: ThreadSummary
@@ -344,12 +349,17 @@ export const ThreadRow = memo(function ThreadRow({
   targetId: string
   /** 所在项目的目录；终端面板按项目目录区分，对话记录里的 cwd 可能分隔符不同。 */
   projectCwd?: string
+  showLanded?: boolean
   current: boolean
   onActivate: () => void
   sortProps?: SidebarSortProps
   /** 项目内混用多种 Agent 时才逐行标出，单一 Agent 时图标只是重复信息。 */
   showAgent?: boolean
 }) {
+  const [pickingLater, setPickingLater] = useState(false)
+  const scope = toolsKey(null, targetId)
+  const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
+  const at = laterAt(tools, thread)
   const changeLabel = useThreadChangeLabel(targetId, thread)
   const openThread = useCodex((s) => s.openThread)
   const openingChat = useCodex(({ openingThread }) => openingThread?.targetId === targetId
@@ -634,6 +644,7 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
+            {showLanded && projectCwd && <LandedBadge targetId={targetId} cwd={projectCwd} place="thread" running={running} />}
             {sideRunning && (
               <span data-sort-actions className="flex shrink-0" onClick={(e) => e.stopPropagation()}>
                 <IconButton
@@ -714,6 +725,8 @@ export const ThreadRow = memo(function ThreadRow({
           >
             {unread ? t('标记为已读') : t('标记为未读')}
           </ShortcutItem>
+          {tools && <ContextMenuItem icon={<Clock size={14} />} disabled={!at && (awaitingResponse || status === 'failed')}
+            onSelect={() => setPickingLater(true)}>{t('稍后处理')}{at ? ' · ' + new Date(at).toLocaleString() : ''}</ContextMenuItem>}
           <ContextMenuSeparator />
           <ShortcutItem
             icon={<GitBranch size={14} />}
@@ -792,6 +805,14 @@ export const ThreadRow = memo(function ThreadRow({
         </ContextMenuContent>
       </ContextMenu.Root>
 
+      {pickingLater && <Modal title={t('稍后处理')} width="max-w-sm" onClose={() => setPickingLater(false)}>
+        <LaterPicker at={at} onSave={async (time) => {
+          const value = await threadRequest('server.req', { targetId, method: 'thread.later.set',
+            params: { agent: thread.agent, threadId: thread.id, at: time } })
+          threadTools.update(scope, value)
+          setPickingLater(false)
+        }} />
+      </Modal>}
       {confirmArchive && (
         <Modal title={t('归档对话')} onClose={() => setConfirmArchive(false)} width="max-w-md"
           footer={(

@@ -3,11 +3,12 @@ import { createReadStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {
-  HANDOFF_CHUNK_BYTES, HANDOFF_MAX_BYTES, isProjectCredentialFile,
+  HANDOFF_CHUNK_BYTES, HANDOFF_MAX_BYTES,
   type GitHandoffPackage, type ManagedGitWorktree,
 } from '@qn/protocol'
 import { WorkspaceError, type WorkspaceContext, type WorkspaceHandlers } from '../registry'
 import { gitRoot, runGit } from './run'
+import { excludedSnapshotPath, writeSnapshotTree } from './snapshot'
 
 const HANDOFF_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
@@ -68,7 +69,7 @@ async function inspectChanges(root: string): Promise<string[]> {
   const skipped: string[] = []
   let total = 0
   for (const name of new Set(listed.stdout.split('\0').filter(Boolean))) {
-    if (name.endsWith('/') || isProjectCredentialFile(path.posix.basename(name))) {
+    if (excludedSnapshotPath(name)) {
       skipped.push(name)
       continue
     }
@@ -90,9 +91,7 @@ async function snapshot(root: string, head: string, skipped: readonly string[], 
   await fs.copyFile(index, indexFile).catch((error: unknown) => { if (!missing(error)) throw error })
   const env = { GIT_INDEX_FILE: indexFile }
   try {
-    await runGit(root, ['add', '--all', '--', '.', ...skipped.map((name) => `:(top,exclude,literal)${name.replace(/\/$/, '')}`)],
-      { env, timeoutMs: STEP_TIMEOUT_MS })
-    const tree = (await runGit(root, ['write-tree'], { env })).stdout.trim()
+    const tree = await writeSnapshotTree(root, env, skipped, STEP_TIMEOUT_MS)
     return (await runGit(root, ['commit-tree', tree, '-p', head, '-m', 'QingCode handoff'], { env: SNAPSHOT_IDENTITY })).stdout.trim()
   } finally {
     await fs.rm(indexFile, { force: true })

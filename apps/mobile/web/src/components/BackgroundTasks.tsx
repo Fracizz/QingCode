@@ -153,7 +153,7 @@ function BackgroundTaskDetails({ state, task, active }: {
       <div className="flex justify-end"><Button variant="ghost" onClick={onTerminal}>{t('前往终端')}</Button></div>
     </div>}
     {active && !finished && stop && <div className="space-y-2 border-t border-qn-divider pt-2">
-      {showConfirmation && <p>{t('停止这项后台任务？')}</p>}
+      {showConfirmation && <p>{task.type === 'claude_wakeup' ? t('停止此对话的所有定时唤醒？') : t('停止这项后台任务？')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {showConfirmation ? <>
           <Button autoFocus onClick={() => setConfirming(false)}>{t('取消')}</Button>

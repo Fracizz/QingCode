@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride, turnReceiptObserver } from '@qn/codex-client'
 import { DEFAULT_AGENT_CONVERSATION_MODES, agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
+import { parseMobileLinkDrop, type MobileLinkDrop } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import type { MobileRecoveryPhase } from '../diagnostics'
 import { redactToken } from '../remoteCommands'
@@ -15,12 +16,14 @@ import type { DeviceStore } from './pairing'
 import { mobileProjectFiles, mobileProjectPreview, mobileSandboxImage } from './projectAccess'
 import { MobileQueueRelay, parseRelayPut, type RelayRequest } from './queue'
 import { ReplayBacklog } from './replayBacklog'
+import { MobilePreviews } from './preview'
 import type { MobileTerminals } from './terminals'
 
 export type RouterGateway = {
   invoke(method: string, params: unknown, route?: CodexReplyRoute): Promise<unknown>
   onEmit(listener: (name: string, payload: unknown) => void): () => void
   logMobileRecovery?(phase: MobileRecoveryPhase, elapsedMs: number, errorCode?: string): void
+  logMobileLinkDrop?(drop: MobileLinkDrop): void
 }
 
 function operationReply(method: string, value: unknown): JsonRpcResponse {
@@ -58,6 +61,8 @@ interface MobileRpcOptions {
 }
 
 export class MobileRpc {
+  private readonly lastLinkReport = new Map<string, number>()
+  private readonly preloads = new Map<string, { id: string; controller: AbortController }>()
   private readonly receipts = new Set<(targetId: string, agent: unknown, msg: unknown) => void>()
   private readonly approvals = new Map<string, Map<JsonRpcId, readonly string[]>>()
   private readonly replays = new Map<string, { sinceSeq: number; result: Promise<unknown>; signal: AbortSignal | undefined }>()
@@ -66,9 +71,17 @@ export class MobileRpc {
     notify: (deviceId, update) => this.options.events.broadcast({ name: 'mobile.queue', payload: update }, deviceId),
   })
 
-  constructor(private readonly options: MobileRpcOptions) {}
+  readonly previews: MobilePreviews
+
+  constructor(private readonly options: MobileRpcOptions) {
+    this.previews = new MobilePreviews((method, params) => options.router.invoke(method, params),
+      (owner) => options.terminals.terminalEnabled && options.devices.isPaired(owner))
+  }
 
   observeRouterEvent(name: string, payload: unknown): void {
+    if (name === 'browserPreview.closed' && isRecord(payload) && typeof payload.id === 'string') {
+      this.previews.clear(undefined, payload.id)
+    }
     // 代发队列靠轮次事件判断何时续发；点对点回复（seq 为 null）不是轮次通知。
     if (name === 'codex.recv' && isRecord(payload) && typeof payload.seq === 'number' && typeof payload.targetId === 'string') {
       for (const receive of this.receipts) receive(payload.targetId, payload.agent ?? 'codex', payload.msg)
@@ -195,10 +208,12 @@ export class MobileRpc {
   }
 
   revokeDevice(deviceId: string): void {
+    this.previews.clear(deviceId)
     this.queue.revokeDevice(deviceId)
   }
 
   clear(): void {
+    this.previews.clear()
     this.queue.clear()
     this.approvals.clear()
   }
@@ -227,14 +242,29 @@ export class MobileRpc {
           isRecord(params.params) && params.params.chatActivity && !this.options.terminals.terminalEnabled) {
         params = { ...params, params: { ...params.params, chatActivity: 'structured' } }
       }
+      if (method === 'mobile.preview') {
+        return sendJson(res, 200, await this.previews.run(deviceId, browser, params))
+      }
+      if (method === 'mobile.linkDrop') {
+        const drop = parseMobileLinkDrop(params)
+        if (!drop) throw new RouterError('invalid_params', '连接日志参数无效')
+        const now = Date.now()
+        const last = this.lastLinkReport.get(deviceId)
+        if (last === undefined || now - last >= 5_000) {
+          if (this.lastLinkReport.size >= 512) this.lastLinkReport.clear()
+          this.lastLinkReport.set(deviceId, now)
+          this.options.router.logMobileLinkDrop?.(drop)
+        }
+        return sendJson(res, 200, { ok: true })
+      }
       if (method === 'mobile.agents') {
         const settings = await this.readSettings()
         mobileGlobalAccessModes(settings)
-        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true, queueStatus: true,
+        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, fastHistoryRead: true, historyPreload: true, backgroundQueue: true, queueStatus: true,
           ...(this.options.operations ? { operationReceipts: true } : {}),
           queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true,
           // 网关支持终端对话模式（mobile.term.open 带 agent、接管同项目 Agent 终端、上传）。
-          agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
+          webPreview: true, agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
       }
       if (method === 'mobile.account.enroll') {
         // 浏览器不能妥善保存账户私钥，只有 App 可以加入。
@@ -292,6 +322,11 @@ export class MobileRpc {
         this.queue.acknowledge(deviceId, session)
         return sendJson(res, 200, { ok: true })
       }
+      if (method === 'mobile.history.cancel') {
+        const active = this.preloads.get(deviceId)
+        if (active && isRecord(params) && params.preloadId === active.id) active.controller.abort()
+        return sendJson(res, 200, {})
+      }
       if (method === 'mobile.history.open' || method === 'mobile.history.read') {
         if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId ||
             typeof params.threadId !== 'string' || !params.threadId || !isAgentKind(params.agent)) {
@@ -300,6 +335,12 @@ export class MobileRpc {
         const lifetime = new AbortController()
         const close = () => lifetime.abort()
         if (res.destroyed) return
+        if (params.preloadId !== undefined) {
+          if (method !== 'mobile.history.read' || params.agent === 'pi' || typeof params.preloadId !== 'string' ||
+              !/^[\w-]{1,80}$/.test(params.preloadId)) throw new RouterError('invalid_params', 'Invalid preload')
+          this.preloads.get(deviceId)?.controller.abort()
+          this.preloads.set(deviceId, { id: params.preloadId, controller: lifetime })
+        }
         res.once('close', close)
         try {
           const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)])
@@ -307,6 +348,7 @@ export class MobileRpc {
             (value, route) => this.options.router.invoke('codex.send', value, route), signal, method === 'mobile.history.read' ? 'read' : 'resume')
           return sendJson(res, 200, history)
         } finally {
+          if (this.preloads.get(deviceId)?.controller === lifetime) this.preloads.delete(deviceId)
           res.off('close', close)
         }
       }
@@ -334,6 +376,15 @@ export class MobileRpc {
         const { targetId, path, name } = params
         // 只有明确重新添加目录才恢复显示，打开对话时的访问记录不改变可见性。
         params = { targetId, path, name, ...(params.hidden === false ? { hidden: false } : {}) }
+      }
+      if (method === 'server.req' && isRecord(params) &&
+        (params.method === 'thread.search' || params.method === 'thread.search.cancel')) {
+        const args = params.params
+        if (!isRecord(args) || typeof args.searchId !== 'string' || !/^[\w-]{1,64}$/.test(args.searchId)) {
+          throw new RouterError('invalid_params', 'Invalid search ID')
+        }
+        const searchId = createHash('sha256').update(JSON.stringify([deviceId, params.targetId, args.searchId])).digest('hex')
+        params = { ...params, params: { ...args, searchId } }
       }
       if (method === 'server.req' && isRecord(params) && params.method === 'fs.read') {
         return sendJson(res, 200, await mobileProjectPreview(invoke, params))
@@ -373,6 +424,9 @@ export class MobileRpc {
         return sendJson(res, 200, result.filter((item) => !(isRecord(item) && item.hidden === true)))
       }
       if (method === 'server.req' && isRecord(params) && isRecord(result)) {
+        if (params.method === 'codex.status' && isRecord(result.notifications)) {
+          return sendJson(res, 200, { ...result, guardedNotifications: true })
+        }
         const supported = params.method === 'codex.open' && isRecord(result.capabilities)
           ? result.capabilities.accessModes
           : params.method === 'codex.attach' ? result.accessModes : undefined
@@ -595,14 +649,19 @@ export class MobileRpc {
     })
   }
 
-  private approvalParams(params: JsonRecord, msg: { id: JsonRpcId; result?: unknown }): JsonRecord {
+  private approvalParams(params: JsonRecord, msg: { id: JsonRpcId; result?: unknown; qingcodeNotification?: unknown }): JsonRecord {
     const fields = this.approvals.get(replayStreamKey(params.targetId, params.agent))?.get(msg.id)
     if (!fields) throw new RouterError('forbidden', '该 Agent 请求不允许由手机响应')
     if (!isRecord(msg.result) || !Object.keys(msg.result).length ||
         Object.keys(msg.result).some((key) => !fields.includes(key))) {
       throw new RouterError('invalid_params', 'Agent 审批响应格式无效')
     }
-    return { targetId: params.targetId, agent: params.agent, msg: { id: msg.id, result: msg.result } }
+    const guard = msg.qingcodeNotification
+    if (guard !== undefined && (!isRecord(guard) || typeof guard.instance !== 'string' || !Number.isSafeInteger(guard.seq))) {
+      throw new RouterError('invalid_params', 'Agent 审批响应格式无效')
+    }
+    return { targetId: params.targetId, agent: params.agent, msg: { id: msg.id, result: msg.result,
+      ...(isRecord(guard) ? { qingcodeNotification: { instance: guard.instance, seq: guard.seq } } : {}) } }
   }
 
   /** 设置不可用（旧版本未注册 settings.get 或读取失败）时返回 null，调用方按默认处理。 */

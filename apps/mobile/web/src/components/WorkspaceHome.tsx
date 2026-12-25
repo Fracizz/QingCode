@@ -1,7 +1,9 @@
+import { serverRpc } from '../client'
+import { ContentResults } from '../../../../desktop/src/renderer/src/components/ContentResults'
 import { useDisplayTargets } from '../devices'
-import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
+import { threadTools, toolsKey, isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
 import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePlay, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server, type LucideIcon } from 'lucide-react'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSyncExternalStore, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
 import { useApp } from '../store'
@@ -319,6 +321,11 @@ export function WorkspaceHome() {
   const sortByRecentUpdate = useWorkspace((s) => desktopId ? s.sortByRecentUpdate[desktopId] ?? false : false)
   const appliedRecency = useWorkspace((s) => desktopId ? s.recentProjectRecency[desktopId] : undefined)
   const [query, setQuery] = useState('')
+  const tools = useSyncExternalStore(threadTools.subscribe, threadTools.get)
+  const states = useApp((s) => s.targetStates)
+  const selectedTargetId = useApp((s) => s.selectedTargetId)
+  const selectedProjectId = useApp((s) => s.selectedProjectId)
+  const [content, setContent] = useState(false)
   const [threadListExpanded, setThreadListExpanded] = useState(true)
   const threadListId = useId()
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
@@ -328,6 +335,8 @@ export function WorkspaceHome() {
   const allowCached = !repairReason && (!connected || !targets.length)
   const knownTargets = targets.length ? targets : cachedTargets
   const displayTargets = useMemo(() => knownTargets.filter((target) => !isTargetDisabled(target)), [knownTargets])
+  const contentEnabled = isSessions && displayTargets.some(({ id }) => tools[toolsKey(desktopId, id)]?.search)
+  const searchingContent = contentEnabled && content
   const selectedProjectTarget = displayTargets.find((target) => target.id === projectTargetId)
   const activeProjectTarget = selectedProjectTarget?.id ?? null
   const projects = useMemo(() => repairReason ? emptyProjects
@@ -467,9 +476,9 @@ export function WorkspaceHome() {
             {desktopId && !searching && (!threadFilter || threadFilter === 'unread') && <MarkReadButton desktopId={desktopId} threads={listedThreads} />}
           </div>}
           {showSearch && <div className="qn-workspace-search">
-            <SearchField label={isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
+            <SearchField label={searchingContent ? t('搜索对话正文') : isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
               placeholder={isSessions ? undefined : t('搜索项目或路径')} query={query} onChange={setQuery} />
-            {isSessions ? <button type="button" className="qn-project-filter" data-active={threadFilter ? '' : undefined}
+            {searchingContent ? null : isSessions ? <button type="button" className="qn-project-filter" data-active={threadFilter ? '' : undefined}
               aria-haspopup="dialog" aria-expanded={threadFilterOpen} onClick={() => setThreadFilterOpen(true)}>
               <span className="sr-only">{t('状态')}</span>
               <span className="min-w-0 truncate">{threadFilterLabel}</span>
@@ -482,6 +491,10 @@ export function WorkspaceHome() {
             </button>}
           </div>}
           </div>
+          {showSearch && contentEnabled && <div className="qn-segment mx-4 mb-2" role="group" aria-label={t('搜索范围')}>
+            <button type="button" aria-pressed={!content} onClick={() => setContent(false)}>{t('对话标题')}</button>
+            <button type="button" aria-pressed={content} onClick={() => setContent(true)}>{t('正文')}</button>
+          </div>}
           {threadFilterOpen && <ThreadFilterDialog counts={filterCounts} total={totalThreadCount} selected={threadFilter}
             onClose={() => setThreadFilterOpen(false)} onSelect={(filter) => {
               selectThreadFilter(filter)
@@ -501,7 +514,22 @@ export function WorkspaceHome() {
                 )}
               </>
             )}
-            {isSessions ? (
+            {searchingContent && searching && desktopId ? <ContentResults key={desktopId} desktop={desktopId} query={query.trim()}
+              projects={projects} selectedTargetId={selectedTargetId} selectedProjectId={selectedProjectId}
+              targets={displayTargets.map(({ id, name }) => ({ id, name, ready: connected && states[id]?.state === 'ready',
+                supported: !!tools[toolsKey(desktopId, id)]?.search }))}
+              title={(project, hit) => allGroups.find((item) => item.project.id === project.id && item.project.targetId === project.targetId)
+                ?.threads.find((thread) => thread.agent === hit.agent && thread.id === hit.threadId)?.title}
+              rpc={async (targetId, request) => {
+                const conn = useApp.getState().connections.find((item) => item.id === desktopId)
+                if (!conn) throw new Error('Offline')
+                return serverRpc(conn, { targetId, ...request })
+              }}
+              open={async (project, hit) => {
+                const thread = { ...hit, id: hit.threadId, projectId: project.id, targetId: project.targetId, preview: hit.snippet }
+                if (hit.archived) await useApp.getState().restoreConversation(project.targetId, thread)
+                if (useApp.getState().activeId !== desktopId || !await openWorkspaceThread(thread, project)) throw new Error('Unavailable')
+              }} /> : isSessions ? (
               groups.length ? (
                 // 长按项目标题拖动整个分组；拖动期间收起会话，方便跨多个项目移动。
                 <SortableList items={groups} itemKey={(group) => JSON.stringify([desktopId, workspaceGroupKey(group)])}

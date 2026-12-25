@@ -591,11 +591,14 @@ describe('手机网关纯逻辑', () => {
   })
 
   it('拦截桌面终端和定时任务事件并保留其他服务端事件', () => {
-    for (const name of ['term.data', 'term.exit', 'term.resized', 'term.error', 'term.activity', 'schedule.changed']) {
+    for (const name of ['term.data', 'term.exit', 'term.resized', 'term.error', 'term.activity', 'schedule.changed', 'ui.open']) {
       expect(mobileEventFromRouter('server.evt', { targetId: 'local', name, payload: {} })).toBeNull()
     }
     const payload = { targetId: 'local', name: 'fs.changed', payload: { path: '/project/file' } }
     expect(mobileEventFromRouter('server.evt', payload)).toEqual({ name: 'server.evt', payload })
+    const reminder = { targetId: 'local', name: 'ui.notify', payload: { body: 'hello' } }
+    expect(mobileEventFromRouter('server.evt', reminder)).toEqual({ name: 'server.evt', payload: reminder })
+    expect(mobileEventFromRouter('server.evt', { ...reminder, replay: true })).toBeNull()
   })
 })
 
@@ -852,9 +855,9 @@ describe('手机网关 HTTPS 集成', () => {
 
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
-    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true,
+    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, historyPreload: true, backgroundQueue: true,
       queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true,
-      agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' }, terminalEnabled: false })
+      webPreview: true, agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' }, terminalEnabled: false })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
@@ -1196,6 +1199,14 @@ describe('手机网关 HTTPS 集成', () => {
     expect((await reply('codex', 20, { decision: 'decline', authToken: 'synthetic-marker' })).status).toBe(400)
     expect((await reply('codex', 20, { decision: 'decline' })).status).toBe(200)
     expect(lastCodexSend).toMatchObject({ msg: { id: 20, result: { decision: 'decline' } } })
+    const guarded = (qingcodeNotification: unknown) => requestJson('/rpc', 'POST', {
+      method: 'codex.send', params: { targetId: 'local', agent: 'codex',
+        msg: { id: 20, result: { decision: 'decline' }, qingcodeNotification } },
+    }, token)
+    expect((await guarded({ seq: '2' })).status).toBe(400)
+    expect((await guarded({ instance: 'current', seq: 2, raw: 'private' })).status).toBe(200)
+    expect(lastCodexSend).toMatchObject({ msg: { qingcodeNotification: { instance: 'current', seq: 2 } } })
+    expect(JSON.stringify(lastCodexSend)).not.toContain('private')
     router.emit('codex.recv', { ...approval, seq: 3, msg: { method: 'serverRequest/resolved', params: { requestId: 20 } } })
     expect((await reply('codex', 20, { decision: 'accept' })).status).toBe(403)
   })
@@ -1780,6 +1791,23 @@ describe('手机网关 HTTPS 集成', () => {
       expect(sent).toEqual([[{ type: 'text', text: second.device.name }]])
     } finally {
       handleCodexRequest = undefined
+    }
+  })
+
+  it('只接收已配对手机的定型断线报告，忽略敏感字段并限制写入频率', async () => {
+    const { token } = await deviceStore.add({ name: '连接日志测试手机', ip: '127.0.0.1', now })
+    const log = vi.spyOn(router, 'logMobileLinkDrop')
+    const entry = { at: now, route: 'lan', elapsedMs: 1000, reason: 'heartbeat_timeout' }
+    const body = { method: 'mobile.linkDrop', params: { ...entry, token, host: 'private.example.com', text: 'share content' } }
+    try {
+      expect((await requestJson('/rpc', 'POST', body)).status).toBe(401)
+      expect((await requestJson('/rpc', 'POST', { ...body, params: { ...entry, reason: 'untrusted text' } }, token)).status).toBe(400)
+      expect(log).not.toHaveBeenCalled()
+      expect((await requestJson('/rpc', 'POST', body, token)).status).toBe(200)
+      expect((await requestJson('/rpc', 'POST', body, token)).status).toBe(200)
+      expect(log.mock.calls).toEqual([[entry]])
+    } finally {
+      log.mockRestore()
     }
   })
 

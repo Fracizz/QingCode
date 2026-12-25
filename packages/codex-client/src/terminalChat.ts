@@ -383,7 +383,7 @@ export function terminalChatTimeline(items: readonly ItemView[], active: boolean
 
 /** 终端没有轮次 ID，以最近一次提问作为本轮起点。引导和回答不开始新一轮，提问不在已加载记录里时没有开始时间。 */
 export function terminalActiveTurn(items: readonly ItemView[]): { startMs?: number; itemIds: string[] } {
-  const start = items.findLastIndex((item) => item.kind === 'user' && !item.steering && !item.answeredQuestions?.length)
+  const start = items.findLastIndex((item) => startsTurn(item) || (item.kind === 'notice' && item.recap))
   const prompt = items[start]
   return {
     ...(prompt?.kind === 'user' && prompt.sentAt !== undefined ? { startMs: prompt.sentAt } : {}),
@@ -1055,7 +1055,7 @@ export function createTerminalChat(
 
   /** 刚发出就被停止、CLI 已退回输入框的最后一条提问。CLI 不写中断记录，模型上下文里也不再有它。 */
   function returnedPrompt(prompt: string | null | undefined): string | undefined {
-    const last = entries.findLast((entry) => entry.kind !== 'thinking')
+    const last = entries.findLast((entry) => entry.kind !== 'thinking' && entry.kind !== 'recap')
     return prompt && last?.kind === 'user' && !last.steering && latest?.clearSentPrompt && matchesSentPrompt(prompt, last) ? last.id : undefined
   }
 
@@ -1120,7 +1120,7 @@ export function createTerminalChat(
     if (!latest && state.decision && readFailures < READ_FAILURE_LIMIT) return
     const status = latest?.status
     if (liveCommand && (liveCommand.expires < Date.now() || status?.state === 'blocked')) liveCommand = undefined
-    const last = entries.findLast((entry) => entry.kind !== 'thinking')
+    const last = entries.findLast((entry) => entry.kind !== 'thinking' && entry.kind !== 'recap')
     if (last?.id !== stoppedAt) stoppedAt = undefined
     const candidate = lines && status?.state === 'working' && status.source === 'hook' && !latest?.unavailable &&
       !stoppedAt && !state.sending ? replyFrame(lines, last) : undefined
@@ -1663,7 +1663,7 @@ export function createTerminalChat(
       // 快速中断可能只回填原问题，不写中断记录。Hook 和画面到达顺序不定，两端短暂提示，不替用户清空或重发。
       if (!idle) restoredPromptUntil = 0
       else if (state.working) restoredPromptUntil = Date.now() + 6000
-      const last = entries.findLast((entry) => entry.kind !== 'user' || !entry.steering)
+      const last = entries.findLast((entry) => entry.kind !== 'recap' && (entry.kind !== 'user' || !entry.steering))
       const restored = prompt && Date.now() < restoredPromptUntil && last?.kind === 'user' &&
         !state.sending && !actionError && matchesSentPrompt(prompt, last)
       // 未信任的项目先停在信任菜单，会话不会确认。立即结束启动等待并提示到终端选择，不等满启动宽限。
@@ -2559,7 +2559,7 @@ export function createTerminalChat(
         return true
       }
       if (stop) {
-        stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking')?.id
+        stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking' && entry.kind !== 'recap')?.id
         await writeKey('stop')
         return true
       }
@@ -2568,7 +2568,7 @@ export function createTerminalChat(
         const frame = await settledScreen(cancelled)
         if (cancelled() || state.blocked || claudePrompt(frame) !== '') throw new Error()
         const beforeInterrupt = rpc.screenSeq?.() ?? 0
-        stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking')?.id
+        stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking' && entry.kind !== 'recap')?.id
         await writeInput('insert')
         let interrupted = false
         let lateOriginal = false

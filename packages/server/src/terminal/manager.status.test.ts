@@ -123,6 +123,21 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('Codex 恢复目标菜单挡住整条草稿，单独按键仍由用户决定', async () => {
+  const manager = makeManager()
+  const { termId } = await manager.open(req({ agent: { kind: 'codex', from: 'session-1' } }), makeCtx(1).ctx)
+  const pty = ptys[0]!
+  pty.emitData('Resume\x1b[1Cpau')
+  pty.emitData('sed goal? 1. Resume goal  2. Leave paused')
+  expect(() => manager.write(termId, Buffer.from('hello\r'))).toThrow('请先在终端选择')
+  expect(pty.written).toEqual([])
+  manager.write(termId, Buffer.from('\x1b[B'))
+  manager.write(termId, Buffer.from('\r'))
+  manager.write(termId, Buffer.from('hello\r'))
+  expect(pty.written).toEqual(['\x1b[B', '\r', 'hello\r'])
+  manager.shutdown()
+})
+
 describe('Agent 状态', () => {
   it.each(['codex', 'pi'] as const)('%s 仅在有续接 ID 且 CLI 明确报告空闲时放行升级', async (kind) => {
     const manager = makeManager()
@@ -417,6 +432,28 @@ describe('Claude 状态 Hook', () => {
     clock += 120_000
     expect(manager.blocksUpgrade).toBe(true)
     manager.shutdown()
+  })
+
+  it('Claude 终端主会话仍有定时唤醒时跳过休眠和升级，Stop 空清单解除保护', async () => {
+    const sessionId = 'session-1'
+    const { manager, handlers } = hookManager({ hibernateMs: 10 * 60_000, sessionId })
+    try {
+      await manager.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+      const hook = handlers[0]!
+      hook({ name: 'UserPromptSubmit', sessionId })
+      const stop = parseClaudeHookBody('Stop', JSON.stringify({ session_id: sessionId, session_crons: [{ prompt: 'secret' }] }), true)
+      expect(stop).toEqual({ name: 'Stop', sessionId, sessionCrons: 1 })
+      hook(stop)
+      clock += 60 * 60_000
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(ptys[0]!.killed).toBe(false)
+      expect(manager.blocksUpgrade).toBe(true)
+      hook({ name: 'Stop', sessionId, sessionCrons: 0 })
+      clock += 2 * 60_000
+      expect(manager.blocksUpgrade).toBe(false)
+    } finally {
+      manager.shutdown()
+    }
   })
 
   it('本轮结束后后台任务仍在运行：状态带数量，不升级也不休眠，会话记录里结束后恢复', async () => {
@@ -1728,6 +1765,39 @@ describe('Claude 状态 Hook', () => {
     expect(after.queueTurn).toBe(result === '完成' ? turn : undefined)
     expect(after.queuePendingTurn).toBeUndefined()
     manager.shutdown()
+  })
+
+  it('终端聊天只把快照绑定到已由 Hook 确认且正文匹配的用户消息', async () => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager({ sessionId })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-terminal-checkpoint-'))
+    const bind = vi.fn(async (_id: string) => {})
+    const prepare = vi.fn(async () => {
+      expect(ptys[0]!.written).toEqual(['\x1b[200~hello\x1b[201~'])
+      return { bind }
+    })
+    manager.checkpoints = { prepare }
+    try {
+      const project = path.join(dir, 'projects', '-work')
+      await mkdir(project, { recursive: true })
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: dir } }), makeCtx(1).ctx)
+      const binding = { termId, sessionId }
+      handlers[0]!({ name: 'SessionStart', sessionId })
+      const { revision } = await manager.chatRead(binding)
+      const paste = manager.chatInput({ ...binding, revision, sendId: 'send', action: 'paste', text: 'hello' })
+      await manager.submitChatInput({ ...binding, revision: paste.revision, sendId: 'send', action: 'submit' })
+      expect(prepare).toHaveBeenCalledWith({ agent: 'claude', threadId: sessionId, cwd: '/work' })
+      const entry = { type: 'user', sessionId, uuid: 'prompt-1', timestamp: new Date(clock + 5).toISOString(), message: { content: 'hello' } }
+      await writeFile(path.join(project, sessionId + '.jsonl'), JSON.stringify(entry) + '\n')
+      await manager.chatRead(binding)
+      expect(bind).not.toHaveBeenCalled()
+      handlers[0]!({ name: 'UserPromptSubmit', sessionId })
+      await manager.chatRead(binding)
+      expect(bind).toHaveBeenCalledWith('prompt-1')
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('发送回执只确认对应的聊天提交，CLI 异常返回 Shell 后停止接受输入', async () => {

@@ -1,6 +1,6 @@
-import { attentionStatus, isTerminalRunning, projectThreadPreview, t } from '@qn/codex-client'
+import { useId, useState, useSyncExternalStore } from 'react'
+import { laterAt, threadTools, toolsKey, attentionStatus, isTerminalRunning, projectThreadPreview, t } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
-import { useId, useState } from 'react'
 import { terminalLinkOf, useAgentTerminals, useProjectTerminalSync } from '../agentTerminals'
 import { sessionKey } from '../agents'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -73,10 +73,14 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
   useProjectTerminalSync(project)
   const previewCount = useMobilePreferences((s) => s.sessionPreviewCount)
   const [pages, setPages] = useState(0)
-  const selectedIndex = selectedKey ? threads.findIndex((thread) => workspaceThreadKey(thread) === selectedKey) : -1
+  const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[toolsKey(desktopId, project.targetId)])
+  const [showLater, setShowLater] = useState(false)
+  const later = searching ? [] : threads.filter((item) => laterAt(tools, item))
+  const regular = later.length ? threads.filter((item) => !later.includes(item)) : threads
+  const selectedIndex = selectedKey ? regular.findIndex((thread) => workspaceThreadKey(thread) === selectedKey) : -1
   const { shown, remaining, canCollapse } = searching
     ? { shown: threads, remaining: 0, canCollapse: false }
-    : projectThreadPreview(threads, previewCount, pages, selectedIndex)
+    : projectThreadPreview(regular, previewCount, pages, selectedIndex)
   const label = t('显示更多（{count} 条）', { count: remaining })
 
   return (
@@ -90,6 +94,12 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
         {(thread) => <WorkspaceThreadRow thread={thread} project={project} selected={workspaceThreadKey(thread) === selectedKey}
           onOpen={() => onOpen(thread)} />}
       </SortableList>
+      {!!later.length && <>
+        <button type="button" className="qn-session-more qn-pressable" aria-expanded={showLater}
+          onClick={() => setShowLater(!showLater)}>{t('稍后')} · {later.length}<ChevronDown size={16} /></button>
+        {showLater && later.map((thread) => <WorkspaceThreadRow key={workspaceThreadKey(thread)}
+          thread={thread} project={project} onOpen={() => onOpen(thread)} selected={workspaceThreadKey(thread) === selectedKey} />)}
+      </>}
       {(remaining > 0 || canCollapse) && (
         <div className="flex">
           {remaining > 0 && (

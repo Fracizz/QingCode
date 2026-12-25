@@ -47,6 +47,7 @@ export type MobileAgentSettings = {
   agentAuthRuntimeIds?: true
   fastHistoryOpen?: true
   fastHistoryRead?: true
+  historyPreload?: true
   operationReceipts?: true
   /** 电脑网关支持锁屏后代发排队消息（mobile.queue.put / take）。 */
   backgroundQueue?: true
@@ -59,6 +60,7 @@ export type MobileAgentSettings = {
   hiddenModels?: HiddenModels
   /** 网关支持终端对话模式：带 Agent 启动终端、接管同项目 Agent 终端、上传附件。 */
   agentTerminals?: true
+  webPreview?: true
   /** 按目标查询尚无对话分组的项目中正在运行的终端聊天，不触发预热。 */
   terminalChatDiscovery?: true
   /** 电脑网关会转发 `agent.forkAt`；旧网关会丢弃它，分支将继承全部历史。 */
@@ -132,11 +134,13 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(agentPresets ? { agentPresets } : {}),
     ...(value.agentAuthRuntimeIds === true ? { agentAuthRuntimeIds: true } : {}),
     ...(value.fastHistoryOpen === true ? { fastHistoryOpen: true } : {}),
+    ...(value.historyPreload === true ? { historyPreload: true } : {}),
     ...(value.fastHistoryRead === true ? { fastHistoryRead: true } : {}),
     ...(value.operationReceipts === true ? { operationReceipts: true } : {}),
     ...(value.backgroundQueue === true ? { backgroundQueue: true } : {}),
     ...(value.queueStatus === true ? { queueStatus: true } : {}),
     ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
+    ...(value.webPreview === true ? { webPreview: true } : {}),
     ...(value.agentTerminals === true ? { agentTerminals: true } : {}),
     ...(value.terminalChatDiscovery === true ? { terminalChatDiscovery: true } : {}),
     ...(value.terminalForkFromReply === true ? { terminalForkFromReply: true } : {}),

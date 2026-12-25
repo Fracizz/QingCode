@@ -58,6 +58,10 @@ final class HubIpRoute {
       ? new RouteSocketFactory(factory, target.getHost()) : factory;
   }
 
+  static String dialHost(String host) throws BridgeException {
+    return isDeviceHost(host) ? hubAddress(host) : host;
+  }
+
   private static boolean isDeviceHost(String host) {
     String lower = host.toLowerCase(Locale.ROOT);
     return lower.endsWith(SUFFIX) || lower.endsWith(SUFFIX + ".");

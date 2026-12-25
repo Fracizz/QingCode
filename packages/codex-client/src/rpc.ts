@@ -105,7 +105,7 @@ export type ClientRequestMap = {
   }
   'account/usage/read': { params: GetAccountTokenUsageParams; result: GetAccountTokenUsageResponse }
   // QingCode 桥接扩展（docs/tasks/T40-paseo-alignment.md）；回包字段由 agentControls.ts 校验。
-  'qingcode/backgroundTasks/list': { params: { threadId: string }; result: { tasks?: unknown } }
+  'qingcode/backgroundTasks/list': { params: { threadId: string }; result: { tasks?: unknown; wakeup?: unknown } }
   'qingcode/backgroundTasks/stop': { params: { threadId: string; taskId: string }; result: unknown }
   'qingcode/commands/list': { params: { threadId: string }; result: { commands?: unknown } }
   'qingcode/mcp/status': { params: { threadId: string }; result: {

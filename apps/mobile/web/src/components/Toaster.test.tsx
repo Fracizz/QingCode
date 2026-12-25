@@ -4,11 +4,75 @@ import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import mobile from '../i18n/mobile.en'
+import { setGateway } from '../client'
+import { useMobilePreferences } from '../mobilePreferences'
 import { useApp } from '../store'
 import { clearToasts, toast } from '../toast'
 import * as clipboard from '../clipboard'
 import { Toaster } from './Toaster'
 import { Dialog } from './ui'
+
+it('Agent 主动提醒在前台只展示一次，后台返回后逐条查看，Android 锁屏不带标题或内容', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useApp.getState()
+  const prefs = useMobilePreferences.getState()
+  const calls: unknown[] = []
+  vi.stubGlobal('QnNative', {
+    request(json: string) {
+      const { id, method, params } = JSON.parse(json)
+      calls.push({ method, params })
+      queueMicrotask(() => window.__qnNativeCallback?.(JSON.stringify({ id, ok: true, result: true })))
+      return '{"queued":true}'
+    },
+  })
+  setGateway(null)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const receive = (body: string, name = 'ui.notify', replay = false) => useApp.getState().handleGatewayEvent({
+    name: 'server.evt', payload: { targetId: 'local', name, replay, payload: { body, title: '隐私标题' } },
+  })
+  const close = () => act(() => host.querySelector<HTMLButtonElement>('.qn-note-close')!.click())
+  try {
+    useMobilePreferences.setState({ chatNotifications: true })
+    useApp.setState({ eventsConnected: true, foregroundSince: 0, activeId: 'pc' })
+    await act(() => root.render(<Toaster />))
+    await act(() => {
+      receive('文件', 'ui.open')
+      receive('重放', 'ui.notify', true)
+      receive('   ')
+      receive('前台消息')
+    })
+    expect(host.textContent).toContain('隐私标题')
+    expect(host.textContent).toContain('前台消息')
+    expect(calls).toHaveLength(0)
+    await close()
+    expect(host.textContent).toBe('')
+    await act(() => {
+      useApp.setState({ foregroundSince: null })
+      receive('后台消息 <img>')
+      useMobilePreferences.setState({ chatNotifications: false })
+      receive('仅限应用内')
+      useApp.setState({ eventsConnected: false })
+      receive('断线消息')
+    })
+    expect(host.textContent).toBe('')
+    expect(calls).toEqual([{ method: 'notifications.show', params: { body: 'Agent 发来一条提醒，请打开应用查看' } }])
+    await act(() => useApp.setState({ foregroundSince: Date.now(), eventsConnected: true }))
+    expect(host.textContent).toContain('后台消息 <img>')
+    expect(host.querySelector('img')).toBeNull()
+    await close()
+    expect(host.textContent).toContain('仅限应用内')
+    await close()
+    expect(host.textContent).toBe('')
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+    setGateway(null)
+    useMobilePreferences.setState(prefs, true)
+    useApp.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})
 
 it('接管全局 notice / error 悬浮显示，到时自动关闭，可点关闭和操作按钮', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

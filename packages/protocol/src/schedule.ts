@@ -49,13 +49,15 @@ export function parseScheduleKind(agent: AgentKind, value: unknown): ScheduleKin
  */
 export const SCHEDULE_WARMUP_PROMPT = 'Reply with exactly: ok'
 
-export type ScheduleFrequency = 'daily' | 'weekdays' | 'weekly'
+export type ScheduleFrequency = 'daily' | 'weekdays' | 'weekly' | 'once'
 
 export type ScheduleCadence = {
   frequency: ScheduleFrequency
   time: string
   timeZone: string
   weekday?: number
+  /** 单次任务的日历日，按 timeZone 解释，格式 YYYY-MM-DD。 */
+  date?: string
   /** 仅额度预热任务：从 time 起当天每隔几小时再运行一次，省略时当天只运行一次。 */
   intervalHours?: number
 }
@@ -172,6 +174,8 @@ export type ScheduleInput = {
   fullAccessAcknowledged?: boolean
   /** 重置卡任务必须为 true，用户在每次保存时确认。 */
   resetCreditAcknowledged?: boolean
+  /** 对话输入区管理的单次定时发送，同一 Agent 会话同时只保留一条。 */
+  chatSend?: boolean
 }
 
 export type ScheduleSummary = Omit<ScheduleInput,
@@ -181,6 +185,8 @@ export type ScheduleSummary = Omit<ScheduleInput,
   access?: ScheduleAccessMode
   threadId?: string
   nextRunAt: number | null
+  /** 单次任务已到时间，等待对话或目标空闲。 */
+  waitingForIdle?: true
   rateLimitedUntil: number | null
   requiresManualResume: boolean
   /** 重置卡任务：最近一张会过期的卡的过期时间（毫秒）。没有这样的卡时为 null，尚未读到时省略。 */
@@ -197,11 +203,25 @@ export type ScheduleRuntime = {
   piPath?: string
 }
 
+export const LIMIT_CONTINUATION_PROMPT = '继续' // i18n-ignore: 这是明确授权后发给 Agent 的固定内容
+
+export type LimitContinuation = {
+  turnId: string
+  resetsAt: number | null
+  sendAt: number | null
+  status: 'available' | 'scheduled' | 'sending' | 'sent' | 'cancelled' | 'missed' | 'failed' | 'unknown'
+}
+
+type ContinuationThread = { agent: 'codex' | 'claude'; threadId: string }
+
+export type LimitContinuationChangedEvent = ContinuationThread
+
 export interface ScheduleMethods {
   /** listAll 由支持跨项目列出任务的目标返回，旧目标缺省。warmup、warmupInterval、resetCredit 同理。 */
   'schedule.capabilities': {
     params: Record<string, never>
-    result: { continueThread: true; listAll?: true; skills?: true; warmup?: true; warmupInterval?: true; resetCredit?: true }
+    result: { continueThread: true; listAll?: true; skills?: true; warmup?: true; warmupInterval?: true; resetCredit?: true;
+      once?: true; limitContinuation?: true }
   }
   /** 省略 cwd 时返回目标上的全部任务，包括项目已移除后遗留的任务。 */
   'schedule.list': { params: { cwd?: string }; result: ScheduleSummary[] }
@@ -212,6 +232,12 @@ export interface ScheduleMethods {
   'schedule.runs': { params: { id: string; cwd: string }; result: ScheduleRun[] }
   'schedule.delete': { params: { id: string; cwd: string }; result: Record<string, never> }
   'schedule.pauseProject': { params: { cwd: string }; result: { paused: number } }
+  'schedule.continuation.get': { params: ContinuationThread; result: LimitContinuation | null }
+  'schedule.continuation.enable': {
+    params: ContinuationThread & { turnId: string; cwd: string; resetsAt: number }
+    result: LimitContinuation
+  }
+  'schedule.continuation.cancel': { params: ContinuationThread & { turnId: string }; result: LimitContinuation | null }
 }
 
 export type ScheduleChangedEvent = { cwd: string }

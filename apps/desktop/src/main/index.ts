@@ -21,6 +21,7 @@ import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerAppMetricsHandler } from './appMetrics'
+import { registerMobilePreview } from './mobilePreview'
 import { registerConfigFile } from './configFile'
 import { registerSecretHandlers } from './secrets'
 import { registerTerminalClipboard } from './terminalClipboard'
@@ -111,6 +112,7 @@ function startBackend(): void {
   childSpawned = false
   registerSecretHandlers(forked)
   registerAppMetricsHandler(forked)
+  registerMobilePreview(forked)
 
   forked.on('spawn', () => {
     childSpawned = true

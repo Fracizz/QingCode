@@ -1,3 +1,4 @@
+import { LandedReader } from './landed'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { ManagedGitWorktree } from '@qn/protocol'
@@ -14,7 +15,8 @@ async function commonGitDir(cwd: string): Promise<string> {
   return fs.realpath(result.stdout.trim())
 }
 
-export function createWorktreeHandlers(stateDir: string, busy: () => boolean): WorkspaceHandlers {
+export function createWorktreeHandlers(stateDir: string, busy: () => boolean, removed?: (root: string) => Promise<void>): WorkspaceHandlers {
+  const landed = new LandedReader(stateDir)
   const directory = path.join(stateDir, 'worktrees')
   const metadataDir = path.join(stateDir, 'worktree-metadata')
   const writing = new Set<string>()
@@ -72,6 +74,13 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean): W
   }
 
   return {
+    'git.worktree.landed': async (params) => {
+      const cwd = validate(params)
+      if (params.id === undefined) return landed.details(cwd, params.failureFor)
+      const record = await read(validateId(params.id))
+      if (!record || record.commonDir !== await commonGitDir(cwd) || !await matches(record)) return { status: null }
+      return landed.details(record.cwd, params.failureFor)
+    },
     'git.worktree.list': async (params) => {
       const cwd = validate(params)
       const commonDir = await commonGitDir(cwd)
@@ -129,6 +138,7 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean): W
         if (!record) return {}
         if (await commonGitDir(cwd) !== record.commonDir) throw new WorkspaceError('permission', '工作区不属于当前仓库')
         if (!await exists(record.cwd)) {
+          await removed?.(record.cwd)
           await fs.unlink(metadata(id))
           return {}
         }
@@ -137,6 +147,7 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean): W
         if (status.stdout !== '' || status.truncated) throw new WorkspaceError('not_empty', '独立工作区有未保存或被忽略的文件，请先处理')
         if (busy()) throw new WorkspaceError('conflict', '此目标仍有任务或终端在运行，请结束后再清理独立工作区')
         await runGit(cwd, ['worktree', 'remove', '--', record.cwd], { timeoutMs: 25_000 })
+        await removed?.(record.cwd)
         await fs.unlink(metadata(id))
         return {}
       })

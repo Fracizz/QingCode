@@ -1,7 +1,8 @@
+import { scopedThreadParams } from './threadToolAccess'
 import { readAppSettings } from './settings/settingsStore'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
-import { decodeDirectCode, isPluginManagementMethod } from '@qn/protocol'
+import { decodeDirectCode, isPluginManagementMethod, previewEndpoint } from '@qn/protocol'
 import {
   LOCAL_TARGET,
   type SshTarget,
@@ -373,12 +374,9 @@ export function registerTargetMethods(
     if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId) {
       throw new RouterError('invalid_params', '目标 id 无效')
     }
-    const { targetId, port, host } = params
-    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65_535 ||
-        (host !== undefined && host !== 'localhost' && host !== '127.0.0.1' && host !== '::1')) {
-      throw new RouterError('invalid_params', '预览转发端口或地址无效')
-    }
-    return manager.forwardBrowserPreview(targetId, { port, host })
+    const endpoint = previewEndpoint(params)
+    if (!endpoint) throw new RouterError('invalid_params', '预览转发端口或地址无效')
+    return manager.forwardBrowserPreview(params.targetId, endpoint)
   })
 
   router.register('browserPreview.release', (params) => {
@@ -407,9 +405,14 @@ export function registerTargetMethods(
       throw new RouterError('invalid_params', 'server.req 参数无效')
     }
     const { targetId, method, params: args } = params
-    if (method.startsWith('projects.bridge.')) throw new RouterError('forbidden', '此接口只供项目工具内部使用。')
+    if (method.startsWith('projects.bridge.') || method.startsWith('preview.')) throw new RouterError('forbidden', '此接口只供项目工具内部使用。')
     if (isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
+    }
+    if (method === 'thread.search' || method === 'git.worktree.landed') {
+      const projects = (await readProjects(backendConfig.userData)).filter((item) => item.targetId === targetId)
+      const prefs = method === 'thread.search' ? (await readAppSettings(backendConfig.userData)).agents[targetId] : undefined
+      return manager.request(targetId, method, scopedThreadParams(method, args, projects, prefs))
     }
     if (method === 'agent.restart') return manager.restartAgent(targetId, args)
     if (method === 'agent.install') return manager.installAgent(targetId, args)
@@ -436,19 +439,21 @@ export function registerTargetMethods(
         const warmup = value.kind === 'warmup'
         const resetCredit = value.kind === 'resetCredit'
         const interval = warmup && isRecord(value.cadence) && value.cadence.intervalHours !== undefined
-        if (continuing || hasSkills || warmup || resetCredit) {
+        const once = isRecord(value.cadence) && value.cadence.frequency === 'once'
+        if (continuing || hasSkills || warmup || resetCredit || once) {
           // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话、技能、任务类型或预热间隔。
           const capabilities = await manager.request(targetId, 'schedule.capabilities', {})
           if (!isRecord(capabilities) || (continuing && capabilities.continueThread !== true) ||
             (hasSkills && capabilities.skills !== true) || (warmup && capabilities.warmup !== true) ||
-            (interval && capabilities.warmupInterval !== true) || (resetCredit && capabilities.resetCredit !== true)) {
+            (interval && capabilities.warmupInterval !== true) || (resetCredit && capabilities.resetCredit !== true) ||
+            (once && capabilities.once !== true)) {
             throw new RouterError('method', '目标服务版本过旧，请升级后使用定时任务。')
           }
         }
       }
       return manager.request(targetId, method, value)
     }
-    if (method === 'schedule.upsert' || method === 'schedule.runNow' ||
+    if (method === 'schedule.upsert' || method === 'schedule.continuation.enable' || method === 'schedule.runNow' ||
       (method === 'schedule.setEnabled' && isRecord(args) && args.enabled === true)) {
       return scheduleProjectMutation(targetId, method, isRecord(args) ? args : {}, forward)
     }

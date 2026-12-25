@@ -6,7 +6,7 @@ import {
   ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { appReleasePages, githubRepositoryUrl, orderUpdateSources } from '../../../../../packages/protocol/src/appUpdates'
 import {
@@ -16,6 +16,8 @@ import {
 import { browserBuild } from '../browserGateway'
 import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChatFont } from '../chatFont'
 import { callDevice } from '../client'
+import { copyWithFeedback } from '../clipboard'
+import { clearLinkJournal, linkJournalEntries, subscribeLinkJournal } from '../linkJournal'
 import { SESSION_PREVIEW_COUNTS, useMobilePreferences, type MobileTheme } from '../mobilePreferences'
 import { getWindowNativePort, NativeRequestError, setNativeLocale } from '../native'
 import type { TerminalGpuAcceleration } from '../terminalGpu'
@@ -23,7 +25,7 @@ import { clearCachedHistory } from '../offlineHistory'
 import { friendlyError } from '../state'
 import { releaseEventStream, useApp } from '../store'
 import { checkForAppUpdates } from './AppUpdateDialog'
-import { Dialog, Note } from './ui'
+import { Button, Dialog, Note } from './ui'
 import { toast } from '../toast'
 
 // 与电脑版主题一致：深色（默认）、灰色、浅色。
@@ -202,6 +204,7 @@ function TelemetrySettings() {
 }
 
 export function MobileSettings({ onClose }: { onClose: () => void }) {
+  const [viewLinkJournal, setViewLinkJournal] = useState(false)
   const theme = useMobilePreferences((state) => state.theme)
   const followSystemDark = useMobilePreferences((state) => state.followSystemDark)
   const chatNotifications = useMobilePreferences((state) => state.chatNotifications)
@@ -503,6 +506,14 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           </SettingGroup>
         )}
 
+        <SettingGroup title={t('连接')}>
+          <button type="button" className="qn-setting-row qn-setting-link" onClick={() => setViewLinkJournal(true)}>
+            <RowIcon icon={List} />
+            <RowText title={t('连接日志')} />
+            <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+          </button>
+        </SettingGroup>
+        {viewLinkJournal && <LinkJournal onClose={() => setViewLinkJournal(false)} />}
         {error && <Note tone="error" message={error} />}
         {native && <TelemetrySettings />}
         <SettingGroup title={t('关于与更新')}
@@ -533,6 +544,34 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           </a>
         </SettingGroup>
       </div>
+    </Dialog>
+  )
+}
+
+function LinkJournal({ onClose }: { onClose: () => void }) {
+  const entries = useSyncExternalStore(subscribeLinkJournal, linkJournalEntries, linkJournalEntries)
+  const phases = { connecting: t('建立连接'), connected: t('连接成功'), reconnecting: t('尝试重连'),
+    reconnected: t('重连成功'), disconnected: t('连接断开'), failed: t('连接失败') }
+  const reasons = { peer_closed: t('对端关闭'), interrupted: t('连接中断'), network_changed: t('网络变化'),
+    heartbeat_timeout: t('心跳超时'), background: t('后台休眠'), unauthorized: t('授权失效'), switched: t('主动切换') }
+  const routeName = { lan: t('局域网'), hub: 'Hub' }
+  return (
+    <Dialog title={t('连接日志')} placement="full" onClose={onClose}>
+      <div className="flex gap-2 pb-3">
+        <Button disabled={!entries.length} onClick={(event) => void copyWithFeedback(entries.map((entry) =>
+          `${new Date(entry.at).toISOString()} ${entry.route} ${entry.phase} ${entry.elapsedMs}ms ${entry.reason ?? ''}`.trimEnd()
+        ).join('\n'), { from: event.currentTarget })}>{t('复制')}</Button>
+        <Button disabled={!entries.length} onClick={clearLinkJournal}>{t('清空')}</Button>
+      </div>
+      {!entries.length && <Note message={t('暂无连接日志')} />}
+      <ul className="qn-list-group">
+        {[...entries].reverse().map((entry, index) => (
+          <li className="qn-list-row px-3 py-2 text-sm" key={index}>
+            <span className="block">{routeName[entry.route]} · {phases[entry.phase]}{entry.reason && ` · ${reasons[entry.reason]}`}</span>
+            <span className="block text-xs text-qn-muted">{new Date(entry.at).toLocaleString()} · {entry.elapsedMs} ms</span>
+          </li>
+        ))}
+      </ul>
     </Dialog>
   )
 }

@@ -1,3 +1,4 @@
+import { searchAddress } from '@qn/codex-client'
 import { TerminalCommandPanel } from './TerminalCommandPanel'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from './TerminalQueue'
 import { TerminalQueueImages } from './TerminalQueueImages'
@@ -26,6 +27,8 @@ import { ContextCompactAction, ContextUsagePopover } from '../../components/Cont
 import { Composer } from '../../components/Composer'
 import { ChatTranscript } from '../../components/ChatTranscript'
 import { ChatFindButton } from '../../components/ChatFindButton'
+import { RewindDialog } from '../../components/RewindDialog'
+import { useFileCheckpoints } from '../../components/useFileCheckpoints'
 import { MessageItem, ReplyMarkdown, TurnProgress } from '../../components/MessageItem'
 import { showsRunningCommand } from '../../lib/turnGroups'
 import { BackgroundTasksPanel } from '../../components/BackgroundTasksPanel'
@@ -383,9 +386,13 @@ export function TerminalChatPane({
     uploadImages: async (files) => (await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))).paths,
     onSent: scrollToBottom, onTerminal: handleHere, onError: setActionError,
   })
+  const checkpointIds = useFileCheckpoints(targetId, agent, sessionId, cwd,
+    visible && ready && connected && !state?.working && !state?.blocked && !state?.sending, state?.items.length ?? 0)
+  const [rewinding, setRewinding] = useState<{ sessionId: string; id: string }>()
   const messageOptions = useMemo(() => (item: ItemView) => ({
     ...history.message(item), onOpenRewindMenu: history.rewind,
-  }), [history])
+    onRewind: item.kind === 'user' && checkpointIds.has(item.id) ? () => setRewinding({ sessionId, id: item.id }) : undefined,
+  }), [history, checkpointIds, sessionId])
   // 用户在 QingCode 选了不信任的项目，不在聊天里提供 Claude 的信任选项。
   const untrusted = useCwdUntrusted(targetId, projectCwd || cwd)
   const decision = visible && ready && (ptyWritable || attaching) && !(untrusted && state?.decision?.trust) ? state?.decision : undefined
@@ -820,8 +827,12 @@ export function TerminalChatPane({
 
   return (
     <div inert={!visible} className={cn('absolute inset-0 flex min-h-0 min-w-0', !visible && 'invisible pointer-events-none')}>
+    {rewinding && rewinding.sessionId === sessionId && (
+      <RewindDialog chat={{ targetId, agent, threadId: sessionId }} turnId={rewinding.id}
+        checkpoint={{ id: rewinding.id, cwd }} native={false} onClose={() => setRewinding(undefined)} />
+    )}
     <div ref={pane} data-chat-find-scope="" className={CHAT_SURFACE_CLASS}>
-      <ChatFind chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
+      <ChatFind searchKey={searchAddress(null, targetId, agent, sessionId)} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
         header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
         <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}

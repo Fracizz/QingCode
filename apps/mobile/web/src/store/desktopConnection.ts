@@ -5,6 +5,7 @@ import { mobileChatEnabled, DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
 import { offerAccountInvite } from '../accountState'
+import { noteLink, startLinkJournal } from '../linkJournal'
 import { draftFromInfo, hasHubLoginCode, hubRoutedConnection, isHubHost, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
 import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
@@ -462,7 +463,7 @@ export function createDesktopConnection({
           }
           if (!gateway.browser && !keepBackgroundConnection() && !suspendedForBackground) {
             suspendedForBackground = true
-            controller?.stop()
+            controller?.stop('background')
             invalidateEventStream()
             set({ eventsConnected: false })
           }
@@ -635,7 +636,9 @@ export function createDesktopConnection({
           if (inBackground()) resumeBackgroundQueues()
         }, () => { if (reconnectTask === task) reconnectTask = null })
       }
+      startLinkJournal(gateway)
       controller = new EventStreamController(gateway, () => activeConnection(get()), {
+        onLink: (conn, entry) => noteLink(gateway, conn, entry),
         onEvent: (event) => get().handleGatewayEvent(event),
         onOpen: (reconnected) => {
           const conn = activeConnection(get())

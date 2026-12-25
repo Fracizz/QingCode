@@ -8,6 +8,46 @@ import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import { QueuedMessages } from './QueuedMessages'
 
+it.each(['claude', 'codex', 'pi'] as const)('%s 运行中关闭暂停提示后仍能继续排队，不触发引导或插入', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useApp.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const retry = vi.fn().mockResolvedValue(undefined)
+  const steer = vi.fn()
+  const insert = vi.fn()
+  const key = JSON.stringify(['desktop', 'local', agent, 'thread'])
+  const message: QueuedSend = {
+    id: 'paused', text: '/project-check all', annotations: [], delegate: false, overrides: {}, attachments: [],
+    error: '上一轮未完成，队列已暂停',
+  }
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: 'desktop', selectedTargetId: 'local', selectedAgent: agent, selectedThreadId: 'thread',
+        eventsConnected: true, queuedSends: { [key]: [message] },
+        retryQueuedSend: retry, steerQueuedSend: steer, interruptQueuedSend: insert,
+      })
+      root.render(<QueuedMessages running canSteer />)
+    })
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click())
+    expect(host.textContent).toContain('已暂停')
+    expect(host.textContent).not.toContain('立即发送')
+    const resume = [...host.querySelectorAll('button')].find((button) => button.textContent === '继续发送')!
+    expect(resume.disabled).toBe(false)
+    await act(() => resume.click())
+    expect(retry).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(steer).not.toHaveBeenCalled()
+    expect(insert).not.toHaveBeenCalled()
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(resume.disabled).toBe(true)
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('行内只留引导、更多、移除，新会话入口在更多面板中且需确认后发送', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const initial = useApp.getState()

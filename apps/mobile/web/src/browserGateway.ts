@@ -1,4 +1,4 @@
-import { t, type MobileRpcMethod } from '@qn/codex-client'
+import { t, type MobileLinkRoute, type MobileRpcMethod } from '@qn/codex-client'
 import { unwrapRpcResult, type Gateway, type StreamMessageHandler } from './client'
 import { normalizeFingerprint } from './link'
 import { NativeRequestError } from './native'
@@ -15,7 +15,7 @@ const MAX_KEEPALIVE_BODY = 16 * 1024
 
 type BrowserSession = { id: string; desktopName: string; version: string; fingerprint: string; createdAt: number
   workbench?: Connection['workbench'] }
-type Stream = { controller: AbortController; body: ReadableStream<Uint8Array>; started: boolean }
+type Stream = { controller: AbortController; body: ReadableStream<Uint8Array>; started: boolean; route?: MobileLinkRoute }
 type WebRequest = { method?: string; body?: unknown; deviceId?: string; keepalive?: boolean; eventClient?: string }
 
 export class BrowserPairLockedError extends NativeRequestError {
@@ -125,7 +125,9 @@ export class BrowserGateway implements Gateway {
       if (!response.body || !response.headers.get('Content-Type')?.startsWith('application/x-ndjson')) {
         throw new NativeRequestError(t('事件流建立失败'), 'events')
       }
-      this.streams.set(id, { controller, body: response.body, started: false })
+      const route = response.headers.get('X-QingCode-Link-Route')
+      this.streams.set(id, { controller, body: response.body, started: false,
+        ...(route === 'lan' || route === 'hub' ? { route } : {}) })
       this.eventClient = eventClient
       return id
     } catch (error) {
@@ -143,6 +145,10 @@ export class BrowserGateway implements Gateway {
     const current = this.streams.get(stream)
     this.streams.delete(stream)
     current?.controller.abort()
+  }
+
+  eventStreamRoute(_conn: Connection, stream: string): MobileLinkRoute | undefined {
+    return this.streams.get(stream)?.route
   }
 
   onStream(cb: StreamMessageHandler): () => void {
@@ -249,7 +255,7 @@ export class BrowserGateway implements Gateway {
     } finally {
       reader.releaseLock()
       stream.controller.abort()
-      if (this.streams.delete(id)) this.emit({ stream: id, closed: true, error })
+      if (this.streams.delete(id)) this.emit({ stream: id, closed: true, error, reason: error ? 'interrupted' : 'peer_closed' })
     }
   }
 

@@ -30,7 +30,7 @@ import { createClaudeHost } from './claude/bridge'
 import { publishClaudeStatusLine } from './claude/statusLineCli'
 
 class FakeQuery {
-  constructor(private readonly marker?: string, private readonly background = false) {}
+  constructor(private readonly marker?: string, private readonly background = false, private readonly wakeup = false) {}
   private stop = () => {}
   private stopBackground = () => {}
   async *[Symbol.asyncIterator]() {
@@ -40,12 +40,18 @@ class FakeQuery {
     }
     yield { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '你好' } } }
     yield { type: 'assistant', message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: '你好' }] } }
+    if (this.wakeup) {
+      yield { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'u', name: 'ScheduleWakeup', input: { delaySeconds: 2400 } }] } }
+      yield { type: 'user', tool_use_result: { scheduledFor: Date.now() + 2400_000 },
+        message: { content: [{ type: 'tool_result', tool_use_id: 'u', content: 'ok' }] } }
+    }
     if (this.background) {
       yield { type: 'system', subtype: 'background_tasks_changed', tasks: [
         { task_id: 'build', task_type: 'local_bash', description: '构建' },
       ] }
     }
     yield { type: 'result', subtype: 'success', is_error: false, usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0, result: '你好' }
+    if (this.wakeup) await new Promise<void>((resolve) => { this.stop = resolve })
     if (this.background) {
       await new Promise<void>((resolve) => { this.stopBackground = resolve })
       yield { type: 'system', subtype: 'background_tasks_changed', tasks: [] }
@@ -66,6 +72,7 @@ const deps = {
   query: ({ options }) => new FakeQuery(
     options.cwd?.endsWith('restart-claude') ? path.join(options.cwd, 'query-closed') : undefined,
     options.cwd?.endsWith('background-claude'),
+    options.cwd?.endsWith('wakeup-claude'),
   ),
   listSessions: async () => [],
   getSessionMessages: async () => [],
@@ -281,6 +288,47 @@ describe('daemon 的 agent 分发与协议扩展', () => {
       client.close()
     }
   })
+
+  // 后面的 Codex 用例会保留一个运行中的假轮次，此处先独立验证 daemon 的空闲判断。
+  it('等待唤醒时切断客户端再接入，自动升级要等到用户停止该计划', async () => {
+    const client = new Client(endpoint)
+    const observe = { agent: 'claude', sinceSeq: Number.MAX_SAFE_INTEGER }
+    let threadId: unknown
+    try {
+      await client.hello(token)
+      await client.req('codex.open', { agent: 'claude', claudeSdk: true })
+      await client.req('codex.attach', observe)
+      const cwd = path.join(root, 'wakeup-claude')
+      fs.mkdirSync(cwd, { recursive: true })
+      client.send({ t: 'codex.send', agent: 'claude', msg: { id: 'wake', method: 'thread/start', params: { cwd } } })
+      const created = await client.wait((f) => (f.msg as Frame)?.id === 'wake')
+      threadId = (((created.msg as Frame).result as Frame).thread as Frame).id
+      client.send({ t: 'codex.send', agent: 'claude', msg: { id: 'schedule', method: 'turn/start',
+        params: { threadId, input: [{ type: 'text', text: '40 分钟后提醒' }] } } })
+      await client.wait((f) => f.agent === 'claude' && (f.msg as Frame)?.method === 'turn/completed')
+    } finally {
+      client.close()
+    }
+    const observer = new Client(endpoint)
+    try {
+      await observer.hello(token)
+      await observer.req('codex.open', { agent: 'claude', claudeSdk: true })
+      await observer.req('codex.attach', observe)
+      const replay = await observer.req('codex.replay', observe)
+      const tasks = ((replay.backgroundTaskSnapshot as Frame).params as Frame).threads as Frame[]
+      const wakeup = tasks.find((t) => t.threadId === threadId)?.wakeup as Frame
+      expect(wakeup).toMatchObject({ count: 1, id: expect.stringMatching(/^wake-/) })
+      expect(await observer.req('codex.status', { agent: 'claude' })).toMatchObject({ activeTurns: 0 })
+      await expect(observer.req('server.shutdown', { whenIdle: true })).rejects.toThrow('进行中的对话')
+      const ready = observer.req('server.awaitIdle')
+      observer.send({ t: 'codex.send', agent: 'claude', msg: { id: 'stop-wakeup', method: 'qingcode/backgroundTasks/stop',
+        params: { threadId, taskId: wakeup.id } } })
+      expect(await ready).toEqual({})
+      expect(await observer.req('codex.replay', observe)).toMatchObject({ backgroundTaskSnapshot: { params: { threads: [] } } })
+    } finally {
+      observer.close()
+    }
+  }, 15_000)
 
   it('codex.send 按 agent 分发，响应带/不带 agent 标签，seq 与回放按 agent 隔离', async () => {
     const client = new Client(endpoint)

@@ -1,3 +1,4 @@
+import { searchAddress } from '@qn/codex-client'
 import { TerminalHistoryLoading, TerminalLive, useBriefly, useTerminalQuestion } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
@@ -496,7 +497,7 @@ export function TerminalChat({
     !state.notice && !state.picker && !state.panel
   return (
     <ChatSurface surfaceRef={view} className="qn-terminal-chat" font={chatFont} inert={!visible} covered={!visible && !inline}
-      reading={<ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
+      reading={<ChatReadingArea searchKey={searchAddress(desktopId, targetId, info.agent?.kind, sessionId)} openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
         cursor={state?.historyBefore} hasEarlier={hasEarlier && !filling} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
         label={t('终端聊天')} onQuote={quote}
         empty={empty}>

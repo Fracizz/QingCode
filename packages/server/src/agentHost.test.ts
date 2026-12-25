@@ -171,3 +171,28 @@ it('翻页同样受限，单轮超限、非正文分页和本机连接原样返�
   expect(run({ ...list, params: { ...list.params, itemsView: 'notLoaded' } }, [big, big], 800)).toEqual([32])
   expect(run(list, [big, big])).toEqual([32])
 })
+
+it.each(['codex', 'claude', 'pi'])('%s 通知核对只返回序号，响应时再次校验进程和请求世代', (agent) => {
+  const { host } = harness(agent)
+  const request = { id: 7, method: 'item/tool/requestUserInput', params: { threadId: 'a', questions: [{ question: 'private' }] } }
+  host.receive({ method: 'turn/started', params: { threadId: 'a', turn: { id: 'turn' } } })
+  host.receive(request)
+  const first = host.notificationSnapshot()
+  expect(first).toMatchObject({ through: 2, running: ['a'], requests: [2], completed: [] })
+  expect(JSON.stringify(first)).not.toContain('private')
+  const reply = { id: 7, result: { answers: {} } }
+  host.handleClientMessage(1, { ...reply, qingcodeNotification: { instance: 'other', seq: 2 } })
+  host.receive({ method: 'serverRequest/resolved', params: { requestId: 7 } })
+  host.receive({ ...request, params: { ...request.params, threadId: 'b' } })
+  host.handleClientMessage(1, { ...reply, qingcodeNotification: { instance: first.instance, seq: 2 } }, true)
+  expect(host.sent).toEqual([])
+  expect(host.notificationSnapshot().requests).toEqual([4])
+  for (let n = 0; n < 2; n++) host.handleClientMessage(1, { ...reply, qingcodeNotification: { instance: first.instance, seq: 4 } }, true)
+  expect(host.sent).toEqual([reply])
+  host.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { id: 'turn', status: 'completed' } } })
+  expect(host.notificationSnapshot()).toMatchObject({ through: 5, running: [], requests: [], completed: [5] })
+  host.receive({ method: 'turn/started', params: { threadId: 'a', turn: { id: 'again' } } })
+  expect(host.notificationSnapshot().completed).toEqual([])
+  host.exit()
+  expect(host.notificationSnapshot().running).toEqual([])
+})

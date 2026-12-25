@@ -476,6 +476,12 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
   }
   const id = identifier(row.uuid) ?? `offset:${line.start}`
   if (row.type === 'system' && row.subtype === 'compact_boundary') return [{ id, kind: 'compaction' }]
+  if (AGENT_CAPABILITIES.claude.terminalChatRecap && row.type === 'system' && row.subtype === 'away_summary' && !row.agentId) {
+    // 只剥离 CLI 固定的提示和标题，正文提及 /config 时原样显示。
+    const text = string(row.content)?.trim().replace(/^Recap:\s*/iu, '')
+      .replace(/\(turn off recaps in \/config\)$/iu, '').trim()
+    return text ? [{ id, kind: 'recap', text: clip(text) }] : []
+  }
   if (row.type === 'attachment' && row.sessionId && !row.agentId && !row.isMeta && !row.isSynthetic) {
     const attachment = record(row.attachment)
     // CLI 消费本轮引导时用附件保存原文。只采纳明确来自人的正文，不使用模型收到的 rendered 提示。

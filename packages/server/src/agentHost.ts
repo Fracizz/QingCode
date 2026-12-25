@@ -1,4 +1,7 @@
 import path from 'node:path'
+import type { WorktreeCheckpoints } from './workspace/git/checkpoints'
+import { randomUUID } from 'node:crypto'
+import type { NotificationSnapshot } from '@qn/protocol'
 import { AGENT_CAPABILITIES, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
@@ -11,12 +14,15 @@ import { TurnTiming } from './turnTiming'
 import { markUnfinishedHistory, type UnfinishedTurn } from './unfinishedTurns'
 
 export interface AgentHostHub {
+  checkpoints?: Pick<WorktreeCheckpoints, 'prepare'> & Partial<Pick<WorktreeCheckpoints, 'reserveRewind'>>
   replay?: ReplayBuffer
   send(clientId: number, msg: ServerMessage): void
   broadcastRecv(seq: number, msg: Record<string, unknown>): void
   broadcastEvt(name: string, payload: Record<string, unknown>): void
   /** 该会话因进程意外退出而没有完成的轮次；测试替身可省略。 */
   lostTurn?(threadId: string): UnfinishedTurn | undefined
+  /** SDK 的拒绝事件属于具体轮次，不使用其它会话的额度快照。 */
+  rejectedTurn?(threadId: string, turnId: string, snapshot: Record<string, unknown>): void
   log(message: string, level?: 'warn'): void
 }
 
@@ -42,11 +48,15 @@ export interface AgentOpenOptions {
 export interface AgentHost {
   readonly lastSeq: number
   readonly activeTurns: number
+  busyInWorkspace?(matches: (cwd?: string) => boolean): boolean
   readonly hasPendingTurns?: boolean
+  /** 已经在等待下一轮的进程内任务，空闲退出和自动升级须等它结束。 */
+  readonly hasScheduledWork?: boolean
   /** 轮次外仍在运行的后台任务数；不支持后台任务的 agent 省略。 */
   readonly backgroundTasks?: number
   backgroundTaskSnapshot?(): BackgroundTaskSnapshot
   pendingInteractionIds(): JsonRpcId[] | undefined
+  notificationSnapshot?(): NotificationSnapshot
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
   replayPage(cursor: AgentReplayCursor, budget?: number): Omit<AgentReplayPage, 'accessModes'>
@@ -132,6 +142,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   private readonly submissions = new Map<string, { requestId: string; expires: number }>()
   private readonly buffer: ReplayBuffer
   private readonly pending = new PendingRequests()
+  private readonly instance = randomUUID()
+  private readonly runningThreads = new Set<string>()
+  private readonly completedSeq = new Map<string, number>()
   protected readonly turnTiming: TurnTiming
   private readonly threadUsage: ThreadUsage
 
@@ -208,6 +221,15 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       typeof msg.method === 'string' && agentInteractionFields(msg.method) ? [id] : [])
     // 留出帧空间。请求编号过大时省略整份快照，避免把省略的请求误当成已处理。
     return Buffer.byteLength(JSON.stringify(ids)) <= 64 * 1024 ? ids : undefined
+  }
+
+  notificationSnapshot(): NotificationSnapshot {
+    return {
+      instance: this.instance, through: this.lastSeq,
+      running: [...this.runningThreads], completed: [...this.completedSeq.values()],
+      requests: this.pending.snapshot().flatMap(({ msg, seq }) =>
+        typeof msg.method === 'string' && agentInteractionFields(msg.method) ? [seq] : []),
+    }
   }
 
   replayPage({ sinceSeq, throughSeq, approvalsAfter }: AgentReplayCursor, budget = REPLAY_PAGE_BYTES): Omit<AgentReplayPage, 'accessModes'> {
@@ -313,8 +335,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       if (!fields || !isRecord(msg.result) || !Object.keys(msg.result).some((key) => fields.includes(key)) ||
           Object.keys(msg.result).some((key) => !fields.includes(key))) return
     }
+    // 通知按钮与最终提交之间，另一个客户端可能已处理请求，Agent 甚至可能重用同一 id。
+    const guard = msg.qingcodeNotification
+    if (guard !== undefined && (!isRecord(guard) || guard.instance !== this.instance ||
+      !Number.isSafeInteger(guard.seq) || this.pending.get(id)?.seq !== guard.seq)) return
     if (!this.pending.resolve(id)) return
-    this.sendToAgent(msg)
+    this.sendToAgent(guard === undefined ? msg : { id, result: msg.result })
   }
 
   detach(clientId: number): void {
@@ -325,6 +351,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   shutdown(): void {
     this.closed = true
     this.turns = 0
+    this.runningThreads.clear()
+    this.completedSeq.clear()
     this.pending.clear()
     this.ids.clear()
     this.submissions.clear()
@@ -467,6 +495,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   protected emitExit(info: AgentExitInfo, restarting = false): void {
     if (this.closed) return
     this.turns = 0
+    this.runningThreads.clear()
+    this.completedSeq.clear()
     this.pending.clear()
     this.turnTiming.clearRunning()
     for (const forwarded of this.ids.clear()) {
@@ -496,6 +526,19 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   private trackTurn(msg: Record<string, unknown>): void {
+    const id = isRecord(msg.params) ? msg.params.threadId : undefined
+    if (typeof id === 'string' && id && id.length <= 512) {
+      if (msg.method === 'turn/started') {
+        this.completedSeq.delete(id)
+        this.runningThreads.add(id)
+        if (this.runningThreads.size > 512) this.runningThreads.delete(this.runningThreads.values().next().value!)
+      } else if (msg.method === 'turn/completed' || msg.method === 'turn/aborted') {
+        this.runningThreads.delete(id)
+        this.completedSeq.delete(id)
+        this.completedSeq.set(id, this.lastSeq)
+        if (this.completedSeq.size > 512) this.completedSeq.delete(this.completedSeq.keys().next().value!)
+      }
+    }
     if (msg.method === 'turn/started') this.turns += 1
     else if (msg.method === 'turn/completed' || msg.method === 'turn/aborted') {
       this.turns = Math.max(0, this.turns - 1)

@@ -1,7 +1,8 @@
+import { PreviewContext } from '../previewContext'
 import { useDisplayTargets } from '../devices'
 import { getLocale, t, THREAD_LIST_PAGE_SIZE } from '@qn/codex-client'
-import { Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, FolderMinus, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Globe, Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, FolderMinus, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { mergeThreadSummaries } from '../agents'
 import { browserBuild } from '../browserGateway'
 import { callDevice, getGateway } from '../client'
@@ -38,6 +39,7 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
   className?: string
   actions?: readonly ProjectToolAction[]
 }) {
+  const preview = useContext(PreviewContext)
   const [tool, setTool] = useState<'files' | 'menu' | 'archive' | 'hide' | 'remove' | null>(null)
   const online = useApp(gatewayAvailable)
   const desktopId = useApp((s) => s.activeId)
@@ -71,6 +73,7 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
               </SheetAction>
             )}
             {compact && <SheetAction icon={Folder} onClick={() => setTool('files')}>{t('浏览项目文件')}</SheetAction>}
+            {preview && compact && <SheetAction icon={Globe} onClick={() => { setTool(null); preview() }}>{t('预览开发服务')}</SheetAction>}
             <SheetAction icon={Terminal} onClick={openTerminal}>{t('打开项目终端')}</SheetAction>
             <SheetAction icon={Archive} onClick={() => setTool('archive')}>{t('已归档对话')}</SheetAction>
             {manage && online && <>

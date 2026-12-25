@@ -597,8 +597,12 @@ export class MockNativePort implements NativePort {
         this.codexSend({ ...params, msg: { ...msg, params: { ...inner, ...turnAccessOverride(agent, params.accessMode) } } }, agent)
         return null
       }
+      case 'mobile.linkDrop':
+        return { ok: true }
       case 'mobile.history.open':
       case 'mobile.history.read':
+      case 'mobile.history.cancel':
+      case 'mobile.preview':
       case 'mobile.operation.get':
       case 'mobile.queue.put':
       case 'mobile.queue.status':
@@ -706,6 +710,19 @@ export class MockNativePort implements NativePort {
         return { status: agent === 'pi' ? 'unknown' : 'loggedIn' }
       case 'fs.read':
         return mockRead(str(inner.path), inner)
+      case 'git.worktree.landed':
+        return { status: null }
+      case 'thread.search':
+        return { hits: [], scanned: 0, total: 0, done: true }
+      case 'thread.search.cancel':
+        return {}
+      case 'thread.later.set':
+        throw new MockError('method', 'Mock target does not support deferral')
+      case 'schedule.continuation.get':
+      case 'schedule.continuation.cancel':
+        return null
+      case 'schedule.continuation.enable':
+        throw new MockError('method', 'Mock target does not support scheduled continuation')
       case 'thread.unread.list':
         return { threads: [...(this.unread.get(targetId)?.values() ?? [])] }
       case 'thread.attention.list':

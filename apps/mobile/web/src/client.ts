@@ -1,5 +1,5 @@
 // 手机网关调用适配：把 §9.2 的 /rpc、/pair、/probe、/events 映射到 T12 原生桥方法。
-import { noteDeviceSend, t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
+import { noteDeviceSend, t, type MobileLinkRoute, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
 import { normalizeFingerprint, parseLanEndpoint } from './link'
 import {
   getWindowNativePort,
@@ -90,6 +90,7 @@ export interface Gateway {
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
   openEvents(conn: Connection, signal?: AbortSignal): Promise<string>
+  eventStreamRoute?(conn: Connection, stream: string): MobileLinkRoute | undefined
   closeEvents(stream: string): Promise<void>
   /** 重新使用一条仍开着的事件流。可同时保持多条流的网关才提供。 */
   resumeEvents?(stream: string): Promise<void>
@@ -159,6 +160,7 @@ export class GatewayClient implements Gateway {
   private routeDial: { conn: Connection; opened: Promise<string> } | undefined
   /** 走局域网的事件流，键为连接 id。切换设备后原设备的流会保留片刻，因此可能有多条。 */
   private readonly lanRoutes = new Map<string, { conn: Connection; endpoint: GatewayEndpoint; stream: string }>()
+  private readonly eventRoutes = new Map<string, MobileLinkRoute>()
 
   constructor(private readonly native: NativeCaller, private readonly checkGatewayProtocol = false) {}
 
@@ -363,9 +365,14 @@ export class GatewayClient implements Gateway {
       const result = await withToken(conn, (authed) => {
         signal?.throwIfAborted()
         return this.native.call<unknown>('events.open', {
-          ...connectionParams(authed, endpoint), ...(attempt ? { attempt } : {}),
+          ...connectionParams(authed, endpoint), ...(attempt ? { attempt } : {}), linkRoute: true,
         })
       })
+      if (isRecord(result) && typeof result.stream === 'string' && result.stream &&
+          (result.route === 'lan' || result.route === 'hub')) {
+        this.eventRoutes.set(result.stream, result.route)
+        return result.stream
+      }
       if (typeof result !== 'string' || result === '') {
         throw new NativeRequestError(t('事件流建立失败'), 'events')
       }
@@ -377,7 +384,12 @@ export class GatewayClient implements Gateway {
 
   async closeEvents(stream: string): Promise<void> {
     this.forgetLanRoute(stream)
+    this.eventRoutes.delete(stream)
     await this.native.call('events.close', { stream })
+  }
+
+  eventStreamRoute(conn: Connection, stream: string): MobileLinkRoute | undefined {
+    return this.eventRoutes.get(stream) ?? (this.lanRoutes.get(conn.id)?.stream === stream ? 'lan' : undefined)
   }
 
   async resumeEvents(stream: string): Promise<void> {
@@ -399,7 +411,10 @@ export class GatewayClient implements Gateway {
 
   onStream(cb: StreamMessageHandler): () => void {
     return this.native.onStream((msg) => {
-      if ('closed' in msg) this.forgetLanRoute(msg.stream)
+      if ('closed' in msg) {
+        this.forgetLanRoute(msg.stream)
+        this.eventRoutes.delete(msg.stream)
+      }
       cb(msg)
     })
   }

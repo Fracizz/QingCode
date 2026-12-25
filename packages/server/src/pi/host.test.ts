@@ -93,12 +93,33 @@ function fakeRpc(state: FakeState): FakeRpc {
   return rpc as unknown as FakeRpc
 }
 
-function harness(sessions: PiSessionInfo[] = [], stateDir?: string, idleTimeoutMs?: number) {
+it('pi 在 prompt 发出前保存快照，使用开场消息关联重建后的轮次', async () => {
+  const bind = vi.fn(async (_id: string) => {})
+  const prepare = vi.fn(async () => {
+    expect(h.state.commands).not.toContain('prompt')
+    return { bind }
+  })
+  const h = harness([], undefined, undefined, { prepare })
+  try {
+    await h.host.open({})
+    h.host.handleClientMessage(1, { id: 1, method: 'thread/start', params: { cwd: '/work' } })
+    await flush()
+    const { thread } = responseFor(h.sent, 1)?.result as { thread: { id: string } }
+    h.host.handleClientMessage(1, { id: 2, method: 'turn/start', params: { threadId: thread.id, input: [{ type: 'text', text: '你好' }] } })
+    await flush()
+    const { turn } = responseFor(h.sent, 2)?.result as { turn: { id: string } }
+    expect(prepare).toHaveBeenCalledWith({ agent: 'pi', cwd: '/work', threadId: thread.id })
+    expect(bind).toHaveBeenCalledWith(turn.id + '-user')
+  } finally { h.host.shutdown() }
+})
+
+function harness(sessions: PiSessionInfo[] = [], stateDir?: string, idleTimeoutMs?: number, checkpoints?: AgentHostHub['checkpoints']) {
   const sent: { clientId: number; msg: ServerMessage }[] = []
   const broadcasts: { seq: number; msg: RpcRecord }[] = []
   const evts: { name: string; payload: Record<string, unknown> }[] = []
   const logs: string[] = []
   const hub: AgentHostHub = {
+    checkpoints,
     send: (clientId, msg) => sent.push({ clientId, msg }),
     broadcastRecv: (seq, msg) => broadcasts.push({ seq, msg: msg as RpcRecord }),
     broadcastEvt: (name, payload) => evts.push({ name, payload }),

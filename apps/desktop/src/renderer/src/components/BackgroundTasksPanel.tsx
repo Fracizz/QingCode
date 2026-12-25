@@ -173,7 +173,7 @@ function BackgroundTaskDetails({ state, task, active }: {
       </button>}
     </div>
     {showConfirmation && <div className="flex flex-wrap items-center justify-end gap-2 rounded-lg bg-qn-elevated px-2.5 py-2">
-      <p className="mr-auto">{t('停止这项后台任务？')}</p>
+      <p className="mr-auto">{task.type === 'claude_wakeup' ? t('停止此对话的所有定时唤醒？') : t('停止这项后台任务？')}</p>
       <button type="button" className="qn-button-subtle qn-button-sm" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
       <button type="button" className="qn-button qn-button-danger qn-button-sm" onClick={() => {
         setConfirming(false)

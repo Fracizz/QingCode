@@ -1,3 +1,4 @@
+import { threadTools, toolsKey, type ThreadTools } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { threadKey } from '../lib/threads'
@@ -51,7 +52,9 @@ export function markThreadUnread(targetId: string, agent: AgentKind, threadId: s
 export async function pullThreadUnread(targetId: string, viewing: (agent: AgentKind, threadId: string) => boolean): Promise<void> {
   let keys: string[] | null
   try {
-    keys = unreadKeysFromList(await call('server.req', { targetId, method: 'thread.unread.list', params: {} }))
+    const result = await call('server.req', { targetId, method: 'thread.unread.list', params: {} }) as { tools?: ThreadTools }
+    threadTools.update(toolsKey(null, targetId), result?.tools)
+    keys = unreadKeysFromList(result)
   } catch {
     return
   }

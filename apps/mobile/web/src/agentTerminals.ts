@@ -7,7 +7,7 @@ import { create } from 'zustand'
 import { AGENTS, hasListedTitle, isAgentKind, mobileTerminalView, type MobileAgentSettings } from './agents'
 import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
-import { syncTerminalNotifications, useApp } from './store'
+import { mobileAlerts, notificationsEnabled, syncTerminalNotifications, useApp } from './store'
 import { subscribeTerminalEvents } from './terminalEvents'
 import { readTerminalSeen, saveTerminalSeen } from './terminalPreferences'
 import type { AgentKind, Project } from './types'
@@ -108,6 +108,12 @@ export function setTerminalSeen(desktopId: string, { targetId, projectId }: Term
 /** 终端或其只读对话页正在显示：本轮完成的结果记为看过。应用在后台时等回到前台再记。 */
 export function useMarkTerminalSeen(desktopId: string | null, targetId: string | undefined, projectId: string | undefined,
   termId: string | undefined, done: boolean): void {
+  const foreground = useApp((s) => s.foregroundSince)
+  useEffect(() => {
+    if (notificationsEnabled() && foreground !== null && desktopId && targetId && projectId && termId) {
+      mobileAlerts.opened({ desktopId, targetId, projectId, termId })
+    }
+  }, [foreground, desktopId, targetId, projectId, termId])
   useEffect(() => {
     if (!desktopId || !targetId || !projectId || !termId || !done) return
     const mark = () => {
@@ -343,7 +349,7 @@ async function syncProject(desktopId: string, project: Pick<Project, 'id' | 'tar
   const previous = useAgentTerminals.getState().projects[key]?.chats
   try {
     const result = await projectRpc<{ terminals?: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId)
-    if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals)
+    if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals, project.id)
     // 轮询发出后终端页可能刚新建或关闭终端，旧快照不能覆盖新列表。
     if (Array.isArray(result?.terminals) && watches.get(key) === watch && useAgentTerminals.getState().projects[key]?.chats === previous) {
       publishProjectTerminals(desktopId, project, result.terminals)

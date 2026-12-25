@@ -586,6 +586,7 @@ export default {
   '使用 React、Electron、Radix Primitives、Tailwind CSS、lucide-react、zustand 等开源组件，各组件按其自身的开源许可证使用。': 'Built with open-source components including React, Electron, Radix Primitives, Tailwind CSS, lucide-react and zustand, each used under its own open-source license.',
   '本机': 'Local',
   '检测失败': 'Check failed',
+  'Claude 会话内的定时唤醒和循环将丢失。': 'Claude will lose session-only wakeups and loops.',
   '强制重启': 'Force restart',
   '强制重启 {agent}': 'Force restart {agent}',
   '正在重启…': 'Restarting…',

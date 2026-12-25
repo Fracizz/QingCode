@@ -61,7 +61,7 @@ export async function scheduleProjectMutation(
     const projects = await readProjects(backendConfig.userData)
     const project = projects.find((item) => item.targetId === targetId && projectPathKey(item.path) === projectPathKey(cwd))
     if (!project?.trusted) throw new RouterError('forbidden', '仅受信任的项目可以保存或运行定时任务')
-    if (method !== 'schedule.upsert') return forward(params)
+    if (method !== 'schedule.upsert' && method !== 'schedule.continuation.enable') return forward(params)
     if (!isAgentKind(params.agent)) throw new RouterError('invalid_params', '请选择定时任务的 Agent')
     const settings = await readAppSettings(backendConfig.userData)
     const prefs = settings.agents[targetId]?.[params.agent]

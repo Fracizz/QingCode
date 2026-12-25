@@ -1,12 +1,12 @@
 # T63 Android 对话通知直达与处理
 
-状态：待实现。先做「Agent 主动提醒」，改动小且不依赖原生层。
+状态：Agent 主动提醒和两期 Android 通知均已实现，待 Android 真机验收。
 
-Android 对话通知点按后只打开应用，不定位到对话。每条通知使用递增的 ID，审批或提问处理完后不会撤下（`NativeBridge.java` 的 `showChatNotification`）。前台服务的常驻通知只显示连接状态。
+改动前，Android 对话通知点按后只打开应用，不定位到对话。每条通知使用递增的 ID，审批或提问处理完后不会撤下（`NativeBridge.java` 的 `showChatNotification`）。前台服务的常驻通知只显示连接状态。
 
 ## Agent 主动提醒
 
-`qn notify` 目前只有电脑会弹出提醒。`ui.notify` 已随 `server.evt` 转发给手机，但手机没有处理。daemon 的 `broadcastUi` 跳过节点网关连接，经账户互联接入的手机收不到。
+改动前，`qn notify` 只有电脑会弹出提醒。`ui.notify` 已随 `server.evt` 转发给手机，但手机没有处理。daemon 的 `broadcastUi` 跳过节点网关连接，经账户互联接入的手机收不到。
 
 - Agent 运行 `qn notify` 后，已连接的手机在应用内显示提醒内容。应用在后台时，内容保留到用户返回，开启「是否通知消息」的 Android 另发一条系统通知。
 - 系统通知只写「Agent 发来一条提醒，请打开应用查看」，不带 Agent 写的内容。
@@ -44,3 +44,11 @@ alma `android-native` 下的 `AgentNotifications.kt`、`AgentAlertLedger.kt`、`
 4. 第二期核对重复点按、请求已在别处处理、断网提交和锁屏操作，不重复提交，不误批其他请求。
 5. Agent 在前台、后台和锁屏时各运行一次 `qn notify`，分别经局域网、Hub 和节点网关接入，提醒各出现一次，锁屏不显示内容。
 6. Codex、Claude SDK、Claude 终端聊天和 pi 按各自能力验证，在 Android 真机上完成。
+
+## 实现与验证记录
+
+- `qn notify` 的 `delivered` 与 `forwarded` 分开计数。已连接手机在应用内以纯文本显示，页面内存最多保留最近 32 条，逐条关闭。后台 Android 仅发固定文案，手机网关过滤 `ui.open` 和重放。未接入离线推送。
+- 结构化对话按配对电脑、目标、Agent、对话合并。终端只接回原 PTY，因没有稳定的请求标识与原文可供校验，快捷操作留在应用内。失联只取消快捷操作资格，重连按目标快照校准。常驻摘要随对话通知开关启停。
+- Android 12 及以上用需要解锁的一次性按钮打开应用。普通审批、单个可自由回答的非私密问题、已完成轮次可经应用复核后提交。权限扩大、计划确认、复杂表单、锁屏未解、请求状态不明或旧版组件均不自动提交。协议与兼容行为见 [BRIDGE.md](../../apps/mobile/android/BRIDGE.md#对话通知)。
+- 共享通知规则、手机跳转与提示、目标状态和网关等 14 个文件的 249 项定向 Vitest 通过，手机、桌面、codex-client、server 类型检查通过。使用本地构建的 Hub 设置 `QN_HUB_TEST_BINARY`，运行 `pnpm exec vitest run apps/desktop/src/backend/{node/node,mobile/hub}.integration.test.ts`，另 8 项通过。通过真实节点网关的局域网和 Hub 连接分别收到一条提醒，离线期间无补发，打开文件事件未送达手机。
+- 手机 Web 构建、Java 17 配合本地 Android SDK 的 `android.jar` 与临时资源常量编译、`PureLogicTest` 通过。未打包或安装 APK，仍需按上面的验收项验证真实 Agent、锁屏、系统通知权限、冷启动与两台配对电脑。手机网页已有的 Web Push 点击仅聚焦或打开应用，尚不能定位对话。

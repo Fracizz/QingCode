@@ -496,7 +496,7 @@ export default {
   '强制更新 Server': 'Force update Server',
   'Server 待更新': 'Server update pending',
   '强制更新 Server？': 'Force update Server?',
-  '如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。': 'If “{name}” is still running an older Server, updating restarts it, interrupts running tasks and closes this target’s terminals.',
+  '如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。Claude 会话内的定时唤醒和循环将丢失。': 'If “{name}” is still running an older Server, updating restarts it, interrupts running tasks and closes this target’s terminals. Claude will lose session-only wakeups and loops.',
   '强制更新': 'Force update',
   '已是当前版本': 'Already up to date',
   '收起全部对话': 'Collapse all chats',
@@ -922,6 +922,14 @@ export default {
   '批准后退出计划模式并开始执行；继续规划则保持计划模式。': 'Approving leaves plan mode and starts the work. Keep planning stays in plan mode.',
   '批准计划': 'Approve plan',
   '继续规划': 'Keep planning',
+  '撤销文件回滚': 'Undo file rewind',
+  '已撤销文件回滚。': 'File rewind undone.',
+  '确认撤销回滚': 'Confirm undo',
+  '查看工作区快照': 'Check workspace snapshot',
+  '恢复整个 Git 工作区的文件，对话保持不变。忽略文件、超过 8 MB 的未跟踪文件、auth.json、.credentials.json、子模块和嵌套仓库不在快照中。':
+    'Restore files across the Git working tree without changing the chat. The snapshot excludes ignored files, untracked files over 8 MB, auth.json, .credentials.json, submodules, and nested repositories.',
+  '此工作区有其他对话，回滚也会影响它们的改动。': 'This working tree is shared. Rewinding will also affect changes from other chats.',
+  '回滚也会影响此工作区内手动修改和其他对话的改动。': 'Rewinding affects manual edits and changes from other chats in this working tree.',
   '回滚文件到此轮开始前': 'Rewind files to before this turn',
   '只回滚 Write/Edit/NotebookEdit 造成的部分改动，Bash 与子代理改动基本不回滚，对话不回退。':
     'Only some changes made by Write, Edit and NotebookEdit are rewound. Changes made by Bash or subagents are mostly not, and the conversation is not rewound.',

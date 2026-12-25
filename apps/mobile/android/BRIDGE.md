@@ -23,9 +23,17 @@
 
 ```json
 {"stream":"s1","event":{"name":"target.state","payload":{...}}}
-{"stream":"s1","closed":true,"error":null}
-{"stream":"s1","closed":true,"error":"事件流 60 秒无数据，已断开"}
+{"stream":"s1","closed":true,"error":null,"reason":"interrupted"}
+{"stream":"s1","closed":true,"error":"事件流 60 秒无数据，已断开","reason":"heartbeat_timeout"}
 ```
+
+`reason` 在新原生壳上区分 `peer_closed`（读到流结束）、`interrupted`（读失败或主动关闭）与 `heartbeat_timeout`。旧壳仍可能仅返回 `error`。线路用网关事件流响应的 `X-QingCode-Link-Route` 头，手机连接日志与 `mobile.linkDrop` 只使用固定枚举及时间。
+
+## 启动保护与系统分享
+
+- `window.QnNative.launchSafeMode()` 同步返回是否在安全模式；旧壳省略此方法。Android 在前台加载前记录启动，到页面可见并在前台稳定 5 秒后清除本轮失败记录。主动退出或进入后台时撤销未崩溃的尝试。连续两次未完成时，页面打开工作台并提供「照常打开」。
+- `window.QnNative.shareVersion()` 返回 1。前台解锁或收妥新分享后，原生发送 `qn-share-changed` 页面事件，页面可通过 `share.list` 查询。图片 URI 必须持有来源应用授予的读取权限，先限量读入再按文件内容校验。每张图片的源文件读取上限 16 MiB，压缩后共享图片总计 700 KiB、最多 20 张。文字最多 64 Ki UTF-16 字符。
+- 原生最多暂存 8 次分享，每次保留 10 分钟。页面处理一条后接着展示下一条，成功加入草稿或取消后使用 `share.remove` 删除。外部 Intent 不能指定对话或发送消息。分享的正文、地址和图片不进入连接日志。
 
 ## 界面语言
 
@@ -37,6 +45,18 @@
 
 回传给页面的 `error` 与事件流提示始终为中文，由页面用 `translateMessage` 翻译。新增或修改提示时同步 `packages/codex-client/src/i18n/android.en.ts`，带变量的提示登记 `{name}` 模板键。电脑网关返回的错误正文原样透传。
 
+## 对话通知
+
+原生桥提供同步的 `window.QnNative.notificationVersion()` 并返回 2。没有此方法时，网页只向原生层发送 `notifications.show {body}`。Android 通知和常驻任务摘要受手机对话通知开关控制。网页浏览器的 Web Push 沿用单独的配置。
+
+- `qn notify` 走已连接电脑的 `server.evt` 中的 `ui.notify`，不回放。应用内以纯文本展示标题与正文，后台在页面内存保留最近 32 条，回来后逐条查看。后台开启对话通知时只调用 `notifications.show {body}`，正文固定为「Agent 发来一条提醒，请打开应用查看」或对应译文，没有标题、去向和操作。手机网页不为此事件发送 Web Push。
+- `address` 为 `{desktopId,targetId,agent,threadId}`。终端使用 `{desktopId,targetId,projectId,termId,agent?,threadId?}`，只接回原终端，不从通知创建新进程。锁屏只显示固定提示和 Agent 名。路由存在应用内部的显式 Intent 中，系统通知使用不含原始标识的稳定标签。
+- `revision` 是每条提醒新分配的随机编号。原生层不持有请求内容。Android 12 起，`buttons` 为 `approval` 时提供允许和拒绝，为 `reply` 时使用 RemoteInput。按钮需要系统解锁。更早的版本只提供打开。只有非导出的 `ChatNotificationActivity` 接收操作，导出的主 Activity 不接收通知参数。
+- `operation` 可取 `open`、`accept`、`decline` 或 `reply`。只有手动回复带 `text`，最多 4096 个 UTF-16 字符。页面在启动、恢复和窗口获得焦点（`qn-notification-focus`）时读取内存队列。手机重新连接后可以恢复去向。冷启动、断线、请求变更、需要二次确认或无法核对时只打开对话。
+- 提交沿用手机审批、回答和消息发送队列。复用网关已允许的 `thread.attention.list` 和 `codex.status {agent,notifications:true}`。后者按需返回进程实例标识、序号上限、正在运行的对话、最近结束和待响应的事件序号。网关支持保留响应校验字段时返回 `guardedNotifications:true`。通知审批和同步回答经 `codex.send` 携带 `msg.qingcodeNotification {instance,seq}`，目标在消费请求前重新核对并剥离校验字段。未升级的组件只支持打开。
+- 核对非阻塞提问时，`codex.status` 额外携带 `notificationQuestion {threadId,id}`。仅当目标返回 `notifications.questionPending:true` 且对话里的问题内容仍一致、没有待发回答时，才走消息发送队列。
+- Android 无额外推送服务。应用进程被系统回收后不保证新通知送达。已经发出的通知可冷启动应用，旧操作不会自动提交。
+
 ## 方法
 
 | method | params | result |
@@ -46,8 +66,14 @@
 | `camera.request` | `{}` | `{granted:true}`；扫配对码前申请系统相机权限，已授权时直接返回。拒绝授权返回 `camera_denied`，设备没有相机返回 `camera_unavailable`。页面随后用 `getUserMedia` 打开相机并在本机识别，WebView 只放行本应用页面的视频采集。 |
 | `pair.pending` | `{}` | 读取并消费冷启动接到的配对链接。没有链接时返回 `null`。 |
 | `rpc` | `{host, port?, fp, token, method, params?, agent?}` | 透传电脑网关 `/rpc` 的 `result`；`token` 只放 `Authorization` 头。同时带本 WebView 的 `X-QingCode-Event-Client` 编号。`/rpc` 和 `/events` 请求都带 `X-QingCode-Device-Name`（百分号编码的机型），电脑据此更新已配对设备的名称 |
-| `events.open` | `{host, port?, fp, token}` | 字符串 stream id，例如 `"s1"`。成功回包先于该流的事件或断开回调。请求带与 `rpc` 相同的 `X-QingCode-Event-Client` 编号，网关只向这条流补发 `codex.attach` 回放；后台连接服务的流使用固定编号 `keepalive`，网关只向它发心跳。`rpc` 和事件流都接受 gzip 响应，由原生层解压 |
+| `preview.show` | `{host, port, fp, id, targetId, address}` | 使用网关签发的临时预览 ID 建立固定证书的 TLS 隧道。独立 WebView 仅预览 HTTP 开发服务，不注入原生桥。关闭时完成调用并释放监听 |
+| `preview.close` | `{id}` | 关闭匹配的预览窗口。过期调用不影响新窗口 |
+| `events.open` | `{host, port?, fp, token, linkRoute?}` | 字符串 stream id，例如 `"s1"`。传 `linkRoute:true` 且网关返回线路头时，改为 `{stream,route}`，其中 `route` 为 `lan` 或 `hub`。成功回包先于该流的事件或断开回调。请求带与 `rpc` 相同的 `X-QingCode-Event-Client` 编号，网关只向这条流补发 `codex.attach` 回放；后台连接服务的流使用固定编号 `keepalive`，网关只向它发心跳。`rpc` 和事件流都接受 gzip 响应，由原生层解压 |
 | `events.close` | `{stream}` | `{closed:true}`；`stream` 也接受 `{stream:"s1"}` |
+| `launch.openNormally` | `{}` | 在前台已解锁时退出安全模式并重新加载工作台，重新尝试恢复上一次对话 |
+| `share.list` | `{}` | 前台解锁后列出尚未过期的 `[{id,expiresAt,hasText,imageCount,issues}]`，保留入队顺序 |
+| `share.read` | `{id}` | 前台解锁后读取该条分享的 `{id,expiresAt,text,images}`，图片使用选图接口的 `{name,mime,dataUrl}`。已过期或移除返回 `null` |
+| `share.remove` | `{id}` | 从本机删除指定分享，返回该分享是否已不存在。前台解锁后调用 |
 | `hub.login` | `{code}` | `{endpoint}`；先通过证书指纹和设备列表检查登录码，再保存到本机 |
 | `hub.status` | `{}` | `{endpoint?}`；读取本机保存的登录状态 |
 | `hub.logout` | `{}` | `{}`；清除本机保存的登录信息 |
@@ -65,7 +91,10 @@
 | `battery.request` | `{}` | 在前台依次尝试打开电池优化豁免页、电池优化列表页、应用详情页，返回 `{opened:true}`；都不可用时报 `unsupported` |
 | `notifications.request` | `{}` | 主动启用对话通知时请求 Android 13 及以上的通知权限，返回 `true` 表示已处理请求。 |
 | `notifications.allowed` | `{}` | 返回系统和对话通知渠道是否允许通知，授权弹窗或系统设置返回后重新读取。 |
-| `notifications.show` | `{body}` | 发送本机对话状态通知，正文限 160 字符。返回是否已提交通知。 |
+| `notifications.show` | `{body,address?,revision?,buttons?}` | 发送本机对话状态通知，正文限 160 字符。同一地址替换上一条。仅传正文时保持旧行为。 |
+| `notifications.cancel` | `{address}` 或 `{all:true}` | 撤下一条对话通知，或在关闭通知开关时只清理对话通知。 |
+| `notifications.activity` | `{running,pending,address?}` | 连接服务常驻通知显示运行中与待处理的对话数量，优先打开一条待处理对话。两者为零时恢复连接文案。 |
+| `notifications.pending` | `{}` | 已解锁时取出下一次通知点按，返回 `{address,revision,operation,text?}`。无去向或未解锁时返回 `null`。 |
 | `screen.get` | `{}` | 本机屏幕常亮开关，默认 `false` |
 | `screen.set` | `{enabled}` | 保存并返回屏幕常亮开关。应用窗口可见时生效。 |
 | `appearance.systemTheme` | `{}` | 返回 Android 当前是否使用浅色主题。系统主题变化或应用回到前台时调用 `window.__qnSystemTheme(light)`。 |

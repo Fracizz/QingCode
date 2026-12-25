@@ -11,7 +11,10 @@ import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, can
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
+import { ChatSchedule } from '../features/schedule/ChatSchedule'
+import { isSamePath, toWorkspaceRoot } from '../features/explorer/treeModel'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
+import { stripAttachmentPlaceholders } from '../lib/attachments'
 import { useTurnStall } from '../lib/useTurnStall'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS, SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../lib/layout'
 import { threadKey, type ThreadSummary } from '../lib/threads'
@@ -21,6 +24,7 @@ import { chatTitle as savedChatTitle, sideChatQuestionTitle } from '../store/cha
 import { sidePromotionBlock } from '../store/codexState'
 import { supportsTemporarySideFork, usesPersistentSideFork } from '../store/codexSideChats'
 import { prefsFor, useModels } from '../store/models'
+import { useProjects } from '../store/projects'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
@@ -68,6 +72,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const sideAgent = side?.agent
   const attachmentContext = useMemo(() => sideTargetId ? { targetId: sideTargetId, cwd: sideCwd, agent: sideAgent } : undefined, [sideTargetId, sideCwd, sideAgent])
   const sideThreadId = side?.threadId ?? null
+  const scheduleProject = useProjects((state) => state.projects.find((project) => project.targetId === sideTargetId &&
+    project.trusted && !!sideCwd && isSamePath(toWorkspaceRoot(project.path), toWorkspaceRoot(sideCwd))))
   const sideError = side?.error
   const endSideChat = useCodex((s) => s.endSideChat)
   const send = useCodex((s) => s.send)
@@ -444,6 +450,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           trailing={<ChatContextUsage commands={commands} currentAgent={agent} currentThreadId={sideThreadId} compacting={compacting} view={view}
             rpc={opened ? rpc : undefined} />}
         />}>
+        {visible && side.forked && !side.expired && sideThreadId && targetState === 'ready' &&
+          <ChatSchedule key={chatKey ?? undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId}
+            project={scheduleProject ? { ...scheduleProject, targetName: targets.find(({ id }) => id === sideTargetId)?.name ?? '' } : undefined}
+            draft={stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={resolveAccessMode(agent, accessDefaults, accessMode)} />}
         {backgroundTasks && (
           <BackgroundTasksPanel state={backgroundTasks} compact contentWidthClassName={contentWidthClassName} />
         )}

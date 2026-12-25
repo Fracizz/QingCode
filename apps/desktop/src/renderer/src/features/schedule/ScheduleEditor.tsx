@@ -37,6 +37,22 @@ function projectOption(project: ScheduleProject) {
 
 const KINDS: readonly ScheduleKind[] = ['prompt', 'warmup', 'resetCredit']
 
+type ChatSend = {
+  threadId: string
+  title?: string
+  agent: AgentKind
+  prompt?: string
+  skills?: ScheduleSkill[]
+  model?: string | null
+  effort?: string | null
+  access?: ScheduleAccessMode
+}
+
+function today() {
+  const at = new Date()
+  return [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((part) => String(part).padStart(2, '0')).join('-')
+}
+
 /** 表单分组：标题说明这一组决定什么，组间用分隔线隔开。 */
 function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId()
@@ -59,18 +75,20 @@ function Hint({ warn, children }: { warn?: boolean; children: ReactNode }) {
   return <p className={`text-ui-sm leading-5 ${warn ? 'text-qn-warn' : 'text-qn-muted'}`}>{children}</p>
 }
 
-export function ScheduleEditor({ task, projects, initialProject, onClose, onSave }: {
+export function ScheduleEditor({ task, projects, initialProject, chatSend, onClose, onSave }: {
   task?: ScheduleSummary
   projects: readonly ScheduleProject[]
   initialProject?: ScheduleProject
+  chatSend?: ChatSend
   onClose: () => void
   onSave: (project: ScheduleProject, input: ScheduleInput) => Promise<void>
 }) {
-  const [name, setName] = useState(task?.name ?? '')
+  const fixedChat = chatSend ?? (task?.chatSend && task.threadId ? { threadId: task.threadId, agent: task.agent } : undefined)
+  const [name, setName] = useState(task?.name ?? (fixedChat ? t('定时发送') : ''))
   // 预热任务存的是固定提示词，切回提示词任务时不该把它带进输入框。
   const [prompt, setPrompt] = useState(() => task?.kind && task.kind !== 'prompt'
-    ? '' : formatScheduleSkillTokens(task?.prompt ?? '', task?.skills, '/'))
-  const [pickedSkills, setPickedSkills] = useState<ScheduleSkill[]>(task?.skills ?? [])
+    ? '' : formatScheduleSkillTokens(task?.prompt ?? chatSend?.prompt ?? '', task?.skills ?? chatSend?.skills, '/'))
+  const [pickedSkills, setPickedSkills] = useState<ScheduleSkill[]>(task?.skills ?? chatSend?.skills ?? [])
   const [projectId, setProjectId] = useState(initialProject?.trusted ? initialProject.id : '')
   const project = projects.find(({ id }) => id === projectId)
   const targetId = project?.targetId ?? ''
@@ -84,11 +102,12 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     .filter((item) => scheduleKinds(item).includes(value))
     .map((item) => ({ value: item, label: AGENTS[item], icon: <AgentIcon agent={item} size={14} />, disabled: settings?.[item]?.enabled === false }))
   const agents = agentsFor(kind)
-  const [agent, setAgent] = useState<AgentKind>(task?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
+  const [agent, setAgent] = useState<AgentKind>(task?.agent ?? fixedChat?.agent ?? agents.find((item) => !item.disabled)?.value ?? 'codex')
+  const [onceSupported, setOnceSupported] = useState(task?.cadence?.frequency === 'once' || !!chatSend)
   const [resetCreditAcknowledged, setResetCreditAcknowledged] = useState(false)
   const knownSkills = useScheduleSkills(targetId, agent, cwd)?.items
-  const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId ? 'continue' : 'new')
-  const [threadId, setThreadId] = useState(task?.threadId ?? '')
+  const [conversationMode, setConversationMode] = useState<'new' | 'continue'>(task?.threadId || fixedChat ? 'continue' : 'new')
+  const [threadId, setThreadId] = useState(task?.threadId ?? fixedChat?.threadId ?? '')
   const threadList = useCodex((state) => threadListFor(state, targetId, cwd))
   const refreshThreads = useCodex((state) => state.refreshThreads)
   const threadPrefs = useThreadPrefs((state) => state.byTarget[targetId])
@@ -96,11 +115,11 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const threads = continuing ? applyThreadPrefs(threadList?.threads ?? [], threadPrefs, project?.id)
     .filter((thread) => thread.agent === agent && isSamePath(toWorkspaceRoot(cwd), toWorkspaceRoot(thread.cwd))) : []
   const selectedThread = threads.find((thread) => thread.id === threadId)
-  const [enabled, setEnabled] = useState(task?.enabled ?? false)
+  const [enabled, setEnabled] = useState(task?.enabled ?? !!fixedChat)
   const [piAcknowledged, setPiAcknowledged] = useState(false)
-  const [model, setModel] = useState(task?.model ?? '')
-  const [effort, setEffort] = useState(task?.effort ?? '')
-  const [accessChoice, setAccessChoice] = useState<ScheduleAccessMode | null>(task?.access ?? null)
+  const [model, setModel] = useState(task ? task.model ?? '' : chatSend?.model ?? '')
+  const [effort, setEffort] = useState(task ? task.effort ?? '' : chatSend?.effort ?? '')
+  const [accessChoice, setAccessChoice] = useState<ScheduleAccessMode | null>(task?.access ?? chatSend?.access ?? null)
   const [fullAccessAcknowledged, setFullAccessAcknowledged] = useState(false)
   const { models, loading: modelsLoading } = useScheduleModels(targetId, agent)
   // 已保存但目标上已不存在的模型也要显示，避免编辑时被悄悄换掉。
@@ -111,12 +130,15 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   // 切换 Agent 后沿用仍然支持的档位，否则回到该 Agent 的默认档位。
   const access = accessChoice && accessModes.includes(accessChoice) ? accessChoice : defaultScheduleAccess(agent)
   const [baseCadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
-    frequency: 'weekdays', time: '09:00', timeZone: systemTimeZone(), weekday: 1,
+    frequency: fixedChat ? 'once' : 'weekdays', time: fixedChat ? '' : '09:00', timeZone: systemTimeZone(), weekday: 1,
+    date: today(),
   })
   // 间隔只用于预热。新建时默认与五小时窗口衔接，已有的单次预热任务保持原样。
   const [intervalHours, setIntervalHours] = useState(task?.kind === 'warmup' ? task.cadence?.intervalHours ?? 0 : 5)
   const cadence = useMemo<ScheduleCadence>(() => ({
-    ...baseCadence, intervalHours: kind === 'warmup' && intervalHours ? intervalHours : undefined,
+    ...baseCadence,
+    frequency: kind !== 'prompt' && baseCadence.frequency === 'once' ? 'weekdays' : baseCadence.frequency,
+    intervalHours: kind === 'warmup' && intervalHours ? intervalHours : undefined,
   }), [baseCadence, kind, intervalHours])
   // 四百多个时区的偏移要逐个计算，打开下拉时才生成。
   const [timeZones, setTimeZones] = useState<SearchSelectOption[]>([])
@@ -125,7 +147,9 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const validTime = scheduleTimeFormat.test(cadence.time)
-  const previewReady = !resetCredit && !!targetId && validTime && !!cadence.timeZone
+  const once = cadence.frequency === 'once'
+  const validDate = !!cadence.date && /^\d{4}-\d{2}-\d{2}$/.test(cadence.date)
+  const previewReady = !resetCredit && !!targetId && validTime && !!cadence.timeZone && (!once || validDate)
 
   function changeAgent(value: AgentKind): void {
     setAgent(value); setThreadId(''); setPickedSkills([]); setModel(''); setEffort('')
@@ -148,11 +172,13 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
     if (agent === 'pi' && !piAcknowledged) return t('请确认 Pi 的工具执行权限')
     if (custom && access === 'fullAccess' && !fullAccessAcknowledged) return t('请确认定时任务使用完全访问')
     if (resetCredit) return resetCreditAcknowledged ? '' : t('请确认在重置卡过期前自动使用')
-    if (custom && continuing && !selectedThread) return t('请选择此 Agent 的已有对话')
+    if (custom && continuing && !selectedThread && !fixedChat) return t('请选择此 Agent 的已有对话')
     if (custom && !prompt.trim()) return t('请填写每次运行时要发送的提示词。')
     if (!cadence.time) return t('请填写运行时间。')
     if (!validTime) return t('请以 HH:MM 格式填写运行时间。')
     if (!cadence.timeZone) return t('请填写时区。')
+    if (once && !validDate) return t('请以 YYYY-MM-DD 格式填写运行日期。')
+    if (once && !preview.length && !previewError) return t('正在核对运行时间…')
     return previewError
   }
   const blocker = saveBlocker()
@@ -160,10 +186,20 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const feedbackFailed = !saving && !!feedback && feedback === (blocker ? previewError : error)
 
   useEffect(() => {
-    if (continuing && targetId && cwd && !threadListFor(useCodex.getState(), targetId, cwd)?.loading) {
+    if (!fixedChat && continuing && targetId && cwd && !threadListFor(useCodex.getState(), targetId, cwd)?.loading) {
       void refreshThreads({ targetId, cwd })
     }
-  }, [continuing, refreshThreads, targetId, cwd])
+  }, [!!fixedChat, continuing, refreshThreads, targetId, cwd])
+
+  useEffect(() => {
+    if (!targetId || fixedChat || task?.cadence?.frequency === 'once') return
+    let disposed = false
+    setOnceSupported(false)
+    void scheduleCall(targetId, 'schedule.capabilities', {}).then((features) => {
+      if (!disposed) setOnceSupported(features?.once === true)
+    }, () => undefined)
+    return () => { disposed = true }
+  }, [targetId, !!fixedChat, task?.cadence?.frequency])
 
   useEffect(() => {
     if (!previewReady) {
@@ -201,7 +237,8 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
         threadId: custom && continuing ? threadId : null,
         // 手输的已知技能也随任务保存，同名时以已选技能的路径为准。
         skills: custom ? scheduleSkillsInPrompt(prompt, [...(knownSkills ?? []), ...pickedSkills]) : [],
-        enabled, access,
+        enabled: chatSend ? true : enabled, access,
+        ...(fixedChat ? { chatSend: true } : {}),
         model: custom && model ? model : null, effort: custom && model && effort ? effort : null,
         piAcknowledged, fullAccessAcknowledged,
         ...(resetCredit ? { resetCreditAcknowledged } : { cadence }),
@@ -215,7 +252,7 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
   const projectOptions = useMemo(() => projects.map(projectOption), [projects])
   const weekdays = Array.from({ length: 7 }, (_, day) => ({ value: String(day), label: weekdayName(day, 'long') }))
 
-  return <Modal title={task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose} width="max-w-xl"
+  return <Modal title={fixedChat ? t('定时发送') : task ? t('编辑定时任务') : t('新建定时任务')} onClose={saving ? undefined : onClose} width="max-w-xl"
     description={resetCredit ? t('不用设置运行时间，目标机按重置卡的过期时间处理。') : t('每次运行都会消耗你的 Agent 额度。')}
     footer={<div className="flex items-center gap-3">
       <p id="qn-schedule-feedback" role="status"
@@ -229,12 +266,12 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
       </div>
     </div>}>
     <form id="qn-schedule-form" className="space-y-4" onSubmit={(event) => { void submit(event) }}>
-      <Field name={t('任务类型')}>
+      {!fixedChat && <Field name={t('任务类型')}>
         <Segmented ariaLabel={t('任务类型')} value={kind} className="grid w-full"
           options={KINDS.map((value) => ({ value, label: kindLabels[value] }))} onChange={changeKind} />
         <Hint>{kindHint(agent, kind)}</Hint>
-      </Field>
-      <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-3">
+      </Field>}
+      {!fixedChat && <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-3">
         <label className="block min-w-0 space-y-1">
           <FieldName required>{t('任务名称')}</FieldName>
           <input className="qn-input w-full" value={name} maxLength={120} required placeholder={t('例如：每日代码审查')}
@@ -250,17 +287,18 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
           {accessModes.length === 0 && <Hint warn>{t('Pi 没有逐次审批，工具按 Pi 自身配置执行。')}</Hint>}
           {settings?.[agent]?.enabled === false && <Hint warn>{t('目标中的 Agent 已停用')}</Hint>}
         </div>}
-      </div>
-      <Field name={t('项目')} required>
+      </div>}
+      {!fixedChat && <Field name={t('项目')} required>
         <SearchSelect label={t('项目')} value={project?.id ?? ''} options={projectOptions}
           searchLabel={t('搜索项目名称或路径')} searchPlaceholder={t('搜索项目名称或路径')} emptyText={t('没有匹配的项目')}
           placeholder={t('选择已信任的项目')} disabled={!!task || saving}
           onValueChange={(value) => {
             setProjectId(value); setThreadId(''); setPickedSkills([]); setPiAcknowledged(false); setResetCreditAcknowledged(false)
+            if (baseCadence.frequency === 'once') setCadence({ ...baseCadence, frequency: 'weekdays' })
             setPreview([]); setPreviewError('')
           }} />
         {resetCredit && <Hint>{t('重置卡属于目标机上的 Codex 账号，项目只用来确定目标机和归类任务。')}</Hint>}
-      </Field>
+      </Field>}
       {custom && <Section title={t('运行内容')}>
         <SchedulePrompt key={JSON.stringify([targetId, cwd, agent])} agent={agent} targetId={targetId} cwd={cwd}
           value={prompt} disabled={saving} skillPickerDisabled={settings?.[agent]?.enabled === false} onChange={setPrompt}
@@ -294,11 +332,11 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
               ]}
               onValueChange={setEffort} />
           </Field>
-          <Field name={t('对话方式')}>
+          {!fixedChat && <Field name={t('对话方式')}>
             <Select aria-label={t('对话方式')} value={conversationMode} className="w-full"
               options={[{ value: 'new', label: t('每次新建对话') }, { value: 'continue', label: t('继续已有对话') }]}
               onValueChange={(value) => setConversationMode(value === 'continue' ? 'continue' : 'new')} />
-          </Field>
+          </Field>}
           {accessModes.length > 0 && <Field name={t('权限')}>
             <Select aria-label={t('权限')} value={access} className="w-full"
               options={accessModes.map((mode) => ({
@@ -309,7 +347,8 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
               onValueChange={(value) => { setAccessChoice(value as ScheduleAccessMode); setFullAccessAcknowledged(false) }} />
           </Field>}
         </div>
-        {continuing && project && <Field name={t('选择对话')} required>
+        {fixedChat && chatSend?.title && <Hint>{t('将发送到 {thread}', { thread: chatSend.title })}</Hint>}
+        {!fixedChat && continuing && project && <Field name={t('选择对话')} required>
           <Select aria-label={t('选择对话')} value={selectedThread?.id ?? ''} onValueChange={setThreadId}
             className="w-full" placeholder={t('选择当前项目的对话')} disabled={!threads.length}
             options={threads.map((thread) => ({
@@ -332,18 +371,23 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
       </Section>}
       {!resetCredit && <Section title={t('时间安排')}>
         <div className={`grid gap-3 ${cadence.frequency === 'weekly' ? 'grid-cols-3' : 'grid-cols-2'}`}>
-          <Field name={t('频率')}>
+          {!fixedChat && <Field name={t('频率')}>
             <Select aria-label={t('频率')} value={cadence.frequency} className="w-full"
               options={[
                 { value: 'daily', label: t('每天') }, { value: 'weekdays', label: t('工作日') }, { value: 'weekly', label: t('每周') },
+                ...(custom && onceSupported ? [{ value: 'once', label: t('只运行一次') }] : []),
               ]}
-              onValueChange={(value) => setCadence({ ...cadence, frequency: value as ScheduleCadence['frequency'], weekday: cadence.weekday ?? 1 })} />
-          </Field>
+              onValueChange={(value) => { setPreview([]); setCadence({ ...cadence, frequency: value as ScheduleCadence['frequency'], weekday: cadence.weekday ?? 1, date: cadence.date || today() }) }} />
+          </Field>}
+          {once && <Field name={t('运行日期')} required>
+            <input aria-label={t('运行日期')} value={cadence.date ?? ''} placeholder="YYYY-MM-DD" maxLength={10}
+              className="qn-input w-full" onChange={(event) => { setPreview([]); setCadence({ ...cadence, date: event.target.value }) }} />
+          </Field>}
           {cadence.frequency === 'weekly' && <Field name={t('星期')}>
             <Select aria-label={t('星期')} value={String(cadence.weekday ?? 1)} className="w-full"
               options={weekdays} onValueChange={(day) => setCadence({ ...cadence, weekday: Number(day) })} />
           </Field>}
-          <ScheduleTimeField value={cadence.time} onChange={(time) => setCadence({ ...cadence, time })} />
+          <ScheduleTimeField value={cadence.time} onChange={(time) => { if (once) setPreview([]); setCadence({ ...cadence, time }) }} />
         </div>
         {kind === 'warmup' && <Field name={t('当天重复')}>
           <Select aria-label={t('当天重复')} value={String(intervalHours)} className="w-full"
@@ -363,18 +407,19 @@ export function ScheduleEditor({ task, projects, initialProject, onClose, onSave
             onValueChange={(timeZone) => { setPreview([]); setCadence({ ...cadence, timeZone }) }} />
         </Field>
         {preview.length > 0 && <InfoBlock>
-          {t('接下来三次运行')}
+          {once ? t('预计发送时间') : t('接下来三次运行')}
           <span className="ml-2 text-qn-text tabular-nums">{preview.map((at) => describeTime(at, cadence.timeZone)).join(' · ')}</span>
         </InfoBlock>}
+        {once && <Hint>{t('目标离线或对话有待处理事项时，恢复空闲后补发。最多等待 12 小时。')}</Hint>}
       </Section>}
-      <div className="space-y-3 border-t border-qn-border pt-4">
+      {!chatSend && <div className="space-y-3 border-t border-qn-border pt-4">
         {resetCredit && <Checkbox checked={resetCreditAcknowledged} onChange={setResetCreditAcknowledged}>
           {t('我确认目标机可以在无人值守时动用我账号里的重置卡')}
         </Checkbox>}
         <SwitchField checked={enabled} onChange={setEnabled}
           label={resetCredit ? t('启用后，目标机将在重置卡过期前自动使用')
             : kind === 'warmup' ? t('启用后，目标机将按时预热额度') : t('启用后，目标机将自动发送这段提示词')} />
-      </div>
+      </div>}
     </form>
   </Modal>
 }

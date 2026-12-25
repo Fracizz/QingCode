@@ -11,6 +11,8 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.os.IBinder;
 
+import org.json.JSONObject;
+
 import java.io.InputStream;
 import java.net.URL;
 import java.util.concurrent.Executors;
@@ -43,6 +45,18 @@ public final class DesktopConnectionService extends Service {
 
   private static DesktopConnectionService active;
   private static Endpoint endpoint;
+  private static int runningCount;
+  private static int pendingCount;
+  private static JSONObject destination;
+
+  static void updateActivity(int running, int pending, JSONObject address) {
+    synchronized (LOCK) {
+      runningCount = running;
+      pendingCount = pending;
+      destination = address;
+      if (active != null) active.showNotification();
+    }
+  }
   private static boolean background;
   private static boolean bridgeStream;
   private final ScheduledExecutorService worker = Executors.newScheduledThreadPool(2);
@@ -213,11 +227,18 @@ public final class DesktopConnectionService extends Service {
 
   private void showNotification() {
     createChannel(this, getSystemService(NotificationManager.class));
-    PendingIntent openApp = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
-      PendingIntent.FLAG_IMMUTABLE);
+    PendingIntent openApp;
+    String title;
+    synchronized (LOCK) {
+      openApp = ChatNotificationActivity.open(this, destination);
+      title = runningCount + pendingCount > 0
+        ? String.format(NativeLocale.string(this, R.string.chat_activity), runningCount, pendingCount)
+        : NativeLocale.string(this, R.string.desktop_connection_title);
+    }
     Notification notification = new Notification.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_connection_notification)
-      .setContentTitle(NativeLocale.string(this, R.string.desktop_connection_title))
+      .setContentTitle(title)
+      .setOnlyAlertOnce(true)
       .setContentIntent(openApp)
       .setOngoing(true)
       .setShowWhen(false)

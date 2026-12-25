@@ -294,7 +294,23 @@ it('首轮重发无法写入映射时保留原对话，不通知客户端清空�
   }
 })
 
+it('Claude SDK 普通发送前保存快照并绑定用户消息 UUID', async () => {
+  const bind = vi.fn(async (_id: string) => {})
+  const prepare = vi.fn(async () => ({ bind }))
+  const h = harness({ checkpoints: { prepare } })
+  try {
+    await h.bridge.open({})
+    const { result } = await call(h, 'start', 'thread/start', { cwd: '/work' })
+    const threadId = (result as { thread: { id: string } }).thread.id
+    const uuid = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    await call(h, 'send', 'turn/start', { threadId, clientUserMessageId: uuid, input: [{ type: 'text', text: '你好' }] })
+    expect(prepare).toHaveBeenCalledWith({ agent: 'claude', cwd: '/work', threadId })
+    expect(bind).toHaveBeenCalledWith(uuid)
+  } finally { h.bridge.shutdown() }
+})
+
 function harness(options: {
+  checkpoints?: AgentHostHub['checkpoints']
   failResolve?: boolean
   version?: string
   loadSdk?: boolean
@@ -323,6 +339,7 @@ function harness(options: {
     broadcastEvt: (name, payload) => events.push({ name, payload }),
     log: () => {},
     lostTurn: options.lostTurn,
+    checkpoints: options.checkpoints,
   }
   const oldSession = { sessionId: 'old-1', summary: '历史对话', cwd: '/work', lastModified: 1_700_000_000_000 }
   const deps: ClaudeDeps = {
@@ -2669,6 +2686,91 @@ describe('Claude 会话空闲状态', () => {
       query.emit(idle)
       await until(() => h.bridge.activeTurns === 0)
       expect(notes('turn/started')).toHaveLength(1)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+})
+
+describe('Claude 进程内唤醒保活', () => {
+  function schedule(query: FakeQuery) {
+    query.emit({ type: 'assistant', message: { content: [
+      { type: 'tool_use', id: 'wake', name: 'ScheduleWakeup', input: { delaySeconds: 2400 } },
+    ] } })
+    query.emit({ type: 'user', tool_use_result: { scheduledFor: Date.now() + 2400_000 }, message: {
+      content: [{ type: 'tool_result', tool_use_id: 'wake', content: 'ok' }],
+    } })
+  }
+
+  it('空闲计时不会关闭 CLI，重连可见，触发后的轮次结束再回收', async () => {
+    const h = harness({ idleTimeoutMs: 40 })
+    try {
+      const { query, threadId, notes } = await startedTurn(h)
+      schedule(query)
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => h.bridge.activeTurns === 0)
+      await sleep(85)
+      expect(query.closed).toBe(false)
+      expect(h.bridge.hasScheduledWork).toBe(true)
+      expect(h.bridge.backgroundTaskSnapshot().params.threads).toMatchObject([{ threadId, tasks: [],
+        wakeup: { id: expect.stringMatching(/^wake-/), count: 1, nextAt: expect.any(Number) } }])
+      const submit = query.options!.hooks!.UserPromptSubmit![0]!.hooks.at(-1)!
+      await submit({ hook_event_name: 'UserPromptSubmit', session_id: threadId, transcript_path: '', cwd: '/work',
+        source: 'loop_wakeup', prompt: '' }, undefined, { signal: new AbortController().signal })
+      expect(h.bridge.hasScheduledWork).toBe(false)
+      expect(h.bridge.activeTurns).toBe(1)
+      expect(notes('turn/started')).toHaveLength(2)
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => query.closed)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('40 分钟单次唤醒未发生时预留 10 分钟，再完整等待 30 分钟才关闭', async () => {
+    const minute = 60_000
+    const h = harness({ idleTimeoutMs: 30 * minute })
+    try {
+      const { query } = await startedTurn(h)
+      vi.useFakeTimers()
+      schedule(query)
+      query.emit({ type: 'result', subtype: 'success' })
+      await vi.advanceTimersByTimeAsync(50 * minute - 1)
+      expect(h.bridge.hasScheduledWork).toBe(true)
+      expect(query.closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.bridge.hasScheduledWork).toBe(false)
+      await vi.advanceTimersByTimeAsync(30 * minute - 1)
+      expect(query.closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(query.closed).toBe(true)
+    } finally {
+      h.bridge.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['stop', 'interrupt', 'exit'])('停止等待、用户中断与 CLI 退出后移除状态（%s）', async (mode) => {
+    const h = harness()
+    try {
+      const { query, threadId, turnId } = await startedTurn(h)
+      schedule(query)
+      await until(() => h.bridge.hasScheduledWork)
+      if (mode === 'stop') {
+        const taskId = h.bridge.backgroundTaskSnapshot().params.threads[0]!.wakeup!.id
+        const stop = (id: string) => call(h, id, 'qingcode/backgroundTasks/stop', { threadId, taskId })
+        expect((await stop('busy')).error?.code).toBe(-32602)
+        query.emit({ type: 'result', subtype: 'success' })
+        await until(() => h.bridge.activeTurns === 0)
+        expect((await stop('now')).result).toEqual({})
+        expect(query.closed).toBe(true)
+        expect((await stop('stale')).error?.code).toBe(-32602)
+      } else if (mode === 'interrupt') {
+        query.interrupt = async () => query.emit({ type: 'result', subtype: 'error_during_execution' })
+        expect((await call(h, 'interrupt', 'turn/interrupt', { threadId, turnId })).result).toEqual({})
+      } else query.messages.close()
+      await until(() => !h.bridge.hasScheduledWork)
+      expect(h.bridge.backgroundTaskSnapshot().params.threads).toEqual([])
     } finally {
       h.bridge.shutdown()
     }

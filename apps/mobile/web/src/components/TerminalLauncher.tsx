@@ -1,6 +1,7 @@
 import { t } from '@qn/codex-client'
 import { lazy, Suspense, useCallback, useEffect } from 'react'
 import { useApp } from '../store'
+import { useTerminalShareReceiver } from '../shareDraft'
 import {
   closeTerminalLaunch, reportTerminalLaunchSending, TerminalLaunchSending, useTerminalLaunch,
   type SendingTerminal, type TerminalLaunchRequest,
@@ -35,6 +36,7 @@ export function TerminalLauncher() {
 
 function LaunchPage({ request, background }: { request: TerminalLaunchRequest; background: boolean }) {
   const { project, id } = request
+  const share = useTerminalShareReceiver((state) => state.requestId === id)
   const report = useCallback((token: SendingTerminal, busy: boolean) => reportTerminalLaunchSending(id, token, busy), [id])
   return (
     <Dialog title={t('终端 · {name}', { name: project.name })} placement="full" className="qn-terminal-page" hideHeader
@@ -44,7 +46,7 @@ function LaunchPage({ request, background }: { request: TerminalLaunchRequest; b
           ? <LaunchWait text={t('新建等待中')} since={request.startedAt ?? Date.now()} onBack={closeTerminalLaunch} />
           : <Loading text={t('正在加载终端…')} />}>
           <TerminalPanel key={`${request.desktopId}:${project.id}:${id}`} project={project} launch={request.launch} opening={request.opening} focus={request.focus}
-            background={background} startedAt={request.startedAt} onClosePage={closeTerminalLaunch} />
+            background={background} startedAt={request.startedAt} onClosePage={closeTerminalLaunch} shareRequest={share ? request : undefined} />
         </Suspense>
       </TerminalLaunchSending.Provider>
     </Dialog>

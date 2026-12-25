@@ -249,6 +249,24 @@ it('手机反复断线时电脑继续代发，重进对话补齐记录并移除�
     expect(queue()).toEqual([])
 
     await vi.advanceTimersByTimeAsync(1000)
+    await expect(advance(state().send('慢速待停止'))).resolves.toBe(true)
+    const queuedText = '/project-check all'
+    await expect(advance(state().send(queuedText))).resolves.toBe(true)
+    await advance(state().interrupt())
+    await expect(advance(state().send('中断后慢速新一轮'), 450)).resolves.toBe(true)
+    const activeTurn = view()?.activeTurnId
+    expect(activeTurn).toBeTruthy()
+    expect(queue()[0]?.error).toContain('队列已暂停')
+    await advance(state().retryQueuedSend(), 450)
+    expect(view()?.activeTurnId).toBe(activeTurn)
+    expect(queue()[0]?.error).toBeUndefined()
+    expect(queue()[0]?.relayAccepted).toBe(true)
+    expect(sent).not.toContain(queuedText)
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(sent.filter((text) => text === queuedText)).toHaveLength(1)
+    expect(turnStarts(queuedText)).toHaveLength(0)
+    expect(queue()).toEqual([])
+
     archived = true
     await expect(advance(state().send('归档后待发的消息'))).resolves.toBe(true)
     expect(queue()[0]).toMatchObject({ relayAccepted: true, error: archivedError.message })

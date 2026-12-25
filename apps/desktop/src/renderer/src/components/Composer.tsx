@@ -1,4 +1,5 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
+import { useStopSendGuard } from '../features/composer/useStopSendGuard'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
 import { ArrowUp, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
@@ -240,6 +241,7 @@ export function Composer({
   const continuing = !!continueAction && !busy && !canSend && !value.trim() && !hasAttachments &&
     annotationCount === 0 && !slash?.skills.length
   const sendEnabled = continuing ? !continueAction.disabled : canSend
+  const stopGuard = useStopSendGuard(JSON.stringify([targetId, agent, threadId, sideScope?.key]), running, stopInPrimarySlot)
   const sendButton = (
     <button
       type="button"
@@ -251,7 +253,10 @@ export function Composer({
       disabled={!sendEnabled}
       aria-label={busy ? primary.label : continuing ? t('继续') : t('发送')}
       aria-haspopup={hasSendMenu ? 'menu' : undefined}
-      onClick={() => continuing ? continueAction.onClick() : submit()}
+      onPointerDown={stopGuard.pointerDown}
+      onClick={(event) => {
+        if (!stopGuard.ignore(event)) return continuing ? continueAction.onClick() : submit()
+      }}
     >
       {continuing ? <Play size={16} strokeWidth={2.2} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.2} aria-hidden />}
       {busy && <span>{primary.label}</span>}
@@ -554,7 +559,7 @@ export function Composer({
                   )}
                   aria-busy={interrupting}
                   disabled={interrupting || (terminalScope && !terminalScope.canStop)}
-                  onClick={() => void stopTurn()}
+                  onClick={() => { stopGuard.markStop(); void stopTurn() }}
                 >
                   {interrupting ? <LoadingIcon size={14} className="text-current" /> :
                     <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />}

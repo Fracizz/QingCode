@@ -91,6 +91,13 @@ it('引导不可用时消息转入排队，打断失败时留在队首，结果�
       ['被拒绝的补充', '队列已暂停'], ['打断修正', '打断未成功，消息已保留在队列'],
     ])
     expect(view()?.status).toBe('running')
+    methods.length = 0
+    await advance(state().retryQueuedSend(), 60)
+    expect(methods).toEqual([])
+    expect(queue()[0]?.error).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(methods).toEqual(['turn/start'])
+    expect(queue()).toMatchObject([{ text: '打断修正', error: '打断未成功，消息已保留在队列' }])
   } finally {
     controller.stop()
     await advance(state().removeConnection(conn.id), 90)

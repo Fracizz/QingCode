@@ -1,5 +1,5 @@
 // 同一台电脑可能既单独配对、又在账户里。这里把它们合成一台设备，并决定走哪条连接。
-import { translateMessage } from '@qn/codex-client'
+import { t } from '@qn/codex-client'
 import { useMemo } from 'react'
 import { connectionName } from './names'
 import { useApp, type AppState } from './store'
@@ -57,7 +57,7 @@ export function useDisplayTargets(source: 'live' | 'cached' | 'available' = 'liv
     const local = targets.find((target) => target.kind === 'local')
     if (!local || local.name === name) return targets
     // 普通配对连接可能只保存了旧机器名，优先采用电脑刚返回的设备名。
-    if (!conn.accountNode && !conn.linkedNode && name === conn.desktopName && local.name !== translateMessage('本机')) return targets
+    if (!conn.accountNode && !conn.linkedNode && name === conn.desktopName && local.name !== t('本机')) return targets
     return targets.map((target) => target === local ? { ...target, name: connectionName(name) } : target)
   }, [targets, conn])
 }

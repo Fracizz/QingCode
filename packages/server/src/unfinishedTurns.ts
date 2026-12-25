@@ -80,6 +80,11 @@ export class UnfinishedTurns {
     return turn?.lost ? turn : undefined
   }
 
+  isActive(agent: AgentKind, threadId: string): boolean {
+    const turn = this.turns.get(keyOf(agent, threadId))
+    return !!turn && !turn.lost
+  }
+
   observe(agent: AgentKind, msg: Record<string, unknown>): void {
     const { method, params } = msg
     if (typeof method !== 'string' || !isRecord(params)) return

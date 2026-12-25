@@ -8,6 +8,7 @@ import { browserBuild } from './browserGateway'
 import { useConnectionWarning } from './calmWarning'
 import { callDevice } from './client'
 import { AccountInviteDialog } from './components/AccountMachines'
+import { AndroidShareTarget } from './components/AndroidShareTarget'
 import { AppUpdateDialog } from './components/AppUpdateDialog'
 import { ConnectionFormPage, ConnectionsPage } from './components/ConnectionPages'
 import { InkBloom } from './components/InkBloom'
@@ -17,7 +18,8 @@ import { WorkspaceHome, WorkspaceNav } from './components/WorkspaceHome'
 import { Loading, Note } from './components/ui'
 import { parsePairingLink } from './link'
 import { useMobileAppearance } from './mobilePreferences'
-import { getWindowNativePort } from './native'
+import { startNotificationNavigation } from './notificationNavigation'
+import { getWindowNativePort, inLaunchSafeMode } from './native'
 import { useApp } from './store'
 import { closeTopSheet, startWorkspaceObserver, useWorkspace } from './workspace'
 
@@ -84,6 +86,8 @@ export function App() {
     }
   }, [init])
 
+  useEffect(startNotificationNavigation, [])
+
   useEffect(() => {
     if (!getWindowNativePort()) return
     let disposed = false
@@ -145,6 +149,12 @@ export function App() {
     <div className="qn-app" data-grouped={page !== 'chat' || undefined}>
       {/* 背景挂在页面外层，页面切换动画不会带着它一起滑动。 */}
       {showConnections && <InkBloom />}
+      {!booting && inLaunchSafeMode() && page !== 'chat' && (
+        <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3" role="status">
+          <Note message={t('连续两次启动未完成，已在安全模式下打开工作台。')} tone="warn" actionLabel={t('照常打开')}
+            onAction={() => void callDevice('launch.openNormally').catch(() => undefined)} />
+        </div>
+      )}
       {connectionWarning && page !== 'form' && (
         <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3" role="status">
           <Note message={connectionWarning} tone={versionWarning ? 'error' : 'warn'} actionLabel={t('立即重连')}
@@ -169,6 +179,7 @@ export function App() {
         {fileViewerOpen && <Suspense fallback={null}><FileViewer /></Suspense>}
       </>}
       <TerminalLauncher />
+      <AndroidShareTarget />
       <Toaster />
       {!booting && <AccountInviteDialog />}
       <AppUpdateDialog ready={!booting} />

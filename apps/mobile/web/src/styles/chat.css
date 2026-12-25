@@ -298,6 +298,11 @@
   margin-left: 16px;
 }
 
+/* 对话内输出已限制在 200 行，离屏时沿用上次高度，保留纯文本复制和差异批注节点。 */
+.qn-chat-surface :is(.qn-diff-preview, .qn-command-output) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 8lh;
+}
 .qn-command-output { max-height: min(24rem, 48dvh); }
 /* 展开的长通知、后台任务结果与本轮改动汇总限高滚动，避免一条内容占满几屏。 */
 .qn-limit-body { max-height: min(18rem, 36dvh); overflow-y: auto; }

@@ -105,6 +105,7 @@ it('按目标机选择后自动检测，Agent 行可折叠，只有确认后才�
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('WinDev')
     expect(dialog.textContent).toContain('Claude')
+    expect(dialog.textContent).toContain('定时唤醒和循环将丢失')
     expect(call).not.toHaveBeenCalled()
     await act(() => button(dialog, '强制重启').click())
     expect(call).toHaveBeenCalledExactlyOnceWith('server.req', {

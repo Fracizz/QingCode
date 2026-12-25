@@ -1,7 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { t, threadTools, toolsKey } from '@qn/codex-client'
+import { useSyncExternalStore, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
-import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
 import { HelpMenu } from '../../features/help/HelpMenu'
 import { attentionCount } from '../../features/schedule/scheduleApi'
@@ -206,6 +206,8 @@ export function Sidebar({
   const [version, setVersion] = useState('')
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
+  const tools = useSyncExternalStore(threadTools.subscribe, threadTools.get)
+  const contentEnabled = shown.some(({ id }) => tools[toolsKey(null, id)]?.search)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchScope, setSearchScope] = useState<WorkspaceSearchScope>('projects')
   const [query, setQuery] = useState('')
@@ -227,7 +229,7 @@ export function Sidebar({
   )
   const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
   const hostSort = useSidebarSort(grouped && !keyword ? orderedTargets.map(({ id }) => ({ id, group: 0 })) : [], moveSidebarTarget)
-  const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索对话标题')
+  const searchLabel = searchScope === 'content' ? t('搜索对话正文') : searchScope === 'projects' ? t('搜索项目') : t('搜索对话标题')
   const searchId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -391,7 +393,7 @@ export function Sidebar({
             <Segmented<WorkspaceSearchScope>
               value={searchScope}
               ariaLabel={t('搜索范围')}
-              options={[{ value: 'projects', label: t('项目') }, { value: 'sessions', label: t('对话') }]}
+              options={[{ value: 'projects', label: t('项目') }, { value: 'sessions', label: t('对话') }, ...(contentEnabled ? [{ value: 'content' as const, label: t('正文') }] : [])]}
               className="shrink-0 gap-0.5 rounded-md p-0.5 whitespace-nowrap [&>button]:min-h-6 [&>button]:rounded-sm [&>button]:px-1.5 [&>button]:py-0 [&>button]:text-ui-xs"
               onChange={(scope) => {
                 setSearchScope(scope)

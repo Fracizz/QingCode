@@ -137,6 +137,8 @@ export type ClaudeHookEvent = {
   error?: string
   /** Stop 时仍在后台运行的任务 id，不含 Artifact 监听；旧版 CLI 不带此字段，空数组表示确实没有 */
   backgroundTasks?: string[]
+  /** 只有会话内的定时器会随 PTY 退出而丢失。丢弃 Hook 里的计划正文。 */
+  sessionCrons?: number
   /** PostToolUse 刚转入后台的命令 id */
   backgroundTask?: string
   /** MessageDisplay 的一批回复正文，只在内存中用于聊天提前显示 */
@@ -209,6 +211,7 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
         if (error && /^[a-z_]+$/.test(error)) event.error = error
         const tasks = name === 'Stop' ? backgroundTaskIds(record.background_tasks) : undefined
         if (tasks) event.backgroundTasks = tasks
+        if (name === 'Stop' && Array.isArray(record.session_crons)) event.sessionCrons = record.session_crons.length
         const response = name === 'PostToolUse' ? record.tool_response : undefined
         if (response && typeof response === 'object' && 'backgroundTaskId' in response) {
           const task = stringField(response.backgroundTaskId)
@@ -281,6 +284,9 @@ export class ClaudeHookTracker {
   private pending: 'answer' | 'interrupt' | null = null
   /** 仍在后台运行的任务。Stop 带来完整列表；中断没有 Stop，靠 PostToolUse 补记；结束由会话记录告知（见 endTasks）。 */
   private tasks: ReadonlySet<string> = new Set()
+  private crons = 0
+
+  get hasWakeups(): boolean { return this.crons > 0 }
   /** 完成后另一路也已停下：此后再显示运行中就不是这一轮的收尾 */
   private settled = false
   /** 完成并停下后 CLI 又忙过一阵，但没有新的 Hook 事件，回到完成时不算新结果 */
@@ -307,6 +313,8 @@ export class ClaudeHookTracker {
   event(event: ClaudeHookEvent): boolean {
     const before = this.key()
     const sub = Boolean(event.agentId)
+    if (event.name === 'SessionEnd') this.crons = 0
+    else if (!sub && event.sessionCrons !== undefined) this.crons = event.sessionCrons
     if (event.name === 'SessionEnd') this.tasks = new Set()
     else if (event.backgroundTasks && !sub) this.tasks = new Set(event.backgroundTasks)
     else if (event.backgroundTask) this.tasks = new Set([...this.tasks, event.backgroundTask])
@@ -400,6 +408,7 @@ export class ClaudeHookTracker {
     this.kind = undefined
     this.pending = null
     this.tasks = new Set()
+    this.crons = 0
     this.settled = this.repeat = false
   }
 
@@ -410,6 +419,6 @@ export class ClaudeHookTracker {
   }
 
   private key(): string {
-    return `${this.state ?? ''}:${this.kind ?? ''}:${this.tasks.size}:${this.repeat}`
+    return `${this.state ?? ''}:${this.kind ?? ''}:${this.tasks.size}:${this.crons}:${this.repeat}`
   }
 }

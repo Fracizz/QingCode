@@ -125,6 +125,7 @@ export class MobileGateway {
 
   setTerminalEnabled(enabled: boolean): void {
     this.terminals.setEnabled(enabled)
+    if (!enabled) this.rpc.previews.clear()
   }
 
   setWebOrigin(origin: string): void {
@@ -462,6 +463,12 @@ export class MobileGateway {
     try {
       if (source === 'hub') markHubRequest(req)
       const { pathname, searchParams } = new URL(req.url ?? '/', 'http://localhost')
+      if (pathname === '/preview' && source !== 'http' && !this.isHubBrowser(req)) {
+        const key = req.headers['x-qingcode-preview']
+        if (req.method !== 'GET' || req.headers.origin || req.headers.upgrade !== 'qn-preview' ||
+            typeof key !== 'string' || !this.rpc.previews.upgrade(key, socket)) return reject(403)
+        return
+      }
       const origin = this.webRequestOrigin(req, source === 'http')
       if (!this.workbench || !origin || pathname !== `${WORKBENCH_PATH}events`) return reject(404)
       if (req.headers.origin !== origin) return reject(403)

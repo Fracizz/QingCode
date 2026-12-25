@@ -13,6 +13,8 @@
 
 ## 改动从哪里入手
 
+修改消息送达、断线恢复、daemon 升级、Windows 终端或 Android 更新前，先按模块和关键词搜索[事故复盘库](docs/postmortem/README.md)，核对相关回归场景。
+
 桌面请求从 renderer 经 MessagePort 到 backend，再连接目标机上的 daemon。本机和 SSH 目标运行同一份 server。手机通过已配对电脑的网关访问目标。
 
 | 改动内容 | 代码入口 |

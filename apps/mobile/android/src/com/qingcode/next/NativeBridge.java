@@ -57,6 +57,9 @@ public final class NativeBridge {
     String takePairingLink();
     boolean canShowSystemUi();
     String networkState();
+    boolean launchSafeMode();
+    void openNormalLaunch();
+    boolean canReadShares();
     boolean backgroundConnectionEnabled();
     void setBackgroundConnectionEnabled(boolean enabled);
     void setDesktopConnectionActive(boolean active);
@@ -81,16 +84,20 @@ public final class NativeBridge {
     }
   };
 
+  // 同一对话的提醒与撤下必须按发起顺序执行，不能让慢的 show 覆盖稍后的 cancel。
+  private static final ExecutorService NOTIFICATION_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
   // 按请求顺序读写同一份 Hub 登录，即使 WebView 在请求过程中重建也保持顺序。
   private static final ExecutorService HUB_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
   // 账户密钥的生成、删除和签名要按顺序执行；逐条验签名单时也不必为每条开一个线程。
   private static final ExecutorService ACCOUNT_KEY_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
 
   private final Activity activity;
+  private final WebPreview preview = new WebPreview();
   private final Context appContext;
   private final Callback callback;
   private final ActivityRequests activityRequests;
   private final NativeInputs inputs;
+  private final ShareInbox shares;
   private final ProjectDownloads downloads;
   private final AppUpdates updates;
   private final SecureStorage storage;
@@ -135,19 +142,20 @@ public final class NativeBridge {
       deliver("{\"stream\":" + Json.quote(stream) + ",\"events\":" + Json.stringify(events) + "}");
     }
 
-    @Override public void closed(String stream, String error) {
+    @Override public void closed(String stream, String error, String reason) {
       streams.remove(stream);
       boolean overflowed = overflowedStreams.remove(stream);
       if (overflowed && error == null) error = "页面处理事件积压，已断开重连";
       deliver("{\"stream\":" + Json.quote(stream) + ",\"closed\":true,\"error\":"
-        + (error == null ? "null" : Json.quote(error)) + "}");
+        + (error == null ? "null" : Json.quote(error)) + ",\"reason\":" + Json.quote(reason) + "}");
     }
   };
 
-  NativeBridge(Activity activity, Callback callback) {
+  NativeBridge(Activity activity, Callback callback, ShareInbox shares) {
     this.activity = activity;
     this.appContext = activity.getApplicationContext();
     this.callback = callback;
+    this.shares = shares;
     this.activityRequests = new ActivityRequests(activity, callback::canShowSystemUi);
     this.inputs = new NativeInputs(appContext, activityRequests);
     this.downloads = new ProjectDownloads(appContext, activityRequests);
@@ -203,10 +211,28 @@ public final class NativeBridge {
       return ack(requestId, false, error.getMessage());
     }
     final JSONObject finalParams = params;
+    if ("preview.show".equals(method) || "preview.close".equals(method)) {
+      activity.runOnUiThread(() -> {
+        try {
+          if ("preview.close".equals(method)) {
+            preview.close(finalParams.getString("id"));
+            replySuccess(requestId, true);
+          } else if (closed.get() || !callback.canShowSystemUi()) {
+            replyFailure(requestId, "preview", "Preview unavailable");
+          } else {
+            preview.show(activity, finalParams, () -> replySuccess(requestId, true));
+          }
+        } catch (Exception error) {
+          replyGenericFailure(requestId, error);
+        }
+      });
+      return ack(requestId, true, null);
+    }
     final EventDial dial = "events.open".equals(method) ? beginEventDial(params.optString("attempt", "")) : null;
     // 与拨号登记一样同步执行，保证先后顺序与页面调用一致。
     final boolean resumed = "events.resume".equals(method) && resumeEvents(params.optString("stream", ""));
-    final ExecutorService target = method.startsWith("hub.") ? HUB_EXECUTOR
+    final ExecutorService target = method.startsWith("notifications.") ? NOTIFICATION_EXECUTOR
+      : method.startsWith("hub.") ? HUB_EXECUTOR
       : method.startsWith("account.") && !"account.request".equals(method) ? ACCOUNT_KEY_EXECUTOR : executor;
     try {
       target.execute(new Runnable() {
@@ -231,6 +257,19 @@ public final class NativeBridge {
   }
 
   @JavascriptInterface
+  public int notificationVersion() {
+    return 2;
+  }
+
+  @JavascriptInterface
+  public boolean launchSafeMode() {
+    return callback.launchSafeMode();
+  }
+
+  @JavascriptInterface
+  public int shareVersion() { return 1; }
+
+  @JavascriptInterface
   public String networkState() {
     return callback.networkState();
   }
@@ -247,6 +286,7 @@ public final class NativeBridge {
     if (!closed.compareAndSet(false, true)) return;
     DesktopConnectionService.clearEndpoint(this);
     abortLatestDial();
+    activity.runOnUiThread(() -> preview.close(null));
     activityRequests.close();
     for (EventStream stream : streams.values()) stream.stop(null, false);
     streams.clear();
@@ -356,7 +396,21 @@ public final class NativeBridge {
       return true;
     }
     if ("notifications.allowed".equals(method)) return chatNotificationsAllowed();
-    if ("notifications.show".equals(method)) return showChatNotification(requireString(params, "body"));
+    if ("notifications.show".equals(method)) return showChatNotification(params, requireString(params, "body"));
+    if ("notifications.pending".equals(method)) return ChatNotificationActivity.take(appContext);
+    if ("notifications.cancel".equals(method)) {
+      NotificationManager manager = appContext.getSystemService(NotificationManager.class);
+      if (params.optBoolean("all")) {
+        for (android.service.notification.StatusBarNotification entry : manager.getActiveNotifications()) {
+          if (CHAT_CHANNEL.equals(entry.getNotification().getChannelId())) manager.cancel(entry.getTag(), entry.getId());
+        }
+      } else manager.cancel(ChatNotificationActivity.tag(params.getJSONObject("address")), 1);
+      return true;
+    }
+    if ("notifications.activity".equals(method)) {
+      DesktopConnectionService.updateActivity(params.optInt("running"), params.optInt("pending"), params.optJSONObject("address"));
+      return true;
+    }
     if ("screen.get".equals(method)) return callback.keepScreenOn();
     if ("screen.set".equals(method)) {
       Object enabled = params.opt("enabled");
@@ -376,6 +430,19 @@ public final class NativeBridge {
       callback.setSystemBars((Boolean) light,
         hasBackground ? 0xFF000000 | Integer.parseInt(((String) background).substring(1), 16) : null);
       return light;
+    }
+    if ("launch.openNormally".equals(method)) {
+      callback.openNormalLaunch();
+      return true;
+    }
+    if ("share.list".equals(method) || "share.read".equals(method) || "share.remove".equals(method)) {
+      if (!callback.canReadShares()) throw new BridgeException("background", "请解锁后处理分享");
+      if ("share.list".equals(method)) return shares.summaries();
+      String id = params.optString("id");
+      if ("share.remove".equals(method)) return shares.remove(id);
+      JSONObject item = shares.pending(id);
+      if (!callback.canReadShares()) throw new BridgeException("background", "请解锁后处理分享");
+      return item == null ? JSONObject.NULL : item;
     }
     if ("clipboard.read".equals(method)) return readClipboard();
     if ("clipboard.write".equals(method)) return writeClipboard(params);
@@ -453,21 +520,22 @@ public final class NativeBridge {
     return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
   }
 
-  private boolean showChatNotification(String body) {
+  private boolean showChatNotification(JSONObject params, String body) {
     if (body.length() > 160 || !chatNotificationsAllowed()) return false;
     NotificationManager manager = appContext.getSystemService(NotificationManager.class);
     manager.createNotificationChannel(new NotificationChannel(CHAT_CHANNEL,
       NativeLocale.string(appContext, R.string.chat_notification_channel), NotificationManager.IMPORTANCE_HIGH));
-    PendingIntent openApp = PendingIntent.getActivity(appContext, 0, new Intent(appContext, MainActivity.class),
-      PendingIntent.FLAG_IMMUTABLE);
-    Notification notification = new Notification.Builder(appContext, CHAT_CHANNEL)
+    JSONObject address = params.optJSONObject("address");
+    PendingIntent openApp = ChatNotificationActivity.open(appContext, address);
+    Notification.Builder builder = new Notification.Builder(appContext, CHAT_CHANNEL)
       .setSmallIcon(R.drawable.ic_connection_notification)
       .setContentTitle(NativeLocale.string(appContext, R.string.app_name))
       .setContentText(body)
       .setContentIntent(openApp)
-      .setAutoCancel(true)
-      .build();
-    manager.notify(CHAT_CHANNEL, chatNotificationId.incrementAndGet(), notification);
+      .setAutoCancel(true);
+    ChatNotificationActivity.actions(appContext, builder, address, params);
+    if (address == null) manager.notify(CHAT_CHANNEL, chatNotificationId.incrementAndGet(), builder.build());
+    else manager.notify(ChatNotificationActivity.tag(address), 1, builder.build());
     return true;
   }
 
@@ -600,6 +668,7 @@ public final class NativeBridge {
       dial.connection = connection;
       checkEventDial(dial);
       PinnedHttps.connectEvents(connection, target, fingerprint);
+      String route = connection.getHeaderField("X-QingCode-Link-Route");
       checkEventDial(dial);
       EventStream stream = new EventStream(id, connection, streamSink, watchdog);
       streams.put(id, stream);
@@ -614,7 +683,9 @@ public final class NativeBridge {
       eventClients.put(clientKey, clientId);
       streamEndpoints.put(id, source);
       // 用同一工作线程先投递编号，WebView 才能识别紧随其后的首帧或断开回调。
-      replySuccess(requestId, id);
+      if (params.optBoolean("linkRoute") && ("lan".equals(route) || "hub".equals(route))) {
+        replySuccess(requestId, new JSONObject().put("stream", id).put("route", route));
+      } else replySuccess(requestId, id);
       stream.run();
     } finally {
       eventDial.compareAndSet(dial, null);

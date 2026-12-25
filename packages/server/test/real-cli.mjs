@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { build } from 'esbuild'
+import { loopbackModel } from './loopback-model.mjs'
+
+if (process.env.QN_REAL_CLI !== '1') throw new Error('Set QN_REAL_CLI=1 in an isolated test environment')
+if (Object.values(os.networkInterfaces()).flat().some((iface) => !iface.internal)) {
+  throw new Error('Run in a disposable environment with loopback networking only')
+}
+const src = fileURLToPath(new URL('../src/', import.meta.url))
+const windows = process.platform === 'win32'
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qn-cli-'))
+const file = (name) => path.join(root, name)
+const require = createRequire(import.meta.url)
+const bundle = async (name, contents) => build({
+  stdin: { contents, resolveDir: src, loader: 'ts' }, outfile: file(name), bundle: true,
+  platform: 'node', target: 'node18', format: 'cjs', define: { 'import.meta.url': '__url' },
+  banner: { js: "const __url = require('node:url').pathToFileURL(__filename).href;" },
+})
+
+async function wait(label, read, ms = 25_000) {
+  const end = Date.now() + ms
+  do {
+    const result = read()
+    if (result) return result
+    await sleep(25)
+  } while (Date.now() < end)
+  throw new Error('Timeout: ' + label)
+}
+
+async function connect(state) {
+  const { resolvePaths, readToken, FrameDecoder, encodeFrame, PROTOCOL_VERSION } = require(file('wire.cjs'))
+  const paths = resolvePaths(state)
+  const token = await wait('daemon', () => readToken(paths) && fs.existsSync(paths.daemonJson) && readToken(paths))
+  const socket = net.createConnection(paths.endpoint)
+  const frames = []
+  const decoder = new FrameDecoder()
+  socket.on('data', (buf) => frames.push(...decoder.push(buf)))
+  socket.on('error', () => socket.destroy())
+  const send = (frame) => socket.write(encodeFrame(frame))
+  send({ t: 'hello', protocol: PROTOCOL_VERSION, token, client: { name: 'fixture', version: '0.0.1' } })
+  await wait('hello', () => frames.find((f) => f.t === 'welcome'))
+  let seq = 0
+  async function call(method, params, agent) {
+    const id = ++seq
+    send(agent ? { t: 'codex.send', agent, msg: { id, method, params } } : { t: 'req', id, method, params })
+    const frame = await wait(method, () => frames.find((f) => agent ? f.msg?.id === id : f.t === 'res' && f.id === id))
+    const result = agent ? frame.msg : frame
+    if (result.error) throw new Error(method + ' ' + result.error.message)
+    return result.result
+  }
+  return { call, frames, close: () => socket.destroy() }
+}
+
+async function terminal(client, fixture, cwd, kind, runtime, text, from) {
+  const { termId } = await client.call('term.open', { cwd, cols: 120, rows: 35, agent: { kind, runtime, from } })
+  let position = 0
+  let output = ''
+  const write = (s) => client.call('term.write', { termId, data: Buffer.from(s).toString('base64') })
+  try {
+    const end = Date.now() + 12_000
+    while (Date.now() < end) {
+      const events = client.frames.slice(position)
+      position = client.frames.length
+      for (const f of events) {
+        if (f.name !== 'term.data' || f.payload.termId !== termId) continue
+        const chunk = Buffer.from(f.payload.data, 'base64').toString()
+        if (chunk.includes('\x1b[6n')) await write('\x1b[1;1R')
+        output += chunk.replace(/\x1b\[[?<>0-9;:]*[a-zA-Z]/g, ' ')
+      }
+      if (/Resume\s+paused\s+goal/i.test(output)) {
+        const count = fixture.requests.length
+        await assert.rejects(write(text + '\r'), /请先在终端选择/)
+        await sleep(500)
+        assert.equal(fixture.requests.length, count)
+        assert.deepEqual(fixture.blocked, [])
+        console.log('OK paused goal protected')
+        return
+      }
+      if (kind === 'pi' ? output.includes('fixture') : output.includes('›') && Date.now() > end - 9000) break
+      await sleep(60)
+    }
+    if (from) throw new Error('Paused goal menu was not reproduced')
+    if (!(kind === 'pi' ? output.includes('fixture') : output.includes('›')) || /trust this|sign in|login required/i.test(output)) throw new Error('unready PTY')
+    await sleep(500)
+    await write(text)
+    await sleep(250)
+    await write('\r')
+    await sleep(1000)
+    const received = () => fixture.requests.filter((r) => r.prompt.includes(text))
+    await wait('PTY delivery', () => received().length, 12_000)
+    await sleep(700)
+    assert.equal(received().length, 1)
+    assert.deepEqual(fixture.blocked, [])
+    console.log('OK terminal', kind)
+  } finally {
+    await client.call('term.close', { termId })
+  }
+}
+
+async function run(agent, index, mode) {
+  const home = fs.mkdtempSync(file(agent + '-'))
+  const state = path.join(home, 'state')
+  const cwd = path.join(home, 'project')
+  const codexHome = path.join(home, '.codex')
+  const claudeConfigDir = path.join(home, '.claude')
+  const pi = path.join(home, '.pi', 'agent')
+  for (const dir of [state, cwd, codexHome, claudeConfigDir, pi]) fs.mkdirSync(dir, { recursive: true })
+  const steering = mode === 'steer' || mode === 'retry-steer'
+  const lifecycle = steering || mode === 'stop'
+  const wake = mode === 'wake'
+  const fixture = await loopbackModel(wake ? [{ tool: { name: 'ScheduleWakeup', input: { delaySeconds: 60, reason: 'fixture', prompt: 'fixture' } } }]
+    : mode.startsWith('retry') ? [{ error: 429 }] : [{ delay: lifecycle ? 1800 : 250 }])
+  let daemon, client
+  try {
+    const { url } = fixture
+    const env = {
+      PATH: process.env.PATH, HOME: home, USERPROFILE: home, USER: 'fixture', USERNAME: 'fixture',
+      TEMP: home, TMP: home, TMPDIR: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_DATA_HOME: home,
+      APPDATA: home, LOCALAPPDATA: home, SHELL: '/bin/sh', LANG: 'C.UTF-8', TERM: 'xterm-256color',
+      CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfigDir, PI_CODING_AGENT_DIR: pi,
+      ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: 'fixture', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'false', DISABLE_AUTOUPDATER: '1', PI_SKIP_VERSION_CHECK: '1', PI_OFFLINE: '1',
+      HTTP_PROXY: url, HTTPS_PROXY: url, NO_PROXY: '127.0.0.1,localhost',
+    }
+    for (const key of ['SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR']) if (process.env[key]) env[key] = process.env[key]
+    fs.writeFileSync(path.join(codexHome, 'config.toml'), `model = "gpt-5.4"
+model_provider = "fixture"
+check_for_update_on_startup = false
+[features]
+plugins = false
+daemon_auto_start = false
+daemon_updates = false
+in_app_updates = false
+statsig_gates = false
+apps = false
+skill_mcp_dependency_install = false
+[analytics]
+enabled = false
+[feedback]
+enabled = false
+[model_providers.fixture]
+name = "Fixture"
+base_url = "${url}/v1"
+wire_api = "responses"
+[projects.${JSON.stringify(cwd)}]
+trust_level = "trusted"
+`)
+    fs.writeFileSync(path.join(pi, 'models.json'), JSON.stringify({ providers: { fixture: {
+      baseUrl: url + '/v1', api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'fixture' }],
+    } } }))
+    fs.writeFileSync(path.join(pi, 'settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'fixture' }))
+    if (agent === 'pi' && mode === 'extension') {
+      fs.mkdirSync(path.join(pi, 'extensions'))
+      fs.writeFileSync(path.join(pi, 'extensions', 'slow.ts'), `
+        export default async function () { await new Promise(resolve => setTimeout(resolve, 1200)) }
+      `)
+    }
+    const opts = { env, cwd, windowsHide: true }
+    // 在子进程验证 HOME，拒绝回退到当前用户目录。仅固定的 CLI 名允许执行。
+    const check = spawnSync(process.execPath, ['-e', 'process.stdout.write(require("os").homedir())'], opts)
+    assert.equal(check.stdout.toString(), home)
+    const version = spawnSync(agent, ['--version'], { ...opts, shell: windows, timeout: 12000 })
+    if (version.error?.code === 'ENOENT' || (windows && version.status === 1 && spawnSync('where.exe', [agent], opts).status === 1)) {
+      console.log('SKIP', agent, 'not installed')
+      return
+    }
+    assert.equal(version.status, 0, agent + ' --version')
+    console.log(agent, version.stdout.toString().trim(), index, mode)
+    daemon = spawn(process.execPath, [file('daemon.cjs'), state], { ...opts, detached: !windows, stdio: 'ignore' })
+    client = await connect(state)
+    const runtime = agent === 'claude' ? { claudeConfigDir, claudeSdk: true } : agent === 'codex' ? { codexHome } : {}
+    await client.call('codex.open', { agent, ...runtime })
+    await client.call('codex.attach', { agent, sinceSeq: 0 })
+    const { thread } = await client.call('thread/start', { cwd }, agent)
+    const text = 'QN_TEST_' + agent + '_' + index
+    if (mode === 'terminal') return await terminal(client, fixture, cwd, agent, runtime, text)
+    const start = () => client.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text, text_elements: [] }] }, agent)
+    const { turn } = await start()
+    if (lifecycle) {
+      await wait('in flight', () => fixture.requests.some((r) => r.prompt.includes(text)))
+      if (steering) {
+        if (mode === 'retry-steer') {
+          await sleep(200)
+          assert.equal(fixture.requests.filter((r) => r.prompt.includes(text)).length, 1)
+        }
+        await client.call('turn/steer', { threadId: thread.id, expectedTurnId: turn.id,
+          input: [{ type: 'text', text: 'QN_TEST_steer', text_elements: [] }] }, agent)
+      } else await client.call('turn/interrupt', { threadId: thread.id, turnId: turn.id }, agent)
+    }
+    const completed = () => client.frames.filter((f) => f.msg?.method === 'turn/completed' && f.msg.params.threadId === thread.id)
+    const done = await wait('turn/completed', () => completed()[0], 45_000)
+    assert.equal(done.msg.params.turn.status, mode === 'stop' ? 'interrupted' : 'completed', done.msg.params.turn.error?.message)
+    if (lifecycle || mode === 'queue') {
+      if (steering) {
+        await wait('steering input', () => fixture.requests.some((r) => r.prompt.includes('QN_TEST_steer')))
+        assert.equal(fixture.requests.filter((r) => r.prompt.includes('QN_TEST_steer')).length, 1)
+      } else if (mode === 'queue') {
+        // 排队消息须等空闲，原始提问可能出现在下一轮的上下文中，按新消息核对。
+        await client.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'QN_TEST_next', text_elements: [] }] }, agent)
+        const next = await wait('queued turn', () => completed()[1])
+        assert.equal(next.msg.params.turn.status, 'completed')
+        assert.equal(fixture.requests.filter((r) => r.prompt.includes('QN_TEST_next')).length, 1)
+      } else assert.equal(fixture.requests.filter((r) => r.prompt.includes(text)).length, 1)
+      assert.deepEqual(fixture.blocked, [])
+      console.log('OK', agent, mode)
+      return
+    }
+    const received = () => fixture.requests.filter((r) => r.prompt.includes(text))
+    assert.equal(received().length, wake || mode === 'retry' ? 2 : 1)
+    assert.ok(received().every((r) => r.prompt.length === 1))
+    if (mode === 'paused') {
+      const goal = await client.call('thread/goal/set', { threadId: thread.id, objective: 'fixture', origin: 'user', status: 'paused' }, agent)
+      assert.equal(goal.goal.status, 'paused')
+      await client.call('thread/unsubscribe', { threadId: thread.id }, agent)
+      await client.call('server.shutdown')
+      client.close()
+      await wait('daemon exit', () => daemon.exitCode !== null || daemon.signalCode !== null)
+      daemon = spawn(process.execPath, [file('daemon.cjs'), state], { ...opts, detached: !windows, stdio: 'ignore' })
+      client = await connect(state)
+      return await terminal(client, fixture, cwd, agent, runtime, 'QN_TEST_resumed', thread.id)
+    }
+    client.close()
+    client = undefined
+    if (wake) await wait('wakeup', () => received().length >= 3, 150_000)
+    client = await connect(state)
+    await client.call('codex.open', { agent, ...runtime })
+    await client.call('codex.attach', { agent, sinceSeq: 0 })
+    await wait('replay', () => completed().length === (wake ? 2 : 1))
+    assert.equal(received().length, wake ? 3 : mode === 'retry' ? 2 : 1)
+    assert.deepEqual(fixture.blocked, [], 'external network attempt')
+    console.log('OK', agent, received().length)
+  } finally {
+    await client?.call('server.shutdown').catch(() => {})
+    client?.close()
+    if (daemon?.pid) {
+      if (daemon.exitCode === null && !daemon.signalCode) await Promise.race([once(daemon, 'exit'), sleep(2000, undefined, { ref: false })])
+      if (windows && daemon.exitCode === null) spawnSync('taskkill.exe', ['/pid', String(daemon.pid), '/t', '/f'])
+      else if (!windows) { try { process.kill(-daemon.pid, 'SIGKILL') } catch {} }
+    }
+    fixture.close()
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+  }
+}
+
+try {
+  await bundle('wire.cjs', "export { resolvePaths, readToken } from './paths'; export { FrameDecoder, encodeFrame, PROTOCOL_VERSION } from '@qn/protocol'")
+  await bundle('daemon.cjs', `
+    import { runDaemon } from './daemon'
+    import { createClaudeHost } from './claude/bridge'
+    runDaemon({ stateDir: process.argv[2], version: '0.0.1', idleTimeoutMs: 3500, idleCheckMs: 200,
+      createClaudeHost: hub => createClaudeHost(hub, { idleTimeoutMs: 3000 }) })
+  `)
+  const repeat = Number(process.env.QN_REPEAT ?? 1)
+  const scenario = process.env.QN_SCENARIO ?? 'delivery'
+  const agents = ['codex', 'claude', 'pi']
+  assert.ok(Number.isSafeInteger(repeat) && repeat > 0)
+  assert.ok(process.argv.slice(2).every((agent) => agents.includes(agent)))
+  assert.ok(['delivery', 'wake', 'retry', 'retry-steer', 'terminal', 'extension', 'paused', 'queue', 'stop', 'steer'].includes(scenario))
+  for (let i = 1; i <= repeat; i++) {
+    for (const agent of agents) {
+      if (process.argv.length > 2 && !process.argv.includes(agent)) continue
+      await run(agent, i, scenario)
+    }
+  }
+} finally {
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+}

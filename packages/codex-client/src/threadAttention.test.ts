@@ -11,8 +11,10 @@ it('刷新途中收到的删除与更新优先于旧快照，隔离不同主机'
   cache.observe('remote', { ...entry, entry: null })
   const current = { ...entry, agent: 'claude', failed: true, failedAt: 101, at: 101 }
   cache.observe('remote', { ...current, entry: current })
+  expect(cache.hasSnapshot('remote')).toBe(false)
   arrive({ threads: [entry] })
   await waiting
+  expect(cache.hasSnapshot('remote')).toBe(true)
   expect(cache.getSnapshot()).toEqual({ local: [entry], remote: [current] })
   expect(attentionStatus(entry, 'pending')).toBe('pending')
   const interrupted = { ...current, questions: 0, interrupted: true }
@@ -30,6 +32,9 @@ it('服务重启后旧请求回包不会覆盖同一主机的新数据', async (
   arrive({ threads: [entry] })
   await previous
   expect(cache.getSnapshot()).toEqual({ desktop: [] })
+  expect(cache.hasSnapshot('desktop')).toBe(true)
+  cache.disconnect('desktop')
+  expect(cache.hasSnapshot('desktop')).toBe(false)
 })
 
 it('关闭的提问随列表和变化同步，旧请求的列表不丢掉途中的变化，未变化时引用稳定', async () => {

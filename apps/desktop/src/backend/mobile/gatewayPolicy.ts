@@ -168,9 +168,10 @@ export function mobileEventFromRouter(name: string, payload: unknown): GatewayEv
   if (name === 'codex.recv' && isRecord(payload)) {
     if (payload.seq === null || payload.replay === true || !isMobileAgentEvent(payload.msg)) return null
   }
-  // 桌面终端由网关另行按设备分发，定时任务管理事件只供电脑版使用。
+  // 桌面终端由网关另行按设备分发。手机接收实时提醒，不接收打开文件请求或定时任务管理事件。
   if (name === 'server.evt' && isRecord(payload) && typeof payload.name === 'string' &&
-    (payload.name.startsWith('term.') || payload.name === 'schedule.changed')) return null
+    (payload.name.startsWith('term.') || payload.name === 'schedule.changed' || payload.name === 'ui.open' ||
+      (payload.name === 'ui.notify' && payload.replay === true))) return null
   if (FORWARDED_EVENTS.has(name)) return { name, payload }
   if (name === 'hostKey.prompt') {
     const source = isRecord(payload) ? payload : {}
@@ -321,6 +322,12 @@ export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   }
   if (method === 'server.req') {
     const next: JsonRecord = isRecord(params) ? { ...params } : {}
+    if (typeof next.method === 'string' && next.method.startsWith('schedule.continuation.')) {
+      const inner = isRecord(next.params) ? next.params : {}
+      return { targetId: next.targetId, method: next.method,
+        params: { ...pickFields(inner, ['agent', 'threadId', 'turnId', 'cwd', 'resetsAt']),
+          ...(!hasOwn(inner, 'agent') && agent ? { agent } : {}) } }
+    }
     if (agent) {
       if (!hasOwn(next, 'agent')) next.agent = agent
       const inner: JsonRecord = isRecord(next.params) ? { ...next.params } : {}

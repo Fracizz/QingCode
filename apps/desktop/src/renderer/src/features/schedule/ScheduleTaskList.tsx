@@ -135,7 +135,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                   <MessageSquare size={13} aria-hidden />{t('打开对话')}
                 </button>}
               </div>}
-              {rateLimited
+              {task.waitingForIdle ? <p className="text-qn-warn">{t('等待空闲后发送')}</p> : rateLimited
                 ? <p className="text-qn-warn" data-qn-tip={formatTime(rateLimitedUntil)}>
                   {t('额度预计于 {time} 恢复', { time: describeTime(rateLimitedUntil, undefined, now) })}
                 </p>
@@ -145,12 +145,12 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                       ? <p data-qn-tip={`${formatTime(task.nextRunAt, task.cadence?.timeZone)} ${task.cadence?.timeZone ?? ''}`.trim()}>
                         {t('下次运行 {time}', { time: describeTime(task.nextRunAt, task.cadence?.timeZone, now) })}
                       </p>
-                      : <p>{t('已暂停')}</p>}
+                      : !activeRun && (task.cadence?.frequency !== 'once' || !task.lastRun) ? <p>{t('已暂停')}</p> : null}
               {!activeRun && task.lastRun && <LastRun run={task.lastRun} now={now} onOpen={() => setHistory(task)} />}
             </div>
 
             <div className="col-start-2 row-start-1 flex h-6 items-center justify-end gap-1 @max-[15rem]:col-span-2 @max-[15rem]:col-start-1 @max-[15rem]:row-start-4 @2xl:col-start-3">
-              {task.kind !== 'resetCredit' && <IconButton size="sm" label={t('立即运行')}
+              {task.kind !== 'resetCredit' && task.cadence?.frequency !== 'once' && <IconButton size="sm" label={t('立即运行')}
                 disabled={saving || untrusted || busy || rateLimited || task.requiresManualResume}
                 onClick={() => { setActionError(''); setConfirmation({ task, action: 'runNow' }) }}>
                 <Play size={14} aria-hidden />
@@ -169,7 +169,8 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                 </MenuContent>
               </Menu>
               <span className="ml-1 inline-flex" data-qn-tip={task.enabled ? t('暂停') : t('启用')}>
-                <Switch label={t('启用')} checked={task.enabled} disabled={saving || (untrusted && !task.enabled)} onChange={(enabled) => {
+                <Switch label={t('启用')} checked={task.enabled} disabled={saving || (untrusted && !task.enabled) ||
+                  (task.cadence?.frequency === 'once' && !!activeRun)} onChange={(enabled) => {
                   void mutate(() => scheduleCall(targetId, 'schedule.setEnabled', { cwd: cwdOf(task), id: task.id, enabled }))
                 }} />
               </span>

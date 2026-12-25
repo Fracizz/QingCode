@@ -1,3 +1,4 @@
+import { LandedBadge } from './LandedBadge'
 import { GitBranch, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { projectPathKey, t } from '@qn/codex-client'
@@ -101,6 +102,7 @@ export function WorktreeDialog({ project, onClose, onNewDraft }: {
               <div className="flex flex-wrap items-center gap-2">
                 <GitBranch size={15} className="text-qn-muted" aria-hidden />
                 <span className="min-w-0 flex-1 wrap-anywhere font-mono text-ui-sm">{worktree.branch}</span>
+                {project.trusted && <LandedBadge targetId={targetId} cwd={cwd} place="worktree" id={worktree.id} />}
                 <button className="qn-button-subtle" type="button" disabled={busy} onClick={() => void run(t('打开独立工作区失败'), () => start(worktree))}>
                   {t('新建对话')}
                 </button>

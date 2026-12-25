@@ -1,11 +1,12 @@
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useSyncExternalStore, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { ChevronDown, ChevronRight, ChevronsDownUp, Copy, Ellipsis, EyeOff, FolderOutput, FolderPlus, FolderTree, GitBranch, ListChecks, Pencil, Pin, PinOff, Server, ShieldCheck, SquarePen, Unplug, Wifi, X } from 'lucide-react'
-import { projectAvatarSlot, projectThreadPreview, projectThreadRevealPages, t } from '@qn/codex-client'
+import { laterAt, threadTools, toolsKey, projectAvatarSlot, projectThreadPreview, projectThreadRevealPages, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import { ProjectGitRemotesMenu } from '../../features/git/ProjectGitRemotesMenu'
 import { RelatedProjectsMenu } from '../../features/handoff/RelatedProjectsMenu'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
+import { LandedBadge } from '../../features/workspace/LandedBadge'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
@@ -494,6 +495,9 @@ function ProjectRow({
           </span>
         </span>
       </button>
+      {project.trusted && targetState === 'ready' && (
+        <LandedBadge targetId={project.targetId} cwd={project.path} place="project" running={hasRunningSessions} />
+      )}
       {hostActions && (
         <span
           className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1.5 font-normal font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-normal ${highlighted ? 'text-qn-text' : 'text-qn-dim'} ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}
@@ -714,12 +718,15 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
   const bindings = useAgentTerminals((s) => s.bindings[targetId])
   // 终端占位行与正式会话一起拖动排序，创建中的占位行很快会被替换，固定在最前。
   const newChatTitle = t('新对话')
-  const sortable = useMemo(() => mergePendingRows(threads,
+  const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[toolsKey(null, targetId)])
+  const [showLater, setShowLater] = useState(false)
+  const later = useMemo(() => threads.filter((thread) => laterAt(tools, thread)), [threads, tools])
+  const sortable = useMemo(() => mergePendingRows(later.length ? threads.filter((thread) => !later.includes(thread)) : threads,
     pendingTerminals.map((entry) => ({
       entry, key: pendingTerminalOrderKey(entry, bindings ?? {}),
       title: pendingAgentTerminalTitle(entry, list?.threads ?? [], prefs?.names) ?? newChatTitle,
     })), prefs, project.id),
-  [threads, pendingTerminals, bindings, prefs, project.id, list?.threads, newChatTitle])
+  [later, threads, pendingTerminals, bindings, prefs, project.id, list?.threads, newChatTitle])
   const suffixes = useMemo(() => duplicateTitleSuffixes(sortable), [sortable])
   const pending = [
     ...(pendingDraft ? [{ draft: pendingDraft }] : []),
@@ -800,7 +807,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
         </div>
       )}
 
-      {list && !threadsLoading && rows.length === 0 && !threadsError && (
+      {list && !threadsLoading && rows.length === 0 && !later.length && !threadsError && (
         <button
           type="button"
           className="flex min-h-(--qn-tree-row-height) w-full items-center rounded-lg py-px pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
@@ -820,11 +827,19 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
         )
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} suffix={suffixes.get(key)} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} showLanded={ready && project.trusted} suffix={suffixes.get(key)} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
       })}
 
+      {later.length > 0 && <>
+        <button type="button" aria-expanded={showLater} className="qn-button-subtle qn-button-quiet qn-button-sm ml-(--qn-tree-title-start) flex items-center gap-1 text-qn-muted"
+          onClick={() => setShowLater(!showLater)}>
+          {showLater ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{t('稍后')} · {later.length}
+        </button>
+        {showLater && later.map((thread) => <ThreadRow key={threadKey(thread.agent, thread.id)} thread={thread}
+          targetId={targetId} projectCwd={cwd} showLanded={ready && project.trusted} current={threadKey(thread.agent, thread.id) === currentKey} onActivate={onActivate} />)}
+      </>}
       {(remaining > 0 || canCollapse) && (
         <div className="flex min-h-7 pl-(--qn-tree-title-start) font-(family-name:--qn-session-font-family) text-[length:max(10px,calc(var(--qn-session-font-size)_-_2px))] leading-tight text-qn-muted">
           {remaining > 0 && (

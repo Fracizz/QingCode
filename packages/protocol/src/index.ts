@@ -26,9 +26,11 @@ export type {
 export { AGENT_AUTH_STATUS_MAX_AGE_MS, UNFINISHED_TURN_MESSAGE, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isHistoryPageSize } from './messages'
 export type {
   AgentKind,
+  NotificationSnapshot,
   AgentAuthStatus,
   BackgroundTask,
   BackgroundTaskSnapshot,
+  WakeupSummary,
   McpControlAction,
   ClientInfo,
   WireError,
@@ -85,6 +87,8 @@ export type { FramedStream, FramedHandlers, FramedConnection } from './node'
 
 export { BINARY_CHUNK_BYTES, HANDOFF_CHUNK_BYTES, HANDOFF_MAX_BYTES, PROJECT_CHUNK_BYTES, BinaryFileChunk, isProjectCredentialFile } from './workspace'
 export type {
+  CheckpointChat,
+  CheckpointResult,
   WorkspaceErrorCode,
   FsKind,
   FsStat,
@@ -156,10 +160,11 @@ export type {
   ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleKind,
   ScheduleMethods, ScheduleQuotaWindow, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime,
   ScheduleSkill, ScheduleSummary, ScheduleWarmupResult,
+  LimitContinuation, LimitContinuationChangedEvent,
 } from './schedule'
 export {
   defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleKind, parseScheduleModel,
-  SCHEDULE_INTERVAL_HOURS, scheduleAccessModes, scheduleDayMinutes, scheduleKinds, scheduleSkillsInPrompt,
+  LIMIT_CONTINUATION_PROMPT, SCHEDULE_INTERVAL_HOURS, scheduleAccessModes, scheduleDayMinutes, scheduleKinds, scheduleSkillsInPrompt,
   SCHEDULE_MODEL_MAX, SCHEDULE_WARMUP_PROMPT,
 } from './schedule'
 
@@ -194,3 +199,5 @@ export * from './imageTitle'
 export type * from './terminalTranscript'
 export * from './account'
 export { TOKEN_SPEED_METHOD, type TokenSpeed } from './tokenSpeed'
+export type * from './threadTools'
+export * from './preview'

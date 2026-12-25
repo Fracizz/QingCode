@@ -86,7 +86,9 @@ it('关闭后台保持连接后，锁屏期间完成的电脑恢复和地址修�
 
     app().openEditForm(conn.id)
     app().updateDraft('host', '192.168.1.5')
-    vi.spyOn(gateway, 'storageSet').mockRejectedValueOnce(new Error('保存失败'))
+    const write = gateway.storageSet.bind(gateway)
+    vi.spyOn(gateway, 'storageSet').mockImplementation((key, value) =>
+      key === 'connections' ? Promise.reject(new Error('保存失败')) : write(key, value))
     const failed = app().saveEdit()
     window.__qnPause?.()
     window.__qnResume?.()

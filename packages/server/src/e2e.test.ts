@@ -263,6 +263,29 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 30_000)
 
+  it('两个连接同步稍后时间、取消和到期后的未读标记', async () => {
+    const a = new Bridge(bundle, stateDir)
+    const b = new Bridge(bundle, stateDir)
+    try {
+      await Promise.all([a.hello(token), b.hello(token)])
+      const thread = { agent: 'pi', threadId: 'later-test' }
+      const entry = { ...thread, at: Date.now() + 60000 }
+      await a.req('thread.later.set', entry)
+      expect(await b.take((f) => f.t === 'evt' && f.name === 'thread.tools')).toMatchObject({ payload: { later: [entry] } })
+      expect(await b.req('thread.unread.list')).toMatchObject({ tools: { later: [entry], search: true, landed: true } })
+      await b.req('thread.later.set', { ...thread, at: null })
+      expect(await a.req('thread.unread.list')).toMatchObject({ tools: { later: [] } })
+      await b.req('thread.later.set', { ...thread, at: Date.now() + 300 })
+      expect(await a.take((f) => f.t === 'evt' && f.name === 'thread.unread'))
+        .toMatchObject({ payload: { ...thread, unread: true } })
+      expect(await a.req('thread.unread.list')).toMatchObject({ tools: { later: [] }, threads: [thread] })
+      await a.req('thread.unread.set', { ...thread, unread: false })
+    } finally {
+      a.close()
+      b.close()
+    }
+  })
+
   it('token 文件丢失或被改写后，ensure 仍能连回正在运行的 daemon', () => {
     const tokenFile = path.join(stateDir, 'run', 'token')
     for (const damage of [() => fs.rmSync(tokenFile), () => fs.writeFileSync(tokenFile, `${'0'.repeat(64)}\n`)]) {
@@ -721,6 +744,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
             return Array.isArray(terminals) && terminals[0]?.status?.state === 'done'
           })
           await expect(bridge.req('server.shutdown', { whenIdle: true })).rejects.toThrow('有进行中的')
+          // 默认关闭空闲休眠时，存活终端始终阻止升级。显式启用后再验证已完成的可续接终端。
+          await bridge.req('term.hibernate', { idleMs: 30 * 60_000 })
           const idle = bridge.req('server.awaitIdle')
           await bridge.req('ping')
           fs.writeFileSync(advanceClock, '')
@@ -887,6 +912,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       await client.req('codex.open', { codexPath: executable })
       await client.req('codex.attach', { sinceSeq: 0 })
       await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'scheduled-approval')
+      await expect(client.req('thread.later.set', { agent: 'codex', threadId, at: Date.now() + 60000 }))
+        .rejects.toThrow('请先处理对话中的待办事项')
       if (continuing) {
         const text = 'synthetic private turn text'
         client.send({ t: 'codex.send', msg: { id: 99, method: 'turn/start',

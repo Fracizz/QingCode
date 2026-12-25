@@ -18,6 +18,15 @@ describe('Claude 终端历史', () => {
   let project: string
   let file: string
 
+  it('回顾保留位置，只去掉 CLI 尾注，忽略无正文和旁支', async () => {
+    const row = { type: 'system', subtype: 'away_summary', isMeta: true, sessionId: SESSION, uuid: 'recap',
+      content: 'Recap: 检查 /config 完成。 (turn off recaps in /config)' }
+    await writeFile(file, jsonl(user('ask', '问题'), row, { ...row, isSidechain: true }, { ...row, content: null }))
+    const page = await readTerminalTranscript(SESSION, config)
+    expect(page.entries.map((entry) => entry.kind)).toEqual(['user', 'recap'])
+    expect(page.entries[1]).toEqual({ kind: 'recap', id: 'recap', text: '检查 /config 完成。' })
+  })
+
   beforeEach(async () => {
     config = await mkdtemp(path.join(tmpdir(), 'qn-terminal-transcript-'))
     project = path.join(config, 'projects', '-workspace')

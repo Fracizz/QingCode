@@ -1775,7 +1775,9 @@ export function createSendQueue({
           if (manualSends.get(key) === manual) {
             manualSends.delete(key)
             if (desktop === epochs.desktop && manual.removed) removeQueuedSend(address, first.id)
-            if (desktop === epochs.desktop && get().queuedSends[key]?.[0]?.id !== first.id) void flushQueue(address)
+            // 运行中继续发送只清除暂停标记。等手动操作解锁后，再把同一队首交给电脑代发。
+            const head = get().queuedSends[key]?.[0]
+            if (desktop === epochs.desktop && (head?.id !== first.id || (first.error && !head.error))) void flushQueue(address)
           }
         }
       },

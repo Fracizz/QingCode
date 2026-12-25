@@ -15,6 +15,13 @@ final class NativeFileRules {
 
   private NativeFileRules() {}
 
+  static boolean sharedImageAddress(String scheme, String authority, String path, String packageName) {
+    String owner = packageName.toLowerCase(Locale.ROOT);
+    return "content".equals(scheme) && authority != null && !authority.trim().isEmpty() && !authority.contains("@")
+      && !authority.toLowerCase(Locale.ROOT).startsWith(owner)
+      && (path == null || !path.toLowerCase(Locale.ROOT).contains(owner));
+  }
+
   // 配对链接和账户加入链接走同一条通道，由页面按主机名区分。
   static String pairingLink(String raw) {
     if (raw == null || raw.length() > 4096) return null;

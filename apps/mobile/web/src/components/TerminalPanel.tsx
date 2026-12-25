@@ -1,3 +1,4 @@
+import { PreviewButton, PreviewScope } from './WebPreview'
 import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, newTerminalConversation, preferredTerminalView, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
 import { Check, ChevronDown, CircleCheck, Ellipsis, MessageCirclePlus, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
@@ -80,8 +81,9 @@ function TerminalOption({ item, title, shell, managing, checked, selected, seen,
 }
 
 /** 全屏项目终端的聊天和原始终端共用视图切换：窄屏用悬浮按钮，把顶栏让给标题；较宽时用顶栏分段。 */
-export function TerminalPanel({ project, launch, opening, focus, startedAt, background = false, onClosePage }: {
+export function TerminalPanel({ project, launch, opening, focus, startedAt, background = false, onClosePage, shareRequest }: {
   project: Project; launch?: MobileTerminalLaunch; opening?: Promise<TermOpenResult>; focus?: string; startedAt?: number; background?: boolean; onClosePage?: () => void
+  shareRequest?: { id: number; launch?: MobileTerminalLaunch; focus?: string }
 }) {
   const panel = useRef<HTMLElement>(null)
   const narrow = useNarrowTerminal()
@@ -188,7 +190,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     const revision = openRevision.current
     setLoadingList(true)
     void projectRpc<{ terminals: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId).then((result) => {
-      if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals)
+      if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals, project.id)
       // 重连时可能同时查列表和启动终端。较早的列表不能覆盖已打开的新终端。
       if (!current) return
       if (revision !== openRevision.current) {
@@ -252,7 +254,14 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
   useEffect(() => {
     if (!desktopId) return
     return subscribeTerminalEvents(desktopId, (event) => {
-      if (event.name !== 'term.activity' || event.targetId !== project.targetId || event.projectId !== project.id) return
+      if (event.targetId !== project.targetId || event.projectId !== project.id) return
+      if (event.name === 'term.url') {
+        const { termId, url } = (event.payload ?? {}) as { termId?: string; url?: unknown }
+        if (typeof url === 'string') setList((items) => items?.map((item) => item.termId === termId
+          ? { ...item, urls: [...(item.urls ?? []), url].slice(-16) } : item) ?? null)
+        return
+      }
+      if (event.name !== 'term.activity') return
       const payload = event.payload as { termId?: unknown; busy?: unknown; status?: TermAgentStatus; agent?: unknown; agentCwd?: unknown } | null
       if (typeof payload?.termId !== 'string' || typeof payload.busy !== 'boolean') return
       const id = payload.termId
@@ -285,7 +294,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
   const selected = restore ? undefined : list?.[selectedIndex]
   const selectedAgent = selected?.agent
   const seenTerminals = useSeenTerminals(desktopId, project.targetId, project.id)
-  useMarkTerminalSeen(desktopId, project.targetId, project.id, selected?.termId, !background && selected?.status?.state === 'done')
+  useMarkTerminalSeen(desktopId, project.targetId, project.id, background ? undefined : selected?.termId, !background && selected?.status?.state === 'done')
   const chatSessionId = selected?.terminalChat && selectedAgent?.sessionId
     && isAgentKind(selectedAgent.kind) && AGENT_CAPABILITIES[selectedAgent.kind].terminalChat ? selectedAgent.sessionId : undefined
   const chatKey = chatSessionId && selected ? JSON.stringify([selected.termId, chatSessionId]) : undefined
@@ -464,6 +473,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     switchSession={{ label: t('切换终端'), open: sheet === 'switch', disabled: busy, onClick: openSwitch }}
     viewSwitch={viewSwitch}
     actions={<>
+      <PreviewButton />
       <Button variant="ghost" className="qn-header-icon size-[44px] shrink-0 min-[461px]:w-[50px]" aria-label={t('新建终端')}
         disabled={!canOpen} onClick={newTerminal}><MessageCirclePlus aria-hidden /></Button>
       <Button variant="ghost" className="qn-header-icon size-[44px] shrink-0 min-[461px]:w-[50px]" aria-label={t('终端操作')}
@@ -471,6 +481,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
     </>} />
 
   return (
+    <PreviewScope project={background ? undefined : project} urls={selected?.urls}>
     <section ref={panel} className="qn-terminal-panel" data-chat={showChat ? '' : undefined}>
       {!showChat && <div className="qn-terminal-toolbar" role="group" aria-label={t('项目终端')}>
         {selected
@@ -487,6 +498,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
           : <h2 className="qn-title min-w-0 flex-1 truncate">{t('终端 · {name}', { name: project.name })}</h2>}
         {viewSwitch}
         <div className="qn-terminal-actions">
+          <PreviewButton />
           <Button variant="ghost" className="qn-header-icon" aria-label={t('新建终端')} disabled={!canOpen}
             onClick={newTerminal}><Plus size={20} aria-hidden /></Button>
           {selected && <Button variant="ghost" className="qn-header-icon" aria-label={t('终端操作')}
@@ -586,6 +598,9 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
           onClick={() => launchable.length ? setSheet('new') : void open()}><Plus size={18} aria-hidden />{t('新建终端')}</Button>
       </div>}
       {desktopId && selected && <TerminalScreen key={`${desktopId}:${selected.termId}`} desktopId={desktopId} project={project} info={selected}
+        shareRequestId={!background && shareRequest && selected.alive && selected.agent &&
+          (shareRequest.focus === selected.termId || (shareRequest.launch?.kind === selected.agent.kind &&
+            (!shareRequest.launch.from || shareRequest.launch.from === selected.agent.sessionId))) ? shareRequest.id : undefined}
         chatHeader={chatHeader} onClosePage={onClosePage}
         menu={sheet === 'actions'} busy={busy} onFork={onFork} onCloseMenu={() => setSheet(null)} onCloseTerminal={() => requestClose([selected.termId], false)}
         onRename={() => { setName(label(selected, selectedIndex)); setSheet('rename') }} onExit={onExit} draft={drafts[selected.termId] ?? ''}
@@ -605,5 +620,6 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
       {canSwitchView && narrow && desktopId && !waitingForNewChat && <TerminalViewFloat key={chatKey} panel={panel} view={showChat ? 'chat' : 'terminal'} onChange={chooseView} />}
       {waitingForNewChat && <LaunchWait text={t('新建等待中')} since={newChatSince} onBack={onClosePage} />}
     </section>
+    </PreviewScope>
   )
 }

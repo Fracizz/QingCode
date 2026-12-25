@@ -60,6 +60,7 @@ export function weekdayName(day: number, style: 'long' | 'short'): string {
 
 /** 任务行里的运行周期，如「工作日 09:00」；时区与本机不同时一并标出。 */
 export function cadenceText(cadence: ScheduleCadence): string {
+  if (cadence.frequency === 'once') return `${cadence.date ?? ''} ${cadence.time} ${cadence.timeZone}`.trim()
   const day = cadence.frequency === 'daily' ? t('每天') : cadence.frequency === 'weekdays' ? t('工作日')
     : t('每{weekday}', { weekday: weekdayName(cadence.weekday ?? 1, 'short') })
   const zone = cadence.timeZone === systemTimeZone() ? '' : ` ${cadence.timeZone}`
@@ -162,7 +163,8 @@ export function needsAttention(task: ScheduleSummary): boolean {
 export function resultAttentionRun(task: ScheduleSummary): string | undefined {
   const { activeRun, lastRun } = task
   if (activeRun || !lastRun) return undefined
-  return lastRun.status === 'failed' || (lastRun.status === 'rateLimited' && task.requiresManualResume) ? lastRun.id : undefined
+  return lastRun.status === 'failed' || (lastRun.status === 'rateLimited' && (task.requiresManualResume || task.cadence?.frequency === 'once'))
+    ? lastRun.id : undefined
 }
 
 /** 按目标记录已查看过的异常运行 ID。 */

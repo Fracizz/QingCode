@@ -38,6 +38,9 @@ export type ScheduledExecution = {
   /** 模型与思考程度；为空时跟随 Agent 自身配置。 */
   model?: string | null
   effort?: string | null
+  sendBlocked?: () => 'threadBusy' | 'missed' | 'cancelled' | undefined
+  accepted?: (turnId: string) => void
+  limited?: (threadId: string, turnId: string, resetsAt: number) => void
   update: (patch: RunUpdate, resetAt?: number | null) => boolean
 }
 
@@ -86,6 +89,10 @@ export function runtimePath(agent: AgentKind, options: ScheduleRuntime): string 
   return (agent === 'codex' ? options.codexPath : agent === 'claude' ? options.claudePath : options.piPath)?.trim() || undefined
 }
 
+export function sameScheduleRuntime(agent: AgentKind, a: ScheduleRuntime, b: ScheduleRuntime): boolean {
+  return runtimeConfig(agent, a) === runtimeConfig(agent, b) && runtimePath(agent, a) === runtimePath(agent, b)
+}
+
 export class ScheduleRunner {
   private active?: Active
   private nextId = 0
@@ -109,8 +116,12 @@ export class ScheduleRunner {
   matchesOpen(agent: AgentKind, options: ScheduleRuntime): boolean {
     const current = this.active
     if (!current || current.agent !== agent || current.terminal) return true
-    return runtimeConfig(agent, current.runtime) === runtimeConfig(agent, options) &&
-      runtimePath(agent, current.runtime) === runtimePath(agent, options)
+    return sameScheduleRuntime(agent, current.runtime, options)
+  }
+
+  runtimeForThread(agent: AgentKind, threadId: string): ScheduleRuntime | undefined {
+    const active = this.active
+    return active?.agent === agent && (active.threadId === threadId || active.continueThreadId === threadId) ? active.runtime : undefined
   }
 
   start(options: ScheduledExecution): void {
@@ -210,6 +221,12 @@ export class ScheduleRunner {
         ? await this.resumeThread(active, active.continueThreadId)
         : await this.createThread(active)
       if (this.active !== active || !threadId) return
+      const blocked = active.sendBlocked?.()
+      if (blocked) {
+        if (blocked === 'threadBusy') this.finish(active, 'skipped', 'threadBusy')
+        else this.finish(active, blocked === 'missed' ? 'missed' : 'interrupted')
+        return
+      }
       if (!active.update({ status: 'running', threadId })) {
         this.finish(active, 'failed', 'startFailed')
         return
@@ -234,6 +251,7 @@ export class ScheduleRunner {
         return
       }
       active.turnId = turn.id
+      active.accepted?.(turn.id)
       for (const msg of active.earlyEvents.splice(0)) this.receive(active.agent, msg)
       if (this.active !== active) return
       if (turn.status !== 'inProgress') {
@@ -372,6 +390,9 @@ export class ScheduleRunner {
   private completeTurn(active: Active, turn: Json): void {
     if (active.stop === 'rateLimited' || isRateLimited(turn.error)) {
       this.finish(active, 'rateLimited')
+      if (active.threadId && active.turnId && active.resetAt != null) {
+        active.limited?.(active.threadId, active.turnId, active.resetAt)
+      }
     } else if (active.stop) this.finish(active, 'interrupted', active.stop === 'timeout' ? 'timeout' : undefined)
     else if (turn.status === 'completed') {
       if (active.kind === 'warmup') void this.finishWarmup(active)
@@ -433,7 +454,7 @@ function accessOf(active: Pick<ScheduledExecution, 'agent' | 'access'>): Schedul
 
 export function isScheduleClient(clientId: number): boolean { return clientId === CLIENT_ID }
 
-function isRateLimited(value: unknown): boolean {
+export function isRateLimited(value: unknown): boolean {
   const fields = asRecord(value)
   const info = fields.codexErrorInfo ?? asRecord(fields.data).codexErrorInfo
   if (typeof info === 'string' && /^(usageLimitExceeded|rateLimitExceeded|(?:apiKey|project|organization)SpendLimitExceeded)$/i.test(info)) return true
@@ -463,8 +484,7 @@ export function warmupWindows(value: unknown): ScheduleWarmupResult | undefined 
   return primary || secondary ? { primary, secondary } : undefined
 }
 
-export function limitReset(snapshot: Json): number | null {
-  const now = Date.now()
+export function limitReset(snapshot: Json, now = Date.now()): number | null {
   const rejection = typeof snapshot.rejectionResetsAt === 'number' ? snapshot.rejectionResetsAt * 1000 : 0
   if (Number.isFinite(rejection) && rejection > now) return rejection
   const windows = [asRecord(snapshot.primary), asRecord(snapshot.secondary)]

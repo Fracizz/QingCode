@@ -410,3 +410,31 @@ it('VitePress 容器和 GitHub 提示显示为提示框', async () => {
     await act(() => root.unmount())
   }
 })
+
+it('长文件仅为首屏和目标块生成行，跨块复制按原文保留空行和换行', async () => {
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
+  const state = viewer('/repo/log.txt', 4950)
+  const lines = Array.from({ length: 5000 }, (_, i) => i % 9 ? 'line-' + i : '')
+  const value = lines.join('\n')
+  const { host, root } = await mount({ ...state, file: { ...state.file!, content: value, size: value.length, length: value.length } })
+  document.body.append(host)
+  try {
+    expect(host.querySelectorAll('.qn-code-row').length).toBeLessThan(200)
+    expect(host.querySelector('.qn-code-row-hit')?.getAttribute('data-line')).toBe('4950')
+    const region = host.querySelector('.qn-code')!
+    const range = document.createRange()
+    range.setStart(region.querySelector('[data-index="67"] .qn-code-text')!.firstChild!, 2)
+    range.setEnd(region.querySelector('.qn-code-plain')!.firstChild!, 5)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+    const copy = new Event('copy', { bubbles: true, cancelable: true })
+    const setData = vi.fn()
+    Object.defineProperty(copy, 'clipboardData', { value: { setData } })
+    region.dispatchEvent(copy)
+    expect(setData).toHaveBeenCalledWith('text/plain', lines.slice(67, 72).join('\n').slice(2) + '\n\nlin')
+  } finally {
+    window.getSelection()?.removeAllRanges()
+    await act(() => root.unmount())
+    host.remove()
+  }
+})

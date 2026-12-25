@@ -444,7 +444,7 @@ function AgentRow({
           title={t('强制重启 {agent}', { agent: info.label })}
           description={t('将结束「{target}」上 {agent} 的运行中对话和后台任务，并保留已保存的对话历史。', {
             target: targetName, agent: info.label,
-          })}
+          }) + (info.id === 'claude' ? t('Claude 会话内的定时唤醒和循环将丢失。') : '')}
           width="max-w-md"
           onClose={restart.busy ? undefined : () => setConfirmRestart(false)}
           onCloseAutoFocus={(event) => {

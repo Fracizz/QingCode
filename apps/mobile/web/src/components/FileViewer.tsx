@@ -39,45 +39,87 @@ function HtmlPreview({ content, title }: { content: string; title: string }) {
   </>
 }
 
-function TextView({ content, line }: { content: string; line: number | null }) {
-  const lines = useMemo(() => numberLines(content), [content])
-  const ref = useRef<HTMLDivElement>(null)
+const BLOCK_LINES = 72
+type CodeRow = { text: string; no?: number; kind?: DiffRow['kind']; oldNo?: number; newNo?: number }
 
+/** 未进入视口的块只保留一个原文节点，跨块选择和浏览器查找仍能覆盖完整文本。 */
+function CodeBlock({ rows, start, line }: { rows: CodeRow[]; start: number; line: number | null }) {
+  const block = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(start === 0 || typeof IntersectionObserver === 'undefined')
+  const target = line !== null && line > start && line <= start + rows.length
   useEffect(() => {
-    if (!line) return
-    // 目标行在已加载范围内才滚动；否则停在顶部，由"加载更多"补齐。
-    ref.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' })
-  }, [line, lines.length])
+    const element = block.current
+    if (!element || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry) return
+      // 用户拖动选区期间保留端点所在的 DOM 节点。
+      const selection = window.getSelection()
+      if (selection && !selection.isCollapsed && (element.contains(selection.anchorNode) || element.contains(selection.focusNode))) return
+      setNear(entry.isIntersecting)
+    }, { rootMargin: '800px' })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return <div ref={block} data-start={start}>
+    {near || target ? rows.map((row, index) => (
+      <div key={index} data-line={row.no} data-index={start + index}
+        className={`qn-code-row ${row.kind ? DIFF_CLASS[row.kind] : row.no === line ? 'qn-code-row-hit' : ''}`}>
+        <span className="qn-code-no">{row.no ?? (row.kind === 'add' ? row.newNo : row.oldNo)}</span>
+        <span className="qn-code-text">{row.text || ' '}</span>
+      </div>
+    )) : <div className="qn-code-plain" style={{ height: rows.length + 'lh' }}>{rows.map(({ text }) => text || ' ').join('\n')}</div>}
+  </div>
+}
 
-  if (lines.length === 0) return <div className="py-6 text-center text-sm text-qn-muted">{t('（空文件）')}</div>
-  return (
-    <div ref={ref} className="qn-code qn-scroll">
-      {lines.map((row) => (
-        <div key={row.no} data-line={row.no} className={`qn-code-row ${row.no === line ? 'qn-code-row-hit' : ''}`}>
-          <span className="qn-code-no">{row.no}</span>
-          <span className="qn-code-text">{row.text || ' '}</span>
-        </div>
-      ))}
-    </div>
-  )
+function CodeRows({ rows, line = null }: { rows: CodeRow[]; line?: number | null }) {
+  const blocks = useMemo(() => Array.from({ length: Math.ceil(rows.length / BLOCK_LINES) },
+    (_, i) => rows.slice(i * BLOCK_LINES, (i + 1) * BLOCK_LINES)), [rows])
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (line) ref.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' })
+  }, [line, rows.length])
+  return <div ref={ref} className="qn-code qn-scroll" onCopy={(event) => {
+    const selection = window.getSelection()
+    if (!selection?.rangeCount || selection.isCollapsed) return
+    const range = selection.getRangeAt(0)
+    if (!event.currentTarget.contains(range.commonAncestorContainer)) return
+    // 行号只作视觉标记。按选区两端从原始行重建，避免 flex 行和普通文本块混排产生多余换行。
+    const locate = (node: Node, offset: number) => {
+      const element = node.parentElement
+      if (node.nodeType !== Node.TEXT_NODE || !element) return
+      const row = element.closest<HTMLElement>('[data-index]')
+      if (row) return { index: Number(row.dataset.index), offset: element.matches('.qn-code-no') ? 0 : offset }
+      const block = element.closest<HTMLElement>('[data-start]')
+      if (!block) return
+      const prefix = node.textContent!.slice(0, offset).split('\n')
+      return { index: Number(block.dataset.start) + prefix.length - 1, offset: prefix.at(-1)!.length }
+    }
+    const a = locate(range.startContainer, range.startOffset)
+    const b = locate(range.endContainer, range.endOffset)
+    if (!a || !b) return
+    const lines = rows.slice(a.index, b.index + 1).map((row) => row.text)
+    lines[lines.length - 1] = lines.at(-1)!.slice(0, b.offset)
+    lines[0] = lines[0]!.slice(a.offset)
+    event.clipboardData.setData('text/plain', lines.join('\n'))
+    event.preventDefault()
+  }}>
+    {blocks.map((block, i) => <CodeBlock key={i} rows={block} start={i * BLOCK_LINES} line={line} />)}
+  </div>
+}
+
+function TextView({ content, line }: { content: string; line: number | null }) {
+  const rows = useMemo(() => numberLines(content), [content])
+  if (!rows.length) return <div className="py-6 text-center text-sm text-qn-muted">{t('（空文件）')}</div>
+  return <CodeRows rows={rows} line={line} />
 }
 
 export function DiffView({ text }: { text: string }) {
   const { rows, truncated } = useMemo(() => diffRows(text), [text])
-  if (rows.length === 0) return <div className="py-6 text-center text-sm text-qn-muted">{t('没有差异')}</div>
-  return (
-    <>
-      {truncated && <Note message={t('差异较长，仅显示前 {count} 行', { count: rows.length })} tone="warn" />}
-      <div className="qn-code qn-scroll">
-        {rows.map((row, index) => (
-          <div key={index} className={`qn-code-row ${DIFF_CLASS[row.kind]}`}>
-            <span className="qn-code-no">{row.kind === 'add' ? row.newNo : (row.oldNo ?? '')}</span>
-            <span className="qn-code-text">{row.text || ' '}</span>
-          </div>
-        ))}
-      </div>
-    </>
-  )
+  if (!rows.length) return <div className="py-6 text-center text-sm text-qn-muted">{t('没有差异')}</div>
+  return <>
+    {truncated && <Note message={t('差异较长，仅显示前 {count} 行', { count: rows.length })} tone="warn" />}
+    <CodeRows rows={rows} />
+  </>
 }
 
 function FileDownloadButton({ desktopId, project, path, name, size }: {

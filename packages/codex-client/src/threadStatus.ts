@@ -75,6 +75,8 @@ export function backgroundWorkLabel(threads: SessionThreads | undefined, threadI
   if (tasks?.some(({ type }) => type === 'local_agent' || type === 'remote_agent') || hasActiveSubagent(threads, threadId)) {
     return t('子代理仍在处理…')
   }
+  const wakeup = tasks?.find(({ type }) => type === 'claude_wakeup')
+  if (wakeup) return wakeup.description
   if (tasks?.length) return t('后台任务仍在运行…')
 }
 

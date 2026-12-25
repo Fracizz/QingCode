@@ -166,10 +166,14 @@ export interface HistoryResult {
   items: V2Item[]
 }
 
-export type UserMessageIdentity = { id: string; clientId: string | null; steering?: SteerPlacement }
+export type UserMessageIdentity = { id: string; clientId: string | null; steering?: SteerPlacement; checkpoint?: true }
 
 export function parsePiSteer(value: unknown): UserMessageIdentity | undefined {
   const entry = asRecord(value)
+  // pi 重载后按下标重建轮次。只有原生时间戳和用户消息一一对应时，才复用开场消息 ID。
+  if (entry?.checkpoint === true && typeof entry.id === 'string' && entry.id.endsWith('-user')) {
+    return { id: entry.id, clientId: scalarText(entry.clientId) || null, checkpoint: true }
+  }
   if (isSteerPlacement(entry?.steering) && typeof entry.id === 'string') {
     return { id: entry.id, clientId: scalarText(entry.clientId) || null, steering: entry.steering }
   }

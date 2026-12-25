@@ -246,6 +246,10 @@ final class PinnedHttps {
     return fingerprint + ' ' + target.getAuthority();
   }
 
+  static SSLSocketFactory previewFactory(URL target, String fingerprint) throws Exception {
+    return HubIpRoute.routed(target, socketFactory(new PinnedTrustManager(fingerprint)));
+  }
+
   private static SSLSocketFactory sharedFactory(URL target, String fingerprint) throws Exception {
     return FACTORIES.get(sharedKey(target, fingerprint), SystemClock.elapsedRealtime(),
       () -> HubIpRoute.routed(target, socketFactory(new PinnedTrustManager(fingerprint))));
