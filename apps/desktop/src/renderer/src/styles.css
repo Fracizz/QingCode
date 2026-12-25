@@ -2045,7 +2045,8 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 /* 连线列和两侧列表等高，节点按各自数量均分，不依赖虚拟画布缩放。 */
 .qn-graph {
   container-type: inline-size;
-  --qn-map-bg: var(--color-qn-panel);
+  --qn-map-card: var(--color-qn-elevated);
+  --qn-map-tint: var(--color-qn-brand);
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(72px, 0.85fr) minmax(0, 1.15fr);
   padding: 10px clamp(8px, 2%, 18px);
@@ -2062,14 +2063,12 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   gap: 10px;
   width: 100%;
   height: 64px;
-  padding-inline: clamp(8px, 7%, 14px);
-  border-radius: 14px;
-  border: 1px solid var(--qn-map-edge);
-  background: var(--color-qn-elevated);
+  padding-inline: 11px;
   text-align: left;
+  transition: border-color var(--qn-motion-short);
 }
 .qn-graph-node button:is(:hover, [aria-pressed="true"]) {
-  border-color: var(--color-qn-accent);
+  border-color: var(--qn-map-tint);
 }
 .qn-graph-activity {
   display: flex;
@@ -2077,20 +2076,18 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   align-items: center;
   font-size: 12px;
 }
-.qn-graph-icon { position: relative; flex: none; }
 .qn-graph-dot {
   position: absolute;
-  bottom: -1px;
+  bottom: -2px;
   right: -2px;
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--color-qn-dim);
-  box-shadow: 0 0 0 1.5px var(--color-qn-elevated);
+  box-shadow: 0 0 0 2px var(--qn-device-face);
 }
 .qn-graph-node[data-state="live"] .qn-graph-dot { background: var(--color-qn-ok); }
-.qn-graph-node[data-state="offline"] button { border-style: dashed; background: var(--qn-map-bg); }
-.qn-graph-node[data-state="offline"] .qn-graph-dot { background: var(--qn-map-bg); border: 1px solid var(--color-qn-dim); }
+.qn-graph-node[data-state="offline"] .qn-graph-dot { background: var(--qn-map-bg); border: 1.5px solid var(--color-qn-dim); }
 .qn-graph-node[data-dim] { opacity: 0.4; }
 .qn-graph-link {
   --qn-link: var(--color-qn-dim);
@@ -2115,14 +2112,15 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   padding: 3px 6px;
   border-radius: 9px;
   border: 1px solid var(--qn-map-edge);
-  background: var(--color-qn-elevated);
+  background: var(--qn-map-card);
   color: var(--color-qn-muted);
   font-size: 11px;
   translate: -50% -50%;
 }
 
 @container (max-width: 415px) {
-  .qn-graph-node button { gap: 6px; padding-inline: 7px; }
+  .qn-graph-node button { gap: 7px; padding-inline: 7px; }
+  .qn-graph-node { --qn-device-icon-size: 26px; }
   .qn-graph-node .text-ui { font-size: 13px; }
   .qn-graph-node .text-ui-sm, .qn-graph-activity { font-size: 11px; }
 }

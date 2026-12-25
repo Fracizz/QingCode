@@ -3,14 +3,58 @@
   --color-qn-flight-reply: #00a584;
 }
 
+/* 两端共用的设备面板：纯色底比设备卡片低一档，卡片靠明度浮出，不铺纹理。
+   各端只提供页面底、卡片底和品牌色。 */
 .qn-device-map {
-  --qn-map-bg: var(--color-qn-card);
+  --qn-map-card: var(--color-qn-card);
+  --qn-map-tint: var(--color-qn-accent);
+  --qn-map-bg: color-mix(in srgb, var(--color-qn-grouped) 45%, var(--qn-map-card));
   --qn-map-edge: color-mix(in srgb, var(--color-qn-border) 72%, var(--qn-map-bg));
   isolation: isolate;
-  background: radial-gradient(var(--qn-map-edge) 0.7px, transparent 1px) center / 13px 13px var(--qn-map-bg);
+  background: var(--qn-map-bg);
   border: 1px solid var(--qn-map-edge);
   border-radius: 18px;
 }
+
+.qn-device-card {
+  --qn-device-face: var(--qn-map-card);
+  min-height: 64px;
+  border: 1px solid var(--qn-map-edge);
+  border-radius: 14px;
+  background: var(--qn-map-card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+.qn-device-card[data-current] {
+  border-color: color-mix(in srgb, var(--qn-map-tint) 45%, var(--qn-map-card));
+}
+.qn-device-card[data-offline] {
+  --qn-device-face: var(--qn-map-bg);
+  border-style: dashed;
+  background: none;
+  box-shadow: none;
+}
+
+.qn-device-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--qn-device-icon-size, 32px);
+  height: var(--qn-device-icon-size, 32px);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-qn-text) 6%, var(--qn-device-face));
+  color: var(--color-qn-muted);
+}
+.qn-device-card[data-current] .qn-device-icon {
+  background: color-mix(in srgb, var(--qn-map-tint) 14%, var(--qn-map-card));
+  color: var(--qn-map-tint);
+}
+.qn-device-name {
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-qn-text);
+}
+.qn-device-card[data-offline] .qn-device-name { color: var(--color-qn-muted); }
 
 .qn-device-map [data-flow="send"], .qn-flight-send { --qn-link: var(--color-qn-flight-send); }
 .qn-device-map [data-flow="reply"], .qn-flight-reply { --qn-link: var(--color-qn-flight-reply); }
@@ -27,19 +71,22 @@
 .qn-device-route {
   fill: none;
   stroke: var(--qn-link);
-  stroke-opacity: 0.55;
-  stroke-width: 1.6px;
+  stroke-opacity: 0.6;
+  stroke-width: 1.75px;
   stroke-linecap: round;
 }
 :is([data-flow="send"], [data-flow="reply"]) > .qn-device-route {
-  stroke-width: 2px;
-  stroke-opacity: 0.65;
+  stroke-width: 2.25px;
+  stroke-opacity: 0.75;
 }
 .qn-device-port {
   fill: var(--qn-link);
   stroke: var(--qn-map-bg);
   stroke-width: 2px;
 }
+/* 正在用的线路最深，在线待用的是浅实线，只有离线才用虚线。 */
+.qn-wire [data-state="online"]:not([data-flow]) .qn-device-route { stroke-opacity: 0.3; }
+.qn-wire [data-state="offline"] .qn-device-route { stroke-opacity: 0.45; stroke-width: 1.5px; stroke-dasharray: 2 5; }
 .qn-wire [data-state="offline"] .qn-device-port {
   fill: var(--qn-map-bg);
   stroke: var(--qn-link);

@@ -92,22 +92,23 @@ function TargetActivity({ targetId, update }: { targetId: string; update: (id: s
 
 type ActiveLink = GraphLink & { flow: DeviceFlow }
 
-function GraphNode({ icon: Icon, name, detail, state, dim, onFocus, activity, left, toggle, selected }: {
-  icon: LucideIcon; name: string; detail: string; state: 'live' | 'idle' | 'offline'; dim: boolean; onFocus: (active: boolean) => void
+function GraphNode({ icon: Icon, name, detail, route, state, self, dim, onFocus, activity, left, toggle, selected }: {
+  icon: LucideIcon; name: string; detail: string; route?: string; state: 'live' | 'idle' | 'offline'; self: boolean; dim: boolean; onFocus: (active: boolean) => void
   activity?: ActiveLink; left: boolean; toggle: () => void; selected: boolean
 }) {
   // 本机也可能是左列的目标，箭头跟随目标一侧的连线方向。
   const Arrow = activity?.flow === 'send' ? (left ? ArrowUpLeft : ArrowUpRight) : (left ? ArrowDownRight : ArrowDownLeft)
   return (
     <li className="qn-graph-node" data-state={state} data-dim={dim || undefined}>
-      <button type="button" aria-pressed={selected} onClick={toggle}
+      <button type="button" className="qn-device-card" data-current={self || undefined} data-offline={state === 'offline' || undefined}
+        aria-pressed={selected} onClick={toggle}
         onPointerEnter={(e) => { if (e.pointerType !== 'touch') onFocus(true) }} onPointerLeave={() => onFocus(false)}>
-        <span className="qn-graph-icon">
-          <Icon size={18} className="text-qn-muted" aria-hidden />
+        <span className="qn-device-icon">
+          <Icon size={18} strokeWidth={1.85} aria-hidden />
           <span className="qn-graph-dot" aria-hidden />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-ui font-medium text-qn-text">{name}</span>
+          <span className="qn-device-name block truncate text-ui">{name}</span>
           {activity && (
             <span className="qn-graph-activity">
               <span className={`qn-flow-label qn-flight-${activity.flow}`}>
@@ -117,7 +118,9 @@ function GraphNode({ icon: Icon, name, detail, state, dim, onFocus, activity, le
               <span className="truncate text-qn-muted">· {kindText(activity)}</span>
             </span>
           )}
-          <span className={activity ? 'sr-only' : 'block truncate text-ui-sm text-qn-muted'}>{detail}</span>
+          <span className={activity ? 'sr-only' : 'block truncate text-ui-sm text-qn-muted'}>
+            {route ? <><span className="text-qn-ok">{detail}</span> · {route}</> : detail}
+          </span>
         </span>
       </button>
     </li>
@@ -188,8 +191,9 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
     const route = incoming.length === 1 ? incoming[0] : undefined
     return <GraphNode key={id} activity={active.find((link) => link.self) ?? active[0]}
       left={left.some((device) => device.id === id)}
-      icon={client?.kind === 'phone' ? Smartphone : client || self ? Monitor : Server} name={self ? t('{name}（本机）', { name }) : name}
-      detail={offline ? t('离线') : route && count === 1 ? `${t('已连接')} · ${kindText(route)}`
+      icon={client?.kind === 'phone' ? Smartphone : client || self ? Monitor : Server} name={self ? t('{name}（本机）', { name }) : name} self={self}
+      route={route && count === 1 ? kindText(route) : undefined}
+      detail={offline ? t('离线') : route && count === 1 ? t('已连接')
         : count ? t('已连 {count} 台设备', { count }) : machine ? t('暂无设备连接') : t('未连接设备')}
       state={offline ? 'offline' : count ? 'live' : 'idle'}
       dim={dim(id)} onFocus={(active) => setHover(active ? id : null)}

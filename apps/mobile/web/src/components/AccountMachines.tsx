@@ -102,7 +102,7 @@ function useDeviceRoute(device: Device): Connection {
 
 /** 单次往返耗时，超过 300 ms 时标黄，提示这条线路偏慢。 */
 export function Latency({ ms }: { ms: number }) {
-  return <span className={`text-[11px] tabular-nums ${ms >= SLOW_LATENCY_MS ? 'text-qn-warn' : 'text-qn-muted'}`}>{ms} ms</span>
+  return <span className={`text-[11px] whitespace-nowrap tabular-nums ${ms >= SLOW_LATENCY_MS ? 'text-qn-warn' : 'text-qn-muted'}`}>{ms} ms</span>
 }
 
 type MachineView = { tone: 'ok' | 'warn' | 'danger' | 'muted'; label: string; online: boolean }
@@ -133,18 +133,18 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
   const Arrow = flow === 'send' ? ArrowUpRight : ArrowDownLeft
   const Icon = paired ? Monitor : Server
   return (
-    <section className="qn-machine" aria-label={device.name} data-dim={focus && focus !== device.id || undefined}
-      data-offline={!view.online && probe === 'offline' || undefined}>
+    <section className="qn-machine" aria-label={device.name} data-dim={focus && focus !== device.id || undefined}>
       <MachineWire state={route ?? (connecting ? 'connecting' : view.online ? 'online' : 'offline')} flow={flow}
         name={device.name} index={index} focused={focus === device.id} toggle={toggle} />
-      <div className="qn-connection-card" data-current={current || undefined}>
+      <div className="qn-device-card" data-current={current || undefined}
+        data-offline={!view.online && view.tone === 'muted' || undefined}>
         <button type="button" className="qn-row-trigger" onClick={() => void activate(conn.id, 'workspace')}>
-          <span className="qn-machine-icon">
+          <span className="qn-device-icon">
             <Icon size={18} strokeWidth={1.85} aria-hidden />
             <StatusDot tone={view.tone} label={view.label} />
           </span>
           <span className="qn-row-copy qn-connection-details">
-            <span className="qn-list-primary qn-clamp-2">{device.name}</span>
+            <span className="qn-list-primary qn-device-name qn-clamp-2">{device.name}</span>
             <span className="qn-connection-status">
               {flow === 'idle' ? <Badge tone={view.tone}>{view.label}</Badge> : (
                 <span className={`qn-flow-label qn-flight-${flow}`}>
@@ -199,7 +199,7 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
       {hasMachines && <div id={panelId} className="qn-machines-panel" inert={collapsed}>
         <div className="overflow-hidden">
           <div className="qn-machines qn-device-map">
-            <span className="qn-machines-phone" aria-hidden><Smartphone size={26} /><small>{t('本机')}</small></span>
+            <span className="qn-machines-phone" aria-hidden><Smartphone size={22} strokeWidth={1.85} /><small>{t('本机')}</small></span>
             {machines.map((device, index) => <MachineCard key={device.id} device={device} index={index} onMenu={onMenu} expanded={!collapsed}
               focus={focus} toggle={() => setSelected(focus === device.id ? null : device.id)} />)}
           </div>
