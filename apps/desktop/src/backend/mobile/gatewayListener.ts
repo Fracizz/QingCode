@@ -3,8 +3,8 @@ import type { Server as HttpsServer } from 'node:https'
 import { createServer, type Socket } from 'node:net'
 
 const FIRST_BYTE_TIMEOUT_MS = 10_000
-/** 手机连续发送的 RPC 复用同一条连接；安卓端最多共用 30 秒（PinnedFactories.java），网关须保留得更久。 */
-const KEEP_ALIVE_TIMEOUT_MS = 45_000
+/** 手机复用已握手的连接，并按 Keep-Alive 响应头提前弃用（PinnedFactories.java）。须短于 Hub 的 2 分钟空闲断开。 */
+const KEEP_ALIVE_TIMEOUT_MS = 110_000
 const TLS_HANDSHAKE = 0x16
 
 /** 同一个 TCP 监听接入 HTTP 和 TLS，解析和握手仍由 Node 的服务器完成。 */

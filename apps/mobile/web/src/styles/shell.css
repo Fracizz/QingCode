@@ -177,7 +177,7 @@ html { touch-action: pan-x pan-y; }
   --qn-usage-surface: #f2f5f4;
 }
 /* 直接放在灰底上的筛选、收件箱和次要操作用白底，与卡片同一层级。 */
-:root[data-theme="light"] .qn-grouped :is(.qn-project-filter:not([data-active]), .qn-workspace-sort-chip, .qn-empty-action, .qn-machine-switcher .qn-chip-active),
+:root[data-theme="light"] .qn-grouped :is(.qn-project-filter:not([data-active]), .qn-workspace-sort-chip, .qn-empty-action),
 :root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary) {
   background: var(--color-qn-card);
 }

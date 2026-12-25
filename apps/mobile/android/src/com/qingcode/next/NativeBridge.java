@@ -311,7 +311,10 @@ public final class NativeBridge {
   }
 
   private Object dispatch(String method, JSONObject params) throws Exception {
-    if ("probe".equals(method)) return PinnedHttps.probe(PinnedHttps.url(params, "/probe"));
+    if ("probe".equals(method)) {
+      return PinnedHttps.probe(PinnedHttps.url(params, "/probe"),
+        params.has("fp") ? requireFingerprint(params) : null, params.optBoolean("measure", false));
+    }
     if ("pair".equals(method)) return pair(params);
     if ("camera.request".equals(method)) return requestCamera();
     if ("pair.pending".equals(method)) {
@@ -575,7 +578,7 @@ public final class NativeBridge {
       connection = PinnedHttps.prepareEvents(target, fingerprint, token, clientId);
       dial.connection = connection;
       checkEventDial(dial);
-      PinnedHttps.ensureSuccess(connection);
+      PinnedHttps.connectEvents(connection, target, fingerprint);
       checkEventDial(dial);
       EventStream stream = new EventStream(id, connection, streamSink, watchdog);
       streams.put(id, stream);

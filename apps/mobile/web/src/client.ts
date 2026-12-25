@@ -84,7 +84,8 @@ export interface Gateway {
     signOut(connection: Connection): Promise<void>
     downloadTicket(connection: Connection, file: { projectId: string; targetId: string; path: string }): Promise<unknown>
   }
-  probe(host: string, port: number, fingerprint?: string): Promise<ProbeResult>
+  /** measure 额外测一次已建连接上的往返，结果在 rttMs。 */
+  probe(host: string, port: number, fingerprint?: string, timeoutMs?: number, measure?: boolean): Promise<ProbeResult>
   probeConnection?(conn: Connection): Promise<ProbeResult>
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
@@ -141,10 +142,16 @@ const endpointKey = (host: string, port: number, fingerprint: string) => JSON.st
 const SUPPORTED_GATEWAY_PROTOCOL = 1
 const GATEWAY_PREFLIGHT_TIMEOUT_MS = 5_000
 const LAN_PROBE_TIMEOUT_MS = 800
+/** 局域网通常在此之前应答，不必再连主地址。 */
+const LAN_HEAD_START_MS = 100
+/** 主地址先就绪时再等局域网片刻，避免在家时因一次丢包改走 Hub。 */
+const LAN_GRACE_MS = 200
+
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
 
 export class GatewayClient implements Gateway {
   private androidVersion: Promise<string | null> | undefined
-  private readonly protocolChecks = new WeakMap<Connection, Promise<void>>()
+  private readonly protocolChecks = new WeakMap<Connection, Promise<boolean>>()
   private readonly checkedProtocols = new WeakSet<Connection>()
   private readonly protocolErrors = new Map<string, Promise<NativeRequestError>>()
   private routeDial: { conn: Connection; opened: Promise<string> } | undefined
@@ -156,9 +163,12 @@ export class GatewayClient implements Gateway {
     return this.native.call<T>(method, params, timeoutMs)
   }
 
-  async probe(host: string, port: number, fingerprint?: string, timeoutMs?: number): Promise<ProbeResult> {
-    const result = await this.native.call<ProbeResult>('probe', { host, port }, timeoutMs)
-    // /probe 先采集证书，再按配对指纹确认版本信息来自选中的电脑。
+  async probe(host: string, port: number, fingerprint?: string, timeoutMs?: number, measure = false): Promise<ProbeResult> {
+    // 带上指纹时原生层固定证书并保留连接，随后的事件流和 RPC 不必重新握手。
+    const result = await this.native.call<ProbeResult>('probe', {
+      host, port, ...(fingerprint ? { fp: fingerprint } : {}), ...(measure ? { measure } : {}),
+    }, timeoutMs)
+    // 证书不符时返回实际指纹，按配对指纹确认版本信息来自选中的电脑。
     if (this.checkGatewayProtocol && fingerprint && normalizeFingerprint(result.fingerprint) === fingerprint) {
       await this.requireSupportedProtocol(result, endpointKey(host, port, fingerprint))
     }
@@ -167,7 +177,7 @@ export class GatewayClient implements Gateway {
 
   async probeConnection(conn: Connection): Promise<ProbeResult> {
     const { host, port } = await this.routedEndpoint(conn).catch(() => conn)
-    return this.probe(host, port, conn.fp)
+    return this.probe(host, port, conn.fp, undefined, true)
   }
 
   async routedEndpoint(conn: Connection): Promise<GatewayEndpoint> {
@@ -209,7 +219,8 @@ export class GatewayClient implements Gateway {
     throw await error
   }
 
-  private async verifyEndpoint({ host, port, fp }: Pick<Connection, 'host' | 'port' | 'fp'>): Promise<void> {
+  /** 返回地址是否应答。 */
+  private async verifyEndpoint({ host, port, fp }: Pick<Connection, 'host' | 'port' | 'fp'>): Promise<boolean> {
     const probe = await this.probe(host, port, fp, GATEWAY_PREFLIGHT_TIMEOUT_MS).catch(async (err: unknown) => {
       if (err instanceof NativeRequestError && err.code === 'incompatible_protocol') throw err
       // 探测超时无法证明电脑已经更新，沿用上次确认的不兼容结果。
@@ -220,19 +231,21 @@ export class GatewayClient implements Gateway {
     if (probe && normalizeFingerprint(probe.fingerprint) !== fp) {
       throw new NativeRequestError(t('地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息'), 'fingerprint')
     }
+    return probe !== undefined
   }
 
-  private async verifyConnection(conn: Connection, refresh = false): Promise<void> {
+  private async verifyConnection(conn: Connection, refresh = false): Promise<boolean> {
     const pending = this.protocolChecks.get(conn)
     if (pending) return pending
     // 事件流重连会重新探测。每个原生请求仍校验证书指纹，在线 RPC 无须定期等待额外探测。
     if (!refresh) {
       const error = this.protocolErrors.get(endpointKey(conn.host, conn.port, conn.fp))
       if (error) throw await error
-      if (this.checkedProtocols.has(conn)) return
+      if (this.checkedProtocols.has(conn)) return true
     }
-    const check = this.verifyEndpoint(conn).then(() => {
+    const check = this.verifyEndpoint(conn).then((answered) => {
       this.checkedProtocols.add(conn)
+      return answered
     }).finally(() => { this.protocolChecks.delete(conn) })
     this.protocolChecks.set(conn, check)
     return check
@@ -284,9 +297,20 @@ export class GatewayClient implements Gateway {
 
   private async openRoutedEvents(conn: Connection, lan: GatewayEndpoint, signal?: AbortSignal): Promise<string> {
     // 旧局域网地址可能已分配给其他设备。探测不带凭据，原生拨号再次固定同一指纹。
-    const probe = await this.native.call<ProbeResult>('probe', lan, LAN_PROBE_TIMEOUT_MS).catch(() => null)
+    const lanProbe = this.native.call<ProbeResult>('probe', { ...lan, fp: conn.fp }, LAN_PROBE_TIMEOUT_MS)
+      .then((result) => normalizeFingerprint(result.fingerprint) === conn.fp ? result : null, () => null)
+    let probe = await Promise.race([lanProbe, sleep(LAN_HEAD_START_MS)])
     signal?.throwIfAborted()
-    if (probe && normalizeFingerprint(probe.fingerprint) === conn.fp) {
+    let primary: Promise<boolean> | undefined
+    if (probe === undefined) {
+      // 不在同一局域网时地址常常没有任何回应，同时准备主地址，不等探测超时。
+      primary = this.preparePrimary(conn)
+      // 主地址不通时仍等局域网的结果。
+      const fallback = primary.then((answered) => answered ? null : lanProbe, () => lanProbe)
+      probe = await Promise.race([lanProbe, Promise.all([fallback, sleep(LAN_GRACE_MS)]).then(([result]) => result)])
+      signal?.throwIfAborted()
+    }
+    if (probe) {
       await this.requireSupportedProtocol(probe, endpointKey(lan.host, lan.port, conn.fp))
       signal?.throwIfAborted()
       try {
@@ -299,12 +323,19 @@ export class GatewayClient implements Gateway {
         if (!['network', 'timeout', 'fingerprint'].includes(errorCode(err))) throw err
       }
     }
-    return this.openPrimaryEvents(conn, signal)
+    return this.openPrimaryEvents(conn, signal, primary)
   }
 
-  private async openPrimaryEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
+  /** 核对主地址，同时多握手一条连接：事件流会占用核对用的那条，紧接着的 RPC 用另一条。 */
+  private preparePrimary(conn: Connection): Promise<boolean> {
+    const verified = this.verifyConnection(conn, true)
+    void this.native.call('probe', { host: conn.host, port: conn.port, fp: conn.fp }, GATEWAY_PREFLIGHT_TIMEOUT_MS).catch(() => undefined)
+    return verified
+  }
+
+  private async openPrimaryEvents(conn: Connection, signal?: AbortSignal, prepared?: Promise<boolean>): Promise<string> {
     if (this.checkGatewayProtocol) {
-      await this.verifyConnection(conn, true)
+      await (prepared ?? this.preparePrimary(conn))
       signal?.throwIfAborted()
     }
     const stream = await this.openEventEndpoint(conn, conn, signal)

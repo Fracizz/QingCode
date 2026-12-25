@@ -703,9 +703,9 @@ export function createDesktopConnection({
             const gateway = getGateway()
             const probe = await (item.lan && gateway.probeConnection
               ? gateway.probeConnection(item)
-              : gateway.probe(item.host, item.port, item.fp))
+              : gateway.probe(item.host, item.port, item.fp, undefined, true))
             status = normalizeFingerprint(probe.fingerprint) === item.fp ? 'online' : 'mismatch'
-            if (status === 'online') latencyMs = Math.ceil(performance.now() - started)
+            if (status === 'online') latencyMs = Math.ceil(probe.rttMs ?? performance.now() - started)
           } catch (err) {
             if (errorCode(err) === 'incompatible_protocol') {
               versionError = friendlyError(err, t('版本不兼容'))

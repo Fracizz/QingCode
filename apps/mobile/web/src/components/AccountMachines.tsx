@@ -1,6 +1,6 @@
 import { parseAccountInvite, t } from '@qn/codex-client'
-import { ChevronRight, Ellipsis, LogOut, Server, Smartphone, UserRound } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, ChevronRight, Ellipsis, LogOut, Server, Smartphone, UserRound } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { joinAccount, leaveAccount } from '../account'
 import { useAccount } from '../accountState'
 import { getGateway } from '../client'
@@ -13,7 +13,7 @@ import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
 
-const SLOW_LATENCY_MS = 1000
+const SLOW_LATENCY_MS = 300
 
 /** 手机到当前机器实际走的线路。事件流建立后才有结论。 */
 function useRoute(conn: Connection | undefined): 'direct' | 'hub' | null {
@@ -44,7 +44,7 @@ function useDeviceRoute(device: Device): Connection {
   return useApp((s) => device.routes.find((conn) => conn.id === s.activeId) ?? pickRoute(s, device))
 }
 
-/** 探测耗时，超过 1 秒时标黄，提示这条线路偏慢。 */
+/** 单次往返耗时，超过 300 ms 时标黄，提示这条线路偏慢。 */
 export function Latency({ ms }: { ms: number }) {
   return <span className={`text-[11px] tabular-nums ${ms >= SLOW_LATENCY_MS ? 'text-qn-warn' : 'text-qn-muted'}`}>{ms} ms</span>
 }
@@ -121,31 +121,109 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
   )
 }
 
-function MachineChip({ device, paired }: { device: Device; paired: boolean }) {
+/** 切换栏和设备弹层共用：这台设备的状态，以及点它时要做的事。 */
+function useMachineSwitch(device: Device) {
   const conn = useDeviceRoute(device)
   const current = useApp((s) => s.activeId === conn.id)
   const connected = useApp((s) => s.activeId === conn.id && gatewayAvailable(s))
   const connecting = useConnecting(conn.id)
   const probe = useApp((s) => s.connectionStatus[conn.id])
-  const repair = useApp((s) => Boolean(s.needsRepair[conn.id] || s.connectionVersionErrors[conn.id]))
+  const repair = useApp((s) => Boolean(s.needsRepair[conn.id]))
+  const versionError = useApp((s) => Boolean(s.connectionVersionErrors[conn.id]))
+  const route = useRoute(conn)
   const activate = useApp((s) => s.activate)
-  const ref = useRef<HTMLButtonElement>(null)
-  useEffect(() => { if (current) ref.current?.scrollIntoView?.({ block: 'nearest', inline: 'center' }) }, [current])
+  const failed = repair || versionError
+  const tone: MachineView['tone'] = failed ? 'danger' : connected ? 'ok' : connecting ? 'warn' : probe === 'online' ? 'ok' : 'muted'
+  const label = repair ? t('登录失败') : versionError ? t('版本不兼容')
+    : route ? (route === 'hub' ? t('经 Hub') : t('直连'))
+      : connecting ? t('连接中…')
+        : current ? t('未连接')
+          : probe === 'online' ? t('在线')
+            : probe === 'offline' || probe === 'mismatch' ? t('离线') : t('检测中…')
+  return {
+    current, tone, label,
+    select: () => {
+      // 临时用着账户连接时，配对连接恢复后点一下就换回去。
+      const next = pickRoute(useApp.getState(), device)
+      // 留在当前列表，不跳进那台机器上次打开的对话。
+      if (next.id !== conn.id || !current || failed) void activate(next.id, 'workspace', { restore: false })
+    },
+  }
+}
+
+type NamedDevice = { device: Device; name: string }
+
+/** 只有当前设备用文字写出线路或连接状态，其他设备用圆点表示，留出位置给名称。 */
+function MachineTab({ device, name }: NamedDevice) {
+  const { current, tone, label, select } = useMachineSwitch(device)
   return (
-    <button ref={ref} type="button" className={`qn-chip ${current ? 'qn-chip-active' : ''}`} aria-pressed={current}
-      onClick={() => {
-        // 临时用着账户连接时，配对连接恢复后点一下就换回去。
-        const next = pickRoute(useApp.getState(), device)
-        // 留在当前列表，不跳进那台机器上次打开的对话。
-        if (next.id !== conn.id || !current || repair) void activate(next.id, 'workspace', { restore: false })
-      }}>
-      <StatusDot tone={repair ? 'danger' : connected ? 'ok' : connecting ? 'warn' : probe === 'online' ? 'ok' : 'muted'} />
-      <span>{paired ? t('{name}（配对）', { name: device.name }) : device.name}</span>
+    <button type="button" className="qn-machine-tab" data-tone={tone} aria-pressed={current} onClick={select}>
+      <StatusDot tone={tone} label={current ? undefined : label} />
+      <span className="qn-machine-tab-name">{name}</span>
+      {current && <small>{label}</small>}
     </button>
   )
 }
 
-/** 会话和项目页顶部的机器切换条，只有一台时不显示。 */
+function MachineOption({ device, name, onDone }: NamedDevice & { onDone: () => void }) {
+  const { current, tone, label, select } = useMachineSwitch(device)
+  return (
+    <button type="button" className="qn-row qn-project-filter-option" aria-pressed={current} onClick={() => { select(); onDone() }}>
+      <span className="qn-project-host-icon"><Server size={16} strokeWidth={1.75} aria-hidden /></span>
+      <span className="min-w-0 flex-1 break-words">{name}</span>
+      <Badge tone={tone}>{label}</Badge>
+      <Check size={18} className={`shrink-0 text-qn-accent${current ? '' : ' invisible'}`} aria-hidden />
+    </button>
+  )
+}
+
+function MachineTabs({ items, activeKey }: { items: NamedDevice[]; activeKey: string | undefined }) {
+  const nav = useRef<HTMLElement>(null)
+  const tabs = useRef<HTMLDivElement>(null)
+  const [overflowing, setOverflowing] = useState(false)
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    const track = nav.current
+    const scroll = tabs.current
+    if (!track || !scroll) return
+    const update = () => {
+      // 与整条轨道的宽度比较，不受「全部设备」按钮占位影响，避免按钮反复出现和消失。
+      setOverflowing(scroll.scrollWidth > track.clientWidth + 1)
+      scroll.toggleAttribute('data-more-before', scroll.scrollLeft > 1)
+      scroll.toggleAttribute('data-more-after', scroll.scrollLeft + scroll.clientWidth < scroll.scrollWidth - 1)
+    }
+    update()
+    scroll.addEventListener('scroll', update, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    observer?.observe(track)
+    observer?.observe(scroll)
+    // 名称和状态文字变化时轨道宽度不变，需要单独观察每一项。
+    for (const tab of scroll.children) observer?.observe(tab)
+    return () => {
+      scroll.removeEventListener('scroll', update)
+      observer?.disconnect()
+    }
+  }, [items])
+  useEffect(() => {
+    tabs.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
+  }, [activeKey, overflowing])
+  return (
+    <nav ref={nav} className="qn-machine-switcher" aria-label={t('切换设备')}>
+      <div ref={tabs} className="qn-machine-tabs">
+        {items.map((item) => <MachineTab key={item.device.id} {...item} />)}
+      </div>
+      {overflowing && <button type="button" className="qn-machine-all" aria-label={t('全部设备')} aria-haspopup="dialog" aria-expanded={open}
+        onClick={() => setOpen(true)}><ChevronDown size={18} aria-hidden /></button>}
+      {open && <Dialog title={t('切换设备')} onClose={() => setOpen(false)}>
+        <div className="qn-project-host-list" role="group" aria-label={t('全部设备')}>
+          {items.map((item) => <MachineOption key={item.device.id} {...item} onDone={() => setOpen(false)} />)}
+        </div>
+      </Dialog>}
+    </nav>
+  )
+}
+
+/** 会话和项目页顶部的机器切换栏，只有一台时不显示。 */
 export function MachineSwitcher() {
   const connections = useApp((s) => s.connections)
   const activeId = useApp((s) => s.activeId)
@@ -153,13 +231,15 @@ export function MachineSwitcher() {
   const connecting = useConnecting(activeId ?? '')
   const current = connections.find((conn) => conn.id === activeId)
   const devices = useDevices()
+  const items = useMemo(() => devices.map((device) => ({
+    device,
+    // 旧版电脑不告知自己是哪个节点，无法合并，名称相同时标出来。
+    name: !device.node && devices.some((item) => item.node && item.name === device.name)
+      ? t('{name}（配对）', { name: device.name }) : device.name,
+  })), [devices])
   if (devices.length < 2) return null
   return (<>
-    <nav className="qn-machine-switcher" aria-label={t('切换设备')}>
-      {devices.map((device) => <MachineChip key={device.id} device={device}
-        // 旧版电脑不告知自己是哪个节点，无法合并，名称相同时标出来。
-        paired={!device.node && devices.some((item) => item.node && item.name === device.name)} />)}
-    </nav>
+    <MachineTabs items={items} activeKey={devices.find((device) => device.routes.some((conn) => conn.id === activeId))?.id} />
     {current && !connected && !connecting && <p className="qn-machine-notice" role="status">
       {t('{name} 未连接，下面是上次的内容。', { name: connectionName(current.name) })}
     </p>}

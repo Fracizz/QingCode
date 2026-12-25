@@ -134,6 +134,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private synchronized long observeNetwork(Network network) {
     if (Objects.equals(defaultNetwork, network)) return -1;
     defaultNetwork = network;
+    PinnedHttps.forgetConnections();
     return ++networkRevision;
   }
 

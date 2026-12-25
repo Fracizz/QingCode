@@ -79,6 +79,8 @@ export type ProbeResult = {
   version: string
   desktopName?: string
   protocol?: number
+  /** 已建连接上的单次往返耗时，不含握手 */
+  rttMs?: number
 }
 
 export type PairResult = { token: string; desktopName: string }

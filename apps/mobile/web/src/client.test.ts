@@ -137,7 +137,7 @@ describe('GatewayClient', () => {
     await expect(gateway.pair(draft, 'Android')).resolves.toMatchObject({ token: CONN.token })
     await expect(gateway.openEvents(CONN)).resolves.toBe('s7')
     await expect(gateway.rpc(CONN, 'server.req', { targetId: 'local', method: 'codex.attach', params: { sinceSeq: 0 } })).resolves.toEqual({ lastSeq: 1 })
-    expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'probe', 'probe', 'pair', 'probe', 'events.open', 'rpc'])
+    expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'probe', 'probe', 'pair', 'probe', 'probe', 'events.open', 'rpc'])
   })
 
   it('协议不受支持时拦截配对和重连，恢复后沿用原来令牌', async () => {
@@ -155,7 +155,8 @@ describe('GatewayClient', () => {
     const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
 
     await expect(Promise.all([gateway.openEvents(CONN), gateway.rpc(CONN, 'targets.list')])).resolves.toEqual(['s7', []])
-    expect(call.mock.calls.filter(([method]) => method === 'probe')).toHaveLength(1)
+    // 一条留给事件流，一条留给紧接着的 RPC；并行的 RPC 不再另行探测。
+    expect(call.mock.calls.filter(([method]) => method === 'probe')).toHaveLength(2)
     protocol = 2
     const mismatched = await Promise.allSettled([gateway.openEvents(CONN), gateway.rpc(CONN, 'targets.list')])
     expect(mismatched).toMatchObject([
@@ -202,9 +203,9 @@ describe('GatewayClient', () => {
       await gateway.openEvents(CONN)
       await vi.advanceTimersByTimeAsync(31_000)
       await gateway.rpc(CONN, 'codex.send', { targetId: 'local', msg: { id: 'model', method: 'model/list' } })
-      expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'events.open', 'rpc'])
+      expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'probe', 'events.open', 'rpc'])
       await gateway.openEvents(CONN)
-      expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'events.open', 'rpc', 'probe', 'events.open'])
+      expect(call.mock.calls.map(([method]) => method)).toEqual(['probe', 'probe', 'events.open', 'rpc', 'probe', 'probe', 'events.open'])
     } finally {
       vi.useRealTimers()
     }
@@ -222,7 +223,7 @@ describe('GatewayClient', () => {
 
     await gateway.pair({ ...LAN_CONN, code: 'pair-code' }, 'Android')
     expect(call.mock.calls.map(([, params]) => params)).toEqual([
-      { host: CONN.host, port: CONN.port },
+      { host: CONN.host, port: CONN.port, fp: CONN.fp },
       expect.objectContaining({ host: CONN.host, code: 'pair-code' }),
     ])
     call.mockClear()
@@ -237,7 +238,7 @@ describe('GatewayClient', () => {
       setGateway(null)
     }
     expect(call.mock.calls).toEqual([
-      ['probe', LAN, 800],
+      ['probe', { ...LAN, fp: CONN.fp }, 800],
       ['events.open', { ...LAN, fp: CONN.fp, token: CONN.token }],
       ['rpc', { ...LAN, fp: CONN.fp, token: CONN.token, method: 'codex.send', params: { msg: { id: 1 } } }],
     ])
@@ -260,9 +261,9 @@ describe('GatewayClient', () => {
     await expect(Promise.all([gateway.openEvents(LAN_CONN), gateway.rpc(LAN_CONN, 'targets.list')]))
       .resolves.toEqual(['public-stream', []])
     expect(call.mock.calls.map(([method, params]) => [method, params.host])).toEqual([
-      ['probe', LAN.host], ['probe', CONN.host], ['events.open', CONN.host], ['rpc', CONN.host],
+      ['probe', LAN.host], ['probe', CONN.host], ['probe', CONN.host], ['events.open', CONN.host], ['rpc', CONN.host],
     ])
-    expect(call.mock.calls[0]?.[1]).toEqual(LAN)
+    expect(call.mock.calls[0]?.[1]).toEqual({ ...LAN, fp: CONN.fp })
   })
 
   it.each(['network', 'fingerprint', 'unauthorized'])('局域网事件流拨号失败 %s 按错误类型处理', async (failure) => {
@@ -281,7 +282,7 @@ describe('GatewayClient', () => {
       expect(call.mock.calls.map(([, params]) => params.host)).toEqual([LAN.host, LAN.host])
     } else {
       await expect(opened).resolves.toBe('public-stream')
-      expect(call.mock.calls.map(([, params]) => params.host)).toEqual([LAN.host, LAN.host, CONN.host, CONN.host])
+      expect(call.mock.calls.map(([, params]) => params.host)).toEqual([LAN.host, LAN.host, CONN.host, CONN.host, CONN.host])
     }
   })
 
@@ -292,7 +293,39 @@ describe('GatewayClient', () => {
     const opened = gateway.openEvents(LAN_CONN, controller.signal)
     controller.abort()
     await expect(opened).rejects.toMatchObject({ name: 'AbortError' })
-    expect(call.mock.calls).toEqual([['probe', LAN, 800]])
+    expect(call.mock.calls).toEqual([['probe', { ...LAN, fp: CONN.fp }, 800]])
+  })
+
+  it.each([
+    // [局域网应答毫秒, 主地址应答毫秒（null 为不通）, 选中的地址, 建立耗时]
+    [30, 200, LAN.host, 30],
+    [250, 50, LAN.host, 250],
+    [null, 50, CONN.host, 300],
+    [null, 400, CONN.host, 500],
+    [600, null, LAN.host, 600],
+  ])('局域网 %s ms、主地址 %s ms 应答时选 %s，用时 %s ms', async (lanMs, primaryMs, chosen, elapsed) => {
+    vi.useFakeTimers()
+    const answer = (ms: number | null) => new Promise((resolve, reject) => {
+      setTimeout(() => ms === null ? reject(new NativeRequestError('超时', 'timeout')) : resolve({ fingerprint: CONN.fp }), ms ?? 800)
+    })
+    const call = vi.fn(async (method: string, params: { host: string }) => {
+      if (method === 'probe') return answer(params.host === LAN.host ? lanMs : primaryMs)
+      if (method === 'events.open') return params.host
+      throw new Error(`Unexpected request: ${method}`)
+    })
+    const gateway = new GatewayClient(asNative({ call, onStream: () => () => undefined }), true)
+    try {
+      const started = Date.now()
+      let openedAt = 0
+      const opened = gateway.openEvents(LAN_CONN).then((host) => { openedAt = Date.now(); return host })
+      await vi.advanceTimersByTimeAsync(2_000)
+      await expect(opened).resolves.toBe(chosen)
+      expect(openedAt - started).toBe(elapsed)
+      // 在家时局域网很快应答，不再占用 Hub。
+      if (elapsed < 100) expect(call.mock.calls.every(([, params]) => params.host === LAN.host)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

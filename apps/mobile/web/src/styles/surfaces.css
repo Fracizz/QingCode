@@ -191,15 +191,100 @@
   to { background-position-y: 28px; }
 }
 
-/* 机器切换条：横向滑动，触控高度 44px，胶囊本身保持 32px。只有当前机器带底色，与下方的筛选胶囊区分。 */
+/* 机器切换栏：所有设备在同一条轨道里，当前设备凸起，与下方的筛选胶囊区分。整条高 44px，与触控高度一致。 */
 .qn-machine-switcher {
   display: flex;
-  gap: 4px;
+  max-width: 560px;
+  height: 44px;
   margin-bottom: 4px;
-  margin-inline: calc(var(--qn-switcher-bleed, 16px) * -1);
-  padding-inline: var(--qn-switcher-bleed, 16px);
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-qn-segment-track);
+}
+
+.qn-machine-tabs {
+  --qn-fade-before: 0px;
+  --qn-fade-after: 0px;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  padding: 4px;
   overflow-x: auto;
   scrollbar-width: none;
+  /* 还能继续滑动的一侧渐隐。 */
+  mask-image: linear-gradient(90deg, transparent, #000 var(--qn-fade-before), #000 calc(100% - var(--qn-fade-after)), transparent);
+}
+
+.qn-machine-tabs[data-more-before] { --qn-fade-before: 28px; }
+.qn-machine-tabs[data-more-after] { --qn-fade-after: 28px; }
+
+.qn-machine-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-qn-text);
+  font-family: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background-color var(--qn-motion-short) var(--qn-ease-out), color var(--qn-motion-short) var(--qn-ease-out);
+}
+
+/* 触控区补足轨道上下的内圈。 */
+.qn-machine-tab::before {
+  position: absolute;
+  inset: -4px 0;
+  content: "";
+}
+
+.qn-machine-tab[data-tone="muted"] { color: var(--color-qn-muted); }
+
+.qn-machine-tab[aria-pressed="true"] {
+  background: var(--color-qn-segment-thumb);
+  color: var(--color-qn-segment-text);
+  font-weight: 600;
+}
+
+.qn-machine-tab:not([aria-pressed="true"]):active,
+.qn-machine-all:is(:active, [aria-expanded="true"]) { background: var(--qn-press); }
+
+.qn-machine-tab:focus-visible,
+.qn-machine-all:focus-visible {
+  outline-color: var(--color-qn-muted);
+  outline-offset: -2px;
+}
+
+.qn-machine-tab-name {
+  max-width: min(42vw, 200px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qn-machine-tab small {
+  color: var(--color-qn-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.qn-machine-tab[data-tone="danger"] small { color: var(--color-qn-danger); }
+.qn-machine-tab .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
+
+.qn-machine-all {
+  display: grid;
+  width: 44px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-qn-muted);
 }
 
 .qn-machine-notice {
@@ -207,33 +292,6 @@
   color: var(--color-qn-muted);
   font-size: 13px;
 }
-
-.qn-machine-switcher .qn-chip {
-  position: relative;
-  flex: none;
-  gap: 6px;
-  max-width: min(60vw, 240px);
-  margin-block: 6px;
-  border-radius: 999px;
-  font-size: 13px;
-}
-
-.qn-machine-switcher .qn-chip:not(.qn-chip-active) { background: none; }
-.qn-machine-switcher .qn-chip-active { background: var(--color-qn-raised); }
-
-.qn-machine-switcher .qn-chip::before {
-  position: absolute;
-  inset: -6px 0;
-  content: "";
-}
-
-.qn-machine-switcher .qn-chip > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.qn-machine-switcher .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
 
 .qn-machines-title {
   margin: 4px 2px 0;

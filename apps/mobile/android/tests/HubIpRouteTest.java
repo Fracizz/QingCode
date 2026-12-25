@@ -104,6 +104,21 @@ public final class HubIpRouteTest {
       request(rpc, factories.get("rpc", PinnedFactories.REUSE_MS,
         () -> HubIpRoute.routed(rpc, context(trust).getSocketFactory())), true);
       check(clientPorts.size() == 4, "failed connection reused");
+      factories.keepAlive("rpc", "timeout=110, max=100");
+      long opened = PinnedFactories.REUSE_MS;
+      URL probe = new URL("https", ROUTE, port, "/probe");
+      URL events = new URL("https", ROUTE, port, "/events");
+      for (URL url : List.of(probe, events, rpc)) request(url, factories.get("rpc", opened + PinnedFactories.MAX_REUSE_MS - 1,
+        () -> { throw new AssertionError("connection dropped before the gateway limit"); }), true);
+      check(clientPorts.size() == 4, "probe, events and RPC did not share a connection");
+      check(!factories.contains("rpc", opened + PinnedFactories.MAX_REUSE_MS), "reuse outlived the Hub idle limit");
+      factories.keepAlive("rpc", "timeout=45");
+      check(factories.contains("rpc", opened + 29_999) && !factories.contains("rpc", opened + 30_000), "old gateway limit ignored");
+      factories.keepAlive("rpc", "timeout=5");
+      check(!factories.contains("rpc", opened), "short gateway limit ignored");
+      factories.keepAlive("rpc", "timeout=110");
+      factories.clear();
+      check(!factories.contains("rpc", opened), "connection survived a network change");
       System.out.println("Hub IPv4 route TLS tests passed");
     } finally {
       server.stop(0);

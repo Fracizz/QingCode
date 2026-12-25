@@ -117,6 +117,7 @@ public final class DesktopConnectionService extends Service {
   }
 
   private void updateRoute(boolean available) {
+    PinnedHttps.forgetConnections();
     synchronized (LOCK) {
       routeAvailable = available;
       restart();

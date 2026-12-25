@@ -393,7 +393,7 @@ export class MockNativePort implements NativePort {
         return this.handleAccount(params)
       case 'probe':
         if (mockNode(params.host)?.offline) throw new MockError('network', '连接超时')
-        if (mockNode(params.host)) return { fingerprint: mockNode(params.host)!.fp, name: mockNode(params.host)!.name, version: '0.0.1', protocol: 1 }
+        if (mockNode(params.host)) return { fingerprint: mockNode(params.host)!.fp, name: mockNode(params.host)!.name, version: '0.0.1', protocol: 1, rttMs: 32 }
         return { fingerprint: MOCK_FP, name: MOCK_DEVICE, version: '0.0.1', protocol: 1 }
       case 'pair': {
         const code = str(params.code)

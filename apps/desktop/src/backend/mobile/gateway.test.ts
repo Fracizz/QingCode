@@ -599,7 +599,7 @@ describe('手机网关 HTTPS 集成', () => {
   beforeAll(startGatewayFixture)
   afterAll(stopGatewayFixture)
 
-  it('连续请求复用同一条 TLS 连接，空闲保留时间长于安卓端共用连接的 30 秒', async () => {
+  it('连续请求复用同一条 TLS 连接，并声明空闲保留时间', async () => {
     const agent = new HttpsAgent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: false })
     const probe = () => new Promise<{ localPort?: number; keepAlive?: string | string[] }>((resolve, reject) => {
       const req = httpsRequest({ host: '127.0.0.1', port, path: '/probe', agent }, (res) => {
@@ -611,7 +611,7 @@ describe('手机网关 HTTPS 集成', () => {
     try {
       const first = await probe()
       await new Promise((resolve) => setImmediate(resolve))
-      expect(first.keepAlive).toBe('timeout=45')
+      expect(first.keepAlive).toBe('timeout=110')
       expect((await probe()).localPort).toBe(first.localPort)
     } finally {
       agent.destroy()

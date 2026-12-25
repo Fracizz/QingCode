@@ -236,6 +236,11 @@ describe('模拟网关全链路', () => {
       await state().refreshStatuses('reuse')
       expect(probe).toHaveBeenCalledTimes(1)
 
+      // 原生层测得单次往返时，不显示含握手的总耗时。
+      probe.mockResolvedValueOnce({ fingerprint: MOCK_FP, name: '电脑', version: '1', rttMs: 31.2 })
+      await state().refreshStatuses()
+      expect(state().connectionLatencyMs[conn.id]).toBe(32)
+
       probe.mockRejectedValueOnce(new Error('离线'))
       await state().refreshStatuses()
       expect(state().connectionStatus[conn.id]).toBe('offline')
