@@ -1,5 +1,5 @@
 /** 两端共用的实心设备图形（24 网格），各端交给 lucide 的 createLucideIcon 生成组件。只保留轮廓，16px 下仍能分辨。 */
-type Shape = ['path' | 'rect' | 'circle', Record<string, string>]
+export type Shape = ['path' | 'rect' | 'circle', Record<string, string>]
 const solid = { fill: 'currentColor', stroke: 'none' }
 
 export const computerShape: Shape[] = [

@@ -7,7 +7,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Component
 import { GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Plus, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, subagentAvatars, t, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, t, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -42,7 +42,7 @@ import { ChatHistoryWindow, ChatReadingArea } from './ChatReadingArea'
 import { SendQueue } from './SendQueue'
 import { ChatInputArea, ChatSideHeader } from './ChatLayout'
 import { ChatServiceButton } from './LocalServiceButton'
-import { SubagentAvatarsContext, SubagentRpcContext } from './SubagentDetails'
+import { SubagentAvatarsProvider, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { SideChatTabs, type SideChatTab } from './SideChatTabs'
 import { SideQuotes } from './SideQuotes'
@@ -142,7 +142,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     }))
   })
   const tabs = useMemo(() => JSON.parse(savedTabs) as SideChatTab[], [savedTabs])
-  const avatars = useMemo(() => subagentAvatars(collectSubagents(items, sideThreadId ?? undefined)), [items, sideThreadId])
+  const subagents = useMemo(() => collectSubagents(items, sideThreadId ?? undefined), [items, sideThreadId])
   const approvals = useCodex(currentSideApprovals)
   const running = !side?.expired && view?.status === 'running'
   const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
@@ -386,14 +386,14 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
               respondApproval={respondApproval} questionRecord={questions.request} /></MessageFileContext.Provider>}
           </>}>
             <SubagentRpcContext.Provider key={chatKey || undefined} value={rpc ?? null}>
-              <SubagentAvatarsContext.Provider value={avatars}>
+              <SubagentAvatarsProvider entries={subagents}>
                 <MessageFileContext.Provider value={attachmentContext}>
                   <TurnStartContext.Provider value={turnStart}>
                     <ChatTranscript entries={visibleFlow} questionRecord={questions.record}
                       messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers onReply={reply} messageOptions={messageOptions} />
                   </TurnStartContext.Provider>
                 </MessageFileContext.Provider>
-              </SubagentAvatarsContext.Provider>
+              </SubagentAvatarsProvider>
             </SubagentRpcContext.Provider>
           </ChatHistoryWindow>
         )}

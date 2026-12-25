@@ -29,6 +29,8 @@ export type SubagentUsage = { tokens?: number; toolCalls?: number; durationMs?: 
 
 export type SubagentItemView = {
   kind: 'subagent'
+  /** 列表条目的标识，与消息 ID 不同时给出，消息行据此取到同一头像。 */
+  entryKey?: string
   id: string
   title: string
   status: string
@@ -101,7 +103,7 @@ function reportedUsage(value: unknown): SubagentUsage | undefined {
 }
 
 // 图形数量与主题的配色数量独立，增加形状时沿用现有的颜色。
-export const SUBAGENT_AVATAR_VARIANTS = 16
+export const SUBAGENT_AVATAR_VARIANTS = 12
 const SUBAGENT_AVATAR_COLORS = 8
 
 export type SubagentAvatar = { icon: number; color: number }
@@ -114,21 +116,27 @@ export function subagentAvatar(seed: string): SubagentAvatar {
   return { icon: hash % SUBAGENT_AVATAR_VARIANTS, color: (hash >>> 8) % SUBAGENT_AVATAR_COLORS }
 }
 
-export function subagentAvatars(entries: readonly Pick<SubagentEntry, 'key' | 'threadId'>[]): ReadonlyMap<string, SubagentAvatar> {
-  const avatars = new Map<string, SubagentAvatar>()
-  const usedIcons = new Set<number>()
-  let previousIcon = -1
-  for (const { key, threadId } of entries) {
-    const { icon: preferred, color } = subagentAvatar(threadId || key)
-    // 每轮用遍所有形状，并避免上一轮末尾和下一轮开头的图标相同。
-    if (usedIcons.size === SUBAGENT_AVATAR_VARIANTS) usedIcons.clear()
-    let icon = preferred
-    while (icon === previousIcon || usedIcons.has(icon)) icon = (icon + 1) % SUBAGENT_AVATAR_VARIANTS
-    usedIcons.add(icon)
-    avatars.set(key, { icon, color })
-    previousIcon = icon
+/** 每轮用遍全部取值再复用，并避免上一轮末尾和下一轮开头相同；首选值被占用时顺延。 */
+function rotation(count: number): (preferred: number) => number {
+  const used = new Set<number>()
+  let previous = -1
+  return (preferred) => {
+    if (used.size === count) used.clear()
+    let value = preferred
+    while (value === previous || used.has(value)) value = (value + 1) % count
+    used.add(value)
+    previous = value
+    return value
   }
-  return avatars
+}
+
+export function subagentAvatars(entries: readonly Pick<SubagentEntry, 'key' | 'threadId'>[]): ReadonlyMap<string, SubagentAvatar> {
+  const nextIcon = rotation(SUBAGENT_AVATAR_VARIANTS)
+  const nextColor = rotation(SUBAGENT_AVATAR_COLORS)
+  return new Map(entries.map(({ key, threadId }) => {
+    const { icon, color } = subagentAvatar(threadId || key)
+    return [key, { icon: nextIcon(icon), color: nextColor(color) }]
+  }))
 }
 
 export function subagentStatusTone(status: string): 'active' | 'ok' | 'warn' | 'danger' | 'muted' {
@@ -205,7 +213,7 @@ export function collectSubagents(
       updateAgentStatus(entry, item.status)
       entry.activity.push(event)
     } else if (item.role || item.result || item.title === t('委派给子代理') || item.title === toolLabels.spawnAgent || item.title === t('子代理')) {
-      const entry = getEntry(`item:${item.id}`)
+      const entry = getEntry(item.entryKey ?? `item:${item.id}`)
       entry.name = item.name || ''
       entry.role = item.role || ''
       entry.model = item.model || ''

@@ -57,7 +57,7 @@ import { TargetStatusItems } from './TargetStatusItems'
 import { MainHeader } from './shell/MainHeader'
 import { RightPanelTabs } from './shell/RightPanelTabs'
 import { WelcomePane } from './shell/WelcomePane'
-import { SubagentLauncher } from './SubagentDetails'
+import { SubagentAvatarsProvider, SubagentLauncher } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { TurnStartContext } from './TurnElapsed'
 import { EmptyState, ErrorNote, Spinner } from './ui'
@@ -221,6 +221,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItems?.includes(item.id))
   const interrupted = !running && view?.activity === 'interrupted'
   const turnError = interrupted ? undefined : view?.error
+  const subagentEntries = useMemo(() => collectSubagents(items, currentThreadId ?? undefined), [items, currentThreadId])
   // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
   const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
   const flow = useChatTimeline(flowItems, view?.turns, running)
@@ -451,11 +452,13 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} questionRecord={questions.request} anchored />}
           </>}>
-            <TurnStartContext.Provider value={turnStart}>
-              <ChatTranscript entries={visibleFlow} questionRecord={questions.record} enterSince={chatShownAt}
-                messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onReply={reply} onFork={forkFromMessage}
-                messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
-            </TurnStartContext.Provider>
+            <SubagentAvatarsProvider entries={subagentEntries}>
+              <TurnStartContext.Provider value={turnStart}>
+                <ChatTranscript entries={visibleFlow} questionRecord={questions.record} enterSince={chatShownAt}
+                  messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onReply={reply} onFork={forkFromMessage}
+                  messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
+              </TurnStartContext.Provider>
+            </SubagentAvatarsProvider>
           </ChatHistoryWindow>
         )}
         {showCurrentError && (
