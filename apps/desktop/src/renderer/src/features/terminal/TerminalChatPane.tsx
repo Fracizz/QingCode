@@ -29,7 +29,7 @@ import { ChatFindButton } from '../../components/ChatFindButton'
 import { MessageItem, ReplyMarkdown, TurnProgress } from '../../components/MessageItem'
 import { showsRunningCommand } from '../../lib/turnGroups'
 import { BackgroundTasksPanel } from '../../components/BackgroundTasksPanel'
-import { SubagentLauncher } from '../../components/SubagentDetails'
+import { SubagentAvatarsProvider, SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
 import { MenuItem, menuItemClass } from '../../components/primitives'
@@ -839,8 +839,10 @@ export function TerminalChatPane({
               {pendingCard ? <div data-chat-attention={pendingCard.key} tabIndex={-1}>{live}</div> : live}
             </>}>
               <MessageFileContext.Provider value={context}>
-                {state && <ChatTranscript entries={reading.visibleFlow} messageKeyPrefix={sessionId}
-                  anchoredUsers onReply={reply} onFork={forkFromMessage} messageOptions={messageOptions} />}
+                {state && <SubagentAvatarsProvider entries={subagents}>
+                  <ChatTranscript entries={reading.visibleFlow} messageKeyPrefix={sessionId}
+                    anchoredUsers onReply={reply} onFork={forkFromMessage} messageOptions={messageOptions} />
+                </SubagentAvatarsProvider>}
               </MessageFileContext.Provider>
             </ChatHistoryWindow>
           )}

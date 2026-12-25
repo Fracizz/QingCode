@@ -32,6 +32,7 @@ import { AccessModePicker, NoApprovalNotice } from './AccessModePicker'
 import { ChatReadingArea } from './ChatReadingArea'
 import { ChatHeader, ChatSurface } from './ChatSurface'
 import { ChatTranscript } from './ChatTranscript'
+import { SubagentAvatarsProvider } from './SubagentDetails'
 import { ChatSidebarResizeHandle } from './ChatSidebarResizeHandle'
 import { CodexThreadActions } from './CodexThreadActions'
 import { mobileHistoryScope } from './InputHistoryDialog'
@@ -731,18 +732,20 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               rpc={eventsConnected && session?.opened ? session.rpc : null}
               renderItem={(item) => <MessageItem key={item.id} item={item} />} />
           </FileActionsContext.Provider>}>
-          <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
-            view={view} questionRecord={questions.record} requestRecord={questions.request} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
-            currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
-            interrupted={interrupted} turnError={currentError} retry={retry}
-            submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
-              ? () => void cancelLocalDraftSend() : undefined}
-            onQuote={(text) => setQuote({ key: chatKey, text })}
-            onReply={previewKey && !needsRepair && !terminalLink ? (text) => {
-              addAnnotation(text, '', previewKey)
-              composerInput.current?.focus()
-            } : undefined}
-            revisionFor={revisionFor} forkAction={forkAction} />
+          <SubagentAvatarsProvider entries={subagents}>
+            <ChatTranscript chatKey={chatKey} timeline={timeline} firstVisible={firstVisible} lastVisible={lastVisible} enterFrom={enterFrom}
+              view={view} questionRecord={questions.record} requestRecord={questions.request} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
+              currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
+              interrupted={interrupted} turnError={currentError} retry={retry}
+              submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
+                ? () => void cancelLocalDraftSend() : undefined}
+              onQuote={(text) => setQuote({ key: chatKey, text })}
+              onReply={previewKey && !needsRepair && !terminalLink ? (text) => {
+                addAnnotation(text, '', previewKey)
+                composerInput.current?.focus()
+              } : undefined}
+              revisionFor={revisionFor} forkAction={forkAction} />
+          </SubagentAvatarsProvider>
         </ChatReadingArea>}
         status={progress && <RunStrip key={`run:${chatKey}:${view?.activeTurnId}`} text={progress} command={runningCommand(items, activeItemIds)}
           since={turnStartMs(activeTurn)}
