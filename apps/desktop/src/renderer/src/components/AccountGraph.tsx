@@ -68,9 +68,9 @@ function GraphWire({ link, dim, left, width, hubY }: {
   return (
     <g className="qn-graph-link" data-kind={link.kind} data-flow={flow} data-dim={dim || undefined}>
       <path d={path} className="qn-device-route" />
-      <circle className="qn-device-port" cx={x1} cy={startY} r={4} />
+      <circle className="qn-device-port" cx={x1} cy={startY} r={3.5} />
       {!packet && <circle className="qn-device-pulse" cx={x2} cy={endY} r={9} />}
-      <circle className="qn-device-port" cx={x2} cy={endY} r={4} />
+      <circle className="qn-device-port" cx={x2} cy={endY} r={3.5} />
       {packet && <g className="qn-device-head" style={packet.style}><path d={packet.body} /><path d={packet.detail} /></g>}
     </g>
   )
@@ -173,10 +173,12 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
   const hubs = links.filter((link) => link.kind === 'hub')
   const hub = hubs[0]
   const mid = hub ? (hub.startY + hub.endY) / 2 : 0
-  // 单条 Hub 线可直接标注，交叉或多条共用 Hub 时放到底部，避开其他线路。
-  const shared = !!hub && (hubs.length > 1 || hub.sameSide || links.some((link) =>
-    link !== hub && Math.abs((link.startY + link.endY) / 2 - mid) < 26))
-  const hubY = shared ? rows * ROW + HUB_ROW / 2 : mid
+  // 单条 Hub 线直接标注在线上，多条在中间汇合。中间已有其他线路经过时放到底部，避免看成也经 Hub。
+  const several = hubs.length > 1 || hub?.sameSide === true
+  const middle = several ? rows * ROW / 2 : mid
+  const below = !!hub && links.some((link) =>
+    link.kind !== 'hub' && Math.abs((link.startY + link.endY) / 2 - middle) < 28)
+  const hubY = below ? rows * ROW + HUB_ROW / 2 : middle
   const valid = (id: string | null) => [...left, ...right].some((device) => device.id === id)
   const focus = valid(selected) ? selected : valid(hover) ? hover : null
   const lit = (link: GraphLink) => !focus || link.from === focus || link.to === focus
@@ -212,7 +214,7 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
         </ul>
       </div>
       {[...new Set(targets.values())].map((id) => <TargetActivity key={id} targetId={id} update={update} />)}
-      <div className="qn-graph qn-device-map" style={{ paddingBottom: shared ? HUB_ROW + 10 : 10 }}>
+      <div className="qn-graph qn-device-map" style={{ paddingBottom: below ? HUB_ROW : 0 }}>
         <ul aria-label={t('手机与电脑')}>
           {left.map(renderDevice)}
         </ul>
@@ -220,7 +222,7 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
           <svg className="absolute inset-0 size-full overflow-visible">
             {links.map((link) => <GraphWire key={link.key} link={link} width={width}
               left={left.some((device) => device.id === link.to)} dim={!lit(link)}
-              hubY={shared && link.kind === 'hub' ? hubY : undefined} />)}
+              hubY={(several || below) && link.kind === 'hub' ? hubY : undefined} />)}
           </svg>
           {hub && <span className="qn-graph-hub" style={{ top: hubY }}><Network size={13} />Hub</span>}
         </div>

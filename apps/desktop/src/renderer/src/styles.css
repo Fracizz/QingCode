@@ -2045,11 +2045,9 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 /* 连线列和两侧列表等高，节点按各自数量均分，不依赖虚拟画布缩放。 */
 .qn-graph {
   container-type: inline-size;
-  --qn-map-card: var(--color-qn-elevated);
   --qn-map-tint: var(--color-qn-brand);
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(72px, 0.85fr) minmax(0, 1.15fr);
-  padding: 10px clamp(8px, 2%, 18px);
 }
 .qn-graph > ul {
   display: flex;
@@ -2063,12 +2061,12 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   gap: 10px;
   width: 100%;
   height: 64px;
-  padding-inline: 11px;
+  padding-inline: 12px;
   text-align: left;
-  transition: border-color var(--qn-motion-short);
+  transition: background-color var(--qn-motion-short);
 }
 .qn-graph-node button:is(:hover, [aria-pressed="true"]) {
-  border-color: var(--qn-map-tint);
+  --qn-device-face: color-mix(in srgb, var(--color-qn-text) 5%, var(--qn-map-card));
 }
 .qn-graph-activity {
   display: flex;
@@ -2109,10 +2107,10 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 6px;
-  border-radius: 9px;
-  border: 1px solid var(--qn-map-edge);
+  padding: 5px 9px;
+  border-radius: 999px;
   background: var(--qn-map-card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
   color: var(--color-qn-muted);
   font-size: 11px;
   translate: -50% -50%;

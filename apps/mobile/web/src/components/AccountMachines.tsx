@@ -66,12 +66,11 @@ function MachineWire({ state, flow, name, index, focused, toggle }: {
       const x = line.offsetWidth
       const y = line.offsetHeight / 2
       const center = list.clientHeight / 2 - card.offsetTop
-      const distance = y - center
-      const outer = Math.abs(distance) > 80
-      const startX = phone.offsetLeft + phone.offsetWidth - (outer ? 6 : 0)
-      const startY = center + Math.sign(distance) * Math.min(Math.abs(distance) / 5, 19)
+      const startX = phone.offsetLeft + phone.offsetWidth
       const dx = x - startX
-      const path = `M${startX} ${startY}C${startX + dx * (outer ? 0.3 : 0.6)} ${startY} ${x - dx * (outer ? 1.15 : 0.48)} ${y} ${x} ${y}`
+      // 越远的卡片弯得越急，避免线条贴着卡片边缘竖直走一长段。
+      const bend = Math.min(0.55 + Math.abs(y - center) / 600, 0.85)
+      const path = `M${startX} ${center}C${startX + dx * bend} ${center} ${x - dx * bend} ${y} ${x} ${y}`
       setGeometry((prev) => prev.path === path ? prev : { path, x, y })
     }
     measure()
@@ -88,7 +87,7 @@ function MachineWire({ state, flow, name, index, focused, toggle }: {
       <svg aria-hidden data-state={state} data-flow={connected || packet ? flow : undefined}>
         <path className="qn-device-route" d={path} />
         {connected && !packet && <circle className="qn-device-pulse" cx={x} cy={y} r={9} />}
-        <circle className="qn-device-port" cx={x} cy={y} r={4} />
+        {(connected || packet) && <circle className="qn-device-port" cx={x} cy={y} r={3.5} />}
         {packet && <g className="qn-device-head" style={packet.style}><path d={packet.body} /><path d={packet.detail} /></g>}
       </svg>
     </button>
@@ -199,7 +198,7 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
       {hasMachines && <div id={panelId} className="qn-machines-panel" inert={collapsed}>
         <div className="overflow-hidden">
           <div className="qn-machines qn-device-map">
-            <span className="qn-machines-phone" aria-hidden><Smartphone size={22} strokeWidth={1.85} /><small>{t('本机')}</small></span>
+            <span className="qn-machines-phone" aria-hidden><Smartphone size={24} strokeWidth={1.75} /><small>{t('本机')}</small></span>
             {machines.map((device, index) => <MachineCard key={device.id} device={device} index={index} onMenu={onMenu} expanded={!collapsed}
               focus={focus} toggle={() => setSelected(focus === device.id ? null : device.id)} />)}
           </div>

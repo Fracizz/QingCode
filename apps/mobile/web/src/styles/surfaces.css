@@ -115,34 +115,33 @@
   align-content: center;
   min-height: 104px;
   gap: 8px;
-  padding: 10px 10px 10px 0;
+  --qn-device-radius: var(--qn-card-radius);
 }
 .qn-machines-phone {
   position: absolute;
   z-index: 2;
   top: 50%;
-  left: 10px;
+  left: 0;
   transform: translateY(-50%);
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 48px;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--qn-map-tint) 14%, var(--qn-map-card));
-  border: 1px solid color-mix(in srgb, var(--qn-map-tint) 45%, var(--qn-map-card));
-  color: var(--qn-map-tint);
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--qn-map-card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+  color: var(--color-qn-text);
   pointer-events: none;
 }
-.qn-machines-phone small { position: absolute; top: calc(100% + 4px); padding-inline: 2px; background: var(--qn-map-bg); white-space: nowrap; font-size: 11px; color: var(--color-qn-muted); }
+.qn-machines-phone small { position: absolute; top: calc(100% + 5px); white-space: nowrap; font-size: 11px; color: var(--color-qn-muted); }
 .qn-machine {
   display: grid;
-  grid-template-columns: clamp(96px, 30%, 152px) minmax(0, 1fr);
+  grid-template-columns: clamp(100px, 30%, 152px) minmax(0, 1fr);
   transition: opacity var(--qn-motion-short);
 }
 .qn-machine[data-dim] { opacity: 0.38; }
 .qn-machine .qn-device-card { display: flex; align-items: center; }
-.qn-wire[aria-pressed="true"] + .qn-device-card { border-color: color-mix(in srgb, var(--qn-map-tint) 45%, var(--qn-map-card)); }
-.qn-machine .qn-row-trigger { align-self: stretch; align-items: center; gap: 10px; min-height: 62px; padding: 9px 4px 9px 11px; border-radius: 13px; }
+.qn-machine .qn-row-trigger { align-self: stretch; align-items: center; gap: 10px; min-height: 64px; padding: 9px 4px 9px 12px; border-radius: inherit; }
 .qn-machine .qn-row-trigger::after { border-radius: inherit; }
 .qn-machine .qn-device-icon .qn-dot { position: absolute; bottom: -2px; right: -2px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--qn-device-face); }
 .qn-machine .qn-device-icon .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
@@ -154,6 +153,8 @@
 .qn-machine .qn-connection-status > span::before { content: '·'; position: absolute; left: 0; width: 11px; text-align: center; color: var(--color-qn-muted); }
 .qn-machine .qn-connection-menu { min-width: 40px; min-height: 44px; }
 .qn-wire { position: relative; z-index: 1; }
+/* 各条线从本机同一点散开，收发中的压在最上面。 */
+.qn-wire:has([data-flow]) { z-index: 2; }
 .qn-wire svg {
   position: absolute;
   inset: 0;
@@ -166,7 +167,7 @@
 .qn-wire [data-state="connecting"] { --qn-link: var(--color-qn-warn); }
 @media (max-width: 380px) {
   .qn-machine .qn-row-trigger { gap: 8px; padding-left: 9px; }
-  .qn-machine { --qn-device-icon-size: 28px; }
+  .qn-machine { --qn-device-icon-size: 30px; }
 }
 
 /* 机器切换栏：所有设备在同一条轨道里。它只是辅助信息，轨道和当前项都用半透明底，不抢下方列表的注意力。整条高 44px，与触控高度一致。 */
