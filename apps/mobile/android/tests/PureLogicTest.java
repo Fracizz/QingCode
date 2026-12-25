@@ -10,6 +10,9 @@ import java.io.PipedOutputStream;
 import java.io.StringReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Set;
@@ -59,6 +62,7 @@ public final class PureLogicTest {
     verifyAccountRules();
     verifyDownloadInputs();
     verifyProjectFileTransfer();
+    verifyDownloadRecovery();
     verifyApkTransfer();
     verifyApkSigners();
     verifyReleaseUrls();
@@ -267,6 +271,56 @@ public final class PureLogicTest {
       } catch (BridgeException expected) {
         check(saved.size() == block, "reject invalid final chunk before writing");
       }
+    }
+  }
+
+  private static void verifyDownloadRecovery() throws Exception {
+    int block = NativeFileRules.DATA_CHUNK_BYTES;
+    int size = block + 3;
+    byte[] bytes = new byte[size];
+    bytes[0] = 7;
+    bytes[block] = 19;
+    bytes[size - 1] = 42;
+    Path file = Files.createTempFile("qn-transfer", ".part");
+    try {
+      try {
+        ProjectFileTransfer.stage(file.toFile(), size, null, (offset, version) -> {
+          if (offset != 0) throw new IOException("process stopped");
+          return new ProjectFileTransfer.Chunk(size, "v1", block,
+            Base64.getEncoder().encodeToString(Arrays.copyOf(bytes, block)));
+        }, written -> {});
+        throw new AssertionError("expected interruption");
+      } catch (IOException expected) {
+        check(Files.size(file) == block, "retain completed chunks");
+      }
+      Files.write(file, new byte[] { 99 }, StandardOpenOption.APPEND);
+      try {
+        ProjectFileTransfer.stage(file.toFile(), size, "v1", (offset, version) -> {
+          check(offset == block && "v1".equals(version), "resume on a chunk boundary with original version");
+          return new ProjectFileTransfer.Chunk(size, "v2", 3, "AAAA");
+        }, written -> {});
+        throw new AssertionError("joined two file versions");
+      } catch (BridgeException expected) {
+        check("conflict".equals(expected.code) && Files.size(file) == block, "no partial or changed chunk");
+      }
+      ProjectFileTransfer.stage(file.toFile(), size, "v1", (offset, version) -> {
+        check(offset == block && "v1".equals(version), "do not restart from zero");
+        return new ProjectFileTransfer.Chunk(size, "v1", 3,
+          Base64.getEncoder().encodeToString(Arrays.copyOfRange(bytes, block, size)));
+      }, written -> check(written == block || written == size, "resume progress"));
+      ProjectFileTransfer.stage(file.toFile(), size, "v1", (offset, version) -> {
+        throw new AssertionError("completed download must publish offline");
+      }, written -> check(written == size, "ready to publish"));
+      check(Arrays.equals(bytes, Files.readAllBytes(file)), "exact content after recovery");
+      ProjectFileTransfer.stage(file.toFile(), size, null, (offset, version) -> {
+        check(offset == 0 && version == null, "missing version discards stale bytes");
+        throw new IOException("offline");
+      }, written -> {});
+      throw new AssertionError("reused stale file");
+    } catch (IOException expected) {
+      check("offline".equals(expected.getMessage()) && Files.size(file) == 0, "no unversioned bytes");
+    } finally {
+      Files.deleteIfExists(file);
     }
   }
 

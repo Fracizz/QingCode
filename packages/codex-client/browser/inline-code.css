@@ -103,17 +103,19 @@
   padding: var(--qn-composer-padding-top, 14px) var(--qn-composer-padding-inline, 16px) 4px;
   caret-color: var(--color-qn-text);
 }
-/* 用户拖过上边缘后固定编辑区高度；右侧让出恢复按钮。等待审批收成一行时仍按紧凑布局。 */
+/* 电脑拖过上边缘后固定编辑区高度；右侧让出恢复按钮。等待审批收成一行时仍按紧凑布局。 */
 .qn-composer-resize { display: contents; }
-[data-composer-resized]:not([data-compact]:not(:has(.qn-composer-editor:focus-within))) > .qn-composer-editor {
-  & > :is(textarea, .qn-composer-mirror),
-  & .cm-editor .cm-scroller {
+[data-composer-resized]:not([data-compact]:not(:has(.qn-composer-editor:focus-within))) {
+  &:not([data-composer-grow]) > .qn-composer-editor > :is(textarea, .qn-composer-mirror),
+  &:not([data-composer-grow]) > .qn-composer-editor .cm-editor .cm-scroller {
     height: var(--qn-composer-height) !important;
     max-height: none !important;
   }
-  & > :is(textarea, .qn-composer-mirror),
-  & .cm-editor .cm-content { padding-inline-end: 44px; }
-  & .cm-editor .cm-content { min-height: 100%; }
+  &[data-composer-grow] > .qn-composer-editor > :is(textarea, .qn-composer-mirror),
+  &[data-composer-grow] > .qn-composer-editor .cm-editor .cm-scroller { min-height: var(--qn-composer-height); }
+  & > .qn-composer-editor > :is(textarea, .qn-composer-mirror),
+  & > .qn-composer-editor .cm-editor .cm-content { padding-inline-end: 44px; }
+  & > .qn-composer-editor .cm-editor .cm-content { min-height: 100%; }
 }
 .qn-atomic-host .cm-editor .cm-line { padding: 0; }
 /* 标签两侧的占位图若参与行内排版，Chromium 会按整行高度画光标；脱离文档流后与文字处的光标等高。 */

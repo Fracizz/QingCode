@@ -12,6 +12,7 @@ import android.provider.MediaStore;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URL;
@@ -41,7 +42,9 @@ final class BackgroundDownloads {
   }
 
   static final class Task {
-    final String id = UUID.randomUUID().toString();
+    final String id;
+    ProjectDownloadCheckpoint checkpoint;
+    boolean started;
     final Request request;
     volatile long written;
     long lastNotify;
@@ -51,7 +54,8 @@ final class BackgroundDownloads {
     volatile String savedName;
     volatile boolean cancelled;
 
-    Task(Request request) {
+    Task(String id, Request request) {
+      this.id = id;
       this.request = request;
     }
 
@@ -66,6 +70,8 @@ final class BackgroundDownloads {
   private final Context context;
   private Task current;
   private boolean reserved;
+  private boolean restoring;
+  private String cancelOnRestore;
   private Listener listener;
 
   private BackgroundDownloads(Context context) {
@@ -77,9 +83,20 @@ final class BackgroundDownloads {
     return instance;
   }
 
+  /** 部分系统划掉任务后不马上重投服务，重开应用时再尝试一次。 */
+  synchronized void resumeIfNeeded() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || current != null || reserved || restoring
+        || !SecureStorage.hasDownload(context)) return;
+    try {
+      context.startForegroundService(new Intent(context, ProjectDownloadService.class));
+    } catch (IllegalStateException | SecurityException ignored) {
+      // 此时若应用已不在前台，下次恢复时再试。
+    }
+  }
+
   /** 选择保存位置期间先占位，避免并发开始两个下载。 */
   synchronized void reserve() throws BridgeException {
-    if (reserved || (current != null && current.running())) {
+    if (reserved || restoring || (current != null && current.running())) {
       throw new BridgeException("download_busy", "请先完成或取消当前下载");
     }
     reserved = true;
@@ -89,8 +106,9 @@ final class BackgroundDownloads {
     reserved = false;
   }
 
-  JSONObject start(Request request) throws Exception {
-    Task task = new Task(request);
+  JSONObject start(Request request, JSONObject params) throws Exception {
+    Task task = new Task(UUID.randomUUID().toString(), request);
+    if (request.mediaStore) task.checkpoint = ProjectDownloadCheckpoint.create(context, task.id, params);
     Task previous;
     synchronized (this) {
       previous = current;
@@ -99,16 +117,55 @@ final class BackgroundDownloads {
     try {
       context.startForegroundService(new Intent(context, ProjectDownloadService.class));
     } catch (RuntimeException error) {
+      if (task.checkpoint != null) ProjectDownloadCheckpoint.clear(context);
       synchronized (this) {
         current = previous;
       }
       throw new BridgeException("download_background", "无法启动后台下载，请回到应用前台重试");
     }
     release();
-    Thread thread = new Thread(() -> run(task), "qn-download");
-    thread.setDaemon(true);
-    thread.start();
     return snapshot(task);
+  }
+
+  /** 由服务进入前台并取得唤醒锁后调用。系统重投和用户重开应用可能同时到达。 */
+  synchronized void begin(String cancelId, Runnable unavailable) {
+    if (cancelId != null) {
+      if (current == null) cancelOnRestore = cancelId;
+      else if (current.id.equals(cancelId)) current.cancelled = true;
+    }
+    if (restoring || (current != null && (!current.running() || current.started))) return;
+    if (current == null && reserved) {
+      unavailable.run();
+      return;
+    }
+    if (current == null) restoring = true;
+    else current.started = true;
+    new Thread(() -> {
+      Task task = current();
+      if (task == null) {
+        try {
+          task = ProjectDownloadCheckpoint.restore(context);
+        } catch (Exception ignored) {
+          // 密钥失效或旧记录不可读时不再反复唤起服务。
+          ProjectDownloadCheckpoint.clear(context);
+        }
+        synchronized (this) {
+          restoring = false;
+          if (task != null) {
+            current = task;
+            task.started = true;
+            task.cancelled = task.id.equals(cancelOnRestore);
+          }
+          cancelOnRestore = null;
+        }
+        if (task == null) {
+          unavailable.run();
+          return;
+        }
+        notifyChanged(task);
+      }
+      run(task);
+    }, "qn-download").start();
   }
 
   synchronized Object status(String id) {
@@ -153,44 +210,88 @@ final class BackgroundDownloads {
 
   private void run(Task task) {
     Request request = task.request;
-    boolean saved = false;
+    ProjectDownloadCheckpoint checkpoint = task.checkpoint;
+    boolean remove = checkpoint == null;
+    String state = "failed";
     try {
       ContentResolver resolver = context.getContentResolver();
-      try (OutputStream output = resolver.openOutputStream(request.destination, "wt")) {
-        if (output == null) throw new IOException("output stream unavailable");
-        download(task, output);
+      if (checkpoint != null && checkpoint.published(context, request.destination)) {
+        task.savedName = ProjectDownloads.displayName(resolver, request.destination, request.name);
+        task.written = request.size;
+      } else {
+        remove = true;
+        if (task.cancelled) throw new Cancelled();
+        if (checkpoint == null) {
+          // Android 8/9 直接写入系统文件选择器授予的位置。
+          try (OutputStream output = openDestination(request)) {
+            ProjectFileTransfer.copy(request.size, (offset, version) -> read(task, offset, version), output,
+              written -> progress(task, written));
+          }
+        } else {
+          stageAndSave(task, checkpoint);
+        }
+        if (task.cancelled) throw new Cancelled();
+        task.savedName = finalizeDestination(request);
       }
-      if (task.cancelled) throw new Cancelled();
-      task.savedName = finalizeDestination(request);
-      saved = true;
-      task.state = "done";
-    } catch (Cancelled error) {
-      task.state = "cancelled";
+      remove = false;
+      state = "done";
     } catch (Exception error) {
-      if (task.cancelled) {
-        task.state = "cancelled";
+      if (task.cancelled || error instanceof Cancelled) {
+        state = "cancelled";
       } else {
         task.error = describe(error);
         task.failureHint = failureHint(error);
-        task.state = "failed";
       }
     } finally {
-      // 只清理未完成的目标文件；凭据随请求对象释放，不写日志。
-      if (!saved) removeDestination(context, request.destination, request.mediaStore);
+      if (remove && request.destination != null) removeDestination(context, request.destination, request.mediaStore);
+      if (checkpoint != null) ProjectDownloadCheckpoint.clear(context);
+      task.checkpoint = null;
       request.token = "";
+      // 释放单任务槽之前必须清完旧记录，否则可能误删下一个下载。
+      task.state = state;
       notifyChanged(task);
     }
   }
 
-  private void download(Task task, OutputStream output) throws Exception {
-    ProjectFileTransfer.copy(task.request.size, (offset, version) -> read(task, offset, version), output, written -> {
-      task.written = written;
-      long now = SystemClock.elapsedRealtime();
-      if (written < task.request.size && now - task.lastNotify >= 500) {
-        task.lastNotify = now;
-        notifyChanged(task);
+  private OutputStream openDestination(Request request) throws IOException {
+    OutputStream output = context.getContentResolver().openOutputStream(request.destination, "wt");
+    if (output == null) throw new IOException("output stream unavailable");
+    return output;
+  }
+
+  /** 网络传输只写私有目录。收齐后再短暂创建公共目录里的 pending 条目。 */
+  private void stageAndSave(Task task, ProjectDownloadCheckpoint checkpoint) throws Exception {
+    Request request = task.request;
+    ProjectFileTransfer.stage(checkpoint.file, request.size, checkpoint.version(), (offset, version) -> {
+      ProjectFileTransfer.Chunk chunk = read(task, offset, version);
+      if (offset == 0) checkpoint.rememberVersion(chunk.version);
+      return chunk;
+    }, written -> progress(task, written));
+    if (task.cancelled) throw new Cancelled();
+    if (request.destination == null) {
+      request.destination = ProjectDownloads.insertDownload(context, request.name, request.mime);
+      checkpoint.rememberDestination(request.destination);
+    }
+    try (FileInputStream input = new FileInputStream(checkpoint.file);
+         OutputStream output = openDestination(request)) {
+      byte[] buffer = new byte[NativeFileRules.DATA_CHUNK_BYTES];
+      long copied = 0;
+      for (int n; (n = input.read(buffer)) != -1; ) {
+        if (task.cancelled) throw new Cancelled();
+        output.write(buffer, 0, n);
+        copied += n;
       }
-    });
+      if (copied != request.size) throw new IOException("incomplete download");
+    }
+  }
+
+  private void progress(Task task, long written) {
+    task.written = written;
+    long now = SystemClock.elapsedRealtime();
+    if (written < task.request.size && now - task.lastNotify >= 500) {
+      task.lastNotify = now;
+      notifyChanged(task);
+    }
   }
 
   /** 读取一个分块；网络抖动时重试，文件冲突等业务错误直接失败。 */

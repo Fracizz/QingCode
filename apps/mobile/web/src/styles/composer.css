@@ -9,7 +9,9 @@
 }
 
 .qn-composer {
-  --qn-input-max-height: min(220px, calc(var(--qn-viewport-height, 100dvh) * 0.35));
+  /* 键盘和附件占用的空间会变化。短草稿保留手动高度，换行后可向上长到卡片上限。 */
+  --qn-input-limit: min(var(--qn-composer-limit, 220px), 220px, calc(var(--qn-viewport-height, 100dvh) * 0.35));
+  --qn-input-max-height: max(var(--qn-composer-height, 42px), var(--qn-input-limit));
   /* 与电脑版共用的编辑层按这些变量排版；textarea 和镜像层取同样的值。 */
   --qn-composer-min-height: 42px;
   --qn-composer-padding-top: 11px;
@@ -24,6 +26,19 @@
   background: var(--color-qn-bg);
   padding-top: 4px;
   padding-bottom: max(18px, var(--qn-corner-clearance));
+}
+
+/* 滚到末行时顶部也尽量留整行，避免在缩略图下露出半截汉字。 */
+@supports (height: round(down, 10px, 1px)) {
+  .qn-composer {
+    --qn-line: calc(var(--chat-font, 16px) * 1.5);
+    --qn-input-max-height: max(var(--qn-composer-height, 42px),
+      min(var(--qn-input-limit), round(down, var(--qn-input-limit) - 4px, var(--qn-line)) + 8px));
+  }
+}
+
+.qn-composer:has(> .qn-composer-images) {
+  --qn-composer-padding-top: 7px;
 }
 
 .qn-composer-images {

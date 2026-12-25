@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { pickAccountUsage, pickClaudeSnapshot } from '@qn/codex-client'
+import { CodexRpc, emptyState, pickAccountUsage, pickClaudeSnapshot } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { sessionKey } from '../lib/agents'
 import { call } from '../lib/backend'
+import { BackendCodexTransport } from '../lib/codexTransport'
 import { useCodex } from '../store/codex'
 import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
 import { useSettings } from '../features/settings/settingsStore'
@@ -31,8 +32,15 @@ it('刷新读到 ccusage 报表后只显示目标机历史用量并以分割线�
   const pendingReport = new Promise<Record<string, never>>((resolve) => { finishReport = () => resolve({}) })
   request.mockReturnValueOnce(pendingReport).mockResolvedValueOnce({ codex: { source: 'ccusage', readAt: Date.now(), daily: [day] } })
   useTargets.setState({ states: { local: { id: 'local', state: 'ready' } } })
-  useCodex.setState({ ensureOpen: vi.fn().mockResolvedValue(false) })
-  useRateLimits.setState({ byTarget: { local: {
+  const refreshAccountUsage = vi.fn().mockResolvedValue(undefined)
+  const key = sessionKey('local', 'codex')
+  const transport = new BackendCodexTransport('local', 'codex')
+  const rpc = new CodexRpc(transport)
+  useCodex.setState({ sessions: { [key]: {
+    key, targetId: 'local', agent: 'codex', rpc, transport, state: emptyState(), threadsAwaitingResume: new Set(),
+    opened: true, openedConfig: null, opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+  } } })
+  useRateLimits.setState({ refreshAccountUsage, refresh: vi.fn().mockResolvedValue(undefined), byTarget: { local: {
     snapshot: null, account: null, updatedAt: null, loading: false, error: null, costByThread: {},
     usageUpdatedAt: new Date(2026, 11, 2, 11, 45, 12).getTime(),
     usage: pickAccountUsage({
@@ -44,7 +52,9 @@ it('刷新读到 ccusage 报表后只显示目标机历史用量并以分割线�
     await act(() => root.render(<RateLimitDetails agent="codex" targetId="local" />))
     expect(host.textContent).toContain('正在处理用量报表…')
     expect(host.querySelector('section[aria-label="账号总用量"]')).toBeNull()
+    expect(refreshAccountUsage).not.toHaveBeenCalled()
     await act(() => finishReport())
+    expect(refreshAccountUsage).toHaveBeenCalledExactlyOnceWith('local', 'automatic')
     const usage = host.querySelector('section[aria-label="账号总用量"]')!
     expect(usage.textContent).toContain('账号今日用量—')
     expect(usage.textContent).toContain('11:45:12')
@@ -58,8 +68,14 @@ it('刷新读到 ccusage 报表后只显示目标机历史用量并以分割线�
     expect(history.parentElement?.className).toContain('border-t')
     expect(history.textContent).toContain('来源 ccusage')
     expect(history.textContent).toContain('目标机今日用量50tokens')
+    expect(refreshAccountUsage).toHaveBeenCalledTimes(1)
+    request.mockResolvedValueOnce({})
+    await act(() => button.click())
+    expect(refreshAccountUsage).toHaveBeenNthCalledWith(2, 'local', 'manual')
+    expect(host.querySelector('section[aria-label="目标机历史用量"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
+    rpc.dispose()
     useTargets.setState(previousTargets, true)
     useCodex.setState(previousCodex, true)
     useRateLimits.setState(previousLimits, true)

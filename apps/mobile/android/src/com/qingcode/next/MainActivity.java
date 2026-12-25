@@ -152,6 +152,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   @Override protected void onResume() {
     super.onResume();
     resumed = true;
+    BackgroundDownloads.get(this).resumeIfNeeded();
     DesktopConnectionService.setBackground(false);
     if (bridge != null) bridge.setEventsEnabled(true);
     updateConnectionService();

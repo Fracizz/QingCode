@@ -814,7 +814,7 @@ const setComposerHeight = (composerHeight: number | null) => { useMobilePreferen
 /** 单独订阅高度，拖动时不重绘整个输入框。 */
 function MobileComposerResize() {
   const height = useMobilePreferences((state) => state.composerHeight)
-  return <ComposerResize height={height} min={MOBILE_COMPOSER_MIN_HEIGHT} onChange={setComposerHeight} />
+  return <ComposerResize grow height={height} min={MOBILE_COMPOSER_MIN_HEIGHT} onChange={setComposerHeight} />
 }
 
 function PiWidgetLines({ lines }: { lines?: readonly string[] }) {

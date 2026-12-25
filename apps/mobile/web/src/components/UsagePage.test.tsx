@@ -64,16 +64,8 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
       .find((tile) => tile.querySelector('dt')?.textContent === '目标机今日用量')
     expect(today?.textContent).toContain('27tokens')
     expect(today?.closest('section')?.textContent).toContain('来源 ccusage 导入报表')
-    const streak = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] .qn-usage-stat')]
-      .find((tile) => tile.querySelector('dt')?.textContent === '连续使用')
-    expect(streak?.querySelector('strong')?.textContent).toBe('19')
-    expect(streak?.querySelector('dd span')?.textContent).toBe('天')
-    const heading = [...host.querySelectorAll('.qn-usage-card[aria-label="Codex"] h2')].find((item) => item.textContent === '账号总用量')
-    const account = heading?.closest('section')
-    expect(account?.textContent).toContain('账号今日用量—')
-    expect(account?.textContent).not.toContain('目标机今日用量')
-    expect(account?.querySelector('figure[aria-label="用量日历"] button[aria-label="11/30 · 7 tokens"]')).toBeTruthy()
-    expect(account?.querySelector('figure[aria-label="每日分类用量"]')).toBeNull()
+    expect(host.textContent).not.toContain('账号总用量')
+    expect(host.textContent).not.toContain('连续使用')
     const codex = host.querySelector('.qn-usage-card[aria-label="Codex"] [aria-label="目标机历史用量"]')!
     const range = [...codex.querySelectorAll('button')].find((item) => item.textContent === '近 30 天')!
     await act(() => range.click())
@@ -118,12 +110,12 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
   }
 })
 
-it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，先显示主机今日用量，再单列账号日桶和读取时间', async (platform) => {
+it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，只显示 ccusage，不读取或展示账号总用量', async (platform) => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2026, 11, 25, 19, 9, 8))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const desktop = {
-    id: 'usage-local', name: 'Desktop', desktopName: 'Desktop', host: 'example.invalid', port: 38500,
+    id: 'usage-local-' + platform, name: 'Desktop', desktopName: 'Desktop', host: 'example.invalid', port: 38500,
     fp: 'test', token: 'test', createdAt: Date.now(),
   }
   const day = { date: '2026-12-25', inputTokens: 5984140, outputTokens: 929303, cacheReadTokens: 345245670, cacheCreationTokens: 0, totalTokens: 352159113 }
@@ -131,7 +123,7 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
   const report = { source: 'ccusage', readAt: Date.now(), timeZone, daily: [day] }
   let finish!: () => void
   const pending = new Promise<void>((resolve) => { finish = resolve })
-  const rpc = vi.fn(async (_request: unknown) => {
+  const rpc = vi.fn(async (_request: unknown): Promise<unknown> => {
     await pending
     return { ok: true, result: { codex: report } }
   })
@@ -149,9 +141,17 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
       },
     }, hub)))
   }
+  const refreshAccountUsage = vi.fn().mockResolvedValue(undefined)
+  const transport = new MobileCodexTransport('local', async () => undefined, 'codex')
+  const codex = new CodexRpc(transport)
   useApp.setState({
     activeId: desktop.id, eventsConnected: true, connections: [desktop],
     targets: [{ id: 'local', name: '本机', kind: 'local' }],
+    refreshAccountUsage, refreshRateLimits: vi.fn().mockResolvedValue(undefined),
+    sessions: { 'codex:local': {
+      key: 'codex:local', targetId: 'local', agent: 'codex', rpc: codex, transport, state: emptyState(), opened: true, opening: false,
+      openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
+    } },
     loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
     rateLimits: { local: {
       snapshot: null, account: null, loading: false, error: null, updatedAt: Date.now(),
@@ -169,13 +169,29 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
     expect(host.textContent).not.toContain('2919.47万')
     await act(() => finish())
     const card = host.querySelector('.qn-usage-card[aria-label="Codex"]')!
-    expect([...card.querySelectorAll('h2')].map((node) => node.textContent)).toEqual(['额度', '目标机历史用量', '账号总用量', '账号'])
+    expect([...card.querySelectorAll('h2')].map((node) => node.textContent)).toEqual(['额度', '目标机历史用量', '账号'])
     expect([...card.querySelectorAll('.qn-usage-stat-today')].map((node) => node.textContent))
-      .toEqual(['目标机今日用量3.52亿tokens', '账号今日用量2919.47万tokens'])
+      .toEqual(['目标机今日用量3.52亿tokens'])
     expect(card.textContent).toContain(timeZone)
+    expect(card.textContent).not.toContain('18:56:18')
+    expect(refreshAccountUsage).not.toHaveBeenCalled()
+
+    // 空报表和缺少报表有不同含义。只有后者才回退到账号。
+    rpc.mockResolvedValueOnce({ ok: true, result: { codex: { ...report, daily: [] } } })
+    await pullToRefresh(host.querySelector('main')!)
+    expect(card.textContent).toContain('报表中没有用量记录')
+    expect(card.textContent).not.toContain('账号总用量')
+    expect(refreshAccountUsage).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(6000)
+    rpc.mockResolvedValueOnce({ ok: true, result: {} })
+    await pullToRefresh(host.querySelector('main')!)
+    expect(card.textContent).toContain('账号今日用量2919.47万tokens')
     expect(card.textContent).toContain('18:56:18')
+    expect(card.textContent).not.toContain('目标机历史用量')
+    expect(refreshAccountUsage).toHaveBeenCalledExactlyOnceWith('local', 'manual')
   } finally {
     await act(() => root.unmount())
+    codex.dispose()
     host.remove()
     setGateway(null)
   }

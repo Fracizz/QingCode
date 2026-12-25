@@ -15,9 +15,11 @@ function sizeContainer(element: HTMLElement): HTMLElement | null {
  * 放在输入框卡片内，拖动卡片上边缘调整编辑区高度。
  * 高度直接写到卡片的 CSS 变量，不重建编辑器，光标、撤销记录和输入法组字都不受影响。
  */
-export function ComposerResize({ height, min, onChange }: {
+export function ComposerResize({ height, min, grow = false, onChange }: {
   /** 用户拖出的编辑区高度；null 表示随内容自动增高。 */
   height: number | null
+  /** 手机手动高度作为下限，换行后仍可继续向上增高。 */
+  grow?: boolean
   min: number
   onChange: (height: number | null) => void
 }) {
@@ -35,9 +37,11 @@ export function ComposerResize({ height, min, onChange }: {
       if (!available || !card.offsetHeight) return
       const next = composerHeightLayout(height, min, available, card.offsetHeight - editor.offsetHeight)
       if (next.height !== null) card.style.setProperty('--qn-composer-height', `${next.height}px`)
-      const current = next.height ?? editor.offsetHeight
+      if (grow) card.style.setProperty('--qn-composer-limit', `${next.max}px`)
+      const current = grow ? editor.offsetHeight : next.height ?? editor.offsetHeight
       setLayout((previous) => previous.current === current && previous.max === next.max ? previous : { current, max: next.max })
     }
+    card.toggleAttribute('data-composer-grow', grow)
     if (height === null) {
       card.style.removeProperty('--qn-composer-height')
       card.removeAttribute('data-composer-resized')
@@ -60,12 +64,14 @@ export function ComposerResize({ height, min, onChange }: {
       observer.disconnect()
       if (frame !== null) cancelAnimationFrame(frame)
     }
-  }, [height, min])
+  }, [height, min, grow])
 
   // 编辑消息等场景会卸下拖拽条但保留卡片，恢复自动高度。
   useLayoutEffect(() => {
     const card = root.current?.parentElement
     return () => {
+      card?.style.removeProperty('--qn-composer-limit')
+      card?.removeAttribute('data-composer-grow')
       card?.style.removeProperty('--qn-composer-height')
       card?.removeAttribute('data-composer-resized')
     }

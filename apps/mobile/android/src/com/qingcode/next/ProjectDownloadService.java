@@ -34,20 +34,20 @@ public final class ProjectDownloadService extends Service implements BackgroundD
 
   @Override public int onStartCommand(Intent intent, int flags, int startId) {
     latestStartId = startId;
-    if (intent != null && ACTION_CANCEL.equals(intent.getAction())) {
-      BackgroundDownloads.Task task = downloads.current();
-      if (task != null) downloads.cancel(task.id);
-    }
     BackgroundDownloads.Task task = downloads.current();
-    if (task == null || !task.running()) {
-      // 服务启动前任务可能已经结束，也必须先进入前台再退出，否则系统会判定违规。
-      enterForeground(task == null ? baseBuilder().build() : progress(task));
+    // 冷启动先发通知，解密、读盘和网络都在下载线程执行。
+    enterForeground(task == null ? baseBuilder().build() : progress(task));
+    String cancelId = intent != null && ACTION_CANCEL.equals(intent.getAction()) ? intent.getStringExtra("id") : null;
+    if (task != null && !task.running()) {
       finish(task);
       return START_NOT_STICKY;
     }
-    enterForeground(progress(task));
     wakeLock.keepAwake(this);
-    return START_NOT_STICKY;
+    downloads.begin(cancelId, () -> main.post(() -> {
+      if (downloads.current() == null) finish(null);
+    }));
+    // Android 8/9 的文档选择器仅授予本次写入权限，不能跨进程恢复。
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? START_REDELIVER_INTENT : START_NOT_STICKY;
   }
 
   @Override public void changed(BackgroundDownloads.Task task) {
@@ -60,7 +60,11 @@ public final class ProjectDownloadService extends Service implements BackgroundD
     if (task.running()) {
       if (foreground) {
         wakeLock.keepAwake(this);
-        notifications().notify(PROGRESS_ID, progress(task));
+        try {
+          notifications().notify(PROGRESS_ID, progress(task));
+        } catch (SecurityException ignored) {
+          // 拒绝通知权限不应中断传输。
+        }
       }
     } else {
       finish(task);
@@ -107,8 +111,13 @@ public final class ProjectDownloadService extends Service implements BackgroundD
     long size = task.request.size;
     int percent = size <= 0 ? 0 : (int) Math.min(99, task.written * 100 / size);
     PendingIntent cancel = PendingIntent.getService(this, 1,
-      new Intent(this, ProjectDownloadService.class).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE);
-    return baseBuilder()
+      new Intent(this, ProjectDownloadService.class).setAction(ACTION_CANCEL).putExtra("id", task.id),
+      PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    Notification.Builder builder = baseBuilder();
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+    }
+    return builder
       .setContentTitle(format(R.string.download_running, task.request.name))
       .setContentText(percent + "%")
       .setProgress(100, percent, size <= 0)

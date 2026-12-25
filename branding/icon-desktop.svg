@@ -5,7 +5,7 @@
      圆环外有一丢丢同色光晕（halo）：与圆环同心的径向渐变，环边最亮、向外大范围柔和散开（收得太紧会像霓虹灯边），环内仍接近底色。不要再调亮，否则环内发绿、轮廓发糊。
      不用模糊滤镜，因为 Android 矢量图不支持，这样各处效果一致。32px 以下由 render-icons.cjs 去掉光晕。
      圆环的明暗以光标条为光源：圆环离它越近越亮，寓意从输入的地方开始亮起来。ring 的圆心在光标条附近，不要移到圆环中心。
-     圆环最暗处与底色的对比度约 8:1，不要再压暗，否则缩小后左上会发糊。
+     圆环最深色标与纯色底块的对比度约 7.5:1，不要再压暗，否则缩小后左上会发糊。
      圆环内侧有一圈浅色细边（edge）：外圈左上最亮、往右下淡到没有，内圈只留很弱的一点，像边缘自然受光。不要画成一圈均匀的亮线。
      底块占 0–512，四周留白由 viewBox 给出；scripts/render-icons.cjs 按输出尺寸把留白取成整数像素，避免边缘发虚。
      改动后运行 pnpm icons 重新生成。 -->
@@ -16,29 +16,29 @@
       <feGaussianBlur stdDeviation="4.5"/>
     </filter>
     <radialGradient id="ring" cx="318" cy="352" r="330" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#F2FFFC"/>
-      <stop offset="0.13" stop-color="#B4FBEB"/>
-      <stop offset="0.34" stop-color="#74EDD7"/>
-      <stop offset="0.62" stop-color="#52D3BC"/>
-      <stop offset="1" stop-color="#45BFAB"/>
+      <stop offset="0" stop-color="#F3FFF7"/>
+      <stop offset="0.13" stop-color="#B4FBD2"/>
+      <stop offset="0.34" stop-color="#70F0A6"/>
+      <stop offset="0.62" stop-color="#46D486"/>
+      <stop offset="1" stop-color="#34B774"/>
     </radialGradient>
     <radialGradient id="halo" gradientTransform="translate(256 256) scale(1.08) translate(-256 -256)" cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2FD9BC" stop-opacity="0.06"/>
-      <stop offset="0.275" stop-color="#2FD9BC" stop-opacity="0.1"/>
-      <stop offset="0.443" stop-color="#2FD9BC" stop-opacity="0.15"/>
-      <stop offset="0.62" stop-color="#2FD9BC" stop-opacity="0.095"/>
-      <stop offset="0.8" stop-color="#2FD9BC" stop-opacity="0.04"/>
-      <stop offset="1" stop-color="#2FD9BC" stop-opacity="0"/>
+      <stop offset="0" stop-color="#20D977" stop-opacity="0.06"/>
+      <stop offset="0.275" stop-color="#20D977" stop-opacity="0.1"/>
+      <stop offset="0.443" stop-color="#20D977" stop-opacity="0.15"/>
+      <stop offset="0.62" stop-color="#20D977" stop-opacity="0.095"/>
+      <stop offset="0.8" stop-color="#20D977" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#20D977" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="edge-outer" x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#E2FFF8" stop-opacity="0.8"/>
-      <stop offset="0.45" stop-color="#E2FFF8" stop-opacity="0.38"/>
-      <stop offset="0.9" stop-color="#E2FFF8" stop-opacity="0"/>
+      <stop offset="0" stop-color="#DEFFEB" stop-opacity="0.8"/>
+      <stop offset="0.45" stop-color="#DEFFEB" stop-opacity="0.38"/>
+      <stop offset="0.9" stop-color="#DEFFEB" stop-opacity="0"/>
     </linearGradient>
     <linearGradient id="edge-inner" x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#E2FFF8" stop-opacity="0.32"/>
-      <stop offset="0.5" stop-color="#E2FFF8" stop-opacity="0.2"/>
-      <stop offset="1" stop-color="#E2FFF8" stop-opacity="0.1"/>
+      <stop offset="0" stop-color="#DEFFEB" stop-opacity="0.32"/>
+      <stop offset="0.5" stop-color="#DEFFEB" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#DEFFEB" stop-opacity="0.1"/>
     </linearGradient>
   </defs>
   <use href="#tile" y="3" fill="#000000" fill-opacity="0.24" filter="url(#shadow)"/>
@@ -48,6 +48,6 @@
     <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
     <path stroke="url(#edge-outer)" stroke-width="3.5" d="M256 403.69A157.75 157.75 0 1 1 386.15 314.6"/>
     <path stroke="url(#edge-inner)" stroke-width="3.5" d="M256 346.42A100.75 100.75 0 1 1 318.06 314.6"/>
-    <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="#FFFFFF"/>
+    <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="#F0F2F1"/>
   </g>
 </svg>

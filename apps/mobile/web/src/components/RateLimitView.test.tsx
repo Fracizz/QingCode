@@ -343,19 +343,22 @@ describe('手机目标额度展示', () => {
       // 测试里的 useApp 不订阅变化，换 key 重新挂载来模拟会话打开后的重渲染。
       state.sessions['codex:remote'] = { opened: true }
       await act(() => root.render(<RateLimitDetails key="opened" targetId="remote" available showUsage />))
-      expect(state.refreshAccountUsage).toHaveBeenCalledExactlyOnceWith('remote')
+      expect(state.refreshAccountUsage).toHaveBeenCalledExactlyOnceWith('remote', 'automatic')
 
       rpc.mockResolvedValueOnce({ codex: { source: 'ccusage', readAt: Date.now(), daily: [day] } })
       const button = [...host.querySelectorAll('button')].find((item) => item.textContent === '刷新')
       await act(() => button?.click())
       expect(state.refreshRateLimits).toHaveBeenCalledExactlyOnceWith('remote', 'manual')
-      expect(state.refreshAccountUsage).toHaveBeenNthCalledWith(2, 'remote', 'manual')
+      expect(state.refreshAccountUsage).toHaveBeenCalledTimes(1)
       expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: 'remote', agent: 'codex', preferLive: true, refresh: true, timeZone: expect.any(String) })
       // 有 ccusage 报表后只保留目标机历史用量。
       expect(host.querySelector('[aria-label="Codex 总用量"]')).toBeNull()
       const history = host.querySelector('[aria-label="目标机历史用量"]')
       expect(history?.textContent).toContain('来源 ccusage')
       expect(history?.textContent).toContain('目标机今日用量50tokens')
+      await act(() => button?.click())
+      expect(state.refreshAccountUsage).toHaveBeenNthCalledWith(2, 'remote', 'manual')
+      expect(host.querySelector('[aria-label="目标机历史用量"]')).toBeNull()
     } finally {
       await act(() => root.unmount())
       vi.unstubAllGlobals()

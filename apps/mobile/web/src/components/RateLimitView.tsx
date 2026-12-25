@@ -39,7 +39,7 @@ import {
   t,
 } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useId, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { getGateway } from '../client'
 import { useApp } from '../store'
@@ -82,11 +82,27 @@ function useUsageReport(targetId: string, agent: AgentKind, available: boolean, 
     return () => { active = false }
   }, [connection, targetId, agent, available, enabled, revision])
 
-  const refresh = () => setRevision((value) => value + 1)
+  const refresh = () => {
+    if (connection) setLoading(true)
+    setRevision((value) => value + 1)
+  }
   const hintFor = useCcusageInstallHint(connection, targetId, direct, refresh)
   const installHint: UsageInstallHint | undefined = report || !available ? undefined : hintFor(agent, current?.ccusageMissing)
   const pending = enabled && !!connection && !current
-  return { report, pending, loading: pending || (loading && enabled && !!connection), refresh, installHint }
+  return { report, revision, loading: pending || (loading && enabled && !!connection), refresh, installHint }
+}
+
+/** 主机页和对话弹窗共用同一条规则。空报表也属于 ccusage，不能用账号数字补齐。 */
+export function useAccountUsageFallback(targetId: string, ready: boolean, report: UsageReport | undefined, loading: boolean, revision: number) {
+  const refreshUsage = useApp((s) => s.refreshAccountUsage)
+  const lastRevision = useRef(revision)
+  useEffect(() => {
+    if (loading || (!report && !ready)) return
+    const manual = revision !== lastRevision.current
+    lastRevision.current = revision
+    if (!report) void refreshUsage(targetId, manual ? 'manual' : 'automatic')
+  }, [loading, ready, report, revision, refreshUsage, targetId])
+  return !loading && !report
 }
 
 function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, showUsage, label }: {
@@ -334,6 +350,8 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
   const session = useApp((s) => s.sessions[sessionKey(targetId, 'codex')])
   const [now, setNow] = useState(() => Date.now())
   const usage = useUsageReport(targetId, 'codex', reportAvailable, showUsage === true)
+  const showAccountUsage = useAccountUsageFallback(targetId, !!showUsage && available && !!session?.opened,
+    usage.report, usage.loading, usage.revision)
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -356,7 +374,6 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
     if (!app.sessions[sessionKey(targetId, 'codex')]?.opened && !await app.ensureOpen(targetId, 'codex')) return
     if (useApp.getState().activeId !== app.activeId) return
     void app.refreshRateLimits(targetId, 'manual')
-    if (showUsage) void app.refreshAccountUsage(targetId, 'manual')
   }
 
   return (
@@ -392,11 +409,9 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
         </div>
       )}
       <ResetCreditsSummary key={targetId} targetId={targetId} available={available} now={now} />
-      {/* 有 ccusage 报表时只展示目标机历史用量，避免与账号总用量重复。 */}
-      {showUsage && !usage.pending && !usage.report && (
-        <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} report={usage.report} />
-      )}
-      {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} installHint={usage.installHint} />}
+      {showUsage && (showAccountUsage
+        ? <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} />
+        : <UsageHistorySection report={usage.report} loading={usage.loading} installHint={usage.installHint} />)}
       <div className="qn-quota-foot">
         {account ? (
           <>
@@ -517,23 +532,16 @@ export function ResetCreditsSummary({ targetId, available, now }: { targetId: st
 const USAGE_DAYS = 7
 
 /** Codex 账号级总用量（官方 account/usage/read）。打开详情时读一次，之后跟随上方刷新按钮。 */
-function AccountUsageSummary({ targetId, available, now, report }: {
-  targetId: string; available: boolean; now: number; report?: UsageReport
+function AccountUsageSummary({ targetId, available, now }: {
+  targetId: string; available: boolean; now: number
 }) {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
   const updatedAt = useApp((s) => s.rateLimits[targetId]?.usageUpdatedAt)
-  const refreshUsage = useApp((s) => s.refreshAccountUsage)
   const opened = useApp((s) => s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
-  const today = todayAccountUsageMetric(usage, report, new Date(now))
-  const loaded = usage !== undefined
+  const today = todayAccountUsageMetric(usage, undefined, new Date(now))
   const ready = available && opened
-
-  useEffect(() => {
-    // 只在 Codex 会话已打开时读取，不为此启动 Agent；读到结果后不再自动重复请求。
-    if (ready && !loaded) void refreshUsage(targetId)
-  }, [ready, loaded, refreshUsage, targetId])
 
   return (
     <section className="qn-quota-section" aria-label={t('Codex 总用量')}>

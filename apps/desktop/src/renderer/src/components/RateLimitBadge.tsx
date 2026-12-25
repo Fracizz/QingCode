@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   AGENT_CAPABILITIES,
   t,
@@ -167,13 +167,24 @@ function Body({
   const direct = useTargets((s) => s.targets.find((item) => item.id === targetId)?.kind === 'direct')
   const [reportLoading, setReportLoading] = useState(true)
   const [reportRevision, setReportRevision] = useState(0)
-  const busy = entry?.loading === true || entry?.usageLoading === true || opening
+  const manualUsage = useRef(false)
+  const busy = entry?.loading === true || (!report && entry?.usageLoading === true) || opening
   const hasQuota = AGENT_CAPABILITIES[agent].rateLimits
 
   useEffect(() => {
-    if (agent === 'codex' && opened && !opening) void refreshUsage(targetId)
     if (agent === 'claude' && opened && !opening) void refresh(targetId, agent, 'detail')
-  }, [agent, opened, opening, refresh, refreshUsage, targetId])
+  }, [agent, opened, opening, refresh, targetId])
+
+  useEffect(() => {
+    if (agent !== 'codex' || reportLoading) return
+    if (report) {
+      manualUsage.current = false
+      return
+    }
+    if (!opened || opening) return
+    void refreshUsage(targetId, manualUsage.current ? 'manual' : 'automatic')
+    manualUsage.current = false
+  }, [agent, opened, opening, reportLoading, report, refreshUsage, targetId])
 
   useEffect(() => {
     let active = true
@@ -192,13 +203,12 @@ function Body({
   }, [targetId, agent, ready, reportRevision])
 
   async function refreshManually() {
+    manualUsage.current = true
+    setReportLoading(true)
     setReportRevision((revision) => revision + 1)
     if (!hasQuota || (agent === 'claude' && !opened)) return
     if (agent === 'codex' && !opened && !await useCodex.getState().ensureOpen(targetId, agent)) return
-    await Promise.all([
-      refresh(targetId, agent, 'manual'),
-      agent === 'codex' ? refreshUsage(targetId, 'manual') : undefined,
-    ])
+    await refresh(targetId, agent, 'manual')
   }
 
   return (

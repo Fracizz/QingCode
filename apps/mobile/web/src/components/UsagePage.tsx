@@ -44,7 +44,7 @@ import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone
 import type { AgentKind, Target } from '../types'
 import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
-import { quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary } from './RateLimitView'
+import { quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary, useAccountUsageFallback } from './RateLimitView'
 import { useCcusageInstallHint } from './ccusageInstall'
 import { DailyChart, UsageCharts, UsageHistorySection } from './UsageHistorySection'
 import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
@@ -68,20 +68,16 @@ async function debounced(key: string, run: () => Promise<void>): Promise<void> {
 
 /**
  * 读取一台主机已打开会话的额度，不为此启动 Agent（适配规范 R9）。
- * 账号总用量只在详情或明确刷新时读取；返回 Claude 是否读取失败。
+ * 这里只刷新订阅额度。账号总用量等目标机报表返回后再决定是否读取。
  */
 async function readQuota(targetId: string, manual: boolean, detail = false): Promise<boolean> {
   const app = useApp.getState()
   const agents = enabledAgents(app.agentSettings, targetId)
   const opened = (agent: QuotaAgent) => agents.includes(agent) && app.sessions[sessionKey(targetId, agent)]?.opened === true
-  const tasks: Promise<void>[] = []
   const reason = manual ? 'manual' : 'automatic'
-  if (opened('codex')) {
-    tasks.push(app.refreshRateLimits(targetId, reason))
-    if (detail) tasks.push(app.refreshAccountUsage(targetId, reason))
-  }
+  const codex = opened('codex') ? app.refreshRateLimits(targetId, reason) : null
   const claude = opened('claude') ? app.refreshClaudeRateLimits(targetId, !manual && detail ? 'detail' : reason) : null
-  const [claudeOk] = await Promise.all([claude, ...tasks])
+  const [claudeOk] = await Promise.all([claude, codex])
   return claudeOk === false
 }
 
@@ -282,9 +278,11 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   const [readingReports, setReadingReports] = useState(false)
   const reportsLoading = !!reportConnection && (readingReports || !reports)
   const [reportRevision, setReportRevision] = useState(0)
+  const showAccountUsage = useAccountUsageFallback(target.id, codexEnabled && available && codexOpened,
+    reports?.codex, reportsLoading, reportRevision)
 
   useEffect(() => {
-    // 打开详情即用户主动查看：补读已打开会话的额度和总用量。
+    // 打开详情时补读已打开会话的额度。
     if (!available || (!codexOpened && !claudeOpened)) return
     void debounced(`auto:${target.id}:${codexOpened}:${claudeOpened}`, async () => { await readQuota(target.id, false, true) })
   }, [available, codexOpened, claudeOpened, target.id])
@@ -312,6 +310,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   }, [reportConnection, reportRevision, target.id, available])
 
   const refresh = () => debounced(JSON.stringify(['manual', useApp.getState().activeId, target.id]), async () => {
+    if (reportConnection) setReadingReports(true)
     setReportRevision((value) => value + 1)
     if (!available) return
     setClaudeFailed(false)
@@ -343,9 +342,9 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
         {codexEnabled && (
           <UsageCard agent="codex">
             <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} onRead={refresh} />
-            {/* 主机页优先展示这台设备的用量，账号日桶与主机报表分别读取、分别显示。 */}
-            <UsageHistorySection report={reports?.codex} loading={reportsLoading} />
-            {(reports || !reportConnection) && <CodexUsageSection targetId={target.id} opened={codexOpened} />}
+            {showAccountUsage
+              ? <CodexUsageSection targetId={target.id} opened={codexOpened} />
+              : <UsageHistorySection report={reports?.codex} loading={reportsLoading} />}
             <CodexAccountSection targetId={target.id} />
           </UsageCard>
         )}
