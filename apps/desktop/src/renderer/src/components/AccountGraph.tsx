@@ -1,21 +1,21 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
-import { ArrowLeft, ArrowRight, Monitor, Network, Server, Smartphone, type LucideIcon } from 'lucide-react'
+import { devicePacket } from '@qn/codex-client/browser/deviceFlow'
+import { ArrowDownLeft, ArrowDownRight, ArrowUpLeft, ArrowUpRight, Monitor, Network, Server, Smartphone, type LucideIcon } from 'lucide-react'
 import type { AccountClient, AccountLinkVia, AccountMachine } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 
-const ROW = 56
+const ROW = 80
 const HUB_ROW = 44
 
 type LinkKind = 'direct' | 'hub' | 'local' | 'unknown'
 type GraphDevice = { id: string; name: string; self: boolean; client?: AccountClient; machine?: AccountMachine }
-type GraphLink = { key: string; from: string; to: string; kind: LinkKind; path: string; self: boolean; active: boolean }
+type GraphLink = { key: string; from: string; to: string; kind: LinkKind; via?: AccountLinkVia; path: string; startY: number; endY: number; sameSide: boolean; self: boolean; active: boolean }
 
 const kindOf = (via: AccountLinkVia | undefined): LinkKind =>
   via === 'lan' ? 'direct' : via === 'hub' ? 'hub' : via ? 'local' : 'unknown'
-const kindText = (kind: LinkKind) => kind === 'direct' ? t('直连') : kind === 'hub' ? t('经 Hub')
-  : kind === 'local' ? t('本机或 SSH') : t('线路未知')
-const LEGEND: LinkKind[] = ['direct', 'hub', 'local', 'unknown']
+const kindText = ({ via }: GraphLink) => via === 'lan' ? t('直连') : via === 'hub' ? t('经 Hub')
+  : via === 'ssh' ? 'SSH' : via === 'local' ? t('本机') : t('线路未知')
 
 /**
  * 每台设备只出现一次：电脑的客户端和节点合成一个。左边是手机和这台电脑，右边是其他设备。
@@ -33,26 +33,47 @@ export function graphColumns(clients: AccountClient[], machines: AccountMachine[
   return remote.length ? [[...others, ...local], remote] : [others, local]
 }
 
-/** 横向取百分比、纵向取像素，连线列变宽时不用重新测量。经 Hub 的线都穿过底部的 Hub 节点，同一列之间的线向内拱出。 */
-export function graphLinks([left, right]: [GraphDevice[], GraphDevice[]]): GraphLink[] {
-  const hubY = Math.max(left.length, right.length) * ROW + HUB_ROW / 2
-  const placed = [left, right].flatMap((column, side) => column.map((device, index) => ({ device, x: side * 100, y: index * ROW + ROW / 2 })))
-  const toward = (x: number, distance: number) => x === 0 ? distance : 100 - distance
+/** 连线使用实际像素坐标，避免关系图列宽变化时小图标被横向拉伸。 */
+export function graphLinks([left, right]: [GraphDevice[], GraphDevice[]], width = 100): GraphLink[] {
+  const rows = Math.max(left.length, right.length)
+  const placed = [left, right].flatMap((column, side) => column.map((device, index) => ({
+    device, x: side * width, y: (index + 0.5) * rows * ROW / column.length,
+  })))
+  const toward = (x: number, fraction: number) => x === 0 ? width * fraction : width * (1 - fraction)
   return placed.flatMap(({ device: target, x: x2, y: y2 }) => (target.machine?.links ?? []).flatMap((link): GraphLink[] => {
     const source = placed.find(({ device }) => device.client?.memberId === link.memberId)
-    // 电脑连着自己的节点，不算设备间的连接。
     if (!source || source.device === target) return []
     const { x: x1, y: y1 } = source
-    const kind = kindOf(link.via)
-    const bend = x1 === x2 ? 40 : 50
+    const bend = x1 === x2 ? 0.4 : 0.5
     return [{
-      key: `${source.device.id}:${target.id}`, from: source.device.id, to: target.id, kind,
+      key: `${source.device.id}:${target.id}`, from: source.device.id, to: target.id, kind: kindOf(link.via), via: link.via,
       self: source.device.client?.self === true, active: link.chatActive === true,
-      path: kind === 'hub'
-        ? `M${x1} ${y1}C${toward(x1, 30)} ${y1} ${toward(x1, 25)} ${hubY} 50 ${hubY}C${toward(x2, 25)} ${hubY} ${toward(x2, 30)} ${y2} ${x2} ${y2}`
-        : `M${x1} ${y1}C${toward(x1, bend)} ${y1} ${toward(x2, bend)} ${y2} ${x2} ${y2}`,
+      startY: y1, endY: y2, sameSide: x1 === x2,
+      path: `M${x1} ${y1}C${toward(x1, bend)} ${y1} ${toward(x2, bend)} ${y2} ${x2} ${y2}`,
     }]
   }))
+}
+
+function GraphWire({ link, dim, left, width, hubY }: {
+  link: ActiveLink; dim: boolean; left: boolean; width: number; hubY?: number
+}) {
+  const x2 = left ? 0 : width
+  const x1 = link.sameSide ? x2 : width - x2
+  const { startY, endY, flow } = link
+  const towardHub = (x: number) => width * (x ? 0.7 : 0.3)
+  const path = hubY === undefined ? link.path
+    : `M${x1} ${startY}C${towardHub(x1)} ${startY} ${towardHub(x1)} ${hubY} ${width / 2} ${hubY}`
+      + `C${towardHub(x2)} ${hubY} ${towardHub(x2)} ${endY} ${x2} ${endY}`
+  const packet = flow !== 'idle' ? devicePacket(flow, path) : null
+  return (
+    <g className="qn-graph-link" data-kind={link.kind} data-flow={flow} data-dim={dim || undefined}>
+      <path d={path} className="qn-device-route" />
+      <circle className="qn-device-port" cx={x1} cy={startY} r={4} />
+      {!packet && <circle className="qn-device-pulse" cx={x2} cy={endY} r={9} />}
+      <circle className="qn-device-port" cx={x2} cy={endY} r={4} />
+      {packet && <g className="qn-device-head" style={packet.style}><path d={packet.body} /><path d={packet.detail} /></g>}
+    </g>
+  )
 }
 
 /** 同一目标只订阅一次，设备标签和所有连线共用结果。 */
@@ -71,34 +92,44 @@ function TargetActivity({ targetId, update }: { targetId: string; update: (id: s
 
 type ActiveLink = GraphLink & { flow: DeviceFlow }
 
-function GraphNode({ icon: Icon, name, detail, state, dim, onFocus, activity, left }: {
+function GraphNode({ icon: Icon, name, detail, state, dim, onFocus, activity, left, toggle, selected }: {
   icon: LucideIcon; name: string; detail: string; state: 'live' | 'idle' | 'offline'; dim: boolean; onFocus: (active: boolean) => void
-  activity?: ActiveLink; left: boolean
+  activity?: ActiveLink; left: boolean; toggle: () => void; selected: boolean
 }) {
   // 本机也可能是左列的目标，箭头跟随目标一侧的连线方向。
-  const Arrow = (activity?.flow === 'send') !== left ? ArrowRight : ArrowLeft
+  const Arrow = activity?.flow === 'send' ? (left ? ArrowUpLeft : ArrowUpRight) : (left ? ArrowDownRight : ArrowDownLeft)
   return (
-    <li className="qn-graph-node" data-state={state} data-dim={dim || undefined}
-      onPointerEnter={() => onFocus(true)} onPointerLeave={() => onFocus(false)}>
-      <Icon size={16} className="shrink-0 text-qn-muted" aria-hidden />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-ui text-qn-text">{name}</span>
-        {activity && (
-          <span className="qn-flow-label" data-kind={activity.kind}>
-            <Arrow size={13} strokeWidth={2.5} aria-hidden />
-            {activity.flow === 'send' ? t('发送中') : t('回复中')}
-          </span>
-        )}
-        <span className={activity ? 'sr-only' : 'block truncate text-ui-sm text-qn-muted'}>{detail}</span>
-      </span>
-      <span className="qn-graph-dot" aria-hidden />
+    <li className="qn-graph-node" data-state={state} data-dim={dim || undefined}>
+      <button type="button" aria-pressed={selected} onClick={toggle}
+        onPointerEnter={(e) => { if (e.pointerType !== 'touch') onFocus(true) }} onPointerLeave={() => onFocus(false)}>
+        <span className="qn-graph-icon">
+          <Icon size={18} className="text-qn-muted" aria-hidden />
+          <span className="qn-graph-dot" aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-ui font-medium text-qn-text">{name}</span>
+          {activity && (
+            <span className="qn-graph-activity">
+              <span className={`qn-flow-label qn-flight-${activity.flow}`}>
+                <Arrow size={12} strokeWidth={2.25} aria-hidden />
+                {activity.flow === 'send' ? t('发送中') : t('回复中')}
+              </span>
+              <span className="truncate text-qn-muted">· {kindText(activity)}</span>
+            </span>
+          )}
+          <span className={activity ? 'sr-only' : 'block truncate text-ui-sm text-qn-muted'}>{detail}</span>
+        </span>
+      </button>
     </li>
   )
 }
 
 /** 只画此刻真实存在的连接。 */
 export function AccountGraph({ clients, machines }: { clients: AccountClient[]; machines: AccountMachine[] }) {
-  const [focus, setFocus] = useState<string | null>(null)
+  const [hover, setHover] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const lane = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(100)
   const columns = graphColumns(clients, machines)
   const [left, right] = columns
   const [flows, setFlows] = useState(() => new Map<string, DeviceFlow>())
@@ -111,7 +142,18 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
       return next
     })
   }, [])
-  const routes = graphLinks(columns)
+  const visible = left.length > 0
+  useLayoutEffect(() => {
+    const el = lane.current
+    if (!el) return
+    const measure = () => setWidth(el.clientWidth)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [visible])
+  const routes = graphLinks(columns, width)
   const targets = new Map<string, string>()
   for (const machine of machines) {
     if (machine.targetId && routes.some((link) => link.to === machine.memberId) &&
@@ -125,50 +167,58 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
     return { ...link, flow: flow === 'send' && !link.self ? 'idle' : flow }
   })
   const rows = Math.max(left.length, right.length)
-  const viaHub = links.some((link) => link.kind === 'hub')
-  const height = rows * ROW + (viaHub ? HUB_ROW : 0)
+  const hubs = links.filter((link) => link.kind === 'hub')
+  const hub = hubs[0]
+  const mid = hub ? (hub.startY + hub.endY) / 2 : 0
+  // 单条 Hub 线可直接标注，交叉或多条共用 Hub 时放到底部，避开其他线路。
+  const shared = !!hub && (hubs.length > 1 || hub.sameSide || links.some((link) =>
+    link !== hub && Math.abs((link.startY + link.endY) / 2 - mid) < 26))
+  const hubY = shared ? rows * ROW + HUB_ROW / 2 : mid
+  const valid = (id: string | null) => [...left, ...right].some((device) => device.id === id)
+  const focus = valid(selected) ? selected : valid(hover) ? hover : null
   const lit = (link: GraphLink) => !focus || link.from === focus || link.to === focus
   const dim = (id: string) => focus !== null && id !== focus && !links.some((link) => lit(link) && (link.from === id || link.to === id))
   const nameOf = (id: string) => [...left, ...right].find((item) => item.id === id)?.name ?? ''
-  const kinds = LEGEND.filter((kind) => links.some((link) => link.kind === kind))
   const renderDevice = ({ id, name, self, client, machine }: GraphDevice) => {
     // 两台电脑互相连着时只算一台。
     const count = new Set(links.flatMap((link) => link.from === id ? [link.to] : link.to === id ? [link.from] : [])).size
     const offline = machine !== undefined && !machine.online && !count
-    const active = links.filter((link) => link.to === id && link.flow !== 'idle' && lit(link))
+    const incoming = links.filter((link) => link.to === id && lit(link))
+    const active = incoming.filter((link) => link.flow !== 'idle')
+    const route = incoming.length === 1 ? incoming[0] : undefined
     return <GraphNode key={id} activity={active.find((link) => link.self) ?? active[0]}
       left={left.some((device) => device.id === id)}
       icon={client?.kind === 'phone' ? Smartphone : client || self ? Monitor : Server} name={self ? t('{name}（本机）', { name }) : name}
-      detail={offline ? t('离线') : count ? t('已连 {count} 台设备', { count }) : machine ? t('暂无设备连接') : t('未连接设备')}
+      detail={offline ? t('离线') : route && count === 1 ? `${t('已连接')} · ${kindText(route)}`
+        : count ? t('已连 {count} 台设备', { count }) : machine ? t('暂无设备连接') : t('未连接设备')}
       state={offline ? 'offline' : count ? 'live' : 'idle'}
-      dim={dim(id)} onFocus={(active) => setFocus(active ? id : null)} />
+      dim={dim(id)} onFocus={(active) => setHover(active ? id : null)}
+      selected={selected === id} toggle={() => setSelected(selected === id ? null : id)} />
   }
   // 只有一台电脑、没有手机时没有关系可画。
-  if (!left.length) return null
+  if (!visible) return null
   return (
     <section className="space-y-2" aria-label={t('连接关系')}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <h3 className="text-ui font-medium text-qn-text">{t('连接关系')}</h3>
-        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-ui-sm text-qn-muted" aria-hidden>
-          {kinds.map((kind) => <li key={kind} className="flex items-center gap-1.5"><i className="qn-graph-key" data-kind={kind} />{kindText(kind)}</li>)}
+        <ul className="qn-graph-key flex flex-wrap gap-x-3 gap-y-1 text-ui-sm text-qn-muted" aria-hidden>
+          <li className="qn-flight-reply"><i />{t('回复中')}</li>
+          <li className="qn-flight-send"><i />{t('发送中')}</li>
+          <li><i />{t('已连接')}</li>
         </ul>
       </div>
       {[...new Set(targets.values())].map((id) => <TargetActivity key={id} targetId={id} update={update} />)}
-      <div className="qn-graph">
+      <div className="qn-graph qn-device-map" style={{ paddingBottom: shared ? HUB_ROW + 10 : 10 }}>
         <ul aria-label={t('手机与电脑')}>
           {left.map(renderDevice)}
         </ul>
-        <div className="relative" style={{ height }} aria-hidden>
-          <svg className="absolute inset-0 size-full" viewBox={`0 0 100 ${height}`} preserveAspectRatio="none">
-            {links.map((link) => (
-              <g key={link.key} className="qn-graph-link" data-kind={link.kind} data-flow={link.flow} data-dim={!lit(link) || undefined}>
-                <path d={link.path} />
-                <path d={link.path} pathLength={100} className="qn-device-flow" />
-                {link.flow !== 'idle' && <path d={link.path} pathLength={100} className="qn-device-flow qn-device-head" />}
-              </g>
-            ))}
+        <div ref={lane} className="relative" style={{ height: rows * ROW }} aria-hidden>
+          <svg className="absolute inset-0 size-full overflow-visible">
+            {links.map((link) => <GraphWire key={link.key} link={link} width={width}
+              left={left.some((device) => device.id === link.to)} dim={!lit(link)}
+              hubY={shared && link.kind === 'hub' ? hubY : undefined} />)}
           </svg>
-          {viaHub && <span className="qn-graph-hub" style={{ height: 28, bottom: (HUB_ROW - 28) / 2 }}><Network size={14} />Hub</span>}
+          {hub && <span className="qn-graph-hub" style={{ top: hubY }}><Network size={13} />Hub</span>}
         </div>
         <ul aria-label={t('可连接的设备')}>
           {right.map(renderDevice)}
@@ -176,7 +226,7 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
       </div>
       <ul className="sr-only">
         {links.map((link) => <li key={link.key}>{t('{client} 连着 {machine}：{route}', {
-          client: nameOf(link.from), machine: nameOf(link.to), route: kindText(link.kind),
+          client: nameOf(link.from), machine: nameOf(link.to), route: kindText(link),
         })}</li>)}
       </ul>
     </section>

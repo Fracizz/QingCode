@@ -55,7 +55,7 @@ afterEach(async () => {
 const card = (name: string) => host.querySelector(`section[aria-label="${name}"]`)!
 const wire = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-state')
 const flow = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-flow')
-const arrow = (name: string) => card(name).querySelector('.qn-connection-status .qn-flow-label svg')?.classList.contains('lucide-arrow-right')
+const arrow = (name: string) => card(name).querySelector('.qn-connection-status .qn-flow-label svg')?.classList.contains('lucide-arrow-up-right')
 
 it('连接页把在线数放到设备标题，收起时仍更新，重新进入记住选择', async () => {
   gateway.rpc = vi.fn(async () => ({ chatActive: false })) as Gateway['rpc']
@@ -157,13 +157,20 @@ it('合并线路切换后丢弃旧查询，离线不再显示回复', async () =
   expect(flow('工作电脑')).toBeNull()
 })
 
-it('连线标出当前机器和实际线路，途经的机器只点亮主干', async () => {
+it('各台独立连线，点按线路突出目标，配对卡片仍能切换设备', async () => {
   await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
   expect([wire('工作电脑'), wire('开发机'), wire('家里的 Mac')]).toEqual(['online', 'hub', 'offline'])
   expect(card('开发机').textContent).toContain('经 Hub')
   expect(card('工作电脑').textContent).not.toContain('直连')
-  expect(card('工作电脑').querySelector('.qn-wire-trunk[data-state="hub"]')).not.toBeNull()
-  expect(card('家里的 Mac').querySelector('.qn-wire-trunk')).toBeNull()
+  expect(card('开发机').querySelector('.qn-device-pulse')).not.toBeNull()
+  expect(card('家里的 Mac').querySelector('.qn-device-pulse')).toBeNull()
+  const branch = card('开发机').querySelector<HTMLButtonElement>('.qn-wire')!
+  await act(() => branch.click())
+  expect(branch.getAttribute('aria-pressed')).toBe('true')
+  expect(card('工作电脑').hasAttribute('data-dim')).toBe(true)
+  expect(card('开发机').hasAttribute('data-dim')).toBe(false)
+  await act(() => branch.click())
+  expect(host.querySelector('[data-dim]')).toBeNull()
 
   // 同一条 Hub 连接已切到局域网时按直连显示。
   gateway.viaLan = (item) => item.id === server.id

@@ -84,108 +84,99 @@
 }
 
 /* 账户机器：每台设备一张卡片，只显示名称、状态和线路。 */
-.qn-machines-group { margin-bottom: 8px; }
-
+.qn-machines-group { margin-bottom: 12px; }
 .qn-machines-panel {
   display: grid;
   grid-template-rows: 1fr;
-  /* 从 44px 触控行内的 28px 手机图标下沿开始，左右留出卡片投影。 */
-  margin: -8px -10px 0;
   transition: grid-template-rows var(--qn-motion-medium) var(--qn-ease-out), opacity var(--qn-motion-medium) var(--qn-ease-out);
 }
-
-.qn-machines-panel[inert] {
-  grid-template-rows: 0fr;
-  opacity: 0;
+.qn-machines-panel[inert] { grid-template-rows: 0fr; opacity: 0; }
+.qn-machines-panel[inert] .qn-device-pulse { animation: none; }
+.qn-machines-root {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-qn-text);
 }
+.qn-machines-root span { font-size: 13px; color: var(--color-qn-muted); }
+.qn-machines-root > svg { transition: transform var(--qn-motion-medium) var(--qn-ease-out); }
+.qn-machines-root[aria-expanded="true"] > svg { transform: rotate(180deg); }
 
 .qn-machines {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  padding: 10px;
+  padding: 14px 10px 14px 0;
 }
-
-/* 连接关系：顶部的手机图标向下引线，分到每张机器卡片。 */
-.qn-machines-root {
-  display: flex;
-  width: 100%;
-  min-height: 44px;
-  align-items: center;
-  gap: 10px;
-  padding-right: 8px;
-  color: var(--color-qn-muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.qn-machines-root > svg { transition: transform var(--qn-motion-medium) var(--qn-ease-out); }
-.qn-machines-root[aria-expanded="true"] > svg { transform: rotate(180deg); }
-
 .qn-machines-phone {
-  display: grid;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border-radius: 999px;
-  background: var(--color-qn-raised);
-  color: var(--color-qn-muted);
-}
-
-.qn-machine {
-  position: relative;
-  padding-left: 30px;
-}
-
-.qn-wire,
-.qn-machines-phone { --qn-link: var(--color-qn-dim); }
-.qn-wire [data-state="direct"],
-.qn-machines-root > [data-state="direct"] { --qn-link: var(--color-qn-ok); }
-.qn-wire [data-state="hub"],
-.qn-machines-root > [data-state="hub"] { --qn-link: var(--color-qn-accent); }
-.qn-wire [data-state="connecting"],
-.qn-machines-root > [data-state="connecting"] { --qn-link: var(--color-qn-warn); }
-
-.qn-machines-phone[data-state] {
-  background: color-mix(in srgb, var(--qn-link) 16%, var(--color-qn-card));
-  color: var(--qn-link);
-  transition: background-color var(--qn-motion-page) var(--qn-ease-out), color var(--qn-motion-page) var(--qn-ease-out);
-}
-
-.qn-wire {
   position: absolute;
-  inset: -10px auto 0 0;
-  width: 28px;
+  z-index: 2;
+  top: 50%;
+  left: 4%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: clamp(38px, 12vw, 48px);
+  height: 52px;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--color-qn-ink-1) 10%, var(--qn-map-bg));
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-qn-ink-1) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-qn-ink-1) 24%, var(--qn-map-bg));
+  color: var(--color-qn-accent);
   pointer-events: none;
 }
-
-.qn-wire svg { position: absolute; top: 0; left: 0; }
-
-.qn-wire path {
-  fill: none;
-  stroke: color-mix(in srgb, var(--qn-link) 45%, var(--color-qn-bg));
-  stroke-width: 2px;
-  transition: stroke var(--qn-motion-page) var(--qn-ease-out);
+.qn-machines-phone small { position: absolute; top: calc(100% + 6px); white-space: nowrap; font-size: 11px; color: var(--color-qn-muted); }
+.qn-machine {
+  display: grid;
+  grid-template-columns: clamp(88px, 34%, 152px) minmax(0, 1fr);
+  transition: opacity var(--qn-motion-short);
 }
-
-.qn-wire [data-state="offline"] path { stroke-dasharray: 3 4; }
-
-.qn-wire-trunk {
+.qn-machine[data-dim] { opacity: 0.38; }
+.qn-machine .qn-connection-card {
+  border: 1px solid var(--qn-map-edge);
+  border-radius: var(--radius-card);
+  min-height: 70px;
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--qn-composer-shadow) 55%, transparent);
+}
+.qn-machine[data-offline] .qn-connection-card {
+  color: var(--color-qn-muted);
+  background: color-mix(in srgb, var(--color-qn-raised) 40%, var(--qn-map-bg));
+  border-style: dashed;
+  box-shadow: none;
+}
+.qn-machine .qn-connection-card[data-current="true"],
+.qn-wire[aria-pressed="true"] + .qn-connection-card { border-color: color-mix(in srgb, var(--color-qn-ink-1) 35%, var(--qn-map-bg)); }
+.qn-machine .qn-row-trigger { align-items: center; padding: 10px 5px 10px 12px; }
+.qn-machine-icon { position: relative; flex: none; color: var(--color-qn-muted); }
+.qn-machine-icon .qn-dot { position: absolute; bottom: -1px; right: -2px; width: 6px; height: 6px; box-shadow: 0 0 0 1.5px var(--qn-map-bg); }
+.qn-machine-icon .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
+.qn-machine .qn-list-primary { font-size: 14px; overflow-wrap: anywhere; }
+.qn-machine .qn-connection-status { font-size: 12px; gap: 3px 6px; }
+.qn-machine .qn-connection-status > span + span::before { content: '·'; margin-right: 6px; }
+.qn-wire { position: relative; z-index: 1; }
+.qn-wire svg {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 13px;
-  width: 2px;
-  background: color-mix(in srgb, var(--qn-link) 45%, var(--color-qn-bg));
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  --qn-link: var(--color-qn-dim);
 }
-
-.qn-wire-trunk[data-state] { animation: qn-fade var(--qn-motion-page) var(--qn-ease-out) backwards; }
-
-/* 分支不限于卡片自身高度，接回最上方的手机。 */
-.qn-wire svg[data-flow] { overflow: visible; z-index: 1; }
-.qn-wire svg[data-state="online"][data-flow] { --qn-link: var(--color-qn-accent); }
+.qn-wire [data-state="connecting"] { --qn-link: var(--color-qn-warn); }
+.qn-wire [data-state="offline"] .qn-device-route,
+.qn-wire [data-state="online"]:not([data-flow]) .qn-device-route { stroke-dasharray: 3 5; }
+@media (max-width: 380px) {
+  .qn-machine .qn-row-trigger { gap: 7px; padding-left: 8px; }
+  .qn-machine .qn-list-primary { font-size: 13px; }
+  .qn-machine .qn-connection-status { font-size: 11px; }
+}
 
 /* 机器切换栏：所有设备在同一条轨道里。它只是辅助信息，轨道和当前项都用半透明底，不抢下方列表的注意力。整条高 44px，与触控高度一致。 */
 .qn-machine-switcher {

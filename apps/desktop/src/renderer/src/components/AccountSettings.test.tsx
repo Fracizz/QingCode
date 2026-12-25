@@ -472,8 +472,14 @@ it('多台设备分别显示收发，当前电脑只查询已连接目标，第�
   await render()
   const flow = () => [...host.querySelectorAll('.qn-graph-link')].map((line) => line.getAttribute('data-flow'))
   const labels = () => [...host.querySelectorAll('.qn-graph-node .qn-flow-label')].map((label) =>
-    [label.querySelector('svg')?.classList.contains('lucide-arrow-right'), label.textContent])
+    [label.querySelector('svg')?.classList.contains('lucide-arrow-up-right'), label.textContent])
   expect(flow()).toEqual(['reply', 'reply'])
+  expect(host.querySelectorAll('.qn-graph-link .qn-device-head')).toHaveLength(2)
+  const device = host.querySelector<HTMLButtonElement>('.qn-graph > ul:last-child button')!
+  await act(() => device.click())
+  expect(host.querySelectorAll('.qn-graph-link[data-dim]')).toHaveLength(1)
+  await act(() => device.click())
+  expect(host.querySelector('.qn-graph-link[data-dim]')).toBeNull()
   expect(labels()).toEqual([[false, '回复中'], [false, '回复中']])
   expect(calls('server.req')).toEqual([{ targetId: 't1', method: 'codex.status', params: { agent: 'codex', chatActivity: 'all' } }])
   vi.useFakeTimers()
@@ -508,7 +514,7 @@ it('同一目标只查一次，本机发送时只点亮本机线路，断开后�
     expect(graph.querySelectorAll('.qn-flow-label')).toHaveLength(1)
     await act(async () => changed!({ ...account, machines: [pc, remote] }))
     expect(graph.querySelector('.qn-flow-label')).toBeNull()
-    expect(graph.textContent).toContain('已连 1 台设备')
+    expect(graph.textContent).toContain('已连接 · 经 Hub')
     await act(() => vi.advanceTimersByTimeAsync(2500))
   } finally {
     vi.useRealTimers()
