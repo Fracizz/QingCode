@@ -51,12 +51,19 @@
 | [T65](tasks/T65-chat-content-search.md) | 桌面和手机搜索对话正文 | 待实现 |
 | [T66](tasks/T66-worktree-landed-status.md) | 标出对话改动未提交、未合入或已合入主干 | 待实现 |
 | [T67](tasks/T67-chat-later-and-preload.md) | 对话「稍后处理」，手机按住对话行时提前加载 | 待实现，优先级较低 |
+| [T68](tasks/T68-real-cli-fake-model-tests.md) | 用真实 CLI 和本地假模型服务测试消息送达、启动提示与进程生命周期 | 待实现，与 T62 一起做 |
+| [T69](tasks/T69-mobile-reliability.md) | 手机停止防误触、启动崩溃保护和可导出的连接日志 | 待实现 |
+| [T70](tasks/T70-resume-after-limit.md) | 限额重置后按用户逐次开启的安排继续对话 | 待实现 |
+| [T71](tasks/T71-pr-ci-status.md) | 显示对话分支的 PR 与 CI 状态，二期支持把失败信息交给 Agent 修复 | 待实现，在 T66 之后 |
+| [T72](tasks/T72-android-share-target.md) | 从 Android 系统分享文字和图片到对话草稿 | 待实现，优先级较低 |
+| [T73](tasks/T73-mobile-long-diff.md) | 手机长差异与长文件分块渲染，先测量再决定是否优化 | 待实现，优先级较低 |
+| [T74](tasks/T74-postmortems.md) | 建立事故复盘库，记录反复出现或代价大的问题 | 待实现，优先级较低 |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，并附 Linux x64 与 arm64 的 Hub 部署包。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 
 ## 3. 后续方向
 
-继续 [T47](tasks/T47-paseo-workspace-and-agent-controls.md) 的两端实机验收。T62 至 T67 参考 alma 整理，先做 [T62](tasks/T62-claude-loop-keepalive.md)，再做 [T63](tasks/T63-android-notifications.md)。后续方向见[产品方向 §3](product-direction.md)。定时任务由 [T41](tasks/T41-scheduled-tasks.md) 跟踪，额度预热与重置卡过期前自动使用由 [T58](tasks/T58-quota-warmup.md) 跟踪。
+继续 [T47](tasks/T47-paseo-workspace-and-agent-controls.md) 的两端实机验收。T62 至 T74 参考 alma 整理，先做 [T62](tasks/T62-claude-loop-keepalive.md) 和 [T68](tasks/T68-real-cli-fake-model-tests.md)，再做 [T63](tasks/T63-android-notifications.md) 和 [T69](tasks/T69-mobile-reliability.md)。后续方向见[产品方向 §3](product-direction.md)。定时任务由 [T41](tasks/T41-scheduled-tasks.md) 跟踪，额度预热与重置卡过期前自动使用由 [T58](tasks/T58-quota-warmup.md) 跟踪。
 
 **延后**：远端 server 管理（日志、重启、升级）与系统指标、文件上传和拖放到文件树、桌面安装包签名、浅色主题、多窗口、手机 Git 写操作、连接预热。
 
