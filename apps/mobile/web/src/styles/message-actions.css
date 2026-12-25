@@ -1,3 +1,6 @@
+/* 白底截图放在同色页面上时靠短投影显出边缘，不改变图片颜色。 */
+.qn-message-image { box-shadow: 0 2px 10px var(--qn-composer-shadow); }
+
 .qn-image-thumbnail {
   display: inline-flex;
   min-width: 44px;

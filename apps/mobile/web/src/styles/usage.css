@@ -53,15 +53,7 @@
   outline-offset: -2px;
 }
 
-.qn-usage-host-connect.qn-button {
-  position: relative;
-  z-index: 1;
-  flex-shrink: 0;
-  min-height: 44px;
-  padding-inline: 10px;
-  color: var(--color-qn-accent);
-  font-size: 13px;
-}
+.qn-usage-host-connect { z-index: 1; }
 
 .qn-usage-host-name {
   display: block;

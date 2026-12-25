@@ -213,7 +213,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                             address: formatConnectionAddress(active.host, active.port),
                           })}</p>}
                         </div>
-                        {(!connection || viaHub || device.online) && <Button className="qn-hub-action" data-accent={connection && !active ? true : undefined} disabled={pending}
+                        {(!connection || viaHub || device.online) && <Button className="qn-pill-action" data-accent={connection && !active ? true : undefined} disabled={pending}
                           aria-label={!connection ? t('配对 {name}', { name }) : active ? undefined : t('连接 {name}', { name })} onClick={() => {
                           if (!connection) {
                             onClose()
@@ -226,7 +226,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
                             onClose()
                           }, t('保存连接失败'))
                         }}>{!connection ? t('配对') : viaHub ? t('查看主机') : active ? t('改用 Hub') : t('连接')}</Button>}
-                        <Button variant="ghost" className="qn-hub-action qn-hub-revoke" disabled={pending} aria-expanded={confirmRevoke === device.id}
+                        <Button variant="ghost" className="qn-pill-action qn-hub-revoke" disabled={pending} aria-expanded={confirmRevoke === device.id}
                           aria-label={t('撤销 {name} 的 Hub 共享', { name })} onClick={() => setConfirmRevoke(confirmRevoke === device.id ? null : device.id)}>
                           {t('撤销共享')}
                         </Button>

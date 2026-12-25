@@ -8,7 +8,7 @@ import { setGateway, type Gateway } from '../client'
 import mobile from '../i18n/mobile.en'
 import { useApp } from '../store'
 import { MobileCodexTransport } from '../transport'
-import type { SshTarget, TargetState } from '../types'
+import type { DirectTarget, SshTarget, TargetState } from '../types'
 import { ModelPicker } from './ModelSheet'
 import { UsageHome } from './UsagePage'
 
@@ -431,4 +431,25 @@ it('用量页无大标题和刷新按钮，切页与下拉刷新各自防抖', a
 
   await act(() => root.unmount())
   host.remove()
+})
+
+it('经 Hub 直连的主机显示 Hub 和实际地址，不显示内部主机名', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useApp.getState()
+  const target: DirectTarget = {
+    id: 'hub-node', kind: 'direct', name: 'MINI-PC', host: `${'c1'.repeat(16)}.203.0.113.10.qnhub.invalid`, port: 16003,
+  }
+  useApp.setState({ activeId: 'usage-hub', eventsConnected: false, targets: [target] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect(host.querySelector('.qn-subtitle')?.textContent).toBe('203.0.113.10:16003')
+    expect(host.querySelector('.qn-source-tag')?.textContent).toBe('Hub')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
 })

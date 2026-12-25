@@ -737,10 +737,11 @@ export function Composer({
             </Button>
           )}
           {suggestedText && (
-            <div className="pointer-events-none absolute inset-x-[18px] top-0 flex">
+            // 拉高后右上角有恢复高度按钮，让出位置；高度也够，两行建议从正文首行的位置开始。
+            <div className={`pointer-events-none absolute left-[18px] top-0 flex ${resized ? 'right-11' : 'right-[18px]'}`}>
               <button type="button" onClick={acceptPromptSuggestion}
                 aria-label={t('填入建议：{text}', { text: suggestedText })}
-                className="pointer-events-auto flex min-h-11 min-w-0 items-center gap-2 rounded-sm text-left text-[length:var(--chat-font,16px)] leading-5 text-qn-muted focus-visible:outline focus-visible:outline-qn-outline-hover"
+                className={`pointer-events-auto flex min-h-11 min-w-0 gap-2 rounded-sm text-left text-[length:var(--chat-font,16px)] leading-5 text-qn-muted focus-visible:outline focus-visible:outline-qn-outline-hover ${resized ? 'items-start pt-[13px]' : 'items-center'}`}
               >
                 <span className="line-clamp-2 min-w-0 wrap-anywhere">{suggestedText}</span>
                 <span className="shrink-0 rounded-sm bg-qn-raised px-1.5 py-0.5 text-xs" aria-hidden>{t('填入')}</span>

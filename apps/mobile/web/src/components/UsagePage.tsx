@@ -36,7 +36,7 @@ import { ChevronRight } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { getGateway } from '../client'
-import { formatAddress } from '../link'
+import { formatConnectionAddress, isHubHost } from '../link'
 import { pageName } from '../names'
 import { NativeRequestError } from '../native'
 import { useApp, type AppState } from '../store'
@@ -142,6 +142,7 @@ function useUsageAgents(targetId: string): AgentKind[] {
 }
 
 function targetKindLabel(target: Target): string {
+  if (target.kind === 'direct' && isHubHost(target.host)) return 'Hub'
   return target.kind === 'ssh' ? t('远端') : target.kind === 'direct' ? t('直连') : t('本机')
 }
 
@@ -195,12 +196,12 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
           aria-label={t('查看 {name} 的用量', { name: target.name })}>
           <span className="min-w-0 flex-1">
             <span className="qn-usage-host-name">{target.name}</span>
-            {target.kind !== 'local' && <span className="qn-subtitle block truncate">{formatAddress(target.host, target.port)}</span>}
+            {target.kind !== 'local' && <span className="qn-subtitle block truncate">{formatConnectionAddress(target.host, target.port)}</span>}
           </span>
           {/* 本机目标的名称就是「本机」，再加来源标签只是重复。 */}
           {target.kind !== 'local' && <span className="qn-source-tag" data-kind={target.kind}>{targetKindLabel(target)}</span>}
         </button>
-        {canConnect && <Button className="qn-usage-host-connect" aria-label={t('连接 {name}', { name: target.name })}
+        {canConnect && <Button className="qn-pill-action qn-usage-host-connect" data-accent aria-label={t('连接 {name}', { name: target.name })}
           onClick={() => useApp.getState().requestConnect(target.id)}>{t('连接')}</Button>}
         {(disabled || progress) && <span className="qn-usage-note shrink-0" role="status">{disabled ? t('已禁用') : progress}</span>}
         <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
@@ -328,7 +329,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
   return (
     <>
       <Header title={target.name} onBack={onBack}
-        subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatAddress(target.host, target.port)}`} />
+        subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatConnectionAddress(target.host, target.port)}`} />
       <PullToRefresh className="qn-body qn-scroll qn-usage-detail qn-rise" label={pageName('usage')}
         disabled={!reportConnection && (!available || (!codexEnabled && !claudeEnabled))} onRefresh={refresh}>
         {!available && <div>

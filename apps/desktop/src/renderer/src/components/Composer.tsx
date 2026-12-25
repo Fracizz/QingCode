@@ -456,7 +456,8 @@ export function Composer({
               </IconButton>
             )}
             {suggestedText && (
-              <div className="pointer-events-none absolute inset-x-4 top-3.5 flex">
+              // 右上角有恢复高度按钮时让出位置，与正文的右侧留白一致。
+              <div className={cn('pointer-events-none absolute left-4 top-3.5 flex', resized ? 'right-11' : 'right-4')}>
                 <button type="button" onClick={acceptPromptSuggestion}
                   aria-label={t('填入建议：{text}', { text: suggestedText })}
                   className="pointer-events-auto inline-flex min-w-0 items-center gap-2 rounded-sm text-left font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] text-qn-muted hover:text-qn-text focus-visible:outline focus-visible:outline-qn-outline-hover"

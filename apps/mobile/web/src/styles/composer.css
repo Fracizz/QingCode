@@ -44,8 +44,18 @@
 }
 
 .qn-composer-image .qn-image-thumbnail {
+  position: relative;
   display: block;
   border-radius: var(--qn-radius);
+}
+
+/* 缩略图叠一层浅色，白底或深底截图不会和同色的输入框连成一片。点开的大图保持原色。 */
+.qn-composer-image .qn-image-thumbnail::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--color-qn-text) 8%, transparent);
+  content: "";
 }
 
 .qn-composer-image-img {

@@ -320,8 +320,8 @@
 
 .qn-hub-row .qn-connection-status { margin-top: 2px; }
 
-/* 可见部分收成小胶囊，触控高度仍为 44px。 */
-.qn-hub-action {
+/* 列表和卡片里每行都有的小操作：可见部分收成小胶囊，触控高度仍为 44px。 */
+.qn-pill-action {
   position: relative;
   flex-shrink: 0;
   min-height: 32px;
@@ -331,7 +331,7 @@
   font-size: 13px;
 }
 
-.qn-hub-action::before {
+.qn-pill-action::before {
   position: absolute;
   inset: -6px 0;
   content: "";
@@ -345,7 +345,7 @@
 .qn-hub-revoke[aria-expanded="true"] { color: var(--color-qn-danger); }
 
 /* 每行都有的操作用浅青底，不与页面唯一的主按钮抢眼。 */
-.qn-hub-action[data-accent] {
+.qn-pill-action[data-accent] {
   background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-card));
   color: var(--color-qn-accent);
   font-weight: 600;

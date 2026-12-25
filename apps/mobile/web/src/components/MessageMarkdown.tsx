@@ -37,7 +37,7 @@ const LinkedContentContext = createContext(false)
 const MarkdownPreviewContext = createContext(false)
 const RASTER_IMAGE_URL = /^data:image\/(?:jpeg|png|gif|webp);base64,/i
 const WEB_IMAGE_URL = /^(?:https?:)?\/\//i
-const MESSAGE_IMAGE_CLASS = 'max-h-36 max-w-full rounded-xl object-contain'
+const MESSAGE_IMAGE_CLASS = 'qn-message-image max-h-36 max-w-full rounded-xl object-contain'
 
 export function canPreviewMessageImage(src: string): boolean {
   return WEB_IMAGE_URL.test(src) || RASTER_IMAGE_URL.test(src)
