@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
 import { devicePacket } from '@qn/codex-client/browser/deviceFlow'
-import { ArrowDownLeft, ArrowDownRight, ArrowUpLeft, ArrowUpRight, type LucideIcon } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import type { AccountClient, AccountLinkVia, AccountMachine } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
-import { ComputerIcon, HubIcon, PhoneIcon, ServerIcon } from './deviceIcons'
+import { ComputerIcon, HubIcon, PhoneIcon, ReplyIcon, SendIcon, ServerIcon } from './deviceIcons'
 
 const ROW = 80
 const HUB_ROW = 44
@@ -15,7 +15,7 @@ type GraphLink = { key: string; from: string; to: string; kind: LinkKind; via?: 
 
 const kindOf = (via: AccountLinkVia | undefined): LinkKind =>
   via === 'lan' ? 'direct' : via === 'hub' ? 'hub' : via ? 'local' : 'unknown'
-const kindText = ({ via }: GraphLink) => via === 'lan' ? t('直连') : via === 'hub' ? t('经 Hub')
+const kindText = ({ via }: GraphLink) => via === 'lan' ? t('直连') : via === 'hub' ? 'Hub'
   : via === 'ssh' ? 'SSH' : via === 'local' ? t('本机') : t('线路未知')
 
 /**
@@ -72,7 +72,7 @@ function GraphWire({ link, dim, left, width, hubY }: {
       <circle className="qn-device-port" cx={x1} cy={startY} r={3.5} />
       {!packet && <circle className="qn-device-pulse" cx={x2} cy={endY} r={9} />}
       <circle className="qn-device-port" cx={x2} cy={endY} r={3.5} />
-      {packet && <g className="qn-device-head" style={packet.style}><path d={packet.body} /><path d={packet.detail} /></g>}
+      {packet && <g className="qn-device-head" style={packet.style}><path d={packet.d} transform={packet.transform} /></g>}
     </g>
   )
 }
@@ -93,12 +93,11 @@ function TargetActivity({ targetId, update }: { targetId: string; update: (id: s
 
 type ActiveLink = GraphLink & { flow: DeviceFlow }
 
-function GraphNode({ icon: Icon, name, detail, route, state, self, dim, onFocus, activity, left, toggle, selected }: {
+function GraphNode({ icon: Icon, name, detail, route, state, self, dim, onFocus, activity, toggle, selected }: {
   icon: LucideIcon; name: string; detail: string; route?: string; state: 'live' | 'idle' | 'offline'; self: boolean; dim: boolean; onFocus: (active: boolean) => void
-  activity?: ActiveLink; left: boolean; toggle: () => void; selected: boolean
+  activity?: ActiveLink; toggle: () => void; selected: boolean
 }) {
-  // 本机也可能是左列的目标，箭头跟随目标一侧的连线方向。
-  const Arrow = activity?.flow === 'send' ? (left ? ArrowUpLeft : ArrowUpRight) : (left ? ArrowDownRight : ArrowDownLeft)
+  const FlowIcon = activity?.flow === 'send' ? SendIcon : ReplyIcon
   return (
     <li className="qn-graph-node" data-state={state} data-dim={dim || undefined}>
       <button type="button" className="qn-device-card" data-current={self || undefined} data-offline={state === 'offline' || undefined}
@@ -113,7 +112,7 @@ function GraphNode({ icon: Icon, name, detail, route, state, self, dim, onFocus,
           {activity && (
             <span className="qn-graph-activity">
               <span className={`qn-flow-label qn-flight-${activity.flow}`}>
-                <Arrow size={12} strokeWidth={2.25} aria-hidden />
+                <FlowIcon size={14} aria-hidden />
                 {activity.flow === 'send' ? t('发送中') : t('回复中')}
               </span>
               <span className="truncate text-qn-muted">· {kindText(activity)}</span>
@@ -193,7 +192,6 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
     const active = incoming.filter((link) => link.flow !== 'idle')
     const route = incoming.length === 1 ? incoming[0] : undefined
     return <GraphNode key={id} activity={active.find((link) => link.self) ?? active[0]}
-      left={left.some((device) => device.id === id)}
       icon={client?.kind === 'phone' ? PhoneIcon : client || self ? ComputerIcon : ServerIcon} name={self ? t('{name}（本机）', { name }) : name} self={self}
       route={route && count === 1 ? kindText(route) : undefined}
       detail={offline ? t('离线') : route && count === 1 ? t('已连接')

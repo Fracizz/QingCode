@@ -1,6 +1,6 @@
 import { parseAccountInvite, t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
 import { devicePacket } from '@qn/codex-client/browser/deviceFlow'
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Ellipsis, LogOut, UserRound } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Ellipsis, LogOut, UserRound } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { joinAccount, leaveAccount } from '../account'
 import { useAccount } from '../accountState'
@@ -12,7 +12,7 @@ import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
-import { ComputerIcon, PhoneIcon, ServerIcon } from './deviceIcons'
+import { ComputerIcon, PhoneIcon, ReplyIcon, SendIcon, ServerIcon } from './deviceIcons'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
 
 const SLOW_LATENCY_MS = 300
@@ -92,7 +92,7 @@ function MachineWire({ state, flow, name, index, focused, toggle }: {
         <path className="qn-device-route" d={path} />
         {connected && !packet && <circle className="qn-device-pulse" cx={x} cy={y} r={9} />}
         {(connected || packet) && <circle className="qn-device-port" cx={x} cy={y} r={3.5} />}
-        {packet && <g className="qn-device-head" style={packet.style}><path d={packet.body} /><path d={packet.detail} /></g>}
+        {packet && <g className="qn-device-head" style={packet.style}><path d={packet.d} transform={packet.transform} /></g>}
       </svg>
     </button>
   )
@@ -133,7 +133,7 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
           : probe === 'offline' || probe === 'mismatch' ? { tone: 'muted', label: t('离线'), online: false }
             : { tone: 'warn', label: t('检测中…'), online: false }
   const flow = useMachineFlow(conn, expanded && view.online)
-  const Arrow = flow === 'send' ? ArrowUpRight : ArrowDownLeft
+  const FlowIcon = flow === 'send' ? SendIcon : ReplyIcon
   const Icon = deviceIcon(device)
   return (
     <section className="qn-machine" aria-label={device.name} data-dim={focus && focus !== device.id || undefined}>
@@ -151,11 +151,11 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
             <span className="qn-connection-status">
               {flow === 'idle' ? <Badge tone={view.tone}>{view.label}</Badge> : (
                 <span className={`qn-flow-label qn-flight-${flow}`}>
-                  <Arrow size={12} strokeWidth={2.25} aria-hidden />
+                  <FlowIcon size={14} aria-hidden />
                   {flow === 'send' ? t('发送中') : t('回复中')}
                 </span>
               )}
-              {route && <span className="text-qn-muted">{route === 'hub' ? t('经 Hub') : t('直连')}</span>}
+              {route && <span className="text-qn-muted">{route === 'hub' ? 'Hub' : t('直连')}</span>}
               {view.online && latency != null && <Latency ms={latency} />}
             </span>
           </span>

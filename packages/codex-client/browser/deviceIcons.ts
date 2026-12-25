@@ -19,3 +19,12 @@ export const hubShape: Shape[] = [
   ['circle', { ...solid, cx: '12', cy: '12', r: '4.5', key: 'node' }],
   ['path', { d: 'M2 12h2.5M19.5 12H22', key: 'line' }],
 ]
+
+/** 收发状态：标签和连线上移动的小图标用同一图形。三个点是镂空的，露出所在的底色。 */
+export const flowPaths = {
+  reply: 'M8 3.5h8a6 6 0 0 1 6 6V13a6 6 0 0 1-6 6h-4.6l-4.1 2.9a.8.8 0 0 1-1.3-.65V18.6A6 6 0 0 1 2 13V9.5a6 6 0 0 1 6-6Z'
+    + 'M6.15 11.25a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0-2.9 0ZM10.55 11.25a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0-2.9 0ZM14.95 11.25a1.45 1.45 0 1 0 2.9 0a1.45 1.45 0 1 0-2.9 0Z',
+  send: 'M21.3 3.9 14.6 20.4a1 1 0 0 1-1.87-.05L10.6 13.4 3.65 11.27a1 1 0 0 1-.05-1.87L20.1 2.7a.93.93 0 0 1 1.2 1.2Z',
+}
+export const replyShape: Shape[] = [['path', { ...solid, fillRule: 'evenodd', d: flowPaths.reply, key: 'bubble' }]]
+export const sendShape: Shape[] = [['path', { ...solid, d: flowPaths.send, key: 'plane' }]]

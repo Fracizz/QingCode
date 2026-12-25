@@ -52,7 +52,7 @@
 .qn-flow-label {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   font-weight: 500;
   white-space: nowrap;
   color: color-mix(in srgb, var(--qn-link) 62%, var(--color-qn-text));
@@ -86,12 +86,13 @@
   offset-anchor: 0 0;
   fill: var(--qn-link);
   stroke: var(--qn-map-bg);
-  stroke-width: 2.5;
+  fill-rule: evenodd;
+  /* 图形缩小到 0.6，描边实际约 2.5px，同时填满气泡里镂空的点。 */
+  stroke-width: 4.2;
   stroke-linejoin: round;
   paint-order: stroke;
   pointer-events: none;
 }
-.qn-device-head path + path { fill: var(--qn-map-bg); stroke: none; }
 [data-flow="reply"] .qn-device-head { offset-rotate: 0deg; }
 
 @media (prefers-reduced-motion: no-preference) {

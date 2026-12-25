@@ -455,7 +455,7 @@ it('关系图只画真实存在的连接，并写明线路', async () => {
   // 没有与本机配对的手机，连着任一设备就算在线。
   expect(row('Pixel').textContent).toContain('在线')
   expect(graph.querySelector('.qn-graph-hub')).toBeTruthy()
-  expect(graph.textContent).toContain('Pixel 连着 NAS：经 Hub')
+  expect(graph.textContent).toContain('Pixel 连着 NAS：Hub')
   await act(async () => changed!(ready))
   expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(0)
   expect(graph.querySelector('.qn-graph-hub')).toBeNull()
@@ -472,7 +472,7 @@ it('多台设备分别显示收发，当前电脑只查询已连接目标，第�
   await render()
   const flow = () => [...host.querySelectorAll('.qn-graph-link')].map((line) => line.getAttribute('data-flow'))
   const labels = () => [...host.querySelectorAll('.qn-graph-node .qn-flow-label')].map((label) =>
-    [label.querySelector('svg')?.classList.contains('lucide-arrow-up-right'), label.textContent])
+    [label.querySelector('svg')?.classList.contains('lucide-qn-send'), label.textContent])
   expect(flow()).toEqual(['reply', 'reply'])
   expect(host.querySelectorAll('.qn-graph-link .qn-device-head')).toHaveLength(2)
   const device = host.querySelector<HTMLButtonElement>('.qn-graph > ul:last-child button')!
@@ -514,7 +514,7 @@ it('同一目标只查一次，本机发送时只点亮本机线路，断开后�
     expect(graph.querySelectorAll('.qn-flow-label')).toHaveLength(1)
     await act(async () => changed!({ ...account, machines: [pc, remote] }))
     expect(graph.querySelector('.qn-flow-label')).toBeNull()
-    expect(graph.textContent).toContain('已连接 · 经 Hub')
+    expect(graph.textContent).toContain('已连接 · Hub')
     await act(() => vi.advanceTimersByTimeAsync(2500))
   } finally {
     vi.useRealTimers()

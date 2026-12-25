@@ -1109,7 +1109,6 @@ export default {
   '确认退出': 'Confirm',
   '退出后，账户中的手机和电脑不能再直接连接这台电脑。': 'After leaving, phones and computers in the account can no longer connect to this computer directly.',
   '连接关系': 'Connections',
-  '经 Hub': 'Via Hub',
   '本机或 SSH': 'Local or SSH',
   '线路未知': 'Route unknown',
   '未连接设备': 'Not connected to a device',

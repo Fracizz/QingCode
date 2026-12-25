@@ -55,7 +55,7 @@ afterEach(async () => {
 const card = (name: string) => host.querySelector(`section[aria-label="${name}"]`)!
 const wire = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-state')
 const flow = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-flow')
-const arrow = (name: string) => card(name).querySelector('.qn-connection-status .qn-flow-label svg')?.classList.contains('lucide-arrow-up-right')
+const sending = (name: string) => card(name).querySelector('.qn-connection-status .qn-flow-label svg')?.classList.contains('lucide-qn-send')
 
 it('连接页把在线数放到设备标题，收起时仍更新，重新进入记住选择', async () => {
   gateway.rpc = vi.fn(async () => ({ chatActive: false })) as Gateway['rpc']
@@ -123,16 +123,16 @@ it('两台同时回复，发送只改变对应分支，完成后当前连接呼�
   await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
   expect(read.mock.calls.map(([conn]) => conn.id)).toEqual([work.id, server.id])
   expect([flow('工作电脑'), flow('开发机'), flow('家里的 Mac')]).toEqual(['reply', 'reply', null])
-  expect([arrow('工作电脑'), arrow('开发机'), arrow('家里的 Mac')]).toEqual([false, false, undefined])
+  expect([sending('工作电脑'), sending('开发机'), sending('家里的 Mac')]).toEqual([false, false, undefined])
   expect(card('工作电脑').textContent).toContain('回复中')
   expect(host.querySelectorAll('.qn-wire .qn-device-head')).toHaveLength(2)
   await act(() => noteDeviceSend('mobile.turn.start', {}, server.id))
   expect([flow('工作电脑'), flow('开发机')]).toEqual(['reply', 'send'])
-  expect([arrow('工作电脑'), arrow('开发机')]).toEqual([false, true])
+  expect([sending('工作电脑'), sending('开发机')]).toEqual([false, true])
   expect(card('开发机').textContent).toContain('发送中')
   await act(() => vi.advanceTimersByTimeAsync(2500))
   expect(flow('开发机')).toBe('reply')
-  expect(arrow('开发机')).toBe(false)
+  expect(sending('开发机')).toBe(false)
   busy.clear()
   await act(() => vi.advanceTimersByTimeAsync(2000))
   expect([flow('工作电脑'), flow('开发机')]).toEqual([null, 'idle'])
@@ -160,7 +160,7 @@ it('合并线路切换后丢弃旧查询，离线不再显示回复', async () =
 it('各台独立连线，点按线路突出目标，配对卡片仍能切换设备', async () => {
   await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
   expect([wire('工作电脑'), wire('开发机'), wire('家里的 Mac')]).toEqual(['online', 'hub', 'offline'])
-  expect(card('开发机').textContent).toContain('经 Hub')
+  expect(card('开发机').textContent).toContain('Hub')
   expect(card('工作电脑').textContent).not.toContain('直连')
   expect(card('开发机').querySelector('.qn-device-pulse')).not.toBeNull()
   expect(card('家里的 Mac').querySelector('.qn-device-pulse')).toBeNull()

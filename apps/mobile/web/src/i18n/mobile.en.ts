@@ -1232,7 +1232,6 @@ export default {
   '手机': 'Phone',
   '电脑返回的账户信息不完整，请重试。': 'The computer returned incomplete account information. Try again.',
   '账户签名校验失败，请在电脑上重新生成加入码。': 'Account signature verification failed. Generate a new join code on your computer.',
-  '经 Hub': 'Via Hub',
   '切换设备': 'Switch device',
   '全部设备': 'All devices',
   '{name} 未连接，下面是上次的内容。': '{name} isn’t connected. Showing the last known content.',
