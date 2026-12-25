@@ -103,10 +103,10 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
         tokenSpeed: { firstMs: 500, input: 200, cached: 100, output: 240, generationMs: 3000, liveRate: 43.3 } }],
     }} />))
     await showSpeed(true)
-    expect(host.querySelector('.qn-composer-speed')?.textContent).toBe('≈43.3 tok/s')
-    await showSpeed(false)
-    expect(host.querySelector('.qn-composer-speed')).toBeNull()
+    expect(host.textContent).not.toContain('tok/s')
     await click('查看对话用量')
+    expect(host.querySelector('dialog details[aria-label="实时输出"] summary')?.textContent).toBe('实时输出≈43.3 tok/s')
+    await showSpeed(false)
     const speed = host.querySelector<HTMLDetailsElement>('details[aria-label="最近一轮平均输出"]')!
     expect(speed.open).toBe(false)
     expect(speed.querySelector('summary')?.textContent).toBe('最近一轮平均输出≈80.0 tok/s')

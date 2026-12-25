@@ -41,8 +41,6 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
   const close = () => { setInstructions(''); setPanel(null) }
   return (
     <>
-      {speed?.active && speed.value && <span className="qn-composer-speed text-xs tabular-nums text-qn-muted"
-        aria-label={`${speed.title} ${speed.value}`}>{speed.value}</span>}
       <Button variant="ghost" className="qn-icon-button"
         aria-label={busy ? t('正在压缩对话') : !usage && (sessionUsage || terminal) ? t('查看对话用量') : t('查看上下文，{label}', { label })}
         aria-haspopup="dialog" onClick={() => setPanel('usage')}>
