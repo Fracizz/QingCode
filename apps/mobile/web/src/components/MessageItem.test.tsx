@@ -884,12 +884,12 @@ it('手机工作摘要只显示输出速率数值和单位，点按查看输入�
       tokenSpeed: { firstMs: 1000, input: 1200, cached: 1000, output: 240, generationMs: 3000, samples: 1 },
     }} />))
     const summary = host.querySelector('summary')!
-    expect(summary.textContent).toContain('≈80.0 tok/s')
+    expect(summary.textContent).toContain('≈80 tok/s')
     expect(summary.textContent).not.toContain('平均输出')
     expect(host.textContent).not.toContain('首请求输入')
     await toggle(summary)
-    expect(host.querySelector('dl')?.textContent).toContain('首请求输入吞吐量≈200.0 tok/s')
-    expect(host.querySelector('dl')?.textContent).toContain('平均输出速度≈80.0 tok/s')
+    expect(host.querySelector('dl')?.textContent).not.toContain('吞吐量')
+    expect(host.querySelector('dl')?.textContent).toContain('平均输出速度≈80 tok/s')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

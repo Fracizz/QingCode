@@ -30,6 +30,10 @@ export class TokenMeter {
   private claudeOutput?: number
   private claudeId?: string
   private claudeOpen = false
+  private claudeThinking?: number
+  /** none：没有思考块；hidden：有思考块但没下发原文；shown：思考原文已计入采样时间。 */
+  private claudeThought: 'none' | 'hidden' | 'shown' = 'none'
+  private claudeGap = false
 
   constructor(private readonly started: number, private readonly publish: (speed: TokenSpeed) => void) {}
 
@@ -173,8 +177,18 @@ export class TokenMeter {
       this.claudeId = typeof start?.id === 'string' ? start.id : undefined
       this.claudeOpen = true
       this.claudeUsage = asRecord(start?.usage) ?? undefined
+    } else if (event?.type === 'content_block_start') {
+      const type = asRecord(event.content_block)?.type
+      if ((type === 'thinking' || type === 'redacted_thinking') && this.claudeThought !== 'shown') {
+        this.claudeThought = 'hidden'
+        this.claudeGap = true
+      }
     } else if (event?.type === 'content_block_delta') {
       const delta = asRecord(event.delta)
+      if (delta?.thinking) this.claudeThought = 'shown'
+      // 两段正文之间夹着未下发的思考时，去掉这段空档，与扣除的 token 对应。
+      else if (this.claudeGap && this.start !== undefined && (delta?.text || delta?.partial_json)) this.start += now - this.last
+      if (delta?.text || delta?.thinking || delta?.partial_json) this.claudeGap = false
       if (delta?.text || delta?.thinking || delta?.partial_json) {
         this.claudeOpen = true
         this.delta(now, count(asRecord(event.usage)?.output_tokens))
@@ -183,12 +197,16 @@ export class TokenMeter {
       const usage = asRecord(event.usage)
       this.claudeUsage = { ...this.claudeUsage, ...usage }
       this.claudeOutput = count(usage?.output_tokens) ?? this.claudeOutput
+      this.claudeThinking = count(asRecord(usage?.output_tokens_details)?.thinking_tokens) ?? this.claudeThinking
     } else if (message.type === 'assistant' && this.claudeOpen) {
       const assistant = asRecord(message.message)
       if (!this.claudeId || assistant?.id === this.claudeId) {
         const usage = asRecord(assistant?.usage)
         this.claudeUsage = { ...this.claudeUsage, ...usage }
         this.claudeOutput = Math.max(this.claudeOutput ?? 0, count(usage?.output_tokens) ?? 0)
+        // 中途快照可能先报 0，只采信正数。
+        const thinking = count(asRecord(usage?.output_tokens_details)?.thinking_tokens)
+        if (thinking) this.claudeThinking = Math.max(this.claudeThinking ?? 0, thinking)
       }
     } else if (event?.type === 'message_stop' || message.type === 'result' || message.type === 'user') {
       this.finishClaude()
@@ -197,14 +215,24 @@ export class TokenMeter {
     }
   }
 
+  /** 思考没下发原文时，采样时间不含思考，token 也要扣除。没有思考计数就舍弃这一段，不给出虚高的速度。 */
+  private claudeVisibleOutput() {
+    if (this.claudeOutput === undefined || this.claudeThought === 'shown') return this.claudeOutput
+    if (this.claudeThinking === undefined) return this.claudeThought === 'hidden' ? undefined : this.claudeOutput
+    return Math.max(0, this.claudeOutput - this.claudeThinking)
+  }
+
   private finishClaude() {
     if (!this.claudeOpen) return
     const usage = this.claudeUsage
     const input = count(usage?.input_tokens)
     const hit = count(usage?.cache_read_input_tokens)
     if (input !== undefined && hit !== undefined) this.recordInput(input + hit + (count(usage?.cache_creation_input_tokens) ?? 0), hit)
-    this.settle(this.claudeOutput)
+    this.settle(this.claudeVisibleOutput())
     this.claudeOutput = undefined
+    this.claudeThinking = undefined
+    this.claudeThought = 'none'
+    this.claudeGap = false
     this.firstRequest = false
     this.claudeOpen = false
     this.claudeUsage = undefined

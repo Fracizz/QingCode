@@ -15,13 +15,13 @@ const reply = {
   ],
 }
 
-it('已占用的分类从多到少排列，预留和按需加载另计，剩余空间不列出', () => {
+it('已占用的分类从多到少排列，按需加载另计，预留和剩余空间不列出', () => {
   const breakdown = parseContextBreakdown(reply)!
   expect(breakdown.used.map(({ name, tokens, percent }) => [name, tokens, percent])).toEqual([
     ['对话消息', 40_000, 20], ['MCP 工具', 5000, 2.5], ['系统提示词', 3000, 1.5], ['Future category', 10, 0.005],
   ])
   expect(breakdown.used[1]!.details).toEqual([{ name: 'github', label: 'github', tokens: 5000 }])
-  expect(breakdown).toMatchObject({ reserved: 33_000, deferred: 700 })
+  expect(breakdown).toMatchObject({ window: 200_000, deferred: 700 })
 })
 
 it('会话未运行、回包无效或旧目标不支持时返回空', async () => {

@@ -49,6 +49,31 @@ it('Claude 同一消息多个块只结算一次，SDK 最终首 Token 时间优�
   expect(meter.snapshot()).toEqual({ firstMs: 850, input: 142, cached: 100, output: 100, samples: 1, generationMs: 2000 })
 })
 
+it('Claude 没下发思考原文时扣除思考 token，缺少计数的片段舍弃，已下发原文的照常计入', () => {
+  const run = (thinking: string, details?: number, between = false) => {
+    const meter = new TokenMeter(0, vi.fn())
+    const stream = (event: object, at: number) => meter.claude({ type: 'stream_event', event }, at)
+    const delta = (at: number, value: object) => stream({ type: 'content_block_delta', delta: value }, at)
+    stream({ type: 'message_start', message: { id: 'a', usage: { input_tokens: 10, cache_read_input_tokens: 0 } } }, 900)
+    if (between) delta(1000, { text: 'a' })
+    stream({ type: 'content_block_start', content_block: { type: 'thinking', thinking: '' } }, 1000)
+    delta(1000, { type: 'thinking_delta', thinking })
+    delta(7000, { type: 'signature_delta', signature: 'x' })
+    // 思考块结束时的快照先报 0，不能当作没有思考。
+    meter.claude({ type: 'assistant', message: { id: 'a', usage: { output_tokens: 5, output_tokens_details: { thinking_tokens: 0 } } } }, 7010)
+    delta(7100, { text: 'b' })
+    delta(9100, { text: 'c' })
+    stream({ type: 'message_delta', usage: { output_tokens: 400, ...(details !== undefined && { output_tokens_details: { thinking_tokens: details } }) } }, 9110)
+    stream({ type: 'message_stop' }, 9120)
+    return meter.snapshot()
+  }
+  expect(run('', 300)).toMatchObject({ output: 100, generationMs: 2000 })
+  expect(run('', 300, true)).toMatchObject({ output: 100, generationMs: 2000 })
+  expect(run('')).not.toHaveProperty('output')
+  expect(run('', 400)).not.toHaveProperty('output')
+  expect(run('想', 300)).toMatchObject({ output: 400, generationMs: 8100 })
+})
+
 it('Codex 正文用原生计数，缺失时用不含推理的调用用量，工具间隔不计，历史与实时一致', () => {
   const publish = vi.fn()
   const timing = new TurnTiming('codex', publish)

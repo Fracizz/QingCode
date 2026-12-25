@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextSpeed, contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextPercent, formatContextWindowTokens, formatTokenCount, t, tokenSpeedDetails, type AgentKind, type CodexRpcLike, type ContextBreakdown, type TerminalChatState, type ThreadView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextSpeed, contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextPercent, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type CodexRpcLike, type ContextBreakdown, type TerminalChatState, type ThreadView } from '@qn/codex-client'
 import { createUseContextBreakdown } from '@qn/codex-client/browser/context-breakdown'
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -25,35 +25,20 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
   const usage = contextUsage(tokenUsage)
   const turn = estimatedTurnUsage(tokenUsage)
   const speed = terminal ? undefined : contextSpeed(thread)
-  const speedRows = panel && speed ? tokenSpeedDetails(speed.sample, 'usage') : []
   const sessionUsage = !!speed || turn !== null || !!thread?.sessionUsage || (agent === 'codex' && tokenUsage != null)
   if (!terminal && !usage && !sessionUsage && !compact && !panel) return null
 
   const percent = usage?.percent ?? 0
   const label = usage ? t('上下文已用 {percent}%', { percent }) : t('暂无上下文用量')
   const color = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-muted'
-  // 进度条正常时用品牌色，接近上限才换成警示色。
-  const meterColor = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-accent'
   const busy = compact?.busy === true
   const details = panel ? contextUsageDetails(tokenUsage, agent, thread, terminal, sdkBreakdown) : null
-  // 有窗口读数时速度并入概览，明细仍可展开。没有窗口时保留独立的速度行。
-  const speedGroup = details && speed && (!details.overview || speedRows.length > 0) && (
-    <UsageGroup key="speed" title={speed.title} value={details.overview ? undefined : speed.value} collapsible={speedRows.length > 0}>
-      {speedRows.length > 0 && <dl className="qn-settings-group space-y-1 px-3 py-2 text-sm">
-        {speedRows.map(({ label, value }) => <div key={label} className="flex justify-between gap-2">
-          <dt className="text-qn-muted">{label}</dt>
-          <dd className="shrink-0 tabular-nums">{value}</dd>
-        </div>)}
-      </dl>}
-    </UsageGroup>
-  )
-  // 按 Token 拆分的构成与「最近上报明细」是同一组数，手机只列明细，占用构成仅在有内容分类时显示。
   const groups = details ? [
-    speedGroup,
+    // 有概览时速度并入概览，没有时保留独立的一行。
+    !details.overview && speed && <UsageGroup key="speed" title={speed.title} value={speed.value} collapsible={false} />,
     !!sdkBreakdown?.used.length && <BreakdownSection key="breakdown" breakdown={sdkBreakdown} />,
-    ...[details.recent, details.session].map((section) => section && <TokenSection key={section.title} section={section} />),
+    details.tokens && <TokenSection key="tokens" section={details.tokens} />,
     details.tools && <ToolSection key="tools" tools={details.tools} />,
-    details.loadedTools && <ToolSection key="loaded" tools={details.loadedTools} />,
   ].filter(Boolean) : []
   const supportsInstructions = AGENT_CAPABILITIES[agent].compactInstructions && thread?.compactInstructions
   const close = () => { setInstructions(''); setPanel(null) }
@@ -80,7 +65,7 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
         <Dialog title={t('对话用量')} onClose={close}>
           {/* 数据区单独滚动，压缩操作固定在底部。滚到顶时仍可下拉收起弹层。 */}
           <div className="qn-model-sheet-body qn-ctx-sheet" onTouchStart={(event) => { if (event.currentTarget.scrollTop > 0) event.stopPropagation() }}>
-            {details.overview && <Overview overview={details.overview} percent={percent} label={label} meterColor={meterColor} speed={speed} />}
+            {details.overview && <Overview overview={details.overview} speed={speed} />}
             {/* 有概览时其余分组收进一行。只有一组，或没有概览可看时直接列出。 */}
             {details.overview && groups.length > 1 ? (
               <details className="group/more min-w-0" aria-label={t('更多用量')}>
@@ -91,7 +76,7 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
                 <div className="qn-ctx-more">{groups}</div>
               </details>
             ) : groups}
-            {!speed && !details.overview && groups.length === 0 && (
+            {!details.overview && groups.length === 0 && (
               <p className="qn-ctx-note">{t('尚无用量数据')}</p>
             )}
           </div>
@@ -127,11 +112,13 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
 type UsageDetails = ReturnType<typeof contextUsageDetails>
 
 /** 占用比例、进度条和一行读数。模型完整窗口只在与自动压缩窗口不同时另起一行。 */
-function Overview({ overview, percent, label, meterColor, speed }: {
-  overview: NonNullable<UsageDetails['overview']>; percent: number; label: string; meterColor: string
+function Overview({ overview, speed }: {
+  overview: NonNullable<UsageDetails['overview']>
   speed: ReturnType<typeof contextSpeed>
 }) {
-  const { used, window, modelWindow, estimated, compactMark } = overview
+  const { percent, used, window, modelWindow, estimated, compactMark } = overview
+  // 进度条正常时用品牌色，接近上限才换成警示色。
+  const meterColor = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-accent'
   const stats = [
     { label: t('已用'), value: `${formatContextWindowTokens(used)} / ${formatContextWindowTokens(window)}` },
     { label: t('剩余'), value: formatContextWindowTokens(Math.max(0, window - used)) },
@@ -150,7 +137,7 @@ function Overview({ overview, percent, label, meterColor, speed }: {
         <span className={`shrink-0 tabular-nums ${percent >= 75 ? meterColor : ''}`}>{percent}%</span>
       </div>
       <div className="relative">
-        <progress className={`qn-meter ${meterColor}`} aria-label={label} max={100} value={percent} />
+        <progress className={`qn-meter ${meterColor}`} aria-label={t('上下文已用 {percent}%', { percent })} max={100} value={percent} />
         {compactMark && <span aria-hidden className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-qn-text"
           style={{ left: `${compactMark.percent}%` }} />}
       </div>
@@ -162,7 +149,7 @@ function Overview({ overview, percent, label, meterColor, speed }: {
   )
 }
 
-function TokenSection({ section }: { section: NonNullable<UsageDetails['recent'] | UsageDetails['session']> }) {
+function TokenSection({ section }: { section: NonNullable<UsageDetails['tokens']> }) {
   return (
     <UsageGroup title={section.title}
       value={section.tokens === null ? undefined : formatContextWindowTokens(section.tokens)}
@@ -180,9 +167,6 @@ function TokenSection({ section }: { section: NonNullable<UsageDetails['recent']
       {section.cacheRate && <p className="qn-ctx-note flex justify-between px-3 pt-1 tabular-nums">
         <span>{t('缓存命中率')}</span><span>{section.cacheRate}</span>
       </p>}
-      {section.estimatedCost && (
-        <p className="qn-ctx-note px-3 pt-1">{t('估算费用 {cost}', { cost: section.estimatedCost })}</p>
-      )}
     </UsageGroup>
   )
 }
@@ -215,7 +199,7 @@ function ToolSection({ tools }: { tools: NonNullable<UsageDetails['tools']> }) {
 
 /** 摘要保留总数。没有可展开的明细时，直接显示已有读数。 */
 function UsageGroup({ title, value, estimated, collapsible = true, children }: {
-  title: string; value?: string; estimated?: boolean; collapsible?: boolean; children: ReactNode
+  title: string; value?: string; estimated?: boolean; collapsible?: boolean; children?: ReactNode
 }) {
   const heading = <>
     <h3 className="min-w-0 wrap-anywhere">{title}
@@ -236,11 +220,7 @@ function UsageGroup({ title, value, estimated, collapsible = true, children }: {
 }
 
 /** 上下文由哪些内容占用，从多到少排列，默认折叠。条形只用来比较大小，按最大的一类缩放。 */
-function BreakdownSection({ breakdown: { used, reserved, deferred } }: { breakdown: ContextBreakdown }) {
-  const notes = [
-    reserved > 0 && t('压缩预留 {count}', { count: formatContextWindowTokens(reserved) }),
-    deferred > 0 && t('按需加载 {count}，未占用上下文', { count: formatContextWindowTokens(deferred) }),
-  ].filter(Boolean)
+function BreakdownSection({ breakdown: { used, deferred } }: { breakdown: ContextBreakdown }) {
   return (
     <UsageGroup title={t('占用构成')} estimated>
       <ul className="qn-settings-group px-3 py-1.5 text-sm">
@@ -267,7 +247,7 @@ function BreakdownSection({ breakdown: { used, reserved, deferred } }: { breakdo
           </details> : row}</li>
         })}
       </ul>
-      {notes.length > 0 && <p className="qn-ctx-note mt-1.5">{notes.join(' · ')}</p>}
+      {deferred > 0 && <p className="qn-ctx-note mt-1.5">{t('按需加载 {count}，未占用上下文', { count: formatContextWindowTokens(deferred) })}</p>}
     </UsageGroup>
   )
 }

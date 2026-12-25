@@ -815,6 +815,8 @@ export default {
   '用户消息': 'User message',
   '附件': 'Attachment',
   '查看对话用量': 'View chat usage',
+  '保留重点（选填）': 'Keep (optional)',
+  '总结较早的对话以缩短上下文，不恢复账号额度。': 'Shortens the context. Account quota isn’t restored.',
   '查看最近一轮用量': 'View latest turn usage',
   '最近上报的单轮用量': 'Latest reported turn usage',
   '上下文': 'Context',

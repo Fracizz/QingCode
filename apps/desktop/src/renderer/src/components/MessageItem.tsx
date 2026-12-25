@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
 import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
-import { inputSpeedLabel, outputSpeedLabel, tokenSpeedDetails, tokenSpeedHint, type TokenSpeed } from '@qn/codex-client'
+import { outputSpeedLabel, tokenSpeedDetails, tokenSpeedHint, type TokenSpeed } from '@qn/codex-client'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
@@ -283,7 +283,6 @@ export const WorkGroup = memo(function WorkGroup({
   const shown = durationMs !== null && durationMs >= WORK_TIME_MIN_MS ? time : undefined
   const [chart, setChart] = useState(false)
   const output = outputSpeedLabel(tokenSpeed)
-  const input = inputSpeedLabel(tokenSpeed)
   return (
     <ActivityDetails
       inline
@@ -294,7 +293,6 @@ export const WorkGroup = memo(function WorkGroup({
         {output && <span className="ml-1 min-w-0 truncate text-ui-sm tabular-nums" data-qn-tip={output} aria-label={output}>
           {outputSpeedLabel(tokenSpeed, true)}
         </span>}
-        {input && <span className="ml-2 hidden shrink-0 text-ui-sm tabular-nums @2xl:inline">{input}</span>}
       </>}
     >
       {tokenSpeed && <SpeedDetails speed={tokenSpeed} />}

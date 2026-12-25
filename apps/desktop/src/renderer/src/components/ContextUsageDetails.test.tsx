@@ -36,7 +36,7 @@ it('Claude 对话显示占用构成，用量更新后重读，换对话时不沿
   expect(host.querySelector<HTMLElement>('[role="progressbar"] span')?.style.left).toBe('80%')
   expect(request).toHaveBeenCalledExactlyOnceWith('qingcode/contextUsage/read', { threadId: 'a' })
   expect([...section()!.querySelectorAll('ul:first-of-type > li')].map((item) => item.textContent)).toEqual(
-    ['对话消息0.80 K8.0%', '系统提示词0.20 K2.0%', 'MCP 工具0.10 K1.0%github0.10 K', 'github0.10 K'])
+    ['对话消息8.0%', '系统提示词2.0%', 'MCP 工具1.0%github0.10 K', 'github0.10 K'])
 
   await render(thread('a', 2000))
   expect(request).toHaveBeenCalledTimes(2)
@@ -50,24 +50,21 @@ it('Claude 对话显示占用构成，用量更新后重读，换对话时不沿
   expect(request).toHaveBeenCalledTimes(3)
 })
 
-it('Codex 的最近用量构成、命中率和对话累计用量在同一面板展示', async () => {
+it('有对话累计时只列这一组 Token 用量，不重复最近上报', async () => {
   const view = { ...thread('c'), tokenUsage: {
     modelContextWindow: 10000,
     last: { totalTokens: 1000, inputTokens: 800, cachedInputTokens: 600, outputTokens: 200 },
     total: { totalTokens: 6000, inputTokens: 5000, cachedInputTokens: 3000, outputTokens: 1000 },
   } }
   await act(() => root.render(<ContextUsageDetails agent="codex" thread={view} />))
-  expect(host.querySelector('[aria-label="最近上报用量构成"]')?.textContent).toContain('缓存读取0.60 K60%')
-  expect(host.textContent).toContain('缓存命中率75.0%')
-  expect(host.textContent).toContain('对话累计用量6.00 K')
+  expect(host.querySelector('[aria-label="上下文占用"]')?.textContent).toBe('上下文占用1.00 K / 10.00 K10%')
+  const groups = [...host.querySelectorAll('details')]
+  expect(groups.map(group => [group.querySelector('summary')?.textContent, group.open])).toEqual([['对话累计用量6.00 K', false]])
   expect(host.textContent).toContain('缓存命中率60.0%')
-  expect(host.textContent).not.toContain('估算费用')
-  const groups = [...host.querySelectorAll<HTMLDetailsElement>('section > details')]
-  expect(groups.map(group => group.querySelector('summary')?.textContent)).toEqual(['最近上报明细1.00 K', '对话累计用量6.00 K'])
-  expect(groups.every(group => !group.open)).toBe(true)
+  expect(host.textContent).not.toMatch(/最近上报|费用/)
 })
 
-it('输入框只在运行时显示速度，结束后在用量面板展开查看最近一轮', async () => {
+it('输入框只在运行时显示速度，用量面板不重复显示', async () => {
   const view: ThreadView = { ...thread('s'), turns: [{
     id: 'a', startedAtMs: null, durationMs: null, itemIds: [],
     tokenSpeed: { liveRate: 43.3, firstMs: 500, output: 240, generationMs: 3000, input: 300, cached: 100 },
@@ -76,20 +73,15 @@ it('输入框只在运行时显示速度，结束后在用量面板展开查看�
     <ContextUsagePopover agent="pi" thread={source} />
   </TooltipProvider>))
   await render({ ...view, status: 'running', activeTurnId: 'a' })
-  expect(host.querySelector('[data-qn-tip="实时输出"]')?.textContent).toBe('≈43.3 tok/s')
+  expect(host.querySelector('[data-qn-tip="实时输出"]')?.textContent).toBe('≈43 tok/s')
   await render(view)
   expect(host.textContent).not.toContain('tok/s')
-  await act(() => root.render(<ContextUsageDetails agent="pi" thread={view} />))
-  const group = host.querySelector('details')!
-  expect(group.open).toBe(false)
-  expect(group.querySelector('summary')?.textContent).toBe('最近一轮平均输出≈80.0 tok/s')
-  await act(() => group.querySelector('summary')!.click())
-  expect(group.open).toBe(true)
-  expect(group.textContent).toContain('首请求输入吞吐量≈400.0 tok/s')
-  expect(group.textContent).not.toContain('平均输出速度')
+  await act(() => root.render(<ContextUsageDetails agent="pi" thread={{ ...view, status: 'running', activeTurnId: 'a' }} />))
+  expect(host.textContent).toContain('上下文占用')
+  expect(host.textContent).not.toContain('tok/s')
 })
 
-it.each(['codex', 'claude', 'pi'] as const)('%s 在没有 Token 读数时仍可查看已加载记录的分类次数', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 在没有 Token 读数时仍可查看工具调用的分类次数', async (agent) => {
   const view: ThreadView = {
     ...thread(agent), tokenUsage: undefined,
     items: [
@@ -100,11 +92,11 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 在没有 Token 读数时仍可�
     turns: [{ id: 'latest', itemIds: ['reply'], startedAtMs: null, durationMs: null }],
   }
   await act(() => root.render(<ContextUsageDetails agent={agent} thread={view} />))
-  const group = host.querySelector<HTMLDetailsElement>('[aria-label="已加载记录中的工具调用"] details')!
-  expect(group.querySelector('summary')?.textContent).toBe('已加载记录中的工具调用2 · 失败 1')
+  const group = host.querySelector<HTMLDetailsElement>('[aria-label="工具调用"] details')!
+  expect(group.querySelector('summary')?.textContent).toBe('工具调用2 · 失败 1')
   await act(() => group.querySelector('summary')!.click())
   expect(group.open).toBe(true)
   expect(group.textContent).toContain('命令执行1')
   expect(group.textContent).toContain('MCP 工具1catalog · search1')
-  expect(host.textContent).not.toMatch(/最近一轮工具调用|尚无用量数据|占用构成|记忆文件|估算/)
+  expect(host.textContent).not.toMatch(/尚无用量数据|占用构成|记忆文件|估算/)
 })

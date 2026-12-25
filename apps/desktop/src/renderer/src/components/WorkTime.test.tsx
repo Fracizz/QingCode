@@ -79,14 +79,14 @@ it('可展开无工具步骤的速度摘要，显示估算依据和实际计数'
   }} />)
   const summary = host.querySelector('summary')!
   expect(summary.textContent).not.toContain('平均输出')
-  expect(summary.querySelector('[data-qn-tip="平均输出 ≈80.0 tok/s"]')?.textContent).toBe('≈80.0 tok/s')
-  expect(summary.textContent).toContain('首请求输入 ≈200.0 tok/s')
+  expect(summary.querySelector('[data-qn-tip="平均输出 ≈80 tok/s"]')?.textContent).toBe('≈80 tok/s')
+  expect(summary.textContent).not.toContain('首请求输入')
   expect(host.querySelector('dl')).toBeNull()
   await act(async () => {
     summary.click()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
   })
   expect(host.querySelector('dl')?.textContent).toContain('240 tokens')
-  expect(host.querySelector('dl')?.textContent).toContain('平均输出速度≈80.0 tok/s')
-  expect(host.textContent).toContain('含网络和排队时间')
+  expect(host.querySelector('dl')?.textContent).toContain('平均输出速度≈80 tok/s')
+  expect(host.textContent).toContain('不宜直接比较')
 })

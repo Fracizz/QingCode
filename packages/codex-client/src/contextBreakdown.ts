@@ -5,20 +5,18 @@ import { basename, dirname } from './fileLocations'
 type ContextPart = { name: string; tokens: number }
 export type ContextCategory = ContextPart & {
   id: string
-  /** 内容分类相对窗口上限，Token 分类相对最近上报的总数。 */
+  /** 相对窗口上限的占比。 */
   percent: number | null
   /** 占用最多的几项，例如各个 MCP 服务或记忆文件。label 用于显示，name 是完整名称。 */
   details: (ContextPart & { label: string })[]
 }
 export type ContextBreakdown = {
-  /** 按 Token 分项展示时，标题说明统计范围，与 SDK 的窗口构成区分。 */
-  usageTitle?: string
+  /** 统计所用的窗口上限，未知时为 0。 */
+  window: number
   /** 只有同一窗口的进度条可以使用此刻度。 */
   compactAt?: { window: number; tokens: number }
   /** 从多到少排列。 */
   used: ContextCategory[]
-  /** 自动压缩前预留、不能用于对话的部分。 */
-  reserved: number
   /** 按需加载、尚未占用窗口的工具说明。 */
   deferred: number
 }
@@ -57,7 +55,7 @@ function parts(id: string, value: unknown): ContextCategory['details'] {
 export function parseContextBreakdown(value: unknown): ContextBreakdown | null {
   if (!isRecord(value) || value.available !== true || !Array.isArray(value.categories)) return null
   const window = tokenCount(value.window)
-  const result: ContextBreakdown = { used: [], reserved: 0, deferred: 0 }
+  const result: ContextBreakdown = { window, used: [], deferred: 0 }
   const threshold = value.autoCompactThreshold
   if (typeof threshold === 'number' && Number.isSafeInteger(threshold) && threshold > 0 && threshold < window) {
     result.compactAt = { window, tokens: threshold }
@@ -66,8 +64,7 @@ export function parseContextBreakdown(value: unknown): ContextBreakdown | null {
     if (!isRecord(entry)) continue
     const tokens = tokenCount(entry.tokens)
     if (!tokens) continue
-    if (entry.kind === 'buffer') result.reserved += tokens
-    else if (entry.kind === 'deferred') result.deferred += tokens
+    if (entry.kind === 'deferred') result.deferred += tokens
     else if (entry.kind === 'used') {
       const id = typeof entry.id === 'string' ? entry.id : ''
       const name = typeof entry.name === 'string' ? entry.name : ''

@@ -290,7 +290,7 @@ it('终端聊天从空环更新用量，查看分项时保留草稿且不提交�
     const text = host.querySelector('[aria-label="对话用量"]')?.textContent
     expect(host.querySelector('.qn-ctx .qn-ctx-head')?.textContent).toContain('— tok/s')
     expect(text).toContain('其中缓存命中')
-    expect(text).toContain('最近一轮工具调用')
+    expect(text).toContain('工具调用')
     expect(text).toContain('估算')
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="对话用量"] [aria-label="关闭"]')!.click())
     expect(send).not.toHaveBeenCalled()

@@ -245,11 +245,10 @@ export function ChatContextUsage({ commands, currentAgent, currentThreadId, comp
       {currentThreadId && (
         <ContextCompactAction blocked={compactBlocked} willQueue={compactWillQueue} compacting={compacting}
           onConfirm={() => void confirmCommand('compact', supportsInstructions ? instructions : undefined)}>
-          {supportsInstructions && <label className="mb-2 block text-ui-xs text-qn-muted">
-            {t('压缩时保留的重点（选填）')}
-            <textarea rows={2} className="qn-input mt-1 w-full resize-y" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
-              disabled={!!compactBlocked} onChange={(event) => setInstructions(event.target.value)} />
-          </label>}
+          {supportsInstructions && <textarea rows={1} className="qn-input qn-answer-field max-h-24 bg-qn-active min-w-0 flex-1 resize-none [field-sizing:content]"
+            aria-label={t('压缩时保留的重点（选填）')} placeholder={t('保留重点（选填）')}
+            value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
+            disabled={!!compactBlocked} onChange={(event) => setInstructions(event.target.value)} />}
         </ContextCompactAction>
       )}
     </ContextUsagePopover>

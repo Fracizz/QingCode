@@ -72,24 +72,23 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     expect(panel?.querySelector('progress')?.value).toBe(80)
     expect([...panel!.querySelectorAll('[aria-label="Tokens"] dd')].map((item) => item.textContent))
       .toEqual(['8.00 K / 10.00 K', '2.00 K'])
-    expect(panel?.textContent).toContain('最近一轮用量1.25 K')
     expect(panel?.textContent).toContain('对话累计用量2.50 K')
-    // 概览以外的分组默认收进一行，手机不重复显示与最近用量相同的 Token 构成。
+    // 概览以外的分组默认收进一行，有对话累计时不重复列出最近一轮。
     const outer = [...panel!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-sheet > details')]
     expect(outer.map(group => [group.getAttribute('aria-label'), group.open])).toEqual([['更多用量', false]])
     await act(() => outer[0]!.querySelector('summary')!.click())
     expect(outer[0]!.open).toBe(true)
     const groups = [...outer[0]!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-more > details')]
     expect(groups.map(group => group.getAttribute('aria-label'))).toEqual([
-      '最近一轮用量', '对话累计用量', '本轮工具调用',
+      '对话累计用量', '工具调用',
     ])
     expect(groups.every(group => !group.open)).toBe(true)
-    await act(() => groups[1]!.querySelector('summary')!.click())
-    expect(groups.map(group => group.open)).toEqual([false, true, false])
-    expect(groups.slice(0, 2).flatMap(group => [...group.querySelectorAll('dd')].map(item => item.textContent)))
-      .toEqual(['1.20 K', '0.05 K', '2.40 K', '0.10 K'])
-    expect(panel?.textContent).toContain('估算费用')
-    expect(panel?.querySelector('[aria-label="本轮工具调用"]')?.textContent).toContain('read1')
+    await act(() => groups[0]!.querySelector('summary')!.click())
+    expect(groups.map(group => group.open)).toEqual([true, false])
+    expect(groups.slice(0, 1).flatMap(group => [...group.querySelectorAll('dd')].map(item => item.textContent)))
+      .toEqual(['2.40 K', '0.10 K'])
+    expect(panel?.textContent).not.toContain('费用')
+    expect(panel?.querySelector('[aria-label="工具调用"]')?.textContent).toContain('read1')
     expect(panel?.textContent).not.toContain('使用建议')
     // 数据再长也只滚动数据区，压缩操作始终露在外面。
     expect(panel?.querySelector('.qn-ctx-sheet button, .qn-ctx-sheet textarea')).toBeNull()
@@ -111,12 +110,10 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
         ],
         turns: [{ id: 'latest', itemIds: ['search'], startedAtMs: null, durationMs: null }],
       }} />))
-      const latest = host.querySelector('details[aria-label="最近一轮工具调用"]')!
-      const history = host.querySelector<HTMLDetailsElement>('details[aria-label="已加载记录中的工具调用"]')!
-      expect(latest.textContent).toContain('内置工具1网页搜索1')
-      expect(latest.textContent).not.toContain('命令执行')
-      expect(history.querySelector('summary')?.textContent).toBe('已加载记录中的工具调用2 · 中断 1')
-      expect(history.textContent).toContain('命令执行1')
+      const tools = host.querySelector('details[aria-label="工具调用"]')!
+      expect(tools.querySelector('summary')?.textContent).toBe('工具调用2 · 中断 1')
+      expect(tools.textContent).toContain('内置工具1网页搜索1')
+      expect(tools.textContent).toContain('命令执行1')
       expect(host.querySelector('dialog')?.textContent).not.toMatch(/占用构成|记忆文件|估算/)
     }
 
@@ -133,26 +130,19 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     await showSpeed(true)
     expect(host.textContent).not.toContain('tok/s')
     await click('查看对话用量')
-    expect(host.querySelector('dialog details[aria-label="实时输出"] summary')?.textContent).toBe('实时输出≈43.3 tok/s')
+    expect(host.querySelector('dialog section[aria-label="实时输出"]')?.textContent).toBe('实时输出≈43 tok/s')
     await showSpeed(false)
-    const speed = host.querySelector<HTMLDetailsElement>('details[aria-label="最近一轮平均输出"]')!
-    expect(speed.open).toBe(false)
-    expect(speed.querySelector('summary')?.textContent).toBe('最近一轮平均输出≈80.0 tok/s')
-    await act(() => speed.querySelector('summary')!.click())
-    expect(speed.open).toBe(true)
-    expect(speed.textContent).toContain('缓存命中率50.0%')
-    expect(speed.textContent).toContain('首请求输入吞吐量≈200.0 tok/s')
+    expect(host.querySelector('section[aria-label="最近一轮平均输出"]')?.textContent).toBe('最近一轮平均输出≈80 tok/s')
     expect(host.textContent).not.toContain('尚无用量数据')
 
     const heading = () => host.querySelector('.qn-ctx .qn-ctx-head')?.textContent
     for (const agent of ['codex', 'claude', 'pi'] as const) {
       await showSpeed(true, agent, true)
-      expect(heading()).toMatch(/上下文占用.*实时输出.*≈43\.3 tok\/s.*40%/)
-      expect(host.querySelector('.qn-ctx-sheet > details[aria-label="实时输出"]')).toBeNull()
+      expect(heading()).toMatch(/上下文占用.*实时输出.*≈43 tok\/s.*40%/)
+      expect(host.querySelector('.qn-ctx-sheet > [aria-label="实时输出"]')).toBeNull()
       await showSpeed(false, agent, true)
-      expect(heading()).toMatch(/最近一轮平均输出.*≈80\.0 tok\/s.*40%/)
-      expect(host.textContent?.match(/≈80\.0 tok\/s/g)).toHaveLength(1)
-      expect(host.querySelector('[aria-label="更多用量"] [aria-label="最近一轮平均输出"]')?.textContent).toContain('缓存命中率50.0%')
+      expect(heading()).toMatch(/最近一轮平均输出.*≈80 tok\/s.*40%/)
+      expect(host.textContent?.match(/≈80 tok\/s/g)).toHaveLength(1)
     }
     // 只有上下文读数时，不用已用 Token 数推算速度，也不沿用上个会话的读数。
     await act(() => root.render(<ContextUsage agent="claude" tokenUsage={windowUsage} />))

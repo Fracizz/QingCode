@@ -351,7 +351,7 @@ it('聊天覆盖同一终端并保留草稿与滚动，断线、分屏和会话�
     const usage = document.querySelector('[role="dialog"]')!
     expect(usage.textContent).toContain('其中缓存写入')
     expect(usage.textContent).toContain('估算')
-    await act(() => usage.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
+    await act(() => usage.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(host.querySelector('strong')?.textContent).toBe('Markdown')
     await press('查看更早消息')
     expect(chat.earlier).toHaveBeenCalledOnce()

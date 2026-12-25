@@ -621,7 +621,7 @@ it.each(['codex', 'pi'] as const)('%s 从输入框打开对话用量，压缩时
     expect(panel()?.id).toBe(ring.getAttribute('aria-controls'))
     expect(panel()?.getAttribute('data-side')).toBe('top')
     expect(panel()?.getAttribute('data-align')).toBe('end')
-    expect(panel()?.textContent).toContain(agent === 'pi' ? '对话累计用量' : '最近上报明细')
+    expect(panel()?.textContent).toContain('对话累计用量')
     await act(() => panel()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(panel()).toBeNull()
 

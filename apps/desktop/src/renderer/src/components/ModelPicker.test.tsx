@@ -62,7 +62,7 @@ it('用量圆环悬浮卡只补充一行速度，不改变环心数字', () => {
   host.innerHTML = renderToStaticMarkup(<ContextRing tokenUsage={{ last: { totalTokens: 32 }, modelContextWindow: 100 }}
     speed={speed} onClick={() => undefined} />)
   expect(host.querySelector('button')?.textContent).toBe('32')
-  expect(host.querySelector('[data-tip]')?.textContent).toContain('最近一轮平均输出≈43.3 tok/s')
+  expect(host.querySelector('[data-tip]')?.textContent).toContain('最近一轮平均输出≈43 tok/s')
 })
 
 it.each([0, 100])('上下文占用为 %i%% 时保留环心读数', (percent) => {
@@ -79,7 +79,7 @@ it('会话暂无用量时仍显示圆环，草稿无用量时不显示', () => {
   expect(renderToStaticMarkup(<ContextRing tokenUsage={undefined} />)).toBe('')
 })
 
-it('会话用量详情以两位小数显示窗口和 token 分项，并展示工具调用次数', () => {
+it('会话用量详情以一行显示已用与窗口，没有对话累计时列最近上报', () => {
   const host = document.createElement('div')
   host.innerHTML = renderToStaticMarkup(<ContextUsageDetails agent="claude" thread={{
     id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [],
@@ -88,12 +88,10 @@ it('会话用量详情以两位小数显示窗口和 token 分项，并展示工
     items: [{ kind: 'command', id: 'command', command: 'pwd', output: '', status: 'completed' }],
     turns: [{ id: 'turn', itemIds: ['command'], startedAtMs: null, durationMs: null }],
   }} />)
-  expect([...host.querySelectorAll('[aria-label="Tokens"] dd')].map((item) => item.textContent))
-    .toEqual(['112.57 K', '887.43 K', '1.00 M'])
-  expect([...host.querySelectorAll('section:not([aria-label]) dd')].map((item) => item.textContent))
+  expect(host.querySelector('[aria-label="上下文占用"]')?.textContent).toBe('上下文占用112.57 K / 1.00 M11%')
+  expect([...host.querySelectorAll('[aria-label="最近上报用量"] dd')].map((item) => item.textContent))
     .toEqual(['112.57 K', '111.30 K', '1.27 K', '<0.01 K'])
-  expect(host.querySelector('[aria-label="最近一轮工具调用"]')?.textContent).toContain('命令执行1')
-  expect(host.textContent).toContain('最近上报明细')
+  expect(host.querySelector('[aria-label="工具调用"]')?.textContent).toContain('命令执行1')
   expect(host.textContent).not.toContain('使用建议')
 })
 
