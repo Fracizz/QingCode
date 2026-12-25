@@ -160,8 +160,9 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     result: AgentReplayPage
   }
   'codex.status': {
-    params: { agent?: AgentKind }
-    result: { running: boolean; pid?: number; activeTurns: number; backgroundTasks?: boolean }
+    /** 关系图一次查询整台机器。手机网关按终端授权选择范围。 */
+    params: { agent?: AgentKind; chatActivity?: 'structured' | 'all' }
+    result: { running: boolean; pid?: number; activeTurns: number; backgroundTasks?: boolean; chatActive?: boolean }
   }
   'codex.mcpReload': {
     params: { codexHome?: string }

@@ -72,3 +72,19 @@ it('满 10 秒且有步骤计时的一轮显示时间条，展开后列出各类
     expect(segments[index]!.classList.contains(tone)).toBe(true)
   })
 })
+
+it('可展开无工具步骤的速度摘要，显示估算依据和实际计数', async () => {
+  await render(<WorkGroup durationMs={5000} entries={[]} tokenSpeed={{
+    firstMs: 1000, input: 1200, cached: 1000, output: 240, generationMs: 3000, samples: 1,
+  }} />)
+  const summary = host.querySelector('summary')!
+  expect(summary.textContent).toContain('平均输出 ≈80.0 tok/s')
+  expect(summary.textContent).toContain('首请求输入 ≈200.0 tok/s')
+  expect(host.querySelector('dl')).toBeNull()
+  await act(async () => {
+    summary.click()
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  })
+  expect(host.querySelector('dl')?.textContent).toContain('240 tokens')
+  expect(host.textContent).toContain('含网络和排队时间')
+})

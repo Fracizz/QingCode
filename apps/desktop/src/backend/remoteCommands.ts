@@ -7,6 +7,7 @@ export interface RemoteProbe {
   nodePath: string
   nodeVersion: string
   sha256sumPath: string
+  libc?: string
 }
 
 export interface ServerManifest {
@@ -19,7 +20,7 @@ export interface ServerManifest {
 
 export interface RuntimeManifest {
   version: string
-  targets: Record<string, { file: string; sha256: string }>
+  targets: Record<string, { file: string; sha256: string; archiveSha256?: string }>
 }
 
 export interface EnsureResult {
@@ -70,7 +71,8 @@ export function buildProbeCommand(): string {
       `major=\${version#v}; major=\${major%%[.+-]*}; ` +
       `case "$major" in ''|*[!0-9]*) continue ;; esac; ` +
       `[ "$major" -ge 18 ] || continue; ` +
-      `printf 'QN_NODE=%s\\nQN_NODE_VER=%s\\n' "$node" "$version"; break; done`,
+      `printf 'QN_NODE=%s\\nQN_NODE_VER=%s\\n' "$node" "$version"; exit 0; done`,
+    `if [ "$(uname -s)" = Linux ]; then case "$(ldd --version 2>&1)" in *musl*) echo QN_LIBC=musl ;; *) printf 'QN_LIBC=%s\\n' "$(getconf GNU_LIBC_VERSION 2>/dev/null || true)" ;; esac; fi`,
   ].join('; ')
   // SSH 默认 shell 可能是 Fish，统一用 POSIX sh 解释探测脚本。
   return `sh -c ${posixQuote(probe)}`
@@ -112,7 +114,8 @@ export function parseProbe(stdout: string): RemoteProbe {
   if (/^(mingw|msys|cygwin|windows)/i.test(os) || /^windows/i.test(os)) {
     throw new Error('远端需要 POSIX 主机')
   }
-  return { os, home, arch, nodePath, nodeVersion, sha256sumPath }
+  const libc = fields.get('LIBC')
+  return { os, home, arch, nodePath, nodeVersion, sha256sumPath, ...(libc ? { libc } : {}) }
 }
 
 export function serverInstallPath(home: string, version: string, sha256: string): string {
@@ -275,7 +278,13 @@ export function parseRuntimeManifest(raw: unknown): RuntimeManifest {
         /^[A-Za-z]:/.test(file)) {
       throw new Error('内置 Node 清单无效')
     }
-    targets[key] = { file, sha256: value.sha256 }
+    const archiveSha256 = value.archiveSha256
+    if (file.endsWith('.gz')) {
+      if (typeof archiveSha256 !== 'string' || !SHA256_PATTERN.test(archiveSha256)) throw new Error('内置 Node 清单无效')
+      targets[key] = { file, sha256: value.sha256, archiveSha256 }
+    } else {
+      targets[key] = { file, sha256: value.sha256 }
+    }
   }
   return { version: raw.version, targets }
 }

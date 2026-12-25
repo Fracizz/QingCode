@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper, type ForwardedRequest } from './idMapper'
@@ -132,7 +132,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   private readonly submissions = new Map<string, { requestId: string; expires: number }>()
   private readonly buffer: ReplayBuffer
   private readonly pending = new PendingRequests()
-  private readonly turnTiming = new TurnTiming()
+  protected readonly turnTiming: TurnTiming
   private readonly threadUsage: ThreadUsage
 
   constructor(
@@ -142,6 +142,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     /** 给出时会话用量落盘，daemon 重启后打开历史会话仍有读数。 */
     usageStateDir?: string,
   ) {
+    this.turnTiming = new TurnTiming(eventName, isAgentKind(eventName) && AGENT_CAPABILITIES[eventName].tokenSpeed
+      ? (note) => this.emit(note) : undefined)
     this.buffer = hub.replay ?? new ReplayBuffer()
     this.threadUsage = new ThreadUsage({ stateDir: usageStateDir, agent: eventName, log: (message) => hub.log(message) })
   }
@@ -385,6 +387,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'notification') {
       msg = this.turnTiming.notification(msg)
       this.threadUsage.notification(msg)
+    } else if (kind === 'request' && isRecord(msg.params)) {
+      // 暂停可产生最后一份测速通知，先发完再为审批分配序号。
+      this.turnTiming.meter(msg.params)?.pause()
     }
     const seq = this.buffer.push(msg).seq
     if (kind === 'request') {

@@ -59,7 +59,7 @@ QingCode 是一个桌面工作台，用来驾驶你已经在用的编程 Agent�
 | Linux x64 | `*-linux-x64.tar.gz`，解压后运行 `qingcode` |
 | Android 8.0+ | `*-android.apk`，需配合运行中的桌面版使用 |
 
-电脑上无需另外安装 Node.js。Gatekeeper、Ubuntu 和文件校验见[安装说明](#安装说明)。
+通常选表中的标准版。若电脑无法联网，且需要连接没有 Node.js 的 Linux x64（glibc）SSH 主机，请选文件名带 `-offline` 的桌面版。两种版本都无需在电脑上另装 Node.js。Gatekeeper、Ubuntu 和文件校验见[安装说明](#安装说明)。
 
 ### 2. 登录 Agent
 
@@ -131,7 +131,7 @@ flowchart LR
 - **macOS：** 安装包采用临时签名，首次打开时可能被 Gatekeeper 拦截。
 - **Ubuntu：** 如果系统限制非特权用户命名空间，需要为 `qingcode` 可执行文件配置 AppArmor 规则，见 [Ubuntu 说明](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions)。
 - **Android：** 未上架应用商店，APK 也可从 [Gitee 镜像](https://gitee.com/FrancizTest_admin/qing-code/releases)下载。镜像上的 Windows 文件是供应用内更新使用的分片，完整安装包请从 GitHub 下载。
-- **SSH 主机：** 优先使用主机上的 Node.js 18 或更高版本。没有时可上传自带的运行时，主机无需联网。两者都不可用时，连接界面会给出安装命令。
+- **SSH 主机：** 优先复用主机上的 Node.js 18 或更高版本。缺少时，电脑版自动准备 QingCode 专用运行时，仅写入远端用户的 `~/.qingcode-next/runtimes/`，不修改系统 Node、PATH 或 Shell 配置。终端、项目及 Agent 使用用户自己的开发环境。标准版由电脑按需下载并缓存运行时。离线版额外内置 Linux x64（glibc）运行时，其他平台与标准版相同。两种版本共用远端缓存，远端无需联网。完全离线时，可按连接提示把指定版本的官方压缩包原样放入电脑应用数据目录下的 `node-runtime/`。
 - **Hub 服务端：** 下载 `*-hub-linux-x64.tar.gz` 或 `*-hub-linux-arm64.tar.gz`，按 [Hub 部署说明](./apps/hub/README.md)操作。
 - **文件校验：** 每个版本都附带 `SHA256SUMS-<版本>.txt`。
 
@@ -142,7 +142,7 @@ flowchart LR
 
 Windows 和 Android 会在启动时和定期检查更新，合计每 24 小时最多一次。可在设置的「软件更新」中分别关闭或调整间隔。同一版本在 GitHub 和 Gitee 都有时，可以选择下载来源，下载中也能改选。更新经你确认后才会安装。
 
-正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。macOS 和 Linux 请从发布页下载新版。
+正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。Windows 应用内更新保持标准版或离线版的选择。macOS 和 Linux 请从发布页下载新版。
 
 </details>
 

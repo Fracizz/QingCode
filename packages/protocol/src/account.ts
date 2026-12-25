@@ -321,7 +321,7 @@ export type AccountErrorCode = 'account_revoked' | 'account_denied' | 'invalid_c
 // ---- daemon RPC（T61 §4）----
 
 /** 正连着节点的账户成员。via 缺省表示节点分辨不出线路。 */
-export type NodeLink = { memberId: string; via?: 'lan' | 'hub' }
+export type NodeLink = { memberId: string; via?: 'lan' | 'hub'; chatActive?: boolean }
 export type NodeStatus = {
   enabled: boolean
   running: boolean

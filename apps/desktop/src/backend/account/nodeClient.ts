@@ -134,7 +134,8 @@ const lanOf = (value: unknown): string[] => Array.isArray(value)
 export function parseNodeLinks(value: unknown): NodeLink[] | undefined {
   if (!Array.isArray(value)) return undefined
   return value.slice(0, 64).flatMap((item): NodeLink[] => isRecord(item) && typeof item.memberId === 'string'
-    ? [{ memberId: item.memberId, ...(item.via === 'lan' || item.via === 'hub' ? { via: item.via } : {}) }] : [])
+    ? [{ memberId: item.memberId, ...(item.via === 'lan' || item.via === 'hub' ? { via: item.via } : {}),
+        ...(item.chatActive === true ? { chatActive: true } : {}) }] : [])
 }
 
 export async function nodeRoster(

@@ -1,5 +1,6 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
 import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
+import { inputSpeedLabel, outputSpeedLabel, tokenSpeedDetails, tokenSpeedHint, type TokenSpeed } from '@qn/codex-client'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
@@ -48,7 +49,8 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, showStreaming
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, onBackground, waitDeadline, stalled, command, since }: {
+export function TurnProgress({ activity, backgroundLabel, onBackground, waitDeadline, stalled, command, since, tokenSpeed }: {
+  tokenSpeed?: TokenSpeed
   activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; stalled?: string | null
   /** 打开后台任务详情，只在显示 backgroundLabel 时可点。 */
   onBackground?: () => void
@@ -62,8 +64,10 @@ export function TurnProgress({ activity, backgroundLabel, onBackground, waitDead
   const paused = activity === 'input' || activity === 'pending'
   const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? backgroundLabel
   const runningCommand = message === undefined ? command : undefined
+  const output = !paused && !message && outputSpeedLabel(tokenSpeed)
+  const input = !paused && !message && inputSpeedLabel(tokenSpeed)
   return (
-    <div className="qn-message-activity flex min-w-0 items-start gap-2 text-ui leading-6 text-qn-muted">
+    <div className="qn-message-activity @container flex min-w-0 items-start gap-2 text-ui leading-6 text-qn-muted">
       <span aria-hidden="true" className="inline-flex h-[1lh] shrink-0 items-center"><ThinkingIndicator paused={paused} /></span>
       {/* 只播报阶段变化，命令和每秒跳动的用时不进读屏。 */}
       <span role="status" className={runningCommand ? 'shrink-0' : 'min-w-0 whitespace-pre-wrap wrap-anywhere'}>
@@ -75,6 +79,8 @@ export function TurnProgress({ activity, backgroundLabel, onBackground, waitDead
       {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
         data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
       {since !== undefined && !paused && <TurnElapsed since={since} />}
+      {output && <span className="hidden shrink-0 text-ui-sm tabular-nums @sm:inline">{output}</span>}
+      {input && !runningCommand && <span className="hidden shrink-0 text-ui-sm tabular-nums @2xl:inline">{input}</span>}
     </div>
   )
 }
@@ -248,9 +254,23 @@ export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] 
   )
 })
 
+function SpeedDetails({ speed }: { speed: TokenSpeed }) {
+  const hint = tokenSpeedHint(speed)
+  return <div className="mt-2 max-w-2xl text-ui-sm text-qn-muted">
+    <dl className="grid gap-x-6 gap-y-1 @md:grid-cols-2">
+      {tokenSpeedDetails(speed).map(({ label, value }) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <dt>{label}</dt>
+        <dd className="tabular-nums text-qn-text">{value}</dd>
+      </div>)}
+    </dl>
+    {hint && <p className="mt-2 text-ui-xs leading-5">{hint}</p>}
+  </div>
+}
+
 /** 已结束一轮的过程折叠头（"工作了 4m 56s ⌄"），展开后按原样显示思考与工具步骤。 */
 export const WorkGroup = memo(function WorkGroup({
   durationMs,
+  tokenSpeed,
   time,
   timeline,
   entries,
@@ -258,6 +278,7 @@ export const WorkGroup = memo(function WorkGroup({
   onFork,
 }: {
   durationMs: number | null
+  tokenSpeed?: TokenSpeed
   /** 步骤计时齐全时，按思考、命令、工具和子代理拆开的用时。 */
   time?: WorkTime
   timeline?: WorkTimeline
@@ -267,11 +288,23 @@ export const WorkGroup = memo(function WorkGroup({
 }) {
   const shown = durationMs !== null && durationMs >= WORK_TIME_MIN_MS ? time : undefined
   const [chart, setChart] = useState(false)
+  const output = outputSpeedLabel(tokenSpeed)
+  const input = inputSpeedLabel(tokenSpeed)
   return (
     <ActivityDetails
       inline
-      summary={<><span>{workSummaryLabel(durationMs)}</span>{shown && <WorkTimeBar time={shown} />}</>}
+      summaryClassName="max-w-full"
+      summary={<>
+        <span className="shrink-0">{workSummaryLabel(durationMs)}</span>
+        {shown && <span className={cn('inline-flex', output && '@max-sm:hidden')}><WorkTimeBar time={shown} /></span>}
+        {output && <span className="ml-1 min-w-0 truncate text-ui-sm tabular-nums">
+          <span className="@max-sm:hidden">{output}</span>
+          <span className="@sm:hidden">{outputSpeedLabel(tokenSpeed, true)}</span>
+        </span>}
+        {input && <span className="ml-2 hidden shrink-0 text-ui-sm tabular-nums @2xl:inline">{input}</span>}
+      </>}
     >
+      {tokenSpeed && <SpeedDetails speed={tokenSpeed} />}
       {shown && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
         <WorkTimeLegend time={shown} />
         {timeline && <button type="button" aria-expanded={chart} onClick={() => setChart(!chart)}
@@ -280,11 +313,11 @@ export const WorkGroup = memo(function WorkGroup({
         </button>}
       </div>}
       {shown && timeline && <Collapse open={chart}><WorkTimelineChart timeline={timeline} /></Collapse>}
-      <ToolPages items={entries} className="mt-2 space-y-6" renderItem={(entry) => entry.kind === 'tools'
+      {entries.length > 0 && <ToolPages items={entries} className="mt-2 space-y-6" renderItem={(entry) => entry.kind === 'tools'
         ? <ToolGroup key={entry.key} items={entry.items} />
         : isEmptyReasoning(entry.item) ? null
           // 折叠区会裁掉溢出内容，末条的操作条按实际高度占位。
-          : <div key={entry.key} className={cn(messageSpacing(entry.item), 'last:[--qn-message-actions-overlap:0px]')}><MessageItem item={entry.item} onReply={onReply} onFork={onFork} /></div>} />
+          : <div key={entry.key} className={cn(messageSpacing(entry.item), 'last:[--qn-message-actions-overlap:0px]')}><MessageItem item={entry.item} onReply={onReply} onFork={onFork} /></div>} />}
     </ActivityDetails>
   )
 })

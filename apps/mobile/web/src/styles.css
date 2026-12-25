@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@qn/codex-client/browser/device-flow.css";
 @import "@qn/codex-client/browser/inline-code.css";
 @import "@qn/codex-client/browser/inline-attachment.css";
 @import "@qn/codex-client/browser/sent-message.css";

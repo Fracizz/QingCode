@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { noteDeviceSend, t } from '@qn/codex-client'
 import {
   isBackendEventMessage,
   isBackendResponse,
@@ -114,6 +114,7 @@ export function call<M extends BackendMethod>(
           params: params as BackendParams<M>,
         }
         active.postMessage(message)
+        noteDeviceSend(method, params)
       })
   )
 }

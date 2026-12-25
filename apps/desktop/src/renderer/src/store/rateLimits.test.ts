@@ -177,3 +177,12 @@ it('Codex 总用量只读取已打开的目标，合并并发请求并对失败�
     now.mockRestore()
   }
 })
+
+it('Claude 累计费用按最新快照更新，重复通知不叠加', () => {
+  const { handleNotification } = useRateLimits.getState()
+  for (const estimatedCostUsd of [0.1, 0.3, 0.3]) {
+    handleNotification('usage-test', 'claude', { method: 'thread/tokenUsage/updated',
+      params: { threadId: 't', tokenUsage: { estimatedCostUsd } } })
+  }
+  expect(useRateLimits.getState().byAgent['claude:usage-test']?.costByThread.t).toBe(0.3)
+})

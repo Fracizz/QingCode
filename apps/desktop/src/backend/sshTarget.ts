@@ -33,7 +33,7 @@ export async function runRemoteServerCommands(
   const { client, stopVerifying } = await dialTarget(context)
   client.on('error', () => undefined)
   try {
-    const deployed = await deployServer(client, (detail) => context.onState?.(detail), context.resourcesPath)
+    const deployed = await deployServer(client, (detail) => context.onState?.(detail), context.resourcesPath, context.userData)
     const results: Array<Record<string, unknown>> = []
     for (const command of commands) {
       const args = typeof command === 'function' ? command(results.at(-1)) : command
@@ -57,7 +57,7 @@ export async function testSshTarget(context: SshTestContext): Promise<TargetProb
   const { client, stopVerifying } = await dialTarget(context)
   try {
     const { probe, bundled } = await probeRemoteRuntime(client, context.resourcesPath)
-    return { os: probe.os, nodeVersion: bundled ? `内置 ${bundled.version}（连接时推送）` : probe.nodeVersion }
+    return { os: probe.os, nodeVersion: bundled ? `专用 ${bundled.version}（连接时自动准备）` : probe.nodeVersion }
   } finally {
     stopVerifying()
     client.end()
@@ -97,7 +97,7 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
   try {
     signal?.throwIfAborted()
     const flag = context.forceReplace ? '--force-replace' : context.replaceWhenIdle ? '--replace' : ''
-    const deployed = await deployServer(client, (detail) => hooks.onState('deploying', detail), context.resourcesPath, flag, signal)
+    const deployed = await deployServer(client, (detail) => hooks.onState('deploying', detail), context.resourcesPath, context.userData, flag, signal)
     signal?.throwIfAborted()
     const { channel, via } = await openServerChannel(client, deployed)
     hooks.onState('connecting', via === 'streamlocal' ? 'SSH 转发连接 daemon' : 'SSH 通道连接 daemon')

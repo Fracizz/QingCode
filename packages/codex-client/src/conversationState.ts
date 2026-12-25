@@ -7,6 +7,7 @@ import type { BackgroundTaskView } from './agentControls'
 import { finalizeItems } from './conversationItems'
 import { errorText, positive, type JsonRecord } from './conversationPayload'
 import type { PlanView } from './plan'
+import { parseTokenSpeed, type TokenSpeed } from './tokenSpeed'
 import type { StepTiming } from './stepTiming'
 import type { SubagentItemView, SubagentThreadMetadata } from './subagents'
 import type { UserInputQuestion } from './userInput'
@@ -50,6 +51,7 @@ export type ThreadView = {
 }
 
 export type TurnMeta = {
+  tokenSpeed?: TokenSpeed
   id: string
   /** 时序通知沿用实时轮次 ID，即使历史已将该轮换成另一个 ID。 */
   promptSuggestionTurnId?: string
@@ -411,6 +413,7 @@ export function turnMeta(
   const record = patch.record ?? null
   const promptSuggestionTurnId = typeof record?.promptSuggestionTurnId === 'string'
     ? record.promptSuggestionTurnId : existing?.promptSuggestionTurnId
+  const tokenSpeed = parseTokenSpeed(record?.tokenSpeed) ?? existing?.tokenSpeed
   const outcome = isThreadOutcome(record?.status) ? record.status : existing?.outcome
   const error = outcome === 'completed' ? undefined : patch.error ?? errorText(record?.error) ?? existing?.error
   const observedStartAtMs = outcome ? undefined
@@ -435,6 +438,7 @@ export function turnMeta(
   for (const id of patch.itemIds ?? []) if (id) itemIds.add(id)
   if (
     existing &&
+    existing.tokenSpeed === tokenSpeed &&
     existing.promptSuggestionTurnId === promptSuggestionTurnId &&
     existing.outcome === outcome &&
     existing.error === error &&
@@ -446,7 +450,7 @@ export function turnMeta(
   ) {
     return existing
   }
-  return { id: turnId, ...(promptSuggestionTurnId ? { promptSuggestionTurnId } : {}),
+  return { id: turnId, ...(tokenSpeed && { tokenSpeed }), ...(promptSuggestionTurnId ? { promptSuggestionTurnId } : {}),
     ...(error ? { error } : {}), ...(observedStartAtMs !== undefined ? { observedStartAtMs } : {}),
     ...(startObserved ? { startObserved } : {}),
     ...(outcome ? { outcome } : {}), startedAtMs, durationMs, itemIds: [...itemIds] }

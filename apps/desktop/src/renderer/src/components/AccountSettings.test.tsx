@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { noteDeviceSend } from '@qn/codex-client'
 import type { AccountStatus, HubDevice, HubStatus, MobileDevice, Project } from '../../../shared/backendApi'
 import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
@@ -457,6 +458,29 @@ it('关系图只画真实存在的连接，并写明线路', async () => {
   await act(async () => changed!(ready))
   expect(graph.querySelectorAll('.qn-graph-link')).toHaveLength(0)
   expect(graph.querySelector('.qn-graph-hub')).toBeNull()
+})
+
+it('多台设备分别显示收发，当前电脑只查询已连接目标，第三方连线沿用节点报告', async () => {
+  const [pc, nas] = ready.machines as [AccountStatus['machines'][number], AccountStatus['machines'][number]]
+  account = {
+    ...ready, clients: [...ready.clients, phoneClient],
+    machines: [pc, { ...nas, online: true, links: [{ memberId: 'me', via: 'ssh' }] },
+      { ...nas, memberId: 'other', name: '远端', targetId: 't2', online: true, links: [{ memberId: 'p', via: 'hub', chatActive: true }] }],
+  }
+  others['server.req'] = { chatActive: true }
+  await render()
+  const flow = () => [...host.querySelectorAll('.qn-graph-link')].map((line) => line.getAttribute('data-flow'))
+  expect(flow()).toEqual(['reply', 'reply'])
+  expect(calls('server.req')).toEqual([{ targetId: 't1', method: 'codex.status', params: { agent: 'codex', chatActivity: 'all' } }])
+  vi.useFakeTimers()
+  try {
+    await act(() => noteDeviceSend('codex.send', { targetId: 't1', msg: { method: 'turn/start' } }))
+    expect(flow()).toEqual(['send', 'reply'])
+    await act(() => vi.advanceTimersByTimeAsync(2500))
+    expect(flow()).toEqual(['reply', 'reply'])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('只有一台电脑时放在右侧供手机连接，没有手机时不显示关系图', async () => {

@@ -61,7 +61,7 @@ export const nodePathFs: NodePathFs = {
 export interface NodeDirsInput {
   home: string
   env: NodeJS.ProcessEnv
-  /** 运行 daemon 的程序；Electron 以 node 模式运行时同目录没有 node，会被忽略 */
+  /** 仅用户安装的 Node 可以参与 PATH 补全。 */
   execPath: string
 }
 
@@ -73,13 +73,19 @@ function byVersionDesc(a: string, b: string): number {
   return 0
 }
 
+// 新版按哈希分目录，旧版「通过 SSH 安装」使用 installed。私有 Node 只用绝对路径启动
+// QingCode 自身，不能让终端、开发脚本或 npm 垫片通过 PATH 意外选中它。
+export function isPrivateRuntime(dir: string): boolean {
+  return path.posix.normalize(dir).includes('/.qingcode-next/runtimes/')
+}
+
 /**
  * 可能装有 Agent 的目录，按优先级排列。用户级与系统级常规目录在前，与各 Agent 原有的候选顺序一致，
  * 避免版本管理器里遗留的旧 CLI 抢在官方安装器之前；随后是 daemon 自己的 Node，再到其他版本。
  */
 export function nodeInstallDirs({ home, env, execPath }: NodeDirsInput, files: NodePathFs = nodePathFs): string[] {
   const p = path.posix
-  const withNode = (dir: string): string[] => files.isExecutable(p.join(dir, 'node')) ? [dir] : []
+  const withNode = (dir: string): string[] => !isPrivateRuntime(dir) && files.isExecutable(p.join(dir, 'node')) ? [dir] : []
   const nvm = p.join(env.NVM_DIR || p.join(home, '.nvm'), 'versions', 'node')
   const fnm = p.join(env.FNM_DIR || p.join(env.XDG_DATA_HOME || p.join(home, '.local', 'share'), 'fnm'), 'node-versions')
   return [
@@ -98,7 +104,7 @@ export function nodeInstallDirs({ home, env, execPath }: NodeDirsInput, files: N
 const addedDirs = new Set<string>()
 
 /**
- * daemon 启动时调用一次：把上述目录追加到 PATH 末尾，不改变用户已有目录的优先级。
+ * daemon 启动和私有运行时启动新任务时调用：把上述目录追加到 PATH 末尾，不改变用户已有目录的优先级。
  * Agent 解析、版本检测、npm 安装与升级都读这一份 PATH。
  */
 export function extendDaemonPath(
@@ -141,7 +147,7 @@ export function companionNodeDir(
   const p = path.posix
   const absolute = p.resolve(file)
   const owner = npmGlobalBin(files.realpath(absolute))
-  const dir = [p.dirname(absolute), ...(owner ? [owner] : [])].find((item) => files.isExecutable(p.join(item, 'node')))
+  const dir = [p.dirname(absolute), ...(owner ? [owner] : [])].find((item) => !isPrivateRuntime(item) && files.isExecutable(p.join(item, 'node')))
   if (!dir) return undefined
   return pathValue.split(':').includes(dir) && !addedDirs.has(dir) ? undefined : dir
 }

@@ -57,7 +57,7 @@ jobs:
           for attempt in {1..60}; do
             if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false &&
                 gh release download "$tag" --clobber --dir release-assets \
-                  --pattern "QingCode-Next-$version-x64.exe" \
+                  --pattern "QingCode-Next-$version-x64*.exe" \
                   --pattern "QingCode-Next-$version-android.apk" \
                   --pattern "SHA256SUMS-$version.txt"; then
               echo "tag=$tag" >> "$GITHUB_OUTPUT"

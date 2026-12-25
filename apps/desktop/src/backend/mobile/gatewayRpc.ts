@@ -223,6 +223,10 @@ export class MobileRpc {
         params = injectAgentPath(params, await this.readSettings())
       }
       const invoke = (name: string, value: unknown) => this.options.router.invoke(name, value)
+      if (method === 'server.req' && isRecord(params) && params.method === 'codex.status' &&
+          isRecord(params.params) && params.params.chatActivity && !this.options.terminals.terminalEnabled) {
+        params = { ...params, params: { ...params.params, chatActivity: 'structured' } }
+      }
       if (method === 'mobile.agents') {
         const settings = await this.readSettings()
         mobileGlobalAccessModes(settings)

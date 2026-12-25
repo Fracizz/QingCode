@@ -407,7 +407,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         patch(targetId, agent, {
           costByThread: {
             ...costs,
-            [cost.threadId]: (costs[cost.threadId] ?? 0) + cost.usd,
+            [cost.threadId]: cost.usd,
           },
         })
         return

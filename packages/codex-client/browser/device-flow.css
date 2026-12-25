@@ -1,0 +1,32 @@
+/* 两端路径都从发起连接的客户端画向目标。空闲只改变亮度，收发才沿路径移动。 */
+[data-flow] path.qn-device-flow {
+  fill: none;
+  stroke: var(--qn-link);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+[data-flow="idle"] path.qn-device-flow { opacity: 0.32; }
+
+[data-flow="send"] path.qn-device-flow,
+[data-flow="reply"] path.qn-device-flow {
+  stroke-width: 4px;
+  stroke-dasharray: 1 31;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-flow="idle"] path.qn-device-flow { animation: qn-link-breathe 3.6s ease-in-out infinite; }
+  [data-flow="send"] path.qn-device-flow { animation: qn-link-stream 0.8s linear infinite; }
+  [data-flow="reply"] path.qn-device-flow { animation: qn-link-stream 0.8s linear infinite reverse; }
+}
+
+@keyframes qn-link-breathe {
+  0%, 100% { opacity: 0.12; }
+  50% { opacity: 0.58; }
+}
+
+@keyframes qn-link-stream {
+  from { stroke-dashoffset: 32; }
+  to { stroke-dashoffset: 0; }
+}

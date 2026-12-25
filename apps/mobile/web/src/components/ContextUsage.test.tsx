@@ -74,7 +74,14 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
       .toEqual(['8.00 k', '2.00 k', '10.00 k'])
     expect(panel?.textContent).toContain('最近一轮用量1,250 tokens')
     expect(panel?.textContent).toContain('对话累计用量2,500 tokens')
-    expect([...panel!.querySelectorAll('section:not([aria-label]) dd')].map((item) => item.textContent))
+    const groups = [...panel!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-sheet > details')]
+    expect(groups.map(group => group.getAttribute('aria-label'))).toEqual([
+      '最近一轮用量构成', '最近一轮用量', '对话累计用量', '本轮工具调用',
+    ])
+    expect(groups.every(group => !group.open)).toBe(true)
+    await act(() => groups[2]!.querySelector('summary')!.click())
+    expect(groups.map(group => group.open)).toEqual([false, false, true, false])
+    expect(groups.slice(1, 3).flatMap(group => [...group.querySelectorAll('dd')].map(item => item.textContent)))
       .toEqual(['1.20 k', '0.05 k', '2.40 k', '0.10 k'])
     expect(panel?.textContent).toContain('估算费用')
     expect(panel?.querySelector('[aria-label="本轮工具调用"]')?.textContent).toContain('read1')

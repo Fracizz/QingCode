@@ -37,15 +37,16 @@ function CategoryRow({ category, largest }: { category: ContextCategory; largest
 
 /** 上下文由哪些内容占用，从多到少排列。 */
 export function ContextBreakdownSection({ breakdown }: { breakdown: ContextBreakdown }) {
-  const { used, reserved, deferred } = breakdown
+  const { used, reserved, deferred, usageTitle } = breakdown
+  const title = usageTitle ?? t('占用构成')
   const notes = [
     reserved > 0 && t('压缩预留 {count}', { count: formatContextWindowTokens(reserved) }),
     deferred > 0 && t('按需加载 {count}，未占用上下文', { count: formatContextWindowTokens(deferred) }),
   ].filter(Boolean)
   return (
-    <section className="space-y-1" aria-label={t('占用构成')}>
-      <h3 className="font-medium">{t('占用构成')}
-        <span className="ml-2 text-ui-xs font-normal text-qn-muted">{t('估算')}</span>
+    <section className="space-y-1" aria-label={title}>
+      <h3 className="font-medium">{title}
+        {!usageTitle && <span className="ml-2 text-ui-xs font-normal text-qn-muted">{t('估算')}</span>}
       </h3>
       <ul>{used.map((category) => <CategoryRow key={category.id} category={category} largest={used[0]!.tokens} />)}</ul>
       {notes.length > 0 && <p className="text-ui-xs text-qn-muted">{notes.join(' · ')}</p>}

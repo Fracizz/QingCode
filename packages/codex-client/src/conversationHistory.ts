@@ -137,7 +137,9 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   const reportedUsage = raw.tokenUsage
   if (reportedUsage != null && typeof reportedUsage === 'object') next.tokenUsage = reportedUsage
   else if (previous?.tokenUsage !== undefined) next.tokenUsage = previous.tokenUsage
-  if (previous?.sessionUsage) next.sessionUsage = previous.sessionUsage
+  // 历史响应也可能带有 daemon 保留的累计快照，后续单次用量更新不能把它丢掉。
+  const sessionUsage = asRecord(asRecord(reportedUsage)?.sessionUsage) ?? previous?.sessionUsage
+  if (sessionUsage) next.sessionUsage = sessionUsage
   if (raw.compactInstructions === true) next.compactInstructions = true
   next.piExtensionUi = 'piExtensionUi' in raw ? parsePiExtensionUi(raw.piExtensionUi) : previous?.piExtensionUi
   // Codex 历史不带清单、分页可能不含最新清单：没读到时沿用已知的。

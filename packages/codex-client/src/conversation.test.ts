@@ -48,6 +48,16 @@ function reduce(s: ConversationState, notifications: ServerNotification[]): Conv
   return s
 }
 
+it('重新打开对话时恢复历史累计用量，后续单次读数保留累计值', () => {
+  const sessionUsage = { totalTokens: 80, estimatedCostUsd: 0.2 }
+  const history = { id: 't1', tokenUsage: { sessionUsage }, turns: [] } as unknown as LoadableThread
+  const opened = loadThread(emptyState(), history)
+  const next = applyNotification(opened, note('thread/tokenUsage/updated', {
+    threadId: 't1', tokenUsage: { last: { totalTokens: 10 } },
+  }))
+  expect(next.threads.t1?.sessionUsage).toEqual(sessionUsage)
+})
+
 it('Codex 评审结果作为可见最终正文，过程仍能折叠', () => {
   const threadId = 'review-thread'
   const turn = { id: 'review-turn', status: 'completed', items: [

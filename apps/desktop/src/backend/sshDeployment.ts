@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, readFileSync } from 'node:fs'
+import { createReadStream, createWriteStream, readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { pipeline } from 'node:stream/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { brotliCompress, constants } from 'node:zlib'
+import { brotliCompress, constants, createGunzip } from 'node:zlib'
 import type { Client } from 'ssh2'
 import { sshNodeInstallHint } from '../shared/sshNodeInstall'
 import {
@@ -14,8 +15,6 @@ import {
   buildServerCommand,
   buildShaCommand,
   buildInstallCommand,
-  buildRuntimeInstallCommand,
-  buildRuntimeSelfTestCommand,
   buildWindowsConnectCommand,
   buildWindowsEnsureCommand,
   buildWindowsFallbackProbeCommand,
@@ -30,18 +29,16 @@ import {
   parseManifest,
   parseProbe,
   parseRemoteSha,
-  parseRuntimeManifest,
   parseWindowsProbe,
-  runtimeInstallPath,
-  runtimeTargetKey,
   serverInstallPath,
   type EnsureFlag,
   type EnsureResult,
   type RemoteProbe,
-  type RuntimeManifest,
   type ServerManifest,
   windowsSftpPath,
 } from './remoteCommands'
+import { findRuntimeCandidate, runtimeFile, type RuntimeCandidate } from './sshRuntimeAssets'
+import { runtimeCommands, runtimeFailure } from './sshRuntimeCommands'
 import { execChecked, execCommand, sftpUpload } from './sshTransport'
 
 /** 覆盖新版无响应（25 秒）后再恢复旧版（25 秒）的最长过程。 */
@@ -78,12 +75,6 @@ function readServerBundle(resourcesPath: string): Promise<ServerBundle> {
 
 const NODE_REQUIRED = '远端未找到可运行的 Node.js 18 或更高版本。'
 
-interface RuntimeCandidate {
-  version: string
-  file: string
-  sha256: string
-}
-
 const compress = promisify(brotliCompress)
 /** 质量 9 在 0.5 秒内把约 4 MB 的包压到 0.8 MB；更高质量要多花数秒，慢网上省不回来。 */
 const BUNDLE_QUALITY = 9
@@ -102,76 +93,58 @@ async function uploadWithProgress(
   })
 }
 
-/** 清单不存在时返回 null，让调用方退回「需要 Node ≥ 18」的原有提示。 */
-async function readRuntimeManifest(directory: string): Promise<RuntimeManifest | null> {
-  let raw: string
-  try {
-    raw = await readFile(join(directory, 'manifest.json'), 'utf8')
-  } catch (cause) {
-    if ((cause as { code?: string }).code === 'ENOENT') return null
-    throw cause
-  }
-  return parseRuntimeManifest(JSON.parse(raw) as unknown)
-}
-
-async function findRuntimeCandidate(
-  resourcesPath: string,
-  os: string,
-  arch: string
-): Promise<RuntimeCandidate | null> {
-  const key = runtimeTargetKey(os, arch)
-  if (!key) return null
-  // 开发时运行时随 server 构建，安装包将它放在独立的资源目录。
-  for (const directory of [join(resourcesPath, 'node-runtime'), join(resourcesPath, 'server', 'node-runtime')]) {
-    const manifest = await readRuntimeManifest(directory)
-    const entry = manifest?.targets[key]
-    if (!manifest || !entry) continue
-    const file = join(directory, entry.file)
-    const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined
-      throw error
-    })
-    if (info?.isFile()) return { version: manifest.version, file, sha256: entry.sha256 }
-  }
-  return null
-}
-
-/** 推送内置 Node 到内容寻址目录并自检能否执行；返回供后续命令使用的 node 路径与版本。 */
+/** 先查远端内容哈希，命中时不需要电脑缓存或网络。只把绝对路径交给内部命令。 */
 async function installRuntimeNode(
-  client: Client,
-  onState: (detail: string) => void,
-  probe: RemoteProbe,
-  candidate: RuntimeCandidate,
-): Promise<{ nodePath: string; nodeVersion: string }> {
-  const localPath = candidate.file
-  const sha256 = candidate.sha256
-  const nodePath = runtimeInstallPath(probe.home, sha256)
-  const dir = parentPosixPath(nodePath)
-  const shaCommand = buildShaCommand(probe.sha256sumPath, nodePath)
-  let remoteSha = parseRemoteSha((await execChecked(client, buildShaCommand(probe.sha256sumPath, nodePath, dir))).stdout)
-  if (remoteSha !== sha256) {
-    const hash = createHash('sha256')
-    let size = 0
-    for await (const chunk of createReadStream(localPath)) {
-      hash.update(chunk)
-      size += chunk.length
+  client: Client, onState: DeployState, probe: RemoteProbe, asset: RuntimeCandidate, userData: string, signal?: AbortSignal,
+): Promise<string> {
+  const commands = runtimeCommands(probe, asset, randomUUID())
+  const run = (command: string) => execChecked(client, command, 90_000, signal)
+  const test = async (command: string) => {
+    const result = await execCommand(client, command, undefined, signal)
+    if (result.code !== 0 || !result.stdout.includes('QN_NODE_OK')) throw new Error(runtimeFailure(result.stderr))
+  }
+  if (parseRemoteSha((await run(commands.probe)).stdout) === asset.sha256) {
+    await test(commands.check)
+    return commands.path
+  }
+  let local: string | undefined
+  try {
+    const { stdout } = await run(commands.preflight)
+    if (stdout.includes('QN_SPACE')) throw new Error('远端磁盘可用空间不足，无法准备 Node 运行时')
+    if (stdout.includes('QN_NOEXEC')) throw new Error('远端运行时目录无法执行程序，请检查权限或 noexec 挂载')
+    if (stdout.includes('QN_NO_TAR')) throw new Error('远端缺少 tar，无法解压 Node 运行时')
+    let file = await runtimeFile(asset, userData, onState, signal)
+    let unpack = Boolean(asset.archiveSha256)
+    if (unpack && stdout.includes('QN_NO_GZIP')) {
+      // 极简系统没有 gzip 时，在电脑解压内置单文件后走原有上传路径。
+      local = await mkdtemp(join(tmpdir(), 'qn-runtime-'))
+      const raw = join(local, 'node')
+      await pipeline(createReadStream(file), createGunzip(), createWriteStream(raw, { mode: 0o600 }), { signal })
+      file = raw
+      unpack = false
     }
-    if (hash.digest('hex') !== sha256) throw new Error('内置 Node 校验失败，已取消部署')
-    const label = formatSize(size)
+    const label = formatSize((await stat(file)).size)
+    signal?.throwIfAborted()
     onState(`上传 Node 运行时（${label}）`)
-    const tmp = `${dir}/.node.tmp-${randomUUID()}`
-    await uploadWithProgress(client, localPath, tmp,
+    await uploadWithProgress(client, file, unpack ? commands.upload : commands.rawUpload,
       (percent) => onState(`上传 Node 运行时（${label}，${percent}%）`), '上传 Node 运行时失败')
-    await execChecked(client, buildRuntimeInstallCommand(tmp, nodePath))
-    remoteSha = parseRemoteSha((await execChecked(client, shaCommand)).stdout)
-    if (remoteSha !== sha256) throw new Error('内置 Node 校验失败，已取消部署')
+    onState('校验远端 Node 运行时')
+    if (unpack) {
+      if (parseRemoteSha((await run(commands.archiveHash)).stdout) !== asset.archiveSha256) {
+        throw new Error('远端 Node.js 文件校验失败')
+      }
+      await run(commands.unpack)
+    }
+    if (parseRemoteSha((await run(commands.verify)).stdout) !== asset.sha256) {
+      throw new Error('远端 Node.js 文件校验失败')
+    }
+    await test(commands.test)
+    await run(commands.commit)
+    return commands.path
+  } finally {
+    if (local) await rm(local, { recursive: true, force: true }).catch(() => undefined)
+    if (!signal?.aborted) await execChecked(client, commands.cleanup, 5000).catch(() => undefined)
   }
-
-  const selfTest = await execCommand(client, buildRuntimeSelfTestCommand(nodePath))
-  if (!selfTest.stdout.includes('QN_NODE_OK')) {
-    throw sshNodeInstallHint(probe.os, '远端无法执行内置 Node（目录可能挂载为 noexec）')
-  }
-  return { nodePath, nodeVersion: candidate.version }
 }
 
 export interface Deployed {
@@ -233,13 +206,15 @@ export async function probeRemote(client: Client, signal?: AbortSignal): Promise
   throw new Error('无法识别远端系统')
 }
 
-export async function probeRemoteRuntime(client: Client, resourcesPath: string): Promise<{
+export async function probeRemoteRuntime(client: Client, resourcesPath: string, signal?: AbortSignal): Promise<{
   probe: RemoteProbe
   bundled: RuntimeCandidate | null
 }> {
-  const probe = await probeRemote(client)
+  const probe = await probeRemote(client, signal)
   if (probe.nodePath) return { probe, bundled: null }
-  const bundled = await findRuntimeCandidate(resourcesPath, probe.os, probe.arch)
+  const glibc = /^glibc 2\.(\d+)/.exec(probe.libc ?? '')
+  if (glibc && Number(glibc[1]) < 28) throw sshNodeInstallHint(probe.os, '远端系统库版本过低，无法运行 QingCode 专用 Node')
+  const bundled = await findRuntimeCandidate(resourcesPath, probe)
   if (!bundled) throw sshNodeInstallHint(probe.os, NODE_REQUIRED)
   return { probe, bundled }
 }
@@ -247,19 +222,23 @@ export async function probeRemoteRuntime(client: Client, resourcesPath: string):
 type DeployState = (detail: string) => void
 
 export async function deployServer(
-  client: Client, onState: DeployState, resourcesPath: string, flag: EnsureFlag = '', signal?: AbortSignal,
+  client: Client, onState: DeployState, resourcesPath: string, userData: string, flag: EnsureFlag = '', signal?: AbortSignal,
 ): Promise<Deployed> {
   onState('检测远端环境')
   const [bundle, { probe, bundled }] = await Promise.all([
     readServerBundle(resourcesPath),
-    probeRemoteRuntime(client, resourcesPath),
+    probeRemoteRuntime(client, resourcesPath, signal),
   ])
   signal?.throwIfAborted()
   // 内置运行时必须在 commandsFor 之前确定：ensure/connect/server 都要用新 node。
   if (bundled) {
-    const runtime = await installRuntimeNode(client, onState, probe, bundled)
-    probe.nodePath = runtime.nodePath
-    probe.nodeVersion = runtime.nodeVersion
+    try {
+      probe.nodePath = await installRuntimeNode(client, onState, probe, bundled, userData, signal)
+      probe.nodeVersion = bundled.version
+    } catch (cause) {
+      signal?.throwIfAborted()
+      throw sshNodeInstallHint(probe.os, cause instanceof Error ? cause.message : NODE_REQUIRED)
+    }
   }
   const commands = commandsFor(probe)
 

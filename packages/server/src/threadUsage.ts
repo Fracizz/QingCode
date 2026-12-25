@@ -52,9 +52,14 @@ export class ThreadUsage {
     const params = message.params
     if (!isRecord(params) || typeof params.threadId !== 'string' || !params.threadId || !isRecord(params.tokenUsage)) return
     const usage = this.read()
-    const previousSession = usage.get(params.threadId)?.sessionUsage
-    const tokenUsage = previousSession && params.tokenUsage.sessionUsage === undefined
-      ? { ...params.tokenUsage, sessionUsage: previousSession } : params.tokenUsage
+    const previous = usage.get(params.threadId)
+    let tokenUsage = params.tokenUsage
+    // pi 压缩后的补读可能仅返回累计值，保留事件流已上报的单轮明细。
+    if (previous && tokenUsage.sessionUsage && !tokenUsage.last) {
+      tokenUsage = { ...previous, sessionUsage: tokenUsage.sessionUsage }
+    } else if (previous?.sessionUsage && tokenUsage.sessionUsage === undefined) {
+      tokenUsage = { ...tokenUsage, sessionUsage: previous.sessionUsage }
+    }
     // 重新插入让最近活跃的会话排到末尾，超量时淘汰最久未更新的。
     usage.delete(params.threadId)
     usage.set(params.threadId, tokenUsage)

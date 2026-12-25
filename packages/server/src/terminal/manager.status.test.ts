@@ -137,8 +137,10 @@ describe('Agent 状态', () => {
     }
     expect(manager.blocksUpgrade).toBe(false)
     ptys[0]!.emitData(osc('state=working'))
+    expect(manager.hasWorkingAgent).toBe(true)
     expect(manager.blocksUpgrade).toBe(true)
     ptys[0]!.emitData(osc('state=blocked:kind=permission'))
+    expect(manager.hasWorkingAgent).toBe(false)
     clock += 60_000
     expect(manager.blocksUpgrade).toBe(true)
     manager.shutdown()

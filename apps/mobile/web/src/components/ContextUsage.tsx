@@ -1,7 +1,7 @@
 import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, contextUsage, contextUsageDetails, estimatedTurnUsage, formatContextPercent, formatContextWindowTokens, formatTokenCount, t, type AgentKind, type CodexRpcLike, type ContextBreakdown, type TerminalChatState, type ThreadView } from '@qn/codex-client'
 import { createUseContextBreakdown } from '@qn/codex-client/browser/context-breakdown'
 import { ChevronRight } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Dialog, LoadingIcon } from './ui'
 
 const useContextBreakdown = createUseContextBreakdown({ useEffect, useState })
@@ -21,19 +21,20 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
   const [instructions, setInstructions] = useState('')
   const panel = controlledPanel === undefined ? ownPanel : controlledPanel
   const setPanel = onPanelChange ?? setOwnPanel
-  const breakdown = useContextBreakdown(panel && !terminal && AGENT_CAPABILITIES[agent].contextBreakdown ? rpc : undefined, thread?.id, tokenUsage)
+  const sdkBreakdown = useContextBreakdown(panel && !terminal && AGENT_CAPABILITIES[agent].contextBreakdown ? rpc : undefined, thread?.id, tokenUsage)
   const usage = contextUsage(tokenUsage)
   const turn = estimatedTurnUsage(tokenUsage)
-  if (!terminal && !usage && !turn && !thread?.sessionUsage && !compact && !panel) return null
+  const sessionUsage = turn !== null || !!thread?.sessionUsage || (agent === 'codex' && tokenUsage != null)
+  if (!terminal && !usage && !sessionUsage && !compact && !panel) return null
 
   const percent = usage?.percent ?? 0
   const label = usage ? t('上下文已用 {percent}%', { percent }) : t('暂无上下文用量')
-  const sessionUsage = turn !== null || !!thread?.sessionUsage
   const color = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-muted'
   // 进度条正常时用品牌色，接近上限才换成警示色。
   const meterColor = percent >= 90 ? 'text-qn-danger' : percent >= 75 ? 'text-qn-warn' : 'text-qn-accent'
   const busy = compact?.busy === true
   const details = panel ? contextUsageDetails(tokenUsage, agent, thread, terminal) : null
+  const breakdown = sdkBreakdown ?? details?.composition
   const supportsInstructions = AGENT_CAPABILITIES[agent].compactInstructions && thread?.compactInstructions
   const close = () => { setInstructions(''); setPanel(null) }
   return (
@@ -81,38 +82,31 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
             )}
             {breakdown && <BreakdownSection breakdown={breakdown} />}
             {[details.recent, details.session].map((section) => section && (
-              <section className="space-y-1.5" key={section.title}>
-                <div className="qn-ctx-head flex-wrap">
-                  <h3>{section.title}</h3>
-                  <span className="text-xs font-normal tabular-nums text-qn-muted">
-                    {section.tokens === null ? 'tokens' : `${formatTokenCount(section.tokens)} tokens`}
-                  </span>
-                </div>
+              <UsageGroup key={section.title} title={section.title}
+                value={section.tokens === null ? undefined : `${formatTokenCount(section.tokens)} tokens`}
+                collapsible={section.rows.length > 0}>
                 {section.rows.length > 0 && (
-                  <div className="qn-settings-group grid-cols-2 gap-x-4 px-3 py-2">
-                    {usageColumns(section.rows).map((rows) => (
-                      <dl key={rows[0]!.label} className="min-w-0 space-y-0.5">
-                        {rows.map(({ label, count, included }) => (
-                          <div key={label} className={`flex items-baseline justify-between gap-2 ${included ? 'text-xs text-qn-muted' : 'text-sm'}`}>
-                            <dt className="min-w-0">{label}</dt>
-                            <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    ))}
+                  <div className="qn-settings-group gap-x-4 gap-y-1 px-3 py-2">
+                    <dl className="min-w-0 space-y-0.5">
+                      {section.rows.map(({ label, count, included }) => (
+                        <div key={label} className={`flex items-baseline justify-between gap-2 ${included ? 'ps-3 text-xs text-qn-muted' : 'text-sm'}`}>
+                          <dt className="min-w-0">{label}</dt>
+                          <dd className="shrink-0 tabular-nums">{formatContextWindowTokens(count)}</dd>
+                        </div>
+                      ))}
+                    </dl>
                   </div>
                 )}
-                {'estimatedCost' in section && typeof section.estimatedCost === 'string' && (
-                  <p className="qn-ctx-note">{t('估算费用 {cost}', { cost: section.estimatedCost })}</p>
+                {section.cacheRate && <p className="qn-ctx-note flex justify-between px-3 pt-1 tabular-nums">
+                  <span>{t('缓存命中率')}</span><span>{section.cacheRate}</span>
+                </p>}
+                {section.estimatedCost && (
+                  <p className="qn-ctx-note px-3 pt-1">{t('估算费用 {cost}', { cost: section.estimatedCost })}</p>
                 )}
-              </section>
+              </UsageGroup>
             ))}
             {details.tools && (
-              <section className="space-y-1.5" aria-label={details.tools.title}>
-                <div className="qn-ctx-head">
-                  <h3>{details.tools.title}</h3>
-                  <span className="tabular-nums">{formatTokenCount(details.tools.total)}</span>
-                </div>
+              <UsageGroup title={details.tools.title} value={formatTokenCount(details.tools.total)}>
                 <dl className="qn-settings-group grid grid-cols-2 gap-x-3 gap-y-1 px-3 py-2 text-xs">
                   {details.tools.rows.map(({ label, count }, index) => (
                     <div key={`${label}-${index}`} className="flex min-w-0 items-baseline justify-between gap-2">
@@ -121,9 +115,12 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
                     </div>
                   ))}
                 </dl>
-              </section>
+              </UsageGroup>
             )}
-            {!details.overview && !breakdown && !details.recent && !details.session && !details.tools && (
+            {details.loadedTools !== null && <p className="qn-ctx-note flex justify-between tabular-nums">
+              <span>{t('已加载记录中的工具调用')}</span><span>{formatTokenCount(details.loadedTools)}</span>
+            </p>}
+            {!details.overview && !breakdown && !details.recent && !details.session && !details.tools && !details.loadedTools && (
               <p className="qn-ctx-note">{t('尚无用量数据')}</p>
             )}
           </div>
@@ -156,39 +153,47 @@ export function ContextUsage({ tokenUsage, agent, thread, terminal, rpc, compact
   )
 }
 
-/** 输入和输出各占一列，「其中」的分项跟在所属的一列下面。 */
-function usageColumns<Row extends { included: boolean }>(rows: readonly Row[]): Row[][] {
-  const columns: Row[][] = []
-  for (const row of rows) {
-    if (row.included && columns.length) columns.at(-1)!.push(row)
-    else columns.push([row])
-  }
-  return columns
+/** 摘要保留总数。没有可展开的明细时，直接显示已有读数。 */
+function UsageGroup({ title, value, estimated, collapsible = true, children }: {
+  title: string; value?: string; estimated?: boolean; collapsible?: boolean; children: ReactNode
+}) {
+  const heading = <>
+    <h3 className="min-w-0 wrap-anywhere">{title}
+      {estimated && <span className="ml-2 text-xs font-normal text-qn-muted">{t('估算')}</span>}
+    </h3>
+    {value && <span className="ms-auto text-end text-xs font-normal tabular-nums text-qn-muted wrap-anywhere">{value}</span>}
+  </>
+  if (!collapsible) return <section aria-label={title}><div className="qn-ctx-head">{heading}</div>{children}</section>
+  return (
+    <details className="group/usage min-w-0" aria-label={title}>
+      <summary className="qn-ctx-head qn-ctx-toggle">
+        {heading}
+        <ChevronRight size={16} className="shrink-0 text-qn-muted transition-transform group-open/usage:rotate-90" aria-hidden />
+      </summary>
+      {children}
+    </details>
+  )
 }
 
 /** 上下文由哪些内容占用，从多到少排列，默认折叠。条形只用来比较大小，按最大的一类缩放。 */
-function BreakdownSection({ breakdown: { used, reserved, deferred } }: { breakdown: ContextBreakdown }) {
+function BreakdownSection({ breakdown: { used, reserved, deferred, usageTitle } }: { breakdown: ContextBreakdown }) {
   const notes = [
     reserved > 0 && t('压缩预留 {count}', { count: formatContextWindowTokens(reserved) }),
     deferred > 0 && t('按需加载 {count}，未占用上下文', { count: formatContextWindowTokens(deferred) }),
   ].filter(Boolean)
   return (
-    <details className="group/breakdown">
-      <summary className="qn-ctx-head qn-ctx-toggle">
-        <h3>{t('占用构成')}<span className="ml-2 text-xs font-normal text-qn-muted">{t('估算')}</span></h3>
-        <ChevronRight size={16} className="shrink-0 text-qn-muted transition-transform group-open/breakdown:rotate-90" aria-hidden />
-      </summary>
+    <UsageGroup title={usageTitle ?? t('占用构成')} estimated={!usageTitle}>
       <ul className="qn-settings-group px-3 py-1.5 text-sm">
         {used.map(({ id, name, tokens, percent, details }) => {
           const row = <span className="flex min-h-7 items-center gap-2">
             <span className="flex min-w-0 flex-1 items-center gap-1">
-              <span className="truncate">{name}</span>
+              <span className="wrap-anywhere">{name}</span>
               {details.length > 0 && <ChevronRight size={14} className="shrink-0 text-qn-dim transition-transform group-open:rotate-90" aria-hidden />}
             </span>
-            <span className="h-1.5 w-14 shrink-0" aria-hidden>
+            <span className="h-1.5 w-[16%] shrink-0" aria-hidden>
               <span className="block h-full min-w-[3px] rounded-sm bg-qn-accent" style={{ width: `${tokens / used[0]!.tokens * 100}%` }} />
             </span>
-            <span className="w-16 shrink-0 text-end tabular-nums">{formatContextWindowTokens(tokens)}</span>
+            <span className="min-w-16 shrink-0 text-end tabular-nums">{formatContextWindowTokens(tokens)}</span>
             <span className="w-10 shrink-0 text-end text-xs tabular-nums text-qn-muted">{formatContextPercent(percent)}</span>
           </span>
           return <li key={id}>{details.length ? <details className="group">
@@ -203,7 +208,7 @@ function BreakdownSection({ breakdown: { used, reserved, deferred } }: { breakdo
         })}
       </ul>
       {notes.length > 0 && <p className="qn-ctx-note mt-1.5">{notes.join(' · ')}</p>}
-    </details>
+    </UsageGroup>
   )
 }
 

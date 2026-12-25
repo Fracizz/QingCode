@@ -36,6 +36,14 @@
 node scripts/validate-release-notes.mjs docs/release-notes/next-v0.0.5-beta.45.md
 ```
 
+## 桌面标准版和离线版
+
+本地打包默认出标准版，Beta 和正式版规则相同。`python3 scripts/qn-package.py desktop --offline` 可单独构建 Windows 离线版。省略 `desktop` 时还会构建 Android 和 Hub。直接调用 electron-builder 时设置 `QINGCODE_PACKAGE_VARIANT=offline`。
+
+GitHub 的 `next-v*` 标签流水线为 Windows x64、Linux x64、macOS arm64 和 x64 同时生成两种桌面包。标准版保留原文件名，离线版在扩展名前加 `-offline`，例如 `*-x64-offline.exe`、`*-linux-x64-offline.tar.gz`、`*-macos-arm64-offline.dmg`。Android 和两个架构的 Hub 各构建一次，全部文件列入同一份 SHA256 清单。Gitee 同步两种 Windows 包和一个 APK。Windows 应用内更新沿用当前安装类型，旧包按标准版处理。
+
+离线版只额外携带 Linux x64（glibc）SSH 主机所需的 Node.js。标准版可按需下载同一版本，两者共用远端缓存。升级该运行时时，同步更新 `apps/desktop/src/shared/linuxNodeRuntime.json` 的版本和两项摘要，以及 `apps/desktop/build/node-runtime/` 的压缩文件与许可。
+
 ## QingCode Hub 部署包
 
 每个 Beta 和正式发行版都附带 `QingCode-Next-<版本>-hub-linux-x64.tar.gz` 和 `QingCode-Next-<版本>-hub-linux-arm64.tar.gz`，并列入 `SHA256SUMS-<版本>.txt`。`scripts/qn-package.py` 默认打包时在本机从同一提交编译，需要 Go。发布流水线也会生成这两份文件。用本地产物发布时，把它们和安装包、APK、校验清单一起上传。Hub 有改动时，在双语说明中写明是否需要先升级服务器。Gitee 镜像只同步 Windows 和 Android 附件。

@@ -1436,6 +1436,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const missingCompaction = session.compaction && record?.type === 'result' && record.subtype === 'success'
       && record.is_error !== true && !session.state.order.some((id) =>
         session.state.items[id]?.type === 'contextCompaction' && session.state.items[id]?.status === 'completed')
+    if (record && session.turnId) this.turnTiming.meter(ctx)?.claude(record, performance.now())
     const mapped = mapSdkMessage(missingCompaction ? {
       ...record, is_error: true, errors: [scalarText(record.result) || 'Claude 未返回压缩结果'],
     } : message, ctx, session.state, { interrupted: !!session.turnId && session.interruptedTurnId === session.turnId })

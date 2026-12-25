@@ -486,6 +486,9 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       const status = await a.req('codex.status')
       return status.running === true && Number(status.activeTurns) >= 1
     })
+    // 关系图按机器聚合，查询 pi 时也能看见 Codex 的活动；单个 Agent 的计数不变。
+    expect(await a.req('codex.status', { agent: 'pi', chatActivity: 'structured' }))
+      .toMatchObject({ activeTurns: 0, chatActive: true })
 
     // 两个客户端响应同一审批：第一个生效，其余忽略。
     a.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'accept' } } })
@@ -501,6 +504,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(lines[0]).toContain('accept')
 
     await until(async () => Number((await a.req('codex.status')).activeTurns) === 0)
+    expect(await a.req('codex.status', { chatActivity: 'all' })).toMatchObject({ running: true, chatActive: false })
 
     // 记录断开时的 seq，断开期间假 codex 继续产生 tick，再用新连接回放。
     const since = a.lastSeq

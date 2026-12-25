@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import packageConfig from './package-config.mjs'
+import { findRuntimeCandidate } from '../src/backend/sshRuntimeAssets'
 import { pruneReleaseVersions } from './release-retention.mjs'
 import { androidVersionCode } from '../../../scripts/qn-release-version.mjs'
 
@@ -22,6 +23,7 @@ beforeEach(() => {
   writeFileSync(join(projectDir, 'package.json'), JSON.stringify({ version: '0.0.1' }))
   execFileSync('git', ['init', '--quiet', root])
   vi.stubEnv('QINGCODE_PACKAGE_CHANNEL', undefined)
+  vi.stubEnv('QINGCODE_PACKAGE_VARIANT', undefined)
   vi.stubEnv('QINGCODE_PACKAGE_BASE_VERSION', undefined)
 })
 
@@ -56,7 +58,9 @@ test('明确选择 stable 时使用正式版本和当前 fork', () => {
   vi.stubEnv('QINGCODE_PACKAGE_CHANNEL', 'stable')
 
   expect(packageConfig({ projectDir })).toEqual({
-    extraMetadata: { version: '0.0.3' },
+    extraMetadata: { version: '0.0.3', qnPackageVariant: 'standard' },
+    artifactName: 'QingCode-Next-${version}-${arch}.${ext}',
+    mac: { artifactName: 'QingCode-Next-${version}-macos-${arch}.${ext}' },
     directories: { output: join('..', '..', 'release', '0.0.3') },
     afterPack: expect.any(Function),
     afterAllArtifactBuild: expect.any(Function),
@@ -83,6 +87,7 @@ test('内置 Server 使用安装包的最终发行版本并保留构建哈希', 
     },
   })
 
+  expect(existsSync(join(resources, 'node-runtime'))).toBe(false)
   const bundle = join(resources, 'server', 'qn-server.cjs')
   const manifest = JSON.parse(readFileSync(join(resources, 'server', 'qn-server.json'), 'utf8'))
   expect(manifest.version).toBe(version)
@@ -189,7 +194,7 @@ test('同层产物和旧目录按版本一起计算，整组清理旧版', () =>
 test('清理本机旧版本时一并移除 Hub 部署包', () => {
   const release = join(root, 'release')
   mkdirSync(release)
-  const suffixes = ['x64.exe', 'android.apk', 'hub-linux-x64.tar.gz', 'hub-linux-arm64.tar.gz']
+  const suffixes = ['x64.exe', 'x64-offline.exe', 'android.apk', 'hub-linux-x64.tar.gz', 'hub-linux-arm64.tar.gz']
   const files = (version: string) => [...suffixes.map((suffix) => `QingCode-Next-${version}-${suffix}`), `SHA256SUMS-${version}.txt`]
     .map((name) => join(release, name))
   for (const beta of [1, 2, 3]) {
@@ -202,4 +207,27 @@ test('清理本机旧版本时一并移除 Hub 部署包', () => {
   expect(pruneReleaseVersions(release)).toEqual(['0.0.7-beta.1'])
   expect(files('0.0.7-beta.1').some((file) => existsSync(file))).toBe(false)
   expect(files('0.0.7-beta.2').every((file) => existsSync(file))).toBe(true)
+})
+
+test('只有离线版携带压缩运行时，标准版下载同一版本且共享远端缓存', async () => {
+  const target = { os: 'Linux', arch: 'x86_64', home: '/home/test', nodePath: '', nodeVersion: '', sha256sumPath: 'sha256sum' }
+  const online = await findRuntimeCandidate(join(root, 'standard'), target)
+  vi.stubEnv('QINGCODE_PACKAGE_VARIANT', 'offline')
+  const config = packageConfig({ projectDir }, 'stable')
+  expect(config.extraMetadata.qnPackageVariant).toBe('offline')
+  expect(config.artifactName).toBe('QingCode-Next-${version}-${arch}-offline.${ext}')
+  expect(config.mac.artifactName).toBe('QingCode-Next-${version}-macos-${arch}-offline.${ext}')
+  const resources = join(root, 'offline')
+  await config.afterPack({ appOutDir: root, packager: { getResourcesDir: () => resources, appInfo: { version: '0.0.5' } } })
+  const offline = await findRuntimeCandidate(resources, target)
+  expect(offline).toMatchObject({ version: online?.version, sha256: online?.sha256 })
+  expect(offline?.url).toBeUndefined()
+  expect(offline?.file).toMatch(/linux-x64\.gz$/)
+  expect(existsSync(join(resources, 'node-runtime', 'LICENSE'))).toBe(true)
+  expect(online?.url).toContain(`node-${offline?.version}-linux-x64.tar.gz`)
+}, 20000)
+
+test('拒绝无效的打包类型', () => {
+  vi.stubEnv('QINGCODE_PACKAGE_VARIANT', 'typo')
+  expect(() => packageConfig({ projectDir })).toThrow('只支持 standard 或 offline')
 })

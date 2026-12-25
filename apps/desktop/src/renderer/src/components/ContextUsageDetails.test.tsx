@@ -45,3 +45,17 @@ it('Claude 对话显示占用构成，用量更新后重读，换对话时不沿
   await render(thread('c'), 'codex')
   expect(request).toHaveBeenCalledTimes(3)
 })
+
+it('Codex 的最近用量构成、命中率和对话累计用量在同一面板展示', async () => {
+  const view = { ...thread('c'), tokenUsage: {
+    modelContextWindow: 10000,
+    last: { totalTokens: 1000, inputTokens: 800, cachedInputTokens: 600, outputTokens: 200 },
+    total: { totalTokens: 6000, inputTokens: 5000, cachedInputTokens: 3000, outputTokens: 1000 },
+  } }
+  await act(() => root.render(<ContextUsageDetails agent="codex" thread={view} />))
+  expect(host.querySelector('[aria-label="最近上报用量构成"]')?.textContent).toContain('缓存读取0.60 k60%')
+  expect(host.textContent).toContain('缓存命中率75.0%')
+  expect(host.textContent).toContain('对话累计用量6,000 tokens')
+  expect(host.textContent).toContain('缓存命中率60.0%')
+  expect(host.textContent).not.toContain('估算费用')
+})

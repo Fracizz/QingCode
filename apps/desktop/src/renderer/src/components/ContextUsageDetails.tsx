@@ -78,8 +78,9 @@ export function ContextCompactAction({ blocked, willQueue, compacting, onConfirm
 }
 
 export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSource) {
-  const breakdown = useContextBreakdown(AGENT_CAPABILITIES[agent].contextBreakdown && !terminal ? rpc : undefined, thread?.id, thread?.tokenUsage)
-  const { overview, recent, session, tools } = contextUsageDetails(terminal ? terminal.tokenUsage : thread?.tokenUsage, agent, thread, terminal)
+  const sdkBreakdown = useContextBreakdown(AGENT_CAPABILITIES[agent].contextBreakdown && !terminal ? rpc : undefined, thread?.id, thread?.tokenUsage)
+  const { overview, recent, session, tools, loadedTools, composition } = contextUsageDetails(terminal ? terminal.tokenUsage : thread?.tokenUsage, agent, thread, terminal)
+  const breakdown = sdkBreakdown ?? composition
   const percent = overview?.percent ?? 0
   return (
     <div className="space-y-2.5 text-ui-sm leading-[1.35]">
@@ -113,7 +114,7 @@ export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSourc
         <section className="space-y-1" key={usage.title}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h3 className="font-medium">{usage.title}</h3>
-            <span className="text-ui-xs tabular-nums text-qn-muted">{usage.tokens === null ? 'tokens' : `${formatTokenCount(usage.tokens)} tokens`}</span>
+            {usage.tokens !== null && <span className="text-ui-xs tabular-nums text-qn-muted">{formatTokenCount(usage.tokens)} tokens</span>}
           </div>
           {usage.rows.length > 0 && (
             <dl className="space-y-0.5">
@@ -125,7 +126,10 @@ export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSourc
               ))}
             </dl>
           )}
-          {'estimatedCost' in usage && typeof usage.estimatedCost === 'string' && (
+          {usage.cacheRate && <p className="flex justify-between text-ui-xs tabular-nums text-qn-muted">
+            <span>{t('缓存命中率')}</span><span>{usage.cacheRate}</span>
+          </p>}
+          {usage.estimatedCost && (
             <p className="text-ui-xs text-qn-muted">{t('估算费用 {cost}', { cost: usage.estimatedCost })}</p>
           )}
         </section>
@@ -146,7 +150,10 @@ export function ContextUsageDetails({ thread, agent, terminal, rpc }: UsageSourc
           </dl>
         </section>
       )}
-      {!overview && !breakdown && !recent && !session && !tools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
+      {loadedTools !== null && <p className="flex justify-between text-ui-xs tabular-nums text-qn-muted">
+        <span>{t('已加载记录中的工具调用')}</span><span>{formatTokenCount(loadedTools)}</span>
+      </p>}
+      {!overview && !breakdown && !recent && !session && !tools && !loadedTools && <p className="text-ui-sm text-qn-muted">{t('尚无用量数据')}</p>}
     </div>
   )
 }

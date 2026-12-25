@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { getPath: mocks.getPath, getVersion: () => '0.0.3', isPackaged: true, quit: mocks.quit },
+  app: { getPath: mocks.getPath, getAppPath: mocks.getPath, getVersion: () => '0.0.3', isPackaged: true, quit: mocks.quit },
   ipcMain: { handle: mocks.handle },
   net: { request: mocks.request },
 }))
@@ -27,6 +27,7 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   Object.defineProperty(process, 'platform', { value: 'win32' })
   mocks.getPath.mockReturnValue(directory)
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ qnPackageVariant: 'standard' }))
   const version = '0.0.4'
   const name = `QingCode-Next-${version}-x64.exe`
   const payload = Buffer.from('matching installer')
@@ -110,7 +111,7 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
   }
 })
 
-it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', async () => {
+it('离线版按顺序合并 Gitee 离线安装包分片，校验不通过时无法安装', async () => {
   vi.resetModules()
   vi.clearAllMocks()
   vi.stubGlobal('__QN_GITEE_RELEASE_REPOSITORY__', 'qingcode/next')
@@ -119,9 +120,10 @@ it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', asy
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   Object.defineProperty(process, 'platform', { value: 'win32' })
   mocks.getPath.mockReturnValue(directory)
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ qnPackageVariant: 'offline' }))
 
   const version = '0.0.4'
-  const name = `QingCode-Next-${version}-x64.exe`
+  const name = `QingCode-Next-${version}-x64-offline.exe`
   const base = `https://gitee.com/qingcode/next/releases/download/next-v${version}/`
   const first = Buffer.from('installer ')
   const second = Buffer.from('content')

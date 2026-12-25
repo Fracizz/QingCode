@@ -707,6 +707,17 @@ describe('手机网关 HTTPS 集成', () => {
     expect(allowedInner.status).toBe(200)
     expect(lastServerReq).toMatchObject({ targetId: 'local', method: 'ping' })
 
+    const activity = { targetId: 'local', method: 'codex.status', params: { chatActivity: 'all' } }
+    await requestJson('/rpc', 'POST', { method: 'server.req', params: activity }, token)
+    expect(lastServerReq).toMatchObject({ params: { chatActivity: 'structured' } })
+    gateway?.setTerminalEnabled(true)
+    try {
+      await requestJson('/rpc', 'POST', { method: 'server.req', params: activity }, token)
+      expect(lastServerReq).toMatchObject(activity)
+    } finally {
+      gateway?.setTerminalEnabled(false)
+    }
+
     const agentRpc = await requestJson(
       '/rpc',
       'POST',

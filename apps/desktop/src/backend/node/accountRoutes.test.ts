@@ -23,7 +23,8 @@ beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'qn-account-routes-'))
   const routes = new AccountRoutes({
     accountPublicKey: account.publicKey, memberId: newAccountMemberId(), name: 'node', fingerprint: 'a'.repeat(64),
-    devices: new DeviceStore(join(root, 'devices.json')), statements: [], lan: () => [], links: async () => [],
+    devices: new DeviceStore(join(root, 'devices.json')), statements: [], lan: () => [],
+    links: async () => [{ memberId: 'connected', via: 'lan', chatActive: true }],
     merge: async (statements) => statements, grant: async () => 'grant', enroll: async (request) => ({ request }),
     disconnect() {}, now: () => now,
   })
@@ -74,7 +75,12 @@ it('账户密钥只转交名单里的电脑领取，成员按令牌认定', asyn
   const desktop = await login('desktop')
   expect(await post('/account/key', { memberId: 'other' }, desktop.token))
     .toEqual({ status: 200, body: { request: { kind: 'key', memberId: desktop.id } } })
-  expect((await post('/account/key', {}, (await login('phone')).token)).status).toBe(403)
+  expect((await post('/account/roster', { statements: [] }, desktop.token)).body.links)
+    .toEqual([{ memberId: 'connected', via: 'lan', chatActive: true }])
+  const phone = await login('phone')
+  expect((await post('/account/key', {}, phone.token)).status).toBe(403)
+  expect((await post('/account/roster', { statements: [] }, phone.token)).body.links)
+    .toEqual([{ memberId: 'connected', via: 'lan' }])
   expect((await post('/account/key', {}, (await post('/account/login', await signedLogin())).body.token)).status).toBe(403)
   expect((await post('/account/key', {})).status).toBe(401)
 })

@@ -193,3 +193,4 @@ export {
 export * from './imageTitle'
 export type * from './terminalTranscript'
 export * from './account'
+export { TOKEN_SPEED_METHOD, type TokenSpeed } from './tokenSpeed'

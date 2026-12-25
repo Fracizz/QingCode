@@ -38,6 +38,8 @@ export type NodeServiceOptions = {
   send(clientId: number, name: string, payload: unknown): boolean
   /** 经节点转接的直连会话所属成员。 */
   directMembers?(): string[]
+  /** 供未直连这台机器的电脑刷新关系图，只传目标忙闲。 */
+  chatActive?(): boolean
   /** 关闭经节点转接的直连会话。 */
   closeSessions(match: (memberId: string) => boolean, reason: string): void
   autostartHost?: AutostartHost
@@ -366,8 +368,10 @@ export class NodeService {
       case 'enroll':
         if (request.params.request.kind === 'key') this.requireDesktop(request.params.request.memberId)
         return this.forwardEnroll(request.params.request)
-      case 'links':
-        return { links: this.links() }
+      case 'links': {
+        const links = this.links()
+        return { links: this.options.chatActive?.() ? links.map((link) => ({ ...link, chatActive: true })) : links }
+      }
       default:
         throw new NodeError('method', '未知请求')
     }

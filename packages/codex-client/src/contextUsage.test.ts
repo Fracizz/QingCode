@@ -46,8 +46,48 @@ describe('会话用量明细', () => {
     const last = { totalTokens: 1700, inputTokens: 1500, cachedInputTokens: 800, outputTokens: 200, reasoningOutputTokens: 120 }
     const { overview, recent } = contextUsageDetails({ last, modelContextWindow: 2000 }, 'codex')
     expect(overview?.stats.map(({ count }) => count)).toEqual([1700, 300, 2000])
-    expect(recent?.tokens).toBeNull()
+    expect(recent?.tokens).toBe(1700)
     expect(recent?.rows.map(({ count, included }) => [count, included])).toEqual([[1500, false], [800, true], [200, false], [120, true]])
+  })
+
+  it('Codex 的累计值独立于窗口，构成不重复计算缓存和推理', () => {
+    const last = { totalTokens: 200, inputTokens: 160, cachedInputTokens: 100, cacheWriteInputTokens: 20,
+      outputTokens: 40, reasoningOutputTokens: 10 }
+    const total = { totalTokens: 1200, inputTokens: 1000, cachedInputTokens: 900, outputTokens: 200 }
+    const details = contextUsageDetails({ last, total, modelContextWindow: 1000 }, 'codex')
+    expect(details.overview?.percent).toBe(20)
+    expect(details.recent?.cacheRate).toBe('62.5%')
+    expect(details.session).toMatchObject({ tokens: 1200, cacheRate: '90.0%', estimatedCost: null })
+    expect(details.composition?.used.map(({ id, tokens, percent }) => [id, tokens, percent])).toEqual([
+      ['cached', 100, 50], ['input', 40, 20], ['output', 30, 15], ['write', 20, 10], ['reasoning', 10, 5],
+    ])
+  })
+
+  it('零输入、缺字段和不一致计数不产生虚假的命中率或构成', () => {
+    for (const inputTokens of [undefined, 0, 40]) {
+      const last = { inputTokens, cachedInputTokens: 50, outputTokens: 10, totalTokens: 50 }
+      const details = contextUsageDetails({ last }, 'codex')
+      expect(details.recent?.cacheRate).toBeNull()
+      expect(details.composition).toBeNull()
+    }
+    const last = { inputTokens: 40, cachedInputTokens: 0, outputTokens: 10, totalTokens: 55 }
+    const details = contextUsageDetails({ last }, 'codex')
+    expect(details.recent?.cacheRate).toBe('0.0%')
+    expect(details.composition).toBeNull()
+  })
+
+  it.each(['claude', 'pi'] as const)('%s 不把单轮统计当作对话累计', (agent) => {
+    const total = { totalTokens: 500, inputTokens: 450, outputTokens: 50 }
+    const last = { totalTokens: 200, inputTokens: 150, outputTokens: 50 }
+    const report = { last, total, modelContextWindow: 1000, estimated: true }
+    expect(contextUsageDetails(report, agent).session).toBeNull()
+    const sessionUsage = { totalTokens: 800, inputTokens: 700, outputTokens: 100, estimatedCostUsd: 0.13 }
+    const details = contextUsageDetails({ ...report, sessionUsage }, agent)
+    expect(details.overview?.used).toBe(200)
+    expect(details.recent?.tokens).toBe(agent === 'pi' ? 500 : 200)
+    expect(details.composition?.used[0]?.percent).toBe(agent === 'pi' ? 90 : 75)
+    expect(details.session?.tokens).toBe(800)
+    expect(details.session?.estimatedCost).toContain('0.13')
   })
 
   it('超过窗口时剩余为 0，缺窗口时仍显示 Claude 上报的用量', () => {
@@ -83,6 +123,7 @@ describe('会话用量明细', () => {
       { id: 'live', startedAtMs: null, durationMs: null, itemIds: items.slice(1).map(({ id }) => id) },
       { id: 'latest-history', startedAtMs: null, durationMs: null, itemIds: ['shell'] },
     ] }
+    expect(contextUsageDetails(null, agent, thread).loadedTools).toBe(4)
     expect(contextUsageDetails(null, agent, thread).tools).toEqual({
       title: '本轮工具调用', total: 3, rows: [{ label: 'read', count: 2 }, { label: '子代理', count: 1 }],
     })

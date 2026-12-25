@@ -5,9 +5,9 @@ import { createWriteStream, type WriteStream } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { promisify } from 'node:util'
 import { expect, it, vi } from 'vitest'
-import { sshNodeInstallCommand } from '../shared/sshNodeInstall'
 import { buildProbeCommand, buildWindowsFallbackProbeCommand, SSH_NODE_RUNTIME_DIR } from './remoteCommands'
 import { installSshNode, selectNodeRelease } from './sshNodeInstall'
 import { connectSshTarget, testSshTarget } from './sshTarget'
@@ -155,17 +155,12 @@ it.each([
 })
 
 it.each([
-  { os: 'Linux', install: 'nvm install --lts && node -v' },
-  { os: 'Windows', install: 'winget install --id OpenJS.NodeJS.LTS --exact' },
-])('$os 缺少可用运行时时，试连和正式连接都给出同一条安装命令', async ({ os, install }) => {
+  { os: 'Linux' },
+  { os: 'Windows' },
+])('$os 无内置包时试连只提示自动准备，不安装、不下载', async ({ os }) => {
   home = await mkdtemp(join(tmpdir(), 'qn-ssh-node-hint-'))
   windowsWithoutNode = os === 'Windows'
   try {
-    const server = join(home, 'server')
-    const script = 'server fixture'
-    await mkdir(server)
-    await writeFile(join(server, 'qn-server.cjs'), script)
-    await writeFile(join(server, 'qn-server.json'), JSON.stringify({ version: '1', sha256: sha(script) }))
     const context = {
       resourcesPath: home, userData: home, appVersion: '1',
       target: { id: 't', kind: 'ssh', name: 'test', host: 'host', port: 22, username: 'u', auth: { kind: 'password' } },
@@ -173,12 +168,13 @@ it.each([
       hooks: { onState: vi.fn(), onClose: vi.fn(), onEvent: vi.fn(), onCodexRecv: vi.fn() },
     } as const
     uploads.length = 0
-    const error = await testSshTarget(context).catch((cause: unknown) => cause)
-    expect(error).toBeInstanceOf(Error)
-    expect(sshNodeInstallCommand((error as Error).message)).toContain(install)
-    await expect(connectSshTarget(context)).rejects.toThrow((error as Error).message)
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    await expect(testSshTarget(context)).resolves.toMatchObject({ os, nodeVersion: `专用 ${os === 'Linux' ? 'v26.13.0' : 'v24.22.3'}（连接时自动准备）` })
+    expect(fetch).not.toHaveBeenCalled()
     expect(uploads).toEqual([])
   } finally {
+    vi.unstubAllGlobals()
     windowsWithoutNode = false
     await rm(home, { recursive: true, force: true })
   }
@@ -197,9 +193,12 @@ it.skipIf(process.platform !== 'linux').each(['node-runtime', 'server/node-runti
     try {
       await mkdir(runtime, { recursive: true })
       await mkdir(server, { recursive: true })
-      await writeFile(join(runtime, 'node'), node)
+      const gzip = layout === 'node-runtime'
+      const file = gzip ? 'node.gz' : 'node'
+      const bytes = gzip ? gzipSync(node) : Buffer.from(node)
+      await writeFile(join(runtime, file), bytes)
       await writeFile(join(runtime, 'manifest.json'), JSON.stringify({
-        version: process.version, targets: { 'linux-x64': { file: 'node', sha256: sha(node) } },
+        version: process.version, targets: { 'linux-x64': { file, sha256: sha(node), ...(gzip ? { archiveSha256: sha(bytes) } : {}) } },
       }))
       await writeFile(join(server, 'qn-server.cjs'), script)
       await writeFile(join(server, 'qn-server.json'), JSON.stringify({ version: '1', sha256: sha(script) }))
@@ -210,7 +209,7 @@ it.skipIf(process.platform !== 'linux').each(['node-runtime', 'server/node-runti
         hooks: { onState: vi.fn(), onClose: vi.fn(), onEvent: vi.fn(), onCodexRecv: vi.fn() },
       } as const
       uploads.length = 0
-      expect((await testSshTarget(context)).nodeVersion).toBe(`内置 ${process.version}（连接时推送）`)
+      expect((await testSshTarget(context)).nodeVersion).toBe(`专用 ${process.version}（连接时自动准备）`)
       expect(uploads).toEqual([])
       const first = await connectSshTarget(context)
       first.close()
@@ -220,7 +219,7 @@ it.skipIf(process.platform !== 'linux').each(['node-runtime', 'server/node-runti
       expect(remoteCommands).toHaveLength(5)
       expect(remoteCommands.filter((command) => command.includes('mkdir') && command.includes('sha256sum'))).toHaveLength(2)
       expect(handshake).toHaveBeenCalledTimes(2)
-      expect(uploads).toEqual([join(runtime, 'node'), expect.stringMatching(/qn-server\.cjs\.br$/)])
+      expect(uploads).toEqual([join(runtime, file), expect.stringMatching(/qn-server\.cjs\.br$/)])
     } finally {
       handshake.mockRestore()
       await rm(home, { recursive: true, force: true })

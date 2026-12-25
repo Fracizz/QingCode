@@ -1,17 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Readable, Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
-import type { ReadableStream } from 'node:stream/web'
 import type { SshNodeInstallPhase, TargetProbe } from '../shared/backendApi'
 import {
   buildMkdirCommand, buildRuntimeInstallCommand, buildShaCommand, parseRemoteSha,
-  posixQuote, powershellCommand, powershellLiteral, runtimeTargetKey, SSH_NODE_RUNTIME_DIR, windowsSftpPath,
+  posixQuote, powershellCommand, powershellLiteral, SSH_NODE_RUNTIME_DIR, windowsSftpPath,
   type RemoteProbe,
 } from './remoteCommands'
+import { downloadFile, request } from './sshNodeDownload'
+import { runtimePlatform } from './sshRuntimeAssets'
 import { probeRemote } from './sshDeployment'
 import { dialTarget, execChecked, uploadSshNodeFile } from './sshTransport'
 import type { SshTestContext } from './types'
@@ -19,20 +17,6 @@ import type { SshTestContext } from './types'
 const releaseUrl = 'https://nodejs.org/download/release'
 const ltsMajor = 24
 const transferTimeoutMs = 5 * 60_000
-const maxDownloadBytes = 128 * 1024 * 1024
-
-function downloadPlatform({ os, arch }: RemoteProbe): string | null {
-  if (os !== 'Windows') return runtimeTargetKey(os, arch)
-  switch (arch.toLowerCase()) {
-    case 'amd64':
-    case 'x64':
-      return 'win-x64'
-    case 'arm64':
-      return 'win-arm64'
-    default:
-      return null
-  }
-}
 
 export function selectNodeRelease(checksums: string, platform: string) {
   const entries = new Map<string, string>()
@@ -52,37 +36,6 @@ export function selectNodeRelease(checksums: string, platform: string) {
     if (sha256) return { version, file, sha256 }
   }
   throw new Error('Node.js 官网未提供适用于此主机的运行时')
-}
-
-async function request(url: string, signal: AbortSignal): Promise<Response> {
-  try {
-    const response = await fetch(url, { signal, redirect: 'error' })
-    if (response.ok) return response
-    await response.body?.cancel()
-  } catch {
-    signal.throwIfAborted()
-  }
-  throw new Error('无法从 Node.js 官网下载，请检查电脑的网络连接')
-}
-
-async function downloadFile(url: string, file: string, expectedHash: string, signal: AbortSignal): Promise<void> {
-  const response = await request(url, signal)
-  if (!response.body) throw new Error('Node.js 下载内容为空')
-  const hash = createHash('sha256')
-  let bytes = 0
-  const verify = new Transform({
-    transform(chunk: Buffer, _encoding, done) {
-      bytes += chunk.length
-      if (bytes > maxDownloadBytes) {
-        done(new Error('Node.js 下载文件超过大小限制'))
-        return
-      }
-      hash.update(chunk)
-      done(null, chunk)
-    },
-  })
-  await pipeline(Readable.fromWeb(response.body as ReadableStream<Uint8Array>), verify, createWriteStream(file, { mode: 0o600 }), { signal })
-  if (hash.digest('hex') !== expectedHash) throw new Error('Node.js 下载文件校验失败')
 }
 
 function remoteInstall(probe: RemoteProbe, platform: string, version: string) {
@@ -128,7 +81,7 @@ export async function installSshNode(
   try {
     const probe = await probeRemote(client, cancellation)
     if (probe.nodePath) return { os: probe.os, nodeVersion: probe.nodeVersion }
-    const platform = downloadPlatform(probe)
+    const platform = runtimePlatform(probe)
     if (!platform || !probe.home) throw new Error('此主机不支持通过 SSH 安装 Node.js，请手动安装')
 
     const signal = AbortSignal.any([cancellation, AbortSignal.timeout(transferTimeoutMs)])

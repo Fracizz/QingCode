@@ -548,6 +548,7 @@ export default {
   '{agent} {phase}…': '{agent} · {phase}…',
   '正在思考': 'Thinking',
   '正在回复': 'Replying',
+  '对话中': 'Chat active',
   '正在执行命令': 'Running a command',
   '正在修改文件': 'Editing files',
   '正在处理': 'Working',

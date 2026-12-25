@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
 import { mkdir, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -168,6 +168,8 @@ function launchInstaller(file: string): Promise<void> {
 
 export function registerAppUpdates(windowContents: () => WebContents | undefined, smoke: boolean) {
   const enabled = app.isPackaged && !smoke && process.platform === 'win32'
+  // 安装类型来自本次打包的 ASAR。覆盖安装后旧的运行时文件可能仍在磁盘上。
+  const offline = enabled && JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).qnPackageVariant === 'offline'
   const directory = join(app.getPath('userData'), 'app-updates')
   const cleaned = enabled ? rm(directory, { recursive: true, force: true }).catch(() => undefined) : Promise.resolve()
   let offer: AppUpdate | null = null
@@ -179,7 +181,7 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
   const check = () => {
     if (!enabled) return Promise.resolve(null)
     if (!currentCheck) {
-      currentCheck = findAppUpdate(app.getVersion(), 'windows', async (url) =>
+      currentCheck = findAppUpdate(app.getVersion(), offline ? 'windows-offline' : 'windows', async (url) =>
         JSON.parse(await readText(url, 8 * 1024 * 1024)),
       ).then((latest) => {
         offer = latest

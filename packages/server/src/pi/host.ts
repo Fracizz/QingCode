@@ -1070,6 +1070,7 @@ export class PiHost extends JsonRpcAgentHost {
       if (message?.role === 'user') this.onUserMessage(session, session.turnId, message)
     }
     const ctx = { threadId: session.meta.id, turnId: session.turnId, cwd: session.meta.cwd }
+    if (event.type === 'message_update' || event.type === 'message_end') this.turnTiming.meter(ctx)?.pi(event, performance.now())
     const mapped = mapPiEventSafe(event, ctx, session.state)
     session.state = mapped.state
     for (const note of mapped.notifications) this.notify(note)

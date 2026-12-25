@@ -34,7 +34,7 @@ jobs:
           printf 'number=%s\nbase=%s\nchannel=%s\n' "$version" "${version%%-beta.*}" "$channel" >> "$GITHUB_OUTPUT"
 
   package:
-    name: Package ${{ matrix.platform }}
+    name: Package ${{ matrix.platform }} (${{ matrix.variant }})
     needs: version
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -45,23 +45,47 @@ jobs:
           - platform: windows-x64
             runner: windows-2025
             suffix: x64.exe
+            variant: standard
+          - platform: windows-x64
+            runner: windows-2025
+            suffix: x64-offline.exe
+            variant: offline
           - platform: android
             runner: windows-2025
             suffix: android.apk
+            variant: standard
           - platform: linux-x64
             runner: ubuntu-24.04
             suffix: linux-x64.tar.gz
+            variant: standard
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            suffix: linux-x64-offline.tar.gz
+            variant: offline
           - platform: macos-arm64
             runner: macos-26
             suffix: macos-arm64.dmg
             arch: arm64
+            variant: standard
+          - platform: macos-arm64
+            runner: macos-26
+            suffix: macos-arm64-offline.dmg
+            arch: arm64
+            variant: offline
           - platform: macos-x64
             runner: macos-15-intel
             suffix: macos-x64.dmg
             arch: x64
+            variant: standard
+          - platform: macos-x64
+            runner: macos-15-intel
+            suffix: macos-x64-offline.dmg
+            arch: x64
+            variant: offline
     env:
       QN_VERSION: ${{ needs.version.outputs.number }}
       QN_ARTIFACT: QingCode-Next-${{ needs.version.outputs.number }}-${{ matrix.suffix }}
+      QINGCODE_PACKAGE_VARIANT: ${{ matrix.variant }}
       QINGCODE_PACKAGE_CHANNEL: ${{ needs.version.outputs.channel }}
       QINGCODE_PACKAGE_BASE_VERSION: ${{ needs.version.outputs.base }}
       QINGCODE_GITEE_RELEASE_REPOSITORY: ${{ vars.QINGCODE_GITEE_RELEASE_REPOSITORY }}
@@ -81,6 +105,8 @@ jobs:
         if: matrix.platform != 'android'
         shell: bash
         run: |
+          # 同一标签的两种桌面包使用相同的 Server 构建时间。
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           pnpm --filter @qn/desktop exec install-electron
           pnpm build
       - name: Build Windows NSIS installer
@@ -161,10 +187,28 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $keystore -Force -ErrorAction SilentlyContinue
           }
+      - name: Check the SSH runtime in the packaged desktop app
+        if: matrix.platform != 'android'
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) resources=apps/desktop/release/ci/win-unpacked/resources ;;
+            Linux) resources="apps/desktop/release/ci/${QN_ARTIFACT%.tar.gz}/resources" ;;
+            macOS) resources="$(find apps/desktop/release/ci -maxdepth 2 -name qingcode.app -type d -print)/Contents/Resources" ;;
+          esac
+          test -s "$resources/server/qn-server.cjs"
+          test ! -e "$resources/server/node-runtime/manifest.json"
+          if [[ "$QINGCODE_PACKAGE_VARIANT" == offline ]]; then
+            test -s "$resources/node-runtime/manifest.json"
+            test -s "$resources/node-runtime/LICENSE"
+            test -s "$resources"/node-runtime/node-*-linux-x64.gz
+          else
+            test ! -e "$resources/node-runtime"
+          fi
       - name: Upload package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: package-${{ matrix.platform }}
+          name: package-${{ matrix.platform }}-${{ matrix.variant }}
           path: apps/desktop/release/ci/${{ env.QN_ARTIFACT }}
           if-no-files-found: error
           compression-level: 0
@@ -223,7 +267,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           assets=()
-          for suffix in x64.exe android.apk linux-x64.tar.gz macos-arm64.dmg macos-x64.dmg hub-linux-x64.tar.gz hub-linux-arm64.tar.gz; do
+          for suffix in x64.exe x64-offline.exe android.apk linux-x64.tar.gz linux-x64-offline.tar.gz \
+              macos-arm64.dmg macos-arm64-offline.dmg macos-x64.dmg macos-x64-offline.dmg \
+              hub-linux-x64.tar.gz hub-linux-arm64.tar.gz; do
             asset="QingCode-Next-$QN_VERSION-$suffix"
             test -s "release-assets/$asset"
             assets+=("$asset")
@@ -249,6 +295,14 @@ jobs:
             } > "$stable_notes"
             notes="$stable_notes"
           fi
+          {
+            echo '默认下载标准版。文件名带 `-offline` 的桌面版额外内置 Linux x64（glibc）SSH 主机所需的 Node。'
+            echo
+            echo 'Choose the standard desktop download by default. The `-offline` build bundles Node for Linux x64 (glibc) SSH hosts.'
+            echo
+            cat "$notes"
+          } > "$RUNNER_TEMP/qingcode-release-notes.md"
+          notes="$RUNNER_TEMP/qingcode-release-notes.md"
           release_url=$(gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag \
             --title "QingCode Next $QN_VERSION" --notes-file "$notes" "${flags[@]}")
           printf '[QingCode Next %s](%s)\n' "$QN_VERSION" "$release_url" >> "$GITHUB_STEP_SUMMARY"

@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { expect, it, vi } from 'vitest'
 import { clearToasts, useToasts } from '../toast'
-import { FileActionsContext, isLongUserText, MessageItem, ToolGroup } from './MessageItem'
+import { FileActionsContext, isLongUserText, MessageItem, ToolGroup, WorkGroup } from './MessageItem'
 import { Markdown, SandboxImageLoaderContext } from './MessageMarkdown'
 
 const toggle = (summary: HTMLElement) => act(async () => {
@@ -868,6 +868,26 @@ it('回复里目录清单下的文件和嵌套路径都按该目录打开', asyn
     expect(actions.openFile.mock.calls).toEqual([
       [{ path: '/repo/docs/internal/reports/report.md' }], [{ path: '/repo/docs/internal/reports/assets/cli-flow.svg' }],
     ])
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('点按手机工作摘要查看输入估算，收起时只显示平均输出', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<WorkGroup onQuote={() => {}} work={{
+      kind: 'work', key: 'speed', durationMs: 5000, entries: [],
+      tokenSpeed: { firstMs: 1000, input: 1200, cached: 1000, output: 240, generationMs: 3000, samples: 1 },
+    }} />))
+    const summary = host.querySelector('summary')!
+    expect(summary.textContent).toContain('平均输出 ≈80.0 tok/s')
+    expect(host.textContent).not.toContain('首请求输入')
+    await toggle(summary)
+    expect(host.querySelector('dl')?.textContent).toContain('首请求输入吞吐量≈200.0 tok/s')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

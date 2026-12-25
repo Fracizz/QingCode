@@ -50,7 +50,7 @@ export type TurnEntry =
   | StoppedTurnEntry
   | TurnErrorEntry
   /** 已结束一轮的过程（思考、工具、中间说明）收成"工作了 4m 56s"，只露出最终回复。time 和 timeline 仅在步骤计时齐全时提供。 */
-  | { kind: 'work'; key: string; durationMs: number | null; time?: WorkTime; timeline?: WorkTimeline; entries: FlowEntry[]; reply?: { id: string; completedAtMs?: number } }
+  | { kind: 'work'; key: string; tokenSpeed?: TurnMeta['tokenSpeed']; durationMs: number | null; time?: WorkTime; timeline?: WorkTimeline; entries: FlowEntry[]; reply?: { id: string; completedAtMs?: number } }
 
 /** 分页起点落在最终回复时，让对应的工作摘要和回复一起显示。 */
 export function includeWorkSummary(
@@ -157,7 +157,14 @@ export function groupTurns(
 ): TurnEntry[] {
   // 多轮共用一个条目索引，避免长会话的每个折叠组都扫描整份历史。
   const turnsByItem = new Map<string, TurnMeta[]>()
+  const speeds = new Map<string, TurnMeta>()
+  const replies = turns?.some((turn) => turn.tokenSpeed && turn.outcome === 'completed')
+    ? new Set(items.filter((item) => item.kind === 'agent' && !item.streaming && item.text.trim()).map((item) => item.id)) : undefined
   for (const turn of turns ?? []) {
+    if (replies && turn.tokenSpeed && turn.outcome === 'completed') {
+      const reply = turn.itemIds.findLast((id) => replies.has(id))
+      if (reply) speeds.set(reply, turn)
+    }
     if (turn.durationMs === null) continue
     for (const id of turn.itemIds) {
       const matches = turnsByItem.get(id)
@@ -212,9 +219,17 @@ export function groupTurns(
       const range = estimated === null ? undefined : { startMs: turnSentAt!, endMs: completedAt! }
       setWorkTime(work, range && workTime(turnSteps, estimated, range), range && workTimeline(turnSteps, range))
     }
+    const measured = reply && speeds.get(reply.id)
+    const tokenSpeed = measured?.tokenSpeed
     if (live || !process.some((item) => isTool(item) && !isEmptyReasoning(item))) {
       // 后续只有正文时没有新的工作摘要，由前一段显示整轮耗时。仍在运行时先不显示。
       if (estimateDurationFromMessages && turnWork && rest.length) estimate(turnWork)
+      // 简单问答也可展开查看速度，原有中间消息仍保持可见。
+      if (!live && reply && measured && tokenSpeed && (tokenSpeed.output || tokenSpeed.input)) {
+        out.push(...groupFlow(process), { kind: 'work', key: `work-speed-${reply.id}`, durationMs: measured.durationMs,
+          entries: [], tokenSpeed, reply }, ...groupFlow(rest.slice(finalIndex)))
+        return
+      }
       out.push(...groupFlow(rest))
       return
     }
@@ -224,6 +239,7 @@ export function groupTurns(
       key: `work-${process[0]!.id}`,
       durationMs: turnDuration(matching),
       entries: groupFlow(process),
+      ...(tokenSpeed && { tokenSpeed }),
       ...(reply ? { reply } : {}),
     }
     if (work.durationMs !== null) {

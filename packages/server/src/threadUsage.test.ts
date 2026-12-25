@@ -38,6 +38,10 @@ describe('ThreadUsage', () => {
     expect(cache.history({ thread: { id: 't1' } })).toEqual({
       thread: { id: 't1', tokenUsage: { ...turnUsage, sessionUsage } },
     })
+    note({ sessionUsage: { totalTokens: 80 } })
+    expect(cache.history({ thread: { id: 't1' } })).toEqual({
+      thread: { id: 't1', tokenUsage: { ...turnUsage, sessionUsage: { totalTokens: 80 } } },
+    })
   })
 })
 

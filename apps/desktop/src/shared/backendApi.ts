@@ -277,7 +277,7 @@ export type AccountMachine = {
   autostartSupported?: boolean
   addedAt: number
   /** 正连着这台机器的成员，含本机。via 缺省表示线路未知 */
-  links: { memberId: string; via?: AccountLinkVia }[]
+  links: { memberId: string; via?: AccountLinkVia; chatActive?: boolean }[]
   /** 连接过之后才有 */
   projects?: AccountMachineProjects
   error?: string

@@ -1,5 +1,5 @@
 // 手机网关调用适配：把 §9.2 的 /rpc、/pair、/probe、/events 映射到 T12 原生桥方法。
-import { t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
+import { noteDeviceSend, t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
 import { normalizeFingerprint, parseLanEndpoint } from './link'
 import {
   getWindowNativePort,
@@ -285,6 +285,7 @@ export class GatewayClient implements Gateway {
     return withToken(conn, async (authed) => {
       const request: JsonRecord = { ...connectionParams(authed, endpoint), method, params }
       if (agent) request.agent = agent
+      noteDeviceSend(method, params, conn.id)
       const result =
         timeoutMs === undefined
           ? await this.native.call<unknown>('rpc', request)

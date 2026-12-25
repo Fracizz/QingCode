@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 const versionPattern = String.raw`\d+\.\d+\.\d+(?:-beta\.\d+)?`
 const versionName = new RegExp(`^${versionPattern}$`)
 const manifestName = new RegExp(String.raw`^SHA256SUMS-(${versionPattern})\.txt$`)
-const artifactSuffixes = ['x64.exe', 'android.apk', 'Android.apk', 'x64.zip', 'hub-linux-x64.tar.gz', 'hub-linux-arm64.tar.gz']
+const artifactSuffixes = ['x64.exe', 'x64-offline.exe', 'android.apk', 'Android.apk', 'x64.zip', 'hub-linux-x64.tar.gz', 'hub-linux-arm64.tar.gz']
 
 export function pruneReleaseVersions(releaseDir) {
   if (!lstatSync(releaseDir, { throwIfNoEntry: false })?.isDirectory()) return []

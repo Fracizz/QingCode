@@ -1,4 +1,4 @@
-import { parseAccountInvite, t } from '@qn/codex-client'
+import { parseAccountInvite, t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
 import { Check, ChevronDown, ChevronRight, Ellipsis, LogOut, Server, Smartphone, UserRound } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { joinAccount, leaveAccount } from '../account'
@@ -25,14 +25,54 @@ function useRoute(conn: Connection | undefined): 'direct' | 'hub' | null {
 const useConnecting = (id: string) => useApp((s) =>
   s.activeId === id && !s.eventsConnected && !s.eventsError && !s.needsRepair[id] && s.connectionStatus[id] !== 'offline')
 
-/** 从手机画到这台机器的连线。通往当前机器的一段点亮，经过的卡片画直线。 */
-function MachineWire({ state, passing, last }: { state: 'direct' | 'hub' | 'connecting' | 'online' | 'offline'; passing: 'direct' | 'hub' | 'connecting' | null; last: boolean }) {
+function useMachineFlow(conn: Connection, online: boolean): DeviceFlow {
+  const [activity, setActivity] = useState<{ conn: Connection; flow: DeviceFlow }>()
+  const removed = useAccount((s) => s.removed)
+  useEffect(() => {
+    if (!online || removed) return
+    return watchDeviceActivity(conn.id, (params) => getGateway().rpc(conn, 'server.req', {
+      targetId: 'local', method: 'codex.status', params,
+    }, undefined, 5000), document, (flow) => {
+      setActivity((prev) => prev?.conn === conn && prev.flow === flow ? prev : { conn, flow })
+    })
+  }, [conn, online, removed])
+  // 当前事件流可以立即反映轮次开始，也包括经配对电脑访问的 SSH 目标。
+  const running = useApp((s) => s.activeId === conn.id && gatewayAvailable(s) && Object.values(s.sessions)
+    .some((session) => session.opened && !session.linkInterrupted &&
+      Object.values(session.state.threads).some((thread) => thread.status === 'running')))
+  if (!online || removed) return 'idle'
+  const flow = activity?.conn === conn ? activity.flow : 'idle'
+  return flow === 'idle' && running ? 'reply' : flow
+}
+
+type LiveRoute = 'direct' | 'hub' | 'connecting'
+
+/** 整条动线从手机起笔。卡片换行改变高度后仍能沿主干连续流动。 */
+function MachineWire({ state, flow, passing, last }: {
+  state: LiveRoute | 'online' | 'offline'; flow: DeviceFlow; passing: LiveRoute | null; last: boolean
+}) {
+  const wire = useRef<HTMLSpanElement>(null)
+  const [start, setStart] = useState(0)
+  const animated = flow !== 'idle' || state === 'direct' || state === 'hub' || state === 'connecting'
+  useLayoutEffect(() => {
+    const line = wire.current
+    const card = line?.parentElement
+    const list = card?.parentElement
+    const phone = list?.querySelector<HTMLElement>('.qn-machines-root')
+    if (!animated || !line || !card || !list || !phone) return
+    const measure = () => setStart(phone.offsetTop + phone.offsetHeight - card.offsetTop - line.offsetTop)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [animated])
   return (
-    <span className="qn-wire" aria-hidden>
+    <span ref={wire} className="qn-wire" aria-hidden>
       {!last && <i className="qn-wire-trunk" />}
-      <svg width="28" height="46" data-state={state}>
+      <svg width="28" height="46" data-state={state} data-flow={animated ? flow : undefined}>
         <path d="M14 0V34Q14 44 24 44H28" />
-        <path d="M14 0V34Q14 44 24 44H28" className="qn-wire-flow" />
+        {animated && <path d={`M14 ${start}V34Q14 44 24 44H28`} className="qn-device-flow" />}
       </svg>
       {passing && <i className="qn-wire-trunk" data-state={passing} />}
     </span>
@@ -53,7 +93,7 @@ type MachineView = { tone: 'ok' | 'warn' | 'danger' | 'muted'; label: string; on
 
 /** 顶层机器卡片：只显示名称、状态和线路，点卡片进工作台，项目在那里查看。 */
 function MachineCard({ device, passing, last, onMenu }: {
-  device: Device; passing: 'direct' | 'hub' | 'connecting' | null; last: boolean; onMenu: (id: string) => void
+  device: Device; passing: LiveRoute | null; last: boolean; onMenu: (id: string) => void
 }) {
   const conn = useDeviceRoute(device)
   const paired = device.routes.find((item) => !item.accountNode)
@@ -73,9 +113,10 @@ function MachineCard({ device, passing, last, onMenu }: {
         : probe === 'online' ? { tone: 'ok', label: t('在线'), online: true }
           : probe === 'offline' || probe === 'mismatch' ? { tone: 'muted', label: t('离线'), online: false }
             : { tone: 'warn', label: t('检测中…'), online: false }
+  const flow = useMachineFlow(conn, view.online)
   return (
     <section className="qn-machine" aria-label={device.name}>
-      <MachineWire state={route ?? (connecting ? 'connecting' : view.online ? 'online' : 'offline')} passing={passing} last={last} />
+      <MachineWire state={route ?? (connecting ? 'connecting' : view.online ? 'online' : 'offline')} flow={flow} passing={passing} last={last} />
       <div className="qn-connection-card pr-3" data-current={current || undefined}>
         <button type="button" className="qn-row-trigger" onClick={() => void activate(conn.id, 'workspace')}>
           <span className="qn-connection-icon" aria-hidden><Server size={20} strokeWidth={1.75} /></span>
@@ -85,6 +126,7 @@ function MachineCard({ device, passing, last, onMenu }: {
               <Badge tone={view.tone}>{view.label}</Badge>
               {route && <span className="text-[11px] text-qn-muted">{route === 'hub' ? t('经 Hub') : t('直连')}</span>}
               {view.online && latency != null && <Latency ms={latency} />}
+              {flow !== 'idle' && <span className="text-[11px] text-qn-accent">{flow === 'send' ? t('发送中') : t('对话中')}</span>}
             </span>
           </span>
         </button>

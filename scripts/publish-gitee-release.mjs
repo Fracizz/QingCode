@@ -48,11 +48,15 @@ function verifyMirrorTag() {
 }
 
 async function main() {
-  const windows = join(directory, `QingCode-Next-${version}-x64.exe`)
+  const windowsFiles = [join(directory, `QingCode-Next-${version}-x64.exe`)]
   const android = join(directory, `QingCode-Next-${version}-android.apk`)
   const manifestFile = join(directory, `SHA256SUMS-${version}.txt`)
   const manifest = await readFile(manifestFile, 'utf8')
-  const [windowsSize, androidSize] = await Promise.all([verifyPackage(windows, manifest), verifyPackage(android, manifest)])
+  // 旧发行版只有标准版。新版清单列出的两个安装包都必须校验通过后才能开始上传。
+  const offline = `QingCode-Next-${version}-x64-offline.exe`
+  if (manifest.includes(offline)) windowsFiles.push(join(directory, offline))
+  const installers = await Promise.all(windowsFiles.map(async (file) => ({ file, size: await verifyPackage(file, manifest) })))
+  const androidSize = await verifyPackage(android, manifest)
   if (androidSize > attachmentLimit) throw new Error('Android APK exceeds the supported Gitee attachment size')
   const revision = verifyMirrorTag()
 
@@ -75,19 +79,21 @@ async function main() {
     const existing = await request(`${endpoint}?per_page=100`)
     if (!Array.isArray(existing)) throw new Error('Invalid Gitee attachment list')
     const files = []
-    const windowsName = basename(windows)
-    if (windowsSize <= attachmentLimit || existing.some((item) => item.name === windowsName)) files.push(windows)
-    else {
-      // 较小分片缩短出错时的重复上传量。重试时沿用已有第一片大小，避免混用不同分片。
-      const partBytes = existing.find((item) => item.name === `${windowsName}.part01`)?.size ??
-        Math.max(preferredPartBytes, Math.ceil(windowsSize / maxInstallerParts))
-      if (!Number.isSafeInteger(partBytes) || partBytes <= 0 || partBytes > attachmentLimit ||
-          Math.ceil(windowsSize / partBytes) > maxInstallerParts) throw new Error('Invalid Gitee installer split')
-      for (let start = 0, index = 1; start < windowsSize; start += partBytes, index++) {
-        const file = join(staging, `${windowsName}.part${String(index).padStart(2, '0')}`)
-        await pipeline(createReadStream(windows, { start, end: Math.min(start + partBytes, windowsSize) - 1 }),
-          createWriteStream(file, { flags: 'wx' }))
-        files.push(file)
+    for (const { file: windows, size: windowsSize } of installers) {
+      const windowsName = basename(windows)
+      if (windowsSize <= attachmentLimit || existing.some((item) => item.name === windowsName)) files.push(windows)
+      else {
+        // 较小分片缩短出错时的重复上传量。重试时沿用已有第一片大小，避免混用不同分片。
+        const partBytes = existing.find((item) => item.name === `${windowsName}.part01`)?.size ??
+          Math.max(preferredPartBytes, Math.ceil(windowsSize / maxInstallerParts))
+        if (!Number.isSafeInteger(partBytes) || partBytes <= 0 || partBytes > attachmentLimit ||
+            Math.ceil(windowsSize / partBytes) > maxInstallerParts) throw new Error('Invalid Gitee installer split')
+        for (let start = 0, index = 1; start < windowsSize; start += partBytes, index++) {
+          const file = join(staging, `${windowsName}.part${String(index).padStart(2, '0')}`)
+          await pipeline(createReadStream(windows, { start, end: Math.min(start + partBytes, windowsSize) - 1 }),
+            createWriteStream(file, { flags: 'wx' }))
+          files.push(file)
+        }
       }
     }
     // 最后上传清单。即使上传中止，客户端也只会提供已具备整包校验依据的 Windows 更新。

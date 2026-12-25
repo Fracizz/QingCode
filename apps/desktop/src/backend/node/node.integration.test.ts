@@ -136,6 +136,7 @@ function startNode(bundle: string, stateDir: string) {
     async rpc<T = unknown>(method: string, params?: unknown): Promise<T> {
       return await ipc!.request(method, params, 20_000) as T
     },
+    send(msg: object) { ipc!.send({ t: 'codex.send', msg }) },
     async stop() {
       if (!child || child.exitCode !== null || child.signalCode) return
       const done = once(child, 'exit')
@@ -258,9 +259,28 @@ it.runIf(executable)('两个节点独立接受账户成员登录、直连、撤�
       expect(await rpc(endpoint, login.token, 'server.req', { targetId: 'local', method: 'ping', params: {} }))
         .toHaveProperty('serverVersion')
       expect(await rpc(endpoint, login.token, 'mobile.agents')).toHaveProperty('terminalEnabled', false)
+      expect(await rpc(endpoint, login.token, 'server.req', {
+        targetId: 'local', method: 'codex.status', params: { chatActivity: 'all' },
+      })).toMatchObject({ chatActive: false, activeTurns: 0, running: false })
     }
     const events = watch(await open(lanA, '/events', undefined, loginA.token))
     await events.contains('ping')
+    // 手机只打开 A 的事件流。两台机器上的模拟 Agent 同时运行时，B 也必须可见。
+    const codexPath = JSON.stringify([process.execPath, join(process.cwd(), 'packages/server/test/fake-codex.mjs')])
+    for (const node of [a, b]) {
+      await node.rpc('codex.open', { codexPath })
+      node.send({ id: 7, method: 'thread/start', params: { cwd: root } })
+    }
+    const activity = (endpoint: Endpoint, token: string) => rpc<{ chatActive: boolean }>(endpoint, token,
+      'server.req', { targetId: 'local', method: 'codex.status', params: { chatActivity: 'all' } }).then((s) => s.chatActive)
+    const check = (expected: boolean[]) => vi.waitFor(async () => {
+      expect(await Promise.all([activity(lanA, loginA.token), activity(lanB, loginB.token)])).toEqual(expected)
+    }, { timeout: 5000 })
+    await check([true, true])
+    a.send({ id: 'approval-1', result: { decision: 'decline' } })
+    await check([false, true])
+    b.send({ id: 'approval-1', result: { decision: 'decline' } })
+    await check([false, false])
     await rpc(lanA, loginA.token, 'server.req', { targetId: 'local', method: 'thread.unread.set', params: { threadId: 'thread-mesh', unread: true } })
     await events.contains('thread-mesh')
     expect(await a.rpc('node.status')).toMatchObject({ links: [{ memberId: phone.memberId, via: 'lan' }] })

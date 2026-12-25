@@ -192,11 +192,14 @@ export class AccountRoutes {
   }
 
   private async roster(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!await this.authenticate(req, res)) return
+    const memberId = await this.authenticate(req, res)
+    if (!memberId) return
     const incoming = parseAccountStatements((await this.body(req, ROSTER_BODY)).statements)
     if (!incoming) throw invalid()
     await this.absorb(incoming)
-    const links = await this.options.links().catch(() => undefined)
+    const desktop = this.current.roster.members.some((member) => member.id === memberId && member.kind === 'desktop')
+    const report = await this.options.links().catch(() => undefined)
+    const links = desktop ? report : report?.map(({ chatActive: _active, ...link }) => link)
     sendJson(res, 200, {
       statements: this.current.statements, lan: this.options.lan(), ...(links ? { links } : {}),
     } satisfies AccountRosterResult)

@@ -32,7 +32,8 @@ def run(command, *, capture=False):
 def build_remote(args, branch, commit, transfer):
     channel = "stable" if args.stable else "beta"
     remote = {"BRANCH": branch, "COMMIT": commit, "TARGET": args.target,
-              "CHANNEL": channel, "BASE_VERSION": args.base_version or "", "TRANSFER": transfer}
+              "CHANNEL": channel, "VARIANT": "offline" if args.offline else "standard",
+              "BASE_VERSION": args.base_version or "", "TRANSFER": transfer}
     repository = os.environ.get("QINGCODE_GITEE_RELEASE_REPOSITORY", "").strip()
     if repository:
         if not re.fullmatch(r"[A-Za-z0-9_][\w.-]*/[A-Za-z0-9_][\w.-]*", repository, re.ASCII):
@@ -96,12 +97,13 @@ def store_artifacts(staged, release, version, names):
         raise
 
 
-def retrieve(version, target, transfer, commit):
+def retrieve(version, target, transfer, commit, offline=False):
     release = ROOT / "release"
     release.mkdir(parents=True, exist_ok=True)
     names = []
     if target != "android":
-        names.append(f"QingCode-Next-{version}-x64.exe")
+        suffix = "-offline" if offline else ""
+        names.append(f"QingCode-Next-{version}-x64{suffix}.exe")
     if target != "desktop":
         names.append(f"QingCode-Next-{version}-android.apk")
     with tempfile.TemporaryDirectory(prefix=".qn-package-", dir=release) as work:
@@ -133,10 +135,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", choices=("all", "desktop", "android"), default="all",
                         help="构建目标，默认 all（Windows、Android 和 Hub 部署包）")
+    parser.add_argument("--offline", action="store_true", help="桌面版附带 Linux x64 glibc 远端专用 Node，默认标准版")
     parser.add_argument("--stable", action="store_true", help="打正式版，默认 beta（BT）")
     parser.add_argument("--base-version", help="指定基础版本 X.Y.Z，默认沿用归档中的基础版本")
     parser.add_argument("--remote-only", action="store_true", help="仅保留构建机产物，默认取回本机。不含 Hub 部署包")
     args = parser.parse_args()
+    if args.offline and args.target == "android":
+        parser.error("--offline 仅适用于 desktop 或 all")
     if args.base_version and not re.fullmatch(BASE_VERSION, args.base_version):
         parser.error("--base-version 必须为 X.Y.Z")
     if args.target == "all" and not args.remote_only and not shutil.which("go"):
@@ -150,7 +155,7 @@ def main():
         if args.remote_only:
             print(f"{version} 已保存在构建机 {TRANSFER_WORKSPACE}{transfer}")
         else:
-            retrieve(version, args.target, transfer, commit)
+            retrieve(version, args.target, transfer, commit, args.offline)
         if args.stable:
             print("插件下载清单：https://github.com/Fracizz/QingCode/blob/next/docs/plugin-downloads.md")
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:

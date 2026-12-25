@@ -1,6 +1,7 @@
 import type { ServerNotification } from './codex-types'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
 import { t } from '../../protocol/src/i18n'
+import { TOKEN_SPEED_METHOD } from '../../protocol/src/tokenSpeed'
 import { parseBackgroundTasks } from './agentControls'
 import { resolveServerRequest } from './conversationApprovals'
 import {
@@ -248,6 +249,12 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       const threadId = threadIdFrom(params)
       const beforeTurnId = idValue(params.beforeTurnId)
       return beforeTurnId ? truncateThreadHistory(s, threadId, beforeTurnId, idValue(params.beforeItemId)) : s
+    }
+    case TOKEN_SPEED_METHOD: {
+      const id = threadIdFrom(params)
+      const turnId = turnIdFrom(params)
+      if (!id || !turnId || ownThread(s, id)?.activeTurnId !== turnId) return s
+      return withThread(s, id, (thread) => upsertTurnMeta(thread, turnId, { record: { tokenSpeed: params.tokenSpeed } }))
     }
     case 'turn/started': {
       const id = threadIdFrom(params)

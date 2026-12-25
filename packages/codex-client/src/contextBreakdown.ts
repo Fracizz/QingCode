@@ -5,13 +5,15 @@ import { basename, dirname } from './fileLocations'
 type ContextPart = { name: string; tokens: number }
 export type ContextCategory = ContextPart & {
   id: string
-  /** 占上下文的比例，相对窗口上限。 */
+  /** 内容分类相对窗口上限，Token 分类相对最近上报的总数。 */
   percent: number
   /** 占用最多的几项，例如各个 MCP 服务或记忆文件。label 用于显示，name 是完整名称。 */
   details: (ContextPart & { label: string })[]
 }
 export type ContextBreakdown = {
-  /** 已占用窗口的分类，从多到少。 */
+  /** 按 Token 分项展示时，标题说明统计范围，与 SDK 的窗口构成区分。 */
+  usageTitle?: string
+  /** 从多到少排列。 */
   used: ContextCategory[]
   /** 自动压缩前预留、不能用于对话的部分。 */
   reserved: number

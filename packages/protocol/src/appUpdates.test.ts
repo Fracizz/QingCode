@@ -5,7 +5,7 @@ const repo = 'Fracizz/QingCode'
 const github = `https://api.github.com/repos/${repo}/releases?per_page=100`
 const gitee = 'https://gitee.com/api/v5/repos/qingcode/next/releases'
 const hash = 'ab'.repeat(32)
-const platformAsset = (version: string, platform: 'x64.exe' | 'android.apk') => ({
+const platformAsset = (version: string, platform: 'x64.exe' | 'x64-offline.exe' | 'android.apk') => ({
   name: `QingCode-Next-${version}-${platform}`,
   browser_download_url: `https://github.com/${repo}/releases/download/next-v${version}/QingCode-Next-${version}-${platform}`,
   digest: `sha256:${hash}`,
@@ -108,4 +108,15 @@ it('升级说明支持双语标题以及只有一种语言的现有发行版', (
   expect(parseUpdateNotes('## English\r\nChanges\r\n## 简体中文\r\n更新\r\n')).toEqual({ en: 'Changes', zh: '更新' })
   expect(parseUpdateNotes('更新内容')).toEqual({ zh: '更新内容' })
   expect(parseUpdateNotes('Changes')).toEqual({ en: 'Changes' })
+})
+
+it('同版本精确选择 Windows 安装类型，缺少对应安装包时不切换类型', async () => {
+  const version = '0.0.5'
+  const standard = platformAsset(version, 'x64.exe')
+  const offline = platformAsset(version, 'x64-offline.exe')
+  const read = async () => [release(version, offline, standard)]
+  expect((await findAppUpdate('0.0.4', 'windows', read, ''))?.assets[0]?.name).toBe(standard.name)
+  expect((await findAppUpdate('0.0.4', 'windows-offline', read, ''))?.assets[0]?.name).toBe(offline.name)
+  expect(await findAppUpdate('0.0.4', 'windows-offline', async () => [release(version, standard)], '')).toBeNull()
+  expect(await findAppUpdate('0.0.4', 'windows', async () => [release(version, offline)], '')).toBeNull()
 })

@@ -7,7 +7,7 @@ $transferRoot = Join-Path $archive '.qn-transfers'
 $desktopRelease = Join-Path $repo 'apps/desktop/release'
 $betaHistoryPath = Join-Path $archive '.qn-package-beta-history.json'
 $versionPattern = '\d+\.\d+\.\d+(?:-beta\.\d+)?'
-$artifactPattern = "^QingCode-Next-(?<version>$versionPattern)-(?:x64\.exe|android\.apk|x64\.zip)$"
+$artifactPattern = "^QingCode-Next-(?<version>$versionPattern)-(?:x64(?:-offline)?\.exe|android\.apk|x64\.zip)$"
 
 function Get-ArchivedPackages {
   Get-ChildItem -LiteralPath $archive -File | ForEach-Object {
@@ -108,6 +108,9 @@ $branch = $env:QN_PACKAGE_BRANCH
 $commit = $env:QN_PACKAGE_COMMIT
 $target = $env:QN_PACKAGE_TARGET
 $channel = $env:QN_PACKAGE_CHANNEL
+$variant = if ($env:QN_PACKAGE_VARIANT) { $env:QN_PACKAGE_VARIANT } else { 'standard' }
+if ($variant -notin @('standard', 'offline')) { throw 'Invalid desktop package variant' }
+$suffix = if ($variant -eq 'offline') { '-offline' } else { '' }
 $base = $env:QN_PACKAGE_BASE_VERSION
 if ($env:QN_PACKAGE_GITEE_REPOSITORY) {
   $env:QINGCODE_GITEE_RELEASE_REPOSITORY = $env:QN_PACKAGE_GITEE_REPOSITORY
@@ -128,7 +131,7 @@ $initializeBuild = {
 . $initializeBuild
 
 $buildPlatform = {
-  param($platform, $repo, $toolchain, $channel, $base, $version, $destination)
+  param($platform, $repo, $toolchain, $channel, $base, $version, $destination, $variant)
   $ErrorActionPreference = 'Stop'
   # 后台进程的默认代码页可能与 pnpm 的 UTF-8 输出不同。
   [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -137,6 +140,7 @@ $buildPlatform = {
 
   if ($platform -eq 'desktop') {
     $env:QINGCODE_PACKAGE_CHANNEL = $channel
+    $env:QINGCODE_PACKAGE_VARIANT = $variant
     $env:QINGCODE_PACKAGE_BASE_VERSION = $base
     Invoke-BuildStep { pnpm build }
     Invoke-BuildStep {
@@ -226,7 +230,7 @@ try {
     } while (Test-Path -LiteralPath (Join-Path $desktopRelease $version))
   }
   $artifacts = @{
-    desktop = "QingCode-Next-$version-x64.exe"
+    desktop = "QingCode-Next-$version-x64${suffix}.exe"
     android = "QingCode-Next-$version-android.apk"
   }
   $platforms = if ($target -eq 'all') { 'desktop', 'android' } else { $target }
@@ -246,7 +250,7 @@ try {
     foreach ($platform in $platforms) {
       $destination = Join-Path $transfer $artifacts[$platform]
       $jobs += Start-Job -Name $platform -InitializationScript $initializeBuild -ScriptBlock $buildPlatform `
-        -ArgumentList $platform, $repo, $toolchain, $channel, $base, $version, $destination
+        -ArgumentList $platform, $repo, $toolchain, $channel, $base, $version, $destination, $variant
     }
     Receive-Job -Job $jobs -Wait -ErrorAction Continue
     $failed = @($jobs | Where-Object State -ne 'Completed')

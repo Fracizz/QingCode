@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { minimumReleaseBase, releaseBase } from '../../../scripts/qn-release-version.mjs'
+import { prepareNodeRuntime } from './prepare-node-runtime.mjs'
 import { pruneReleaseVersions } from './release-retention.mjs'
 
 function readGitHubOrigin(projectDir) {
@@ -45,6 +46,9 @@ export default function packageConfig(
     throw new Error('QINGCODE_PACKAGE_CHANNEL 只支持 beta 或 stable')
   }
 
+  const variant = process.env.QINGCODE_PACKAGE_VARIANT ?? 'standard'
+  if (variant !== 'standard' && variant !== 'offline') throw new Error('QINGCODE_PACKAGE_VARIANT 只支持 standard 或 offline')
+  const suffix = variant === 'offline' ? '-offline' : ''
   const manifest = JSON.parse(readFileSync(join(projectDir, 'package.json'), 'utf8'))
   const match = /^(\d+\.\d+\.\d+)(?:-beta\.(\d+))?$/.exec(manifest.version)
   if (!match) throw new Error('桌面应用版本必须为 X.Y.Z 或 X.Y.Z-beta.N')
@@ -65,17 +69,22 @@ export default function packageConfig(
     : reserveBetaVersion(releaseDir, baseVersion, Math.max(now, previousBeta + 1))
   const repository = readGitHubOrigin(projectDir)
   return {
-    extraMetadata: { version },
+    extraMetadata: { version, qnPackageVariant: variant },
+    artifactName: 'QingCode-Next-${version}-${arch}' + suffix + '.${ext}',
+    mac: { artifactName: 'QingCode-Next-${version}-macos-${arch}' + suffix + '.${ext}' },
     directories: { output: join(outputRoot, version) },
     async afterPack({ appOutDir, packager }) {
       // 采用 Electron 最终写入安装包的版本，并在签名前生成每个包独立的 Server 产物。
       const { buildServerBundle } = await import('../../../packages/server/build.mjs')
-      await buildServerBundle(join(packager.getResourcesDir(appOutDir), 'server'), packager.appInfo.version)
+      // 在独立的打包目录中准备资源，标准版不会复制开发目录里遗留的 Node。
+      const resources = packager.getResourcesDir(appOutDir)
+      await buildServerBundle(join(resources, 'server'), packager.appInfo.version)
+      if (variant === 'offline') await prepareNodeRuntime(join(resources, 'node-runtime'))
     },
     afterAllArtifactBuild({ outDir, artifactPaths }) {
       // 只在仓库根的安装包出完后清理，Windows 构建机可以指定自己的中间目录。
       const directory = resolve(outDir)
-      const installer = join(directory, `QingCode-Next-${version}-x64.exe`)
+      const installer = join(directory, `QingCode-Next-${version}-x64${suffix}.exe`)
       if (dirname(directory) === releaseDir && artifactPaths.some((file) => resolve(file) === installer)) {
         for (const name of pruneReleaseVersions(releaseDir)) console.log(`已移除旧版本 ${name}`)
         if (channel === 'stable') {

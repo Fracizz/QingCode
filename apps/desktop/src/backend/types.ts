@@ -55,6 +55,7 @@ export interface SshTestContext {
 
 /** 经 SSH 执行远端 server 子命令（开启/关闭直连等）所需的信息。 */
 export interface SshRemoteContext extends SshTestContext {
+  userData: string
   onState?(detail: string): void
 }
 

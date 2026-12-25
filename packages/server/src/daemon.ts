@@ -56,6 +56,7 @@ import { SocketStream } from './socketStream'
 import { readSystemMetrics } from './systemMetrics'
 import { closeProcessScanner, createProcessSampler, defaultProcessSamplerDeps } from './processScan'
 import { checkHello } from './validation'
+import { extendDaemonPath, isPrivateRuntime } from './nodePath'
 import { isOlderBuild, type BuildInfo } from './versionOrder'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
@@ -342,7 +343,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   })
   let nextClientId = 1
   let shuttingDown = false
+  const chatActive = (includeTerminals: boolean) => Object.values(hosts).some((host) => host.activeTurns > 0)
+    || (includeTerminals && terminalManager().hasWorkingAgent)
   const node = new NodeService({
+    chatActive: () => chatActive(true),
     stateDir: paths.stateDir,
     customStateDir: paths.customStateDir,
     runDir: paths.runDir,
@@ -465,6 +469,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       return sendErr(session, id, 'forbidden', `qn 不允许调用 ${method}：只开放查询与界面提醒，命令请用 Agent 自己的工具执行`)
     }
     try {
+      // 私有运行时可能比用户安装的 nvm/fnm 更早启动。新建进程时补找用户目录，不重启已有会话。
+      if ((method === 'term.open' || method === 'run.start' || method === 'agent.probe' || method === 'codex.open') &&
+          isPrivateRuntime(process.execPath)) extendDaemonPath()
       if (method.startsWith('node.')) return sendOk(session, id, await node.handle(method, p, session))
       switch (method) {
         case 'ping':
@@ -707,6 +714,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const host = hosts[agent]
           return sendOk(session, id, {
             ...(agent === 'claude' && !session.claudeSdk && !host.activeTurns ? { running: false, activeTurns: 0 } : host.status()),
+            ...(p?.chatActivity ? { chatActive: chatActive(p.chatActivity === 'all') } : {}),
             ...(host instanceof CodexHost && host.backgroundTasksAvailable ? { backgroundTasks: true } : {}),
           })
         }

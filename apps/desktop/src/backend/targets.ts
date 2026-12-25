@@ -436,6 +436,7 @@ export class TargetManager {
   ): Promise<Array<Record<string, unknown>>> {
     const saved = await this.readSecret(target.id, this.options.userData)
     return this.runRemote({
+      userData: this.options.userData,
       target,
       credentials: { ...(saved ?? {}), ...credentials },
       gate: this.gate,

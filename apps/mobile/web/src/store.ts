@@ -542,7 +542,6 @@ export const useApp = create<AppState>((set, get, api) => {
   const targetLinkEpochs = new Map<string, number>()
   let desktopModelPrefs: Record<string, Record<string, ModelPrefs>> = {}
   const modelLoads = new Map<string, Promise<void>>()
-  const claudeCostPerTurn = new Map<string, number>()
   const completedTurns = new WeakMap<MobileCodexTransport, Set<string>>()
   const approvalFlights = new WeakMap<MobileCodexTransport, Map<RequestId, { threadId: string }>>()
   const archiveFlights = new Set<string>()
@@ -1253,7 +1252,6 @@ export const useApp = create<AppState>((set, get, api) => {
       session.transport.dispose()
     }
     agentSessions.clearOpening()
-    claudeCostPerTurn.clear()
     desktopConnection.clearReconnectTask()
     targetLinkEpochs.clear()
     quota.clear()
@@ -1519,11 +1517,8 @@ export const useApp = create<AppState>((set, get, api) => {
         const cost = isRecord(params?.tokenUsage) ? params.tokenUsage.estimatedCostUsd : null
         if (typeof threadId === 'string' && typeof turnId === 'string' && typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) {
           const costKey = JSON.stringify([targetId, threadId])
-          const turnKey = JSON.stringify([targetId, threadId, turnId])
-          const previous = claudeCostPerTurn.get(turnKey) ?? 0
-          claudeCostPerTurn.set(turnKey, cost)
           set((state) => ({
-            claudeCosts: { ...state.claudeCosts, [costKey]: (state.claudeCosts[costKey] ?? 0) + cost - previous },
+            claudeCosts: { ...state.claudeCosts, [costKey]: cost },
           }))
         }
       }

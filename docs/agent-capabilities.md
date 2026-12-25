@@ -97,7 +97,9 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 后台任务 | ◐ | ◐ | ✗ | Codex 0.172.0 起默认协商实验能力，可列出及停止后台终端，按目标可关闭。Claude SDK 对话可逐项停止。Claude 终端由 `TermAgentStatus.backgroundTasks` 报告本轮结束后仍在运行的任务数（不含 Artifact 更新监听），CLI 2.1.353 起终端聊天空闲时可停止后台命令（`terminalStopTaskSince`），其余情况到终端操作。pi 的官方 RPC 没有后台任务列表与停止接口。 |
 | 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 对话中使用 `/compact`，终端聊天运行中可排队。Claude SDK 对话和 pi 可填写保留重点。SDK 对话不接受 `/clear`、`/reset`，这类命令会更换会话 ID，请新建对话。 |
 | 上下文占用分类（`contextBreakdown`） | ◐ | — | — | Claude SDK 对话经 `qingcode/contextUsage/read` 调用 SDK 的 `getContextUsage`，固定用 `summary`，不额外请求计数接口，也不为此启动会话。只转发分类名称和 token 数，以及 MCP 服务、记忆文件等占用最多的 5 项。终端聊天、Codex 和 pi 没有对应接口 |
-| 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
+| Token 用量构成 | ✓ | ✓ | ✓ | 无上述分类时，以最近上报的 token 总数（pi 为最近一轮）为分母，按输入、缓存读取和写入、输出及推理画图。分项无法核对时仅列明细。缓存命中率以含缓存的输入为分母 |
+| Token 速度（`tokenSpeed`） | ◐ | ◐ | ◐ | 仅结构化对话。Codex 优先使用正文 `contentTokenCount`，单段缺失时尝试使用本次调用扣除推理的输出。Claude SDK 按主消息合并用量，pi 读取 assistant 消息用量，两者可能包括思考和工具参数。Claude 终端聊天缺少可靠的流式计时，不显示。 |
+| 会话累计用量 | ◐ | ✓ | ✓ | Codex 使用 `tokenUsage.total`。Claude SDK 按[官方统计口径](https://code.claude.com/docs/en/agent-sdk/cost-tracking#track-costs-in-streaming-input-mode)合并最新 `modelUsage` 的各模型计数，费用取最新 `total_cost_usd`，不跨轮相加。pi 取 `get_session_stats`。费用仅在返回估算值时显示，账号额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，百分比与 CLI 状态栏一致，按输入 token 除以自动压缩窗口计算。状态栏已转发时用它反推的窗口，否则默认在 400K 附近压缩的 1M 模型按 400K 估算（CLI 2.1.334 起），其余按内置模型窗口，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
 | 账号额度 | ◐ | ✓ | — | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server，pi 提供会话用量。 |
 | 目标机历史用量报表 | ✓ | ✓ | ✓ | 桌面标题栏、主聊、侧聊和手机的用量详情按目标机和 Agent 优先读取 ccusage。读取不可用时可显示已导入的逐日 JSON。报表数据范围由目标机历史决定。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表) |

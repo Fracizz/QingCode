@@ -421,6 +421,14 @@ export class TerminalManager {
     return count
   }
 
+  /** 关系图只关心工作中的 Agent，排除普通 Shell、预热、待审批和已退出的终端。 */
+  get hasWorkingAgent(): boolean {
+    for (const term of this.terminals.values()) {
+      if (term.agent && term.proc && !term.closing && this.status(term)?.state === 'working') return true
+    }
+    return false
+  }
+
   /** 仅用于升级。断线保活等仍按实际存活进程计算。 */
   get blocksUpgrade(): boolean {
     if (this.opening.size) return true

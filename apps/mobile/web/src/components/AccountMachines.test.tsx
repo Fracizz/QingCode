@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { noteDeviceSend } from '@qn/codex-client'
 import { useAccount } from '../accountState'
 import { createGateway, setGateway, type Gateway } from '../client'
 import { useApp } from '../store'
@@ -39,6 +40,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await act(() => root.unmount())
   host.remove()
   useApp.setState(app, true)
@@ -50,6 +52,44 @@ afterEach(async () => {
 
 const card = (name: string) => host.querySelector(`section[aria-label="${name}"]`)!
 const wire = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-state')
+const flow = (name: string) => card(name).querySelector('.qn-wire svg')?.getAttribute('data-flow')
+
+it('两台同时回复，发送只改变对应分支，完成后当前连接呼吸、其他在线机器静止', async () => {
+  vi.useFakeTimers()
+  const busy = new Set([server.id, work.id])
+  const read = vi.fn(async (conn: Connection) => ({ chatActive: busy.has(conn.id) }))
+  gateway.rpc = read as Gateway['rpc']
+  await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
+  expect(read.mock.calls.map(([conn]) => conn.id)).toEqual([work.id, server.id])
+  expect([flow('工作电脑'), flow('开发机'), flow('家里的 Mac')]).toEqual(['reply', 'reply', null])
+  expect(card('工作电脑').textContent).toContain('对话中')
+  await act(() => noteDeviceSend('mobile.turn.start', {}, server.id))
+  expect([flow('工作电脑'), flow('开发机')]).toEqual(['reply', 'send'])
+  expect(card('开发机').textContent).toContain('发送中')
+  await act(() => vi.advanceTimersByTimeAsync(2500))
+  expect(flow('开发机')).toBe('reply')
+  busy.clear()
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  expect([flow('工作电脑'), flow('开发机')]).toEqual([null, 'idle'])
+  await act(() => useApp.setState({ eventsConnected: false }))
+  expect(flow('开发机')).toBe('idle')
+  expect(wire('开发机')).toBe('connecting')
+})
+
+it('合并线路切换后丢弃旧查询，离线不再显示回复', async () => {
+  const { accountNode, ...rest } = work
+  const paired = { ...rest, id: 'p', linkedNode: accountNode! }
+  const slow = Promise.withResolvers<{ chatActive: boolean }>()
+  gateway.rpc = vi.fn(async (conn: Connection) => conn.id === 'p' ? slow.promise : { chatActive: false }) as Gateway['rpc']
+  useApp.setState({ connections: [paired, work], activeId: null, eventsConnected: false, connectionStatus: { a: 'online', p: 'online' } })
+  await act(() => root.render(<AccountMachines onMenu={() => undefined} />))
+  await act(() => useApp.setState({ connectionStatus: { p: 'offline', a: 'online' } }))
+  await act(() => slow.resolve({ chatActive: true }))
+  expect(flow('工作电脑')).toBeNull()
+  await act(() => useApp.setState({ connectionStatus: { p: 'offline', a: 'offline' } }))
+  expect(wire('工作电脑')).toBe('offline')
+  expect(flow('工作电脑')).toBeNull()
+})
 
 it('连线标出当前机器和实际线路，途经的机器只点亮主干', async () => {
   await act(() => root.render(<AccountMachines onMenu={() => undefined} />))

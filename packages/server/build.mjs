@@ -4,7 +4,6 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { prepareNodeRuntime } from '../../apps/desktop/build/prepare-node-runtime.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const desktopDir = path.resolve(here, '../../apps/desktop')
@@ -90,7 +89,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const pkg = JSON.parse(await readFile(path.join(here, 'package.json'), 'utf8'))
   const outDir = path.join(desktopDir, 'resources/server')
   await buildServerBundle(outDir, pkg.version)
-  await prepareNodeRuntime(path.join(outDir, 'node-runtime'))
 
   if (process.platform === 'win32') {
     const destination = path.join(outDir, 'conpty')
