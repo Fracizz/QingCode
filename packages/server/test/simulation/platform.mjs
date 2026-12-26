@@ -56,7 +56,7 @@ async function prepare(ipc, login, cwd) {
     path: cwd, name: 'Simulation', trusted: true, lastOpenedAt: Date.now(),
   } }] })
   await wait('Hub online', async () => (await probe({ ...route, fp: fingerprint }).catch(() => null))?.memberId === memberId)
-  let code, expires
+  let code, expires, refresh
   function invite() {
     code = randomBytes(20).toString('base64url')
     expires = Date.now() + 300_000
@@ -64,6 +64,8 @@ async function prepare(ipc, login, cwd) {
     if (manual) {
       writeFileSync('invite.tmp', link + '\n', { mode: 0o600 })
       renameSync('invite.tmp', 'invite.txt')
+      clearTimeout(refresh)
+      refresh = setTimeout(invite, 300_000)
     }
     return link
   }
@@ -99,15 +101,15 @@ async function serve(port, invite) {
   relay.listen('relay.sock')
   await once(relay, 'listening')
   invite()
-  setInterval(invite, 300_000)
   console.log('Hub 127.0.0.1:' + port, '一次性加入链接文件', resolve('invite.txt'))
   console.log('仅供测试账户使用。每次加入后或五分钟后自动换码，Ctrl+C 清理。')
 }
 
 async function main() {
   assert.ok(Object.values(networkInterfaces()).flat().every((i) => i.internal))
+  assert.equal(process.pid, 1)
   const steps = []
-  const model = await loopbackModel(steps, { manual })
+  const model = await loopbackModel(steps, { manual, delayMs: options.delay })
   const home = resolve('home')
   mkdirSync(home, { mode: 0o700 })
   const { env, cwd, state } = cliEnvironment(home, model.url)
@@ -130,7 +132,9 @@ async function main() {
     phase = agent
     const info = spawnSync(agent, ['--version'], { ...opts, timeout: 12_000 })
     if (info.status !== 0) {
-      report.tests.push({ agent, status: info.error?.code === 'ENOENT' ? 'skipped' : 'failed', reason: 'CLI unavailable' })
+      const status = info.error?.code === 'ENOENT' ? 'skipped' : 'failed'
+      console.log(agent, status, 'CLI unavailable')
+      report.tests.push({ agent, status, reason: 'CLI unavailable' })
       continue
     }
     report.versions[agent] = info.stdout.toString().match(/\d+\.\d+\.\d+/)?.[0] ?? 'unknown'
@@ -154,8 +158,8 @@ async function main() {
 }
 
 function reason(error) {
-  const message = error.message.split('\n')[0]
-  return /^[\w. /-]{1,80}$/.test(message) ? message : error.name
+  const message = String(error?.message ?? 'unknown error').split('\n')[0]
+  return /^[\w. /-]{1,80}$/.test(message) ? message : error?.name ?? 'unknown error'
 }
 
 function finish(ok) {

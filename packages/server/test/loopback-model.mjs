@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // 只记录测试输入，不保留请求头。一个脚本步骤对应一次模型请求，辅助请求不消耗步骤。
-export async function loopbackModel(steps = [], { manual = false } = {}) {
+export async function loopbackModel(steps = [], { manual = false, delayMs = 0 } = {}) {
   const requests = []
   const blocked = []
   let sequence = 0
@@ -32,7 +32,8 @@ export async function loopbackModel(steps = [], { manual = false } = {}) {
     // 常驻联调不积累输入正文。自动测试可以卡住回复，等客户端确认断线后再放行。
     if (!manual) requests.push({ api, input, prompt })
     if (step.wait) await step.wait
-    if (step.delay) await delay(step.delay)
+    const latency = step.delay ?? delayMs
+    if (latency) await delay(latency)
     if (res.destroyed) return
     if (step.error) {
       res.writeHead(step.error, { 'content-type': 'application/json', 'retry-after': '1' })

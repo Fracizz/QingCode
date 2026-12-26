@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { desktop, phone, wait } from './clients.mjs'
 
+const apiPaths = { codex: '/v1/responses', claude: '/v1/messages', pi: '/v1/chat/completions' }
+
 function validate(messages, threadId, turnId, expected) {
   const related = messages.filter((msg) => msg.params?.threadId === threadId)
   const completed = related.filter((msg) => msg.method === 'turn/completed')
@@ -36,6 +38,9 @@ export async function delivery(ctx, agent, disconnect) {
     if (disconnect) {
       // 在模型返回前切断事件流，记住已收到的游标，验证只补回缺失部分。
       const cursor = Math.max(0, ...client.frames().map((f) => f.seq ?? 0))
+      assert.ok(cursor > 0, 'missing event cursor')
+      const status = await ipc.request('node.status')
+      assert.ok(status.links.some((l) => l.memberId === mobile.memberId && l.via === 'hub'), 'missing Hub link')
       client.close()
       await wait('phone offline', async () => !(await ipc.request('node.status')).links.some((l) => l.memberId === mobile.memberId))
       release()
@@ -51,6 +56,7 @@ export async function delivery(ctx, agent, disconnect) {
     validate(frames.map((f) => f.msg), thread.id, turn.id, expected)
     validate(observer.messages, thread.id, turn.id, expected)
     assert.equal(received().length, 1, 'model request count')
+    assert.equal(received()[0].api, apiPaths[agent], 'model API')
     assert.deepEqual(received()[0].prompt, [marker], 'input count')
     assert.equal(model.blocked.length, 0, 'external network attempt')
     return { api: received()[0].api, requests: received().length, desktop: 'completed', phone: disconnect ? 'replay' : 'live' }
