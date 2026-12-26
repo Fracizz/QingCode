@@ -5,35 +5,10 @@ const DETAILED_MIN_SIZE = 32
 
 const TILE = 'M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z'
 
-/** 只放大圆环、光标和光晕，底块尺寸保持不变。 */
+/** 只放大圆环和光标，底块尺寸保持不变。 */
 const MARK_TRANSFORM = 'translate(256 256) scale(1.08) translate(-256 -256)'
 const RING = 'M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z'
 const CURSOR = { x: 278, y: 336.6, width: 165, height: 57.2, rx: 12 }
-
-/** 圆环颜色：[离光标条的距离, 颜色]。明暗以光标条为光源，越近越亮。 */
-const RING_LIGHT: ReadonlyArray<readonly [number, string]> = [
-  [0, '#F1FFFA'],
-  [0.13, '#AFFBE3'],
-  [0.34, '#60EFC1'],
-  [0.62, '#2ED39F'],
-  [1, '#19B486'],
-]
-
-/** 圆环外的微弱光晕，与圆环同心：[离圆心的距离, 不透明度]。 */
-const HALO: ReadonlyArray<readonly [number, number]> = [
-  [0, 0.06],
-  [0.275, 0.1],
-  [0.443, 0.15],
-  [0.62, 0.095],
-  [0.8, 0.04],
-  [1, 0],
-]
-
-/** 圆环内侧的浅色细边：外圈左上受光、往右下淡出，内圈只留很弱的一点。stops 为 [位置, 不透明度]。 */
-const EDGES = [
-  { name: 'outer', d: 'M256 403.69A157.75 157.75 0 1 1 386.15 314.6', stops: [[0, 0.8], [0.45, 0.38], [0.9, 0]] },
-  { name: 'inner', d: 'M256 346.42A100.75 100.75 0 1 1 318.06 314.6', stops: [[0, 0.32], [0.5, 0.2], [1, 0.1]] },
-] as const
 
 /** 应用图标，内联渲染避免额外请求。大尺寸与 branding/icon-desktop.svg 一致，小尺寸与扁平版 branding/icon.svg 一致。 */
 export function Logo({ size = 16, className = '' }: { size?: number; className?: string }) {
@@ -48,10 +23,10 @@ export function Logo({ size = 16, className = '' }: { size?: number; className?:
     >
       {size >= DETAILED_MIN_SIZE ? <DetailedMark /> : (
         <>
-          <rect width="512" height="512" rx="112" fill="#0B0F12" />
+          <rect width="512" height="512" rx="112" fill="#0A1012" />
           <g transform={MARK_TRANSFORM}>
-            <path fill="#42DDAF" d={RING} />
-            <rect {...CURSOR} fill="#F0F2F1" />
+            <path fill="#44E4B6" d={RING} />
+            <rect {...CURSOR} fill="#F6FCFA" />
           </g>
         </>
       )}
@@ -65,24 +40,22 @@ function DetailedMark() {
   return (
     <>
       <defs>
-        <radialGradient id={id} cx="318" cy="352" r="330" gradientUnits="userSpaceOnUse">
-          {RING_LIGHT.map(([offset, color]) => <stop key={offset} offset={offset} stopColor={color} />)}
+        <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="133" y1="114" x2="365" y2="403">
+          <stop offset="0" stopColor="#21D3A1" />
+          <stop offset="0.5" stopColor="#42E4B4" />
+          <stop offset="1" stopColor="#89F9D8" />
+        </linearGradient>
+        <radialGradient id={`${id}-halo`} gradientUnits="userSpaceOnUse" cx="246" cy="250" r="281">
+          <stop offset="0" stopColor="#0E181A" />
+          <stop offset="0.5" stopColor="#0D2523" />
+          <stop offset="1" stopColor="#0A1012" />
         </radialGradient>
-        <radialGradient id={`${id}-halo`} gradientTransform={MARK_TRANSFORM} cx="243.9" cy="246.4" r="360" gradientUnits="userSpaceOnUse">
-          {HALO.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#0DD89A" stopOpacity={opacity} />)}
-        </radialGradient>
-        {EDGES.map(({ name, stops }) => (
-          <linearGradient key={name} id={`${id}-${name}`} x1="125" y1="135" x2="345" y2="345" gradientUnits="userSpaceOnUse">
-            {stops.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor="#DBFFF2" stopOpacity={opacity} />)}
-          </linearGradient>
-        ))}
       </defs>
-      <path fill="#0B0F12" d={TILE} />
+      <path fill="#0A1012" d={TILE} />
       <path fill={`url(#${id}-halo)`} d={TILE} />
       <g transform={MARK_TRANSFORM}>
         <path fill={`url(#${id})`} d={RING} />
-        {EDGES.map(({ name, d }) => <path key={name} stroke={`url(#${id}-${name})`} strokeWidth="3.5" d={d} />)}
-        <rect {...CURSOR} fill="#F0F2F1" />
+        <rect {...CURSOR} fill="#F6FCFA" />
       </g>
     </>
   )

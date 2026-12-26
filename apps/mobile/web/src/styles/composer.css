@@ -434,23 +434,25 @@
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-tools,
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-actions > :not(.qn-send-button, .qn-stop-button) { display: none; }
 
-/* 上边缘拖拽条：触控区向上伸出卡片，不挡第一行文字；短横线平时隐藏，新对话进入时闪烁两次作提示，拖动或键盘聚焦时显示。 */
+/* 上边缘拖拽条：触控区只占卡片顶部留白；短横线平时隐藏，新对话进入时闪烁两次作提示，拖动或键盘聚焦时显示。 */
 .qn-composer { position: relative; }
 .qn-composer-resizer {
   position: absolute;
   z-index: 1;
-  top: -14px;
+  top: 0;
   left: 50%;
   display: flex;
   width: 96px;
-  height: 24px;
-  align-items: end;
+  height: 11px;
+  align-items: center;
   justify-content: center;
-  padding-bottom: 4px;
   transform: translateX(-50%);
   outline: none;
-  touch-action: none;
-  cursor: ns-resize;
+  cursor: default;
+}
+/* 触摸落在编辑器上，未长按时保留原生滚动和惯性。 */
+@media (any-pointer: coarse) {
+  .qn-composer-resizer { pointer-events: none; }
 }
 .qn-composer-resizer > .qn-resizer-line {
   width: 36px;
@@ -462,6 +464,7 @@
 .qn-composer[data-resize-hint] > * .qn-resizer-line { animation: qn-resize-hint calc(var(--qn-motion-page) * 3) var(--qn-ease-out) 2; animation-delay: 400ms; }
 @keyframes qn-resize-hint { 50% { opacity: 1; } }
 .qn-composer-resizer > .qn-resizer-grip { display: none; }
+.qn-composer-resize[data-holding] .qn-resizer-line,
 .qn-composer-resizer:is([data-active="true"], :focus-visible) > .qn-resizer-line { background: var(--color-qn-accent); opacity: 1; animation: none; }
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) :is(.qn-composer-resizer, .qn-composer-height-reset) { display: none; }
 .qn-composer-height-reset {

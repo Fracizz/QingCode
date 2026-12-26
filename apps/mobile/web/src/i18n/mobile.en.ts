@@ -1,5 +1,6 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '长按后拖动调整输入框高度': 'Press and hold, then drag to resize the message box',
   '输入到网页': 'Type into page',
   '网页退格': 'Backspace',
   '网页后退': 'Go back',

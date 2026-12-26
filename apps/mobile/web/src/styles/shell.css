@@ -214,13 +214,12 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash-logo * { transform-box: fill-box; }
 
-.qn-splash-ring-near { stop-color: var(--color-qn-splash-ring-near); }
-.qn-splash-ring-light { stop-color: var(--color-qn-splash-ring-light); }
+.qn-splash-ring-start { stop-color: var(--color-qn-splash-ring-start); }
 .qn-splash-ring-mid { stop-color: var(--color-qn-splash-ring-mid); }
-.qn-splash-ring-deep { stop-color: var(--color-qn-splash-ring-deep); }
-.qn-splash-ring-far { stop-color: var(--color-qn-splash-ring-far); }
-.qn-splash-halo-stop { stop-color: var(--color-qn-splash-halo); }
-.qn-splash-edge { stop-color: var(--color-qn-splash-edge); }
+.qn-splash-ring-end { stop-color: var(--color-qn-splash-ring-end); }
+.qn-splash-halo-center { stop-color: var(--color-qn-splash-halo-center); }
+.qn-splash-halo-mid { stop-color: var(--color-qn-splash-halo-mid); }
+.qn-splash-halo-end { stop-color: var(--color-qn-splash-tile); }
 
 .qn-splash-tile {
   fill: var(--color-qn-splash-tile);

@@ -11,18 +11,8 @@ function sizeContainer(element: HTMLElement): HTMLElement | null {
   return null
 }
 
-/**
- * 放在输入框卡片内，拖动卡片上边缘调整编辑区高度。
- * 高度直接写到卡片的 CSS 变量，不重建编辑器，光标、撤销记录和输入法组字都不受影响。
- */
-export function ComposerResize({ height, min, grow = false, onChange }: {
-  /** 用户拖出的编辑区高度；null 表示随内容自动增高。 */
-  height: number | null
-  /** 手机手动高度作为下限，换行后仍可继续向上增高。 */
-  grow?: boolean
-  min: number
-  onChange: (height: number | null) => void
-}) {
+/** 手机与桌面共用尺寸计算，手势分别处理。 */
+export function useComposerResize(height: number | null, min: number, grow: boolean) {
   const root = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState({ current: min, max: min })
 
@@ -77,6 +67,22 @@ export function ComposerResize({ height, min, grow = false, onChange }: {
     }
   }, [])
 
+  return { root, layout }
+}
+
+/**
+ * 放在输入框卡片内，拖动卡片上边缘调整编辑区高度。
+ * 高度直接写到卡片的 CSS 变量，不重建编辑器，光标、撤销记录和输入法组字都不受影响。
+ */
+export function ComposerResize({ height, min, grow = false, onChange }: {
+  /** 用户拖出的编辑区高度；null 表示随内容自动增高。 */
+  height: number | null
+  /** 手机手动高度作为下限，换行后仍可继续向上增高。 */
+  grow?: boolean
+  min: number
+  onChange: (height: number | null) => void
+}) {
+  const { root, layout } = useComposerResize(height, min, grow)
   return (
     <div ref={root} className="qn-composer-resize">
       <ResizeHandle

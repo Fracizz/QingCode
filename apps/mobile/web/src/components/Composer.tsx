@@ -1,6 +1,5 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
-import { ComposerResize } from '../../../../desktop/src/renderer/src/features/composer/ComposerResize'
-import { MOBILE_COMPOSER_MIN_HEIGHT } from '../../../../desktop/src/renderer/src/features/composer/composerHeight'
+import { MobileComposerResize, setComposerHeight } from './MobileComposerResize'
 import { useStopSendGuard } from '../../../../desktop/src/renderer/src/features/composer/useStopSendGuard'
 import {
   AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, canCompleteTerminalSkill, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
@@ -649,7 +648,7 @@ export function Composer({
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
       <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}
         data-resize-hint={resizeHint || undefined} {...fileTransferHandlers(receiveFiles)}>
-        {!queuedEdit && <MobileComposerResize />}
+        {!queuedEdit && <MobileComposerResize key={draftKey} />}
         {planMode && (
           <div className="qn-plan-mode" role="status">
             <ListTodo size={15} aria-hidden />
@@ -813,14 +812,6 @@ export function Composer({
       )}
     </div>
   )
-}
-
-const setComposerHeight = (composerHeight: number | null) => { useMobilePreferences.getState().update({ composerHeight }) }
-
-/** 单独订阅高度，拖动时不重绘整个输入框。 */
-function MobileComposerResize() {
-  const height = useMobilePreferences((state) => state.composerHeight)
-  return <ComposerResize grow height={height} min={MOBILE_COMPOSER_MIN_HEIGHT} onChange={setComposerHeight} />
 }
 
 function PiWidgetLines({ lines }: { lines?: readonly string[] }) {

@@ -58,13 +58,17 @@ function svgForSize(svg, size) {
     })
 }
 
-// 32px 以下光晕只会让圆环边缘发虚，直接去掉。
-const HALO_MIN_SIZE = 32
+// 小尺寸保留桌面底块和留白，圆环使用扁平版的纯色。
+const DETAILED_MIN_SIZE = 32
 const HALO_LAYER = '<use href="#tile" fill="url(#halo)"/>'
-if (!desktopSvg.includes(HALO_LAYER)) throw new Error('icon-desktop.svg 里找不到光晕图层，请同步 HALO_LAYER')
+const flatRing = flatSvg.match(/<path fill="(#[0-9A-Fa-f]{6})"/)?.[1]
+if (!flatRing || !desktopSvg.includes(HALO_LAYER) || !desktopSvg.includes('url(#ring)')) {
+  throw new Error('图标母版的圆环或光晕已变更，请同步小尺寸图标生成逻辑')
+}
+const smallDesktopSvg = desktopSvg.replace(HALO_LAYER, '').replace('url(#ring)', flatRing)
 
 async function render(win, svg, size) {
-  const source = size < HALO_MIN_SIZE ? svg.replace(HALO_LAYER, '') : svg
+  const source = svg === desktopSvg && size < DETAILED_MIN_SIZE ? smallDesktopSvg : svg
   const html = `<html><body style="margin:0;background:transparent">${svgForSize(source, size)}</body></html>`
   await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
   win.setContentSize(size, size)

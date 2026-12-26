@@ -28,11 +28,15 @@ async function socketFor(endpoint, direct = false) {
   const start = Math.max(now, nextConnection)
   nextConnection = start + 180
   if (start > now) await sleep(start - now)
-  const socket = connect({ host: '127.0.0.1', port: endpoint.port, servername: endpoint.host,
+  const socket = connect({ host: '127.0.0.1', localAddress: endpoint.localAddress, port: endpoint.port, servername: endpoint.host,
     rejectUnauthorized: false, ALPNProtocols: direct ? [ACCOUNT_DIRECT_ALPN] : undefined })
   socket.setTimeout(30_000, () => socket.destroy(new Error('timeout TLS')))
   socket.on('error', () => {})
   await once(socket, 'secureConnect')
+  if (endpoint.localAddress && socket.localAddress !== endpoint.localAddress) {
+    socket.destroy()
+    throw new Error('wrong network source')
+  }
   const fingerprint = createHash('sha256').update(socket.getPeerCertificate().raw).digest('hex')
   if (fingerprint !== endpoint.fp || (direct && socket.alpnProtocol !== ACCOUNT_DIRECT_ALPN)) {
     socket.destroy()

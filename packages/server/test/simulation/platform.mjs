@@ -15,12 +15,14 @@ import { HubClient, parseHubLoginCode } from '../../../../apps/desktop/src/backe
 import { cliEnvironment } from '../cli-environment.mjs'
 import { loopbackModel } from '../loopback-model.mjs'
 import { join, probe, wait } from './clients.mjs'
+import { startNetwork } from './network.mjs'
 import { delivery } from './delivery.mjs'
 
 const options = JSON.parse(process.argv[2])
 const manual = options.mode === 'serve'
 const report = { started: new Date().toISOString(), versions: {}, tests: [] }
 let phase = 'isolation'
+let network
 
 async function startHub(port) {
   const args = ['-data', resolve('hub-data'), '-host', '127.0.0.1', '-listen', '127.0.0.1:' + port, '-ports', String(port)]
@@ -90,8 +92,11 @@ async function prepare(ipc, login, cwd) {
 }
 
 async function serve(port, invite) {
+  const active = new Set()
   const relay = createServer((socket) => {
-    const peer = connect(port, '127.0.0.1')
+    const peer = connect({ port, host: '127.0.0.1', localAddress: network?.phoneAddress })
+    active.add(peer)
+    peer.once('close', () => active.delete(peer))
     for (const stream of [socket, peer]) {
       stream.on('error', () => stream.destroy())
       stream.on('close', () => { peer.destroy(); socket.destroy() })
@@ -100,6 +105,12 @@ async function serve(port, invite) {
   })
   relay.listen('relay.sock')
   await once(relay, 'listening')
+  if (options.network.phone?.name === 'switch') {
+    setInterval(() => {
+      network.handoff()
+      for (const peer of active) peer.destroy()
+    }, 15_000)
+  }
   invite()
   console.log('Hub 127.0.0.1:' + port, '一次性加入链接文件', resolve('invite.txt'))
   console.log('仅供测试账户使用。每次加入后或五分钟后自动换码，Ctrl+C 清理。')
@@ -124,10 +135,13 @@ async function main() {
   report.server = ipc.serverVersion
   phase = 'node'
   const invite = await prepare(ipc, login, cwd)
-  if (manual) return serve(options.port, invite)
+  // 先完成自动用例的设备注册，模拟参数只计入业务阶段。手工接入从首次连接即生效。
   phase = 'enroll'
-  const mobile = await join(invite(), 'phone')
-  const computer = await join(invite(), 'desktop')
+  const mobile = manual ? null : await join(invite(), 'phone')
+  const computer = manual ? null : await join(invite(), 'desktop')
+  phase = 'network'
+  network = startNetwork(options, Number(new URL(model.url).port))
+  if (manual) return serve(options.port, invite)
   for (const agent of options.agents) {
     phase = agent
     const info = spawnSync(agent, ['--version'], { ...opts, timeout: 12_000 })
@@ -140,21 +154,34 @@ async function main() {
     report.versions[agent] = info.stdout.toString().match(/\d+\.\d+\.\d+/)?.[0] ?? 'unknown'
     for (let round = 1; round <= options.repeat; round++) {
       for (const disconnect of [false, true]) {
+        const started = performance.now()
         const test = { agent, round, scenario: disconnect ? 'reconnect' : 'live' }
         try {
-          const details = await delivery({ mobile, computer, ipc, model, steps }, agent, disconnect)
+          const details = await delivery({ mobile, computer, ipc, model, steps, network, test }, agent, disconnect)
           Object.assign(test, details, { status: 'passed' })
         } catch (error) {
           test.status = 'failed'
           test.reason = reason(error)
         }
+        test.elapsedMs = Math.round(performance.now() - started)
         report.tests.push(test)
         console.log(agent, round, test.scenario, test.status, test.reason ?? '')
       }
     }
   }
   report.blocked = model.blocked.length
-  finish(report.tests.every((t) => t.status === 'passed') && !report.blocked)
+  const passed = report.tests.every((t) => t.status === 'passed') && !report.blocked
+  if (network) report.network = network.snapshot()
+  if (network && passed) {
+    // 请求可能在上行被全部丢弃。仅在业务用例通过时检查链路双向覆盖，保留原始失败原因。
+    phase = 'network'
+    for (const [link, traffic] of Object.entries(report.network.traffic)) {
+      for (const stats of Object.values(traffic)) {
+        if (stats.packets + stats.drops === 0) throw new Error('no traffic on ' + link)
+      }
+    }
+  }
+  finish(passed)
 }
 
 function reason(error) {

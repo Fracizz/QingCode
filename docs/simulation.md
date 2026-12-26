@@ -19,6 +19,48 @@ node scripts/simulate.mjs run --repeat 10 --report ./hub-delivery.json
 
 终端显示每项结果和 JSON 报告路径。默认报告写在临时目录旁边，指定路径时使用新文件。报告包含 Server 和 CLI 版本、轮次、场景、模型接口、请求数、双端接收方式及失败原因。要求的 CLI 缺失会记为 `skipped`，跳过、失败或模型代理记录到外连都会返回非零。此入口单独运行，不随 `pnpm check` 执行。
 
+## 弱网与换网
+
+以下选项同时适用于 `run` 和 `serve`。默认不注入网络故障。启用时额外需要 `tc`、`ethtool` 和支持 prio、netem、flower 的 Linux 内核。脚本核对网络命名空间后，只给隔离环境的回环设备配置队列，结束时随环境销毁。缺少支持会报错退出。
+
+```sh
+# 三种 Agent 经弱网发送、接收和重连
+node scripts/simulate.mjs run --phone weak
+
+# 手机侧双向切换，每轮切一次，连续两轮覆盖来回两个方向
+node scripts/simulate.mjs run codex --phone switch --repeat 2
+
+# 电脑侧移动网络和模型侧间歇断网可以独立设置或组合
+node scripts/simulate.mjs run --desktop mobile --model intermittent
+
+# 常驻环境模拟手机链路，额外让模型等待 1 秒再回复
+node scripts/simulate.mjs serve --phone weak,rtt=400,jitter=40,loss=2,up=256,down=768 --delay-ms 1000
+```
+
+| 参数 | 上行方向 | 下行方向 |
+|---|---|---|
+| `--phone` | 模拟手机到 Hub | Hub 到模拟手机 |
+| `--desktop` | 电脑节点网关和桌面观察端到 Hub | Hub 到电脑侧 |
+| `--model` | Agent 到本地模型 | 本地模型到 Agent |
+
+自动回归在设备加入后启用模拟。常驻模式从首次外部连接起生效，所有经同一转发端口接入的外部设备共用 `--phone`，包括手工接入的桌面。`--desktop` 在常驻模式下控制内部节点网关到 Hub 的一段。模型的 `--delay-ms` 是开始回复前的处理时间，独立于网络往返时间。
+
+| 档位 | 往返延迟 ms | 抖动 ms | 单向随机丢包 | 上行 kbit/s | 下行 kbit/s |
+|---|---:|---:|---:|---:|---:|
+| `normal` 正常网络 | 20 | 0 | 0% | 100000 | 100000 |
+| `mobile` 普通移动网络 | 100 | 10 | 1% | 5000 | 10000 |
+| `weak` 弱网 | 300 | 45 | 5% | 512 | 1000 |
+| `extreme` 极弱网 | 800 | 120 | 15% | 128 | 256 |
+| `intermittent` 间歇断网 | 200 | 20 | 在线期间 0% | 1000 | 2000 |
+
+- 可在档位后用逗号覆盖 `rtt`、`jitter`、`loss`、`up`、`down`。往返时间和抖动各分一半给上下行。丢包率填 0 到 100 的百分数，可有小数。带宽按方向由同一段上的所有连接共用。多段组合时延迟叠加，业务耗时还包括建连、握手与重传。
+- `intermittent` 默认在线 6000 ms、离线 1500 ms。用 `--phone intermittent,online=5000,offline=1200` 修改周期，也可给其他档位同时添加这两项。离线期间双向 100% 丢包，已建立的 TCP 连接可能经重传恢复。自动回归在首个实时回复放行前开始第一次离线，随后持续交替。常驻模式先在线。持续时间超过应用超时时可能直接失败。
+- `--phone switch` 在正常和移动网络间切换，不接受其他参数。自动回归在每次断线场景重连前切换。常驻模式每 15 秒断开转发连接并切换。新连接更换隔离网络内的来源 IP。真实 Wi-Fi、蜂窝网络、系统切网回调和客户端界面仍需实机验收。
+
+报告中 `network.config` 为选定参数，`network.events` 按模拟启动后的毫秒数记录变化，`network.traffic` 是内核按链路、方向汇总的字节数、发包数与丢包数。每项都有 `elapsedMs`。失败用例的 `observedRequests` 只计截至失败时已被模型观察到的请求。随机丢包会使各次结果不同。可用 `--phone normal,loss=100` 验证超时会返回非零。
+
+运行 `QN_SIM_NETWORK_TEST=1 pnpm exec vitest run packages/server/src/simulation.test.ts` 可额外验证真实 TCP 上下行限速、延迟和分流。该检查使用独立回环服务，不需要 Agent。
+
 ## 常驻联调
 
 ```sh

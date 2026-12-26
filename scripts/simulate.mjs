@@ -1,16 +1,18 @@
 // Linux 上仅给测试子进程开放回环网络。父进程负责清理，常驻时只转发 Hub 的 TLS 字节流。
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statfsSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { build } from 'esbuild'
+import { parseNetworks } from '../packages/server/test/simulation/network.mjs'
 import { buildServerBundle } from '../packages/server/build.mjs'
 
 const { positionals: [mode, ...agents], values } = parseArgs({ allowPositionals: true, options: {
+  phone: { type: 'string' }, desktop: { type: 'string' }, model: { type: 'string' },
   repeat: { type: 'string', default: '1' }, report: { type: 'string' },
   port: { type: 'string', default: '0' }, 'delay-ms': { type: 'string', default: '0' }, help: { type: 'boolean' },
 } })
@@ -23,7 +25,15 @@ if (values.help || !['run', 'serve'].includes(mode) || agents.some((a) => !names
     !Number.isInteger(delay) || delay < 0 || delay > 60_000 ||
     (mode === 'run' ? port || delay : agents.length || repeat !== 1 || values.report)) {
   console.log('node scripts/simulate.mjs run [codex claude pi] [--repeat 1] [--report file.json]\nnode scripts/simulate.mjs serve [--port 0] [--delay-ms 0]')
+  console.log('可选 --phone PROFILE --desktop PROFILE --model PROFILE')
+  console.log('normal | mobile | weak | extreme | intermittent | switch (仅手机)')
+  console.log('自定义示例 --phone weak,rtt=300,jitter=30,loss=2,up=512,down=1000')
   process.exit(values.help ? 0 : 2)
+}
+let network
+try { network = parseNetworks(values) } catch (error) {
+  console.error(error.message)
+  process.exit(2)
 }
 if (process.platform !== 'linux') throw new Error('需要支持 unshare 的 Linux')
 if (values.report && existsSync(values.report)) throw new Error('报告已存在，请指定新文件')
@@ -62,7 +72,10 @@ try {
   })
   listener.listen(port, '127.0.0.1')
   await once(listener, 'listening')
-  const options = { mode, delay, agents: agents.length ? [...new Set(agents)] : names, repeat, port: listener.address().port }
+  const options = {
+    mode, delay, network, hostNet: readlinkSync('/proc/self/ns/net'), agents: agents.length ? [...new Set(agents)] : names,
+    repeat, port: listener.address().port,
+  }
   if (mode === 'run') listener.close()
   if (!interrupted) {
     child = spawn('unshare', ['-Urnpf', '--mount-proc', '--kill-child', 'sh', '-ec',
