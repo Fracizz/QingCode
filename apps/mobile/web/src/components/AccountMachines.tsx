@@ -1,18 +1,20 @@
 import { parseAccountInvite, t, watchDeviceActivity, type DeviceFlow } from '@qn/codex-client'
 import { devicePacket } from '@qn/codex-client/browser/deviceFlow'
-import { Check, ChevronDown, ChevronRight, Ellipsis, LogOut, UserRound } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Ellipsis, GripVertical, LogOut, UserRound } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { joinAccount, leaveAccount } from '../account'
 import { useAccount } from '../accountState'
 import { getGateway } from '../client'
 import { formatAddress, isHubHost, parseLanEndpoint } from '../link'
-import { pickRoute, useDevices, type Device } from '../devices'
+import { pickRoute, saveDeviceOrder, useDevices, type Device } from '../devices'
 import { connectionName } from '../names'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
 import { useWorkspace } from '../workspace'
+import { reorder } from '../sortable'
+import { SortableList } from './SortableList'
 import { ComputerIcon, PhoneIcon, ServerIcon } from './deviceIcons'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
 
@@ -172,6 +174,51 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
   )
 }
 
+function deviceLabel(device: Device, devices: Device[]) {
+  // 旧版电脑不告知自己是哪个节点，无法合并，名称相同时标出来。
+  return !device.node && devices.some((item) => item.node && item.name === device.name)
+    ? t('{name}（配对）', { name: device.name }) : device.name
+}
+
+export function DeviceSort({ devices }: { devices: Device[] }) {
+  const [open, setOpen] = useState(false)
+  if (devices.length < 2) return null
+  const move = (from: number, to: number) => {
+    if (to >= 0 && to < devices.length) saveDeviceOrder(reorder(devices, from, to).map((item) => item.id))
+  }
+  return <>
+    <Button variant="ghost" className="shrink-0" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('排序')}</Button>
+    {open && <Dialog title={t('设备排序')} onClose={() => setOpen(false)}>
+      <p className="qn-hint mb-3">{t('长按右侧手柄上下拖动，顺序仅保存在本设备。')}</p>
+      <div className="qn-scroll max-h-[55dvh] overflow-y-auto overscroll-contain">
+        <SortableList items={devices} itemKey={(item) => item.id} label={t('设备排序')} handle="[data-device-grip]"
+          onMove={move}>
+          {(device) => {
+            const Icon = deviceIcon(device)
+            const name = deviceLabel(device, devices)
+            return <div className="flex min-h-13 items-center gap-3 pl-4">
+              <Icon size={20} aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{name}</span>
+              <button type="button" data-device-grip className="grid size-12 place-items-center text-qn-muted"
+                aria-label={t('调整 {name} 的位置', { name })} aria-keyshortcuts="ArrowUp ArrowDown"
+                onTouchStart={(event) => event.stopPropagation()}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+                  event.preventDefault()
+                  const index = devices.indexOf(device)
+                  move(index, index + (event.key === 'ArrowUp' ? -1 : 1))
+                }}>
+                <GripVertical size={20} aria-hidden />
+              </button>
+            </div>
+          }}
+        </SortableList>
+      </div>
+      <Button className="mt-3 w-full" onClick={() => setOpen(false)}>{t('完成')}</Button>
+    </Dialog>}
+  </>
+}
+
 export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => void }) {
   const panelId = useId()
   const [collapsed, setCollapsed] = useState(() => {
@@ -182,7 +229,8 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
     try { localStorage.setItem(collapsedKey, collapsed ? '0' : '1') } catch { /* 存储不可用时仍可在当前页折叠。 */ }
   }
   const activeId = useApp((s) => s.activeId)
-  const machines = useDevices().filter((device) => device.node)
+  const devices = useDevices()
+  const machines = devices.filter((device) => device.node)
   const online = useApp((s) => machines.filter((device) => device.routes.some((conn) =>
     !s.needsRepair[conn.id] && !s.connectionVersionErrors[conn.id] &&
     (conn.id === s.activeId && gatewayAvailable(s) || s.connectionStatus[conn.id] === 'online'))).length)
@@ -194,16 +242,19 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
   const hasMachines = machines.length > 0
   return (
     <div className="qn-machines-group">
-      <h2>
-        <button type="button" className="qn-machines-root qn-pressable" disabled={!hasMachines}
-          aria-expanded={hasMachines ? !collapsed : undefined} aria-controls={hasMachines ? panelId : undefined} onClick={toggle}>
-          {t('我的设备')}
-          {hasMachines && <>
-            <span className="ml-auto font-normal tabular-nums">{t('{online}/{total} 在线', { online, total: machines.length })}</span>
-            <ChevronDown size={18} aria-hidden />
-          </>}
-        </button>
-      </h2>
+      <div className="flex items-center">
+        <h2 className="min-w-0 flex-1">
+          <button type="button" className="qn-machines-root qn-pressable" disabled={!hasMachines}
+            aria-expanded={hasMachines ? !collapsed : undefined} aria-controls={hasMachines ? panelId : undefined} onClick={toggle}>
+            {t('我的设备')}
+            {hasMachines && <>
+              <span className="ml-auto font-normal tabular-nums">{t('{online}/{total} 在线', { online, total: machines.length })}</span>
+              <ChevronDown size={18} aria-hidden />
+            </>}
+          </button>
+        </h2>
+        <DeviceSort devices={devices} />
+      </div>
       {hasMachines && <div id={panelId} className="qn-machines-panel" inert={collapsed}>
         <div className="overflow-hidden">
           <div className="qn-machines qn-device-map">
@@ -354,9 +405,7 @@ export function MachineSwitcher() {
   const devices = useDevices()
   const items = useMemo(() => devices.map((device) => ({
     device,
-    // 旧版电脑不告知自己是哪个节点，无法合并，名称相同时标出来。
-    name: !device.node && devices.some((item) => item.node && item.name === device.name)
-      ? t('{name}（配对）', { name: device.name }) : device.name,
+    name: deviceLabel(device, devices),
   })), [devices])
   if (devices.length < 2) return null
   return (<>

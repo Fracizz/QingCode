@@ -19,11 +19,12 @@ import { SearchField } from './SearchField'
 import { ProjectSourceTag } from './WorkspaceHome'
 import { ProjectThreadCount, useProjectRunning, WorkspaceThreadList } from './WorkspaceThreadList'
 import { NewSessionButton } from './NewSessionButton'
-import { Button, Dialog } from './ui'
+import { Button, Dialog, DialogHost } from './ui'
 
 const emptyThreads: WorkspaceThread[] = []
 
 export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClose: () => void }) {
+  const [host, setHost] = useState<HTMLElement | null>(null)
   const activeId = useApp((s) => s.activeId)
   const targetId = useApp((s) => s.selectedTargetId)
   const projectId = useApp((s) => s.selectedProjectId)
@@ -142,7 +143,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const newSession = (iconOnly: boolean) => (
     <NewSessionButton project={scope === 'project' ? currentProject : undefined}
       projects={[...projectsByKey.values()]} iconOnly={iconOnly}
-      className={iconOnly ? 'qn-header-icon' : 'qn-switcher-new'} onCreated={onClose} />
+      className={iconOnly ? 'qn-header-icon qn-header-island' : 'qn-switcher-new'} onCreated={onClose} />
   )
   const sessions = (
     <>
@@ -184,12 +185,12 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   )
 
   return sidebar ? (
-    <aside id="qn-chat-session-sidebar" className="qn-session-sidebar" aria-label={t('对话列表')}>
+    <aside ref={setHost} id="qn-chat-session-sidebar" className="qn-session-sidebar" aria-label={t('对话列表')}>
       <div className="qn-switcher-heading">
         <h2 className="qn-title">{t('对话列表')}</h2>
         {newSession(true)}
       </div>
-      {sessions}
+      <DialogHost value={host}>{sessions}</DialogHost>
     </aside>
   ) : (
     <Dialog title={t('切换对话')} onClose={close} placement="full" className="qn-session-drawer">

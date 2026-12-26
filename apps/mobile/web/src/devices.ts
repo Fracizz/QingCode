@@ -1,6 +1,7 @@
 // 同一台电脑可能既单独配对、又在账户里。这里把它们合成一台设备，并决定走哪条连接。
 import { t } from '@qn/codex-client'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
+import { create } from 'zustand'
 import { connectionName } from './names'
 import { useApp, type AppState } from './store'
 import type { Connection, Target } from './types'
@@ -31,9 +32,38 @@ export function groupDevices(connections: readonly Connection[]): Device[] {
   })
 }
 
+const orderKey = 'qn.mobile.deviceOrder'
+
+function readOrder(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(orderKey) ?? '[]')
+    if (Array.isArray(ids) && ids.every((id) => typeof id === 'string')) return ids
+  } catch { /* 存储不可用时沿用连接顺序。 */ }
+  return []
+}
+
+const useDeviceOrder = create<string[]>(readOrder)
+
+export function saveDeviceOrder(ids: string[]) {
+  useDeviceOrder.setState(ids, true)
+  try { localStorage.setItem(orderKey, JSON.stringify(ids)) } catch { /* 当前会话仍可排序。 */ }
+}
+
 export function useDevices(): Device[] {
   const connections = useApp((s) => s.connections)
-  return useMemo(() => groupDevices(connections), [connections])
+  const order = useDeviceOrder()
+  const devices = useMemo(() => {
+    const ranks = new Map(order.map((id, i) => [id, i]))
+    const rank = (device: Device) => ranks.get(device.id) ?? order.length
+    return groupDevices(connections).sort((a, b) => rank(a) - rank(b))
+  }, [connections, order])
+  useEffect(() => {
+    // 用户排过序后，记住新设备的加入顺序。连接刷新期间暂缺的设备保留原位。
+    if (!order.length || order !== useDeviceOrder.getState()) return
+    const added = devices.map((device) => device.id).filter((id) => !order.includes(id))
+    if (added.length) saveDeviceOrder([...order, ...added])
+  }, [devices, order])
+  return devices
 }
 
 type RouteState = Pick<AppState, 'activeId' | 'eventsConnected' | 'connectionStatus' | 'needsRepair' | 'connectionVersionErrors'>

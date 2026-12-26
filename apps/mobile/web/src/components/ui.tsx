@@ -158,10 +158,12 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 /**
- * 会重排的列表用它把行内弹窗挂到 body。行换位时 DOM 节点会被移动，浏览器随即把其中的 dialog 移出顶层，
+ * 会重排的列表把行内弹窗挂到稳定的容器。行换位时 DOM 节点会被移动，浏览器随即把其中的 dialog 移出顶层，
  * 但保留 open，弹窗就会失去遮罩、被后面的分组和底栏盖住。
  */
 export const DetachedDialogs = createContext(false)
+// 双栏里的菜单即使移出列表行，也要继承来源栏的宽度和底部位置。
+export const DialogHost = createContext<HTMLElement | null>(null)
 
 export function Dialog({
   title,
@@ -187,6 +189,7 @@ export function Dialog({
   background?: boolean
 }) {
   const detached = useContext(DetachedDialogs)
+  const host = useContext(DialogHost)
   const ref = useRef<HTMLDialogElement>(null)
   const waitingForPress = useRef(openedByLongPress)
   const close = useRef(onClose)
@@ -291,11 +294,11 @@ export function Dialog({
             <X size={20} />
           </Button>
         </div>}
-        {children}
+        {placement === 'full' ? <DialogHost value={null}>{children}</DialogHost> : children}
       </div>
     </dialog>
   )
-  return detached ? createPortal(dialog, document.body) : dialog
+  return detached ? createPortal(dialog, host ?? document.body) : dialog
 }
 
 export function LoadingIcon({ className = '', ...props }: LucideProps) {

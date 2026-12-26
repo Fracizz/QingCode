@@ -58,3 +58,25 @@
     }
   }
 }
+
+/* 沿用手机的贴底面板和下滑手势。原生 dialog 占满视口，双栏只把内容限制在来源栏内。 */
+@media (min-width: 720px) {
+  :where(:root:not([data-qn-compact-viewport])) {
+    .qn-dialog[data-placement="bottom"]::backdrop { opacity: 0.4; }
+
+    .qn-chat-layout[data-wide="true"] .qn-dialog[data-placement="bottom"] {
+      padding-inline: calc(var(--qn-left) + var(--qn-sheet-start, 0px)) var(--qn-sheet-end, var(--qn-right));
+    }
+
+    .qn-chat-layout[data-wide="true"] .qn-dialog[data-placement="bottom"] > .qn-dialog-panel {
+      max-width: var(--qn-sheet-width, 560px);
+    }
+
+    /* 进入全屏文件、终端等页面后，里面的面板以整个页面为准。 */
+    .qn-dialog[data-placement="full"] {
+      --qn-sheet-start: initial;
+      --qn-sheet-end: initial;
+      --qn-sheet-width: initial;
+    }
+  }
+}

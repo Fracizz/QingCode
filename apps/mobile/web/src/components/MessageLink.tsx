@@ -5,7 +5,7 @@ import { useContext, useEffect, useRef, useState, type MouseEvent, type PointerE
 import { createPortal, flushSync } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
-import { Dialog, SheetAction } from './ui'
+import { Dialog, DialogHost, SheetAction } from './ui'
 
 type LinkTarget =
   | { kind: 'web'; href: string }
@@ -22,6 +22,7 @@ export function MessageLink({ link, children, imageButton }: {
   useEffect(() => cancelPress, [])
   const native = Boolean(window.QnNative)
   const preview = useContext(PreviewContext)
+  const host = useContext(DialogHost)
   const local = link.kind === 'web' && preview ? previewAddress(link.href) : null
 
   function cancelPress() {
@@ -116,6 +117,6 @@ export function MessageLink({ link, children, imageButton }: {
           {menu.label && <SheetAction icon={Copy} onClick={() => copy(menu.label)}>{t('复制链接文字')}</SheetAction>}
         </>}
       </div>
-    </Dialog>, document.body)}
+    </Dialog>, host ?? document.body)}
   </>
 }

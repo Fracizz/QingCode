@@ -64,6 +64,13 @@ it('平板左栏和手机抽屉共用项目折叠和预览条数，预览始终�
     expect(dot()).not.toBeNull()
     expect(more().textContent).toBe('显示更多（6 条）')
 
+    // 列表行可能重排，左栏菜单应脱离行节点，同时保持左栏的面板宽度。
+    await act(() => container.querySelector<HTMLButtonElement>('.qn-thread-row .qn-list-action')!.click())
+    const sheet = container.querySelector<HTMLDialogElement>('.qn-session-sidebar > dialog[open]')
+    expect(sheet?.dataset.placement).toBe('bottom')
+    await act(() => sheet!.querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
+    expect(sheet?.isConnected).toBe(false)
+
     await act(() => more().click())
     expect(rows()).toHaveLength(12)
     expect(toggle()?.getAttribute('aria-expanded')).toBe('true')

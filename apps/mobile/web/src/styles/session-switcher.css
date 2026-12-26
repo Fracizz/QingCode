@@ -8,7 +8,33 @@
 
 .qn-chat-layout[data-wide="true"] {
   --qn-header-bleed-left: 0px;
-  grid-template-columns: var(--qn-chat-sidebar-preview-width, var(--qn-chat-sidebar-width)) 24px minmax(0, 1fr);
+  --qn-sidebar-top: var(--qn-top);
+  --qn-resizer-half: 12px;
+  --qn-sidebar-track: var(--qn-chat-sidebar-preview-width, var(--qn-chat-sidebar-width));
+  --qn-sidebar-span: calc(var(--qn-sidebar-track) + var(--qn-resizer-half));
+  grid-template-columns: var(--qn-sidebar-track) calc(2 * var(--qn-resizer-half)) minmax(0, 1fr);
+}
+
+.qn-app-banner ~ .qn-page .qn-chat-layout[data-wide="true"] {
+  --qn-sidebar-top: 0px;
+}
+
+/* 两栏各覆盖分隔条的一半，留白从可见分隔线算起。底色独立于滚动区，避免短屏滚动时文字进入状态栏。 */
+.qn-chat-layout[data-wide="true"]::before {
+  content: "";
+  grid-area: 1 / 1;
+  margin: calc(-1 * var(--qn-sidebar-top)) calc(-1 * var(--qn-resizer-half)) 0 calc(-1 * var(--qn-left));
+  background: linear-gradient(
+    var(--qn-chat-top-color),
+    var(--color-qn-panel) calc(var(--qn-sidebar-top) + var(--qn-chat-header-height))
+  );
+  pointer-events: none;
+}
+
+.qn-chat-layout[data-wide="true"] .qn-chat-main {
+  margin-inline-start: calc(-1 * var(--qn-resizer-half));
+  --qn-sheet-start: var(--qn-sidebar-span);
+  --qn-sheet-width: var(--qn-column);
 }
 
 .qn-chat-main {
@@ -23,18 +49,16 @@
   min-height: 0;
   flex-direction: column;
   gap: 8px;
-  /* 底色铺到分隔线，分隔条左半边不再露出一道页面底色。 */
-  margin-inline-end: -12px;
-  padding: 4px 12px 8px;
-  padding-inline-end: 24px;
-  /* 横屏时底色铺进左侧安全区。 */
-  margin-left: calc(-1 * var(--qn-left));
-  padding-left: calc(12px + var(--qn-left));
-  background: var(--color-qn-panel);
+  grid-area: 1 / 1;
+  margin-inline-end: calc(-1 * var(--qn-resizer-half));
+  --qn-sheet-end: calc(100% - var(--qn-left) - var(--qn-sidebar-span));
+  --qn-sheet-width: var(--qn-sidebar-span);
+  padding: 0 12px 8px;
 }
 
 .qn-session-resizer {
   position: relative;
+  z-index: 4;
   cursor: col-resize;
   touch-action: none;
   user-select: none;
@@ -54,7 +78,7 @@
 }
 
 .qn-session-resizer::before {
-  inset-block: 0;
+  inset-block: calc(-1 * var(--qn-sidebar-top)) 0;
   width: 1px;
   background: var(--color-qn-divider);
 }
@@ -78,11 +102,16 @@
 
 .qn-switcher-heading {
   display: flex;
-  min-height: 44px;
+  min-height: var(--qn-chat-header-height);
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  padding-inline-start: 4px;
+  padding-inline-start: 10px;
+}
+
+.qn-switcher-heading .qn-header-icon {
+  width: 44px;
+  border-radius: 50%;
 }
 
 /* 新建入口紧挨搜索框和范围切换，沿用同样的高度和胶囊外形，用普通按钮的填充。 */
@@ -166,12 +195,12 @@
 
 /* 对话的阅读列在右栏内居中，列表和输入框各自滚动或贴底。 */
 .qn-chat-layout[data-wide="true"] .qn-chat-surface > div > .qn-body {
-  padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
+  padding-inline: max(12px, calc((100% - var(--qn-column)) / 2));
 }
 
 /* 左栏常驻时顶栏没有切换按钮，标题与正文对齐，右侧按钮与输入框右缘对齐。 */
 .qn-chat-layout[data-wide="true"] .qn-header.qn-chat-header {
-  padding-inline: max(20px, calc((100% - var(--qn-column)) / 2 + 4px)) max(16px, calc((100% - var(--qn-column)) / 2));
+  padding-inline: max(16px, calc((100% - var(--qn-column)) / 2 + 4px)) max(12px, calc((100% - var(--qn-column)) / 2));
 }
 
 .qn-dialog.qn-session-drawer[open] {

@@ -54,7 +54,7 @@ import { LimitContinuation } from './LimitContinuation'
 import { SessionSwitcher } from './SessionSwitcher'
 import { skillsKey, useSkills } from '../skills'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
-import { Button, Dialog, Note, SheetAction } from './ui'
+import { Button, Dialog, DialogHost, Note, SheetAction } from './ui'
 import { useChatScroll } from './useChatScroll'
 
 const NO_ITEMS: ItemView[] = []
@@ -91,6 +91,7 @@ export function ChatPage() {
   const sidebarWidth = useMobilePreferences((s) => s.chatSidebarWidth)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const layout = useRef<HTMLDivElement>(null)
+  const [host, setHost] = useState<HTMLDivElement | null>(null)
   const closeDrawer = () => setDrawerOpen(false)
   const switchSession = () => {
     if (wide) layout.current?.querySelector<HTMLInputElement>('.qn-session-sidebar input[type="search"]')?.focus()
@@ -103,8 +104,10 @@ export function ChatPage() {
       style={wide ? { '--qn-chat-sidebar-width': `${sidebarWidth}px` } as CSSProperties : undefined}>
       {(wide || drawerOpen) && <SessionSwitcher key={activeId} sidebar={wide} onClose={closeDrawer} />}
       {wide && <ChatSidebarResizeHandle layout={layout} width={sidebarWidth} />}
-      <div className="qn-chat-main">
-        <ChatConversation wide={wide} drawerOpen={drawerOpen} switchSession={switchSession} />
+      <div ref={wide ? setHost : undefined} className="qn-chat-main">
+        <DialogHost value={wide ? host : null}>
+          <ChatConversation wide={wide} drawerOpen={drawerOpen} switchSession={switchSession} />
+        </DialogHost>
       </div>
     </div>
   )

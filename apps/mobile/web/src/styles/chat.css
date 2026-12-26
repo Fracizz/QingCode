@@ -3,6 +3,10 @@
  * 顶栏紧接对话区时叠在消息上方，消息从标题和按钮底下滚过并渐隐；
  * 中间插有提示条时保持实底，避免提示条钻到顶栏下面。
  */
+.qn-chat-layout {
+  --qn-chat-top-color: color-mix(in srgb, var(--color-qn-accent) 10%, var(--color-qn-bg));
+}
+
 .qn-header.qn-chat-header {
   position: relative;
   z-index: 3;
@@ -25,7 +29,7 @@
   inset: 0 calc(-1 * var(--qn-right)) -20px calc(-1 * var(--qn-header-bleed-left, var(--qn-left)));
   /* 顶端混入少量强调色，到标题下缘回到页面底色；正文区不受影响。 */
   background: linear-gradient(
-    color-mix(in srgb, var(--color-qn-accent) 10%, var(--color-qn-bg)),
+    var(--qn-chat-top-color),
     var(--color-qn-bg) calc(100% - 26px),
     color-mix(in srgb, var(--color-qn-bg) 82%, transparent) calc(100% - 17px),
     color-mix(in srgb, var(--color-qn-bg) 42%, transparent) calc(100% - 8px),
@@ -52,14 +56,14 @@
 .qn-header-island .qn-header-icon { border-radius: 999px; }
 .qn-header-icon.qn-header-island { background: var(--qn-island-bg, var(--color-qn-composer)); }
 /* 对话页按钮外观即 44px 触控区；图标统一 22px、2px 线宽，小屏高密度下线条更实、更清晰。 */
-.qn-chat-header .qn-header-icon { position: relative; min-width: 44px; min-height: 44px; }
-.qn-chat-header .qn-header-icon svg {
+:is(.qn-chat-header, .qn-switcher-heading) .qn-header-icon { position: relative; min-width: 44px; min-height: 44px; }
+:is(.qn-chat-header, .qn-switcher-heading) .qn-header-icon svg {
   width: 22px;
   height: 22px;
   stroke-width: 2;
   shape-rendering: geometricPrecision;
 }
-.qn-chat-header .qn-title {
+:is(.qn-chat-header, .qn-switcher-heading) .qn-title {
   font-size: 17px;
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -75,7 +79,7 @@
  * 浅色对话页顶栏：纯白按钮靠多层极淡的大范围投影浮起，不描边；
  * 消息滚到顶栏下时先轻微模糊再渐隐，避免文字与标题硬叠在一起。
  */
-:root[data-theme="light"] .qn-chat-header {
+:root[data-theme="light"] :is(.qn-chat-header, .qn-switcher-heading) {
   --qn-island-bg: #ffffff;
   --qn-island-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 8px 28px rgb(0 0 0 / 7%);
 }

@@ -6,6 +6,7 @@ import { noteDeviceSend } from '@qn/codex-client'
 import { useAccount } from '../accountState'
 import { App } from '../App'
 import { createGateway, setGateway, type Gateway } from '../client'
+import { saveDeviceOrder } from '../devices'
 import { useApp } from '../store'
 import type { Connection } from '../types'
 import { useWorkspace } from '../workspace'
@@ -390,4 +391,25 @@ it('卡片不列出项目，延迟超过 300 ms 时标黄', async () => {
   const latency = (name: string) => [...card(name).querySelectorAll('span')].find((item) => /^\d+ ms$/.test(item.textContent ?? ''))!
   expect(latency('工作电脑').className).toContain('text-qn-warn')
   expect(latency('开发机').className).not.toContain('text-qn-warn')
+})
+
+it('设备混排同步到切换栏，离线恢复不换位，新配对的电脑排在末尾', async () => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true }
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false }
+  const tabs = () => [...host.querySelectorAll('.qn-machine-tab-name')].map((tab) => tab.textContent)
+  try {
+    await act(() => root.render(<><AccountMachines onMenu={() => {}} /><MachineSwitcher /></>))
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-machines-group button[aria-haspopup="dialog"]')!.click())
+    const grip = document.querySelectorAll('[data-device-grip]')[2]!
+    await act(() => grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })))
+    expect(tabs()).toEqual(['工作电脑', '家里的 Mac', '开发机'])
+    expect(useApp.getState().activeId).toBe(server.id)
+    const extra = { ...pairedComputers[0]!, id: 'extra', name: '单独配对' }
+    await act(() => useApp.setState({ connections: [extra, server, mac, work], connectionStatus: { c: 'online' } }))
+    expect(tabs()).toEqual(['工作电脑', '家里的 Mac', '开发机', '单独配对'])
+    expect(JSON.parse(localStorage.getItem('qn.mobile.deviceOrder')!)).toEqual(['node-a', 'node-c', 'node-b', 'extra'])
+  } finally {
+    await act(() => saveDeviceOrder([]))
+    localStorage.removeItem('qn.mobile.deviceOrder')
+  }
 })

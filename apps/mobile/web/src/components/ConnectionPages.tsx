@@ -12,7 +12,7 @@ import { gatewayAvailable } from '../targetConnection'
 import type { ConnectionStatus } from '../types'
 import { useAccount } from '../accountState'
 import { useDevices } from '../devices'
-import { AccountEntry, AccountMachines, Latency } from './AccountMachines'
+import { AccountEntry, AccountMachines, DeviceSort, Latency } from './AccountMachines'
 import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
 import { WorkbenchEntry } from './WorkbenchEntry'
@@ -120,6 +120,7 @@ export function ConnectionsPage() {
                 : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
             )}
             <div className="flex">
+              {!hasAccount && !browserBuild && !booting && <DeviceSort devices={devices} />}
               {connections.length > 0 && !webRepair && (
                 <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>
                   <WorkspaceIcon name="refresh" />
