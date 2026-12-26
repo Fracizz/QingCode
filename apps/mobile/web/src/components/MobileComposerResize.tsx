@@ -6,7 +6,7 @@ import { MOBILE_COMPOSER_MIN_HEIGHT as MIN_HEIGHT } from '../../../../desktop/sr
 import { useMobilePreferences } from '../mobilePreferences'
 import { LONG_PRESS_SLOP } from '../sortable'
 
-const HOLD_MS = 350
+const HOLD_MS = 1000
 
 export function setComposerHeight(composerHeight: number | null) {
   useMobilePreferences.getState().update({ composerHeight })
@@ -103,7 +103,7 @@ export function MobileComposerResize() {
           if (next !== layout.current) setComposerHeight(next)
         }}
         onReset={() => setComposerHeight(null)}
-        label={t('长按后拖动调整输入框高度')} className="qn-composer-resizer" />
+        label={t('长按 1 秒后拖动调整输入框高度')} className="qn-composer-resizer" />
     </div>
   )
 }

@@ -54,16 +54,17 @@ it('起点在边缘外、短按或长按前滑动超过 8px，均保留原生滚
   await act(() => {
     for (const y of [499, 511]) {
       touch('touchstart', y)
-      vi.advanceTimersByTime(400)
+      vi.advanceTimersByTime(1100)
       expect(touch('touchmove', 400)).toBe(false)
       touch('touchend')
     }
     touch('touchstart')
-    vi.advanceTimersByTime(349)
+    vi.advanceTimersByTime(999)
     touch('touchend')
     touch('touchstart')
+    vi.advanceTimersByTime(999)
     expect(touch('touchmove', 496)).toBe(false)
-    vi.advanceTimersByTime(500)
+    vi.advanceTimersByTime(1100)
     expect(touch('touchmove', 400)).toBe(false)
     touch('touchend')
   })
@@ -72,11 +73,11 @@ it('起点在边缘外、短按或长按前滑动超过 8px，均保留原生滚
   expect(height()).toBe('')
 })
 
-it('长按 350ms 后高亮，拖动只预览，松手保存一次并重新锁定', async () => {
+it('长按 1 秒后高亮，拖动只预览，松手保存一次并重新锁定', async () => {
   await act(() => {
     touch('touchstart')
     expect(touch('touchmove', 505, 158)).toBe(false)
-    vi.advanceTimersByTime(349)
+    vi.advanceTimersByTime(999)
     expect(active()).toBe(false)
     vi.advanceTimersByTime(1)
     expect(active()).toBe(true)
@@ -102,7 +103,7 @@ it('长按 350ms 后高亮，拖动只预览，松手保存一次并重新锁定
 it('长按不动保留自动高度，系统取消或增加第二指时回滚预览', async () => {
   await act(() => {
     touch('touchstart')
-    vi.advanceTimersByTime(350)
+    vi.advanceTimersByTime(1000)
     touch('touchend')
   })
   expect(saved()).toBeNull()
@@ -110,7 +111,7 @@ it('长按不动保留自动高度，系统取消或增加第二指时回滚预�
   for (const interrupt of [() => touch('touchcancel'), () => touch('touchstart', 300, 40, document.body, 2)]) {
     await act(() => {
       touch('touchstart')
-      vi.advanceTimersByTime(350)
+      vi.advanceTimersByTime(1000)
       touch('touchmove', 640)
     })
     expect(height()).toBe('42px')
@@ -125,6 +126,6 @@ it('长按不动保留自动高度，系统取消或增加第二指时回滚预�
 it('切换草稿时清除未到期的长按', async () => {
   touch('touchstart')
   await act(() => root.render(null))
-  vi.advanceTimersByTime(400)
+  vi.advanceTimersByTime(1100)
   expect(vibrate).not.toHaveBeenCalled()
 })
