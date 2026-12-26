@@ -131,8 +131,12 @@ export function createQueueRelay({
           }
           break
         }
+        // 交接回包可能晚于设备切换。只确认原连接上仍属于本次交接的消息。
+        if (relaySession && get().connections.some(({ id, fp }) => id === conn.id && fp === conn.fp) &&
+          get().queuedSends[key]?.some((entry) => entry.id === item.id && entry.relaySession === relaySession)) {
+          void markPending(true, true)
+        }
         if (epoch !== epochs.desktop) return
-        if (relaySession) void markPending(true, true)
         reconsider = true
       }
     } catch {
@@ -140,7 +144,10 @@ export function createQueueRelay({
     } finally {
       handingOff.delete(key)
       if (!remoteQueues.has(key)) scheduleSteerCheck(address)
-      if (epoch === epochs.desktop && retry && get().eventsConnected && mayHandOff()) {
+      // 快速切回时，回执核对和历史恢复可能都在本次交接解锁前结束。
+      if (epoch !== epochs.desktop && get().activeId === conn.id && activeConnection(get())?.fp === conn.fp && get().eventsConnected) {
+        resumeQueue(address)
+      } else if (epoch === epochs.desktop && retry && get().eventsConnected && mayHandOff()) {
         handOffTimers.set(key, setTimeout(() => {
           handOffTimers.delete(key)
           if (epoch === epochs.desktop) void handOffQueue(address, attempt + 1)

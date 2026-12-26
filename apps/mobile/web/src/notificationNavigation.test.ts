@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getGateway, setGateway } from './client'
 import { useMobilePreferences } from './mobilePreferences'
 import { startNotificationNavigation } from './notificationNavigation'
-import { mobileAlerts, useApp, type AgentSession } from './store'
+import { mobileAlerts, useApp, watchVisibleTerminal, type AgentSession } from './store'
 import { useTerminalLaunch } from './terminalLaunch'
 import { useToasts } from './toast'
 import { MobileCodexTransport } from './transport'
@@ -136,4 +136,35 @@ it('完成后从通知回复沿用发送队列，不清空当前草稿或夹带�
   dispose = startNotificationNavigation()
   await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith('继续', [], false, 'queue', { keepDraft: true }))
   expect(useApp.getState().draftText).toBe('草稿')
+})
+
+it.each([2, 3])('静音时撤下对应的通知，旧版按地址撤下（原生桥 v%s）', (version) => {
+  window.QnNative!.notificationVersion = () => version
+  dispose = startNotificationNavigation()
+  mobileAlerts.agentEvent('pc2', { targetId: 'ssh', seq: 8, msg: { ...approval, id: version + 100 } })
+  const revision = shown()!.revision as string
+  useMobilePreferences.setState({ mutedNotifications: ['action'] })
+  expect(calls.filter(({ method }) => method === 'notifications.cancel')).toEqual([
+    { method: 'notifications.cancel', params: version === 3 ? { category: 'action' } : { address } },
+  ])
+  expect(mobileAlerts.take({ address, revision, operation: 'accept' })).toBeUndefined()
+  mobileAlerts.agentEvent('pc2', { targetId: 'ssh', seq: 9, msg: { ...approval, id: 43 } })
+  expect(calls.filter(({ method }) => method === 'notifications.show')).toHaveLength(1)
+})
+
+it('正在查看的终端不弹通知，其他终端和切到后台后的新状态仍提醒', () => {
+  const leave = watchVisibleTerminal({ desktopId: 'pc2', targetId: 'ssh', projectId: 'project', termId: 'a' })
+  const notify = (termId: string, kind: string) => mobileAlerts.terminal('pc2', 'ssh', 'project',
+    { termId, status: { state: 'blocked', kind }, agent: { kind: 'claude' } })
+  try {
+    notify('a', 'question')
+    expect(shown()).toBeUndefined()
+    notify('b', 'permission')
+    expect(shown()?.address).toMatchObject({ termId: 'b' })
+    useApp.setState({ foregroundSince: null })
+    notify('a', 'auth')
+    expect(shown()?.address).toMatchObject({ termId: 'a' })
+  } finally {
+    leave()
+  }
 })

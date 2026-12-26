@@ -1794,7 +1794,7 @@ describe('模拟网关全链路', () => {
     }
   }, 10_000)
 
-  it('切回电脑保留会话权限，排队消息按实际发送前的最后一次设置执行', async () => {
+  it('切回设备保留原有暂停和会话权限，继续发送按最后一次设置执行', async () => {
     const gateway = createGateway()
     setGateway(gateway)
     const state = useApp.getState
@@ -1833,6 +1833,11 @@ describe('模拟网关全链路', () => {
       expect(selectedAccessMode(state())).toBe('auto')
       await expect(state().send('等待发送的消息')).resolves.toBe(true)
       expect(selectedQueuedSends(state())?.[0]?.accessMode).toBeUndefined()
+      // 模拟原本就暂停并保存了旧权限快照的队列，设备切换本身不会暂停待发消息。
+      const queueKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
+      useApp.setState(({ queuedSends }) => ({
+        queuedSends: { ...queuedSends, [queueKey]: queuedSends[queueKey]!.map((item) => ({ ...item, accessMode: 'auto', error: '队列已暂停' })) },
+      }))
       controller.stop()
       await openChat(other.id)
       expect(selectedAccessMode(state())).toBe('default')
@@ -1843,10 +1848,6 @@ describe('模拟网关全链路', () => {
       expect(selectedQueuedSends(state())?.[0]?.error).toContain('队列已暂停')
       await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads['t-demo']?.status).toBe('idle'))
 
-      const queueKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
-      useApp.setState(({ queuedSends }) => ({
-        queuedSends: { ...queuedSends, [queueKey]: queuedSends[queueKey]!.map((item) => ({ ...item, accessMode: 'auto' })) },
-      }))
       state().setAccessMode('default')
       const preference = accessPreferenceKey({ desktopId: conn.id, targetId: 'local', agent: 'codex', threadId: 't-demo' }, conn.fp)
       await vi.waitFor(async () => {

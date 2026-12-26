@@ -1065,6 +1065,12 @@ describe('手机网关 HTTPS 集成', () => {
       expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
       // iOS WebKit 在 no-referrer 下同源 POST 只发 Origin: null。
       expect(page.headers['referrer-policy']).toBe('same-origin')
+      expect(page.headers['content-security-policy']).toContain("script-src 'self'")
+      const preview = await get('/web/html-preview')
+      expect(preview.status).toBe(200)
+      expect(preview.headers['content-security-policy']).toContain("sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'")
+      expect(preview.headers['content-security-policy']).not.toContain('allow-same-origin')
+      expect(preview.text).toContain('qn-html-preview')
       const homeIcon = await get('/web/icon-home.png')
       expect(homeIcon.status).toBe(200)
       expect(homeIcon.headers['content-type']).toBe('image/png')

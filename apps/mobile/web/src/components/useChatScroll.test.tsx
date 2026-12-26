@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { chatTimeline } from '../chatGroups'
@@ -149,6 +149,44 @@ it('展开长历史时限制挂载范围，回到末尾后继续跟随新消息'
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('上翻取回超过挂载上限的一页时，从原首条向前分批显示，不跳到整页开头', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const load = vi.fn()
+  let view!: ReturnType<typeof useChatScroll>
+  function Conversation() {
+    const [older, setOlder] = useState(0)
+    const timeline = chatTimeline(Array.from({ length: 40 + older }, (_, i) =>
+      ({ kind: 'user', id: String(i - older), text: '正文' })), [], false)
+    view = useChatScroll({
+      chatKey: 'a', timeline, historyCursor: older ? null : { turns: 'older' }, approvalCount: 0,
+      progress: null, interrupted: false, turnError: undefined, pendingSteerCount: 0,
+      loadEarlierHistory: async (beforeApply) => {
+        load()
+        beforeApply()
+        setOlder(220)
+      },
+    })
+    return <div ref={view.scrollRef}><div ref={view.contentRef}>
+      {timeline.slice(view.firstVisible, view.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
+    </div></div>
+  }
+  try {
+    await act(() => root.render(<Conversation />))
+    await act(() => view.showEarlier())
+    expect(host.querySelector('[data-chat-entry="0"]')).not.toBeNull()
+    expect(host.querySelector<HTMLElement>('[data-chat-entry]')?.dataset.chatEntry).toBe('-60')
+    await act(() => view.showEarlier())
+    expect(host.querySelector<HTMLElement>('[data-chat-entry]')?.dataset.chatEntry).toBe('-120')
+    expect(load).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(() => root.unmount())
     vi.unstubAllGlobals()
   }
 })

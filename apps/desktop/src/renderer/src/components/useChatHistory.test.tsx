@@ -155,6 +155,50 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
   }
 })
 
+it('整页不足一屏时在顶部向上滚轮可翻页，只有少量溢出时滚到顶也能继续翻页', async () => {
+  const { root, rows, scroller, measure, cleanup } = historyFixture()
+  const load = vi.fn()
+  function Conversation() {
+    const [flow, setFlow] = useState(() => messages(0, 10))
+    const history = useChatHistory({
+      flow, chatKey: 'short', hasEarlier: true,
+      loadEarlierHistory: async (reveal) => {
+        load()
+        reveal()
+        setFlow((rows) => [...messages(-rows.length, 1), ...rows])
+      },
+    })
+    return <div ref={history.scrollRef} onScroll={history.onScroll}>
+      <button ref={history.earlierButtonRef} />
+      <div ref={history.contentRef}>{flow.map(({ key }) => <div key={key} data-chat-entry={key} />)}</div>
+    </div>
+  }
+  try {
+    await act(() => root.render(<Conversation />))
+    measure()
+    const wheel = (deltaY: number) => act(() => { scroller().dispatchEvent(new WheelEvent('wheel', { deltaY })) })
+    await wheel(100)
+    const inner = rows()[0]!
+    inner.scrollTop = 20
+    await act(() => {
+      inner.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -10 }))
+      scroller().dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -10 }))
+    })
+    expect(load).not.toHaveBeenCalled()
+    await wheel(-100)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(scroller().scrollTop).toBe(20)
+    await act(() => {
+      scroller().scrollTop = 0
+      scroller().dispatchEvent(new Event('scroll'))
+    })
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(scroller().scrollTop).toBe(20)
+  } finally {
+    await cleanup()
+  }
+})
+
 it('上滚接近顶部只请求一次，失败后等待用户手动重试', async () => {
   const { root, scroller, measure, cleanup } = historyFixture()
   const flow = messages(0, 60)

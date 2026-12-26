@@ -7,7 +7,7 @@ import { create } from 'zustand'
 import { AGENTS, hasListedTitle, isAgentKind, mobileTerminalView, type MobileAgentSettings } from './agents'
 import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
-import { mobileAlerts, notificationsEnabled, syncTerminalNotifications, useApp } from './store'
+import { syncTerminalNotifications, useApp, watchVisibleTerminal } from './store'
 import { subscribeTerminalEvents } from './terminalEvents'
 import { readTerminalSeen, saveTerminalSeen } from './terminalPreferences'
 import type { AgentKind, Project } from './types'
@@ -116,8 +116,8 @@ export function useMarkTerminalSeen(desktopId: string | null, targetId: string |
   termId: string | undefined, done: boolean): void {
   const foreground = useApp((s) => s.foregroundSince)
   useEffect(() => {
-    if (notificationsEnabled() && foreground !== null && desktopId && targetId && projectId && termId) {
-      mobileAlerts.opened({ desktopId, targetId, projectId, termId })
+    if (foreground !== null && desktopId && targetId && projectId && termId) {
+      return watchVisibleTerminal({ desktopId, targetId, projectId, termId })
     }
   }, [foreground, desktopId, targetId, projectId, termId])
   useEffect(() => {

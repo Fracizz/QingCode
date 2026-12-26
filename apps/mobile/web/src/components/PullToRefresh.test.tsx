@@ -3,6 +3,8 @@ import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGateway, setGateway } from '../client'
+import { CodexRpc } from '@qn/codex-client'
+import { MobileCodexTransport } from '../transport'
 import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
@@ -218,6 +220,54 @@ it('断线时项目列表仍能下拉，连上后才刷新已保存的列表', a
   await act(() => complete(true))
   expect(loadProjects).toHaveBeenCalledExactlyOnceWith(desktopId, { reuse: false, refreshSettings: false, targetsReady: expect.any(Promise) })
   expect(main.textContent).toContain(project.name)
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 消息不足一屏时下拉只读一页历史，读完后继续下拉也不刷新', async (agent) => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const retryRecovery = vi.fn().mockResolvedValue(true)
+  const transport = new MobileCodexTransport('local', async () => undefined)
+  const rpc = new CodexRpc(transport)
+  const key = `${agent}:local`
+  const loadEarlierHistory = vi.fn(async (reveal: () => void) => {
+    reveal()
+    const session = useApp.getState().sessions[key]!
+    const thread = session.state.threads.current!
+    useApp.setState({ sessions: { [key]: { ...session, state: { threads: {
+      current: { ...thread, historyCursor: null, items: [{ kind: 'user', id: 'old', text: '更早的提问' }, ...thread.items] },
+    } } } } })
+  })
+  useApp.setState({ activeId: 'short', page: 'chat', selectedThreadId: 'current', selectedTargetId: 'local',
+    selectedAgent: agent, eventsConnected: true, retryRecovery, loadEarlierHistory,
+    sessions: { [key]: {
+      key, agent, targetId: 'local', rpc, transport, opened: true, opening: false, openError: null, lastSeq: null,
+      resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
+      state: { threads: { current: { id: 'current', status: 'idle', activeTurnId: null, pendingApprovals: [],
+        items: [{ kind: 'user', id: 'new', text: '最近的提问' }], historyCursor: { turns: 'older' } } } },
+    } },
+  })
+  try {
+    await act(() => root.render(<ChatPage />))
+    const transcript = host.querySelector<HTMLElement>('.qn-chat-surface .qn-body')!
+    await act(() => {
+      pull(transcript, { ...start, clientX: 180, clientY: 80 })
+      pull(transcript, { ...start, clientY: 20 })
+    })
+    expect(loadEarlierHistory).not.toHaveBeenCalled()
+    await act(() => pull(transcript))
+    expect(loadEarlierHistory).toHaveBeenCalledTimes(1)
+    expect(transcript.textContent).toContain('更早的提问')
+    expect(retryRecovery).not.toHaveBeenCalled()
+    await act(() => {
+      touch(transcript, 'touchstart', start)
+      touch(transcript, 'touchmove', down)
+    })
+    expect(host.querySelector('.qn-pull-indicator')).toBeNull()
+    await act(() => touch(transcript, 'touchend', down, []))
+    expect(retryRecovery).not.toHaveBeenCalled()
+    expect(loadEarlierHistory).toHaveBeenCalledTimes(1)
+  } finally {
+    rpc.dispose()
+  }
 })
 
 it('对话内下拉接回原会话，普通滚动保留当前阅读位置和草稿', async () => {

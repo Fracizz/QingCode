@@ -1,4 +1,4 @@
-import { checkedAlertResponse, t, type AlertTap, type ChatAddress } from '@qn/codex-client'
+import { checkedAlertResponse, mobileNotificationType, t, type AlertTap, type ChatAddress } from '@qn/codex-client'
 import type { NotificationSnapshot, TermInfo, ThreadAttentionEntry } from '@qn/protocol'
 import { AGENTS, archivedThreadKey, enabledAgents, isAgentKind, mobileChatEnabled, sessionKey } from './agents'
 import { callDevice, getGateway, serverRpc } from './client'
@@ -62,7 +62,7 @@ async function respond(tap: AlertTap, action: Action, valid: () => boolean) {
   ])
   const state = useApp.getState()
   const view = ready(state, address)
-  if (!valid() || !view || !snapshot || !notificationsEnabled() || activeConnection(state) !== connection ||
+  if (!valid() || !view || !snapshot || !notificationsEnabled(mobileNotificationType(action.outcome)) || activeConnection(state) !== connection ||
     before.sessions[sessionKey(targetId, agent)]?.transport !== state.sessions[sessionKey(targetId, agent)]?.transport) return
   const waiting = attention.threads.find((item) => item.agent === agent && item.threadId === threadId)
   if (action.outcome === 'permission' && !waiting?.approvals || action.outcome === 'question' && !waiting?.questions ||
@@ -222,6 +222,18 @@ export function startNotificationNavigation() {
     }
   })
   const preferences = useMobilePreferences.subscribe((now, before) => {
+    if (now.chatNotifications && now.mutedNotifications !== before.mutedNotifications) {
+      for (const category of now.mutedNotifications) {
+        if (before.mutedNotifications.includes(category)) continue
+        const addresses = mobileAlerts.mute(category)
+        if ((getWindowNativePort()?.notificationVersion?.() ?? 0) >= 3) {
+          // 原生层还能撤下上个进程留下的同类通知。
+          void callDevice('notifications.cancel', { category }).catch(() => undefined)
+        } else {
+          for (const address of addresses) void callDevice('notifications.cancel', { address }).catch(() => undefined)
+        }
+      }
+    }
     if (now.chatNotifications === before.chatNotifications) return
     if (!now.chatNotifications) mobileAlerts.reset()
     syncTargets(useApp.getState())

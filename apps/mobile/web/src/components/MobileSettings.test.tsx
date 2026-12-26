@@ -98,7 +98,7 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await choose('终端 GPU 加速', '关')
     await choose('终端草稿回车', '回车发送')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toEqual({
-      chatNotifications: false, theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium',
+      chatNotifications: false, mutedNotifications: [], theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium',
       sessionPreviewCount: 10, chatSidebarWidth: 300, composerHeight: null, codexQuotaRefreshMinutes: 360, terminalGpu: 'off', terminalSendKey: 'send',
     })
     await choose('Codex 额度自动刷新间隔', '5 分钟')
@@ -305,6 +305,63 @@ it('Android 对话通知按本机开关发送，回前台刷新授权状态，�
     else delete window.__qnNativeCallback
     restoreDialog()
     useApp.setState({ activeId })
+    useMobilePreferences.setState(initial)
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('通知面板保存分类，权限恢复后可进行无对话内容的本机测试', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useMobilePreferences.getState()
+  const previousCallback = window.__qnNativeCallback
+  let allowed = false
+  const requests = vi.fn()
+  vi.stubGlobal('QnNative', {
+    notificationVersion: () => 3,
+    request(json: string) {
+      const { id, method, params } = JSON.parse(json)
+      requests(method, params)
+      const result = method === 'updates.status' ? { versionName: '1.0.0' } : allowed
+      queueMicrotask(() => window.__qnNativeCallback?.(JSON.stringify({ id, ok: true, result })))
+      return '{"queued":true}'
+    },
+  })
+  setGateway(null)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const restoreDialog = stubSettingsDialog()
+  const row = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button.qn-setting-row')]
+    .find((button) => button.querySelector('.qn-setting-title')?.textContent === label)!
+  try {
+    await act(() => root.render(<MobileSettings onClose={() => {}} />))
+    expect(row('通知类型与测试')).toBeUndefined()
+    await act(() => row('是否通知消息').click())
+    await act(() => row('通知类型与测试').click())
+    expect(row('发送测试通知').disabled).toBe(true)
+    await act(() => row('系统通知设置').click())
+    expect(requests.mock.calls.some(([method]) => method === 'notifications.settings')).toBe(true)
+    allowed = true
+    await act(() => { window.dispatchEvent(new Event('qn-notification-focus')) })
+    expect(row('发送测试通知').disabled).toBe(false)
+    await act(() => row('任务完成').click())
+    expect(row('通知类型与测试').textContent).toContain('已开启 4 项')
+    expect(row('任务完成').getAttribute('aria-checked')).toBe('false')
+    expect(JSON.parse(localStorage.getItem('qn.mobile.preferences')!).mutedNotifications).toEqual(['done'])
+    await act(() => row('发送测试通知').click())
+    expect(requests).toHaveBeenCalledWith('notifications.show', { category: 'test', body: '这是一条 QingCode 测试通知。' })
+    allowed = false
+    await act(() => row('发送测试通知').click())
+    expect(row('发送测试通知').disabled).toBe(true)
+    await act(() => row('任务完成').click())
+    expect(useMobilePreferences.getState().mutedNotifications).toEqual([])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    setGateway(null)
+    if (previousCallback) window.__qnNativeCallback = previousCallback
+    else delete window.__qnNativeCallback
+    restoreDialog()
     useMobilePreferences.setState(initial)
     localStorage.clear()
     vi.unstubAllGlobals()

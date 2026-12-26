@@ -4,6 +4,9 @@ export const MAX_HTML_PREVIEW_BYTES = 10 * 1024 * 1024
 export const MAX_HTML_RUN_BYTES = 1024 * 1024
 export const HTML_READ_CHUNK_BYTES = 1024 * 1024
 
+// 只允许文件自带的脚本。网络、文件读取与父页面隔离还由独立 WebView 或沙箱 iframe 保证。
+export const MOBILE_HTML_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'"
+
 type HtmlChunk = {
   content: string
   size: number

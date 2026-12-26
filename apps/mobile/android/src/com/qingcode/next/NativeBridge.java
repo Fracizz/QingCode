@@ -211,7 +211,7 @@ public final class NativeBridge {
       return ack(requestId, false, error.getMessage());
     }
     final JSONObject finalParams = params;
-    if ("preview.show".equals(method) || "preview.close".equals(method)) {
+    if ("preview.show".equals(method) || "preview.html".equals(method) || "preview.close".equals(method)) {
       activity.runOnUiThread(() -> {
         try {
           if ("preview.close".equals(method)) {
@@ -219,6 +219,8 @@ public final class NativeBridge {
             replySuccess(requestId, true);
           } else if (closed.get() || !callback.canShowSystemUi()) {
             replyFailure(requestId, "preview", "Preview unavailable");
+          } else if ("preview.html".equals(method)) {
+            preview.showHtml(activity, finalParams, action -> replySuccess(requestId, action));
           } else {
             preview.show(activity, finalParams, () -> replySuccess(requestId, true));
           }
@@ -258,7 +260,7 @@ public final class NativeBridge {
 
   @JavascriptInterface
   public int notificationVersion() {
-    return 2;
+    return 3;
   }
 
   @JavascriptInterface
@@ -395,14 +397,23 @@ public final class NativeBridge {
       requestNotifications(true);
       return true;
     }
+    if ("notifications.settings".equals(method)) return openNotificationSettings();
     if ("notifications.allowed".equals(method)) return chatNotificationsAllowed();
     if ("notifications.show".equals(method)) return showChatNotification(params, requireString(params, "body"));
     if ("notifications.pending".equals(method)) return ChatNotificationActivity.take(appContext);
     if ("notifications.cancel".equals(method)) {
       NotificationManager manager = appContext.getSystemService(NotificationManager.class);
-      if (params.optBoolean("all")) {
+      boolean all = params.optBoolean("all");
+      String category = params.optString("category");
+      if (!all && "reminder".equals(category)) {
+        manager.cancel(CHAT_CHANNEL, REMINDER_ID);
+      } else if (all || !category.isEmpty()) {
         for (android.service.notification.StatusBarNotification entry : manager.getActiveNotifications()) {
-          if (CHAT_CHANNEL.equals(entry.getNotification().getChannelId())) manager.cancel(entry.getTag(), entry.getId());
+          Notification notification = entry.getNotification();
+          if (CHAT_CHANNEL.equals(notification.getChannelId()) &&
+              (all || category.equals(notification.extras.getString(CHAT_CATEGORY)))) {
+            manager.cancel(entry.getTag(), entry.getId());
+          }
         }
       } else manager.cancel(ChatNotificationActivity.tag(params.getJSONObject("address")), 1);
       return true;
@@ -516,6 +527,8 @@ public final class NativeBridge {
   }
 
   private static final String CHAT_CHANNEL = "chat_notifications";
+  private static final String CHAT_CATEGORY = "com.qingcode.next.chatCategory";
+  private static final int REMINDER_ID = -1;
   private static final AtomicInteger chatNotificationId = new AtomicInteger();
 
   private boolean chatNotificationsAllowed() {
@@ -538,8 +551,15 @@ public final class NativeBridge {
       .setContentText(body)
       .setContentIntent(openApp)
       .setAutoCancel(true);
+    String category = params.optString("category");
+    builder.getExtras().putString(CHAT_CATEGORY, category);
     ChatNotificationActivity.actions(appContext, builder, address, params);
-    if (address == null) manager.notify(CHAT_CHANNEL, chatNotificationId.incrementAndGet(), builder.build());
+    if (address == null && "test".equals(category)) {
+      manager.notify(CHAT_CHANNEL, 0, builder.setTimeoutAfter(60_000).build());
+    } else if (address == null && "reminder".equals(category)) {
+      // 同一批后台提醒共用一条通知，具体内容在应用内逐条展示。
+      manager.notify(CHAT_CHANNEL, REMINDER_ID, builder.setOnlyAlertOnce(true).build());
+    } else if (address == null) manager.notify(CHAT_CHANNEL, chatNotificationId.incrementAndGet(), builder.build());
     else manager.notify(ChatNotificationActivity.tag(address), 1, builder.build());
     return true;
   }
@@ -720,11 +740,27 @@ public final class NativeBridge {
   /** 打开系统的电池优化豁免页；不同厂商可能缺少直达页，依次退到列表页和应用详情页。 */
   private JSONObject requestBatteryExemption() throws Exception {
     final Uri packageUri = Uri.parse("package:" + appContext.getPackageName());
-    final Intent[] candidates = new Intent[] {
+    return openSystemSettings("系统未提供电池优化设置",
       new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri),
       new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-      new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
-    };
+      new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri));
+  }
+
+  private JSONObject openNotificationSettings() throws Exception {
+    String name = appContext.getPackageName();
+    NotificationManager manager = appContext.getSystemService(NotificationManager.class);
+    Intent app = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, name);
+    Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + name));
+    // 总权限被拒时，单独打开渠道页无法恢复通知。
+    if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(CHAT_CHANNEL) == null) {
+      return openSystemSettings("系统未提供通知设置", app, details);
+    }
+    Intent channel = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+      .putExtra(Settings.EXTRA_APP_PACKAGE, name).putExtra(Settings.EXTRA_CHANNEL_ID, CHAT_CHANNEL);
+    return openSystemSettings("系统未提供通知设置", channel, app, details);
+  }
+
+  private JSONObject openSystemSettings(String unavailable, Intent... candidates) throws Exception {
     final AtomicBoolean opened = new AtomicBoolean(false);
     final AtomicBoolean foreground = new AtomicBoolean(true);
     final CountDownLatch latch = new CountDownLatch(1);
@@ -758,10 +794,8 @@ public final class NativeBridge {
       throw new BridgeException("internal", "打开系统设置被中断");
     }
     if (!foreground.get()) throw new BridgeException("background", "请在应用前台打开系统设置");
-    if (!opened.get()) throw new BridgeException("unsupported", "系统未提供电池优化设置");
-    JSONObject result = new JSONObject();
-    result.put("opened", true);
-    return result;
+    if (!opened.get()) throw new BridgeException("unsupported", unavailable);
+    return new JSONObject().put("opened", true);
   }
 
   private String readClipboard() throws BridgeException {

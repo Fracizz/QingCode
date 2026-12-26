@@ -360,7 +360,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       : undefined,
   })
   const { scrollRef, firstVisible, lastVisible, enterFrom, jumpToLatest } = scroll
-  const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
+  // 只有断线时才允许下拉重连。在线翻到最早一条后继续拖动也不能刷新对话。
+  const reconnectPull = usePullToRefresh(scrollRef, { disabled: eventsConnected || !activeId || !!needsRepair, connection: 'reconnect' })
 
   const project = projects.find((item) => item.id === selectedProjectId)
   const canTrustProject = agentSettings?.projectTrustOnEdit && project?.trusted === false &&
@@ -742,7 +743,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
       )}
       <ChatSurface font={chatFont}
         reading={<ChatReadingArea searchKey={searchAddress(activeId, selectedTargetId, selectedAgent, selectedThreadId)} chatKey={chatKey} items={items} entries={timeline} scroll={scroll} refresh={reconnectPull}
-          cursor={liveHistoryCursor} hasEarlier={!!liveHistoryCursor} loadEarlier={() => loadEarlierHistory(() => {})}
+          cursor={liveHistoryCursor} hasEarlier={!!liveHistoryCursor} offline={!eventsConnected} loadEarlier={() => loadEarlierHistory(() => {})}
           onQuote={(text) => setQuote({ key: chatKey, text })}
           empty={!running && !progress && items.length === 0 && approvals.length === 0 && !view?.historyCursor && !timeline.length && !interrupted}
           notice={!versionIncompatible && !syncing && session?.openError && !isMissingPiExecutable(session.openError) && (

@@ -16,6 +16,7 @@ import org.json.JSONObject;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /** 单独创建 WebView，绝不注册 QnNative。仅在主线程管理窗口，关窗即拆掉监听。 */
 final class WebPreview {
@@ -40,46 +41,8 @@ final class WebPreview {
     }
     String scope = salt + "/" + fp + "/" + params.getString("targetId") + "/" + source.getAuthority();
     String hostname = Fingerprints.sha256Hex(scope.getBytes(StandardCharsets.UTF_8)).substring(0, 32) + ".localhost";
-    close(null);
-    Dialog dialog = new Dialog(activity, R.style.QingCodeTheme);
-    WebView page = new WebView(activity);
     PreviewTunnel tunnel = new PreviewTunnel(target, PinnedHttps.previewFactory(target, fp), id, hostname);
-    dialog.setOnDismissListener(ignored -> {
-      tunnel.close();
-      if (current == dialog) { current = null; active = null; }
-      ((ViewGroup)page.getParent()).removeView(page);
-      page.destroy();
-      dismissed.run();
-    });
-    try {
-      LinearLayout panel = new LinearLayout(activity);
-      panel.setOrientation(LinearLayout.VERTICAL);
-      panel.setFitsSystemWindows(true);
-      LinearLayout bar = new LinearLayout(activity);
-      bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
-      TextView title = new TextView(activity);
-      title.setText(source.getAuthority());
-      title.setPadding(24, 0, 0, 0);
-      bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-      Button back = new Button(activity);
-      back.setText(NativeLocale.string(activity, R.string.preview_back));
-      back.setOnClickListener(v -> { if (page.canGoBack()) page.goBack(); });
-      bar.addView(back);
-      Button reload = new Button(activity);
-      reload.setText(NativeLocale.string(activity, R.string.preview_reload));
-      reload.setOnClickListener(v -> page.reload());
-      bar.addView(reload);
-      Button done = new Button(activity);
-      done.setText(NativeLocale.string(activity, R.string.preview_close));
-      done.setOnClickListener(v -> dialog.dismiss());
-      bar.addView(done);
-      panel.addView(bar);
-      panel.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
-      page.getSettings().setJavaScriptEnabled(true);
-      page.getSettings().setDomStorageEnabled(true);
-      page.getSettings().setAllowFileAccess(false);
-      page.getSettings().setAllowContentAccess(false);
-      page.getSettings().setGeolocationEnabled(false);
+    open(activity, id, source.getAuthority(), null, tunnel, ignored -> dismissed.run(), (page, dialog) -> {
       page.setWebViewClient(new WebViewClient() {
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
           Uri url = request.getUrl();
@@ -96,14 +59,95 @@ final class WebPreview {
           return true;
         }
       });
+      page.loadUrl(source.buildUpon().encodedAuthority(tunnel.authority).build().toString());
+    });
+  }
+
+  void showHtml(Activity activity, JSONObject params, Consumer<String> dismissed) throws Exception {
+    String html = params.getString("html");
+    open(activity, params.getString("id"), params.getString("title"), params, null, dismissed, (page, dialog) -> {
+      // 独立的 about:blank 不共享应用来源。文档只使用已经内嵌的资源，禁止导航和网络加载。
+      page.getSettings().setBlockNetworkLoads(true);
+      page.setWebViewClient(new WebViewClient() {
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+          Uri url = request.getUrl();
+          return !("about:blank".equals(url.buildUpon().fragment(null).build().toString()) && url.getFragment() != null);
+        }
+        @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+          dialog.dismiss();
+          return true;
+        }
+      });
+      page.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+    });
+  }
+
+  private interface LoadPage {
+    void load(WebView page, Dialog dialog);
+  }
+
+  private void open(Activity activity, String id, String heading, JSONObject file, PreviewTunnel tunnel,
+                    Consumer<String> dismissed, LoadPage load) {
+    close(null);
+    Dialog dialog = new Dialog(activity, R.style.QingCodeTheme);
+    WebView page = new WebView(activity);
+    String[] action = { "close" };
+    dialog.setOnDismissListener(ignored -> {
+      if (tunnel != null) tunnel.close();
+      if (current == dialog) { current = null; active = null; }
+      ((ViewGroup)page.getParent()).removeView(page);
+      page.destroy();
+      dismissed.accept(action[0]);
+    });
+    try {
+      LinearLayout panel = new LinearLayout(activity);
+      panel.setOrientation(LinearLayout.VERTICAL);
+      panel.setFitsSystemWindows(true);
+      LinearLayout bar = new LinearLayout(activity);
+      bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+      TextView title = new TextView(activity);
+      title.setText(heading);
+      title.setSingleLine(true);
+      title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+      title.setPadding(24, 0, 0, 0);
+      bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+      Button back = new Button(activity);
+      if (file == null) {
+        back.setText(NativeLocale.string(activity, R.string.preview_back));
+        back.setOnClickListener(v -> { if (page.canGoBack()) page.goBack(); });
+      } else {
+        back.setText(file.optString("sourceLabel"));
+        back.setOnClickListener(v -> { action[0] = "source"; dialog.dismiss(); });
+      }
+      bar.addView(back);
+      Button reload = new Button(activity);
+      reload.setText(NativeLocale.string(activity, R.string.preview_reload));
+      reload.setOnClickListener(v -> { if (file == null) page.reload(); else load.load(page, dialog); });
+      bar.addView(reload);
+      Button done = new Button(activity);
+      done.setText(NativeLocale.string(activity, R.string.preview_close));
+      done.setOnClickListener(v -> dialog.dismiss());
+      bar.addView(done);
+      panel.addView(bar);
+      if (file != null && !file.optString("notice").isEmpty()) {
+        TextView notice = new TextView(activity);
+        notice.setText(file.optString("notice"));
+        panel.addView(notice);
+      }
+      panel.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
+      page.getSettings().setJavaScriptEnabled(true);
+      page.getSettings().setDomStorageEnabled(file == null);
+      page.getSettings().setAllowFileAccess(false);
+      page.getSettings().setAllowContentAccess(false);
+      page.getSettings().setGeolocationEnabled(false);
       dialog.setContentView(panel);
       dialog.show();
       dialog.getWindow().setLayout(-1, -1);
       current = dialog;
       active = id;
-      page.loadUrl(source.buildUpon().encodedAuthority(tunnel.authority).build().toString());
+      load.load(page, dialog);
     } catch (RuntimeException error) {
-      tunnel.close();
+      if (tunnel != null) tunnel.close();
       dialog.dismiss();
       throw error;
     }

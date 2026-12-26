@@ -23,7 +23,7 @@ function relativeResource(root: string, base: string, url: string, kind: 'image'
 // 跳过注释和普通字符串，只处理常见的 url(...)，其余 CSS 仍由 iframe 的 CSP 约束。
 const CSS_TOKEN = /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^\s()'"]+))\s*\)/gi
 
-/** 仅在惰性文档里替换资源，之后仍须经过静态预览的标签和属性白名单。 */
+/** 仅在惰性文档里替换资源，结果只能用于隔离预览。 */
 export async function inlineHtmlResources(
   parsed: Document, htmlPath: string, read: ReadHtmlResource, signal: AbortSignal,
 ): Promise<boolean> {

@@ -327,7 +327,7 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId }: {
               : destinationAccess === 'inherit' ? t('新对话将继承默认权限。') : t('新对话沿用原对话的访问模式。')} tone="warn" />
           )}
           {destinationError && <Note message={destinationError} tone="error" />}
-          {!connected && <Note message={t('连接电脑后可发送。')} tone="warn" />}
+          {!connected && <Note message={t('重连后可发送。')} tone="warn" />}
           <div className="mt-2 flex justify-end gap-2">
             <Button disabled={moving} onClick={closeDestination}>{t('取消')}</Button>
             <Button variant="primary" disabled={!movingMessage || moving || !connected || (continuing && !canContinue)}

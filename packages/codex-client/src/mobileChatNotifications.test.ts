@@ -13,10 +13,10 @@ const snapshot = { through: 10, requests: [10], completed: [], instance: 'proces
 const thread = (msg: unknown) => applyServerRequest(emptyState(), msg as ServerRequest).threads.chat!
 const idle: ThreadView = { id: 'chat', status: 'idle', activeTurnId: null, items: [], pendingApprovals: [] }
 
-function setup() {
+function setup(enabled?: Parameters<typeof createMobileChatNotifications>[2]) {
   const events: Parameters<Parameters<typeof createMobileChatNotifications>[0]>[0][] = []
   let revision = 0
-  const alerts = createMobileChatNotifications((entry) => events.push(entry), () => String(++revision))
+  const alerts = createMobileChatNotifications((entry) => events.push(entry), () => String(++revision), enabled)
   const emit = (msg: unknown, seq = 10, desktopId = 'pc1') => alerts.agentEvent(desktopId, { targetId: 'linux', seq, msg })
   const show = () => events.filter((entry) => entry.method === 'notifications.show')
   const cancel = () => events.filter((entry) => entry.method === 'notifications.cancel')
@@ -32,14 +32,14 @@ it('两台电脑同名会话分别合并，处理后撤下，不把请求内容�
   emit(request)
   emit(request, 10, 'pc2')
   expect(show()).toHaveLength(2)
-  expect(show()[0]?.params).toEqual({ body: 'Codex 等待你审批', revision: '1', buttons: 'approval', address })
+  expect(show()[0]?.params).toEqual({ category: 'action', body: 'Codex 等待你审批', revision: '1', buttons: 'approval', address })
   expect(JSON.stringify(events)).not.toContain('private')
   expect(activity()).toMatchObject({ running: 0, pending: 2 })
   emit({ method: 'serverRequest/resolved', params: { requestId: 4 } }, 11)
   expect(cancel().map((entry) => entry.params)).toEqual([{ address }])
   expect(activity()).toMatchObject({ running: 1, pending: 1, address: { desktopId: 'pc2' } })
   emit(turn('failed'), 12)
-  expect(show().at(-1)?.params).toEqual({ address, revision: '3', body: 'Codex 运行出错，本轮已停止' })
+  expect(show().at(-1)?.params).toEqual({ address, category: 'failed', revision: '3', body: 'Codex 运行出错，本轮已停止' })
   emit({ method: 'turn/started', params: { threadId: 'chat' } }, 13)
   expect(cancel()).toHaveLength(2)
 })
@@ -131,7 +131,7 @@ it('Claude 终端只直达原终端，列表校准不补发旧结果', () => {
   alerts.syncTerminals('pc1', 'linux', [terminal], 'project')
   expect(activity()).toEqual({ running: 1, pending: 0 })
   alerts.terminal('pc1', 'linux', 'project', { termId: 'pty', status: { state: 'blocked', kind: 'question' } })
-  expect(show().at(-1)?.params).toEqual({ body: 'Claude 等待你回答', revision: '1', address: {
+  expect(show().at(-1)?.params).toEqual({ category: 'question', body: 'Claude 等待你回答', revision: '1', address: {
     desktopId: 'pc1', targetId: 'linux', termId: 'pty', threadId: 'claude-id', agent: 'claude', projectId: 'project',
   } })
   alerts.syncTerminals('pc1', 'linux', [{ ...terminal, status: { state: 'done' } }], 'project')
@@ -151,4 +151,62 @@ it('Codex 非阻塞提问跨过本轮完成，不覆盖原题，目标核对到�
   const view: ThreadView = { ...idle, items: [{ kind: 'agent', id: 'item', text: '', streaming: false, asyncQuestions: [action!.question!] }] }
   expect(checkedAlertResponse(action, reply, view, snapshot)).toBeUndefined()
   expect(checkedAlertResponse(action, reply, view, { ...snapshot, questionPending: true })).toMatchObject({ kind: 'message', steer: true })
+})
+
+it.each(['codex', 'claude', 'pi'])('%s 静音完成，按 Agent 能力提示失败、审批和提问，旧按钮不会保留', (agent) => {
+  const { alerts, show, cancel } = setup((type) => type !== 'done')
+  const emit = (seq: number, msg: unknown) => alerts.agentEvent('pc1', { targetId: 'linux', seq, agent, msg })
+  emit(1, turn('failed'))
+  emit(2, { ...request, method: 'item/tool/requestUserInput' })
+  emit(3, request)
+  emit(4, turn('completed'))
+  expect(show().map((change) => change.params.category)).toEqual(agent === 'pi' ? ['failed', 'question'] : ['failed', 'question', 'action'])
+  expect(cancel()).toHaveLength(1)
+  const last = show().at(-1)!.params
+  expect(alerts.take({ ...tap, address: last.address, revision: last.revision })).toBeUndefined()
+})
+
+it('审批静音后不再接受旧按钮，静音期间的请求仍能校准待处理计数', () => {
+  const muted = new Set<string>()
+  const { alerts, show, emit, activity } = setup((type) => !muted.has(type))
+  emit(request)
+  muted.add('action')
+  expect(alerts.mute('action')).toEqual([address])
+  expect(alerts.take(tap)).toBeUndefined()
+  emit(request, 11, 'pc2')
+  expect(show()).toHaveLength(1)
+  expect(activity()?.pending).toBe(2)
+  for (const pc of ['pc1', 'pc2']) emit({ method: 'serverRequest/resolved', params: { requestId: 4 } }, 12, pc)
+  expect(activity()?.pending).toBe(0)
+  muted.clear()
+  emit(request, 13)
+  expect(show()).toHaveLength(1)
+  emit({ ...request, id: 5 }, 14)
+  expect(show()).toHaveLength(2)
+})
+
+it('Claude 终端的登录、审批和其他阻塞共用开关，提问和失败独立', () => {
+  const { alerts, show, activity } = setup((type) => type !== 'action' && type !== 'done')
+  const send = (state: string, kind?: string) => alerts.terminal('pc1', 'linux', 'project',
+    { termId: 'pty', agent: { kind: 'claude' }, status: { state, kind } })
+  for (const kind of ['auth', 'permission', 'other']) send('blocked', kind)
+  expect(activity()?.pending).toBe(1)
+  send('blocked', 'question')
+  send('working')
+  send('done')
+  send('error')
+  expect(show().map((change) => change.params.category)).toEqual(['question', 'failed'])
+  expect(activity()?.pending).toBe(0)
+})
+
+it('静音非阻塞提问后，轮次结束不覆盖待答状态，也不通过完成通知重复打扰', () => {
+  const { alerts, emit, show, activity } = setup((type) => type !== 'question')
+  emit({ method: 'item/completed', params: { threadId: 'chat', item: {
+    id: 'item', type: 'agentMessage', questions: [{ title: 'private' }],
+  } } })
+  emit(turn('completed'), 11)
+  expect(show()).toHaveLength(0)
+  expect(activity()?.pending).toBe(1)
+  alerts.attention('pc1', 'linux', [])
+  expect(activity()?.pending).toBe(0)
 })

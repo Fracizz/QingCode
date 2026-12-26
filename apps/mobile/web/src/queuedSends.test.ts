@@ -38,6 +38,22 @@ describe('手机发送队列', () => {
     expect(restoreQueues(raw, [conn], { [archived]: true })).toEqual({})
   })
 
+  it('旧版切换线路的提示不再拦住待发消息，已交接的保留回执标识，直发中的仍需核对', () => {
+    const switched = { ...item, error: '电脑连接已切换，队列已暂停' }
+    const raw = serializeQueues({ [key]: [
+      { ...switched, relayPending: true, relaySession: 'original', relayAccepted: true },
+      { ...switched, id: 'local' },
+      { ...switched, id: 'sending', sending: true },
+    ] }, [conn])
+    const restored = restoreQueues(raw, [conn], {})[key]!
+    expect(restored).toMatchObject([
+      { id: 'first', relayPending: true, relaySession: 'original', relayAccepted: true, error: undefined },
+      { id: 'local', error: undefined },
+      { id: 'sending', sending: false, error: UNCONFIRMED_QUEUED_SEND },
+    ])
+    expect(restoreQueues(raw, [{ ...conn, fp: 'cd'.repeat(32) }], {})).toEqual({})
+  })
+
   it('修改正文保留引用和附件，按实际发送方式校验消息上限', () => {
     const input = queuedInput('codex', { ...item, text: '修订' })
     expect(input).toEqual([{ type: 'text', text: '> 上下文\n备注\n\n修订', text_elements: [] }, image])

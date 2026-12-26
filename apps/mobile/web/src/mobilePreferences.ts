@@ -1,7 +1,7 @@
 import { parseComposerHeight } from '../../../desktop/src/renderer/src/features/composer/composerHeight'
 import {
   DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, DEFAULT_RUNNING_SEND, isCodexQuotaRefreshMinutes, parseRunningSend,
-  type RunningSendPreference,
+  MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, type RunningSendPreference,
 } from '@qn/codex-client'
 import { useLayoutEffect, useState } from 'react'
 import { create } from 'zustand'
@@ -23,6 +23,7 @@ type MobilePreferences = {
   followSystemDark: boolean
   reduceMotion: boolean
   chatNotifications: boolean
+  mutedNotifications: MobileNotificationType[]
   sessionPreviewCount: SessionPreviewCount
   codexQuotaRefreshMinutes: number
   chatSidebarWidth: number
@@ -43,7 +44,7 @@ const storageKey = 'qn.mobile.preferences'
  * 选择存在 runningSendMode 字段：旧版把当时的默认值「引导」写进过 runningSend，不能当作用户的选择。
  */
 const defaults: MobilePreferences = {
-  chatNotifications: false,
+  chatNotifications: false, mutedNotifications: [],
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
   codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
   chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, composerHeight: null, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
@@ -77,6 +78,8 @@ function readPreferences(): MobilePreferences {
       theme: parseTheme(value?.theme),
       followSystemDark: value?.followSystemDark === true,
       chatNotifications: value?.chatNotifications === true,
+      mutedNotifications: MOBILE_NOTIFICATION_TYPES.filter((type) =>
+        Array.isArray(value?.mutedNotifications) && value.mutedNotifications.includes(type)),
       reduceMotion: value?.reduceMotion === true,
       sessionPreviewCount: parseSessionPreviewCount(value?.sessionPreviewCount),
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(value?.codexQuotaRefreshMinutes)

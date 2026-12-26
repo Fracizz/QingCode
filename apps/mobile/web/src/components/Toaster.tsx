@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { copyWithFeedback } from '../clipboard'
 import { callDevice } from '../client'
+import { getWindowNativePort } from '../native'
 import { notificationsEnabled, onServerEvt, useApp } from '../store'
 import { dismissToast, toast, useToasts } from '../toast'
 
@@ -27,10 +28,16 @@ export function Toaster() {
     if (!message) return
     // 仅内存保留最近的提醒，避免切后台时普通提示已经超时，或多条连发相互覆盖。
     setReminders((items) => [...items.slice(-31), message])
-    if (state.foregroundSince === null && notificationsEnabled()) {
-      void callDevice('notifications.show', { body: message.notification }).catch(() => undefined)
+    if (state.foregroundSince === null && notificationsEnabled('reminder')) {
+      void callDevice('notifications.show', { body: message.notification, category: 'reminder' }).catch(() => undefined)
     }
   }), [])
+
+  useEffect(() => {
+    if (foreground && (getWindowNativePort()?.notificationVersion?.() ?? 0) >= 3) {
+      void callDevice('notifications.cancel', { category: 'reminder' }).catch(() => undefined)
+    }
+  }, [foreground])
 
   useEffect(() => {
     if (!notice) return

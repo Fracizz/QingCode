@@ -42,7 +42,7 @@ export function useChatScroll({
   chatKey, timeline, historyCursor, approvalCount, progress, interrupted, turnError, pendingSteerCount, loadEarlierHistory,
   readingPosition, saveReadingPosition,
 }: ChatScrollOptions) {
-  const [historyStart, setHistoryStart] = useState<{ key: string; index: number; entry?: string } | null>(null)
+  const [historyStart, setHistoryStart] = useState<{ key: string; index: number; entry?: string; offset?: number } | null>(null)
   const [historyLoad, setHistoryLoad] = useState<{ key: string; error?: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const historyScroll = useRef<{ key: string; anchor?: ReadingPosition['anchor'] } | null>(null)
@@ -90,7 +90,8 @@ export function useChatScroll({
   // 搜索会继续向前载入历史，用起始消息 ID 保持结果所在的窗口。
   const startEntry = historyStart?.key === chatKey ? historyStart.entry : undefined
   const anchoredStart = startEntry ? timeline.findIndex((entry) => entry.key === startEntry) : -1
-  const revealedStart = anchoredStart >= 0 ? anchoredStart : historyStart?.key === chatKey ? historyStart.index : defaultStart
+  const revealedStart = anchoredStart >= 0 ? Math.max(0, anchoredStart + (historyStart?.offset ?? 0))
+    : historyStart?.key === chatKey ? historyStart.index : defaultStart
   const requestedStart = Math.min(defaultStart, revealedStart, savedStart < 0 ? defaultStart : savedStart)
   // 翻阅过旧页再回到末尾后，实时增长的时间线仍必须把最新消息留在挂载范围里。
   const followingTail = following.current && previousChat.current === chatKey && savedStart < 0
@@ -197,9 +198,9 @@ export function useChatScroll({
     // 离底部超过约半屏才显示回到底部，贴底附近的小幅滚动不闪按钮。
     const away = hasNewer || isAwayFromBottom(node)
     setAwayFromBottom((current) => current === away ? current : away)
-    const approaching = approachingHistoryStart(previousTop.current, node.scrollTop)
+    const approaching = approachingHistoryStart(previousTop.current, node.scrollTop, atLatest)
     previousTop.current = node.scrollTop
-    if (approaching && canLoadEarlier && !following.current && !historyError) void showEarlier()
+    if (approaching && canLoadEarlier && !historyError) void showEarlier()
   }
 
   async function showEarlier() {
@@ -214,7 +215,9 @@ export function useChatScroll({
       historyScroll.current = { key: chatKey,
         ...(anchor && key !== undefined ? { anchor: { key, offset: anchor.getBoundingClientRect().top - top } } : {}) }
       following.current = false
-      setHistoryStart({ key: chatKey, index: Math.max(0, firstVisible - HISTORY_BATCH_SIZE) })
+      // 一页可能超过整个挂载窗口。从原首条往前展示一批，保留正在阅读的消息。
+      setHistoryStart({ key: chatKey, index: Math.max(0, firstVisible - HISTORY_BATCH_SIZE),
+        entry: timeline[firstVisible]?.key, offset: -HISTORY_BATCH_SIZE })
     }
     if (firstVisible > 0) {
       reveal()

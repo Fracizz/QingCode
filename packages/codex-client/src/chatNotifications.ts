@@ -39,6 +39,13 @@ function notificationText(agent: AgentKind | undefined, outcome: Outcome): strin
   }
 }
 
+export const MOBILE_NOTIFICATION_TYPES = ['action', 'question', 'failed', 'done', 'reminder'] as const
+export type MobileNotificationType = typeof MOBILE_NOTIFICATION_TYPES[number]
+
+export function mobileNotificationType(outcome: Outcome): MobileNotificationType {
+  return outcome === 'auth' || outcome === 'attention' || outcome === 'permission' ? 'action' : outcome
+}
+
 type TerminalState = { state: string; outcome?: Outcome }
 
 function terminalState(raw: unknown): TerminalState {
@@ -168,7 +175,7 @@ type Alert = {
   buttons?: 'approval' | 'reply'
 }
 type AlertChange =
-  | { method: 'notifications.show'; params: { address: AlertAddress; revision: string; body: string; buttons?: Alert['buttons'] } }
+  | { method: 'notifications.show'; params: { address: AlertAddress; category: MobileNotificationType; revision: string; body: string; buttons?: Alert['buttons'] } }
   | { method: 'notifications.cancel'; params: { address: AlertAddress } | { all: true } }
   | { method: 'notifications.activity'; params: { running: number; pending: number; address?: AlertAddress } }
 
@@ -241,7 +248,10 @@ export function checkedAlertResponse(
 }
 
 /** 手机通知按配对电脑划分。断开只作废快捷操作，撤下必须看到目标确认、用户打开或关闭通知。 */
-export function createMobileChatNotifications(send: (change: AlertChange) => void, revision: () => string) {
+export function createMobileChatNotifications(
+  send: (change: AlertChange) => void, revision: () => string,
+  enabled: (category: MobileNotificationType) => boolean = () => true,
+) {
   const messages = createChatNotifications()
   const shown = new Map<string, Alert>()
   const running = new Map<string, AlertAddress>()
@@ -265,10 +275,24 @@ export function createMobileChatNotifications(send: (change: AlertChange) => voi
     if (!shown.delete(key) && !force) return
     send({ method: 'notifications.cancel', params: { address: current?.address ?? a } })
   }
+  // 静音不等于处理完成。仍需跟踪待办，避免丢失计数，但不能再通过旧通知提交。
+  const silence = (alert: Alert) => {
+    const { address, outcome, seq, revision, instance, requestId } = alert
+    const key = addressKey(address)
+    if (requestId !== undefined || (outcome === 'question' && !('termId' in address))) {
+      remember(shown, key, { address, outcome, seq, revision, instance, requestId })
+    } else shown.delete(key)
+  }
   const show = (alert: Alert, body: string) => {
     const { address, buttons, revision } = alert
+    const category = mobileNotificationType(alert.outcome)
+    if (!enabled(category)) {
+      cancel(address)
+      silence(alert)
+      return
+    }
     remember(shown, addressKey(address), alert)
-    send({ method: 'notifications.show', params: { address, revision, body, ...(buttons ? { buttons } : {}) } })
+    send({ method: 'notifications.show', params: { address, category, revision, body, ...(buttons ? { buttons } : {}) } })
   }
   function agentEvent(desktopId: string, raw: unknown) {
     const body = messages.agentEvent(desktopId, raw)
@@ -418,6 +442,15 @@ export function createMobileChatNotifications(send: (change: AlertChange) => voi
         if ((outcome === 'done' || outcome === 'failed') && !snapshot.completed.includes(seq)) cancel(address)
       }
       publish()
+    },
+    mute(category: MobileNotificationType) {
+      const addresses: AlertAddress[] = []
+      for (const alert of [...shown.values()]) {
+        if (mobileNotificationType(alert.outcome) !== category) continue
+        addresses.push(alert.address)
+        silence(alert)
+      }
+      return addresses
     },
     opened(address: AlertAddress) { cancel(address, true) },
     disconnect(desktopId: string, targetId?: string) {

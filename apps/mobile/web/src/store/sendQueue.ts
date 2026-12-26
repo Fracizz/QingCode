@@ -349,13 +349,10 @@ export function createSendQueue({
     })
   }
 
-  function pauseQueues(scope: string[], message: string, resetFlights = false): void {
+  function pauseQueues(scope: string[], message: string): void {
     const prefix = `${JSON.stringify(scope).slice(0, -1)},`
     for (const key of Object.keys(get().queuedSends)) {
-      if (!key.startsWith(prefix)) continue
-      if (resetFlights) void updateQueue(key, (list) => list.map((item) => item.sending
-        ? { ...item, sending: false, error: UNCONFIRMED_QUEUED_SEND } : item))
-      pauseQueue(key, message)
+      if (key.startsWith(prefix)) pauseQueue(key, message)
     }
   }
 
@@ -457,7 +454,7 @@ export function createSendQueue({
     const opened = get().sessions[session.key]
     if (accessMode !== 'default' && !opened?.accessSupported) {
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-      throw new Error('电脑或目标服务暂不支持当前访问模式，请升级后重试')
+      throw new Error('暂不支持当前访问模式，请升级后重试')
     }
     if (!mobileTurnFits(targetId, agent, threadId, input, overrides, undefined, access)) {
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -1819,6 +1816,16 @@ export function createSendQueue({
     isReplacing: (key: string) => replacing.has(key),
     takeBackTask: relay.getTakeBackTask,
     resetFlights: () => {
+      // 切换设备只丢失直发中的回包。待发项仍归原会话，已交接的消息由原网关继续处理。
+      const desktopId = get().activeId
+      if (desktopId) {
+        const prefix = `[${JSON.stringify(desktopId)},`
+        for (const [key, items] of Object.entries(get().queuedSends)) {
+          if (!key.startsWith(prefix) || !items.some((item) => item.sending)) continue
+          void updateQueue(key, (list) => list.map((item) => item.sending
+            ? { ...item, sending: false, error: UNCONFIRMED_QUEUED_SEND } : item))
+        }
+      }
       submitting.clear()
       reclaiming.clear()
       manualSends.clear()

@@ -3,10 +3,39 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { appendImageNote } from '@qn/codex-client'
-import type { QueuedSend } from '../queuedSends'
+import { restoreQueues, serializeQueues, type QueuedSend } from '../queuedSends'
 import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import { QueuedMessages } from './QueuedMessages'
+
+it.each(['claude', 'codex', 'pi'] as const)('%s 切换线路后恢复原队列，不显示设备或手动继续提示', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useApp.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const key = JSON.stringify(['desktop', 'local', agent, 'thread'])
+  const connections = [{ id: 'desktop', name: '电脑', host: 'localhost', port: 38500, fp: 'ab'.repeat(32),
+    token: 'mock-token', desktopName: '电脑', createdAt: 0 }]
+  const raw = serializeQueues({ [key]: [{
+    id: 'queued', text: '下一条', annotations: [], delegate: false, overrides: {}, attachments: [],
+    relayPending: true, relaySession: 'session', relayAccepted: true, error: '电脑连接已切换，队列已暂停',
+  }] }, connections)
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: 'desktop', selectedTargetId: 'local', selectedAgent: agent, selectedThreadId: 'thread',
+        eventsConnected: true, queuedSends: restoreQueues(raw, connections, {}),
+      })
+      root.render(<QueuedMessages running canSteer />)
+    })
+    expect(host.textContent).toContain('下一条')
+    expect(host.textContent).not.toMatch(/电脑|已暂停|继续发送/)
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
 
 it.each(['claude', 'codex', 'pi'] as const)('%s 运行中关闭暂停提示后仍能继续排队，不触发引导或插入', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)

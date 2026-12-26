@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
+import { watchHistoryEdge } from '@qn/codex-client/browser/historyScroll'
 import { approachingHistoryStart, changedStreamingReply, includeWorkSummary, t, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 import { isAtBottom } from '../lib/diff'
 import { friendlyError } from '../lib/errors'
@@ -318,6 +319,15 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     setStart(Math.min(defaultStart, firstVisible + HISTORY_BATCH_SIZE))
   }
 
+  const autoLoadEarlier = () => {
+    if (visible && active && !historyError && earlierButtonRef.current?.disabled === false) void showEarlier()
+  }
+  const onHistoryEdge = useEffectEvent(autoLoadEarlier)
+  useEffect(() => {
+    const node = scrollRef.current
+    if (visible && active && node) return watchHistoryEdge(node, onHistoryEdge)
+  }, [chatKey, active, visible])
+
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     if (!visible) return
     const node = event.currentTarget
@@ -328,11 +338,9 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     if (following.current && !atLatest) setStart(firstVisible)
     if (!following.current && atLatest) navigationRevision.current++
     follow(atLatest)
-    const approaching = approachingHistoryStart(previousTop.current, node.scrollTop)
+    const approaching = approachingHistoryStart(previousTop.current, node.scrollTop, atLatest)
     previousTop.current = node.scrollTop
-    if (approaching && !atLatest && active && !historyError && earlierButtonRef.current?.disabled === false) {
-      void showEarlier()
-    }
+    if (approaching) autoLoadEarlier()
   }
 
   /** 从历史窗口回到最新消息时先挂载末尾，再平滑滚动。 */

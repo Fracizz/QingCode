@@ -30,6 +30,8 @@ export const UNCONFIRMED_QUEUED_SEND = '上次发送结果未确认，请核对�
 const LEGACY_RESTORED_QUEUE = '已恢复排队消息，等待继续发送'
 // i18n-ignore: 旧版本接入失败时只暂停尚未发送的消息，恢复后重新核对会话。
 const LEGACY_RECONNECT_PAUSE = '对话连接未能恢复，队列已暂停'
+// i18n-ignore: 旧版切换设备或线路时写入的暂停原因，仍需按原连接核对代发回执。
+const LEGACY_SWITCH_PAUSE = '电脑连接已切换，队列已暂停'
 // i18n-ignore: 兼容旧版误存为暂停原因的分支提示
 const LEGACY_QUEUE_FORK_UNAVAILABLE = '当前还没有已结束的一轮，可用「新会话开始」'
 
@@ -82,7 +84,7 @@ export function relayRequest(
   access: MobileTurnAccess, accessSupported: boolean, clientUserMessageId: string,
 ): RelayRequest {
   // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-  if (access.accessMode !== 'default' && !accessSupported) throw new Error('电脑或目标服务暂不支持当前访问模式，请升级后重试')
+  if (access.accessMode !== 'default' && !accessSupported) throw new Error('暂不支持当前访问模式，请升级后重试')
   const input = queuedInput(agent, item)
   const { overrides } = item
   // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -147,7 +149,11 @@ export function restoreQueues(raw: string | null, connections: readonly Connecti
     queues[key] = items.map((item) => {
       const accessMode = accessOptions[agent].find((option) => option.mode === item.accessMode)?.mode
       let error = typeof item.error === 'string' ? item.error : undefined
-      if (error === LEGACY_RESTORED_QUEUE || error === LEGACY_RECONNECT_PAUSE) error = undefined
+      if (error === LEGACY_RESTORED_QUEUE || error === LEGACY_RECONNECT_PAUSE || error === LEGACY_SWITCH_PAUSE) error = undefined
+      // i18n-ignore: 旧版的实际错误保留暂停状态，统一使用当前队列文案。
+      if (error === '电脑需要重新配对，队列已暂停') error = '需要重新配对，队列已暂停'
+      // i18n-ignore: 旧版访问模式提示
+      if (error === '电脑或目标服务暂不支持当前访问模式，请升级后重试') error = '暂不支持当前访问模式，请升级后重试'
       // 保留旧记录的暂停状态，避免升级后把用户想带到新会话的消息自动发回原会话。
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       if (error === LEGACY_QUEUE_FORK_UNAVAILABLE) error = '队列已暂停'

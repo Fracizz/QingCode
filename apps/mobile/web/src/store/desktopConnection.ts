@@ -212,7 +212,7 @@ export function createDesktopConnection({
         set({ sessions: {}, viewer: null })
       }
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-      pauseQueues([id], '电脑需要重新配对，队列已暂停')
+      pauseQueues([id], '需要重新配对，队列已暂停')
       controller?.stop()
     }
   }
@@ -1034,8 +1034,6 @@ export function createDesktopConnection({
         invalidateEventStream()
         set({ eventsConnected: false, eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : null, targets: [], error: null })
         controller?.stop()
-        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-        pauseQueues([previous.id], '电脑连接已切换，队列已暂停')
         if (suspendedForBackground) return
         controller?.start(true)
         if (routeAvailable === false) return
@@ -1073,7 +1071,7 @@ export function createDesktopConnection({
         void state.activate(id, 'targets')
         return
       }
-      // 正在使用的连接与 saveEdit 相同：暂停队列后从新地址重新拨号，避免请求落到旧事件流。
+      // 同一网关换线路时先废弃旧事件流，重连后按原队列会话核对回执。
       state.cancelPendingNavigation()
       invalidateEventStream()
       set({
@@ -1081,8 +1079,6 @@ export function createDesktopConnection({
         eventsConnected: false, eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : null, targets: [], error: null,
       })
       controller?.stop()
-      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-      pauseQueues([id], '电脑连接已切换，队列已暂停')
       void get().refreshStatuses('reuse')
       if (suspendedForBackground) return
       controller?.start(true)

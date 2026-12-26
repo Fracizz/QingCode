@@ -2,7 +2,7 @@ import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from './MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
 import { fenceFrontMatter, isHtmlPath, isMarkdownPath, markCallouts, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
-import { prepareHtmlPreview, prepareLocalHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
+import { prepareHtmlPreview, prepareMobileHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye, Link2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -20,6 +20,7 @@ import { diffRows, formatBytes, numberLines, parentDir, parseFsRead, viewKind, t
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
 import { Badge, Button, Dialog, Header, Loading, LoadingIcon, Note } from './ui'
+import { InteractiveHtml } from './InteractiveHtml'
 import { ZoomableImage } from './ZoomableImage'
 
 const DIFF_CLASS: Record<DiffRow['kind'], string> = {
@@ -35,16 +36,19 @@ function HtmlPreview({ content, title, desktopId, targetId, path }: {
 }) {
   const source = useMemo(() => ({ desktopId, targetId, path, content }), [desktopId, targetId, path, content])
   const [loaded, setLoaded] = useState<{
-    source: typeof source; preview: Awaited<ReturnType<typeof prepareLocalHtmlPreview>>; loading?: boolean
+    source: typeof source; preview: Awaited<ReturnType<typeof prepareMobileHtmlPreview>>; loading?: boolean
   } | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
+    const staticPreview = (incomplete: boolean) => ({
+      document: prepareHtmlPreview(source.content).document, interactive: false, incomplete, externalScript: false,
+    })
     // 弱网下先展示可读的正文。快速加载时只解析一次，避免 iframe 闪烁。
     const timer = setTimeout(() => {
-      setLoaded({ source, preview: { ...prepareHtmlPreview(source.content), incomplete: false }, loading: true })
+      setLoaded({ source, preview: staticPreview(false), loading: true })
     }, 800)
-    prepareLocalHtmlPreview(source.content, source.path, async (path, kind) => {
+    prepareMobileHtmlPreview(source.content, source.path, async (path, kind) => {
       const connection = projectConnection(source.desktopId)
       if (!connection) return null
       const params = kind === 'image'
@@ -59,7 +63,7 @@ function HtmlPreview({ content, title, desktopId, targetId, path }: {
     }, signal).then((preview) => {
       if (!signal.aborted) setLoaded({ source, preview })
     }).catch(() => {
-      if (!signal.aborted) setLoaded({ source, preview: { ...prepareHtmlPreview(source.content), incomplete: true } })
+      if (!signal.aborted) setLoaded({ source, preview: staticPreview(true) })
     }).finally(() => clearTimeout(timer))
     return () => {
       clearTimeout(timer)
@@ -67,13 +71,17 @@ function HtmlPreview({ content, title, desktopId, targetId, path }: {
     }
   }, [source])
   if (loaded?.source !== source) return <Loading />
-  const { document: srcDoc, scriptsRemoved, incomplete } = loaded.preview
+  const { document: html, interactive, incomplete, externalScript } = loaded.preview
+  const notice = [
+    incomplete && t('部分本地图片或样式未能加载'),
+    externalScript && t('仅支持内嵌脚本，外部脚本未加载'),
+  ].filter(Boolean).join(' ')
   return <>
     {loaded.loading && <Loading text={t('正在加载本地图片和样式…')} />}
-    {incomplete && <Note message={t('部分本地图片或样式未能加载')} tone="warn" />}
-    {/* 手机没有网页预览运行入口，只说明脚本内容为何缺失。 */}
-    {scriptsRemoved && <Note message={t('页面脚本已停用，交互和脚本生成的内容不会显示。需要交互时在电脑版的网页预览中运行。')} />}
-    <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
+    {notice && <Note message={notice} tone="warn" />}
+    {interactive
+      ? <InteractiveHtml title={title} html={html} notice={notice} />
+      : <iframe title={title} sandbox="" srcDoc={html} className="block min-h-0 w-full flex-1 border-0" />}
   </>
 }
 

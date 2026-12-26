@@ -17,7 +17,7 @@ import {
   archiveThread,
   CodexRpc,
   completedPlanExit,
-  createMobileChatNotifications,
+  createMobileChatNotifications, type MobileNotificationType, type TerminalAddress,
   type NotificationGuard,
   createDeltaBuffer,
   emptyState,
@@ -513,19 +513,39 @@ export function onWorkspaceActivity(listener: WorkspaceActivityListener): () => 
 
 export type ComposerDraft = ChatDraft & { images?: readonly DraftImage[] }
 
-export const notificationsEnabled = () => useMobilePreferences.getState().chatNotifications && !!getWindowNativePort()
+export function notificationsEnabled(category?: MobileNotificationType) {
+  const { chatNotifications, mutedNotifications } = useMobilePreferences.getState()
+  return chatNotifications && (!category || !mutedNotifications.includes(category)) && !!getWindowNativePort()
+}
+
+// 只读对话和终端面板可能同时挂载，各自只注销自己的可见记录。
+const visibleTerminals = new Set<TerminalAddress>()
+export function watchVisibleTerminal(address: TerminalAddress) {
+  visibleTerminals.add(address)
+  if (notificationsEnabled()) mobileAlerts.opened(address)
+  return () => { visibleTerminals.delete(address) }
+}
+
 export const mobileAlerts = createMobileChatNotifications(({ method, params }) => {
   const port = getWindowNativePort()
   if (!port) return
-  if (method === 'notifications.show' && !('termId' in params.address)) {
+  if (method === 'notifications.show') {
     const state = useApp.getState()
-    const selected = selectedSendAddress(state)
-    if (state.page === 'chat' && state.foregroundSince !== null && !state.viewer && selected &&
-      sendKey(selected) === sendKey(params.address)) return
+    const { address } = params
+    if (state.foregroundSince !== null && !state.viewer) {
+      if ('termId' in address) {
+        for (const visible of visibleTerminals) {
+          if (visible.desktopId === address.desktopId && visible.targetId === address.targetId && visible.termId === address.termId) return
+        }
+      } else {
+        const selected = selectedSendAddress(state)
+        if (state.page === 'chat' && selected && sendKey(selected) === sendKey(address)) return
+      }
+    }
   }
   if (port.notificationVersion) void callDevice(method, params).catch(() => undefined)
   else if (method === 'notifications.show') void callDevice(method, { body: params.body }).catch(() => undefined)
-}, makeId)
+}, makeId, notificationsEnabled)
 
 /** 读到目标机的终端列表后校准通知基准，列表里已有的结果不再提醒。 */
 export const syncTerminalNotifications: typeof mobileAlerts.syncTerminals = (...args) => {
@@ -1271,9 +1291,6 @@ export const useApp = create<AppState>((set, get, api) => {
     freshThreads.clear()
     localThreads.clear()
     useSkills.getState().invalidate()
-    const activeId = get().activeId
-    // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-    if (activeId) sendQueue.pauseQueues([activeId], '电脑连接已切换，队列已暂停', true)
     for (const session of Object.values(get().sessions)) {
       session.rpc.dispose()
       session.transport.dispose()
@@ -1781,6 +1798,46 @@ export const useApp = create<AppState>((set, get, api) => {
     resumeQueue: sendQueue.resumeQueue,
   })
 
+  // 工作台切换设备时不打开上次的聊天页。原网关尚未接管的队列也要接回对应通道，先核对轮次再续发。
+  const resumeConnectedQueue = async (address: SendAddress): Promise<void> => {
+    const { desktopId, targetId, agent, threadId } = address
+    const state = get()
+    const conn = activeConnection(state)
+    const key = sessionKey(targetId, agent)
+    const queueKey = sendKey(address)
+    if (!conn || conn.id !== desktopId) return
+    if (desktopConnection.inBackground() || state.page !== 'workspace' || state.sessions[key]?.state.threads[threadId] ||
+      !state.queuedSends[queueKey]?.some((item) => !item.relayAccepted)) {
+      sendQueue.resumeQueue(address)
+      return
+    }
+    const restoring = desktopConnection.pendingRestore
+    if (inLaunchSafeMode() || (restoring?.targetId === targetId && restoring.agent === agent && restoring.threadId === threadId)) return
+    const epoch = desktopConnection.desktopEpoch
+    const stream = desktopConnection.eventStreamEpoch
+    const current = () => epoch === desktopConnection.desktopEpoch && stream === desktopConnection.eventStreamEpoch &&
+      get().eventsConnected && activeConnection(get())?.fp === conn.fp && !desktopConnection.inBackground()
+    await Promise.all([get().loadTargets('reuse'), get().loadAgentSettings('reuse')])
+    if (!current()) return
+    const latest = get()
+    const target = latest.targets.find((item) => item.id === targetId)
+    if (!target || isTargetDisabled(target) || (!latest.agentSettings && !latest.legacyAgentSettings) ||
+      !targetAgents(latest, targetId).includes(agent) || !mobileChatEnabled(latest.agentSettings, targetId, agent) ||
+      isArchived(desktopId, targetId, { agent, id: threadId }) || !latest.queuedSends[queueKey]?.length || latest.queuedSends[queueKey]?.[0]?.error) return
+    const session = await openForDiscovery(targetId, agent, epoch, false)
+    if (!session || !current() || session.linkInterrupted || agentSessions.isRecovering(key) || session.queueHistoryPending.has(threadId)) return
+    if (!session.loadedThreads.has(threadId)) {
+      session.queueHistoryPending.add(threadId)
+      const loaded = await agentSessions.reloadConversation(session, threadId, current)
+      if (!current()) return
+      if (!loaded) {
+        agentSessions.retryQueueHistory(conn, session, threadId)
+        return
+      }
+    }
+    sendQueue.resumeQueue(address)
+  }
+
   const desktopConnection = createDesktopConnection({
     getState: get,
     setState: set,
@@ -1810,7 +1867,7 @@ export const useApp = create<AppState>((set, get, api) => {
     discardDesktopQueue: sendQueue.discardDesktopQueue,
     handOffQueues: sendQueue.handOffQueues,
     syncQueues: sendQueue.syncQueues,
-    resumeQueue: sendQueue.resumeQueue,
+    resumeQueue: (address) => { void resumeConnectedQueue(address) },
     flushDrafts,
     takeBackQueues: sendQueue.takeBackQueues,
     hasVersionedQueue: sendQueue.hasVersionedQueue,
@@ -3519,9 +3576,10 @@ export const useApp = create<AppState>((set, get, api) => {
               if (Object.values(get().sessions).some((session) => session.targetId === id && session.linkInterrupted)) {
                 await get().attachOpened(id)
                 if (epoch !== desktopConnection.desktopEpoch) return
-                for (const address of sendQueue.pendingQueueAddresses(desktopId)) {
-                  if (address.targetId === id) sendQueue.resumeQueue(address)
-                }
+              }
+              // 切回设备后，目标可能晚于事件流就绪，此时还没有可恢复的 Agent 通道。
+              for (const address of sendQueue.pendingQueueAddresses(desktopId)) {
+                if (address.targetId === id) void resumeConnectedQueue(address)
               }
               if (get().selectedTargetId === id && get().selectedProjectId) void get().refreshThreads()
             })()

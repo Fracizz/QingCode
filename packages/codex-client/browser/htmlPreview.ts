@@ -1,3 +1,4 @@
+import { MOBILE_HTML_CSP } from '../src/htmlRead'
 import { inlineHtmlResources, type ReadHtmlResource } from './htmlResources'
 
 const HTML_TAGS = new Set((
@@ -87,13 +88,40 @@ export function prepareHtmlPreview(html: string): HtmlPreview {
   return sanitizePreview(new DOMParser().parseFromString(html, 'text/html'))
 }
 
-export async function prepareLocalHtmlPreview(
+function interactiveDocument(parsed: Document): string {
+  for (const node of parsed.querySelectorAll('base, meta[http-equiv], link, iframe, frame, object, embed, script[src], input[type=file]')) {
+    node.remove()
+  }
+  // 不让 srcset 抢占已经内嵌的本地图片。
+  for (const node of parsed.querySelectorAll('[srcset]')) node.removeAttribute('srcset')
+  for (const node of parsed.querySelectorAll('a, area')) {
+    if (!node.getAttribute('href')?.startsWith('#')) node.removeAttribute('href')
+    node.removeAttribute('ping')
+    node.removeAttribute('target')
+  }
+  const policy = parsed.createElement('meta')
+  policy.httpEquiv = 'Content-Security-Policy'
+  policy.content = MOBILE_HTML_CSP
+  const viewport = parsed.createElement('meta')
+  viewport.name = 'viewport'
+  viewport.content = 'width=device-width, initial-scale=1'
+  const style = parsed.createElement('style')
+  style.textContent = `@layer qn-preview {${PREVIEW_STYLE}}`
+  parsed.head.prepend(policy, viewport, style)
+  return '<!doctype html>' + parsed.documentElement.outerHTML
+}
+
+export async function prepareMobileHtmlPreview(
   html: string, path: string, read: ReadHtmlResource, signal: AbortSignal,
-): Promise<HtmlPreview & { incomplete: boolean }> {
+) {
   const parsed = new DOMParser().parseFromString(html, 'text/html')
   const incomplete = await inlineHtmlResources(parsed, path, read, signal)
   signal.throwIfAborted()
-  return { ...sanitizePreview(parsed), incomplete }
+  const externalScript = !!parsed.querySelector('script[src]')
+  const interactive = !!parsed.querySelector('script:not([src])') ||
+    Array.from(parsed.querySelectorAll('*')).some((node) => node.getAttributeNames().some((name) => name.startsWith('on')))
+  if (interactive) return { interactive: true, document: interactiveDocument(parsed), incomplete, externalScript }
+  return { interactive: false, document: sanitizePreview(parsed).document, incomplete, externalScript }
 }
 
 function sanitizePreview(parsed: Document): HtmlPreview {

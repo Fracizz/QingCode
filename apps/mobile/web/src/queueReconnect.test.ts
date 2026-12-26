@@ -281,6 +281,35 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     expect(state().draftText).toBe('接着写下一条')
     expect(sent('手动停止等待')).toHaveLength(1)
 
+    // 切换设备时旧网关还没接管，切回后应从原会话续发，不能借用另一台设备的同名目标。
+    const other = { ...conn, id: 'other', host: '192.168.1.3' }
+    await advance(state().replaceConnections([conn, other]))
+    await expect(advance(state().send('切换前的一轮'), 30)).resolves.toBe(true)
+    await expect(advance(state().send('切回后续发'), 30)).resolves.toBe(true)
+    await advance(state().activate(other.id, 'workspace', { restore: false }), 1500)
+    expect(sent('切回后续发')).toHaveLength(0)
+    const returning = state().activate(conn.id, 'workspace', { restore: false })
+    targetState('connecting')
+    await advance(returning)
+    expect(sent('切回后续发')).toHaveLength(0)
+    targetState('ready')
+    await vi.advanceTimersByTimeAsync(2200)
+    expect(state().page).toBe('workspace')
+    expect(sent('切回后续发').map(([connection]) => connection.id)).toEqual([conn.id])
+    const originalKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
+    expect(state().queuedSends[originalKey]).toBeUndefined()
+    // 直发已交给传输层、此时没有回执，切换设备不得重发或放行后续项。
+    const pending = { id: 'in-flight', text: '等待回执', annotations: [], attachments: [], delegate: false, overrides: {} }
+    useApp.setState({ queuedSends: { [originalKey]: [{ ...pending, sending: true }, { ...pending, id: 'later', text: '队尾' }] } })
+    await advance(state().activate(other.id, 'workspace', { restore: false }))
+    await advance(state().activate(conn.id, 'workspace', { restore: false }))
+    expect(state().queuedSends[originalKey]).toMatchObject([
+      { id: 'in-flight', sending: false, error: UNCONFIRMED_QUEUED_SEND }, { id: 'later' },
+    ])
+    expect(sent('等待回执')).toHaveLength(0)
+    expect(sent('队尾')).toHaveLength(0)
+    await advance(state().removeConnection(other.id))
+
     opened.mockRejectedValue(new Error('电脑当前不可达'))
     await disconnect()
     await vi.advanceTimersByTimeAsync(15_000)
