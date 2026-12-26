@@ -31,7 +31,7 @@ export function ChatReadingArea({
       entries={entries} scrollRef={scrollRef} onJump={jumpToEntry}>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={scrollRef} className={refresh ? 'qn-body qn-scroll qn-pull-scroll' : 'qn-body qn-scroll'}
-          onScroll={updateScroll} aria-label={label} aria-busy={refresh?.refreshing}>
+          onScroll={() => updateScroll(visible && !refresh?.refreshing && (firstVisible > 0 || (!!hasEarlier && !offline)))} aria-label={label} aria-busy={refresh?.refreshing}>
           {notice}
           {empty && <Empty>{t('发送消息开始对话。')}</Empty>}
           <div ref={contentRef} className="space-y-4">

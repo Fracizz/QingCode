@@ -97,6 +97,7 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
       },
     })
     return <div ref={history.scrollRef} onScroll={history.onScroll}><div ref={history.contentRef}>
+      <button ref={history.earlierButtonRef} disabled={history.historyLoading} />
       {history.visibleFlow.map(({ key }) => <div key={key} data-chat-entry={key} data-turn-anchor={key} />)}
       {!history.hasNewer && <div data-chat-attention="latest-approval" tabIndex={-1} />}
     </div></div>
@@ -106,8 +107,14 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
     await act(() => root.render(<Conversation />))
     measure()
     expect(history.firstVisible).toBe(540)
-    scroller().scrollTop = 120
-    await act(() => history.showEarlier())
+    const scrollTo = (top: number) => act(() => {
+      scroller().scrollTop = top
+      scroller().dispatchEvent(new Event('scroll'))
+    })
+    await scrollTo(400)
+    expect(history.firstVisible).toBe(540)
+    await scrollTo(120)
+    expect(history.firstVisible).toBe(480)
     expect(scroller().scrollTop).toBe(1320)
     for (let page = 0; page < 5; page++) {
       scroller().scrollTop = 0
@@ -123,8 +130,8 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
     await act(() => history.jumpToTurn('0', 0))
     expect(rows()[0]?.dataset.chatEntry).toBe('0')
     expect(rows()).toHaveLength(180)
-    scroller().scrollTop = 50
-    await act(() => history.showEarlier())
+    await scrollTo(250)
+    await scrollTo(50)
     expect(rows()[0]?.dataset.chatEntry).toBe('-60')
     expect(scroller().scrollTop).toBe(1250)
     await act(() => root.render(<Conversation visible={false} />))
@@ -143,6 +150,41 @@ it('桌面对话为长历史限制挂载范围，翻页保留阅读位置并能�
     await act(() => history.jumpToAttention('latest-approval'))
     expect(history.hasNewer).toBe(false)
     expect(document.activeElement).toBe(host.querySelector('[data-chat-attention="latest-approval"]'))
+  } finally {
+    await cleanup()
+  }
+})
+
+it('上滚接近顶部只请求一次，失败后等待用户手动重试', async () => {
+  const { root, scroller, measure, cleanup } = historyFixture()
+  const flow = messages(0, 60)
+  const load = vi.fn(async () => { throw new Error('offline') })
+  let history!: ReturnType<typeof useChatHistory>
+  function Conversation() {
+    history = useChatHistory({ flow, chatKey: 'retry', hasEarlier: true, loadEarlierHistory: load })
+    return <div ref={history.scrollRef} onScroll={history.onScroll}>
+      <button ref={history.earlierButtonRef} disabled={history.historyLoading} />
+      <div ref={history.contentRef}>{flow.map(({ key }) => <div key={key} data-chat-entry={key} />)}</div>
+    </div>
+  }
+  const scrollTo = (top: number) => {
+    scroller().scrollTop = top
+    scroller().dispatchEvent(new Event('scroll'))
+  }
+  try {
+    await act(() => root.render(<Conversation />))
+    measure()
+    await act(() => {
+      scrollTo(500)
+      scrollTo(150)
+      scrollTo(60)
+    })
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(history.historyError).toBeTruthy()
+    await act(() => scrollTo(0))
+    expect(load).toHaveBeenCalledTimes(1)
+    await act(() => history.showEarlier())
+    expect(load).toHaveBeenCalledTimes(2)
   } finally {
     await cleanup()
   }

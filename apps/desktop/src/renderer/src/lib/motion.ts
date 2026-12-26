@@ -73,10 +73,11 @@ export function playExitCopy(overlay: HTMLElement | null): void {
 export function smoothScroll(
   element: HTMLElement,
   target: () => number,
-  { duration = MOTION_PAGE, onDone }: { duration?: number; onDone?: () => void } = {},
+  { duration = MOTION_PAGE, onDone, onStep }: { duration?: number; onDone?: () => void; onStep?: () => void } = {},
 ): () => void {
   if (!motionEnabled() || typeof requestAnimationFrame !== 'function') {
     element.scrollTop = target()
+    onStep?.()
     onDone?.()
     return () => {}
   }
@@ -86,6 +87,7 @@ export function smoothScroll(
   if (Math.abs(first - from) > limit) {
     from = first - Math.sign(first - from) * limit
     element.scrollTop = from
+    onStep?.()
   }
   const startedAt = performance.now()
   let frame = 0
@@ -102,6 +104,7 @@ export function smoothScroll(
     // 三次缓出：起步快、尾段柔和，接近 iOS 滚动减速。
     const eased = 1 - (1 - progress) ** 3
     element.scrollTop = from + (target() - from) * eased
+    onStep?.()
     if (progress < 1) {
       frame = requestAnimationFrame(step)
       return

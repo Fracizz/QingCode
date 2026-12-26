@@ -66,7 +66,7 @@ it('切回对话时保留正在阅读的历史，即使期间又收到消息和�
       interrupted: false, turnError: undefined, pendingSteerCount: steerCount, loadEarlierHistory: async () => {},
     })
     return (
-      <div ref={scroll.scrollRef} onScroll={scroll.updateScroll}>
+      <div ref={scroll.scrollRef} onScroll={() => scroll.updateScroll()}>
         <div ref={scroll.contentRef}>
           {timeline.slice(scroll.firstVisible, scroll.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
         </div>
@@ -111,14 +111,25 @@ it('展开长历史时限制挂载范围，回到末尾后继续跟随新消息'
       chatKey: 'long', timeline, historyCursor: null, approvalCount: 0,
       progress: null, interrupted: false, turnError: undefined, pendingSteerCount: 0, loadEarlierHistory: async () => {},
     })
-    return <div ref={actions.scrollRef} onScroll={actions.updateScroll}><div ref={actions.contentRef}>
+    return <div ref={actions.scrollRef} onScroll={() => actions.updateScroll(actions.firstVisible > 0)}><div ref={actions.contentRef}>
       {timeline.slice(actions.firstVisible, actions.lastVisible).map(({ key }) => <div key={key} data-chat-entry={key} />)}
     </div></div>
   }
   try {
     await act(() => root.render(<History count={600} />))
     expect(actions.firstVisible).toBe(540)
-    for (let n = 0; n < 6; n++) await act(() => actions.showEarlier())
+    const scroller = host.firstElementChild as HTMLDivElement
+    Object.defineProperties(scroller, { scrollHeight: { value: 4000 }, clientHeight: { value: 600 } })
+    const scrollTo = (top: number) => act(() => {
+      scroller.scrollTop = top
+      scroller.dispatchEvent(new Event('scroll'))
+    })
+    await scrollTo(300)
+    await scrollTo(140)
+    expect(actions.firstVisible).toBe(480)
+    await scrollTo(150)
+    expect(actions.firstVisible).toBe(480)
+    for (let n = 0; n < 5; n++) await act(() => actions.showEarlier())
     expect(actions.firstVisible).toBe(180)
     expect(actions.lastVisible).toBe(360)
     expect(host.querySelectorAll('[data-chat-entry]')).toHaveLength(180)
@@ -126,8 +137,6 @@ it('展开长历史时限制挂载范围，回到末尾后继续跟随新消息'
     expect(actions.firstVisible).toBe(240)
     for (let n = 0; n < 3; n++) await act(() => actions.showNewer())
     expect(actions.lastVisible).toBe(600)
-    const scroller = host.firstElementChild as HTMLDivElement
-    Object.defineProperties(scroller, { scrollHeight: { value: 4000 }, clientHeight: { value: 600 } })
     await act(() => {
       scroller.scrollTop = 3400
       scroller.dispatchEvent(new Event('scroll'))
