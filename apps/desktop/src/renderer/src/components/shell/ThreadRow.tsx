@@ -47,7 +47,7 @@ import { openListedThread } from '../../features/terminal/openListedThread'
 import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
 import { requestHandoff } from '../../features/handoff/handoffStore'
 import { useProjects } from '../../store/projects'
-import { LandedBadge } from '../../features/workspace/LandedBadge'
+import { PullBadge } from '../../features/workspace/PullBadge'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import { useThreadChangeLabel } from './useThreadChangeLabel'
@@ -341,7 +341,7 @@ export const ThreadRow = memo(function ThreadRow({
   sortProps,
   showAgent = true,
   projectCwd,
-  showLanded,
+  showPull,
   suffix,
 }: {
   thread: ThreadSummary
@@ -349,7 +349,7 @@ export const ThreadRow = memo(function ThreadRow({
   targetId: string
   /** 所在项目的目录；终端面板按项目目录区分，对话记录里的 cwd 可能分隔符不同。 */
   projectCwd?: string
-  showLanded?: boolean
+  showPull?: boolean
   current: boolean
   onActivate: () => void
   sortProps?: SidebarSortProps
@@ -644,7 +644,7 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
-            {showLanded && projectCwd && <LandedBadge targetId={targetId} cwd={projectCwd} place="thread" running={running} />}
+            {showPull && projectCwd && <PullBadge targetId={targetId} cwd={projectCwd} place="thread" running={running} />}
             {sideRunning && (
               <span data-sort-actions className="flex shrink-0" onClick={(e) => e.stopPropagation()}>
                 <IconButton

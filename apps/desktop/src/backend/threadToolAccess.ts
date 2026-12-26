@@ -11,6 +11,7 @@ export function scopedThreadParams(method: string, raw: unknown, projects: Proje
   if (!Array.isArray(cwds) || !cwds.length || !cwds.every((dir) => paths.has(dir))) {
     throw new RouterError('forbidden', '请先打开并信任项目')
   }
+  if (method === 'git.worktree.landed') return { cwd: args?.cwd, id: args?.id, targetRef: args?.targetRef }
   if (method !== 'thread.search') return { cwd: args?.cwd, id: args?.id, ...(typeof args?.failureFor === 'string' ? { failureFor: args.failureFor } : {}) }
   return { cwds, query: args?.query, searchId: args?.searchId, next: args?.next === true,
     codexHome: preferences?.codex?.configDir?.trim() || undefined,

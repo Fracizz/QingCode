@@ -409,7 +409,7 @@ export function registerTargetMethods(
     if (isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
     }
-    if (method === 'thread.search' || method === 'git.worktree.landed') {
+    if (method === 'thread.search' || method === 'git.worktree.landed' || method === 'git.pr.status') {
       const projects = (await readProjects(backendConfig.userData)).filter((item) => item.targetId === targetId)
       const prefs = method === 'thread.search' ? (await readAppSettings(backendConfig.userData)).agents[targetId] : undefined
       return manager.request(targetId, method, scopedThreadParams(method, args, projects, prefs))

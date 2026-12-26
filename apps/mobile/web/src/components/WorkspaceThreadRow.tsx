@@ -19,7 +19,7 @@ import {
   threadPreviewLine, useWorkspace, useWorkspacePreferences, type WorkspaceThread,
 } from '../workspace'
 import { useSwipeAction } from './useSwipeAction'
-import { LandedDetails } from './LandedDetails'
+import { PullDetails } from './PullDetails'
 import { TerminalIcon } from './TerminalIcon'
 import { AgentTag, Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
 
@@ -342,7 +342,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
       {menu && desktopId && (
         <Dialog title={menu === 'rename' ? t('重命名对话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
           {menu === 'actions' ? <div ref={actions} className="qn-sheet-actions">
-            {targetReady && project?.targetId === thread.targetId && project.id === thread.projectId && <LandedDetails project={project} />}
+            {targetReady && project?.targetId === thread.targetId && project.id === thread.projectId && <PullDetails project={project} />}
             <SheetAction icon={preference?.pinned ? PinOff : Pin} onClick={() => {
               changeThreadPreference(desktopId, thread, { pinned: !preference?.pinned })
               setMenu(null)

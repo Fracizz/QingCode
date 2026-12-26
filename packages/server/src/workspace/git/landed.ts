@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { LandedStatus } from '@qn/protocol'
+import type { BranchPullStatus, LandedStatus } from '@qn/protocol'
 import { githubRepo, PullReader } from './pullRequests'
 import { runGit } from './run'
 
@@ -29,11 +29,12 @@ export class LandedReader {
   private readonly queue: Array<() => void> = []
   private active = 0
   private modern?: boolean
+  private readonly checking = new Map<string, Promise<BranchPullStatus | null>>()
   private readonly pulls = new PullReader()
   private readonly logs = new Map<string, Promise<string>>()
 
-  async details(cwd: string, failureFor: unknown) {
-    const status = await this.read(cwd)
+  async pullDetails(cwd: string, failureFor: unknown) {
+    const status = await this.once(this.checking, cwd, () => this.inspectPull(cwd))
     const pr = status?.pull?.pr
     if (!pr || status?.pull?.error || pr.ci !== 'failed' || failureFor !== pr.url) return { status }
     const task = this.logs.get(pr.url)
@@ -48,20 +49,24 @@ export class LandedReader {
     this.modern = modern
   }
 
-  read(cwd: string): Promise<LandedStatus | null> {
-    const running = this.reading.get(cwd)
+  read(cwd: string, targetRef: string): Promise<LandedStatus | null> {
+    return this.once(this.reading, JSON.stringify([cwd, targetRef]), () => this.inspect(cwd, targetRef))
+  }
+
+  private once<T>(pending: Map<string, Promise<T | null>>, key: string, inspect: () => Promise<T | null>) {
+    const running = pending.get(key)
     if (running) return running
     if (this.queue.length >= 100) return Promise.resolve(null)
-    const task = this.limited(cwd).catch(() => null).finally(() => this.reading.delete(cwd))
-    this.reading.set(cwd, task)
+    const task = this.limited(inspect).catch(() => null).finally(() => pending.delete(key))
+    pending.set(key, task)
     return task
   }
 
-  private async limited(cwd: string) {
+  private async limited<T>(inspect: () => Promise<T>) {
     if (this.active >= 3) await new Promise<void>((resolve) => this.queue.push(resolve))
     else this.active++
     try {
-      return await this.inspect(cwd)
+      return await inspect()
     } finally {
       const next = this.queue.shift()
       if (next) next()
@@ -69,14 +74,29 @@ export class LandedReader {
     }
   }
 
-  private async inspect(cwd: string): Promise<LandedStatus | null> {
-    const refs = await git(cwd, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)',
+  /** 常驻的 PR 入口只读取仓库来源、当前分支和提交，不扫描工作区或比较提交。 */
+  private async inspectPull(cwd: string): Promise<BranchPullStatus | null> {
+    const repo = githubRepo(await git(cwd, ['config', '--get', 'remote.origin.url']))
+    if (!repo) return null
+    const [dir, commonDir, head, name] = (await git(cwd, [
+      'rev-parse', '--git-dir', '--git-common-dir', 'HEAD', '--symbolic-full-name', 'HEAD',
+    ])).split('\n')
+    if (!dir || !commonDir || !head || !hash.test(head) || !name?.startsWith('refs/heads/')) return null
+    const branch = name.slice('refs/heads/'.length)
+    const refs = await git(cwd, ['for-each-ref', '--format=%(refname) %(symref)',
       prefix + 'HEAD', prefix + 'main', prefix + 'master'])
-    const rows = refs.split('\n').map((row) => row.trim().split(' '))
-    const ref = ['HEAD', 'main', 'master'].map((name) => rows.find(([key]) => key === prefix + name)).find(Boolean)
+    const rows = refs.split('\n').map((row) => row.split(' '))
+    const ref = ['HEAD', 'main', 'master'].map((key) => rows.find(([r]) => r === prefix + key)).find(Boolean)
+    if (!ref || (ref[1] || ref[0]) === prefix + branch) return null
+    const pull = await this.pulls.read(cwd, repo, branch, head)
+    return { branch, linked: path.resolve(cwd, dir) !== path.resolve(cwd, commonDir), pull }
+  }
+
+  private async inspect(cwd: string, base: string): Promise<LandedStatus | null> {
+    if (!/^refs\/(heads|remotes)\//.test(base) || /[\s*?\[\\]/.test(base)) return null
+    const refs = await git(cwd, ['for-each-ref', '--format=%(refname) %(objectname)', base])
+    const ref = refs.split('\n').map((row) => row.split(' ')).find(([name]) => name === base)
     if (!ref?.[1] || !hash.test(ref[1])) return null
-    const base = ref[2] || ref[0]!
-    if (!base.startsWith(prefix)) return null
     // Git 2.31 之前没有 --path-format，相对目录均以命令工作目录为基准。
     const [dir, commonDir] = (await git(cwd, ['rev-parse', '--git-dir', '--git-common-dir'])).split('\n')
     if (!dir || !commonDir) return null
@@ -85,15 +105,14 @@ export class LandedReader {
     const head = rowsStatus.find((line) => line.startsWith('# branch.oid '))?.slice(13)
     if (!head || !hash.test(head)) return null
     const name = rowsStatus.find((line) => line.startsWith('# branch.head '))?.slice(14)
+    if (base === 'refs/heads/' + name) return null
     const dirty = rowsStatus.some((line) => !line.startsWith('# '))
     const updatedAt = await fs.stat(path.join(common, base)).then((stat) => stat.mtimeMs, () =>
       fs.stat(path.join(common, 'logs', base)).then((stat) => stat.mtimeMs, () => undefined))
     const count = dirty ? 0 : await this.distance(cwd, common, head, ref[1])
-    const branch = name && name !== '(detached)' && name !== base.slice(prefix.length) ? name : undefined
-    const repo = branch && githubRepo(await git(cwd, ['config', '--get', 'remote.origin.url']).catch(() => ''))
-    const pull = repo && branch ? await this.pulls.read(cwd, repo, branch, head) : undefined
-    return { ...(pull ? { pull } : {}), state: dirty ? 'dirty' : count ? 'ahead' : 'landed', count, linked: path.resolve(cwd, dir) !== common,
-      branch: !name || name === '(detached)' ? head.slice(0, 10) : name, base: base.slice('refs/remotes/'.length),
+    return { state: dirty ? 'dirty' : count ? 'ahead' : 'landed', count, linked: path.resolve(cwd, dir) !== common,
+      branch: !name || name === '(detached)' ? head.slice(0, 10) : name, base: base.replace(/^refs\/(heads|remotes)\//, ''),
+      remote: base.startsWith('refs/remotes/'),
       ...(updatedAt ? { updatedAt } : {}) }
   }
 

@@ -1,4 +1,4 @@
-import { LandedDetails } from './LandedDetails'
+import { PullDetails } from './PullDetails'
 import { PreviewButton, PreviewScope } from './WebPreview'
 import { useQuestionPanel } from '../../../../desktop/src/renderer/src/components/QuestionPanel'
 import { attentionScope, dismissQuestions, useAttention, useDismissedQuestions } from '../threadAttention'
@@ -301,6 +301,14 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     && (!view.activeTurnId || !items.findLast((item) => isChatVisible(item)
       && (activeItemIds?.includes(item.id) ?? !view.turns?.length)))
   const syncing = !!(selectedThreadId && (cached || session?.linkInterrupted))
+  // 空闲发送也会先入库再交给电脑。正文回显可能早于代发回执，两个阶段都按同一消息 ID 去重。
+  const queueBubbleId = useMemo(() => {
+    if (!eventsConnected || syncing || !queueHead || queueHead.error) return
+    if (preview?.id !== queueHead.id && !queueHead.sending && !queueHead.relayPending) return
+    const bubble = items.findLast((item) => item.kind === 'user' && !item.pendingSteer && !item.sendError &&
+      (item.id === queueHead.id || item.clientId === queueHead.id))
+    return bubble ? queueHead.id : undefined
+  }, [eventsConnected, syncing, queueHead, preview?.id, items])
   const syncError = syncing && !versionIncompatible ? session?.recoveryError ?? session?.openError ??
     (cached && !openingCurrent && !session?.linkInterrupted ? t('对话同步未完成') : null) : null
   const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
@@ -761,7 +769,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           since={turnStartMs(activeTurn)}
           onOpen={progressSheet && (() => changeDockSheet(progressSheet))}
           openLabel={progressSheet === 'tasks' ? t('后台任务') : progressSheet === 'subagents' ? t('子代理') : undefined} />}
-        queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} />}
+        queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} bubbleId={queueBubbleId} />}
         notices={<>
         {connection && selectedTargetId && selectedThreadId && eventsConnected && targetReady && !versionIncompatible &&
           !terminalLink && !terminalHibernated && selectedAgent !== 'pi' &&
@@ -787,7 +795,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           <PendingApprovals key={`approvals:${chatKey}`} view={view} agent={selectedAgent} offline={threadActionOffline} />
           {questions.panel}
           {selectedThreadId && project?.trusted && !terminalLink && eventsConnected &&
-            <LandedDetails key={chatKey} project={project} composer />}
+            <PullDetails key={chatKey} project={project} composer />}
         </>}
         composer={<ChatComposer
           key={chatKey}

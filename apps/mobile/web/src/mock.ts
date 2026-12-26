@@ -710,7 +710,7 @@ export class MockNativePort implements NativePort {
         return { status: agent === 'pi' ? 'unknown' : 'loggedIn' }
       case 'fs.read':
         return mockRead(str(inner.path), inner)
-      case 'git.worktree.landed':
+      case 'git.pr.status':
         return { status: null }
       case 'thread.search':
         return { hits: [], scanned: 0, total: 0, done: true }

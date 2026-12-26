@@ -11,7 +11,7 @@ export function landedText(status: LandedStatus) {
   const comparison = t('分支 {branch} 与 {base} 比较', { branch: status.branch, base: status.base })
   // 长期分支的累计差异可达数百，标签只显示 99+，完整数字放在详情里。
   const total = status.state === 'ahead' && status.count > 99 ? t('共 {count} 个提交未合入', { count: status.count }) : ''
-  return { label, detail: [total, comparison, updated, t('以上次获取为准')].filter(Boolean).join(' · ') }
+  return { label, detail: [total, comparison, updated, status.remote !== false && t('以上次获取为准')].filter(Boolean).join(' · ') }
 }
 
 export function pullLabel(pr: PullRequest) {

@@ -7,12 +7,14 @@ export type PullRequest = {
 }
 export type PullStatus = { pr?: PullRequest; checkedAt?: number; error?: 'network' | 'unavailable' }
 
+export type BranchPullStatus = { branch: string; linked: boolean; pull: PullStatus }
+
 export type LandedStatus = {
-  pull?: PullStatus
   state: 'dirty' | 'ahead' | 'landed'
   count: number
   branch: string
   base: string
+  remote?: boolean
   updatedAt?: number
   linked: boolean
 }

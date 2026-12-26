@@ -247,7 +247,8 @@ export interface WorkspaceMethods {
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
   'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }
-  'git.worktree.landed': { params: { cwd: string; id?: string; failureFor?: string }; result: { failureLog?: string; status: import('./threadTools').LandedStatus | null } }
+  'git.pr.status': { params: { cwd: string; id?: string; failureFor?: string }; result: { failureLog?: string; status: import('./threadTools').BranchPullStatus | null } }
+  'git.worktree.landed': { params: { cwd: string; id: string; targetRef?: string }; result: { status: import('./threadTools').LandedStatus | null } }
   'git.checkpoint.list': { params: CheckpointChat; result: { turnIds: string[] } }
   'git.checkpoint.rewind': {
     params: CheckpointChat & { turnId: string; confirmation?: string; undoId?: string }

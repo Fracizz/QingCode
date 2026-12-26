@@ -204,7 +204,7 @@ describe('常驻区域的元素清单（docs/design/ui-shell.md 核心规范 4�
     'components/shell/TitleBar.tsx': 'Logo IconButton button IconButton RateLimitBadge RightPanelControls',
     'components/shell/RightPanelControls.tsx': 'IconButton IconButton IconButton',
     'components/shell/MainHeader.tsx': 'button SessionStatusBadge IconButton ChatFindButton IconButton',
-    'components/TargetStatusItems.tsx': 'StatusDot GitBranchBadge LandedBadge TargetMetrics AgentCliUpdateStatus',
+    'components/TargetStatusItems.tsx': 'StatusDot GitBranchBadge PullBadge TargetMetrics AgentCliUpdateStatus',
     'components/shell/Sidebar.tsx': 'SidebarNavItem SidebarNavItem SidebarNavItem AttentionButton IconButton IconButton IconButton IconButton SearchField Segmented WorkspaceSearchResults '
       + 'TargetSectionHeader ProjectTree TargetConnectError ProjectTreeStatus MixedProjectTree ErrorNote LegacyBanner '
       + 'IconButton IconButton StatusDot IconButton HelpMenu button BrandMark BrandMark ResizeHandle Logo',

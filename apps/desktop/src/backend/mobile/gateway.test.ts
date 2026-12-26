@@ -354,9 +354,11 @@ describe('手机网关纯逻辑', () => {
     expect(parseBearerToken('Basic abc')).toBeNull()
   })
 
-  it('server.req 只放行只读文件方法，Git 与写方法一律拒绝', () => {
+  it('server.req 允许文件预览与 PR 查询，拒绝工作区比较和写操作', () => {
     expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'fs.read' }).ok).toBe(true)
+    expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'git.pr.status' }).ok).toBe(true)
     for (const method of [
+      'git.worktree.landed',
       'git.status',
       'git.diff',
       'fs.write',

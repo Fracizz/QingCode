@@ -5,7 +5,7 @@ import type { ManagedGitWorktree } from '@qn/protocol'
 import { WorkspaceError, type WorkspaceHandlers } from '../registry'
 import { gitRoot, runGit } from './run'
 
-type RecordOnDisk = Omit<ManagedGitWorktree, 'projectCwd'> & { commonDir: string; base: string; relativeProject?: string }
+type RecordOnDisk = Omit<ManagedGitWorktree, 'projectCwd'> & { commonDir: string; base: string; targetRef?: string; relativeProject?: string }
 const WORKTREE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const exists = (name: string) => fs.access(name).then(() => true, () => false)
@@ -43,6 +43,7 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean, re
           typeof value.base !== 'string' || !/^[a-f0-9]{40,64}$/.test(value.base)) return null
       const relativeProject = value.relativeProject
       return { id, cwd: value.cwd, root: value.root, branch: value.branch, commonDir: value.commonDir, base: value.base,
+        ...(typeof value.targetRef === 'string' ? { targetRef: value.targetRef } : {}),
         ...(typeof relativeProject === 'string' && !path.isAbsolute(relativeProject) && !relativeProject.split(path.sep).includes('..')
           ? { relativeProject } : {}) }
     } catch (error) {
@@ -73,13 +74,25 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean, re
     try { return await action() } finally { writing.delete(id) }
   }
 
+  async function managed(cwd: string, id: unknown) {
+    const record = await read(validateId(id))
+    return record && record.commonDir === await commonGitDir(cwd) && await matches(record) ? record : null
+  }
+
   return {
+    'git.pr.status': async (params) => {
+      const cwd = validate(params)
+      const dir = params.id === undefined ? cwd : (await managed(cwd, params.id))?.cwd
+      return dir ? landed.pullDetails(dir, params.failureFor) : { status: null }
+    },
     'git.worktree.landed': async (params) => {
       const cwd = validate(params)
-      if (params.id === undefined) return landed.details(cwd, params.failureFor)
-      const record = await read(validateId(params.id))
-      if (!record || record.commonDir !== await commonGitDir(cwd) || !await matches(record)) return { status: null }
-      return landed.details(record.cwd, params.failureFor)
+      // 旧客户端可能仍按主项目路径轮询。没有管理标识时不执行任何 Git 比较。
+      if (params.id === undefined) return { status: null }
+      const record = await managed(cwd, params.id)
+      const target = params.targetRef ?? record?.targetRef
+      if (!record || typeof target !== 'string') return { status: null }
+      return { status: await landed.read(record.cwd, target) }
     },
     'git.worktree.list': async (params) => {
       const cwd = validate(params)
@@ -116,9 +129,14 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean, re
         const commit = old?.base ?? (await runGit(root, ['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`],
           { readOnly: true })).stdout.trim()
         const relativeProject = path.relative(await fs.realpath(root), await fs.realpath(cwd))
-        const record = old ?? { id, root, cwd: worktree, branch, base: commit, commonDir, ...(relativeProject ? { relativeProject } : {}) }
-        // Git 执行前登记，客户端重试时沿用同一目录与分支。
-        if (!old) {
+        // 固定创建提交用于重试，另存分支引用用于比较。提交号、标签或游离 HEAD 不能推断合入目标。
+        let record = old
+        if (!record) {
+          const ref = await runGit(root, ['rev-parse', '--symbolic-full-name', '--verify', '--end-of-options', base],
+            { readOnly: true }).then((result) => result.stdout.trim(), () => '')
+          const targetRef = /^refs\/(heads|remotes)\//.test(ref) ? ref : undefined
+          record = { id, root, cwd: worktree, branch, base: commit, commonDir, targetRef,
+            ...(relativeProject ? { relativeProject } : {}) }
           const tmp = `${metadata(id)}.tmp`
           await fs.writeFile(tmp, `${JSON.stringify(record)}\n`, { mode: 0o600 })
           await fs.rename(tmp, metadata(id))

@@ -1,3 +1,5 @@
+import { Select } from '../../components/primitives'
+import { PullBadge } from './PullBadge'
 import { LandedBadge } from './LandedBadge'
 import { GitBranch, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -18,6 +20,8 @@ export function WorktreeDialog({ project, onClose, onNewDraft }: {
 }) {
   const [name, setName] = useState('')
   const [base, setBase] = useState('')
+  const [target, setTarget] = useState('auto')
+  const [branches, setBranches] = useState<{ value: string; label: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [unsupported, setUnsupported] = useState(false)
@@ -30,7 +34,16 @@ export function WorktreeDialog({ project, onClose, onNewDraft }: {
   useEffect(() => {
     let current = true
     void serverCall(targetId, 'git.worktree.list', { cwd }).then(({ worktrees }) => {
-      if (current) setRows(worktrees)
+      if (!current) return
+      setRows(worktrees)
+      if (project.trusted && worktrees.length) {
+        void serverCall(targetId, 'git.branches', { cwd }).then(({ local, remote }) => {
+          if (current) setBranches([
+            ...local.map(({ name }) => ({ value: 'refs/heads/' + name, label: name })),
+            ...remote.map(({ name }) => ({ value: 'refs/remotes/' + name, label: name })),
+          ])
+        }).catch(() => { /* 比较分支列表不可用时仍可按创建基准查看。 */ })
+      }
     }).catch((error: unknown) => {
       if (!current) return
       if (error instanceof BackendCallError && error.code === 'method') {
@@ -39,7 +52,7 @@ export function WorktreeDialog({ project, onClose, onNewDraft }: {
       } else setProblem(friendlyError(error, t('读取独立工作区失败')))
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [targetId, cwd])
+  }, [targetId, cwd, project.trusted])
 
   const run = async (fallback: string, action: () => Promise<void>) => {
     setBusy(true)
@@ -95,6 +108,13 @@ export function WorktreeDialog({ project, onClose, onNewDraft }: {
       </form>
       {problem && <div className="mt-3"><ErrorNote message={problem} /></div>}
       {loading && <div className="mt-3"><Spinner label={t('正在读取独立工作区…')} /></div>}
+      {project.trusted && rows.length > 0 && branches.length > 0 && (
+        <div className="mt-4 flex items-center gap-3 text-ui-sm">
+          <span className="shrink-0 text-qn-muted">{t('合入目标')}</span>
+          <Select aria-label={t('合入目标')} className="min-w-0 flex-1" value={target} onValueChange={setTarget}
+            options={[{ value: 'auto', label: t('各工作区的创建分支') }, ...branches]} />
+        </div>
+      )}
       {rows.length > 0 && (
         <ul className="mt-4 space-y-2">
           {rows.map((worktree) => (
@@ -102,7 +122,10 @@ export function WorktreeDialog({ project, onClose, onNewDraft }: {
               <div className="flex flex-wrap items-center gap-2">
                 <GitBranch size={15} className="text-qn-muted" aria-hidden />
                 <span className="min-w-0 flex-1 wrap-anywhere font-mono text-ui-sm">{worktree.branch}</span>
-                {project.trusted && <LandedBadge targetId={targetId} cwd={cwd} place="worktree" id={worktree.id} />}
+                {project.trusted && <>
+                  <LandedBadge targetId={targetId} cwd={cwd} id={worktree.id} targetRef={target === 'auto' ? undefined : target} />
+                  <PullBadge targetId={targetId} cwd={cwd} place="worktree" id={worktree.id} />
+                </>}
                 <button className="qn-button-subtle" type="button" disabled={busy} onClick={() => void run(t('打开独立工作区失败'), () => start(worktree))}>
                   {t('新建对话')}
                 </button>

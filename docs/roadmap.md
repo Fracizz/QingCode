@@ -49,7 +49,7 @@
 | [T63](tasks/T63-android-notifications.md) | `qn notify` 送达手机，Android 通知直达对话、处理后撤下、常驻显示任务状态，二期支持在通知中审批和回复 | 已实现，待 Android 真机及多连接验收 |
 | [T64](tasks/T64-worktree-checkpoints.md) | 用影子 Git 仓库为三种 Agent 保存代码快照并支持回滚 | 已实现，待 Windows 和 Linux SSH 验收 |
 | [T65](tasks/T65-chat-content-search.md) | 桌面和手机搜索对话正文 | 已实现，待双端跨平台验收 |
-| [T66](tasks/T66-worktree-landed-status.md) | 标出对话改动未提交、未合入或已合入主干 | 已实现，待 Windows 和 Linux SSH 验收 |
+| [T66](tasks/T66-worktree-landed-status.md) | 独立工作区管理列表按需查看相对目标分支的合入状态 | 已实现，待 Windows 和 Linux SSH 验收 |
 | [T67](tasks/T67-chat-later-and-preload.md) | 对话「稍后处理」，手机按住对话行时提前加载 | 两项已实现，待真机及跨时区验收 |
 | [T68](tasks/T68-real-cli-fake-model-tests.md) | 用真实 CLI 和本地假模型服务测试消息送达、启动提示与进程生命周期 | 已实现，待 Windows 验收，Codex 终端仍尝试外连 |
 | [T69](tasks/T69-mobile-reliability.md) | 手机停止防误触、启动崩溃保护和可导出的连接日志 | 已实现，待 Android 真机验收 |

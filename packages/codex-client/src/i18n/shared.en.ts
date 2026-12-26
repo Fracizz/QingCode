@@ -928,6 +928,8 @@ export default {
   '清理独立工作区失败': 'Could not remove the worktree',
   '独立工作区已创建，但添加项目失败。可从列表重新打开。': 'The worktree was created. Reopen it from the list to add the project.',
   '独立工作区名称（选填）': 'Worktree name (optional)',
+  '合入目标': 'Merge target',
+  '各工作区的创建分支': 'Base branch of each worktree',
   '基准分支或提交': 'Base branch or commit',
   '创建并新建对话': 'Create worktree and start chat',
   '清理': 'Remove',

@@ -70,7 +70,7 @@ export function createNodeRouter(options: NodeRouterOptions): BackendRouter {
     if (DENIED.test(method) || isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '账户节点不提供这项操作')
     }
-    if (method === 'thread.search' || method === 'git.worktree.landed') {
+    if (method === 'thread.search' || method === 'git.worktree.landed' || method === 'git.pr.status') {
       const prefs = sanitizeAppSettings(options.prefs() ?? {}).agents.local
       return forward(method, scopedThreadParams(method, args, await listProjects(), prefs))
     }

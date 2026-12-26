@@ -79,6 +79,7 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
     })
     expect(bubble()?.textContent).toBe('首条消息')
     expect(spinner()).not.toBeNull()
+    expect(host.querySelector('.qn-queue')).toBeNull()
     expect(progress()).toBeNull()
     expect(host.textContent).not.toContain('正在提交首条消息')
 
@@ -86,12 +87,14 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
       localDrafts: { draft: { ...state.localDrafts.draft!, pending } } })))
     expect(bubble()?.textContent).toBe('首条消息')
     expect(spinner()).not.toBeNull()
+    expect(host.querySelector('.qn-queue')).toBeNull()
     expect(progress()).toBeNull()
 
     await act(() => useApp.setState({ selectedThreadId: 'thread', selectedLocalDraftId: null,
       sendPreviews: { [threadKey]: { ...optimistic, awaitingFirstEcho: true } } }))
     expect(bubble()?.textContent).toBe('首条消息')
     expect(spinner()).toBeNull()
+    expect(host.querySelector('.qn-queue')).toBeNull()
     expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
     const echo: ServerNotification = { method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', completedAtMs: 123,
@@ -133,21 +136,24 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
   }
 })
 
-it.each(['codex', 'claude', 'pi'] as const)('手机 %s 长对话发送长文，在电脑代发回执和正文到达前就显示气泡', async (agent) => {
+it.each([
+  ['codex', 0], ['claude', 0], ['pi', 0],
+  ['codex', 240], ['claude', 240], ['pi', 240],
+] as const)('手机 %s 在有 %i 条历史消息的空闲对话发送时，只显示气泡，不闪现排队卡片', async (agent, historySize) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useApp.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const conn = { id: 'preview-' + agent, fp: 'fp', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0 }
+  const conn = { id: `preview-${agent}-${historySize}`, fp: 'fp', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0 }
   const targetId = 'local'
   const threadId = 'long'
   const key = agent + ':local'
-  const text = '这是新发出的长消息。'.repeat(2000)
+  const text = historySize ? '这是新发出的长消息。'.repeat(2000) : '首条消息'
   const transport = new MobileCodexTransport(targetId, async () => undefined, agent)
   const rpc = new CodexRpc(transport)
   const thread: ThreadView = { id: threadId, status: 'idle', activeTurnId: null, pendingApprovals: [],
-    items: Array.from({ length: 240 }, (_, i) => ({ kind: 'user', id: 'old-' + i, text: '之前的消息' })) }
+    items: Array.from({ length: historySize }, (_, i) => ({ kind: 'user', id: 'old-' + i, text: '之前的消息' })) }
   const session: AgentSession = {
     key, agent, targetId, rpc, transport, opened: true, opening: false, openError: null, lastSeq: null, accessSupported: true,
     claudeSdk: agent === 'claude', resumedCodexThreads: new Set(), loadedThreads: new Set([threadId]), queueHistoryPending: new Set(),
@@ -169,8 +175,8 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 长对话发送长文，�
   })
   client.setGateway(gateway)
   const bubbles = () => [...host.querySelectorAll('.qn-user-bubble .qn-sent-text')].filter(node => node.textContent === text)
-  const receipt = (sentIds: string[], error?: string) => useApp.getState().handleGatewayEvent({ name: 'mobile.queue',
-    payload: { targetId, threadId, agent, session: 'desktop', sentIds, remaining: error ? 1 : 0, error } })
+  const receipt = (sentIds: string[], remaining: number, error?: string) => useApp.getState().handleGatewayEvent({ name: 'mobile.queue',
+    payload: { targetId, threadId, agent, session: 'desktop', sentIds, remaining, error } })
   try {
     await act(() => {
       useApp.setState({ page: 'chat', activeId: conn.id, connections: [conn], eventsConnected: true,
@@ -182,30 +188,51 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 长对话发送长文，�
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
     expect(host.querySelector('textarea')?.value).toBe('')
     expect(bubbles()).toHaveLength(1)
+    expect(host.querySelector('.qn-queue')).toBeNull()
     expect(put.mock.calls.some(([, method]) => method === 'mobile.queue.put')).toBe(false)
     await act(() => saved())
     if (agent === 'codex') {
       expect(vi.mocked(rpc.request).mock.calls.some(([method]) => method === 'thread/resume')).toBe(true)
       expect(bubbles()).toHaveLength(1)
+      expect(host.querySelector('.qn-queue')).toBeNull()
       await act(() => resumed())
     }
     const request = put.mock.calls.find(([, method]) => method === 'mobile.queue.put')?.[2] as { id: string }
     expect(request?.id).toBeTruthy()
     expect(bubbles()).toHaveLength(1)
+    expect(host.querySelector('.qn-queue')).toBeNull()
     expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeTruthy()
     if (agent === 'pi') {
-      await act(() => receipt([], '代发暂停'))
+      await act(() => useApp.setState({ eventsConnected: false }))
+      expect(host.querySelector('.qn-queue-item')?.textContent).toContain(text)
+      await act(() => useApp.setState({ eventsConnected: true }))
+      expect(host.querySelector('.qn-queue')).toBeNull()
+      await act(() => receipt([], 1, '代发暂停'))
       expect(bubbles()).toHaveLength(0)
+      expect(host.querySelector('.qn-queue-item')?.textContent).toContain(text)
       expect(host.textContent).toContain('代发暂停')
       return
     }
-    if (agent === 'codex') await act(() => receipt([request.id]))
+    if (agent === 'codex') {
+      // 回执未到时又发一条相同正文，只有后一条在等待，不能让它越过队首。
+      await act(async () => { await useApp.getState().send(text) })
+      expect(host.querySelector('.qn-queue summary')?.textContent).toContain('1 条消息排队')
+      expect(host.querySelectorAll('.qn-queue-item')).toHaveLength(1)
+      expect(host.querySelector('.qn-queue')?.textContent).not.toContain('立即发送')
+      expect(bubbles()).toHaveLength(1)
+      await act(() => receipt([request.id], 1))
+    }
     expect(bubbles()).toHaveLength(1)
     await act(() => useApp.setState(({ sessions }) => ({ sessions: { [key]: { ...session,
       state: applyNotification(sessions[key]!.state, { method: 'item/completed', params: { threadId, turnId: 'turn', completedAtMs: 123,
         item: { type: 'userMessage', id: 'remote', clientId: request.id, content: [{ type: 'text', text, text_elements: [] }] } } }),
     } } })))
-    if (agent === 'claude') await act(() => receipt([request.id]))
+    if (agent === 'claude') {
+      expect(host.querySelector('.qn-queue')).toBeNull()
+      await act(() => receipt([request.id], 0))
+    } else {
+      expect(host.querySelector('.qn-queue summary')?.textContent).toContain('1 条消息排队')
+    }
     expect(bubbles()).toHaveLength(1)
     expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeNull()
   } finally {

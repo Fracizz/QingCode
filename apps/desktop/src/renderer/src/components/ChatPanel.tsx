@@ -1,4 +1,4 @@
-import { LandedBadge } from '../features/workspace/LandedBadge'
+import { PullBadge } from '../features/workspace/PullBadge'
 import { searchAddress } from '@qn/codex-client'
 import { SlowSendNotice } from './SlowSendNotice'
 import { useQuestionPanel } from './QuestionPanel'
@@ -481,7 +481,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
 
       <SlowSendNotice chatKey={chatKey} />
       {visible && project?.trusted && project.path === statusCwd && currentTargetId && currentThreadId && !editing && (
-        <LandedBadge key={draftKey} place="composer" targetId={currentTargetId} cwd={project.path}
+        <PullBadge key={draftKey} place="composer" targetId={currentTargetId} cwd={project.path}
           append={(text) => setDraft([draft, text].filter(Boolean).join('\n\n'))} />
       )}
       <ChatInputArea questions={questions.panel} inert={confirmingCurrentThread} composer={terminalChatDraft && currentTargetId ? (!firstRun && <Composer

@@ -84,7 +84,8 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   }
   const skillOnly = { ...message, id: 'skill-only', text: '' }
   const plain = { ...message, id: 'plain', text: '/compact', attachments: [] }
-  const slashMessage = { ...plain, id: 'slash-message', text: '/project-check 补充说明', relayAccepted: true, relaySession: 'relay', relayPending: true } as const
+  const relayed = { relayAccepted: true, relaySession: 'relay', relayPending: true } as const
+  const slashMessage = { ...plain, id: 'slash-message', text: '/project-check 补充说明', ...relayed }
   const compact = { ...plain, id: 'compact', compact: true }
   const image = { type: 'image', url: 'data:image/png;base64,AA==' } as const
   const imageMessage = { ...plain, id: 'with-image', text: appendImageNote('看 [shot.png]', ['shot.png']), attachments: [image] }
@@ -95,7 +96,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => {
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
-        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [message, slashMessage] },
+        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [{ ...message, ...relayed }, slashMessage] },
         beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send, removeQueuedSend: remove,
         retryQueuedSend: retry, steerQueuedSend: steer,
       })
@@ -139,6 +140,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(send).toHaveBeenCalledExactlyOnceWith('message', 'continue')
 
     await act(() => useApp.setState({ selectedAgent: 'claude' }))
+    expect(host.querySelector('summary')?.textContent).toBe('2 条消息排队')
     const claudeSteerButtons = [...host.querySelectorAll<HTMLButtonElement>('li .qn-queue-steer')]
     expect(claudeSteerButtons).toHaveLength(2)
     expect(claudeSteerButtons.every((item) => !item.disabled)).toBe(true)
@@ -158,13 +160,15 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(send).toHaveBeenLastCalledWith('message', 'continue')
 
     await act(() => useApp.setState({ eventsConnected: false }))
+    expect(host.querySelector('summary')?.textContent).toContain('等待重连')
     expect(button('移除排队消息 1').disabled).toBe(true)
     expect(button('移除排队消息 2').disabled).toBe(true)
     const relayMenu = host.querySelectorAll<HTMLButtonElement>('button[aria-label="更多操作"]')[1]!
     expect(relayMenu.disabled).toBe(false)
     await act(() => relayMenu.click())
     expect(host.querySelector('dialog blockquote')?.textContent).toBe(slashMessage.text)
-    expect(host.querySelector('dialog')?.textContent).toContain('电脑仍在代发，重连后可修改队列。')
+    expect(host.querySelector('dialog')?.textContent).toContain('重连后可修改队列。')
+    expect(host.textContent).not.toContain('代发')
     expect(button('重新编辑').disabled).toBe(true)
     expect(button('新对话开始').disabled).toBe(true)
     await act(() => button('关闭').click())

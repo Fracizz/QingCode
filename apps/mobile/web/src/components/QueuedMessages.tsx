@@ -23,8 +23,10 @@ const newChatActions = [
 type EditImage = QueuedMessageImage & DraftImage
 const noop = () => {}
 
-export function QueuedMessages({ running, canSteer, skills }: { running: boolean; canSteer: boolean; skills?: readonly QueuedMessageSkill[] }) {
-  const queue = useApp(selectedQueuedSends)
+export function QueuedMessages({ running, canSteer, skills, bubbleId }: {
+  running: boolean; canSteer: boolean; skills?: readonly QueuedMessageSkill[]; bubbleId?: string
+}) {
+  const sends = useApp(selectedQueuedSends)
   const accessPreference = useApp(selectedAccessPreference)
   const untrusted = useApp(chatPathUntrusted)
   const globalAccessModes = useApp((state) => state.agentSettings?.globalAccessModes)
@@ -58,7 +60,9 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
       unlock.current?.()
     }
   }, [])
-  const first = queue?.[0]
+  // 只从卡片移除已有气泡的消息，后面的消息仍要等真正的队首发完。
+  const first = sends?.[0]
+  const queue = first && first.id === bubbleId ? sends?.slice(1) : sends
   const errorNote = useNoticeDismissal(first?.error ? first.id + ':' + first.error : null)
   if (!queue?.length) return null
 
@@ -146,7 +150,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
   const actionMessage = queue.find((item) => item.id === actionsFor)
   // 电脑代发按会话收回。断线时仍可查看正文，修改队列等连上后再执行。
   const queueOffline = !connected && queue.some((message) => !!message.relaySession)
-  const queueOfflineReason = queueOffline ? t('电脑仍在代发，重连后可修改队列。') : undefined
+  const queueOfflineReason = queueOffline ? t('重连后可修改队列。') : undefined
   const sheetBusy = !!(steeringId || resumingId || actionMessage?.sending || actionMessage?.saving)
   const waitingForLegacyRelay = (message: QueuedSend) => message.relayPending && !message.relaySession
   const showSteer = (message: (typeof queue)[number]) => running && AGENT_CAPABILITIES[agent].steer &&
@@ -193,7 +197,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
           disabled: queueOffline || !!edit || !!destination || queue.some(waitingForLegacyRelay),
           onMove: move,
         }}
-        status={first?.relayAccepted ? <Badge>{t('电脑代发')}</Badge> : !connected ? <Badge tone="warn">{t('等待重连')}</Badge> : undefined}
+        status={!connected ? <Badge tone="warn">{t('等待重连')}</Badge> : undefined}
         beforeList={
         first?.error && (
           <div className="mb-1 flex items-center gap-2 text-xs text-qn-warn">
@@ -237,7 +241,7 @@ export function QueuedMessages({ running, canSteer, skills }: { running: boolean
                         aria-description={itemSteerBlock ?? undefined}
                         onClick={() => void steerMessage(message.id)}>{t('引导')}</Button>
                     )}
-                    {index === 0 && !running && !message.error && (
+                    {message === first && !running && !message.error && (
                       <Button variant="ghost" className="qn-queue-steer" disabled={queueBusy}
                         onClick={() => void sendFirst(message.id)}>{t('立即发送')}</Button>
                     )}

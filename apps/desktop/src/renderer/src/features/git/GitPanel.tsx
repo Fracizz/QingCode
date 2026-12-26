@@ -1,4 +1,4 @@
-import { LandedBadge } from '../workspace/LandedBadge'
+import { PullBadge } from '../workspace/PullBadge'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ContextMenu } from 'radix-ui'
 import { useShallow } from 'zustand/react/shallow'
@@ -357,7 +357,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
       </div>
 
       <div className="shrink-0 px-2 pt-2">
-        {visible && status && <LandedBadge place="git" targetId={targetId} cwd={cwd} />}
+        {visible && status && <PullBadge place="git" targetId={targetId} cwd={cwd} />}
         <ErrorNote
           message={error}
           onRetry={() => void refresh(targetId, cwd)}

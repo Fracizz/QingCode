@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { landedText, pullLabel, pullDetail, pullDraft, t, type LandedStatus } from '@qn/codex-client'
+import { pullLabel, pullDetail, pullDraft, t, type BranchPullStatus } from '@qn/codex-client'
 import { serverRpc } from '../client'
 import { useApp } from '../store'
 import type { Project } from '../types'
 
 /** 只在打开详情后读取，关掉菜单或切换电脑即丢弃迟到的结果。 */
-export function LandedDetails({ project, composer }: { project: Project; composer?: boolean }) {
+export function PullDetails({ project, composer }: { project: Project; composer?: boolean }) {
   const { targetId, path: cwd } = project
   const connection = useApp((s) => s.connections.find((item) => item.id === s.activeId))
-  const [result, setResult] = useState<{ key: string; status: LandedStatus | null }>()
+  const [result, setResult] = useState<{ key: string; status: BranchPullStatus | null }>()
   const [busy, setBusy] = useState(false)
   const active = useRef<string | null>(null)
   const key = JSON.stringify([connection?.id, connection?.fp, targetId, cwd])
@@ -20,8 +20,8 @@ export function LandedDetails({ project, composer }: { project: Project; compose
     const refresh = () => {
       if (document.hidden || !current) return
       clearTimeout(timer)
-      void serverRpc<{ status: LandedStatus | null }>(connection, {
-        targetId, method: 'git.worktree.landed', params: { cwd },
+      void serverRpc<{ status: BranchPullStatus | null }>(connection, {
+        targetId, method: 'git.pr.status', params: { cwd },
       }).then(({ status }) => {
         if (!current) return
         setResult({ key, status })
@@ -46,8 +46,8 @@ export function LandedDetails({ project, composer }: { project: Project; compose
     return <button className="px-3 py-1 text-xs text-qn-warn" disabled={busy} onClick={async () => {
       setBusy(true)
       try {
-        const fresh = await serverRpc<{ status: LandedStatus | null; failureLog?: string }>(connection, {
-          targetId, method: 'git.worktree.landed', params: { cwd, failureFor: pr.url },
+        const fresh = await serverRpc<{ status: BranchPullStatus | null; failureLog?: string }>(connection, {
+          targetId, method: 'git.pr.status', params: { cwd, failureFor: pr.url },
         })
         const latest = fresh.status?.pull
         if (active.current !== key || latest?.pr?.url !== pr.url || latest.pr.ci !== 'failed' || latest.error) return
@@ -56,14 +56,9 @@ export function LandedDetails({ project, composer }: { project: Project; compose
       } catch { setResult(undefined) } finally { setBusy(false) }
     }}>{pullLabel(pr)} · {t('让 Agent 修复')}</button>
   }
-  const { label, detail } = landedText(result.status)
-  return <div className="space-y-1 px-3 py-2">
-    <p className="text-sm font-medium">{result.status.linked ? t('独立工作区') : t('项目')} · {label}</p>
-    <p className="text-xs wrap-anywhere text-qn-muted">{detail}</p>
-    {pr && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url) &&
-      <button className="text-left text-sm wrap-anywhere text-qn-muted" onClick={() => {
-        if (window.QnNative) window.location.assign(pr.url)
-        else window.open(pr.url, '_blank', 'noopener,noreferrer')
-      }}>{pullLabel(pr)} · {pullDetail(info!)}</button>}
-  </div>
+  if (!pr || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url)) return null
+  return <button className="px-3 py-2 text-left text-sm wrap-anywhere text-qn-muted" onClick={() => {
+    if (window.QnNative) window.location.assign(pr.url)
+    else window.open(pr.url, '_blank', 'noopener,noreferrer')
+  }}>{pullLabel(pr)} · {pullDetail(info)}</button>
 }
