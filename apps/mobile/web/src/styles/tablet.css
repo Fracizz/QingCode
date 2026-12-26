@@ -1,0 +1,62 @@
+.qn-machines-phone .qn-device-label { display: none; }
+
+/* 只拓宽有多组内容的管理页。按实际可用宽度分列，分屏和安全区占宽时自然退回一列。 */
+@media (min-width: 720px) {
+  :where(:root:not([data-qn-compact-viewport])) {
+    .qn-body:has(> .qn-connection-list, .qn-project-hosts, > .qn-usage-hosts),
+    .qn-usage-detail {
+      --qn-column: 1000px;
+    }
+
+    /* 保留每台主机内部的纵向排序，避免拖动项目跨列。 */
+    .qn-project-hosts,
+    .qn-usage-hosts,
+    .qn-connection-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 336px), 1fr));
+      column-gap: 16px;
+    }
+
+    .qn-project-hosts { align-items: start; }
+    .qn-project-hosts > .qn-workspace-group,
+    .qn-connection-card,
+    .qn-usage-host {
+      min-width: 0;
+    }
+
+    .qn-usage-host { align-content: start; }
+    .qn-usage-agents { margin-inline: max(16px, calc((100% - 1000px) / 2)); }
+
+    .qn-machines-phone .qn-phone-label { display: none; }
+    .qn-machines-phone .qn-device-label { display: block; }
+
+    /* 设备图的连线基于同一台手机的坐标计算，整组留在左列。 */
+    .qn-body:has(> .qn-machines-group) {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      grid-template-rows: auto auto auto 1fr;
+      column-gap: 16px;
+      align-content: start;
+      align-items: start;
+    }
+    .qn-body:has(> .qn-machines-group) > .qn-workspace-title { grid-column: 1 / -1; }
+    .qn-body > .qn-machines-group { grid-row: 2 / span 3; }
+    .qn-machines-group ~ .qn-connection-list { grid-template-columns: minmax(0, 1fr); }
+    .qn-machines-group + .qn-connection-list:empty + .qn-connection-actions { margin-top: 0; }
+
+    /* 额度和历史并排，仅有一项时用满整行。 */
+    .qn-usage-detail { container-type: inline-size; }
+    .qn-usage-card {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 336px), 1fr));
+      align-items: start;
+      column-gap: 20px;
+    }
+    @container (min-width: 720px) {
+      .qn-usage-section:nth-child(2) {
+        padding-top: 0;
+        border-top: 0;
+      }
+    }
+    .qn-usage-section:nth-child(3) { grid-column: 1 / -1; }
+  }
+}

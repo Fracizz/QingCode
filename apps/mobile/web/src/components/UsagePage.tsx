@@ -275,7 +275,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
       <Header title={target.name} onBack={onBack}
         subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatConnectionAddress(target.host, target.port)}`} />
       {agents.length > 1 && (
-        <div className="qn-segment mx-4 mt-3" role="group" aria-label="Agent">
+        <div className="qn-segment qn-usage-agents mx-4 mt-3" role="group" aria-label="Agent">
           {agents.map((item) => (
             <button key={item} type="button" aria-pressed={agent === item} onClick={() => setChoice(item)}>
               {agentLabel(item)}

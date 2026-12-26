@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { threadTools, toolsKey } from '@qn/codex-client'
+import { searchJump, threadTools, toolsKey, type ContentHit } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as client from './client'
+import { SessionSwitcher } from './components/SessionSwitcher'
 import { WorkspaceHome } from './components/WorkspaceHome'
 import { useApp } from './store'
 import { useThreadFilterChoice } from './threadFilter'
@@ -57,6 +59,9 @@ afterEach(async () => {
   useWorkspace.setState(workspace)
   useThreadFilterChoice.setState({ desktopId: null, filter: null })
   for (const name of ['showModal', 'close']) Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+  searchJump.set()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -144,4 +149,98 @@ it('按目标能力显示搜索范围，切换时保留输入，正文结果不�
   expect(titles()).toEqual(['运行'])
   expect(document.activeElement).toBe(input)
   expect(scope()[1]!.getAttribute('aria-pressed')).toBe('true')
+})
+
+it.each([true, false])('左栏和抽屉共用工作台筛选，切换本项目后重算计数，清除时恢复范围内的对话（左栏 %s）', async (sidebar) => {
+  await pick('待处理')
+  await act(() => {
+    useApp.setState({ projects, selectedProjectId: '甲', selectedTargetId: 'local' })
+    root.render(<SessionSwitcher sidebar={sidebar} onClose={() => {}} />)
+  })
+  expect(titles().sort()).toEqual(['审批', '失败'].sort())
+  expect(host.querySelector('.qn-switcher-filter')?.textContent).toContain('待处理 · 2')
+  await act(() => host.querySelector<HTMLButtonElement>('.qn-switcher-scope button:last-child')!.click())
+  expect(titles()).toEqual(['审批'])
+  await act(() => host.querySelector<HTMLButtonElement>('.qn-thread-filter')!.click())
+  expect(options().map(({ textContent }) => textContent)).toEqual(['全部状态3', '待处理1', '运行中1', '有新结果0'])
+  await act(() => options()[2]!.click())
+  expect(titles()).toEqual(['运行'])
+  await act(() => host.querySelector<HTMLButtonElement>('.qn-switcher-filter')!.click())
+  expect(titles()).toHaveLength(3)
+  expect(useThreadFilterChoice.getState().filter).toBeNull()
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('平板 %s 正文搜索只查询已信任项目，当前对话直接定位，外接键盘清空后恢复筛选', async (agent) => {
+  await pick('运行中')
+  vi.useFakeTimers()
+  const openThread = vi.fn(async () => true)
+  const hit: ContentHit = { threadId: '审批', agent, title: '结果', snippet: '正文关键词', role: 'assistant',
+    cwd: '/甲', occurrence: 0, updatedAt: 1, archived: false }
+  const rpc = vi.spyOn(client, 'serverRpc').mockResolvedValue({ hits: [hit], done: true, scanned: 1, total: 1 })
+  await act(() => {
+    useApp.setState({ projects: projects.map((item) => ({ ...item, trusted: item.id === '甲' })),
+      selectedProjectId: '甲', selectedTargetId: 'local', selectedAgent: agent, selectedThreadId: hit.threadId, openThread })
+    root.render(<SessionSwitcher sidebar onClose={() => {}} />)
+  })
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
+  expect(host.querySelector('.qn-search-scope')).toBeNull()
+  await act(() => threadTools.update(toolsKey(conn.id, 'local'), { instance: 'probe', revision: 1, search: true, later: [] }))
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '关键词')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const scope = host.querySelector<HTMLButtonElement>('.qn-search-scope button:last-child')!
+  scope.focus()
+  await act(() => scope.click())
+  expect(document.activeElement).toBe(scope)
+  expect(input.value).toBe('关键词')
+  expect(host.querySelector('.qn-thread-filter')).toBeNull()
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="正文搜索范围"] button:last-child')!.click())
+  await act(() => vi.advanceTimersByTimeAsync(301))
+  expect(rpc).toHaveBeenCalledWith(conn, expect.objectContaining({ method: 'thread.search',
+    params: expect.objectContaining({ query: '关键词', cwds: ['/甲'] }) }))
+  await act(() => host.querySelector<HTMLButtonElement>('[data-search-result]')!.click())
+  expect(searchJump.get()?.hit).toEqual(hit)
+  expect(openThread).not.toHaveBeenCalled()
+  input.focus()
+  const escape = (isComposing: boolean) => act(() => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing }))
+  })
+  await escape(true)
+  expect(input.value).toBe('关键词')
+  await escape(false)
+  expect(input.value).toBe('')
+  expect(titles()).toEqual(['运行'])
+  expect(document.activeElement).toBe(input)
+})
+
+it('竖屏抽屉里的归档命中需再次确认，成功打开后关闭抽屉', async () => {
+  vi.useFakeTimers()
+  const onClose = vi.fn()
+  const openThread = vi.fn(async () => true)
+  const restoreConversation = vi.fn(async () => {})
+  const hit: ContentHit = { threadId: 'old', agent: 'codex', title: '归档', snippet: '旧消息', role: 'user',
+    cwd: '/乙', occurrence: 0, updatedAt: 1, archived: true }
+  vi.spyOn(client, 'serverRpc').mockResolvedValue({ hits: [hit], done: true, scanned: 1, total: 1 })
+  await act(() => {
+    useApp.setState({ projects: projects.map((item) => ({ ...item, trusted: true })), selectedProjectId: '乙',
+      selectedTargetId: 'local', selectedThreadId: '失败', openThread, restoreConversation })
+    threadTools.update(toolsKey(conn.id, 'local'), { instance: 'probe', revision: 1, search: true, later: [] })
+    root.render(<SessionSwitcher sidebar={false} onClose={onClose} />)
+  })
+  await act(() => host.querySelector<HTMLButtonElement>('.qn-search-scope button:last-child')!.click())
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '旧消息')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(() => vi.advanceTimersByTimeAsync(301))
+  const result = host.querySelector<HTMLButtonElement>('[data-search-result]')!
+  await act(() => result.click())
+  expect(restoreConversation).not.toHaveBeenCalled()
+  expect(onClose).not.toHaveBeenCalled()
+  await act(() => result.click())
+  expect(restoreConversation).toHaveBeenCalledWith('local', expect.objectContaining({ id: 'old' }))
+  expect(openThread).toHaveBeenCalledWith('old', 'codex', expect.objectContaining({ project: expect.objectContaining({ id: '乙' }) }))
+  expect(onClose).toHaveBeenCalledOnce()
 })

@@ -27,6 +27,7 @@
 @import "./styles/session-switcher.css";
 @import "./styles/workspace-dialogs.css";
 @import "./styles/quota.css";
+@import "./styles/tablet.css";
 
 /* 触屏点按和弹层关闭后，浏览器可能仍匹配 :focus-visible。 */
 @custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));

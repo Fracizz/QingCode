@@ -16,6 +16,13 @@ export function SearchField({ label, placeholder = label, query, onChange, class
       <label>
         <Search size={18} strokeWidth={1.75} aria-hidden />
         <input ref={input} type="search" value={query} aria-label={label} placeholder={placeholder}
+          onKeyDown={(event) => {
+            // 外接键盘先清空关键词，第二次 Esc 才交给外层抽屉。
+            if (event.key !== 'Escape' || !query || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            event.stopPropagation()
+            onChange('')
+          }}
           onChange={(event) => onChange(event.target.value)} />
       </label>
       {query && (

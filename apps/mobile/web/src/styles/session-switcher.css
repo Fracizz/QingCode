@@ -98,14 +98,50 @@
 /* 列表和面板同底，卡片投影会浮成一道阴影，这里去掉。 */
 .qn-switcher-list .qn-list-group { box-shadow: none; }
 
-.qn-switcher-scope,
+.qn-switcher-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.qn-switcher-scope { flex: 1; min-width: 0; }
+
+.qn-switcher-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding-inline: 10px;
+  color: var(--color-qn-accent);
+  font-size: 13px;
+}
+
+/* 左栏可缩到 240px。先让出装饰图标和间距，保留清空和切换的触控区。 */
+.qn-session-sidebar {
+  container-type: inline-size;
+  overflow-y: auto;
+}
+
+@container (max-width: 300px) {
+  .qn-session-sidebar .qn-search:has(.qn-search-scope) { padding-left: 10px; }
+  .qn-session-sidebar .qn-search:has(.qn-search-scope) label > svg { display: none; }
+  .qn-session-sidebar .qn-search input { padding-right: 0; }
+  .qn-session-sidebar .qn-search-scope > button { min-width: 44px; }
+  .qn-session-sidebar .qn-search-scope > button > span { padding-inline: 4px; }
+}
+
+.qn-switcher-list .qn-content-results > .qn-segment { display: grid; }
+.qn-switcher-list .qn-content-results > .qn-segment > button { padding-inline: 0; }
+
 .qn-switcher-back {
   flex-shrink: 0;
 }
 
+/* 软键盘挤压高度时，外层允许滚动，列表仍留出至少一条可操作的结果。 */
 .qn-switcher-list {
   flex: 1;
-  min-height: 0;
+  min-height: 96px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

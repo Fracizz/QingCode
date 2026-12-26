@@ -207,7 +207,11 @@ export function AccountMachines({ onMenu }: { onMenu: (connectionId: string) => 
       {hasMachines && <div id={panelId} className="qn-machines-panel" inert={collapsed}>
         <div className="overflow-hidden">
           <div className="qn-machines qn-device-map">
-            <span className="qn-machines-phone" aria-hidden><PhoneIcon size={26} /><small>{t('这台手机')}</small></span>
+            <span className="qn-machines-phone" aria-hidden>
+              <PhoneIcon size={26} />
+              <small className="qn-phone-label">{t('这台手机')}</small>
+              <small className="qn-device-label">{t('这台设备')}</small>
+            </span>
             {machines.map((device, index) => <MachineCard key={device.id} device={device} index={index} onMenu={onMenu} expanded={!collapsed}
               focus={focus} toggle={() => setSelected(focus === device.id ? null : device.id)} />)}
           </div>

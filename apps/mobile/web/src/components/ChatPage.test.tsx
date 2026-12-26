@@ -667,6 +667,23 @@ it('宽屏左栏拖动时限制宽度，松手保存，窄屏继续使用抽屉'
     restoreLayoutWidth = () => layoutWidth.mockRestore()
     await act(() => { stopViewport = startBrowserViewport() })
     expect(handle()).toBeNull()
+    layoutWidth.mockReturnValue(1280)
+    // 触屏浏览器采用桌面布局宽度时，依据实际窗口切换。键盘只影响高度，搜索框不应重建。
+    const resize = (width: number, height: number) => act(() => {
+      Object.assign(phoneViewport, { width: 1280, height: height * 1280 / width, scale: width / 1280 })
+      phoneViewport.dispatchEvent(new Event('resize'))
+    })
+    await resize(768, 1024)
+    expect(handle()).toBeNull()
+    await resize(1024, 768)
+    const search = host.querySelector<HTMLInputElement>('.qn-session-sidebar input')!
+    search.focus()
+    await resize(1024, 384)
+    expect(document.activeElement).toBe(search)
+    expect(document.documentElement.style.getPropertyValue('--qn-viewport-height')).toBe('384px')
+    expect(width()).toBe('400px')
+    await resize(540, 768)
+    expect(handle()).toBeNull()
     expect(host.querySelector('[aria-label="切换对话"]')).not.toBeNull()
   } finally {
     await act(() => root.unmount())

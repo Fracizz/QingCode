@@ -19,6 +19,7 @@ export default {
   // 通用
   '本机': 'Local',
   '这台手机': 'This phone',
+  '这台设备': 'This device',
   '突出显示 {name} 的线路': 'Highlight route for {name}',
   '取消': 'Cancel',
   '确定': 'OK',
