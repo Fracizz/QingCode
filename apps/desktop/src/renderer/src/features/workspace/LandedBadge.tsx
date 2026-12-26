@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { landedText, pullDetail, pullDraft, pullLabel, t, type LandedStatus } from '@qn/codex-client'
+import type { GitBranchStatus } from '@qn/protocol'
 import { serverCall } from './serverCall'
 
 type Listener = (status: LandedStatus | null) => void
@@ -51,13 +52,15 @@ function subscribe(key: string, targetId: string, cwd: string, id: string | unde
 type Props = {
   targetId: string
   cwd: string
-  place: 'project' | 'thread' | 'worktree' | 'git' | 'composer'
+  place: 'status' | 'thread' | 'worktree' | 'git' | 'composer'
+  /** 底栏旁边分支徽标的状态，用来避免重复显示，并在切换分支或提交后立即重读 */
+  git?: GitBranchStatus
   append?: (text: string) => void
   id?: string
   running?: boolean
 }
 
-export function LandedBadge({ targetId, cwd, id, place, running, append }: Props) {
+export function LandedBadge({ targetId, cwd, id, place, running, git, append }: Props) {
   const key = JSON.stringify([targetId, cwd, id])
   const ref = useRef<HTMLSpanElement>(null)
   const [result, setResult] = useState<{ key: string; status: LandedStatus | null }>()
@@ -87,10 +90,17 @@ export function LandedBadge({ targetId, cwd, id, place, running, append }: Props
     if (previous.current && !running) watches.get(key)?.refresh()
     previous.current = running
   }, [key, running])
+  const revision = git && JSON.stringify([git.branch, git.ahead, git.behind])
+  const lastRevision = useRef(revision)
+  useEffect(() => {
+    if (lastRevision.current !== revision) watches.get(key)?.refresh()
+    lastRevision.current = revision
+  }, [key, revision])
 
   const status = result?.key === key ? result.status : null
   // 主工作区的未提交改动属于项目，不能给每个对话都算一份。
-  if (!status || (place === 'thread' && !status.linked) || (place === 'project' && status.linked)) {
+  // 刚切换分支时旧结果还在，等新结果返回再显示，避免和旁边的分支名对不上。
+  if (!status || (place === 'thread' && !status.linked) || (git?.branch && git.branch !== status.branch)) {
     return <span hidden ref={ref} />
   }
   const info = status.pull
@@ -113,7 +123,7 @@ export function LandedBadge({ targetId, cwd, id, place, running, append }: Props
     </span>
   }
   const link = pr && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(pr.url) && (
-    <button className="qn-button-subtle qn-button-sm max-w-full truncate" data-qn-tip={description}
+    <button className={`qn-button-subtle max-w-full truncate ${place === 'status' ? 'qn-button-xs' : 'qn-button-sm'}`} data-qn-tip={description}
       aria-label={pullLabel(pr) + ' · ' + description} onClick={(event) => {
         event.stopPropagation()
         void window.qn?.openExternalLink?.(pr.url)
@@ -121,9 +131,20 @@ export function LandedBadge({ targetId, cwd, id, place, running, append }: Props
   )
   if (place === 'git') return <span ref={ref} className="block truncate text-ui-xs text-qn-muted">{link || description}</span>
   const { label, detail } = landedText(status)
-  const tone = status.state === 'dirty' ? 'text-qn-warn' : status.state === 'landed' ? 'text-qn-ok' : 'text-qn-muted'
+  // worktree 列表用颜色帮助判断能否清理，其他位置常驻显示，只用灰色小字。
+  const tone = place !== 'worktree' ? 'text-qn-muted'
+    : status.state === 'dirty' ? 'text-qn-warn' : status.state === 'landed' ? 'text-qn-ok' : 'text-qn-muted'
+  // 没有待处理内容，或分支徽标的 ↑ 已表达同一件事时，不重复显示。
+  const quiet = place === 'thread' ? status.state === 'landed'
+    : place === 'status' && (status.state === 'landed' ? status.base === 'origin/' + status.branch
+      : status.state === 'ahead' && git?.upstream === status.base)
   return (
-    <><span ref={ref} className={`shrink-0 text-ui-xs font-normal tabular-nums ${tone}`}
-      aria-label={`${label} · ${detail}`} data-qn-tip={detail}>{label}</span>{link}</>
+    <><span ref={ref} hidden={quiet} className={`shrink-0 text-ui-xs font-normal whitespace-nowrap tabular-nums ${tone}`}
+      aria-label={`${label} · ${detail}`} data-qn-tip={detail}>
+      {place === 'status' && status.state === 'dirty' && (
+        <span aria-hidden className="mr-1 inline-block size-1.5 rounded-full bg-qn-warn align-middle" />
+      )}
+      {!quiet && label}
+    </span>{link}</>
   )
 }

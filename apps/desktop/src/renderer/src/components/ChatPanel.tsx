@@ -403,7 +403,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     : unavailable ? t('{agent} 不可用', { agent: agentLabel(currentAgent) })
       : openingThread ? t('正在加载对话历史…') : null
   const picker = <AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />
-  const targetStatus = <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} cliUpdates />
+  const targetStatus = <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} running={running} cliUpdates />
   const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
   return <>
@@ -597,7 +597,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         }
       />}>
         {visible && currentTargetId && currentThreadId && targetState === 'ready' && !terminalLock && !confirmingCurrentThread &&
-          <ChatSchedule key={chatKey ?? undefined} targetId={currentTargetId} agent={currentAgent} threadId={currentThreadId}
+          <ChatSchedule key={`schedule:${chatKey}`} targetId={currentTargetId} agent={currentAgent} threadId={currentThreadId}
             project={project && currentCwd && !untrustedCwd && isSamePath(toWorkspaceRoot(currentCwd), toWorkspaceRoot(project.path))
               ? { ...project, targetName: targets.find(({ id }) => id === currentTargetId)?.name ?? '' } : undefined}
             draft={stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={accessMode} />}

@@ -469,6 +469,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   // 分屏共用一条底栏。单块由当前视图决定放置位置，聊天底栏始终跟随输入框。
   const renderStatus = (placement: 'chat' | 'shortcut' | 'bar') => {
     const items = <TargetStatusItems targetId={targetId} project={registered} cwd={footerTab?.agentCwd ?? footerTab?.cwd ?? cwd} active={open}
+      running={!!footerTab && isTerminalRunning(termStatus?.[footerTab.termId], agentBusy?.[footerTab.termId])}
       compact={placement === 'shortcut'} cliUpdates={expanded} />
     if (placement !== 'bar') return items
     return (

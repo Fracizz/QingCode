@@ -561,6 +561,7 @@ export default {
   '未提交': 'Uncommitted',
   '未合入 {count}': 'Unmerged {count}',
   '已合入': 'Merged',
+  '共 {count} 个提交未合入': '{count} unmerged commits',
   '本地引用更新于 {time}': 'Local ref updated {time}',
   '本地引用更新时间未知': 'Local ref update time unknown',
   '分支 {branch} 与 {base} 比较': '{branch} compared with {base}',
