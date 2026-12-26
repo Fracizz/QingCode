@@ -80,6 +80,7 @@ HTTP 接口（JSON，错误为非 2xx 和 `{"error":{"code","message"}}`，与�
 | --- | --- |
 | `GET /probe` | 现有返回值，另加 `account: accountId`、`memberId` |
 | `POST /account/enroll` | `{code, kind:'phone'\|'desktop', name, publicKey, node?:{fingerprint,name,platform}}` → `{accountPublicKey, memberId, statements, node?:{memberId, hub:{host,port,fingerprint}, device:{id,host,port}, secret}, accountPrivateKey?}`。只在装有桌面版的电脑上可用，转交给桌面处理，其他节点返回 `forbidden`。`accountPrivateKey` 只发给 `kind: 'desktop'` |
+| `POST /account/request` | 申请加入，见 §5.1。`{kind:'open', member, name, publicKey, node?, commit, proof}` → `{id, name, nonce, accountPublicKey}`；`{kind:'reveal', id, nonce}` 与 `{kind:'cancel', id}` → `{ok}`。同样转交给桌面处理 |
 | `POST /account/key` | Bearer，请求体为空。→ `{accountPrivateKey}`。早先没有取得账户密钥的电脑用它补领，网关、daemon 和桌面都要核对该成员是名单里的 desktop，否则返回 `forbidden` |
 | `POST /account/challenge` | `{memberId}` → `{nonce}`，60 秒内单次有效，未使用的数量有上限 |
 | `POST /account/login` | `{memberId, nonce, signature, statements?}` → `{token, desktopName, memberId, accountPublicKey, statements, lan, directToken?}`。先合并携带的声明再查成员，因此新手机可以自证。`memberId` 是节点自己的 id，`lan` 是本机私网 `IPv4:端口` 列表。`directToken` 只发给 desktop 和 `root` |
@@ -91,6 +92,7 @@ HTTP 接口（JSON，错误为非 2xx 和 `{"error":{"code","message"}}`，与�
   - `invalid_code`：加入码错误、过期或已用。
   - `forbidden`：这台机器没有桌面版，或该成员不能领取账户密钥。
   - `unavailable`：桌面未在线处理加入请求。
+  - `pending`（409）、`denied`（403）：只用于申请加入，表示电脑还没处理或已拒绝。
   - Bearer 失效沿用现有的 401 `unauthorized`。
 - 登录签名原文为 `accountLoginMessage`，其中 `fingerprint` 是节点自己的证书指纹，防止签名被转到别的节点使用。
 - 登录成功后写入现有 `DeviceStore`，设备 id 固定为成员 id，重新登录只换 token，待发队列和操作回执因此保持连续。
@@ -173,6 +175,10 @@ export type AccountStatus = {
 'account.autoCreate': { autostart?: boolean } → { result: 'created' | 'joined' | 'exists' | 'unverified' } // 登录 Hub 后调用
 'account.join': { code: string; autostart?: boolean } → AccountStatus // 加入链接或恢复码。还没有账户密钥时只接受同一账户的恢复码，原地补上
 'account.leave': void → AccountStatus                            // 停用本机节点，删除本机保存的密钥
+'account.requestJoin': void → { peers: { name: string; code: string }[]; expiresAt: number } // 向在线的电脑申请加入
+'account.confirmJoin': { autostart?: boolean } → AccountStatus     // 用户确认数字一致后调用，等对方允许
+'account.cancelJoin': void
+'account.answerJoin': { id: string; allow: boolean } → AccountStatus // 处理 AccountStatus.joinRequests 里的申请
 'account.recoveryCode': void → { code: string }                  // 以下几项需要账户密钥
 'account.invite': { renew?: boolean } → { link: string; rows: string[]; expiresAt: number } // 24 小时单次码，没用过的继续返回同一份
 'account.addMachine': { targetId: string; autostart?: boolean } → AccountStatus
@@ -205,6 +211,24 @@ export type AccountStatus = {
 - **两端连线动效**。活动线路宽 2 px。本端提交消息、引导或终端聊天输入后，蓝色纸飞机沿对应线路飞向目标，持续 2.5 秒。目标有活动轮次或工作中的 Agent 终端时，青绿色对话气泡沿线返回客户端，多台设备可同时显示。桌面卡片在「发送中」或「回复中」前显示相应图标，手机卡片只显示状态文字。已连接且空闲时，整条线每 3.6 秒缓慢亮暗一次，端点静止。手机建立连接时，琥珀色连线每 1.8 秒亮暗一次。开始收发时停止呼吸。方向表示对话状态，不统计网络字节，不把心跳、探测或排队当作发送。开启减少动态效果后保留静态提示。
 - 关系图可见时，手机查询每台在线设备的本机目标，桌面只查询已有连接的目标。沿用白名单内的 `codex.status`，请求 `chatActivity` 后用 `chatActive` 汇总 Codex、Claude 和 pi。手机未获终端权限时网关将范围限制为 `structured`。旧服务按各 Agent 的 `activeTurns` 降级。查询完成后忙时等 2 秒，闲时等 4 秒，隐藏或离开时停查。没有直连的第三方线路使用账户同步带回的 `links[].chatActive`，仅向电脑成员返回。多条线路连到同一机器时共用该机器的活动状态。
 
+### 5.1 登录 Hub 后申请加入
+
+新电脑或手机登录同一个 Hub 后，自动向账户里在线的电脑申请。两边显示同一组六位数字，用户在新设备上确认一致，在原来的电脑上点允许，新设备随即加入。加入链接、配对和恢复码照常可用。
+
+1. 申请方用登录码列出本人的设备，逐台 `/probe`，向属于账户的节点发 `open`。`commit` 是设备信息加随机数的 SHA-256。`proof` 是以 Hub 登录 key 对「节点指纹 + commit」计算的 HMAC-SHA256。
+2. 电脑核对 `proof` 后返回自己的随机数和账户公钥。没有登录 Hub 或登录的是别的账号时拒绝。
+3. 申请方 `reveal` 随机数，电脑核对承诺后弹窗。双方各自从 commit、两个随机数、账户公钥和节点指纹的 SHA-256 算出数字。
+4. 用户在申请方确认后，申请方以 `id` 为加入码每 2 秒调用 `/account/enroll`。电脑允许后，照常签发成员，只能领取一次，且设备信息必须与申请时相同。
+
+- **Hub 不能放行设备。** Hub 知道登录 key，能伪造 `proof`，也能给出假的地址和指纹。但它替换任何一方的公钥或指纹，两边的数字就不同。先承诺再揭示，使它无法试出相同的数字，单次碰巧相同的概率为百万分之一。
+- **两边都要确认。** 只在原来的电脑上确认时，假冒的电脑可以直接宣称已允许，把新设备拉进别人的账户。
+- **限制。** 申请 10 分钟过期，没有揭示的 1 分钟过期，同时最多 4 份。10 分钟内有 5 份被拒绝、撤回或放着不管时暂停接收，避免登录码泄露后反复弹窗。申请只在内存里，重启后需重新申请。
+- **多台电脑在线**时各显示一组数字，任意一台允许即可，其余的申请自动撤回。
+- 单独加入的服务器没有账户密钥，不处理申请。账户里没有打开 QingCode 的电脑时不能加入，改用恢复码。
+- 手机的 Hub 登录 key 不交给页面，由原生 `hub.proof` 计算，只接受 `qn-account-join-v1-proof\n` 开头的内容。
+- 自动创建账户前，用同一规则判断哪些设备属于本人：普通用户的设备都带自己的用户名，管理员自己的设备不带。早先把带用户名的全部当成别人的，普通用户的第二台电脑会另建一个账户。
+- 后续：在手机上批准，移除电脑时更换账户密钥。
+
 ### 使用场景
 
 界面只有「我的设备」和「直连访问」两页。前者包含 Hub、账户设备和配对的手机，同一台设备只有一行、一个移除入口。
@@ -213,6 +237,7 @@ export type AccountStatus = {
 | --- | --- |
 | 一台电脑加一部手机 | 登录 Hub，点「添加手机」扫码。账户自动创建，手机自动加入 |
 | 一台主电脑加多台服务器 | 主电脑用 SSH 连上服务器后「添加到账户」。手机直接进入服务器，主电脑可关机 |
+| 新电脑和原来的电脑都在身边 | 新电脑登录 Hub，两边核对数字，在原来的电脑上点允许 |
 | 公司、家里各一台主电脑 | 公司电脑点「添加电脑」复制链接，家里电脑粘贴，不用登录 Hub，也不用配置 SSH。在家里电脑的「我的设备」中点击公司电脑旁的「同步全部项目」。以后有新项目时再次点击，反向操作相同 |
 | 两台主电脑加多台服务器 | 任一台电脑登录 Hub 后都能把自己的服务器加入账户，另一台随即可用 |
 | 全部电脑损坏或丢失 | 新电脑登录 Hub 后粘贴恢复码找回账户 |
@@ -262,7 +287,7 @@ export type AccountStatus = {
 | `account.identity` | `{}` | `{publicKey, deviceName}`，首次调用时在 Android Keystore 生成不可导出的 P-256 密钥 |
 | `account.sign` | `{data}` | `{signature}`，只接受以 `qn-account-login-v1\n` 开头、1 KiB 以内的内容 |
 | `account.verify` | `{publicKey, data, signature}` | `{ok}` |
-| `account.request` | `{host, port, fp, path, token?, body}` | 响应 JSON。`path` 只允许 `/account/enroll`、`/account/challenge`、`/account/login`、`/account/roster` |
+| `account.request` | `{host, port, fp, path, token?, body}` | 响应 JSON。`path` 只允许 `/account/enroll`、`/account/request`、`/account/challenge`、`/account/login`、`/account/roster` |
 | `account.reset` | `{}` | `{ok:true}`，删除密钥 |
 
 深链 `qingcode-next://account?…` 与现有 `pair` 链接走同一套 `pair.pending` 和 `__qnPairLink`。`HubIpRoute` 需放行 `/account/*`。

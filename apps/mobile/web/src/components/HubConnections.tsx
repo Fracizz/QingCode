@@ -1,6 +1,7 @@
 import { getLocale, t } from '@qn/codex-client'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useAccount } from '../accountState'
 import { callDevice } from '../client'
 import { formatConnectionAddress, normalizeFingerprint, parsePairingLink } from '../link'
 import { connectionName } from '../names'
@@ -9,6 +10,7 @@ import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
 import { formatBytes } from '../viewer'
+import { AccountRequest } from './AccountRequest'
 import { Badge, Button, Dialog, Field, Loading, Note } from './ui'
 
 type HubStatus = { endpoint?: string }
@@ -62,6 +64,9 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null)
+  const joined = useAccount((s) => s.accountId !== null && !s.removed)
+  /** 刚输入过登录码，直接申请加入账户 */
+  const [signedInNow, setSignedInNow] = useState(false)
 
   useEffect(() => {
     let disposed = false
@@ -116,6 +121,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
     void perform(async () => {
       setStatus(await callDevice<HubStatus>('hub.login', { code: code.trim() }))
       setCode('')
+      setSignedInNow(true)
       refresh()
     }, t('登录失败'))
   }
@@ -159,7 +165,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
         {!loading && !status && <Button onClick={refresh}>{t('刷新')}</Button>}
         {status && !status.endpoint && (
           <form onSubmit={(event) => { event.preventDefault(); login() }}>
-            <p className="mb-3 text-sm text-qn-muted">{t('登录后可查看电脑是否在线、撤销共享，或让已配对的电脑改走 Hub。只想连接电脑时无需登录，直接扫电脑上的配对二维码即可。')}</p>
+            <p className="mb-3 text-sm text-qn-muted">{t('登录后可申请加入你的账户，直接使用所有设备，也可以查看和撤销电脑的 Hub 共享。电脑就在手边时，扫配对二维码也能加入，不用登录。')}</p>
             <Field label={t('Hub 登录码')} hint={t('与电脑登录 Hub 时使用的是同一个登录码。')}>
               <input className="qn-input qn-mono" type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off"
                 spellCheck={false} placeholder="qnhub://login?…" maxLength={2048} value={code} disabled={pending}
@@ -182,6 +188,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
               </Button>
               <Button variant="ghost" className="qn-hub-logout" disabled={pending} onClick={logout}>{t('退出登录')}</Button>
             </div>
+            {!joined && <AccountRequest auto={signedInNow} onJoined={onClose} />}
             <section className="space-y-2" aria-label={t('Hub 设备')}>
               {loading && !devices && <Loading text={t('正在读取 Hub 设备…')} />}
               {devices?.length === 0 && <p className="text-sm text-qn-muted">{t('此 Hub 账号还没有注册电脑。')}</p>}

@@ -81,10 +81,11 @@
 | `hub.logout` | `{}` | `{}`；清除本机保存的登录信息 |
 | `hub.devices` | `{}` | `{devices:[{id,name,host,port,fingerprint,online,lastSeenAt,bytes,user?}]}`；列出当前 Hub 账号可管理的电脑 |
 | `hub.revoke` | `{id}` | `{ok:true}`；撤销 Hub 中的设备注册 |
+| `hub.proof` | `{data}` | `{proof}`，以 Hub 登录 key 计算的 HMAC-SHA256（base64url）。只接受以 `qn-account-join-v1-proof\n` 开头、1 KiB 以内的内容 |
 | `account.identity` | `{}` | `{publicKey, deviceName}`，公钥为 SPKI DER 的 base64url（无填充），`deviceName` 为本机机型。首次调用时在 Android Keystore 生成不可导出的 P-256 密钥 |
 | `account.sign` | `{data}` | `{signature}`，SHA256withECDSA 的 DER 签名（base64url）。只接受以 `qn-account-login-v1\n` 开头、UTF-8 1 KiB 以内的内容；不会生成密钥 |
 | `account.verify` | `{publicKey, data, signature}` | `{ok}`。公钥或签名格式不对也返回 `ok:false`；`data` 上限 16 Ki UTF-16 字符 |
-| `account.request` | `{host, port, fp, path, token?, body}` | 节点网关的响应对象。`path` 只允许 `/account/enroll`、`/account/challenge`、`/account/login`、`/account/roster`；`body` 为对象，解压后的响应上限 4 MiB |
+| `account.request` | `{host, port, fp, path, token?, body}` | 节点网关的响应对象。`path` 只允许 `/account/enroll`、`/account/request`、`/account/challenge`、`/account/login`、`/account/roster`；`body` 为对象，解压后的响应上限 4 MiB |
 | `account.reset` | `{}` | `{ok:true}`；删除本机账户密钥 |
 | `background.get` | `{}` | 本机后台保持连接开关，默认 `true` |
 | `background.set` | `{enabled}` | 保存并返回开关值 |
@@ -123,7 +124,7 @@
 
 `storage.*` 的值用 Android Keystore AES/GCM 密钥加密后存 SharedPreferences；`token` 不会写入日志、URL 或错误正文。
 
-Hub 登录信息使用原生专属的加密存储，登录、状态和退出只返回管理端点。设备管理的原生请求固定为 `GET /v1/devices` 和 `POST /v1/revoke`，账号密钥只经通过指纹校验的 HTTPS 请求头发送。要建立手机对话连接，仍需使用电脑生成的配对信息。
+Hub 登录信息使用原生专属的加密存储，登录、状态和退出只返回管理端点。设备管理的原生请求固定为 `GET /v1/devices` 和 `POST /v1/revoke`，账号密钥只经通过指纹校验的 HTTPS 请求头发送。登录 key 不交给页面，申请加入账户时由 `hub.proof` 计算证明。登录 Hub 本身不能建立对话连接，要由电脑允许加入账户，或使用电脑生成的配对信息。
 
 系统选择器可等待最多五分钟。图片仅访问系统选择器返回的内容 URI。更新服务器使用系统 HTTPS 证书验证，地址由用户配置，重定向会提示填写直达地址。授权安装前会打开 Android 对应设置，用户返回后可重试。
 

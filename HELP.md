@@ -196,10 +196,12 @@ Keep QingCode running on the computer. Turning off Hub sharing disconnects the r
 
 With an account, your phones and computers connect straight to the device that holds the project. The computer that created the account can be off. Everything is in **Settings → Mobile access → My devices** on the computer.
 
-1. Sign in to a Hub on your main computer. QingCode creates the account automatically and brings this computer online after system sign-in. If the Hub already has an account, or some computers are offline and it can't tell, no account is created. Follow the prompt to join or create one yourself.
+1. Sign in to a Hub on your main computer. QingCode creates the account automatically and brings this computer online after system sign-in. If the Hub already has an account, this computer asks to join it. If some computers are offline and it can't tell, no account is created. Follow the prompt to join or create one yourself.
 2. Add a server: connect to the SSH host in QingCode, then select **Add to account** under **Servers you can add**. With several hosts connected, select **Add all**. Hosts must be able to reach the Hub, and they start automatically on boot once added.
 3. Add a phone: select **Add phone** and scan the code. It joins the account once paired. Android phones already paired with this computer also join automatically when they connect.
-4. Add another computer: select **Add computer**, copy the join link, and paste it in **My devices** on that computer. It doesn't need to sign in to the Hub. The link is valid for 24 hours and works once.
+   If the computer isn't nearby to scan, open **Manage Hub devices** on the phone's connection page, sign in with the same login code, and approve the phone on a computer.
+4. Add another computer: sign in to the Hub on the new computer with the same login code. Your existing computer shows a request. If the six-digit numbers match, select **Numbers match, join** on the new computer and **Numbers match, allow** on the existing one. The existing computer must have QingCode open and be signed in to the same Hub. Decline if the numbers differ or it isn't you.
+   If you can't use the existing computer at that moment, select **Add computer** there first, copy the join link, and paste it in **My devices** on the new computer. It doesn't need to sign in to the Hub. The link is valid for 24 hours and works once.
 5. On the phone's connections page, tap any project under **My devices** to open it. On the chats or projects page, tap a device name at the top to switch. To use terminals from the phone, allow them first on the computer under **My devices**.
 
 The graph at the top of **My devices** shows which phones and computers are connected to each device, and whether they connect directly or through the Hub.

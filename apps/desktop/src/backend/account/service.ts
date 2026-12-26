@@ -1,7 +1,7 @@
 // 账户功能的入口：串行化变更，响应连接与 daemon 事件，定时同步，汇总状态。
 import { ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_MAX_STATEMENTS, type AccountEnrollResult } from '@qn/protocol'
 import { isDeepStrictEqual } from 'node:util'
-import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountProjectChoice, AccountStatus, DirectTarget, Target } from '../../shared/backendApi'
+import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountJoinTicket, AccountMachine, AccountProjectChoice, AccountStatus, DirectTarget, Target } from '../../shared/backendApi'
 import { onProjectsWritten } from '../projectStore'
 import { RouterError } from '../router'
 import { setSharedProjectCheck } from '../scheduleProjects'
@@ -168,12 +168,14 @@ export class AccountService {
       .map((target) => ({
         targetId: target.id, name: target.name, connected: this.deps.targets.state(target.id) === 'ready',
       }))
+    const joinRequests = keys.privateKey ? this.members.requests.prompts(keys.publicKey) : []
     return {
       state: keys.privateKey ? 'ready' : 'pending',
       accountId: account.accountId,
       ...endpoint,
       machines, clients, candidates,
       pendingSync: nodes.filter((member) => state.synced[member.id] !== digest).length,
+      ...(joinRequests.length ? { joinRequests } : {}),
       ...error,
     }
   }
@@ -273,6 +275,26 @@ export class AccountService {
       throw new RouterError('invalid_params', '请粘贴加入链接或恢复码')
     }
     return this.change(() => this.members.join(code.trim(), autostart))
+  }
+
+  requestJoin(): Promise<AccountJoinTicket> {
+    return this.serial(() => this.members.requestJoin())
+  }
+
+  async confirmJoin(autostart = false): Promise<AccountStatus> {
+    const adopt = await this.members.awaitJoin()
+    return this.change(() => adopt(autostart))
+  }
+
+  cancelJoin(): Promise<void> {
+    return this.members.cancelJoin()
+  }
+
+  async answerJoin(id: string, allow: boolean): Promise<AccountStatus> {
+    const { publicKey } = (await this.core.requireKey()).keys
+    if (!this.members.requests.answer(publicKey, id, allow)) throw new RouterError('not_found', '加入申请已失效，请重新申请')
+    await this.publish()
+    return this.status()
   }
 
   leave(): Promise<AccountStatus> {

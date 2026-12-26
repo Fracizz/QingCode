@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -129,6 +129,7 @@ class Hub {
     return {
       status: () => ({ endpoint: 'hub.example.com:16003' }),
       accountHub: () => ({ host: 'hub.example.com', port: 16003, fingerprint: 'f'.repeat(64) }),
+      loginProof: (message) => createHmac('sha256', 'hub-key').update(message).digest('base64url'),
       registerNode: async ({ name, fingerprint }) => {
         if (this.failRegister) throw new Error('register failed')
         const id = `dev${++this.next}`
@@ -191,6 +192,7 @@ class World {
         if (!call.token || !machine.tokens.has(call.token)) throw forbidden()
         return { statements: machine.merge(body.statements), lan: ['192.168.1.2:47391'] }
       case '/account/key':
+      case '/account/request':
       case '/account/enroll': {
         const memberId = machine.tokens.get(call.token ?? '')
         if (call.path === '/account/key' && !memberId) throw new NodeRequestError('unauthorized', 'unauthorized', 401)
@@ -224,6 +226,8 @@ class Desktop {
   /** 本机手机网关在 Hub 上的设备 id */
   shareDeviceId: string | undefined
   hubSignedIn = true
+  /** 登录的是另一个 Hub 账号 */
+  hubKey: string | undefined
   service!: AccountService
   restart!: () => Promise<void>
 
@@ -274,9 +278,10 @@ class Desktop {
           const deviceId = desktop.shareDeviceId
           if (!desktop.hubSignedIn) {
             const signedOut = async () => { throw new Error('not signed in') }
-            return { status: () => ({}), accountHub: () => undefined, registerNode: signedOut, revoke: signedOut, devices: signedOut }
+            return { status: () => ({}), accountHub: () => undefined, loginProof: () => undefined, registerNode: signedOut, revoke: signedOut, devices: signedOut }
           }
-          return { ...access, status: () => ({ ...access.status(), ...(deviceId ? { deviceId } : {}) }) }
+          const key = desktop.hubKey
+          return { ...access, ...(key ? { loginProof: (message: string) => createHmac('sha256', key).update(message).digest('base64url') } : {}), status: () => ({ ...access.status(), ...(deviceId ? { deviceId } : {}) }) }
         },
         pairings: {
           pairedAt: async (id) => desktop.pairings.get(id) ?? null,
@@ -287,6 +292,7 @@ class Desktop {
         },
         hostname: () => name,
         now: () => clock,
+        joinPollMs: 5,
       }, 3_600_000)
       desktop.service.start()
     }
@@ -1140,9 +1146,116 @@ describe('账户服务', () => {
     await expect(second.service.autoCreate(true)).resolves.toEqual({ result: 'unverified' })
     for (const device of world.hub.devicesById.values()) device.online = false
     await expect(second.service.autoCreate(true)).resolves.toEqual({ result: 'unverified' })
+    // 普通用户的 Hub 列表里，自己的设备也带用户名，仍算作本人的。
+    for (const device of world.hub.devicesById.values()) Object.assign(device, { user: 'alice', online: true })
+    first.local.online = true
+    await expect(second.service.autoCreate(true)).resolves.toEqual({ result: 'exists' })
     // 管理员登录码列出的其他用户的设备不影响本人。
-    for (const device of world.hub.devicesById.values()) device.user = 'someone'
+    const { device } = await world.hub.access().registerNode({ name: 'other', fingerprint: 'e'.repeat(64) })
+    device.user = 'bob'
     await expect(second.service.autoCreate(true)).resolves.toEqual({ result: 'created' })
+  })
+
+  describe('申请加入', () => {
+    const prompts = async (desktop: Desktop) => {
+      await desktop.service.idle()
+      return (await desktop.service.status()).joinRequests ?? []
+    }
+
+    async function requested() {
+      const { world, desktop } = await office()
+      const laptop = await Desktop.create(world, 'laptop')
+      const ticket = await laptop.service.requestJoin()
+      const [prompt] = await prompts(desktop)
+      return { world, desktop, laptop, ticket, prompt: prompt! }
+    }
+
+    it('两边显示同一组数字，都确认后加入，权限与用链接加入相同', async () => {
+      const { world, desktop, laptop, ticket, prompt } = await requested()
+      expect(ticket.peers).toEqual([{ name: 'office', code: expect.stringMatching(/^\d{6}$/) }])
+      expect(prompt).toMatchObject({ kind: 'desktop', name: 'laptop', platform: 'linux', code: ticket.peers[0]!.code })
+
+      const joining = laptop.service.confirmJoin(true)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      // 对方没有允许之前，不签发成员，也不登记设备。
+      expect((await laptop.service.status()).state).toBe('none')
+      expect((await desktop.service.status()).clients).toHaveLength(1)
+      expect(world.hub.devicesById.size).toBe(1)
+
+      await desktop.service.answerJoin(prompt.id, true)
+      await expect(joining).resolves.toMatchObject({ state: 'ready' })
+      await laptop.service.idle()
+      expect(await prompts(desktop)).toEqual([])
+      expect(await laptop.service.recoveryCode()).toEqual(await desktop.service.recoveryCode())
+      expect((await laptop.service.status()).machines.map((item) => item.name).sort()).toEqual(['laptop', 'office'])
+      // 已领取的申请不能再用。
+      await expect(world.http({ fingerprint: desktop.local.fingerprint, routes: [] }, { method: 'POST', path: '/account/enroll',
+        body: { code: prompt.id, kind: 'phone', name: 'x', publicKey: phoneKey() } })).rejects.toMatchObject({ code: 'invalid_code' })
+    })
+
+    it('被拒绝、撤回和过期时都不加入', async () => {
+      const { desktop, laptop, prompt } = await requested()
+      const joining = expect(laptop.service.confirmJoin()).rejects.toThrow('拒绝了加入申请')
+      await desktop.service.answerJoin(prompt.id, false)
+      await joining
+
+      await laptop.service.requestJoin()
+      expect(await prompts(desktop)).toHaveLength(1)
+      await laptop.service.cancelJoin()
+      expect(await prompts(desktop)).toEqual([])
+      await expect(laptop.service.confirmJoin()).rejects.toThrow('加入申请已失效')
+
+      await laptop.service.requestJoin()
+      const [last] = await prompts(desktop)
+      clock += 10 * 60_000 + 1
+      await expect(laptop.service.confirmJoin()).rejects.toThrow('加入申请已过期')
+      await expect(desktop.service.answerJoin(last!.id, true)).rejects.toThrow('加入申请已失效')
+      expect((await desktop.service.status()).clients).toHaveLength(1)
+    })
+
+    it('只接收同一个 Hub 账号的申请，桌面没有登录 Hub 时说明原因', async () => {
+      const { world, desktop } = await office()
+      const laptop = await Desktop.create(world, 'laptop')
+      laptop.hubKey = 'another-key'
+      await expect(laptop.service.requestJoin()).rejects.toThrow('不是同一个 Hub 账号')
+      laptop.hubKey = undefined
+      desktop.hubSignedIn = false
+      await expect(laptop.service.requestJoin()).rejects.toThrow('对方电脑没有登录 Hub')
+      desktop.local.listener = undefined
+      await expect(laptop.service.requestJoin()).rejects.toThrow('没有找到可以批准的电脑')
+      expect(await prompts(desktop)).toEqual([])
+    })
+
+    it('连续拒绝后暂停接收，不再弹出提示', async () => {
+      const { world, desktop } = await office()
+      const laptop = await Desktop.create(world, 'laptop')
+      for (let round = 0; round < 5; round++) {
+        await laptop.service.requestJoin()
+        const [prompt] = await prompts(desktop)
+        await desktop.service.answerJoin(prompt!.id, false)
+      }
+      await expect(laptop.service.requestJoin()).rejects.toThrow('暂停接收加入申请')
+      expect(await prompts(desktop)).toEqual([])
+      clock += 10 * 60_000 + 1
+      await expect(laptop.service.requestJoin()).resolves.toMatchObject({ peers: [{ name: 'office' }] })
+    })
+
+    it('多台电脑在线时任意一台允许即可，其余的提示自动消失', async () => {
+      const { world, desktop, laptop } = await joined()
+      const third = await Desktop.create(world, 'third')
+      const ticket = await third.service.requestJoin()
+      const [first] = await prompts(desktop)
+      const [second] = await prompts(laptop)
+      expect(ticket.peers).toHaveLength(2)
+      expect(ticket.peers).toContainEqual({ name: 'office', code: first!.code })
+      expect(ticket.peers).toContainEqual({ name: 'laptop', code: second!.code })
+      const joining = third.service.confirmJoin(true)
+      await laptop.service.answerJoin(second!.id, true)
+      await expect(joining).resolves.toMatchObject({ state: 'ready' })
+      await third.service.idle()
+      expect(await prompts(desktop)).toEqual([])
+      expect((await third.service.status()).machines).toHaveLength(3)
+    })
   })
 
   async function withPhone() {

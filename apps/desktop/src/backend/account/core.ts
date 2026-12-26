@@ -23,6 +23,7 @@ export type AccountTargets = {
 export type AccountHubAccess = {
   status(): Pick<HubStatus, 'endpoint' | 'deviceId'>
   accountHub(): AccountHub | undefined
+  loginProof(message: string): string | undefined
   registerNode(node: { name: string; fingerprint: string }): Promise<{ device: HubDevice; secret: string }>
   revoke(id: string): Promise<unknown>
   devices(): Promise<HubDevice[]>
@@ -43,6 +44,8 @@ export type AccountDeps = {
   hub(): Promise<AccountHubAccess>
   pairings: AccountPairings
   http: NodeHttp
+  /** 申请加入后多久问一次对方，单测用更短的间隔 */
+  joinPollMs?: number
   hostname(): string
   now(): number
 }

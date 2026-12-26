@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   ACCOUNT_ROOT_MEMBER_ID, mergeStatements, parseAccountStatements,
-  type AccountEnrollRequest, type AccountKeyRequest, type AccountStatement, type NodeLink, type NodeProject, type NodeProjectOp, type NodeStatus,
+  type AccountRelayRequest, type AccountStatement, type NodeLink, type NodeProject, type NodeProjectOp, type NodeStatus,
 } from '@qn/protocol'
 import { loadOrCreateCert } from '../direct/listener'
 import {
@@ -51,7 +51,7 @@ export type NodeServiceOptions = {
 const DIRECT_METHODS = new Set(['node.status', 'node.projects.list', 'node.projects.apply'])
 const ENROLL_TIMEOUT_MS = 30_000
 const ENROLL_LIMIT = 8
-const ENROLL_CODES = new Set(['invalid_code', 'forbidden', 'unavailable', 'invalid_params'])
+const ENROLL_CODES = new Set(['invalid_code', 'forbidden', 'unavailable', 'invalid_params', 'pending', 'denied'])
 const PREFS_LIMIT = 512 * 1024
 const START_WAIT_MS = 10_000
 /** 撤销名单先送达发起方，再停掉网关。 */
@@ -426,7 +426,7 @@ export class NodeService {
     }
   }
 
-  private forwardEnroll(request: AccountEnrollRequest | AccountKeyRequest): Promise<unknown> {
+  private forwardEnroll(request: AccountRelayRequest): Promise<unknown> {
     const listener = this.listener
     if (listener === undefined) {
       throw this.store.readState().enrollHost

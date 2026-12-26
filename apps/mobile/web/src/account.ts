@@ -31,7 +31,7 @@ type SavedAccount = {
   lan: Record<string, string>
 }
 
-type Endpoint = { host: string; port: number; fp: string }
+export type Endpoint = { host: string; port: number; fp: string }
 
 let account: SavedAccount | null = null
 let loaded: Promise<void> | undefined
@@ -180,6 +180,7 @@ async function mergeRemote(raw: unknown, epoch: number): Promise<void> {
   await persist()
 }
 
+export { request as accountRequest }
 async function request<T>(endpoint: Endpoint, path: string, body: unknown, token?: string): Promise<T> {
   return callDevice<T>('account.request', { host: endpoint.host, port: endpoint.port, fp: endpoint.fp, path, body, ...(token ? { token } : {}) }, 30_000)
 }
@@ -300,10 +301,10 @@ export async function joinAccount(link: string): Promise<void> {
   await adoptAccount(result, publicKey)
 }
 
-type Enrolled = { accountPublicKey: string; memberId: string; statements: unknown; localNodeId?: unknown }
+export type Enrolled = { accountPublicKey: string; memberId: string; statements: unknown; localNodeId?: unknown }
 
 /** 核对电脑签发的成员声明，保存账户并建立各设备的连接。 */
-async function adoptAccount(result: Enrolled, publicKey: string): Promise<void> {
+export async function adoptAccount(result: Enrolled, publicKey: string): Promise<void> {
   const statements = parseAccountStatements(result.statements)
   if (!statements || typeof result.accountPublicKey !== 'string' || typeof result.memberId !== 'string') {
     throw new NativeRequestError(t('电脑返回的账户信息不完整，请重试。'), 'invalid')

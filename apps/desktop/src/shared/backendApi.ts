@@ -306,8 +306,18 @@ export type AccountStatus = {
   candidates: { targetId: string; name: string; connected: boolean }[]
   /** 尚未收到最新名单的机器数 */
   pendingSync: number
+  /** 其他设备的加入申请，核对数字后允许或拒绝 */
+  joinRequests?: AccountJoinPrompt[]
   error?: string
 }
+export type AccountJoinPrompt = {
+  id: string; kind: 'phone' | 'desktop'; name: string; platform?: string
+  /** 与申请的设备上显示的数字一致才能允许 */
+  code: string
+  expiresAt: number
+}
+/** 本机发出的申请。每台在线的电脑各有一组数字，任意一台允许即可 */
+export type AccountJoinTicket = { peers: { name: string; code: string }[]; expiresAt: number }
 /** created 已自动创建；joined 本来就在账户中；exists 此 Hub 上已有账户；unverified 有电脑离线，无法确认 */
 export type AccountAutoCreateResult = 'created' | 'joined' | 'exists' | 'unverified'
 export type AccountInviteInfo = { link: string; rows: string[]; expiresAt: number }
@@ -573,6 +583,13 @@ export interface BackendMethods {
   'account.autoCreate': { params: { autostart?: boolean }; result: { result: AccountAutoCreateResult } }
   /** code 为加入链接或恢复码 */
   'account.join': { params: { code: string; autostart?: boolean }; result: AccountStatus }
+  /** 向账户里在线的电脑申请加入，需已登录同一个 Hub */
+  'account.requestJoin': { params: void; result: AccountJoinTicket }
+  /** 用户确认两边数字一致后调用，等对方允许再加入。取消、被拒绝或过期时失败 */
+  'account.confirmJoin': { params: { autostart?: boolean }; result: AccountStatus }
+  'account.cancelJoin': { params: void; result: void }
+  /** 处理其他设备的加入申请 */
+  'account.answerJoin': { params: { id: string; allow: boolean }; result: AccountStatus }
   /** 停用本机节点，删除本机保存的密钥 */
   'account.leave': { params: void; result: AccountStatus }
   /** 以下几项需要账户密钥，账户里的每台电脑都有 */

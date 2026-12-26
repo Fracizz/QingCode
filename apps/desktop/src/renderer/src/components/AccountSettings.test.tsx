@@ -265,21 +265,31 @@ it('同步时连接失败不会报成功，可以重试', async () => {
   }
 })
 
-it('Hub 上已有账户时只引导加入，无法确认时才允许新建', async () => {
+it('Hub 上已有账户时自动申请加入，其他方式收起；直接打开页面时由用户选择', async () => {
   hub = signedOut
   account = none
   others['mobile.hubLogin'] = () => { hub = signedIn; return hub }
   others['account.autoCreate'] = { result: 'exists' }
+  others['account.requestJoin'] = { peers: [{ name: '公司电脑', code: '123456' }], expiresAt: Date.now() + 60_000 }
+  others['account.confirmJoin'] = () => { account = ready; return ready }
   await render()
   await type(host.querySelector('input')!, 'qnhub://login?x')
   await click('继续')
   expect(host.textContent).toContain('这个 Hub 上已有账户')
-  expect(button('创建新账户')).toBeUndefined()
+  expect(host.textContent).toContain('123 456')
+  expect(button('创建新账户')!.closest('details')!.open).toBe(false)
   await act(async () => root.render(null))
+  // 离开页面时撤回，免得原来的电脑上留着没人处理的提示。
+  expect(calls('account.cancelJoin')).toHaveLength(1)
   await render()
+  expect(calls('account.requestJoin')).toHaveLength(1)
   expect(host.textContent).toContain('另一台电脑上已有账户时请加入它')
   await click('创建新账户')
   expect(calls('account.create')).toEqual([{ autostart: true }])
+  await click('申请加入已有账户')
+  await click('数字一致，加入')
+  expect(row('PC（本机）')).toBeTruthy()
+  expect(host.textContent).not.toContain('123 456')
 })
 
 it('复制的配对信息与二维码相同，过期后提示', async () => {

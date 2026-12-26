@@ -2,9 +2,12 @@
 import { request } from 'node:http'
 import type { TLSSocket } from 'node:tls'
 import {
+  parseAccountJoinOpened,
   parseAccountStatements,
   type AccountEnrollRequest,
   type AccountEnrollResult,
+  type AccountJoinOpened,
+  type AccountJoinRequest,
   type AccountLoginRequest,
   type AccountLoginResult,
   type NodeLink,
@@ -163,6 +166,17 @@ export async function nodeKey(http: NodeHttp, endpoint: NodeEndpoint, token: str
   const result = await http(endpoint, { method: 'POST', path: '/account/key', body: {}, token })
   if (!isRecord(result) || !isKey(result.accountPrivateKey)) throw invalid()
   return result.accountPrivateKey
+}
+
+/** open 返回对方的随机数和账户公钥，其余只确认收到。 */
+export async function nodeJoinRequest(
+  http: NodeHttp, endpoint: NodeEndpoint, body: AccountJoinRequest,
+): Promise<AccountJoinOpened | null> {
+  const result = await http(endpoint, { method: 'POST', path: '/account/request', body })
+  if (body.kind !== 'open') return null
+  const opened = parseAccountJoinOpened(result)
+  if (!opened) throw invalid()
+  return opened
 }
 
 export async function nodeEnroll(

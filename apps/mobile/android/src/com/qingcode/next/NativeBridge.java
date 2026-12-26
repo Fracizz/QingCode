@@ -497,6 +497,7 @@ public final class NativeBridge {
       case "hub.logout": return hub.logout();
       case "hub.devices": return hub.devices();
       case "hub.revoke": return hub.revoke(params.opt("id"));
+      case "hub.proof": return hub.proof(params.opt("data"));
       default: throw new BridgeException("unsupported", "不支持的原生方法");
     }
   }

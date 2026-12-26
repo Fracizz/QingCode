@@ -1,6 +1,6 @@
 // T61 §8 验收：真实 Hub、真实打包的 server、两个独立状态目录上的节点，测试同时扮演手机和电脑。
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { request, createServer as createHttpServer, type IncomingMessage } from 'node:http'
@@ -11,7 +11,7 @@ import { connect, type TLSSocket } from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import { expect, it, vi } from 'vitest'
 import {
-  ACCOUNT_DIRECT_ALPN, accountLoginMessage,
+  ACCOUNT_DIRECT_ALPN, accountJoinProofMessage, accountLoginMessage,
   type AccountEnrollRequest, type AccountMember, type AccountStatement, type NodeStatus,
 } from '@qn/protocol'
 import { IpcClient } from '../../../../../packages/server/src/client'
@@ -19,7 +19,12 @@ import {
   accountIdOf, generateAccountKeyPair, newAccountMemberId, signAccountData, signAccountStatement, type AccountKeyPair,
 } from '../../../../../packages/server/src/account/crypto'
 import { addGrant, directFiles, writeConfig } from '../../../../../packages/server/src/direct/store'
+import type { AccountHubAccess, AccountTargets } from '../account/core'
+import { joinCode, joinCommit, newJoinToken } from '../account/joinRequests'
+import { createNodeHttp, nodeEnroll, nodeJoinRequest } from '../account/nodeClient'
+import { AccountService } from '../account/service'
 import { openDirectPreview } from '../directPreview'
+import { BackendRouter } from '../router'
 import { offerServerUpdate } from '../serverUpgrade'
 import { resolvePaths } from '../../../../../packages/server/src/paths'
 import { recentUpgradeFailure } from '../../../../../packages/server/src/serverFallback'
@@ -570,3 +575,120 @@ it.runIf(process.platform === 'linux').each(['tls', 'tls-rollback', ...(executab
     }
   }, 105_000,
 )
+
+it.runIf(executable)('登录同一个 Hub 的新电脑和手机申请加入，核对数字并允许后生效', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qn-join-'))
+  const outDir = join(root, 'bundle')
+  const bundle = join(outDir, 'qn-server.cjs')
+  const build = pathToFileURL(join(process.cwd(), 'packages/server/build.mjs')).href
+  execFileSync(process.execPath, ['--input-type=module', '-e',
+    `const m = await import(${JSON.stringify(build)}); await m.buildServerBundle(process.argv[1], '0.0.0')`, outDir], { stdio: 'ignore' })
+  const port = await freePort()
+  const hubArgs = ['-data', join(root, 'hub'), '-host', '127.0.0.1', '-listen', `127.0.0.1:${port}`, '-ports', String(port)]
+  const hub = spawn(executable!, hubArgs, { stdio: 'ignore' })
+  const services: AccountService[] = []
+  const nodes: ReturnType<typeof startNode>[] = []
+  try {
+    // 普通用户的设备在 Hub 列表里带用户名，不能被当成别人的。
+    const login = parseHubLoginCode(await vi.waitFor(() => execFileSync(executable!, [...hubArgs, '-login-code', '-user', 'alice'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim(), { timeout: 5_000 }))
+    const client = new HubClient(login)
+    // 新用户最多 5 秒后生效。
+    await vi.waitFor(() => client.listDevices(login.key), { timeout: 8_000, interval: 300 })
+    const loginProof = (message: string) => createHmac('sha256', login.key).update(message).digest('base64url')
+    const access: AccountHubAccess = {
+      status: () => ({ endpoint: `127.0.0.1:${port}` }),
+      accountHub: () => ({ host: login.host, port: login.port, fingerprint: login.fingerprint }),
+      loginProof,
+      registerNode: (node) => client.registerDevice(login.key, node),
+      revoke: (id) => client.revokeDevice(login.key, id),
+      devices: () => client.listDevices(login.key),
+    }
+    const http = createNodeHttp()
+    const computer = async (name: string) => {
+      const node = startNode(bundle, join(root, name))
+      nodes.push(node)
+      await node.start()
+      const router = new BackendRouter()
+      router.register('target.connect', () => router.emit('target.state', { id: 'local', state: 'ready' }))
+      const only = (id: string) => id === 'local'
+      const targets: AccountTargets = {
+        state: (id) => only(id) ? 'ready' : 'idle',
+        connectionOrigin: (id) => only(id) ? 'ipc' : null,
+        connectionRoute: (id) => only(id) ? 'local' : null,
+        request: (_id, method, params) => node.rpc(method, params),
+        requestAdmin: (_id, method, params) => node.rpc(method, params),
+        updateTarget: () => undefined,
+      }
+      const service = new AccountService({
+        userData: join(root, `${name}-data`), router, targets, http, hub: async () => access, joinPollMs: 100,
+        cipher: { encrypt: async (text) => text, decrypt: async (text) => text },
+        pairings: { pairedAt: async () => null, revoke: async () => undefined },
+        hostname: () => name, now: Date.now,
+      }, 3_600_000)
+      services.push(service)
+      node.listen((event, payload) => { if (event === 'node.enroll.request') service.handleEnrollRequest(payload) })
+      service.start()
+      return { service, router, node }
+    }
+    const office = await computer('office')
+    const laptop = await computer('laptop')
+    await expect(office.service.autoCreate()).resolves.toEqual({ result: 'created' })
+    office.router.emit('target.state', { id: 'local', state: 'ready' })
+    await vi.waitFor(async () => expect((await access.devices())[0]).toMatchObject({ online: true, user: 'alice' }), { timeout: 8_000, interval: 200 })
+    const prompt = () => vi.waitFor(async () => {
+      const [item] = (await office.service.status()).joinRequests ?? []
+      expect(item).toBeDefined()
+      return item!
+    }, { timeout: 5_000 })
+
+    await expect(laptop.service.autoCreate()).resolves.toEqual({ result: 'exists' })
+    const ticket = await laptop.service.requestJoin()
+    const asked = await prompt()
+    expect(ticket.peers).toEqual([{ name: 'office', code: asked.code }])
+    const joining = laptop.service.confirmJoin()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect((await laptop.service.status()).state).toBe('none')
+    await office.service.answerJoin(asked.id, true)
+    await expect(joining).resolves.toMatchObject({ state: 'ready' })
+    // 两个节点在同一台机器上，系统主机名相同，按客户端名称区分。
+    await vi.waitFor(async () => {
+      const { machines, clients } = await office.service.status()
+      expect(machines).toHaveLength(2)
+      expect(clients.map((item) => item.name).sort()).toEqual(['laptop', 'office'])
+    }, { timeout: 8_000 })
+    expect(await laptop.service.recoveryCode()).toEqual(await office.service.recoveryCode())
+
+    // 手机走同样的流程，但拿不到账户密钥。登录码不同的设备连提示都不会弹出。
+    const local = (await office.service.status()).machines.find((item) => item.local)!
+    const device = (await access.devices()).find((item) => item.fingerprint === local.fingerprint)
+    const endpoint = { fingerprint: device!.fingerprint, routes: [{ host: device!.host, port: device!.port }] }
+    const phone = { member: 'phone' as const, name: 'Pixel', publicKey: generateAccountKeyPair().publicKey }
+    const nonce = newJoinToken()
+    const commit = joinCommit(phone, nonce)
+    await expect(nodeJoinRequest(http, endpoint, { kind: 'open', ...phone, commit, proof: 'x'.repeat(43) })).rejects.toMatchObject({ code: 'denied', status: 403 })
+    const opened = (await nodeJoinRequest(http, endpoint, { kind: 'open', ...phone, commit, proof: loginProof(accountJoinProofMessage(endpoint.fingerprint, commit)) }))!
+    await nodeJoinRequest(http, endpoint, { kind: 'reveal', id: opened.id, nonce })
+    const phonePrompt = await prompt()
+    expect(phonePrompt).toMatchObject({ kind: 'phone', name: 'Pixel', code: joinCode({
+      commit, nonce, peerNonce: opened.nonce, accountPublicKey: opened.accountPublicKey, fingerprint: endpoint.fingerprint,
+    }) })
+    const claim = { code: opened.id, kind: 'phone' as const, name: phone.name, publicKey: phone.publicKey }
+    await expect(nodeEnroll(http, endpoint, claim)).rejects.toMatchObject({ code: 'pending', status: 409 })
+    await office.service.answerJoin(phonePrompt.id, true)
+    const enrolled = await nodeEnroll(http, endpoint, claim)
+    expect(enrolled.accountPublicKey).toBe(opened.accountPublicKey)
+    expect(enrolled).not.toHaveProperty('accountPrivateKey')
+    await expect(nodeEnroll(http, endpoint, claim)).rejects.toMatchObject({ code: 'invalid_code', status: 401 })
+  } finally {
+    for (const service of services) {
+      service.dispose()
+      await service.idle()
+    }
+    for (const node of nodes) await node.stop()
+    hub.kill()
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
+  }
+}, 90_000)

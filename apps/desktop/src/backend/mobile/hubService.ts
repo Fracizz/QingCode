@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
 import { join } from 'node:path'
@@ -133,6 +134,11 @@ export class HubService {
     if (!this.config) return undefined
     const { host, port, fingerprint } = this.config.account
     return { host, port, fingerprint }
+  }
+
+  /** 账户互联：证明本机持有同一个 Hub 登录码，不交出登录 key。没有登录时返回 undefined。 */
+  loginProof(message: string): string | undefined {
+    return this.config ? createHmac('sha256', this.config.account.key).update(message).digest('base64url') : undefined
   }
 
   /** 账户互联：用本机的 Hub 登录为一台机器登记设备，返回只属于该设备的密钥。撤销沿用 revoke。 */

@@ -55,6 +55,19 @@ async function signedLogin() {
   return { memberId: 'root', nonce: body.nonce as string, signature }
 }
 
+it('申请加入只转交格式正确的请求', async () => {
+  const open = {
+    kind: 'open', member: 'phone', name: 'Pixel', publicKey: generateAccountKeyPair().publicKey,
+    commit: 'a'.repeat(64), proof: 'p'.repeat(43),
+  }
+  expect(await post('/account/request', { ...open, extra: 1 })).toEqual({ status: 200, body: { request: open } })
+  for (const body of [
+    { ...open, publicKey: 'bm90LWEta2V5' }, { ...open, commit: 'short' }, { ...open, name: 'a\nb' }, { ...open, member: 'node' },
+    { ...open, node: { fingerprint: 'b'.repeat(64), name: 'n', platform: 'linux' } },
+    { kind: 'reveal', id: 'x' }, { kind: 'key', memberId: 'x' }, {},
+  ]) expect(await post('/account/request', body)).toMatchObject({ status: 400 })
+})
+
 it('账户密钥登录拿到令牌和直连授权', async () => {
   expect(await post('/account/login', await signedLogin()))
     .toMatchObject({ status: 200, body: { directToken: 'grant', desktopName: 'node' } })

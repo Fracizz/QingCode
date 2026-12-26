@@ -216,7 +216,7 @@ export function ConnectionsPage() {
               <span className="qn-connection-icon" aria-hidden><Network size={20} strokeWidth={1.75} /></span>
               <span className="qn-row-copy qn-connection-details">
                 <span className="qn-list-primary">{t('管理 Hub 设备')}</span>
-                <span id="qn-hub-entry-hint" className="qn-subtitle qn-connection-address">{t('可选，查看在线电脑或改走 Hub 线路')}</span>
+                <span id="qn-hub-entry-hint" className="qn-subtitle qn-connection-address">{hasAccount ? t('可选，查看在线电脑或改走 Hub 线路') : t('用 Hub 登录码申请加入我的设备')}</span>
               </span>
               <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
             </button>

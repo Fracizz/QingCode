@@ -121,6 +121,7 @@ export default {
   '此安装包不是 QingCode Next': 'This package is not QingCode Next',
   '安装包与当前应用的签名不一致': "The package signature does not match the current app's",
   '请选择版本号高于当前应用的安装包': 'Choose a package with a higher version than the current app',
+  '只能证明加入申请': 'Only join requests can be proven',
   '在系统设置允许 QingCode 安装应用后，请重试安装':
     'Allow QingCode to install apps in system settings, then try installing again',
   '无法读取或准备此 APK，请检查文件及手机剩余空间':
