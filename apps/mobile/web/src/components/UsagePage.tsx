@@ -43,12 +43,11 @@ import { defaultAgentFor, useApp, type AppState } from '../store'
 import { cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
 import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone } from '../targetConnection'
 import type { AgentKind, Target } from '../types'
-import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
 import { quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary, useAccountUsageFallback } from './RateLimitView'
 import { useCcusageInstallHint } from './ccusageInstall'
 import { DailyChart, UsageCharts, UsageHistorySection } from './UsageHistorySection'
-import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
+import { AgentTag, Button, Dialog, Empty, Loading, Note, StatusDot } from './ui'
 
 type QuotaAgent = 'codex' | 'claude'
 
@@ -158,23 +157,22 @@ export function UsageHome() {
     if (onList && eventsConnected) void debounced(`auto:${activeId}`, () => refreshHosts(false))
   }, [onList, eventsConnected, activeId])
   const refresh = useCallback(() => debounced(`pull:${activeId}`, () => refreshHosts(true)), [activeId])
-  // 详情是标签页内的二级视图，系统返回键先回到主机列表。
-  useEffect(() => selected ? registerBackHandler(() => setSelectedId(null)) : undefined, [selected])
-
-  if (selected) return <UsageDetail key={JSON.stringify([activeId, selected.id])} target={selected} onBack={() => setSelectedId(null)} />
 
   return (
-    <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home" label={pageName('usage')}
-      disabled={!activeId} onRefresh={refresh} scrollKey={JSON.stringify(['workspace', 'usage', activeId])}>
-      {targets.length === 0 ? (eventsError || error ? <Empty>{t('没有可用的目标。')}</Empty> : <Loading text={t('正在读取目标…')} />) : (
-        <>
-          <div className="qn-list-label"><span>{t('{count} 台主机', { count: targets.length })}</span></div>
-          <div className="qn-usage-hosts">
-            {targets.map((target) => <UsageHostCard key={target.id} target={target} onOpen={() => setSelectedId(target.id)} />)}
-          </div>
-        </>
-      )}
-    </PullToRefresh>
+    <>
+      <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home" label={pageName('usage')}
+        disabled={!activeId || !!selected} onRefresh={refresh} scrollKey={JSON.stringify(['workspace', 'usage', activeId])}>
+        {targets.length === 0 ? (eventsError || error ? <Empty>{t('没有可用的目标。')}</Empty> : <Loading text={t('正在读取目标…')} />) : (
+          <>
+            <div className="qn-list-label"><span>{t('{count} 台主机', { count: targets.length })}</span></div>
+            <div className="qn-usage-hosts">
+              {targets.map((target) => <UsageHostCard key={target.id} target={target} onOpen={() => setSelectedId(target.id)} />)}
+            </div>
+          </>
+        )}
+      </PullToRefresh>
+      {selected && <UsageDetail key={JSON.stringify([activeId, selected.id])} target={selected} onClose={() => setSelectedId(null)} />}
+    </>
   )
 }
 
@@ -265,17 +263,16 @@ function HostWindow({ label, window, readAt, now }: { label: string; window: Rat
   )
 }
 
-function UsageDetail({ target, onBack }: { target: Target; onBack: () => void }) {
+function UsageDetail({ target, onClose }: { target: Target; onClose: () => void }) {
   const agents = useUsageAgents(target.id)
   const preferred = useApp((s) => defaultAgentFor(s, target.id))
   const [choice, setChoice] = useState<AgentKind>()
   const agent = choice && agents.includes(choice) ? choice : agents.length ? preferred : undefined
   return (
-    <>
-      <Header title={target.name} onBack={onBack}
-        subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatConnectionAddress(target.host, target.port)}`} />
+    <Dialog title={target.name} onClose={onClose} className="qn-usage-sheet"
+      subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatConnectionAddress(target.host, target.port)}`}>
       {agents.length > 1 && (
-        <div className="qn-segment qn-usage-agents mx-4 mt-3" role="group" aria-label="Agent">
+        <div className="qn-segment qn-usage-agents mx-4" role="group" aria-label="Agent">
           {agents.map((item) => (
             <button key={item} type="button" aria-pressed={agent === item} onClick={() => setChoice(item)}>
               {agentLabel(item)}
@@ -284,7 +281,7 @@ function UsageDetail({ target, onBack }: { target: Target; onBack: () => void })
         </div>
       )}
       <AgentUsage key={agent} target={target} agent={agent} />
-    </>
+    </Dialog>
   )
 }
 

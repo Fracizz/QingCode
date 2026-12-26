@@ -74,6 +74,7 @@ export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabl
   useEffect(() => {
     const node = scroll.current
     if (!node) return
+    const dialog = node.closest('dialog')
     const atTop = () => node.scrollTop <= 0
     let gesture: { id: number; x: number; y: number; pulling: boolean } | null = null
     let pending = false
@@ -89,8 +90,8 @@ export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabl
       const touch = event.touches[0]
       if (pending || isDisabled() || !atTop() || event.touches.length !== 1 || !touch) return
       const target = event.target
-      if (target instanceof Element
-        && target.closest('dialog, [role="menu"], input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+      if (target instanceof Element && (target.closest('dialog') !== dialog
+        || target.closest('[role="menu"], input, textarea, select, [contenteditable]:not([contenteditable="false"])'))) return
       gesture = { id: touch.identifier, x: touch.clientX, y: touch.clientY, pulling: false }
     }
 

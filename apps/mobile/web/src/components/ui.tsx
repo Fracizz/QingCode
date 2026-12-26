@@ -167,6 +167,7 @@ export const DialogHost = createContext<HTMLElement | null>(null)
 
 export function Dialog({
   title,
+  subtitle,
   headerActions,
   hideHeader = false,
   children,
@@ -177,6 +178,7 @@ export function Dialog({
   background = false,
 }: {
   title: string
+  subtitle?: string
   headerActions?: ReactNode
   /** 内容自带标题栏（如全屏终端把标题、切换与关闭合并为一行）时隐藏默认标题栏，title 仍作为弹窗的无障碍名称。 */
   hideHeader?: boolean
@@ -229,6 +231,9 @@ export function Dialog({
   const swipe = {
     onTouchStart: (event: TouchEvent<HTMLDivElement>) => {
       if (dismissTimer.current !== undefined || !(event.target instanceof Element) || event.target.closest('dialog') !== ref.current) return
+      // 有独立下拉刷新的内容区自己处理手势，标题区域仍可下拉收起面板。
+      const scroll = event.target.closest('.qn-pull-scroll')
+      if (event.currentTarget.contains(scroll)) return
       const touch = event.touches[0]
       drag.current = event.touches.length === 1 && touch && event.currentTarget.scrollTop <= 0
         ? { x: touch.clientX, y: touch.clientY, dy: 0 } : null
@@ -288,7 +293,10 @@ export function Dialog({
       }}>
       <div className="qn-dialog-panel" {...(placement === 'bottom' ? swipe : {})}>
         {!hideHeader && <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
-          <h2 className="qn-title flex-1">{title}</h2>
+          {subtitle ? <div className="min-w-0 flex-1">
+            <h2 className="qn-title">{title}</h2>
+            <p className="qn-subtitle">{subtitle}</p>
+          </div> : <h2 className="qn-title flex-1">{title}</h2>}
           {headerActions}
           <Button variant="ghost" className="qn-header-icon justify-self-end" onClick={onClose} aria-label={t('关闭')}>
             <X size={20} />

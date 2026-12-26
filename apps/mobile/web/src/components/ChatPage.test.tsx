@@ -538,11 +538,7 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
   }
 })
 
-it.each([
-  { agent: 'codex', storagePath: ['复制对话存储路径'] },
-  { agent: 'claude', storagePath: ['复制对话存储路径'] },
-  { agent: 'pi', storagePath: ['复制对话存储路径'] },
-] as const)('手机版 $agent 的对话菜单保留项目工具和复制操作', async ({ agent, storagePath }) => {
+it.each(['codex', 'claude', 'pi'] as const)('手机版 %s 从对话菜单预览开发服务并保留复制操作', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const restoreDialogs = stubDialogs()
@@ -550,7 +546,16 @@ it.each([
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const project = { id: 'project', targetId: 'local', name: 'QingCode', path: '/work/QingCode', lastOpenedAt: 0 }
-  const copyActions = ['复制完整对话为 Markdown', ...storagePath]
+  const transport = new MobileCodexTransport(project.targetId, async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const thread: ThreadView = { id: 'menu-chat', status: 'running', activeTurnId: 'turn', pendingApprovals: [],
+    items: [{ id: 'command', kind: 'command', command: 'pnpm dev', output: 'Local: http://localhost:5173/\n', status: 'inProgress' }] }
+  const session: AgentSession = {
+    key: `${agent}:${project.targetId}`, agent, targetId: project.targetId, rpc, transport,
+    opened: true, opening: false, openError: null, lastSeq: null, claudeSdk: agent === 'claude',
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { [thread.id]: thread } },
+  }
+  const conversationActions = ['创建分支对话', '复制完整对话为 Markdown', '复制对话存储路径']
   const openMenu = async (label: string) => {
     await act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click())
     return [...host.querySelectorAll('dialog .qn-sheet-action-label')].map((item) => item.textContent)
@@ -558,19 +563,30 @@ it.each([
   try {
     await act(() => {
       useApp.setState({ activeId: 'menu-desktop', selectedAgent: agent, selectedTargetId: project.targetId,
-        selectedThreadId: 'menu-chat', selectedProjectId: project.id, projects: [project] })
+        selectedThreadId: thread.id, selectedProjectId: project.id, projects: [project], sessions: { [session.key]: session },
+        agentSettings: parseMobileAgents({ webPreview: true, claudeDefaultView: 'sdk' }) })
       root.render(<ChatPage />)
     })
+    expect(host.querySelector('.qn-chat-header button[aria-label="预览开发服务"]')).toBeNull()
     expect(await openMenu('QingCode 的项目工具')).toEqual([
-      '置顶（仅此手机）', '浏览项目文件', '打开项目终端', '已归档对话', ...copyActions,
+      '置顶（仅此手机）', '浏览项目文件', '预览开发服务', '打开项目终端', '已归档对话', ...conversationActions,
     ])
+    const previewAction = [...host.querySelectorAll<HTMLButtonElement>('dialog .qn-sheet-action')]
+      .find((button) => button.textContent === '预览开发服务')!
+    await act(() => previewAction.click())
+    expect(host.querySelectorAll('dialog')).toHaveLength(1)
+    const picker = host.querySelector('dialog[aria-label="预览开发服务"]')!
+    expect(picker.querySelector('input[aria-label="端口"]')).not.toBeNull()
+    expect(picker.querySelector('.qn-sheet-action')?.textContent).toContain('5173')
+    await act(() => picker.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
 
     await act(() => useApp.setState({ selectedProjectId: null }))
-    expect(await openMenu('对话操作')).toEqual(copyActions)
+    expect(await openMenu('对话操作')).toEqual(conversationActions)
   } finally {
     await act(() => root.unmount())
     host.remove()
     useApp.setState(initial, true)
+    rpc.dispose()
     restoreDialogs()
     vi.unstubAllGlobals()
   }

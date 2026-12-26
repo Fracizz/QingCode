@@ -128,10 +128,22 @@
 .qn-usage-meter-percent { color: var(--color-qn-text); font-weight: 600; text-align: end; }
 .qn-usage-meter-reset { font-size: 12px; text-align: end; white-space: nowrap; }
 
-/* 详情页 */
+/* 主机详情沿用底部弹层，标题和 Agent 切换留在滚动区上方。 */
+.qn-dialog.qn-usage-sheet[data-placement="bottom"] > .qn-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  max-width: 1000px;
+  max-height: min(90%, calc(100% - var(--qn-top) - 12px));
+  overflow: clip;
+  padding-inline: 0;
+  background: var(--color-qn-bg);
+}
+
+.qn-usage-sheet > .qn-dialog-panel::before { flex-shrink: 0; }
+.qn-usage-sheet > .qn-dialog-panel > :first-child { margin-inline: 16px; }
+
 .qn-usage-agents {
   flex-shrink: 0;
-  margin-bottom: 6px;
 }
 
 .qn-usage-detail {

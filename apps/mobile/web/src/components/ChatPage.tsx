@@ -1,5 +1,5 @@
 import { PullDetails } from './PullDetails'
-import { PreviewButton, PreviewScope } from './WebPreview'
+import { PreviewScope } from './WebPreview'
 import { useQuestionPanel } from '../../../../desktop/src/renderer/src/components/QuestionPanel'
 import { attentionScope, dismissQuestions, useAttention, useDismissedQuestions } from '../threadAttention'
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
@@ -701,7 +701,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         switchSession={!wide ? { onClick: switchSession, open: drawerOpen } : undefined}
         actions={(!wide || project || conversationActions.length > 0) && (
           <>
-            <PreviewButton autoHide />
             {/* 常驻新建入口：不必先回到会话列表；无当前项目时由按钮内弹出项目选择。 */}
             {!wide && <NewSessionButton project={project} projects={projects} iconOnly icon={MessageCirclePlus} className="qn-header-icon h-[44px] w-[50px] shrink-0" />}
             {/* 对话中直接进入项目文件、终端等页面，不必先退回项目列表。 */}

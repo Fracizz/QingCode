@@ -2,7 +2,7 @@
 import { addEnglishMessages, CodexRpc, emptySnapshot, emptyState, pickAccountUsage, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import shared from '../../../../../packages/codex-client/src/i18n/shared.en'
 import { BrowserGateway } from '../browserGateway'
 import { GatewayClient, setGateway, type Gateway } from '../client'
@@ -15,12 +15,29 @@ import { ModelPicker } from './ModelSheet'
 import { UsageHome } from './UsagePage'
 
 const initial = useApp.getState()
+const dialogPrototype = HTMLDialogElement.prototype
+const dialogMethods = {
+  showModal(this: HTMLDialogElement) { this.open = true },
+  close(this: HTMLDialogElement) { this.open = false },
+}
+const dialogDescriptors = Object.getOwnPropertyDescriptors(dialogPrototype)
+
+beforeEach(() => {
+  for (const [name, value] of Object.entries(dialogMethods)) {
+    Object.defineProperty(dialogPrototype, name, { configurable: true, value })
+  }
+})
 
 afterEach(() => {
   setLocale('zh')
   useApp.setState(initial)
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  for (const name of Object.keys(dialogMethods)) {
+    const descriptor = dialogDescriptors[name as keyof typeof dialogMethods]
+    if (descriptor) Object.defineProperty(dialogPrototype, name, descriptor)
+    else Reflect.deleteProperty(dialogPrototype, name)
+  }
 })
 
 async function selectUsageAgent(host: HTMLElement, label: string) {
@@ -70,10 +87,14 @@ it('主机详情每次打开选中该主机默认 Agent，切换和刷新不启�
     await act(() => root.render(<UsageHome />))
     await open()
     expect(selected()).toBe('Claude')
-    await pullToRefresh(host.querySelector('main')!)
+    const sheet = host.querySelector<HTMLDialogElement>('dialog[aria-label="本机"]')!
+    expect(sheet.dataset.placement).toBe('bottom')
+    expect(sheet.open).toBe(true)
+    await pullToRefresh(sheet.querySelector('main')!)
+    expect(sheet.open).toBe(true)
     expect(ensureOpen).not.toHaveBeenCalled()
     await selectUsageAgent(host, 'Pi')
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="返回"]')!.click())
+    await act(() => sheet.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
     await open()
     expect(selected()).toBe('Claude')
     await act(() => useApp.setState({ agentSettings: { defaultAgent: 'pi', agents: {} } }))
@@ -146,7 +167,7 @@ it.each([false, true])('手机读取历史报表，仅在确认缺少 ccusage �
     expect(rpc.mock.calls.filter(([, method]) => method === 'usageReports.list')).toHaveLength(1)
     if (missing) {
       rpc.mockResolvedValue({ codex: { source: 'ccusage', readAt: Date.now(), daily: [{ ...day, totalTokens: 50 }] } })
-      await pullToRefresh(host.querySelector('main')!)
+      await pullToRefresh(host.querySelector('.qn-usage-detail')!)
       expect(rpc).toHaveBeenLastCalledWith(desktop, 'usageReports.list', { targetId: target.id, agent: 'codex', preferLive: true, refresh: true, timeZone: expect.any(String) })
       expect(today?.textContent).toContain('50tokens')
       expect(codex.textContent).toContain('来源 ccusage')
@@ -241,7 +262,7 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
 
     // 空报表和缺少报表有不同含义。只有后者才回退到账号。
     rpc.mockResolvedValueOnce({ ok: true, result: { codex: { ...report, daily: [] } } })
-    await pullToRefresh(host.querySelector('main')!)
+    await pullToRefresh(host.querySelector('.qn-usage-detail')!)
     expect(card.textContent).toContain('报表中没有用量记录')
     expect(card.querySelector('.qn-usage-metadata')?.textContent).not.toContain('记录范围')
     expect(card.querySelector('.qn-usage-metadata')?.textContent).toContain(timeZone)
@@ -249,7 +270,7 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
     expect(refreshAccountUsage).not.toHaveBeenCalled()
     vi.advanceTimersByTime(6000)
     rpc.mockResolvedValueOnce({ ok: true, result: {} })
-    await pullToRefresh(host.querySelector('main')!)
+    await pullToRefresh(host.querySelector('.qn-usage-detail')!)
     expect(card.textContent).toContain('账号今日用量2919.47万tokens')
     expect(card.textContent).toContain('18:56:18')
     expect(card.textContent).not.toContain('目标机历史用量')
@@ -358,10 +379,6 @@ it.each([
 it('模型弹层只显示模型设置，Codex 重置卡在用量详情中经确认后使用', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const dialog = HTMLDialogElement.prototype
-  const methods = ['showModal', 'close'] as const
-  const descriptors = methods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
-  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
   const targetId = 'local'
   const key = `codex:${targetId}`
   const transport = new MobileCodexTransport(targetId, async () => undefined, 'codex')
@@ -417,7 +434,7 @@ it('模型弹层只显示模型设置，Codex 重置卡在用量详情中经确�
     await click('确认使用')
     expect(consumeResetCredit).toHaveBeenCalledExactlyOnceWith(targetId, 'card-1')
 
-    await pullToRefresh(host.querySelector('main')!)
+    await pullToRefresh(host.querySelector('.qn-usage-detail')!)
     expect(refreshRateLimits).toHaveBeenCalledWith(targetId, 'manual')
     expect(refreshAccountUsage).toHaveBeenCalledWith(targetId, 'manual')
     await act(() => useApp.setState({ eventsConnected: false }))
@@ -426,11 +443,6 @@ it('模型弹层只显示模型设置，Codex 重置卡在用量详情中经确�
     await act(() => root.unmount())
     host.remove()
     rpc.dispose()
-    methods.forEach((method, index) => {
-      const descriptor = descriptors[index]
-      if (descriptor) Object.defineProperty(dialog, method, descriptor)
-      else Reflect.deleteProperty(dialog, method)
-    })
   }
 })
 
@@ -497,7 +509,7 @@ it('用量卡片和详情均可发起目标连接，保留缓存并显示连接�
     await act(() => updateState('ready'))
     expect(host.querySelector('.qn-note')).toBeNull()
     expect(host.querySelector('[role="meter"]')?.getAttribute('aria-valuenow')).toBe('70')
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="返回"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-sheet button[aria-label="关闭"]')!.click())
     expect(connectButton()).toBeNull()
     expect(host.querySelector('.qn-usage-host-head > .qn-dot:first-child')).not.toBeNull()
     expect(host.textContent).toContain('剩余 70%')

@@ -35,10 +35,10 @@ export function PreviewScope({ project, urls, items, children }: {
   </PreviewContext.Provider>
 }
 
-export function PreviewButton({ autoHide }: { autoHide?: boolean }) {
+export function PreviewButton() {
   const open = useContext(PreviewContext)
   const detected = useContext(DetectedService)
-  if (!open || (autoHide && !detected)) return null
+  if (!open) return null
   return <Button variant="ghost" className="qn-header-icon size-[44px] shrink-0" aria-label={t('预览开发服务')}
     aria-haspopup="dialog" onClick={() => open()}>
     <Globe className={detected ? 'text-qn-accent' : undefined} size={20} aria-hidden />

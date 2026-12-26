@@ -4,7 +4,6 @@
 @media (min-width: 720px) {
   :where(:root:not([data-qn-compact-viewport])) {
     .qn-body:has(> .qn-connection-list, .qn-project-hosts, > .qn-usage-hosts),
-    .qn-header:has(+ .qn-usage-agents, + .qn-pull-refresh > .qn-usage-detail),
     .qn-usage-detail {
       --qn-column: 1000px;
     }
@@ -26,7 +25,6 @@
     }
 
     .qn-usage-host { align-content: start; }
-    .qn-usage-agents { margin-inline: max(16px, calc((100% - 1000px) / 2)); }
 
     .qn-machines-phone .qn-phone-label { display: none; }
     .qn-machines-phone .qn-device-label { display: block; }
