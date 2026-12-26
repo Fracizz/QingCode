@@ -4,12 +4,14 @@ import type { LandedStatus, PullRequest, PullStatus } from '../../protocol/src/t
 /** 两端按查看设备的时区展示上次本地引用变动，不把它当作远端实时状态。 */
 export function landedText(status: LandedStatus) {
   const label = status.state === 'dirty' ? t('未提交')
-    : status.state === 'ahead' ? t('未合入 {count}', { count: status.count }) : t('已合入')
+    : status.state === 'ahead' ? t('未合入 {count}', { count: status.count > 99 ? '99+' : status.count }) : t('已合入')
   const updated = status.updatedAt
     ? t('本地引用更新于 {time}', { time: new Date(status.updatedAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN') })
     : t('本地引用更新时间未知')
   const comparison = t('分支 {branch} 与 {base} 比较', { branch: status.branch, base: status.base })
-  return { label, detail: [comparison, updated, t('以上次获取为准')].join(' · ') }
+  // 长期分支的累计差异可达数百，标签只显示 99+，完整数字放在详情里。
+  const total = status.state === 'ahead' && status.count > 99 ? t('共 {count} 个提交未合入', { count: status.count }) : ''
+  return { label, detail: [total, comparison, updated, t('以上次获取为准')].filter(Boolean).join(' · ') }
 }
 
 export function pullLabel(pr: PullRequest) {

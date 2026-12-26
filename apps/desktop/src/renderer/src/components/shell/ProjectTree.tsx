@@ -6,7 +6,6 @@ import { ProjectGitRemotesMenu } from '../../features/git/ProjectGitRemotesMenu'
 import { RelatedProjectsMenu } from '../../features/handoff/RelatedProjectsMenu'
 import { ManageThreadsDialog } from '../../features/thread-management/ManageThreadsDialog'
 import { ProjectExtraDirsDialog } from './ProjectExtraDirsDialog'
-import { LandedBadge } from '../../features/workspace/LandedBadge'
 import { WorktreeDialog } from '../../features/workspace/WorktreeDialog'
 import { useSettings } from '../../features/settings/settingsStore'
 import { copyText } from '../../lib/clipboard'
@@ -495,9 +494,6 @@ function ProjectRow({
           </span>
         </span>
       </button>
-      {project.trusted && targetState === 'ready' && (
-        <LandedBadge targetId={project.targetId} cwd={project.path} place="project" running={hasRunningSessions} />
-      )}
       {hostActions && (
         <span
           className={`min-h-4.5 max-w-[36%] min-w-0 items-center gap-1.5 font-normal font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)] leading-normal ${highlighted ? 'text-qn-text' : 'text-qn-dim'} ${menuOpen ? 'hidden' : 'flex group-hover/project:hidden group-has-focus-visible/project:hidden'}`}

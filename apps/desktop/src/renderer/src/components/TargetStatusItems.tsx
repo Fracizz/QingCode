@@ -3,7 +3,9 @@ import { basename, projectPathKey, t } from '@qn/codex-client'
 import { GitBranchBadge, useGitBranchStatus } from '../features/git'
 import { useSetting } from '../features/settings/settingsStore'
 import { AgentCliUpdateStatus } from '../features/updates/AgentCliUpdateStatus'
+import { LandedBadge } from '../features/workspace/LandedBadge'
 import { targetDotClass, targetStateLabel } from '../lib/targetStatus'
+import { useProjects } from '../store/projects'
 import { useTargets } from '../store/targets'
 import { StatusDot } from './StatusDot'
 import { TargetMetrics } from './TargetMetrics'
@@ -13,12 +15,14 @@ import { targetDisplayName } from './targetName'
  * 主聊底栏与终端对话底栏共用的目标信息：连接状态、目标名、工作目录、Git 分支和资源占用。
  * 外层需提供 @container，窄宽度下路径缩成简名、内存缩成百分比。
  */
-export function TargetStatusItems({ targetId, project, cwd, active, compact = false, cliUpdates = false }: {
+export function TargetStatusItems({ targetId, project, cwd, active, running, compact = false, cliUpdates = false }: {
   targetId: string | null
   project?: { path: string; name: string; targetId: string }
   cwd?: string | null
   /** 面板不可见时不轮询分支和资源 */
   active: boolean
+  /** 当前对话是否在运行，结束时立即重读合入状态 */
+  running?: boolean
   /** 只留目标和资源占用：并入终端快捷键栏时用，路径与分支由 CLI 自己的状态栏显示，避免重复 */
   compact?: boolean
   /** 显示 Agent CLI 更新入口：它不分目标，同一窗口只在一处可见的底栏显示，避免主聊与终端底栏重复 */
@@ -32,6 +36,8 @@ export function TargetStatusItems({ targetId, project, cwd, active, compact = fa
   const currentProject = project?.targetId === targetId ? project : undefined
   const directory = cwd || currentProject?.path
   const branchStatus = useGitBranchStatus(live && !compact ? targetId : null, directory ?? null)
+  // 合入状态只允许查询已信任的项目目录，独立工作区作为项目打开后同样适用。
+  const showLanded = useProjects((s) => s.projects.some((item) => item.targetId === targetId && item.trusted && item.path === directory))
   const root = branchStatus?.root
   const path = root || directory
   const DirectoryIcon = root ? FolderGit2 : Folder
@@ -55,7 +61,14 @@ export function TargetStatusItems({ targetId, project, cwd, active, compact = fa
           <span className="hidden truncate @max-[30rem]:inline">{directoryName}</span>
         </span>
       )}
-      {branchStatus && <GitBranchBadge status={branchStatus} />}
+      {branchStatus && (
+        <span className="inline-flex min-w-0 items-baseline gap-1.5">
+          <GitBranchBadge status={branchStatus} />
+          {live && showLanded && targetId && directory && (
+            <LandedBadge place="status" targetId={targetId} cwd={directory} git={branchStatus} running={running} />
+          )}
+        </span>
+      )}
       {live && showMetrics && target && <TargetMetrics key={targetId} targetId={targetId!} />}
       {active && cliUpdates && <AgentCliUpdateStatus />}
     </>
