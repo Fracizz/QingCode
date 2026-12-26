@@ -201,6 +201,86 @@ it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可�
   }
 })
 
+it('Windows 临时 HTML 经当前电脑读取相邻图片和样式，CSS 图片相对于样式表，重复引用只读一次', async () => {
+  const dir = 'C:\\Users\\me\\AppData\\Local\\Temp\\preview'
+  const state = viewer(dir + '\\preview.html')
+  state.file!.content = `<link rel="stylesheet" href="./styles/page.css?v=1" media="screen">
+    <style>p{background:url(./bg.webp)}</style>
+    <h1 style="background-image:url('bg.webp')">预览</h1>
+    <img src="./机器%201.png?size=1#top" alt="机器"><img src="机器 1.png">
+    <img src="../private.png"><img src="%2e%2e%5cprivate.png"><img src="D:/private.png">
+    <img src="//other/a.png"><img src="https://example.invalid/b.png">
+    <link rel="stylesheet" href="file:///private.css"><img src="auth.json">`
+  useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
+    host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
+  const read = vi.spyOn(client, 'serverRpc').mockImplementation(async (_conn, request) => {
+    if (request.method !== 'fs.read') throw new Error('unexpected')
+    const { path, encoding } = request.params
+    const content = path.endsWith('.css')
+      ? '/* </STYLE><img id="injected"> */ body { background: url("../bg.webp") }'
+      : 'AA=='
+    return { path, encoding, content, truncated: false }
+  })
+  const { host, root } = await mount(state)
+  try {
+    expect(read).toHaveBeenCalledTimes(3)
+    for (const [path, encoding] of [['styles\\page.css', 'utf8'], ['机器 1.png', 'base64'], ['bg.webp', 'base64']]) {
+      expect(read).toHaveBeenCalledWith(expect.objectContaining({ id: 'pc' }), {
+        targetId: 't', method: 'fs.read', params: expect.objectContaining({
+          path: dir + '\\' + path, encoding, ...(encoding === 'utf8' ? { htmlPath: state.path } : {}),
+        }),
+      })
+    }
+    const frame = host.querySelector('iframe')!
+    expect(frame.getAttribute('sandbox')).toBe('')
+    const doc = new DOMParser().parseFromString(frame.srcdoc, 'text/html')
+    expect(doc.querySelector('style[media="screen"]')?.textContent).toContain('data:image/webp;base64,AA==')
+    expect(doc.querySelector('h1')?.getAttribute('style')).toContain('data:image/webp;base64,AA==')
+    expect(doc.querySelectorAll('img[src]')).toHaveLength(2)
+    expect(doc.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AA==')
+    expect(doc.querySelector('link, #injected')).toBeNull()
+    expect(host.textContent).not.toContain('未能加载')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
+    expect(host.querySelector('.qn-code')?.textContent).toContain('机器%201.png')
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
+it('HTML 的图片缺失或被截断时保留其他内容，切换文件后忽略旧结果', async () => {
+  const state = viewer('/repo/page.html')
+  state.file!.content = '<img src="missing.png" alt="图片"><img src="large.jpg"><img src="ok.png">'
+  useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
+    host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
+  const read = vi.spyOn(client, 'serverRpc').mockRejectedValueOnce(new Error('missing'))
+    .mockResolvedValueOnce({ content: 'AA==', encoding: 'base64', truncated: true })
+    .mockResolvedValueOnce({ content: 'AQ==', encoding: 'base64' })
+  const { host, root } = await mount(state)
+  try {
+    const doc = new DOMParser().parseFromString(host.querySelector('iframe')!.srcdoc, 'text/html')
+    expect(doc.querySelector('img[alt="图片"]')?.hasAttribute('src')).toBe(false)
+    expect(doc.querySelectorAll('img[src]')).toHaveLength(1)
+    expect(host.textContent).toContain('部分本地图片或样式未能加载')
+    vi.useFakeTimers()
+    let finish!: (value: unknown) => void
+    read.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    await act(() => useApp.setState({ viewer: { ...state, path: '/repo/slow.html',
+      file: { ...state.file!, content: '<h1>先看正文</h1>' + '<img src="slow.png">'.repeat(8) } } }))
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(host.querySelector('iframe')!.srcdoc).toContain('先看正文')
+    expect(host.textContent).toContain('正在加载本地图片和样式')
+    const next = viewer('/repo/new.html')
+    next.file!.content = '<h1>新文件</h1>'
+    await act(() => useApp.setState({ viewer: next }))
+    await act(() => finish({ content: 'AA==', encoding: 'base64' }))
+    expect(host.querySelector('iframe')!.srcdoc).toContain('新文件')
+    expect(host.textContent).not.toContain('未能加载')
+    expect(read).toHaveBeenCalledTimes(4)
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
 it('HTML 原型保留根元素主题和自定义变量，无脚本时不提示', async () => {
   const state = viewer('/repo/prototype.html')
   const html = `<!doctype html><html lang="zh-CN" class="light" onload="x()"><head><title>原型</title>

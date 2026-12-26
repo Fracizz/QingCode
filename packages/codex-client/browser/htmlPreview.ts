@@ -1,3 +1,5 @@
+import { inlineHtmlResources, type ReadHtmlResource } from './htmlResources'
+
 const HTML_TAGS = new Set((
   'a abbr article aside b blockquote br button caption code col colgroup dd del details div dl dt em ' +
   'fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr i img input label legend li main ' +
@@ -82,7 +84,19 @@ function rootAttributes(element: Element): string {
  * 保留 html/body 的主题 class 和 head 里的样式；预览默认样式放进最低优先级的层，页面自己的样式总能覆盖。
  */
 export function prepareHtmlPreview(html: string): HtmlPreview {
+  return sanitizePreview(new DOMParser().parseFromString(html, 'text/html'))
+}
+
+export async function prepareLocalHtmlPreview(
+  html: string, path: string, read: ReadHtmlResource, signal: AbortSignal,
+): Promise<HtmlPreview & { incomplete: boolean }> {
   const parsed = new DOMParser().parseFromString(html, 'text/html')
+  const incomplete = await inlineHtmlResources(parsed, path, read, signal)
+  signal.throwIfAborted()
+  return { ...sanitizePreview(parsed), incomplete }
+}
+
+function sanitizePreview(parsed: Document): HtmlPreview {
   let scriptsRemoved = false
   for (const element of parsed.querySelectorAll('head *, body *')) {
     if (element.localName === 'script') scriptsRemoved = true
@@ -94,6 +108,7 @@ export function prepareHtmlPreview(html: string): HtmlPreview {
     }
     for (const attribute of Array.from(element.attributes)) {
       if (attribute.name.startsWith('on')) scriptsRemoved = true
+      if (element.localName === 'style' && attribute.name === 'media') continue
       if (!keepAttribute(attribute.name, ATTRIBUTES)) element.removeAttributeNode(attribute)
     }
     const src = element.getAttribute('src')

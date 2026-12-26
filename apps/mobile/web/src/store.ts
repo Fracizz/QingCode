@@ -175,7 +175,7 @@ import type {
   TargetStateEvent,
 } from './types'
 import type { MobileServerCall } from '@qn/codex-client'
-import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, isCachedAddress, modelPrefsOf, selectedLocalDraftProjectTrusted, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
+import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, isCachedAddress, modelPrefsOf, sameDraftProject, selectedLocalDraftProjectTrusted, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
 import { createSendQueue, type SendActions } from './store/sendQueue'
 import { connectSavedTarget, createAgentSessions, disconnectedHostMessage, isRetryableSessionRecovery, isTargetDisconnected, type AgentSessionActions } from './store/agentSessions'
 import { createDesktopConnection, STORAGE_ACTIVE, STORAGE_CONNECTIONS, type DesktopConnectionActions, type FormState } from './store/desktopConnection'
@@ -925,8 +925,11 @@ export const useApp = create<AppState>((set, get, api) => {
     const conn = activeConnection(state)
     const item = state.localDrafts[id]
     if (!conn || state.needsRepair[conn.id] || item?.desktopId !== conn.id || item.fp !== conn.fp) return false
-    const { project, agent } = item
-    if (project.id !== workspace.project.id || project.targetId !== workspace.project.targetId) return false
+    const { project: saved, agent } = item
+    if (saved.id !== workspace.project.id || saved.targetId !== workspace.project.targetId) return false
+    // 草稿只记录创建时的项目。重开时沿用当前信任和撤销结果，路径变更时仅保留旧草稿供找回。
+    const project = sameDraftProject(saved, workspace.project)
+      ? workspace.project : { ...saved, trusted: undefined }
     const projects = workspace.projects.filter((entry) => entry.id !== project.id || entry.targetId !== project.targetId)
     showLocalDraft(item, { ...workspace, project, projects: [...projects, project] })
     if (get().eventsConnected) {

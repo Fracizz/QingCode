@@ -130,12 +130,12 @@ function mergeBoth(base: SnapshotEntry | undefined, local: ProjectView, remote: 
 }
 
 /** 提交给节点的信任值。拿不准时保持节点现值或偏向不信任。 */
-function nodeTrust(base: SnapshotEntry | undefined, local: ProjectView, remote: ProjectView, owner: boolean): boolean {
+function nodeTrust(base: SnapshotEntry | undefined, local: ProjectView, remote: ProjectView): boolean {
   // 别处撤销过信任时不再推回去。
   if (base?.trusted && !remote.trusted) return false
   if (base && local.trusted !== base.localTrusted) return local.trusted
-  // 旧快照可能已经记下电脑的信任，但节点仍然未信任。所属电脑补同步已经确认过的信任。
-  return remote.trusted || (owner && local.trusted)
+  // 这里只处理本机和 SSH 管理连接。多电脑账户也能补写已确认的信任，项目列表归属只控制列表合并。
+  return remote.trusted || local.trusted
 }
 
 export type PlanInput = {
@@ -174,7 +174,7 @@ export function planProjectOps({ base, local, remote, acceptsTrust, owner, missi
     if (mine && theirs) {
       const both = mergeBoth(before, mine, theirs)
       const merged = owner ? both : keepShared(both, theirs)
-      const trusted = acceptsTrust ? nodeTrust(before, mine, theirs, owner) : theirs.trusted
+      const trusted = acceptsTrust ? nodeTrust(before, mine, theirs) : theirs.trusted
       if (modified(merged, theirs) || merged.lastOpenedAt > theirs.lastOpenedAt || trusted !== theirs.trusted) {
         upserts.push({ op: 'upsert', project: { ...merged, path: theirs.path, trusted } })
       }
@@ -214,6 +214,8 @@ export type ReconcileInput = {
   remote: readonly ProjectView[]
   acceptsTrust: boolean
   owner: boolean
+  /** 独立 SSH 节点的登记电脑也接收手机确认，不因此获得整个项目表的管理权。 */
+  receiveMobileProjects?: boolean
   /** 节点上新出现的项目是否直接加到本机 */
   addNew: boolean
   /** 用户选择添加的项目，移除过的也重新出现 */
@@ -233,6 +235,7 @@ export type ReconcileResult = {
 
 export function reconcileProjects(input: ReconcileInput): ReconcileResult {
   const { targetId, projects, planned, acceptsTrust, owner, addNew, adopt = NONE, missing = NONE } = input
+  const receiveMobileProjects = owner || input.receiveMobileProjects === true
   const bases = baseViews(input.base)
   const remotes = remoteProjectViews(input.remote)
   const current = localProjectViews(projects, targetId)
@@ -268,9 +271,9 @@ export function reconcileProjects(input: ReconcileInput): ReconcileResult {
       }
       const revoke = before?.trusted === true && !theirs.trusted && now.trusted
       if (revoke) revokedKeys.add(key)
-      // 只有所属电脑接收手机明确确认的信任，同时保留电脑上尚未同步的选择。
+      // 只接收手机明确确认的信任，同时保留电脑上尚未同步的选择。
       const trustChangedHere = !sent || sent.trusted !== now.trusted || (before && before.localTrusted !== now.trusted)
-      const trustedOnPhone = owner && theirs.trusted === true && theirs.trustedFromMobile === true && !trustChangedHere
+      const trustedOnPhone = receiveMobileProjects && theirs.trusted === true && theirs.trustedFromMobile === true && !trustChangedHere
       final = view({ ...merged, trusted: (now.trusted || trustedOnPhone) && !revoke })
     } else if (now) {
       // 节点表里没有的继续留在本机，目录也没了才去掉。
@@ -278,7 +281,7 @@ export function reconcileProjects(input: ReconcileInput): ReconcileResult {
       else final = now
     } else if (theirs && !deletedMeanwhile) {
       // 手机在这个节点确认过新增，所属电脑接收同一条记录和信任选择。
-      if (owner && ((theirs.addedFromMobile && (!entry?.addedFromMobile || entry.gone)) ||
+      if (receiveMobileProjects && ((theirs.addedFromMobile && (!entry?.addedFromMobile || entry.gone)) ||
           (theirs.trustedFromMobile && (!entry?.trustedFromMobile || entry.gone)))) final = theirs
       else if (adopt.has(key)) final = view({ ...theirs, trusted: false, hidden: false })
       else if (!entry && addNew) final = view({ ...theirs, trusted: false })
@@ -292,7 +295,7 @@ export function reconcileProjects(input: ReconcileInput): ReconcileResult {
       }
     } else {
       // 直连也能接收手机确认的信任。记住两端已一致，避免下次同步覆盖电脑刚撤销的信任。
-      const receivedMobileTrust = owner && theirs.trustedFromMobile && final?.trusted
+      const receivedMobileTrust = receiveMobileProjects && theirs.trustedFromMobile && final?.trusted
       snapshot.push({
         ...theirs,
         // 机器自己的电脑在同步期间移除的，下一轮还要告诉节点，先不算「移除过」。

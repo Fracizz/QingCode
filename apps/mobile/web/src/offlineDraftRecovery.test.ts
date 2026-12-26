@@ -71,6 +71,32 @@ it('在线新建时准备通道与写草稿并行，保存后不等握手即可�
   }
 })
 
+it.each(['claude', 'codex'] as const)('%s 重新打开旧草稿沿用当前项目信任，撤销后不能再提权', async (agent) => {
+  const { state, workspace, advance, close } = await setup()
+  const { selectedLocalDraftProjectTrusted } = await import('./store/chatState')
+  const withTrust = (trusted: boolean) => {
+    const project = { ...workspace.project, trusted }
+    return { project, projects: [project], threads: [] }
+  }
+  try {
+    for (const original of [false, true]) {
+      await expect(advance(state().openLocalDraft(agent, withTrust(original)))).resolves.toBe(true)
+      const id = state().selectedLocalDraftId!
+      state().setDraftText('保留未发送的内容')
+      state().goBack()
+      expect(state().openSavedLocalDraft(id, withTrust(!original))).toBe(true)
+      expect(state().draftText).toBe('保留未发送的内容')
+      expect(selectedLocalDraftProjectTrusted(state())).toBe(!original)
+      state().setAccessMode('auto')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(state().localDrafts[id]?.access).toBe(original ? undefined : 'auto')
+      state().goBack()
+    }
+  } finally {
+    await close()
+  }
+})
+
 it('发送途中返回工作台，会话建好后立即列出，不等目标机的列表', async () => {
   const { gateway, state, useApp, workspace, advance, close } = await setup()
   const { startWorkspaceObserver, useWorkspace } = await import('./workspace')

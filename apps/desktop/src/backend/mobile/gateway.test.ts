@@ -351,6 +351,23 @@ describe('手机网关纯逻辑', () => {
     expect(checkRpcWhitelist('server.req', { targetId, method: 'fs.temp.htmlPreview' })).toMatchObject({ ok: false })
   })
 
+  it('临时 CSS 只随 HTML 预览请求转发，手机不能直接调用目标机的受限接口', async () => {
+    const targetId = 'win'
+    const path = 'C:/Temp/styles/main.css'
+    const htmlPath = 'C:/Temp/page.html'
+    const invoke = vi.fn(async (method: string) => method === 'projects.list' ? [] : { content: 'p{}' })
+    await expect(mobileProjectPreview(invoke, { targetId, params: { path, htmlPath, encoding: 'utf8', root: '/' } }))
+      .resolves.toMatchObject({ path, content: 'p{}' })
+    expect(invoke).toHaveBeenLastCalledWith('server.req', {
+      targetId, method: 'fs.temp.stylePreview', params: { path, htmlPath },
+    })
+    for (const params of [{ path, encoding: 'utf8' }, { path, htmlPath, encoding: 'base64' },
+      { path: 'C:/Temp/secret.txt', htmlPath, encoding: 'utf8' }]) {
+      await expect(mobileProjectPreview(invoke, { targetId, params })).rejects.toMatchObject({ code: 'forbidden' })
+    }
+    expect(checkRpcWhitelist('server.req', { targetId, method: 'fs.temp.stylePreview' })).toMatchObject({ ok: false })
+  })
+
   it('严格限制 RPC 白名单与 Bearer token', () => {
     expect(checkRpcWhitelist('targets.list', {}).ok).toBe(true)
     expect(checkRpcWhitelist('server.req', { method: 'codex.open' }).ok).toBe(true)

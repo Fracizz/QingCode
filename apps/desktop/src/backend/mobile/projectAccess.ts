@@ -160,6 +160,11 @@ export async function mobileProjectPreview(
   const scope = project ?? (params.encoding === 'base64' ? undefined : skillScope(requested))
   const request = (method: string, params: RecordValue) => invoke('server.req', { targetId, method, params })
   if (!scope) {
+    if (/\.css$/i.test(requested) && params.encoding === 'utf8' && typeof params.htmlPath === 'string' &&
+        isHtmlPath(params.htmlPath) && params.offset === undefined) {
+      const result = await request('fs.temp.stylePreview', { path: requested, htmlPath: params.htmlPath })
+      return isRecord(result) ? { ...result, path: requested } : result
+    }
     const html = isHtmlPath(requested) && (params.encoding === undefined || params.encoding === 'utf8')
     // 手机的看图页本来就用 base64 请求整张图，旧客户端也能通过这条路径打开。
     const image = params.encoding === 'base64' && (params.offset === undefined || params.offset === 0) &&

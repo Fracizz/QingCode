@@ -208,7 +208,7 @@ describe('项目三方合并', () => {
     expect(existing.table[0]?.trusted).toBe(true)
   })
 
-  it('所属电脑补同步旧快照中已确认的信任，节点撤销和其他电脑仍按各自状态处理', () => {
+  it('多电脑账户也能经 SSH 补写旧快照中的信任，直连不能写入，节点撤销仍优先', () => {
     const desktop = [local('/old', { trusted: true })]
     const node = [remote('/old')]
     const stale = [{ ...node[0]!, localTrusted: true }]
@@ -216,7 +216,12 @@ describe('项目三方合并', () => {
     const repaired = round(desktop, node, stale)
     expect(repaired.table[0]?.trusted).toBe(true)
     expect(round(repaired.projects, node, repaired.snapshot).projects[0]?.trusted).toBe(false)
-    expect(round(desktop, node, stale, true, { owner: false }).table[0]?.trusted).toBe(false)
+    const shared = { owner: false }
+    expect(round(desktop, node, stale, false, shared).ops).toEqual([])
+    const ssh = round(desktop, node, stale, true, shared)
+    expect(ssh.table[0]?.trusted).toBe(true)
+    expect(round(ssh.projects, ssh.table, ssh.snapshot, true, shared).ops).toEqual([])
+    expect(round(ssh.projects, node, ssh.snapshot, true, shared).projects[0]?.trusted).toBe(false)
   })
 
   it('既有项目在手机确认信任后更新所属电脑，电脑可再次撤销', () => {

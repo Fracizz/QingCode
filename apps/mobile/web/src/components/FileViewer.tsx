@@ -2,7 +2,7 @@ import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from './MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
 import { fenceFrontMatter, isHtmlPath, isMarkdownPath, markCallouts, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
-import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
+import { prepareHtmlPreview, prepareLocalHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye, Link2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -30,9 +30,47 @@ const DIFF_CLASS: Record<DiffRow['kind'], string> = {
   context: '',
 }
 
-function HtmlPreview({ content, title }: { content: string; title: string }) {
-  const { document: srcDoc, scriptsRemoved } = useMemo(() => prepareHtmlPreview(content), [content])
+function HtmlPreview({ content, title, desktopId, targetId, path }: {
+  content: string; title: string; desktopId: string | null; targetId: string; path: string
+}) {
+  const source = useMemo(() => ({ desktopId, targetId, path, content }), [desktopId, targetId, path, content])
+  const [loaded, setLoaded] = useState<{
+    source: typeof source; preview: Awaited<ReturnType<typeof prepareLocalHtmlPreview>>; loading?: boolean
+  } | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    // 弱网下先展示可读的正文。快速加载时只解析一次，避免 iframe 闪烁。
+    const timer = setTimeout(() => {
+      setLoaded({ source, preview: { ...prepareHtmlPreview(source.content), incomplete: false }, loading: true })
+    }, 800)
+    prepareLocalHtmlPreview(source.content, source.path, async (path, kind) => {
+      const connection = projectConnection(source.desktopId)
+      if (!connection) return null
+      const params = kind === 'image'
+        ? { path, encoding: 'base64' as const, length: 5 * 1024 * 1024 }
+        : { path, encoding: 'utf8' as const, length: 512 * 1024, htmlPath: source.path }
+      const file = parseFsRead(await serverRpc(connection, {
+        targetId: source.targetId, method: 'fs.read', params,
+      }), path)
+      if (!file || file.truncated || file.offset !== 0 || file.encoding !== params.encoding || file.size > params.length) return null
+      if (kind === 'style') return file.binary ? null : file.content
+      return /^[a-z0-9+/]+={0,2}$/i.test(file.content) ? file.content : null
+    }, signal).then((preview) => {
+      if (!signal.aborted) setLoaded({ source, preview })
+    }).catch(() => {
+      if (!signal.aborted) setLoaded({ source, preview: { ...prepareHtmlPreview(source.content), incomplete: true } })
+    }).finally(() => clearTimeout(timer))
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [source])
+  if (loaded?.source !== source) return <Loading />
+  const { document: srcDoc, scriptsRemoved, incomplete } = loaded.preview
   return <>
+    {loaded.loading && <Loading text={t('正在加载本地图片和样式…')} />}
+    {incomplete && <Note message={t('部分本地图片或样式未能加载')} tone="warn" />}
     {/* 手机没有网页预览运行入口，只说明脚本内容为何缺失。 */}
     {scriptsRemoved && <Note message={t('页面脚本已停用，交互和脚本生成的内容不会显示。需要交互时在电脑版的网页预览中运行。')} />}
     <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
@@ -318,7 +356,8 @@ export function FileViewer() {
             {kind === 'text' && isHtmlPath(viewer.path) && file.size > MAX_HTML_PREVIEW_BYTES && (
               <Note message={t('文件超过 10 MiB，无法预览 HTML，已显示源码')} />
             )}
-            {htmlPreview && <HtmlPreview content={file.content} title={title} />}
+            {htmlPreview && <HtmlPreview content={file.content} title={title} desktopId={desktopId}
+              targetId={viewer.targetId} path={viewer.path} />}
             {kind === 'text' && !preview && <TextView content={file.content} line={viewer.line} />}
             {kind === 'text' && file.truncated && (
               <div className="mt-3 flex items-center gap-2">

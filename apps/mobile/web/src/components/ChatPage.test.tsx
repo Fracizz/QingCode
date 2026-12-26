@@ -663,6 +663,7 @@ it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档',
 it('Claude 新对话草稿按当前项目信任判断是否允许进入计划模式', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
   const initial = useApp.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -683,7 +684,8 @@ it('Claude 新对话草稿按当前项目信任判断是否允许进入计划模
       useApp.setState({
         page: 'chat', activeId: 'desktop', connections: [{ id: 'desktop', name: '电脑', host: 'local', port: 38500,
           fp: 'test', desktopName: '电脑', createdAt: 0 }],
-        projects: [project], selectedProjectId: project.id, selectedAgent: agent, selectedTargetId: 'local',
+        agentSettings: parseMobileAgents({ projectTrustOnEdit: true }),
+        projects: [draft.project], selectedProjectId: project.id, selectedAgent: agent, selectedTargetId: 'local',
         selectedThreadId: null, selectedLocalDraftId: 'draft', localDrafts: { draft }, eventsConnected: true,
         sessions: { [session.key]: session }, draftText: '', setAccessMode,
         setDraftText: (draftText) => useApp.setState({ draftText }),
@@ -699,9 +701,18 @@ it('Claude 新对话草稿按当前项目信任判断是否允许进入计划模
       })
       await act(() => host.querySelector<HTMLButtonElement>('.qn-send-button')!.click())
     }
+    const shield = () => host.querySelector<HTMLButtonElement>('.qn-access-chip')!
+    await act(() => shield().click())
+    expect(host.querySelector('dialog')?.textContent).toContain('信任此项目？')
+    expect(host.querySelector('dialog')?.textContent).toContain(project.path)
+    await act(() => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '取消')!.click())
     await submitPlan()
     expect(setAccessMode).not.toHaveBeenCalled()
     await act(() => useApp.setState({ projects: [{ ...project, trusted: true }] }))
+    await act(() => shield().click())
+    await act(() => host.querySelector<HTMLButtonElement>('dialog button[aria-label="请求批准"]')!.click())
+    expect(setAccessMode).toHaveBeenCalledTimes(1)
+    setAccessMode.mockClear()
     await submitPlan()
     expect(setAccessMode).toHaveBeenCalledExactlyOnceWith('plan')
     expect(input.value).toBe('保留任务')
@@ -713,8 +724,16 @@ it('Claude 新对话草稿按当前项目信任判断是否允许进入计划模
     setAccessMode.mockClear()
     await submitPlan()
     expect(setAccessMode).not.toHaveBeenCalled()
+    await act(() => shield().click())
+    expect(host.querySelector('dialog')?.textContent).toContain('信任此项目？')
+    await act(() => useApp.setState({ projects: [{ ...project, path: '/different', trusted: false }] }))
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(shield().disabled).toBe(true)
+    await act(() => useApp.setState({ projects: [{ ...project, trusted: false }] }))
+    expect(host.querySelector('dialog')).toBeNull()
   } finally {
     await act(() => root.unmount())
+    restoreDialogs()
     host.remove()
     rpc.dispose()
     transport.dispose()

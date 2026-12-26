@@ -95,6 +95,10 @@ export class ProjectSync {
     const owner = core.ownsProjects(account, targetId)
     // SSH 目标使用直连加速时，权限管理仍可经 SSH 主连接提交。
     const acceptsTrust = origin !== 'direct'
+    // 独立 SSH 节点在多电脑账户里没有列表所有者。用本机登记记录识别接收手机操作的电脑。
+    const node = core.member(account, memberId)
+    const receiveMobileProjects = acceptsTrust && node?.kind === 'node' && !node.desktopId &&
+      !!account.state.devices[memberId] && (typeof node.nameSource !== 'object' || node.nameSource.sshDesktopId === account.keys.member.id)
     await this.guard()
     const state = await core.store.readState()
     const saved = state.snapshots[targetId]
@@ -140,7 +144,8 @@ export class ProjectSync {
       const current = await readProjects(userData)
       const result = reconcileProjects({
         targetId, projects: current, planned, base, remote: applied.projects, acceptsTrust, owner, missing, adopt,
-        // 本机仍接收手机添加的项目，其他设备只更新已有项目和待选列表。
+        receiveMobileProjects,
+        // 除手机明确登记外，其他设备只更新已有项目和待选列表。
         addNew: targetId === 'local',
         createId: createProjectId,
       })

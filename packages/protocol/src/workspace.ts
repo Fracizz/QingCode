@@ -39,6 +39,8 @@ export type FsReadParams = {
   encoding?: 'utf8' | 'base64'
   /** 仅手机网关使用：文件不存在时到同一仓库的其他工作区查找，结果的 path 为实际路径 */
   searchWorktrees?: boolean
+  /** 仅手机网关使用：读取临时样式表时一并校验所属的 HTML 文件 */
+  htmlPath?: string
 }
 
 export type FsReadResult = {
@@ -241,6 +243,7 @@ export interface WorkspaceMethods {
   'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   'fs.temp.imagePreview': { params: { path: string }; result: FsReadResult }
   'fs.temp.htmlPreview': { params: Pick<FsReadParams, 'path' | 'offset' | 'length'>; result: FsReadResult }
+  'fs.temp.stylePreview': { params: { path: string; htmlPath: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
   /** 扫描父目录下的 Git 仓库，供添加项目组时选择；不跟随符号链接，进入仓库后不再向下 */

@@ -259,6 +259,23 @@ export async function previewTempHtml(params: Record<string, unknown>): Promise<
   })
 }
 
+export async function previewTempStyle(params: Record<string, unknown>): Promise<FsReadResult> {
+  const requested = nativeAgentCwd(requireAbsolutePath(params.path))
+  const html = nativeAgentCwd(requireAbsolutePath(params.htmlPath, 'htmlPath'))
+  const denied = '无法访问此路径'
+  if (!/\.html?$/i.test(html) || !/\.css$/i.test(requested) || !inside(path.dirname(html), requested)) {
+    throw new WorkspaceError('permission', denied)
+  }
+  // 两个文件都走临时文件的归属和链接检查，不能由调用方指定一个任意目录作为根。
+  return withTempFile(html, denied, async (_handle, _stat, document) =>
+    withTempFile(requested, denied, (handle, stat, actual) => {
+      if (!/\.html?$/i.test(document) || !/\.css$/i.test(actual) || !inside(path.dirname(document), actual)) {
+        throw new WorkspaceError('permission', denied)
+      }
+      return previewOpenFile(handle, stat, parseReadParams({ path: requested, encoding: 'utf8', length: 512 * 1024 }))
+    }))
+}
+
 function withTempFile<T>(
   requested: string, denied: string, read: (handle: FileHandle, stat: Stats, actual: string) => Promise<T>,
 ): Promise<T> {

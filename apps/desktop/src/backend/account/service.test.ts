@@ -468,6 +468,39 @@ describe('账户服务', () => {
     expect(await desktop.projects(targetId)).toMatchObject([{ id: before!.id, trusted: true }])
   })
 
+  it('多电脑账户中，手机在独立 SSH 节点新增和信任项目只同步到登记电脑，撤销仍能经 SSH 写回', async () => {
+    const { world, desktop, laptop } = await joined()
+    const server = world.machine('WinDev')
+    const targetId = 'ssh-1'
+    await desktop.ssh(targetId, server)
+    await desktop.service.addMachine(targetId)
+    await desktop.service.idle()
+    await laptop.service.refresh()
+    await laptop.ssh(targetId, server)
+    desktop.accelerated.add(targetId)
+    const notify = async () => {
+      for (const client of [desktop, laptop]) {
+        client.router.emit('server.evt', { targetId, name: 'node.projects.changed', payload: {} })
+        await client.service.idle()
+      }
+    }
+    const path = 'D:\\code\\X-Net'
+    server.projects = [{ id: 'phone', path, name: 'X-Net', trusted: false, addedFromMobile: true, lastOpenedAt: 1 }]
+    await notify()
+    const [saved] = await desktop.projects(targetId)
+    expect(saved).toMatchObject({ path, trusted: false })
+    expect(await laptop.projects(targetId)).toEqual([])
+    await laptop.addProject(targetId, path, false)
+    server.projects[0] = { ...server.projects[0]!, trusted: true, trustedFromMobile: true }
+    await notify()
+    expect(await desktop.projects(targetId)).toMatchObject([{ id: saved!.id, trusted: true }])
+    expect(await laptop.projects(targetId)).toMatchObject([{ path, trusted: false }])
+    await desktop.addProject(targetId, path, false)
+    expect(server.projects).toMatchObject([{ id: 'phone', trusted: false }])
+    await notify()
+    expect(await desktop.projects(targetId)).toMatchObject([{ id: saved!.id, trusted: false }])
+  })
+
   it('SSH 加入前后同名，连接改名同步到手机名单，手动设备名优先且重启后保留', async () => {
     const { world, desktop } = await office()
     const server = world.machine('localhost')

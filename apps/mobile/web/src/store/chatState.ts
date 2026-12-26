@@ -3,7 +3,7 @@ import { accessPreferenceKey, accessSelectionOf, type AccessAddress, type Access
 import { sessionKey } from '../agents'
 import { prefsFor, type ModelPrefs } from '../models'
 import type { QueuedSend, MobileTurnAccess } from '../queuedSends'
-import type { AgentKind, Connection } from '../types'
+import type { AgentKind, Connection, Project } from '../types'
 import type { AppState } from '../store'
 
 export type SendAddress = AccessAddress
@@ -70,13 +70,17 @@ export function chatPathUntrusted(state: AppState, address = selectedSendAddress
     .map((item) => item.path), cwd)
 }
 
+export function sameDraftProject(saved: Project, current: Project): boolean {
+  return saved.targetId === current.targetId && saved.id === current.id && projectPathKey(saved.path) === projectPathKey(current.path)
+}
+
 export function selectedLocalDraftProjectTrusted(state: AppState): boolean {
   const draft = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
   if (!draft || draft.desktopId !== state.activeId) return false
-  const { targetId, id, path } = draft.project
+  const { targetId, path } = draft.project
   const projects = state.projects.filter((item) => item.targetId === targetId)
-  const current = projects.find((item) => item.id === id && projectPathKey(item.path) === projectPathKey(path))
-  return (current?.trusted ?? draft.project.trusted) === true &&
+  const current = projects.find((item) => sameDraftProject(draft.project, item))
+  return current?.trusted === true &&
     !isPathUntrusted(projects.filter((item) => item.trusted === false).map((item) => item.path), path)
 }
 

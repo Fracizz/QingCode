@@ -105,7 +105,7 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
   )
 }
 
-function ConfirmProjectChange({ desktopId, project, action, onClose }: {
+export function ConfirmProjectChange({ desktopId, project, action, onClose }: {
   desktopId: string; project: Project; action: MobileProjectAction; onClose: () => void
 }) {
   const [busy, setBusy] = useState(false)

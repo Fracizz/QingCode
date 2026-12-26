@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContext } from '../registry'
-import { cancelProjectSearch, listProjectFiles, previewProjectFile, previewTempHtml, previewTempImage, readProjectFile, searchProjectFiles } from './projectFiles'
+import { cancelProjectSearch, listProjectFiles, previewProjectFile, previewTempHtml, previewTempImage, previewTempStyle, readProjectFile, searchProjectFiles } from './projectFiles'
 
 const temp: string[] = []
 afterEach(async () => {
@@ -158,6 +158,25 @@ describe('项目只读文件', () => {
     await expect(previewTempHtml({ path: join(directory, 'alias', 'compare.html') })).rejects.toMatchObject({ code: 'permission' })
     await link(report, join(root, 'hard-link.html'))
     await expect(previewTempHtml({ path: report })).rejects.toMatchObject({ code: 'permission' })
+  })
+
+  it('临时 CSS 要求已有 HTML，样式表限于所在目录及子目录，两个文件均拒绝链接', async () => {
+    const { directory, root } = await fixture()
+    const htmlPath = join(root, 'page.html')
+    const path = join(root, 'src', 'main.css')
+    await writeFile(path, 'p { color: green }')
+    await expect(previewTempStyle({ path, htmlPath })).rejects.toMatchObject({ code: 'not_found' })
+    await writeFile(htmlPath, '<link rel="stylesheet" href="src/main.css">')
+    await expect(previewTempStyle({ path, htmlPath })).resolves.toMatchObject({
+      encoding: 'utf8', content: 'p { color: green }', truncated: false,
+    })
+    for (const denied of [join(directory, 'other.css'), join(root, 'src', 'Demo.ts')]) {
+      await expect(previewTempStyle({ path: denied, htmlPath })).rejects.toMatchObject({ code: 'permission' })
+    }
+    await symlink(join(root, 'src'), join(root, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(previewTempStyle({ path: join(root, 'alias', 'main.css'), htmlPath })).rejects.toMatchObject({ code: 'permission' })
+    await link(htmlPath, join(root, 'alias.html'))
+    await expect(previewTempStyle({ path, htmlPath })).rejects.toMatchObject({ code: 'permission' })
   })
 
   it.runIf(process.platform === 'win32')('接受旧版 SFTP 形式的 Windows 项目根', async () => {

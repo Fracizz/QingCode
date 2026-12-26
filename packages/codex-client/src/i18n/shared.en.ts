@@ -387,6 +387,8 @@ export default {
   'HTML 预览': 'HTML preview',
   '文件超过 10 MiB，无法预览 HTML，已显示源码': 'This file exceeds the 10 MiB HTML preview limit. Showing source instead.',
   '读取期间文件发生变化或内容不完整，请重新打开': 'The file changed or was incomplete during loading. Reopen it to try again.',
+  '正在加载本地图片和样式…': 'Loading local images and styles…',
+  '部分本地图片或样式未能加载': 'Some local images or styles could not be loaded',
   '页面脚本已停用，交互和脚本生成的内容不会显示': 'Page scripts are disabled. Interactions and script-generated content are not shown',
   '页面脚本已停用，交互和脚本生成的内容不会显示。需要交互时在电脑版的网页预览中运行。': 'Page scripts are disabled. Interactions and script-generated content are not shown. To interact, run it in the web preview on desktop.',
   '发行版下载': 'Release downloads',

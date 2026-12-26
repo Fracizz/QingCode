@@ -25,7 +25,7 @@ import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
-import { activeConnection, selectedLocalDraftProjectTrusted, selectedSendAddress, sendKey } from '../store/chatState'
+import { activeConnection, sameDraftProject, selectedLocalDraftProjectTrusted, selectedSendAddress, sendKey } from '../store/chatState'
 import { chatTimeline, isChatVisible, replyProgressLabel } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
@@ -46,7 +46,7 @@ import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
 import { PendingApprovals } from './PendingApprovals'
 import { RunStrip } from './RunStrip'
-import { DownloadConfirm, ProjectTools, type ProjectToolAction } from './ProjectTools'
+import { ConfirmProjectChange, DownloadConfirm, ProjectTools, type ProjectToolAction } from './ProjectTools'
 import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
@@ -363,6 +363,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const reconnectPull = usePullToRefresh(scrollRef, { disabled: !activeId || !!needsRepair, connection: 'reconnect' })
 
   const project = projects.find((item) => item.id === selectedProjectId)
+  const canTrustProject = agentSettings?.projectTrustOnEdit && project?.trusted === false &&
+    project.targetId === selectedTargetId && (!localDraft || sameDraftProject(localDraft.project, project))
   // 会话仍在 Agent 终端里运行时对话只读，输入转到终端；终端因空闲休眠结束时「在终端中继续」按原会话续接。
   useProjectTerminalSync(project)
   const terminalLink = useTerminalThreadLink(activeId, project?.targetId, project?.id, selectedAgent, selectedThreadId)
@@ -854,6 +856,9 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                   effectiveMode={localDraft ? (accessSelection === 'inherit' ? inheritedAccessMode ?? 'default' : accessSelection) : nextAccessMode}
                   inheritedMode={inheritedAccessMode}
                   supported={session?.accessSupported === true}
+                  renderTrustDialog={canTrustProject && activeId
+                    ? (onClose) => <ConfirmProjectChange desktopId={activeId} project={project} action="trust" onClose={onClose} />
+                    : undefined}
                   // 运行中也可修改：手机网关在每轮发送时读取访问模式，当前这一轮不受影响。
                   untrusted={untrusted || (!!localDraft && !localDraftTrusted)} disabled={!eventsConnected || !session?.opened || sending || compacting || !!localDraft?.pending}
                   deferred={running}
