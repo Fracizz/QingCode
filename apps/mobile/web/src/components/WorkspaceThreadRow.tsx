@@ -1,7 +1,7 @@
 import { prepareHistory } from '../historyPreload'
 import { LaterPicker } from '../../../../desktop/src/renderer/src/components/LaterPicker'
 import { serverRpc as threadRequest } from '../client'
-import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
+import { laterAt, threadTools, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
 import { Clock, Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
 import { useSyncExternalStore, useLayoutEffect, useRef, useState } from 'react'
 import { closeThreadTerminal, useSeenTerminals, useTerminalThreadExited, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
@@ -16,7 +16,7 @@ import { toast } from '../toast'
 import type { Project } from '../types'
 import {
   changeThreadPreference, recentThreadStatus, renameCachedThread, threadPreferenceKey,
-  threadPreviewLine, useWorkspace, useWorkspacePreferences, type WorkspaceThread,
+  threadPreviewLine, useWorkspace, useWorkspacePreferences, workspaceToolsKey, type WorkspaceThread,
 } from '../workspace'
 import { useSwipeAction } from './useSwipeAction'
 import { PullDetails } from './PullDetails'
@@ -163,7 +163,8 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   /** 待确认关闭的终端；确认期间换了终端时由关闭前的核对拦下。 */
   const [confirmClose, setConfirmClose] = useState<{ desktopId: string; termId: string } | null>(null)
   const [archiveError, setArchiveError] = useState<string | null>(null)
-  const scope = toolsKey(desktopId, thread.targetId)
+  const connection = useApp((s) => s.connections.find(({ id }) => id === desktopId))
+  const scope = workspaceToolsKey(connection, thread.targetId)
   const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
   const at = laterAt(tools, thread)
   const [pickingLater, setPickingLater] = useState(false)

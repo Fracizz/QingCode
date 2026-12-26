@@ -94,6 +94,15 @@
   content: "";
 }
 
+/* 目录选择等面板只在顶部拖动条的触控区域接管手势。 */
+.qn-dialog-panel[data-drag-handle-only] { position: relative; }
+.qn-dialog-drag-handle {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 22px;
+  touch-action: none;
+}
+
 .qn-viewer { animation: qn-push-in var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
 .qn-viewer[data-image] { animation: qn-fade var(--qn-motion-short) var(--qn-ease-out) backwards; }
 

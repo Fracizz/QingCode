@@ -569,7 +569,7 @@ it.each(['codex', 'claude', 'pi'] as const)('手机版 %s 从对话菜单预览�
     })
     expect(host.querySelector('.qn-chat-header button[aria-label="预览开发服务"]')).toBeNull()
     expect(await openMenu('QingCode 的项目工具')).toEqual([
-      '置顶（仅此手机）', '浏览项目文件', '预览开发服务', '打开项目终端', '已归档对话', ...conversationActions,
+      '复制项目路径', '置顶（仅此手机）', '浏览项目文件', '预览开发服务', '打开项目终端', '已归档对话', ...conversationActions,
     ])
     const previewAction = [...host.querySelectorAll<HTMLButtonElement>('dialog .qn-sheet-action')]
       .find((button) => button.textContent === '预览开发服务')!

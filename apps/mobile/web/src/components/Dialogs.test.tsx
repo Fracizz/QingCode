@@ -3,10 +3,12 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getGateway } from '../client'
+import * as clipboard from '../clipboard'
 import { useApp } from '../store'
 import { useWorkspace } from '../workspace'
 import { WorkspaceHome } from './WorkspaceHome'
 import { DirectoryDialog } from './Dialogs'
+import { ProjectTools } from './ProjectTools'
 
 const original = useApp.getState()
 const workspace = useWorkspace.getState()
@@ -27,6 +29,7 @@ afterEach(async () => {
   useApp.setState(original, true)
   useWorkspace.setState(workspace, true)
   vi.restoreAllMocks()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -74,6 +77,49 @@ const demo = { id: 'demo', targetId: 'ssh', path: '/work/demo', name: 'Demo', la
 const click = (text: string) => act(async () => [...document.querySelectorAll('button')]
   .find((button) => button.textContent?.trim() === text)!.click())
 const byLabel = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+
+it('在目录列表上下滑动不收起弹层，只有下拉顶部拖动条才关闭', async () => {
+  vi.useFakeTimers()
+  useApp.setState({ directory: {
+    targetId: 'ssh', path: 'D:\\', parent: null, drives: ['C:\\', 'D:\\'], selected: ['D:\\Code'],
+    loading: false, error: null, saving: false, entries: [{ name: 'Code', kind: 'dir' }],
+  } })
+  await act(() => root.render(<DirectoryDialog />))
+  const panel = host.querySelector<HTMLDivElement>('.qn-dialog-panel')!
+  const row = byLabel('勾选 Code')!
+  const handle = panel.querySelector('.qn-dialog-drag-handle')!
+  const touch = (node: Element, type: 'touchstart' | 'touchmove' | 'touchend', clientY: number) => {
+    node.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { touches: type === 'touchend' ? [] : [{ clientX: 40, clientY }] }))
+  }
+  for (const [start, end] of [[350, 220], [220, 350]] as const) {
+    await act(() => {
+      touch(row, 'touchstart', start)
+      touch(row, 'touchmove', end)
+      expect(panel.style.transform).toBe('')
+      touch(row, 'touchend', end)
+      vi.advanceTimersByTime(200)
+    })
+    expect(useApp.getState().directory?.selected).toEqual(['D:\\Code'])
+  }
+  await act(() => {
+    touch(handle, 'touchstart', 150)
+    touch(handle, 'touchmove', 280)
+    expect(panel.style.transform).toBe('translateY(130px)')
+    touch(handle, 'touchend', 280)
+    vi.advanceTimersByTime(200)
+  })
+  expect(useApp.getState().directory).toBeNull()
+})
+
+it.each([['/D:/code/X-Net', 'D:\\code\\X-Net'], ['/home/dev/X-Net', '/home/dev/X-Net']])('项目菜单将 %s 复制为目标机绝对路径', async (path, absolute) => {
+  const copy = vi.spyOn(clipboard, 'copyWithFeedback').mockResolvedValue(true)
+  await act(() => root.render(<ProjectTools project={{ ...demo, path }} compact />))
+  await act(() => byLabel('Demo 的项目工具')!.click())
+  const action = [...host.querySelectorAll('dialog button')].find((button) => button.textContent === '复制项目路径')
+  await click('复制项目路径')
+  expect(copy).toHaveBeenCalledExactlyOnceWith(absolute, expect.objectContaining({ from: action }))
+  expect(host.querySelector('dialog')).toBeNull()
+})
 
 async function renderProjects() {
   useApp.setState({

@@ -295,7 +295,7 @@ export function WorkspaceHome() {
   const allowCached = !repairReason && (!connected || !targets.length)
   const knownTargets = targets.length ? targets : cachedTargets
   const displayTargets = useMemo(() => knownTargets.filter((target) => !isTargetDisabled(target)), [knownTargets])
-  const searchTargets = useSearchTargets(displayTargets)
+  const searchTargets = useSearchTargets()
   const contentEnabled = isSessions && searchTargets.some((target) => target.supported)
   const searchingContent = contentEnabled && content
   const selectedProjectTarget = displayTargets.find((target) => target.id === projectTargetId)
@@ -303,6 +303,7 @@ export function WorkspaceHome() {
   const projects = useMemo(() => repairReason ? emptyProjects
     : excludeDisabledTargets(filterWorkspaceTargets(projectList?.items ?? emptyProjects, targets), knownTargets),
   [projectList?.items, repairReason, targets, knownTargets])
+  const loadingProjects = projectList?.loading && projects.length === 0
   const projectGroups = useMemo(() => {
     const matched = filterProjects(projects, displayTargets, query, activeProjectTarget)
     const byTarget = new Map<string, Target | undefined>(displayTargets.map((target) => [target.id, target]))
@@ -415,7 +416,7 @@ export function WorkspaceHome() {
       {connected && projectList?.error && !repairReason && (
         <Note message={t('读取项目失败，请检查电脑和网络。')} tone="error" actionLabel={t('重试')} onAction={() => void refresh()} />
       )}
-      {projectList?.loading && projects.length === 0 ? <Loading text={t('正在读取项目…')} /> : (
+      {loadingProjects && !contentEnabled ? <Loading text={t('正在读取项目…')} /> : (
         <>
           {/* 新建会话从各项目分组标题的 + 进入，顶部不再放全局入口。 */}
           <div className="qn-workspace-tools">
@@ -430,7 +431,7 @@ export function WorkspaceHome() {
                 <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
               </button>}
             </div>}
-            {isSessions && !showContentResults && <div className="qn-list-label qn-session-toolbar">
+            {isSessions && !loadingProjects && !showContentResults && <div className="qn-list-label qn-session-toolbar">
               <ThreadListToggle label={threadFilter ? threadFilterLabel(threadFilter) : t('全部对话')} count={threadCount} expanded={threadListExpanded}
                 controls={threadListId} onToggle={toggleThreadList} />
               {desktopId && <button type="button" className="qn-workspace-sort" aria-label={sortActionLabel} aria-pressed={sortByRecentUpdate} onClick={() => {
@@ -451,7 +452,7 @@ export function WorkspaceHome() {
             </div>}
           </div>
           {/* 搜索和筛选时让结果排在最前。收起对话列表后仍显示。 */}
-          {isSessions && !narrowed && <AttentionCard key={desktopId} />}
+          {isSessions && !loadingProjects && !narrowed && <AttentionCard key={desktopId} />}
           <div id={isSessions ? threadListId : undefined} className={isSessions && !threadListExpanded ? 'hidden' : 'contents'}>
             {!isSessions && (
               <>
@@ -464,7 +465,7 @@ export function WorkspaceHome() {
                 )}
               </>
             )}
-            {showContentResults ? <ThreadContentResults key={desktopId} desktopId={desktopId} query={query.trim()}
+            {loadingProjects ? <Loading text={t('正在读取项目…')} /> : showContentResults ? <ThreadContentResults key={desktopId} desktopId={desktopId} query={query.trim()}
               targets={searchTargets} projects={projects} threads={visibleThreads} /> : isSessions ? (
               groups.length ? (
                 // 长按项目标题拖动整个分组；拖动期间收起会话，方便跨多个项目移动。

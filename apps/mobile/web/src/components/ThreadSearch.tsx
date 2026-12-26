@@ -1,22 +1,24 @@
-import { t, threadTools, toolsKey } from '@qn/codex-client'
+import { isTargetDisabled, t, threadTools } from '@qn/codex-client'
 import { Check, CircleAlert, CircleCheck, CirclePlay, Layers, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { ContentResults } from '../../../../desktop/src/renderer/src/components/ContentResults'
 import { serverRpc } from '../client'
+import { useDisplayTargets } from '../devices'
 import { useApp } from '../store'
 import { useThreadFilters, type ThreadFilter } from '../threadFilter'
-import type { Project, Target } from '../types'
-import { openWorkspaceThread, useWorkspacePreferences, workspaceThreadKey, type WorkspaceThread } from '../workspace'
+import type { Project } from '../types'
+import { openWorkspaceThread, useWorkspacePreferences, workspaceThreadKey, workspaceToolsKey, type WorkspaceThread } from '../workspace'
 import { preferenceKey } from '../workspaceModel'
 import { Dialog } from './ui'
 
-export function useSearchTargets(targets: Target[]) {
-  const desktopId = useApp((s) => s.activeId)
-  const connected = useApp((s) => s.eventsConnected)
+export function useSearchTargets() {
+  const targets = useDisplayTargets('available')
+  const connection = useApp((s) => s.connections.find(({ id }) => id === s.activeId))
+  const connected = useApp((s) => s.eventsConnected && s.targets.length > 0)
   const states = useApp((s) => s.targetStates)
   const tools = useSyncExternalStore(threadTools.subscribe, threadTools.get)
-  return targets.map(({ id, name }) => ({
-    id, name, ready: connected && states[id]?.state === 'ready', supported: !!tools[toolsKey(desktopId, id)]?.search,
+  return targets.filter((target) => !isTargetDisabled(target)).map(({ id, name }) => ({
+    id, name, ready: connected && states[id]?.state === 'ready', supported: !!tools[workspaceToolsKey(connection, id)]?.search,
   }))
 }
 

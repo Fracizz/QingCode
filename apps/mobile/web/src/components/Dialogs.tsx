@@ -64,7 +64,7 @@ export function DirectoryDialog() {
   if (!directory) return null
 
   return (
-    <Dialog title={targetName ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')} onClose={close}>
+    <Dialog title={targetName ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')} onClose={close} dragHandleOnly>
       <div className="qn-mono mb-2 break-all qn-surface p-2 text-[11px]">
         {directory.path || t('（正在读取主目录…）')}
       </div>
@@ -92,7 +92,7 @@ export function DirectoryDialog() {
       {directory.loading ? (
         <Loading text={t('读取目录…')} />
       ) : (
-        <div className="qn-scroll mb-3 max-h-[45vh] overflow-y-auto">
+        <div className="qn-scroll mb-3 max-h-[45vh] overflow-y-auto overscroll-y-contain">
           {directory.parent && (
             <button
               type="button"

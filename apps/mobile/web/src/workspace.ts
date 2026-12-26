@@ -64,6 +64,10 @@ const projectListReadAt = new WeakMap<Connection, number>()
 // 同一连接对象会在 A → B → A 后继续使用，仅比较连接无法识别第一次的旧回包。
 let workspaceEpoch = 0
 
+export function workspaceToolsKey(connection: Pick<Connection, 'id' | 'fp'> | undefined, targetId: string): string {
+  return toolsKey(connection ? JSON.stringify([connection.id, connection.fp]) : null, targetId)
+}
+
 /** 目录弹窗和主机项目页共用工作台缓存，写入成功后立即显示结果。 */
 export function updateWorkspaceProjects(conn: Connection, saved: Project[], removed?: Project) {
   if (!useApp.getState().connections.includes(conn)) return
@@ -635,10 +639,13 @@ export function startWorkspaceObserver(): () => void {
       ...(seen !== undefined ? { failedAt: seen } : {}) } }).catch(() => undefined)
   }
   const readUnread = async (desktopId: string, targetId: string) => {
+    const connection = useApp.getState().connections.find((item) => item.id === desktopId)
+    if (!connection || useApp.getState().activeId !== desktopId) return
     let keys: Set<string> | null
     try {
-      const result = await unreadReq(targetId, { method: 'thread.unread.list', params: {} }) as { tools?: ThreadTools }
-      threadTools.update(toolsKey(desktopId, targetId), result?.tools)
+      const result = await serverRpc<{ tools?: ThreadTools }>(connection, { targetId, method: 'thread.unread.list', params: {} })
+      if (stop || !useApp.getState().connections.includes(connection)) return
+      threadTools.update(workspaceToolsKey(connection, targetId), result?.tools)
       keys = unreadKeysFromList(result)
     } catch {
       return
@@ -702,7 +709,10 @@ export function startWorkspaceObserver(): () => void {
     if (visible) markRead(targetId, agent, threadId)
   }
   const stopServerEvt = onServerEvt((desktopId, targetId, name, payload) => {
-    if (name === 'thread.tools') threadTools.update(toolsKey(desktopId, targetId), payload)
+    if (name === 'thread.tools') {
+      const connection = useApp.getState().connections.find((item) => item.id === desktopId)
+      if (connection) threadTools.update(workspaceToolsKey(connection, targetId), payload)
+    }
     if (name !== 'thread.unread') return
     const change = parseUnreadChange(payload)
     if (!change) return

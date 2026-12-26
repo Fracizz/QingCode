@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { searchJump, threadTools, toolsKey, type ContentHit } from '@qn/codex-client'
+import { searchJump, threadTools, type ContentHit } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,7 +9,7 @@ import { WorkspaceHome } from './components/WorkspaceHome'
 import { useApp } from './store'
 import { useThreadFilterChoice } from './threadFilter'
 import type { Connection } from './types'
-import { useWorkspace, type WorkspaceThread } from './workspace'
+import { useWorkspace, workspaceToolsKey, type WorkspaceThread } from './workspace'
 
 const conn: Connection = { id: 'status-filter', name: '电脑', desktopName: '电脑', host: '127.0.0.1', port: 38500, fp: 'fp', token: '', createdAt: 0 }
 const projects = ['甲', '乙'].map((name) => ({ id: name, targetId: 'local', name: `${name}项目`, path: `/${name}`, lastOpenedAt: 0 }))
@@ -22,6 +22,7 @@ let host: HTMLDivElement
 let root: Root
 
 const titles = () => [...host.querySelectorAll('.qn-thread-title')].map((node) => node.textContent)
+const searchOptions = () => [...host.querySelectorAll<HTMLButtonElement>('.qn-search-scope button')]
 const trigger = () => host.querySelector<HTMLButtonElement>('.qn-session-toolbar .qn-thread-filter')!
 const options = () => [...host.querySelectorAll<HTMLButtonElement>('dialog[aria-label="按状态筛选对话"] button[aria-pressed]')]
 async function pick(label: string) {
@@ -54,7 +55,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
-  threadTools.update(toolsKey(conn.id, 'local'), undefined)
+  threadTools.update(workspaceToolsKey(conn, 'local'), undefined)
   useApp.setState(app)
   useWorkspace.setState(workspace)
   useThreadFilterChoice.setState({ desktopId: null, filter: null })
@@ -116,11 +117,11 @@ it('离开列表再回来保留筛选，换一台电脑后回到全部', async (
 
 it('按目标能力显示搜索范围，切换时保留输入，正文结果不混用标题计数和列表操作', async () => {
   const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
-  const scope = () => [...host.querySelectorAll<HTMLButtonElement>('.qn-search-scope button')]
+  const scope = searchOptions
   const contentScope = () => host.querySelector('[aria-label="正文搜索范围"]')
   expect(scope()).toHaveLength(0)
   expect(input.getAttribute('aria-label')).toBe('搜索对话标题')
-  await act(() => threadTools.update(toolsKey(conn.id, 'local'), { instance: 'test', revision: 1, search: true, later: [] }))
+  await act(() => threadTools.update(workspaceToolsKey(conn, 'local'), { instance: 'test', revision: 1, search: true, later: [] }))
   expect(scope().map((button) => button.textContent)).toEqual(['标题', '正文'])
   await pick('运行中')
   const tap = (index: number) => act(() => {
@@ -149,6 +150,40 @@ it('按目标能力显示搜索范围，切换时保留输入，正文结果不�
   expect(titles()).toEqual(['运行'])
   expect(document.activeElement).toBe(input)
   expect(scope()[1]!.getAttribute('aria-pressed')).toBe('true')
+})
+
+it.each(['工作台', '平板左栏', '手机抽屉'])('%s 在主机列表回包前显示已确认的标题和正文选项', async (view) => {
+  vi.useFakeTimers()
+  const renderView = () => view === '工作台' ? <WorkspaceHome /> : <SessionSwitcher sidebar={view === '平板左栏'} onClose={() => {}} />
+  const rpc = vi.spyOn(client, 'serverRpc').mockResolvedValue({ hits: [], done: true, scanned: 0, total: 0 })
+  const targets = useApp.getState().targets
+  const items = projects.map((project) => ({ ...project, trusted: true }))
+  await act(() => {
+    threadTools.update(workspaceToolsKey(conn, 'local'), { instance: 'probe', revision: 1, search: true, later: [] })
+    useApp.setState({ targets: [], cachedQuotaTargets: targets, projects: items, eventsConnected: true })
+    useWorkspace.setState({ projects: { [conn.id]: { items: [], loaded: false, loading: true, error: false } } })
+    root.render(renderView())
+  })
+  const buttons = searchOptions()
+  expect(buttons.map(({ textContent }) => textContent)).toEqual(['标题', '正文'])
+  expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true')
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
+  await act(() => {
+    buttons[1]!.click()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '关键词')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(() => vi.advanceTimersByTimeAsync(301))
+  expect(rpc).not.toHaveBeenCalled()
+  await act(() => {
+    useApp.setState({ targets, cachedQuotaTargets: [] })
+    useWorkspace.setState({ projects: { [conn.id]: { items, loaded: true, loading: false, error: false } } })
+  })
+  expect(searchOptions()[1]).toBe(buttons[1])
+  await act(() => vi.advanceTimersByTimeAsync(301))
+  expect(rpc).toHaveBeenCalledWith(conn, expect.objectContaining({ method: 'thread.search' }))
+  await act(() => threadTools.update(workspaceToolsKey(conn, 'local'), undefined))
+  expect(searchOptions()).toHaveLength(0)
 })
 
 it.each([true, false])('左栏和抽屉共用工作台筛选，切换本项目后重算计数，清除时恢复范围内的对话（左栏 %s）', async (sidebar) => {
@@ -184,7 +219,7 @@ it.each(['codex', 'claude', 'pi'] as const)('平板 %s 正文搜索只查询已�
   })
   const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
   expect(host.querySelector('.qn-search-scope')).toBeNull()
-  await act(() => threadTools.update(toolsKey(conn.id, 'local'), { instance: 'probe', revision: 1, search: true, later: [] }))
+  await act(() => threadTools.update(workspaceToolsKey(conn, 'local'), { instance: 'probe', revision: 1, search: true, later: [] }))
   await act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '关键词')
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -225,7 +260,7 @@ it('竖屏抽屉里的归档命中需再次确认，成功打开后关闭抽屉'
   await act(() => {
     useApp.setState({ projects: projects.map((item) => ({ ...item, trusted: true })), selectedProjectId: '乙',
       selectedTargetId: 'local', selectedThreadId: '失败', openThread, restoreConversation })
-    threadTools.update(toolsKey(conn.id, 'local'), { instance: 'probe', revision: 1, search: true, later: [] })
+    threadTools.update(workspaceToolsKey(conn, 'local'), { instance: 'probe', revision: 1, search: true, later: [] })
     root.render(<SessionSwitcher sidebar={false} onClose={onClose} />)
   })
   await act(() => host.querySelector<HTMLButtonElement>('.qn-search-scope button:last-child')!.click())

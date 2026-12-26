@@ -1,11 +1,12 @@
 import { PreviewContext } from '../previewContext'
 import { useDisplayTargets } from '../devices'
 import { getLocale, t, THREAD_LIST_PAGE_SIZE } from '@qn/codex-client'
-import { Globe, Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, FolderMinus, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
+import { Globe, Archive, ArrowUp, Check, ChevronRight, Copy, Download, Ellipsis, Eye, EyeOff, FileText, Folder, FolderMinus, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { mergeThreadSummaries } from '../agents'
 import { browserBuild } from '../browserGateway'
 import { callDevice, getGateway } from '../client'
+import { copyWithFeedback } from '../clipboard'
 import { startProjectDownload, subscribeDownload } from '../downloads'
 import { getWindowNativePort, NativeRequestError } from '../native'
 import { folderCrumbs, formatFileTime, parentFolder, projectRpc, type DeviceDownload, type ProjectFile, type ProjectFiles } from '../projectApi'
@@ -15,7 +16,7 @@ import { gatewayAvailable } from '../targetConnection'
 import { launchTerminal } from '../terminalLaunch'
 import type { Project } from '../types'
 import { formatBytes } from '../viewer'
-import { threadPreferenceKey, toggleProjectPin, updateWorkspaceProjects, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
+import { displayPath, threadPreferenceKey, toggleProjectPin, updateWorkspaceProjects, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { SearchField } from './SearchField'
 import { AgentTag, Button, Dialog, Empty, Loading, LoadingIcon, Note, SheetAction } from './ui'
@@ -65,8 +66,13 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
       </Button>
       {tool === 'menu' && (
         <Dialog title={project.name} onClose={() => setTool(null)}>
-          <p className="qn-mono -mt-1 mb-2 break-all text-xs text-qn-muted">{project.path}</p>
+          <p className="qn-mono -mt-1 mb-2 break-all text-xs text-qn-muted">{displayPath(project.path)}</p>
           <div className="qn-sheet-actions">
+            <SheetAction icon={Copy} onClick={async ({ currentTarget }) => {
+              if (await copyWithFeedback(displayPath(project.path), { from: currentTarget, success: t('已复制路径') })) {
+                setTool((current) => current === 'menu' ? null : current)
+              }
+            }}>{t('复制项目路径')}</SheetAction>
             {desktopId && (
               <SheetAction icon={pinned ? PinOff : Pin} onClick={() => { toggleProjectPin(desktopId, project); setTool(null) }}>
                 {pinned ? t('取消置顶（仅此手机）') : t('置顶（仅此手机）')}

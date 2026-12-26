@@ -1,6 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type MouseEventHandler, type ReactNode, type TouchEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
@@ -173,6 +173,7 @@ export function Dialog({
   children,
   onClose,
   placement = 'bottom',
+  dragHandleOnly = false,
   openedByLongPress = false,
   className = '',
   background = false,
@@ -185,6 +186,7 @@ export function Dialog({
   children: ReactNode
   onClose: () => void
   placement?: 'bottom' | 'full'
+  dragHandleOnly?: boolean
   openedByLongPress?: boolean
   className?: string
   /** 后台页：保持挂载和原尺寸，但不可见、不可交互，也不占用返回键和提示宿主。 */
@@ -193,6 +195,7 @@ export function Dialog({
   const detached = useContext(DetachedDialogs)
   const host = useContext(DialogHost)
   const ref = useRef<HTMLDialogElement>(null)
+  const dragHandle = useRef<HTMLDivElement>(null)
   const waitingForPress = useRef(openedByLongPress)
   const close = useRef(onClose)
   useEffect(() => { close.current = onClose }, [onClose])
@@ -231,6 +234,7 @@ export function Dialog({
   const swipe = {
     onTouchStart: (event: TouchEvent<HTMLDivElement>) => {
       if (dismissTimer.current !== undefined || !(event.target instanceof Element) || event.target.closest('dialog') !== ref.current) return
+      if (dragHandleOnly && !dragHandle.current?.contains(event.target)) return
       // 有独立下拉刷新的内容区自己处理手势，标题区域仍可下拉收起面板。
       const scroll = event.target.closest('.qn-pull-scroll')
       if (event.currentTarget.contains(scroll)) return
@@ -291,7 +295,8 @@ export function Dialog({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}>
-      <div className="qn-dialog-panel" {...(placement === 'bottom' ? swipe : {})}>
+      <div className="qn-dialog-panel" data-drag-handle-only={placement === 'bottom' && dragHandleOnly ? '' : undefined}
+        {...(placement === 'bottom' ? swipe : {})}>
         {!hideHeader && <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
           {subtitle ? <div className="min-w-0 flex-1">
             <h2 className="qn-title">{title}</h2>
@@ -303,6 +308,7 @@ export function Dialog({
           </Button>
         </div>}
         {placement === 'full' ? <DialogHost value={null}>{children}</DialogHost> : children}
+        {placement === 'bottom' && dragHandleOnly && <div ref={dragHandle} className="qn-dialog-drag-handle" aria-hidden />}
       </div>
     </dialog>
   )
@@ -362,7 +368,7 @@ export function AgentTag({ agent }: { agent: AgentKind }) {
 
 /** 底部弹层里的菜单行，整行可点。 */
 export function SheetAction({ icon: Icon, children, onClick, danger = false, disabled, className = '' }: {
-  icon: LucideIcon; children: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean; className?: string
+  icon: LucideIcon; children: ReactNode; onClick: MouseEventHandler<HTMLButtonElement>; danger?: boolean; disabled?: boolean; className?: string
 }) {
   return (
     <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''} ${className}`} disabled={disabled} onClick={onClick}>

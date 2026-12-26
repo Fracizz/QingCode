@@ -1,4 +1,4 @@
-import { isTargetDisabled, sortProjectsByRecency, t } from '@qn/codex-client'
+import { sortProjectsByRecency, t } from '@qn/codex-client'
 import { X } from 'lucide-react'
 import { useId, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
@@ -35,7 +35,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const currentThreads = useApp((s) => s.threads)
   const currentProjects = useApp((s) => s.projects)
   const targets = useDisplayTargets()
-  const searchTargets = useSearchTargets(targets.filter((target) => !isTargetDisabled(target)))
+  const searchTargets = useSearchTargets()
   const draftKeys = useApp((s) => s.draftKeys)
   const fingerprint = useApp((s) => s.connections.find((connection) => connection.id === s.activeId)?.fp)
   const recentThreads = useWorkspace((s) => activeId ? s.threads[activeId] : undefined) ?? emptyThreads

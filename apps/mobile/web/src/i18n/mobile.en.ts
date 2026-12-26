@@ -54,6 +54,7 @@ export default {
   '复制失败，请再次点按复制': 'Copy failed. Tap Copy again.',
   '在新标签页中打开': 'Open in new tab',
   '复制路径': 'Copy path',
+  '复制项目路径': 'Copy project path',
   '复制引用': 'Copy reference',
   '打开文件': 'Open file',
   '已复制路径': 'Path copied',
