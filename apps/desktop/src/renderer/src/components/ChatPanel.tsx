@@ -597,7 +597,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         }
       />}>
         {visible && currentTargetId && currentThreadId && targetState === 'ready' && !terminalLock && !confirmingCurrentThread &&
-          <ChatSchedule key={chatKey ?? undefined} targetId={currentTargetId} agent={currentAgent} threadId={currentThreadId}
+          <ChatSchedule key={`schedule:${chatKey}`} targetId={currentTargetId} agent={currentAgent} threadId={currentThreadId}
             project={project && currentCwd && !untrustedCwd && isSamePath(toWorkspaceRoot(currentCwd), toWorkspaceRoot(project.path))
               ? { ...project, targetName: targets.find(({ id }) => id === currentTargetId)?.name ?? '' } : undefined}
             draft={stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={accessMode} />}

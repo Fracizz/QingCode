@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { expect, it, vi } from 'vitest'
+import { LOCAL_TARGET } from '../../../../shared/backendApi'
+import { ChatPanel } from '../../components/ChatPanel'
+import { TooltipProvider } from '../../components/primitives'
+import { SideChat } from '../../components/SideChat'
+import * as backend from '../../lib/backend'
+import { useCodex } from '../../store/codex'
+import { useProjects } from '../../store/projects'
+import { useTargets } from '../../store/targets'
+
+// 与 SendQueue 等同级组件重复 key 时，React 切换对话会漏删旧按钮，越切越多。
+it.each(['主聊', '侧聊'])('%s反复切换对话后只保留一个定时发送按钮', async (panel) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const codex = useCodex.getState()
+  const targets = useTargets.getState()
+  const projects = useProjects.getState()
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const call = vi.spyOn(backend, 'call').mockImplementation(async (_method, params) => {
+    const method = params && 'method' in params ? params.method : undefined
+    if (method === 'schedule.capabilities') return { once: true }
+    if (method === 'schedule.list') return []
+    if (method === 'schedule.continuation.get') return null
+    throw new backend.BackendCallError('unavailable', '测试未提供此接口')
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const scheduleButtons = () => [...host.querySelectorAll('button')].filter((button) => button.textContent === '定时发送')
+  try {
+    useTargets.setState({ targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
+    useProjects.setState({
+      targetId: 'local', selectedId: 'work',
+      projects: [{ id: 'work', targetId: 'local', name: '项目', path: '/work', trusted: true, lastOpenedAt: 0 }],
+    })
+    useCodex.setState({ currentTargetId: 'local', currentAgent: 'codex', currentThreadId: 'chat-0', currentCwd: '/work', sideChats: {}, activeSides: {} })
+    let switchTo: (index: number) => void
+    if (panel === '主聊') {
+      switchTo = (index) => useCodex.setState({ currentThreadId: `chat-${index}` })
+    } else {
+      useCodex.getState().openSideChat()
+      const [key, side] = Object.entries(useCodex.getState().sideChats)[0]!
+      switchTo = (index) => useCodex.setState({ sideChats: { [key]: { ...side, forked: true, threadId: `side-${index}` } } })
+      switchTo(0)
+    }
+    await act(async () => root.render(<TooltipProvider>
+      {panel === '主聊' ? <ChatPanel onConnect={() => {}} onAddTarget={() => {}} /> : <SideChat />}
+    </TooltipProvider>))
+    expect(scheduleButtons()).toHaveLength(1)
+    for (const index of [1, 2, 0]) {
+      await act(async () => switchTo(index))
+      expect(scheduleButtons()).toHaveLength(1)
+    }
+    expect(consoleError.mock.calls.filter(([message]) => String(message).includes('same key'))).toEqual([])
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    call.mockRestore()
+    consoleError.mockRestore()
+    useCodex.setState(codex, true)
+    useTargets.setState(targets, true)
+    useProjects.setState(projects, true)
+    vi.unstubAllGlobals()
+  }
+})
