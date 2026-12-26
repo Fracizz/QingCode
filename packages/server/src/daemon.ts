@@ -42,7 +42,7 @@ import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcEr
 import { ClaudeAgentsSkills } from './claude/agentsSkills'
 import { ClaudeBridge, createClaudeHost, CLAUDE_CHAT_UNAVAILABLE, metadataMethod, UNAVAILABLE } from './claude/bridge'
 import { statusLineContext } from './claude/statusLine'
-import { createCcusagePlugin, createManagedCcusageReader } from './ccusage'
+import { cleanCcusageScratch, createCcusagePlugin, createManagedCcusageReader } from './ccusage'
 import { createPiHost } from './pi/host'
 import { ServerUpdater, updatePublicKey } from './serverUpdate'
 import { PreviewChannels } from './preview'
@@ -171,7 +171,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const paths = resolvePaths(options.stateDir)
   const rgPlugin = new RgPlugin(paths.stateDir)
   const ccusagePlugin = createCcusagePlugin(paths.stateDir)
-  let readCcusage = createManagedCcusageReader(ccusagePlugin)
+  let readCcusage = createManagedCcusageReader(ccusagePlugin, paths.runDir)
   ensureRunDir(paths)
   const logger = new Logger(paths.daemonLog)
   const token = readOrCreateToken(paths)
@@ -201,9 +201,13 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     return Object.values(hosts).some((host) => host.busyInWorkspace?.(matches) ?? !!(host.activeTurns || host.hasPendingTurns)) ||
       terminalManager().busyInWorkspace(matches)
   }, () => notifyIdleWaiters())
-  void checkpoints.clean()
-  const cleanupCheckpoints = setInterval(() => { void checkpoints.clean(true) }, 24 * 60 * 60_000)
-  cleanupCheckpoints.unref()
+  const cleanExpiredFiles = (prune: boolean) => {
+    void checkpoints.clean(prune)
+    void cleanCcusageScratch(paths.runDir)
+  }
+  cleanExpiredFiles(false)
+  const dailyCleanup = setInterval(() => cleanExpiredFiles(true), 24 * 60 * 60_000)
+  dailyCleanup.unref()
   terminalManager().checkpoints = checkpoints
   const worktreeHandlers = createWorktreeHandlers(paths.stateDir, () => hasActiveWork(), (root) => checkpoints.remove(root))
   const workspaceHandlers = createWorkspaceHandlers(runs, { ...worktreeHandlers, ...checkpoints.handlers, ...createHandoffHandlers(paths.stateDir, worktreeHandlers) })
@@ -615,7 +619,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ? await ccusagePlugin.install(p?.info, p?.binary)
             : await ccusagePlugin.remove()
           // 安装后立即补读，避免沿用安装前的空结果。
-          readCcusage = createManagedCcusageReader(ccusagePlugin)
+          readCcusage = createManagedCcusageReader(ccusagePlugin, paths.runDir)
           return sendOk(session, id, status)
         }
         case 'plugins.codexInstalled': {
@@ -976,7 +980,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     for (const host of Object.values(hosts)) host.shutdown()
     later.close()
     terminalManager().onThreadReturn = undefined
-    clearInterval(cleanupCheckpoints)
+    clearInterval(dailyCleanup)
     terminalManager().checkpoints = undefined
     terminalManager().setWorkEndedListener(undefined)
     terminalManager().shutdown()

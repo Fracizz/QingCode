@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, link, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
-import { tmpdir } from 'node:os'
+import { transferScratch } from './transferScratch'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { brotliCompress, constants, createGunzip } from 'node:zlib'
@@ -114,10 +114,17 @@ async function installRuntimeNode(
     if (stdout.includes('QN_NOEXEC')) throw new Error('远端运行时目录无法执行程序，请检查权限或 noexec 挂载')
     if (stdout.includes('QN_NO_TAR')) throw new Error('远端缺少 tar，无法解压 Node 运行时')
     let file = await runtimeFile(asset, userData, onState, signal)
+    if (asset.url && file === join(userData, 'runtime-downloads', asset.file)) {
+      // 部署期间持有独立目录项，清理缓存不影响正在解压或上传的文件。
+      local = await transferScratch('runtime', userData)
+      const pinned = join(local, 'node-download')
+      await link(file, pinned).catch(() => copyFile(file, pinned))
+      file = pinned
+    }
     let unpack = Boolean(asset.archiveSha256)
     if (unpack && stdout.includes('QN_NO_GZIP')) {
       // 极简系统没有 gzip 时，在电脑解压内置单文件后走原有上传路径。
-      local = await mkdtemp(join(tmpdir(), 'qn-runtime-'))
+      local ??= await transferScratch('runtime', userData)
       const raw = join(local, 'node')
       await pipeline(createReadStream(file), createGunzip(), createWriteStream(raw, { mode: 0o600 }), { signal })
       file = raw
@@ -253,7 +260,7 @@ export async function deployServer(
     const label = formatSize(packed.byteLength)
     onState(`上传 server（${label}）`)
     const tmp = `${dir}/.qn-server.cjs.tmp-${randomUUID()}`
-    const local = await mkdtemp(join(tmpdir(), 'qn-server-'))
+    const local = await transferScratch('server', userData)
     try {
       const file = join(local, 'qn-server.cjs.br')
       await writeFile(file, packed)

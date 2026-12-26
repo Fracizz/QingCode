@@ -63,7 +63,7 @@ it.each(['standard', 'offline'])('%s 启动检查只读取对应安装类型，�
     .find(([name]) => name === method)![1]({ senderFrame: mainFrame }, ...args)
 
   try {
-    registerAppUpdates(() => contents as never, false)
+    const updateInUse = registerAppUpdates(() => contents as never, false)
     expect(mocks.request).not.toHaveBeenCalled()
     const first = invoke('updates:check')
     const concurrent = invoke('updates:check')
@@ -82,12 +82,14 @@ it.each(['standard', 'offline'])('%s 启动检查只读取对应安装类型，�
     packageBytes = payload
     expect(await invoke('updates:download', version, 'GitHub')).toBe(true)
     const file = join(directory, 'app-updates', name)
+    expect(updateInUse(file)).toBe(true)
     expect(await readFile(file)).toEqual(payload)
     expect(contents.send).toHaveBeenCalledWith('updates:progress', { stage: 'downloading', received: payload.length, total: payload.length })
     expect(contents.send).toHaveBeenLastCalledWith('updates:progress', { stage: 'verifying' })
 
     await writeFile(file, 'modified after download')
     expect(await invoke('updates:install', version)).toBe('invalid')
+    expect(updateInUse(file)).toBe(false)
     expect(mocks.spawn).not.toHaveBeenCalled()
     await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
 

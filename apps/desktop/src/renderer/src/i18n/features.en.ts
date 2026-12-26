@@ -1,5 +1,28 @@
 // 键为中文原文，值为英文。
 export default {
+  // 存储与清理
+  '存储与清理': 'Storage and cleanup',
+  '管理这台电脑上的诊断日志、下载缓存和临时文件': 'Manage diagnostic logs, cached downloads and temporary files on this computer',
+  '诊断日志保留天数': 'Keep diagnostic logs for',
+  '下载与更新包保留天数': 'Keep downloads and updates for',
+  '下载缓存上限': 'Download cache limit',
+  '部分文件暂时无法清理，请稍后重试。': 'Some files could not be removed. Try again later.',
+  '已保存清理设置': 'Cleanup settings saved',
+  '已释放 {size}': 'Freed {size}',
+  '无法完成存储操作，请检查目录权限和可用空间。': 'Could not complete this operation. Check directory permissions and free space.',
+  '诊断日志': 'Diagnostic logs',
+  '下载与更新包': 'Downloads and updates',
+  '临时文件': 'Temporary files',
+  '本机日志与缓存': 'Local logs and cache',
+  '可清理 {size}': '{size} available to clear',
+  '确认清理缓存': 'Confirm cleanup',
+  '立即清理': 'Clean up now',
+  '将删除全部闲置下载包和归档日志，并回收过期临时文件。之后可能需要重新下载。': 'All unused downloads, archived logs and stale temporary files will be removed. You may need to download packages again.',
+  '保留正在使用的文件、对话、项目、离线预置包和导入报表。': 'Files in use, chats, projects, offline packages and imported reports are kept.',
+  '自动清理': 'Automatic cleanup',
+  '启动时及每天检查。下载缓存超出上限时，先删除最旧的包。异常中断的临时文件保留 24 小时。': 'Runs at startup and daily. Removes the oldest downloads first when the cache exceeds its limit. Leftover temporary files are kept for 24 hours.',
+  '运行日志合计最多 50 MiB。保存后立即按新上限清理。': 'Runtime logs are capped at 50 MiB in total. Saving immediately applies the new limits.',
+  '保存并应用': 'Save and apply',
   // 软件更新
   '升级说明语言': 'Release notes language',
   '更新内容': "What's new",

@@ -233,7 +233,9 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
     expect([...card.querySelectorAll('h2')].map((node) => node.textContent)).toEqual(['额度', '目标机历史用量', '账号'])
     expect([...card.querySelectorAll('.qn-usage-stat-today')].map((node) => node.textContent))
       .toEqual(['目标机今日用量3.52亿tokens'])
-    expect(card.textContent).toContain(timeZone)
+    const metadata = card.querySelector('.qn-usage-metadata')!
+    expect([...metadata.querySelectorAll('dt')].map((node) => node.textContent)).toEqual(['记录范围', '读取时间', '统计时区'])
+    expect(metadata.textContent).toContain(timeZone)
     expect(card.textContent).not.toContain('18:56:18')
     expect(refreshAccountUsage).not.toHaveBeenCalled()
 
@@ -241,6 +243,8 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
     rpc.mockResolvedValueOnce({ ok: true, result: { codex: { ...report, daily: [] } } })
     await pullToRefresh(host.querySelector('main')!)
     expect(card.textContent).toContain('报表中没有用量记录')
+    expect(card.querySelector('.qn-usage-metadata')?.textContent).not.toContain('记录范围')
+    expect(card.querySelector('.qn-usage-metadata')?.textContent).toContain(timeZone)
     expect(card.textContent).not.toContain('账号总用量')
     expect(refreshAccountUsage).not.toHaveBeenCalled()
     vi.advanceTimersByTime(6000)
@@ -250,6 +254,16 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
     expect(card.textContent).toContain('18:56:18')
     expect(card.textContent).not.toContain('目标机历史用量')
     expect(refreshAccountUsage).toHaveBeenCalledExactlyOnceWith('local', 'manual')
+    for (const [daily, text] of [
+      [[], '暂无记录'],
+      [[{ date: day.date, tokens: 0 }], '0tokens'],
+    ] as const) {
+      await act(() => useApp.setState((state) => {
+        const entry = state.rateLimits.local!
+        return { rateLimits: { local: { ...entry, usage: { ...entry.usage!, daily: [...daily] } } } }
+      }))
+      expect(card.querySelector('.qn-usage-stat-today dd')?.textContent).toBe(text)
+    }
   } finally {
     await act(() => root.unmount())
     codex.dispose()

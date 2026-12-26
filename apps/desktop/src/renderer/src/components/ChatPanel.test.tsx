@@ -658,6 +658,64 @@ it.each(['codex', 'pi'] as const)('%s 从输入框打开对话用量，压缩时
   }
 })
 
+it.each(['codex', 'claude', 'pi'] as const)('%s 桌面主聊和侧聊在长对话里发送长文，不等开轮回执就能看到气泡', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const targetId = 'local'
+  const key = sessionKey(targetId, agent)
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const thread = (id: string): ThreadView => ({ id, status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: Array.from({ length: 240 }, (_, i) => ({ kind: 'user', id: id + i, text: '之前的消息' })) })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+    useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: 'main', currentCwd: null,
+      sessions: { [key]: { key, targetId, agent, rpc, transport, threadsAwaitingResume: new Set(),
+        state: { threads: { main: thread('main'), side: thread('side') } },
+        opened: true, openedConfig: { directory: undefined, claudeSdk: agent === 'claude' ? true : undefined, accessModes: true },
+        opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null } },
+    })
+    const owner = currentChatKey(useCodex.getState())
+    useCodex.setState({ sideChats: { [owner]: { targetId, agent, cwd: null, parentThreadId: 'main', threadId: 'side',
+      open: true, busy: false, expired: false, draft: '', draftId: Symbol(), firstMessage: '', annotations: [], error: null } } })
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={vi.fn()} onAddTarget={vi.fn()} /><SideChat /></TooltipProvider>))
+    for (const threadId of ['main', 'side']) {
+      const text = threadId + '这是新发出的长消息。'.repeat(2000)
+      let finish!: () => void
+      const gate = new Promise<void>(resolve => { finish = resolve })
+      const request = vi.spyOn(rpc, 'request').mockImplementation(async () => {
+        await gate
+        return { turn: { id: threadId, status: 'inProgress', items: [] } } as Awaited<ReturnType<typeof rpc.request>>
+      })
+      let sending!: Promise<boolean>
+      await act(() => {
+        sending = useCodex.getState().send(text, { targetId, agent, threadId, sideKey: threadId === 'side' ? owner : undefined })
+      })
+      try {
+        expect(request.mock.calls.some(([method]) => method === 'turn/start')).toBe(true)
+        const item = useCodex.getState().sessions[key]!.state.threads[threadId]!.items.at(-1)!
+        expect(host.querySelector('[data-turn-anchor="' + item.id + '"]')?.textContent).toContain(text.slice(0, 20))
+      } finally {
+        await act(async () => { finish(); await sending })
+        request.mockRestore()
+      }
+      expect(await sending).toBe(true)
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each([
   ['claude', '主聊'], ['codex', '主聊'], ['pi', '主聊'], ['codex', '侧聊'],
 ] as const)('%s %s 在消息操作栏显示引导等待图标，回显后结束等待', async (agent, panel) => {

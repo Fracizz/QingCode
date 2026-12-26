@@ -18,6 +18,9 @@ import {
 import { addEnglishMessages, resolveLocale, setLocale, t } from '@qn/protocol'
 import nodeMessages from '../../../../packages/codex-client/src/i18n/node.en'
 import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
+import { resolvePaths } from '../../../../packages/server/src/paths'
+import { DAY_MS } from '../../../../packages/server/src/storagePolicy'
+import { createStorage } from './storage'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerAppMetricsHandler } from './appMetrics'
@@ -187,8 +190,10 @@ function createWindow(): void {
   // 进场页固定深色，Windows 窗口按钮的原生悬停底色也从深色主题起步。
   if (process.platform === 'win32') nativeTheme.themeSource = 'dark'
   const window = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    // Windows 开发预览按内容视口对齐 1080p，避免窗口边框占用预览尺寸。
+    ...(isDev && process.platform === 'win32'
+      ? { width: 1920, height: 1080, useContentSize: true }
+      : { width: 1280, height: 800 }),
     minWidth: 900,
     minHeight: 600,
     // 先隐藏，等进场页首帧绘制完成再显示，避免白屏闪烁。
@@ -302,7 +307,21 @@ const chatNotifications = new Set<Notification>()
 const MAX_CHAT_NOTIFICATIONS = 50
 
 function registerIpc(): void {
-  registerAppUpdates(() => win?.webContents, smoke)
+  const updateInUse = registerAppUpdates(() => win?.webContents, smoke)
+  const storage = createStorage(app.getPath('userData'), resolvePaths().stateDir, updateInUse)
+  for (const method of ['inspect', 'save', 'clean'] as const) {
+    ipcMain.handle('storage:' + method, (event, policy) => {
+      if (!win || event.senderFrame !== win.webContents.mainFrame) throw new Error('Invalid storage request')
+      return method === 'save' ? storage.save(policy) : storage[method]()
+    })
+  }
+  if (!smoke) {
+    const maintain = () => { void storage.maintain().catch(() => console.warn('Storage maintenance failed')) }
+    maintain()
+    const timer = setInterval(maintain, DAY_MS)
+    timer.unref()
+    app.once('will-quit', () => clearInterval(timer))
+  }
   registerBrowserPreviewIpc(() => win, preloadDirectory)
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)

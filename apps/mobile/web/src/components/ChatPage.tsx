@@ -287,8 +287,10 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const activeItemIds = activeTurn?.itemIds
   const submitting = localDraft ? eventsConnected && !pendingDraft?.error
     : sending || queuedSends?.some((item) => item.sending)
-  const pendingUser = submitting ? items.findLast((item) =>
-    item.kind === 'user' && item.pending && !item.pendingSteer && !item.sendError &&
+  const queueHead = queuedSends?.[0]
+  const relayId = queueHead?.saving || queueHead?.relayPending ? queueHead.id : undefined
+  const pendingUser = submitting || relayId ? items.findLast((item) =>
+    (submitting || item.id === relayId) && item.kind === 'user' && item.pending && !item.pendingSteer && !item.sendError &&
     !(firstSendConfirmed && item.id === sendPreview?.id)) : undefined
   const submittingId = running ? undefined : pendingUser?.id
   // 轮次开始、思考和命令可能先于消息到达。等本地气泡或本轮可见条目出现，再显示普通回复进度。
@@ -311,7 +313,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItemIds?.includes(item.id))
   const canSteer = !cached && eventsConnected && running && turnSteerBlock(selectedAgent, view, compactionStarting) === null
   const turnBusy = running || sending || approvals.length > 0 || queuedCount > 0
-  const queueHead = queuedSends?.[0]
   const canContinue = canSendAfterInterruption(view, queueHead) && !!activeId && eventsConnected && session?.opened === true
     && !session.linkInterrupted && !compacting && !submitting && approvals.length === 0
     && (!queueHead?.relayPending || !!queueHead.relaySession)

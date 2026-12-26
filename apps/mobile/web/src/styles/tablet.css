@@ -4,6 +4,7 @@
 @media (min-width: 720px) {
   :where(:root:not([data-qn-compact-viewport])) {
     .qn-body:has(> .qn-connection-list, .qn-project-hosts, > .qn-usage-hosts),
+    .qn-header:has(+ .qn-usage-agents, + .qn-pull-refresh > .qn-usage-detail),
     .qn-usage-detail {
       --qn-column: 1000px;
     }
@@ -44,19 +45,16 @@
     .qn-machines-group ~ .qn-connection-list { grid-template-columns: minmax(0, 1fr); }
     .qn-machines-group + .qn-connection-list:empty + .qn-connection-actions { margin-top: 0; }
 
-    /* 额度和历史并排，仅有一项时用满整行。 */
+    /* 按实际可用宽度分列。账号紧跟额度，右侧的长报表单独占两行。 */
     .qn-usage-detail { container-type: inline-size; }
-    .qn-usage-card {
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 336px), 1fr));
-      align-items: start;
-      column-gap: 20px;
-    }
-    @container (min-width: 720px) {
-      .qn-usage-section:nth-child(2) {
-        padding-top: 0;
-        border-top: 0;
+    @container (min-width: 688px) {
+      .qn-usage-card:has(> :nth-child(2)) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto 1fr;
+        align-items: start;
+        column-gap: 16px;
       }
+      .qn-usage-card > .qn-usage-section:nth-child(2) { grid-area: 1 / 2 / 3 / 3; }
     }
-    .qn-usage-section:nth-child(3) { grid-column: 1 / -1; }
   }
 }

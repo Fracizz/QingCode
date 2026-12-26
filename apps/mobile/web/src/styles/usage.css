@@ -6,7 +6,7 @@
 
 /* 主机卡片：与列表卡片同一层级，整卡可点。 */
 .qn-usage-host,
-.qn-usage-card {
+.qn-usage-card > .qn-usage-section {
   border-radius: var(--qn-card-radius);
   background: var(--color-qn-card);
 }
@@ -129,32 +129,57 @@
 .qn-usage-meter-reset { font-size: 12px; text-align: end; white-space: nowrap; }
 
 /* 详情页 */
+.qn-usage-agents {
+  flex-shrink: 0;
+  margin-bottom: 6px;
+}
+
 .qn-usage-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 12px;
   padding: 12px 16px 24px;
+  /* 让滚动中的卡片在切换栏前淡出，首尾留白保证停靠时内容完整。 */
+  mask-image: linear-gradient(transparent, currentColor 12px, currentColor calc(100% - 14px), transparent);
+  scroll-padding-block: 16px 24px;
 }
 
 .qn-usage-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  padding: 14px 14px 16px;
 }
 
 .qn-usage-section {
   display: grid;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   min-width: 0;
 }
 
-.qn-usage-section + .qn-usage-section {
-  padding-top: 12px;
-  border-top: 1px solid var(--color-qn-divider);
+.qn-usage-card > .qn-usage-section {
+  padding: 14px;
+}
+
+.qn-usage-detail .qn-quota-list {
+  border-radius: var(--radius-lg);
+  background: var(--qn-usage-surface, var(--color-qn-field));
+  box-shadow: none;
+}
+
+.qn-usage-detail .qn-quota-item {
+  padding: 12px;
+}
+
+.qn-usage-detail .qn-quota-sub:last-child {
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .qn-usage-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 24px;
@@ -166,7 +191,7 @@
 }
 
 .qn-usage-card-head h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 620;
 }
 
@@ -193,7 +218,7 @@
   color: var(--color-qn-danger);
 }
 
-/* 额度窗口：内层用凹陷底色区分，圆角比卡片小 4px 保持同心。 */
+/* 额度窗口与重置卡使用相同的内层底色和圆角。 */
 .qn-usage-window {
   display: grid;
   gap: 8px;
@@ -210,8 +235,9 @@
 }
 
 .qn-usage-window-label {
-  color: var(--color-qn-muted);
-  font-size: 13px;
+  color: var(--color-qn-text);
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .qn-usage-window-value {
@@ -247,16 +273,17 @@
 
 .qn-usage-stats {
   display: grid;
+  container-type: inline-size;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .qn-usage-stat {
   display: grid;
-  align-content: start;
-  gap: 4px;
+  align-content: space-between;
+  gap: 6px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 10px;
   border-radius: var(--radius-lg);
   background: var(--qn-usage-surface, var(--color-qn-field));
 }
@@ -276,10 +303,11 @@
 }
 
 .qn-usage-stat dd strong {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .qn-usage-stat dd span {
@@ -294,17 +322,64 @@
 
 .qn-usage-stat-today {
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
+  align-items: center;
   column-gap: 12px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--color-qn-accent) 9%, var(--color-qn-card));
 }
 
 .qn-usage-stat-today dt {
   color: var(--color-qn-text);
+  font-size: 13px;
   font-weight: 500;
 }
 
 .qn-usage-stat-today dd:first-of-type { justify-content: flex-end; }
-.qn-usage-stat-today .qn-usage-note { grid-column: 1 / -1; }
+.qn-usage-stat-today dd strong { font-size: 22px; }
+.qn-usage-stat-today dd strong:only-child { font-size: 14px; font-weight: 500; }
+
+@container (max-width: 318px) {
+  .qn-usage-stat dd strong { font-size: 16px; }
+  .qn-usage-stat-today dd strong { font-size: 18px; }
+}
+
+/* 双列过窄时两侧的单位统一放到下一行，避免只有一张卡的单位被挤下去。 */
+@container (max-width: 286px) {
+  .qn-usage-stat:not(.qn-usage-stat-today) dd { flex-direction: column; gap: 0; }
+}
+
+.qn-usage-range {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-usage-range .qn-segment {
+  --qn-segment-inset: 3px;
+  --qn-segment-height: 38px;
+}
+
+.qn-usage-range .qn-segment > button { font-size: 13px; }
+
+.qn-usage-metadata {
+  display: grid;
+  gap: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-qn-divider);
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-usage-metadata > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.qn-usage-metadata dd { overflow-wrap: anywhere; }
 
 .qn-usage-chart {
   display: grid;

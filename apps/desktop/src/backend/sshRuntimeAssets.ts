@@ -80,10 +80,13 @@ export async function runtimeFile(
     if (await fileHash(asset.file) !== hash) throw new Error('内置 Node 校验失败，已取消部署')
     return asset.file
   }
-  const dir = join(userData, 'node-runtime')
+  // 老缓存和用户手工放入的离线包无法区分，继续只读复用。仅自动下载的新包纳入清理。
+  const offline = join(userData, 'node-runtime', asset.file)
+  if (await fileHash(offline).catch(missing) === hash) return offline
+  const dir = join(userData, 'runtime-downloads')
   const file = join(dir, asset.file)
   if (await fileHash(file).catch(missing) === hash) return file
-  await mkdir(dir, { recursive: true })
+  await mkdir(dir, { recursive: true, mode: 0o700 })
   const tmp = `${file}.${randomUUID()}.tmp`
   const timeout = AbortSignal.timeout(5 * 60_000)
   let last = 0
@@ -114,7 +117,7 @@ export async function runtimeFile(
     signal?.throwIfAborted()
     if (timeout.aborted) throw new Error('Node.js 下载或上传超时，请重试')
     const detail = cause instanceof Error ? cause.message : 'Node.js 下载文件校验失败'
-    throw new Error(`${detail}。可将离线包放到电脑的 ${file}`)
+    throw new Error(`${detail}。可将离线包放到电脑的 ${offline}`)
   } finally {
     await rm(tmp, { force: true }).catch(() => undefined)
   }

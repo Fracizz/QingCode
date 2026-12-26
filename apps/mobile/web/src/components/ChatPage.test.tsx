@@ -133,6 +133,95 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
   }
 })
 
+it.each(['codex', 'claude', 'pi'] as const)('手机 %s 长对话发送长文，在电脑代发回执和正文到达前就显示气泡', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const conn = { id: 'preview-' + agent, fp: 'fp', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0 }
+  const targetId = 'local'
+  const threadId = 'long'
+  const key = agent + ':local'
+  const text = '这是新发出的长消息。'.repeat(2000)
+  const transport = new MobileCodexTransport(targetId, async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const thread: ThreadView = { id: threadId, status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: Array.from({ length: 240 }, (_, i) => ({ kind: 'user', id: 'old-' + i, text: '之前的消息' })) }
+  const session: AgentSession = {
+    key, agent, targetId, rpc, transport, opened: true, opening: false, openError: null, lastSeq: null, accessSupported: true,
+    claudeSdk: agent === 'claude', resumedCodexThreads: new Set(), loadedThreads: new Set([threadId]), queueHistoryPending: new Set(),
+    state: { threads: { [threadId]: thread } },
+  }
+  let saved!: () => void
+  const writing = new Promise<void>(resolve => { saved = resolve })
+  let resumed!: () => void
+  const resuming = new Promise<void>(resolve => { resumed = resolve })
+  vi.spyOn(rpc, 'request').mockImplementation(async (method) => {
+    if (method !== 'thread/resume') return { data: [], nextCursor: null }
+    await resuming
+    return { thread: { id: threadId, status: { type: 'idle' }, turns: [] } } as Awaited<ReturnType<typeof rpc.request>>
+  })
+  const gateway = client.createGateway()
+  const put = vi.spyOn(gateway, 'rpc').mockResolvedValue({ ok: true })
+  const storage = vi.spyOn(gateway, 'storageSet').mockImplementation(async key => {
+    if (key === 'queuedSends') await writing
+  })
+  client.setGateway(gateway)
+  const bubbles = () => [...host.querySelectorAll('.qn-user-bubble .qn-sent-text')].filter(node => node.textContent === text)
+  const receipt = (sentIds: string[], error?: string) => useApp.getState().handleGatewayEvent({ name: 'mobile.queue',
+    payload: { targetId, threadId, agent, session: 'desktop', sentIds, remaining: error ? 1 : 0, error } })
+  try {
+    await act(() => {
+      useApp.setState({ page: 'chat', activeId: conn.id, connections: [conn], eventsConnected: true,
+        selectedAgent: agent, selectedTargetId: targetId, selectedThreadId: threadId, sessions: { [key]: session },
+        agentSettings: parseMobileAgents({ backgroundQueue: true, queueStatus: true, queueSession: 'desktop', claudeDefaultView: 'sdk' }),
+        draftText: text })
+      root.render(<ChatPage />)
+    })
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
+    expect(host.querySelector('textarea')?.value).toBe('')
+    expect(bubbles()).toHaveLength(1)
+    expect(put.mock.calls.some(([, method]) => method === 'mobile.queue.put')).toBe(false)
+    await act(() => saved())
+    if (agent === 'codex') {
+      expect(vi.mocked(rpc.request).mock.calls.some(([method]) => method === 'thread/resume')).toBe(true)
+      expect(bubbles()).toHaveLength(1)
+      await act(() => resumed())
+    }
+    const request = put.mock.calls.find(([, method]) => method === 'mobile.queue.put')?.[2] as { id: string }
+    expect(request?.id).toBeTruthy()
+    expect(bubbles()).toHaveLength(1)
+    expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeTruthy()
+    if (agent === 'pi') {
+      await act(() => receipt([], '代发暂停'))
+      expect(bubbles()).toHaveLength(0)
+      expect(host.textContent).toContain('代发暂停')
+      return
+    }
+    if (agent === 'codex') await act(() => receipt([request.id]))
+    expect(bubbles()).toHaveLength(1)
+    await act(() => useApp.setState(({ sessions }) => ({ sessions: { [key]: { ...session,
+      state: applyNotification(sessions[key]!.state, { method: 'item/completed', params: { threadId, turnId: 'turn', completedAtMs: 123,
+        item: { type: 'userMessage', id: 'remote', clientId: request.id, content: [{ type: 'text', text, text_elements: [] }] } } }),
+    } } })))
+    if (agent === 'claude') await act(() => receipt([request.id]))
+    expect(bubbles()).toHaveLength(1)
+    expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeNull()
+  } finally {
+    saved()
+    resumed()
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    rpc.dispose()
+    storage.mockRestore()
+    put.mockRestore()
+    client.setGateway(null)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('首发待核对时可以从提示打开原对话', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

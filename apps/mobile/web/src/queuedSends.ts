@@ -70,7 +70,7 @@ export function mobileTurnFits(targetId: string, agent: AgentKind, threadId: str
 /** 交给电脑网关代发的一条：与手机直发同样的 mobile.turn.start / codex.send 请求体，msg.id 由网关生成。 */
 export type RelayRequest = {
   method: 'mobile.turn.start' | 'codex.send'
-  params: { targetId: string; agent: AgentKind; msg: { method: 'turn/start'; params: Record<string, unknown> } } & Partial<MobileTurnAccess>
+  params: { targetId: string; agent: AgentKind; msg: { method: 'turn/start'; params: Record<string, unknown> & { input: UserInput[] } } } & Partial<MobileTurnAccess>
 }
 
 /**
@@ -87,7 +87,7 @@ export function relayRequest(
   const { overrides } = item
   // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
   if (!mobileTurnFits(targetId, agent, threadId, input, overrides, undefined, access)) throw new Error('消息和附件合计超过 1 MiB，请移除部分内容后再发送')
-  const params: Record<string, unknown> = {
+  const params = {
     threadId, input, clientUserMessageId,
     ...(overrides.model ? { model: overrides.model } : {}),
     ...(overrides.effort ? { effort: overrides.effort } : {}),

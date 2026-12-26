@@ -1,5 +1,6 @@
 /* 底色接近相邻表面时，用短投影分开卡片和内容块。 */
-:is(.qn-card, .qn-connection-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-attention, .qn-usage-host, .qn-usage-card, .qn-code, .qn-terminal-surface) {
+:is(.qn-card, .qn-connection-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-attention, .qn-usage-host, .qn-code, .qn-terminal-surface),
+.qn-usage-card > .qn-usage-section {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--qn-composer-shadow) 65%, transparent);
 }
 

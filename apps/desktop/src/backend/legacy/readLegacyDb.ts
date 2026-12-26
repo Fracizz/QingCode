@@ -1,5 +1,6 @@
-import { copyFile, lstat, mkdtemp, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { copyFile, lstat, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { transferScratch } from '../transferScratch'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { LegacyRow, LegacySnapshot } from './mapLegacy'
@@ -100,7 +101,7 @@ export async function readLegacySnapshot(dbPath: string): Promise<LegacySnapshot
   const sqlite = await import('node:sqlite').catch(() => null)
   if (!sqlite) throw new Error('当前 Node 不支持 node:sqlite，无法读取旧版数据')
 
-  const temp = await mkdtemp(join(tmpdir(), 'qn-legacy-'))
+  const temp = await transferScratch('legacy')
   const copy = join(temp, 'legacy.db')
   try {
     for (const suffix of ['', '-wal', '-shm']) {

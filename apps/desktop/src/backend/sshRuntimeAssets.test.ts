@@ -50,16 +50,25 @@ it('按需下载、复用离线缓存，缓存损坏时重新校验且不发布�
   const fetch = vi.fn(async () => new Response('archive'))
   vi.stubGlobal('fetch', fetch)
   const file = await runtimeFile(sample, root, vi.fn())
-  expect(file).toBe(join(root, 'node-runtime', sample.file))
+  expect(file).toBe(join(root, 'runtime-downloads', sample.file))
   expect(await runtimeFile(sample, root, vi.fn())).toBe(file)
   expect(fetch).toHaveBeenCalledOnce()
   await writeFile(file, 'corrupt')
   fetch.mockResolvedValueOnce(new Response('bad'))
   await expect(runtimeFile(sample, root, vi.fn())).rejects.toThrow('校验失败。可将离线包')
-  expect(await readdir(join(root, 'node-runtime'))).toEqual([sample.file])
+  expect(await readdir(join(root, 'runtime-downloads'))).toEqual([sample.file])
   await runtimeFile(sample, root, vi.fn())
   expect(await readFile(file, 'utf8')).toBe('archive')
   expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('只读复用预置离线包，不把它移入可清理缓存', async () => {
+  root = await mkdtemp(join(tmpdir(), 'qn-offline-runtime-'))
+  const offline = join(root, 'node-runtime', sample.file)
+  await mkdir(join(root, 'node-runtime'))
+  await writeFile(offline, 'archive')
+  expect(await runtimeFile(sample, root, vi.fn())).toBe(offline)
+  expect(await readdir(root)).toEqual(['node-runtime'])
 })
 
 it('取消下载后不会留下临时文件或发布未校验的缓存', async () => {
@@ -70,7 +79,7 @@ it('取消下载后不会留下临时文件或发布未校验的缓存', async (
     return new Response('archive')
   })
   await expect(runtimeFile(sample, root, vi.fn(), controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
-  expect(await readdir(join(root, 'node-runtime'))).toEqual([])
+  expect(await readdir(join(root, 'runtime-downloads'))).toEqual([])
 })
 
 it('Windows 引导不依赖系统 Node，提取单个 exe，文件就位前校验和试运行', async () => {
@@ -156,5 +165,5 @@ it('取消归档下载时不会继续请求官网', async () => {
   const asset = { ...sample, mirrorUrl: 'https://github.com/Fracizz/QingCode/releases/download/node-runtime-v24.0.0/node-test.tar.gz' }
   await expect(runtimeFile(asset, root, vi.fn(), controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
   expect(fetch).toHaveBeenCalledOnce()
-  expect(await readdir(join(root, 'node-runtime'))).toEqual([])
+  expect(await readdir(join(root, 'runtime-downloads'))).toEqual([])
 })

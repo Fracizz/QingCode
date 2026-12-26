@@ -206,10 +206,11 @@ describe('界面元数据与合规文案', () => {
 
   it('分类与设置项一一对应，section 校验只认已知 id', () => {
     expect(SETTINGS_SECTIONS.map((item) => item.id)).toEqual([
-      'general', 'appearance', 'agents', 'terminal', 'plugins', 'usage', 'connections', 'mobile', 'transfer', 'about',
+      'general', 'appearance', 'agents', 'terminal', 'plugins', 'usage', 'connections', 'mobile', 'transfer', 'storage', 'about',
     ])
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
+    expect(filterSettings('存储 日志').itemIds).toEqual(['storage'])
     expect(isSettingsSection('agents')).toBe(true)
     expect(isSettingsSection('other')).toBe(false)
     expect(isSettingsSection(undefined)).toBe(false)

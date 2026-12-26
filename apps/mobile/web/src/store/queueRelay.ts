@@ -1,4 +1,4 @@
-import { confirmedModelConfig, loadRecentThreadHistory, parseAsyncQuestionReply, noteTurnConfig, openThreadHistory, sentModelPrefs, t } from '@qn/codex-client'
+import { addOptimisticUser, confirmedModelConfig, loadRecentThreadHistory, parseAsyncQuestionReply, noteTurnConfig, openThreadHistory, sentModelPrefs, t, userItemFromInput } from '@qn/codex-client'
 import { isAgentKind, sessionKey } from '../agents'
 import { getGateway } from '../client'
 import type { ModelPrefs } from '../models'
@@ -92,6 +92,13 @@ export function createQueueRelay({
           entry.id === item.id ? { ...entry, relayPending: pending ? true : undefined,
             relaySession: pending ? relaySession : undefined, relayAccepted: accepted } : entry))
         if (!item.relayPending) {
+          // 新网关以队列 ID 作为客户端消息 ID，直接沿用直发的回显合并逻辑。
+          if (modern && !running && item === list[0]) {
+            const preview = userItemFromInput(item.id, request.params.msg.params.input)
+            patchSession(session.key, (value) => ({
+              ...value, state: addOptimisticUser(value.state, threadId, preview),
+            }), session)
+          }
           try {
             await markPending(true)
           } catch {

@@ -171,7 +171,6 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
   // 安装类型来自本次打包的 ASAR。覆盖安装后旧的运行时文件可能仍在磁盘上。
   const offline = enabled && JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).qnPackageVariant === 'offline'
   const directory = join(app.getPath('userData'), 'app-updates')
-  const cleaned = enabled ? rm(directory, { recursive: true, force: true }).catch(() => undefined) : Promise.resolve()
   let offer: AppUpdate | null = null
   let currentCheck: Promise<AppUpdate | null> | undefined
   let staged: { version: string; file: string; sha256: string } | undefined
@@ -217,7 +216,6 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
       if (!controller.signal.aborted && !contents.isDestroyed()) contents.send('updates:progress', progress)
     }
     const run = (async () => {
-      await cleaned
       await mkdir(directory, { recursive: true, mode: 0o700 })
       if (staged) await rm(staged.file, { force: true })
       staged = undefined
@@ -269,4 +267,7 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
       if (!started) busy = false
     }
   })
+
+  // 清理器每次删除前复查，不能动下载中或正在等待安装的包。
+  return (file: string) => busy || staged?.file === file
 }

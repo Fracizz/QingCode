@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm } from 'node:fs/promises'
+import { transferScratch } from './transferScratch'
 import { join } from 'node:path'
 import type { SshNodeInstallPhase, TargetProbe } from '../shared/backendApi'
 import {
@@ -85,7 +85,7 @@ export async function installSshNode(
     if (!platform || !probe.home) throw new Error('此主机不支持通过 SSH 安装 Node.js，请手动安装')
 
     const signal = AbortSignal.any([cancellation, AbortSignal.timeout(transferTimeoutMs)])
-    const directory = await mkdtemp(join(tmpdir(), 'qn-ssh-node-'))
+    const directory = await transferScratch('ssh-node')
     try {
       progress('downloading')
       const manifest = await request(`${releaseUrl}/latest-v${ltsMajor}.x/SHASUMS256.txt`, signal)

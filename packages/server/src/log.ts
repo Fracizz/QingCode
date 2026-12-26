@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { redact, type JsonRpcId, type JsonRpcRequest } from '@qn/protocol'
+import { DAY_MS, readStoragePolicy } from './storagePolicy'
 
 export { redact }
 
@@ -9,8 +10,6 @@ const MIB = 1024 * 1024
 // 两个进程各写自己的文件，配额合计 50 MiB，无需跨进程滚动同一个文件。
 export const DESKTOP_LOG_MAX_BYTES = 5 * MIB
 const DAEMON_LOG_MAX_BYTES = 45 * MIB
-const DAY_MS = 24 * 60 * 60 * 1000
-const RETENTION_DAYS = 7
 const MAX_MESSAGE_LENGTH = 4 * 1024
 
 export function logId(id: JsonRpcId): string {
@@ -29,12 +28,14 @@ export class Logger {
   private readonly name: string
   private readonly segmentBytes: number
   private archiveSequence = 0
+  private retentionDays: number
 
   constructor(
     private readonly file: string,
     private readonly maxBytes = DAEMON_LOG_MAX_BYTES,
   ) {
     this.directory = dirname(file)
+    this.retentionDays = readStoragePolicy(dirname(this.directory)).logDays
     this.name = basename(file)
     this.segmentBytes = Math.min(maxBytes, 5 * MIB, Math.max(Math.floor(maxBytes / 5), 16 * 1024))
   }
@@ -69,6 +70,7 @@ export class Logger {
       // 日期变化时换文件，使过期记录可整段删除。
       const today = Math.floor(now / DAY_MS) * DAY_MS
       if (active && (active.mtimeMs < today || active.size + bytes > this.segmentBytes)) {
+        this.retentionDays = readStoragePolicy(dirname(this.directory)).logDays
         fs.renameSync(this.file, `${this.file}.${now}-${process.pid}-${++this.archiveSequence}`)
         active = undefined
       }
@@ -80,6 +82,7 @@ export class Logger {
   }
 
   private prune(): void {
+    this.retentionDays = readStoragePolicy(dirname(this.directory)).logDays
     try {
       const now = Date.now()
       const active = this.stat(this.file)
@@ -95,7 +98,7 @@ export class Logger {
   }
 
   private cutoff(now: number): number {
-    return (Math.floor(now / DAY_MS) - RETENTION_DAYS + 1) * DAY_MS
+    return (Math.floor(now / DAY_MS) - this.retentionDays + 1) * DAY_MS
   }
 
   private pruneFiles(now: number, activeBytes: number): void {

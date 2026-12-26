@@ -1,9 +1,49 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { createCcusagePlugin, createCcusageReader, createManagedCcusageReader } from './ccusage'
+import { cleanCcusageScratch, createCcusagePlugin, createCcusageReader, createManagedCcusageReader } from './ccusage'
+
+it('回收超过一天的 ccusage 残留，保留新查询、其他文件和链接指向的目录', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qn-scratch-test-'))
+  const run = join(root, 'run')
+  const old = new Date(Date.now() - 25 * 60 * 60_000)
+  const scratch = async (name: string, content?: string, fresh = false) => {
+    const dir = join(run, name)
+    await mkdir(dir)
+    if (content !== undefined) {
+      const config = join(dir, 'ccusage.json')
+      await writeFile(config, content)
+      if (!fresh) await utimes(config, old, old)
+    }
+    await utimes(dir, old, old)
+    return dir
+  }
+  try {
+    await mkdir(run)
+    await scratch('qn-ccusage-ABC123', '{}')
+    await scratch('qn-ccusage-bcdefg')
+    const active = await mkdtemp(join(run, 'qn-ccusage-'))
+    const fresh = await scratch('qn-ccusage-active', '{}', true)
+    const other = await scratch('qn-ccusage-custom', '[]')
+    const mixed = await scratch('qn-ccusage-mixed1', '{}')
+    await writeFile(join(mixed, 'keep'), 'keep')
+    await utimes(mixed, old, old)
+    const outside = await scratch('../outside', '{}')
+    await symlink(outside, join(run, 'qn-ccusage-linked'), 'junction')
+    await cleanCcusageScratch(run)
+    await cleanCcusageScratch(run)
+    const remaining = await readdir(run)
+    expect(remaining).not.toContain('qn-ccusage-ABC123')
+    expect(remaining).not.toContain('qn-ccusage-bcdefg')
+    expect(await readdir(active)).toEqual([])
+    for (const dir of [fresh, other, mixed, outside]) expect(await readdir(dir)).toContain('ccusage.json')
+    expect(await readFile(join(run, 'qn-ccusage-linked', 'ccusage.json'), 'utf8')).toBe('{}')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it.runIf(process.platform !== 'win32')('调用已安装 ccusage 的离线逐日报表，只接受汇总字段', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'qn-ccusage-test-'))
@@ -16,11 +56,12 @@ if (args.slice(0, 6).join(' ') !== 'claude daily --json --offline --no-cost --co
 if (fs.readFileSync(args[6], 'utf8') !== '{}' || process.env.ANTHROPIC_API_KEY) process.exit(2)
 if (process.env.CLAUDE_CONFIG_DIR !== ${JSON.stringify(dir)} || process.env.CCUSAGE_TELEMETRY_DISABLED !== '1') process.exit(3)
 if (args.slice(7).join(' ') !== '--timezone Asia/Shanghai') process.exit(4)
+if (require('node:os').tmpdir() !== require('node:path').dirname(args[6])) process.exit(5)
 console.log(${JSON.stringify(JSON.stringify({ daily: [{ ...day, unretained: 'ignored' }] }))})
 `, { mode: 0o700 })
     vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH ?? ''}`)
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-not-forwarded')
-    await expect(createCcusageReader()('claude', dir, false, 'Asia/Shanghai')).resolves.toEqual({
+    await expect(createManagedCcusageReader(createCcusagePlugin(dir), dir)('claude', dir, false, 'Asia/Shanghai')).resolves.toEqual({
       source: 'ccusage', readAt: expect.any(Number), daily: [day], timeZone: 'Asia/Shanghai',
     })
   } finally {
@@ -47,7 +88,7 @@ it('合并同一来源的读取请求，隔离 Agent、配置目录和统计时�
 
 it.runIf(process.platform !== 'win32')('手动刷新立即发现装入 PATH 的 ccusage，并重读取已缓存的报表', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'qn-ccusage-refresh-'))
-  const reader = createCcusageReader()
+  const reader = createManagedCcusageReader(createCcusagePlugin(dir), dir)
   const install = (tokens: number) => writeFile(join(dir, 'ccusage'), `#!${process.execPath}
 console.log(JSON.stringify({ daily: [
   { date: '2026-12-01', totalTokens: ${tokens}, inputTokens: ${tokens}, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
@@ -93,9 +134,13 @@ else process.exit(2)
     }
     await expect(plugin.status()).resolves.toMatchObject({ source: 'system', version: '20.0.0' })
     await expect(plugin.install(info, binary.toString('base64'))).resolves.toMatchObject({ source: 'managed', installed: info })
-    await expect(createManagedCcusageReader(plugin)('pi')).resolves.toMatchObject({ daily: [{ totalTokens: 12 }] })
+    // 即便系统临时目录不可用，托管版和 PATH 版仍应完成查询并清理空配置。
+    vi.stubEnv('TMPDIR', join(dir, 'missing'))
+    const read = createManagedCcusageReader(plugin, dir)
+    await expect(read('pi')).resolves.toMatchObject({ daily: [{ totalTokens: 12 }] })
     await expect(plugin.remove()).resolves.toMatchObject({ source: 'system', version: '20.0.0' })
-    await expect(createManagedCcusageReader(plugin)('pi')).resolves.toMatchObject({ daily: [{ totalTokens: 10 }] })
+    await expect(read('pi', undefined, true)).resolves.toMatchObject({ daily: [{ totalTokens: 10 }] })
+    expect((await readdir(dir)).filter((name) => name.startsWith('qn-ccusage-'))).toEqual([])
   } finally {
     vi.unstubAllEnvs()
     await rm(dir, { recursive: true, force: true })

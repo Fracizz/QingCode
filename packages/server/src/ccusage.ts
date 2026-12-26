@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { access, lstat, mkdtemp, readdir, readFile, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { MAX_USAGE_REPORT_BYTES, parseCcusageDaily, type AgentKind, type CcusageReport } from '@qn/protocol'
 import { agentConfigEnv } from './agentHost'
@@ -9,6 +8,7 @@ import { ManagedToolPlugin } from './rgPlugin'
 
 const CACHE_MS = 30_000
 const TIMEOUT_MS = 12_000
+const SCRATCH_MAX_AGE_MS = 24 * 60 * 60_000
 const MAX_CACHE_ENTRIES = 24
 const ENV_NAMES = new Set([
   'PATH', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR',
@@ -72,11 +72,40 @@ export function createCcusagePlugin(stateDir: string): ManagedToolPlugin {
   }, probeCcusageVersion)
 }
 
-async function readCcusage(agent: AgentKind, configDir?: string, timeZone?: string, plugin?: ManagedToolPlugin): Promise<CcusageReport | null> {
+/** 正常查询在 finally 中清理。这里只处理 daemon 异常退出后留在私有运行目录里的空配置。 */
+export async function cleanCcusageScratch(runDir: string, now = Date.now()) {
+  const cutoff = now - SCRATCH_MAX_AGE_MS
+  const entries = await readdir(runDir, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^qn-ccusage-[a-zA-Z0-9]{6}$/.test(entry.name)) continue
+    const dir = join(runDir, entry.name)
+    try {
+      const info = await lstat(dir)
+      if (!info.isDirectory() || info.mtimeMs > cutoff) continue
+      const files = await readdir(dir)
+      if (files.length) {
+        if (files.length !== 1 || files[0] !== 'ccusage.json') continue
+        const config = join(dir, files[0])
+        const file = await lstat(config)
+        if (!file.isFile() || file.mtimeMs > cutoff) continue
+        if (file.size !== 0 && (file.size !== 2 || await readFile(config, 'utf8') !== '{}')) continue
+        await unlink(config)
+      }
+      // 只移除空目录，遇到其他文件留待人工核对。
+      await rmdir(dir)
+    } catch { /* 文件已被回收或仍被占用，继续检查其他目录。 */ }
+  }
+}
+
+async function readCcusage(
+  agent: AgentKind, configDir: string | undefined, timeZone: string | undefined, plugin: ManagedToolPlugin, runDir: string,
+): Promise<CcusageReport | null> {
   const env = usageEnv(agent, configDir)
-  const command = await plugin?.managedExecutable() ?? await resolveCcusage(env)
+  const command = await plugin.managedExecutable() ?? await resolveCcusage(env)
   if (!command) return null
-  const cwd = await mkdtemp(join(tmpdir(), 'qn-ccusage-'))
+  // 系统临时盘可能单独挂载且已满。daemon 用自己的运行目录隔离每次查询。
+  const cwd = await mkdtemp(join(runDir, 'qn-ccusage-'))
+  Object.assign(env, { TMPDIR: cwd, TMP: cwd, TEMP: cwd })
   try {
     // 跳过项目与用户的 ccusage 配置，查询只使用选定来源和固定参数。
     const config = join(cwd, 'ccusage.json')
@@ -96,11 +125,11 @@ async function readCcusage(agent: AgentKind, configDir?: string, timeZone?: stri
   }
 }
 
-export function createManagedCcusageReader(plugin: ManagedToolPlugin) {
-  return createCcusageReader((agent, configDir, timeZone) => readCcusage(agent, configDir, timeZone, plugin))
+export function createManagedCcusageReader(plugin: ManagedToolPlugin, runDir: string) {
+  return createCcusageReader((agent, configDir, timeZone) => readCcusage(agent, configDir, timeZone, plugin, runDir))
 }
 
-export function createCcusageReader(run = readCcusage) {
+export function createCcusageReader(run: (agent: AgentKind, configDir?: string, timeZone?: string) => Promise<CcusageReport | null>) {
   const cached = new Map<string, { until: number; report: CcusageReport | null }>()
   const pending = new Map<string, Promise<CcusageReport | null>>()
   return (agent: AgentKind, configDir?: string, refresh = false, timeZone?: string): Promise<CcusageReport | null> => {

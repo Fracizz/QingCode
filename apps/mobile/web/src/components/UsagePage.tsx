@@ -527,7 +527,7 @@ function UsageStats({ usage, today, now }: {
       <dl className="qn-usage-stats">
         <div className="qn-usage-stat qn-usage-stat-today">
           <dt>{today.label}</dt>
-          <dd><strong>{today.value}</strong>{today.unit && <span>{today.unit}</span>}</dd>
+          <dd><strong>{today.unit ? today.value : t('暂无记录')}</strong>{today.unit && <span>{today.unit}</span>}</dd>
         </div>
         {metrics.map((tile) => (
           <div key={tile.label} className="qn-usage-stat">

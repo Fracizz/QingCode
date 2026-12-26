@@ -400,7 +400,7 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'storage' | 'about'
 
 // i18n-ignore: “连接”作动词时译为 Connect，分区名和侧栏入口单独用 Connections
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
@@ -409,7 +409,7 @@ export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
 const AGENTS_LABEL = getLocale() === 'en' ? 'Agent' : '智能体'
 
 /** 配对、授权和配置文件只能在电脑上管理，浏览器工作台不显示。 */
-const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer'])
+const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer', 'storage'])
 
 export const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSectionId
@@ -427,6 +427,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('从这台电脑连接本机和远程主机，管理启动时的自动连接'), keywords: ['远程连接', '连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'mobile', label: t('远程访问'), description: t('让手机和其他设备访问这台电脑：我的设备、QingCode Hub 与直连'), keywords: ['手机连接', '账户', '我的设备', 'account', 'hub', '直连', '网页', '远程访问', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、远程访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'storage', label: t('存储与清理'), description: t('管理这台电脑上的诊断日志、下载缓存和临时文件'), keywords: ['存储', '清理', 'storage', 'cleanup'] }, // i18n-ignore: 双语搜索
   { id: 'about', label: t('关于'), description: t('版本、软件更新与第三方声明'), keywords: ['关于', 'about', '软件更新', 'software update'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ] as const).filter(({ id }) => !isWebWorkbench() || !DESKTOP_ONLY_SECTIONS.has(id))
 
@@ -670,6 +671,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'mobile',
     title: t('远程访问'),
     keywords: ['手机', '配对', '网关', '证书', '地址', 'frp', '设备', '密码', 'mobile', '手机连接', 'hub', '直连', '网页', '远程访问', '移动端访问', 'pairing', 'gateway', 'certificate', 'address', 'device', 'password', 'phone', '账户', '我的设备', '加入码', '恢复码', '开机自启', 'account', 'my machines', 'recovery code', 'autostart'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'storage',
+    section: 'storage',
+    title: t('存储与清理'),
+    keywords: ['缓存', '日志', '临时文件', '保留天数', '空间', '下载', 'cache', 'logs', 'retention', 'disk'], // i18n-ignore: 双语搜索
   },
   {
     id: 'exportConfig',
