@@ -35,6 +35,8 @@ export interface AgentOpenResult {
 
 export interface AgentOpenOptions {
   metadataOnly?: boolean
+  /** 其他客户端的只读访问，不代表目标已切到终端模式 */
+  keepSdkMode?: boolean
   codexPath?: unknown
   claudePath?: unknown
   piPath?: unknown

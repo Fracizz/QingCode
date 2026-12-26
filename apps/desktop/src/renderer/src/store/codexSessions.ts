@@ -180,7 +180,11 @@ export function createCodexSessions({ get, set }: CodexStore, {
 
     const task = (async () => {
       try {
-        const open = () => call('server.req', { targetId, method: 'codex.open', params })
+        // 断线期间切到终端模式时，目标上的新连接不知道之前用过 SDK，要明确告知才会撤销定时发送的授权。
+        const leavesSdk = session.openedConfig?.claudeSdk && !params.claudeSdk
+        const open = () => call('server.req', {
+          targetId, method: 'codex.open', params: leavesSdk ? { ...params, claudeSdk: false } : params,
+        })
         const previousTarget = useTargets.getState().states[targetId]
         const opened = await open().catch(async (err: unknown) => {
           if ((err as { code?: unknown })?.code !== 'not_connected') throw err

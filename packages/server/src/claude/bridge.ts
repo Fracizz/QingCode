@@ -331,7 +331,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         throw new AgentHostError('config_dir_busy', 'Claude 当前进程使用了不同的定时任务配置')
       }
     }
-    this.metadataOnly = options.metadataOnly === true
+    // 只读访问可能来自另一台电脑，不能让它拦下已确认的定时发送。
+    if (!options.keepSdkMode) this.metadataOnly = options.metadataOnly === true
     this.configDir = directory
     if (options.metadataOnly) {
       this.configuredPath = explicit

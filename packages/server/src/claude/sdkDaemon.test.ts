@@ -83,11 +83,18 @@ const stateDir = at >= 0 ? args[at + 1] : undefined
 const task = args[0] === 'claude-statusline' ? publishClaudeStatusLine(stateDir) : runDaemon({
   stateDir,
   version: '0.0.1',
-  createClaudeHost: (hub) =>
-    createClaudeHost(hub, {
+  createClaudeHost: (hub) => {
+    const host = createClaudeHost(hub, {
       deps,
       resolve: () => ({ path: 'C:/fake/claude.exe', version: '2.1.331' }),
-    }),
+    })
+    const open = host.open.bind(host)
+    host.open = (options) => {
+      fs.appendFileSync(path.join(stateDir, 'claude-opens.jsonl'), JSON.stringify(options) + '\\n')
+      return open(options)
+    }
+    return host
+  },
 })
 task.catch((err) => {
   process.stderr.write(String(err) + '\\n')
@@ -286,6 +293,28 @@ describe('daemon 的 agent 分发与协议扩展', () => {
       expect(await start('after')).toMatchObject(rejected)
     } finally {
       client.close()
+    }
+  })
+
+  it('只有切换过模式的客户端会让目标离开 SDK，其他电脑的只读访问不会', async () => {
+    const owner = new Client(endpoint)
+    const visitor = new Client(endpoint)
+    const lastOpen = () => JSON.parse(fs.readFileSync(path.join(stateDir, 'claude-opens.jsonl'), 'utf8').trim().split('\n').at(-1)!)
+    try {
+      await owner.hello(token)
+      await visitor.hello(token)
+      await owner.req('codex.open', { agent: 'claude', claudeSdk: true })
+      expect(lastOpen()).toMatchObject({ metadataOnly: false, keepSdkMode: false })
+      await visitor.req('codex.open', { agent: 'claude' })
+      expect(lastOpen()).toMatchObject({ metadataOnly: true, keepSdkMode: true })
+      // 断线期间切换过模式的客户端重连后会明确声明。
+      await visitor.req('codex.open', { agent: 'claude', claudeSdk: false })
+      expect(lastOpen()).toMatchObject({ metadataOnly: true, keepSdkMode: false })
+      await owner.req('codex.open', { agent: 'claude' })
+      expect(lastOpen()).toMatchObject({ metadataOnly: true, keepSdkMode: false })
+    } finally {
+      owner.close()
+      visitor.close()
     }
   })
 
