@@ -9,6 +9,7 @@ import { ZoomableImage } from './ZoomableImage'
 type PreviewImage = {
   src: string
   alt: string
+  downloadName?: string
   externalHref?: string
 }
 
@@ -37,6 +38,7 @@ export function ImagePreviewGroup({ children }: { children: ReactNode }) {
           </div>
         )}>
           <ZoomableImage key={preview.index} src={image.src} alt={image.alt} onBlankClick={close}
+            downloadName={image.downloadName ?? image.alt}
             onSwipe={navigation ? step : undefined} error={(
             <div className="text-center text-sm text-qn-muted" role="status">
               <p>{t('无法加载图片')}</p>
@@ -49,7 +51,7 @@ export function ImagePreviewGroup({ children }: { children: ReactNode }) {
   )
 }
 
-export function ImageThumbnail({ src, alt, width, className, loading, externalHref, buttonRef, onImageError, children, sandbox }: PreviewImage & {
+export function ImageThumbnail({ src, alt, width, className, loading, externalHref, buttonRef, onImageError, children, sandbox, downloadName }: PreviewImage & {
   className?: string
   width?: number
   loading?: 'lazy'
@@ -61,7 +63,7 @@ export function ImageThumbnail({ src, alt, width, className, loading, externalHr
   const button = useRef<HTMLButtonElement | null>(null)
   const group = useContext(PreviewGroup)
   if (!group) throw new Error('ImageThumbnail requires an ImagePreviewGroup')
-  const ref = group.register({ src, alt, externalHref }, (node) => {
+  const ref = group.register({ src, alt, externalHref, downloadName: sandbox?.path ?? downloadName }, (node) => {
     button.current = node
     buttonRef?.(node)
   })

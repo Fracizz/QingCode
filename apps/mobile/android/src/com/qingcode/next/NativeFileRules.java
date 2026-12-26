@@ -10,6 +10,7 @@ import java.util.Set;
 final class NativeFileRules {
   static final int MAX_IMAGE_COUNT = 20;
   static final int MAX_IMAGE_BYTES = 700 * 1024;
+  private static final int MAX_PREVIEW_BYTES = 10 * 1024 * 1024;
   static final int DATA_CHUNK_BYTES = 256 * 1024;
   static final long MAX_DOWNLOAD_BYTES = 512L * 1024 * 1024;
 
@@ -123,6 +124,23 @@ final class NativeFileRules {
     }
     if (bytes.length == 0 || bytes.length > DATA_CHUNK_BYTES) {
       throw new BridgeException("bad_request", "下载分块大小不正确");
+    }
+    return bytes;
+  }
+
+  static byte[] decodePreviewImage(String raw, String mime) throws BridgeException {
+    if (raw.length() > ((MAX_PREVIEW_BYTES + 2) / 3) * 4) {
+      throw new BridgeException("bad_request", "图片超过大小限制。");
+    }
+    byte[] bytes;
+    try {
+      bytes = Base64.getDecoder().decode(raw);
+    } catch (IllegalArgumentException ignored) {
+      throw new BridgeException("bad_request", "图片格式不受支持或文件已损坏。");
+    }
+    if (bytes.length > MAX_PREVIEW_BYTES) throw new BridgeException("bad_request", "图片超过大小限制。");
+    if (mime == null || !mime.equals(imageMime(bytes))) {
+      throw new BridgeException("bad_request", "图片格式不受支持或文件已损坏。");
     }
     return bytes;
   }

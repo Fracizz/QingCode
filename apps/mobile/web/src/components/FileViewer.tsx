@@ -300,6 +300,7 @@ export function FileViewer() {
             </div>
             {kind === 'image' && (
               <ZoomableImage key={file.path} src={imageDataUrl(file.content, file.path)} alt={title}
+                downloadName={!download && !file.truncated ? title : undefined}
                 error={<Note message={t('无法显示这张图片，文件内容可能不完整')} tone="warn" />} />
             )}
             {pdfRef && <iframe title={title} ref={pdfRef} className="min-h-0 w-full flex-1 border-0" />}

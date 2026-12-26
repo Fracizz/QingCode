@@ -447,6 +447,11 @@ public final class NativeBridge {
     if ("clipboard.read".equals(method)) return readClipboard();
     if ("clipboard.write".equals(method)) return writeClipboard(params);
     if ("table.saveCsv".equals(method)) return saveTableCsv(params);
+    if ("image.save".equals(method)) {
+      String mime = params.optString("mime");
+      byte[] bytes = NativeFileRules.decodePreviewImage(params.optString("base64"), mime);
+      return saveDocument(NativeFileRules.fileName(params.optString("name"), "image"), mime, bytes);
+    }
     if ("images.pick".equals(method)) return inputs.pickImages(params);
     if ("keyboard.show".equals(method)) return showKeyboard();
     if ("download.start".equals(method)) {
@@ -792,10 +797,14 @@ public final class NativeBridge {
     if (!(raw instanceof String csv) || csv.length() > 16 * 1024 * 1024) {
       throw new BridgeException("bad_request", "表格内容过长或格式不正确");
     }
+    return saveDocument("table.csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private boolean saveDocument(String name, String mime, byte[] bytes) throws Exception {
     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-      .setType("text/csv")
+      .setType(mime)
       .addCategory(Intent.CATEGORY_OPENABLE)
-      .putExtra(Intent.EXTRA_TITLE, "table.csv");
+      .putExtra(Intent.EXTRA_TITLE, name);
     Intent result = activityRequests.choose(intent, "download", "当前设备无法打开系统文件保存界面");
     if (result == null) return false;
     Uri destination = result.getData();
@@ -804,7 +813,7 @@ public final class NativeBridge {
     }
     try (OutputStream output = appContext.getContentResolver().openOutputStream(destination, "wt")) {
       if (output == null) throw new IOException();
-      output.write(csv.getBytes(StandardCharsets.UTF_8));
+      output.write(bytes);
     } catch (IOException | RuntimeException error) {
       ProjectDownloads.deleteDocument(appContext, destination);
       throw new BridgeException("download", "下载失败");

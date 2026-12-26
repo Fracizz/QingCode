@@ -185,7 +185,7 @@ function FileImage({ src, path, load, alt, width }: {
   if (!url) return <span ref={ref}>{alt}</span>
   const onError = () => setUrl(null)
   return linked ? <img src={url} width={width} alt={alt} loading="lazy" onError={onError} />
-    : <ImageThumbnail src={url} alt={alt} width={width} loading="lazy" onImageError={onError}
+    : <ImageThumbnail src={url} alt={alt} downloadName={path} width={width} loading="lazy" onImageError={onError}
         externalHref={WEB_IMAGE_URL.test(url) ? url : undefined} />
 }
 

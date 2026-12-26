@@ -1,11 +1,17 @@
-import { t } from '@qn/codex-client'
-import { Minus, Plus, Scan } from 'lucide-react'
+import { t, translateMessage } from '@qn/codex-client'
+import { Download, Minus, Plus, RotateCw, Scan } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type TouchEvent } from 'react'
-import { Button, Loading } from './ui'
+import { callDevice } from '../client'
+import { attachmentBytes } from '../composerLogic'
+import { basename, imageMime } from '../fileLinks'
+import { getWindowNativePort, NativeRequestError } from '../native'
+import { toast } from '../toast'
+import { Button, Loading, LoadingIcon } from './ui'
 
 const MIN_ZOOM = 25
 const FIT_ZOOM = 100
 const MAX_ZOOM = 400
+const MAX_NATIVE_SAVE_BYTES = 10 * 1024 * 1024
 const ZOOM_LEVELS = [MIN_ZOOM, 50, 75, FIT_ZOOM, 125, 150, 200, 300, MAX_ZOOM]
 
 type Point = { x: number; y: number }
@@ -26,14 +32,58 @@ function pinchGeometry(touches: ArrayLike<Pick<Touch, 'clientX' | 'clientY'>>) {
   }
 }
 
-export function ZoomableImage({ src, alt, error, onBlankClick, onSwipe }: {
+function ImageDownload({ src, name }: { src: string; name: string }) {
+  const [saving, setSaving] = useState(false)
+  const header = /^data:image\/(png|jpeg|gif|webp);base64,/i.exec(src)
+  if (!header) return null
+  const format = header[1]!.toLowerCase()
+  const mime = 'image/' + format
+  const base = basename(name).replace(/[\p{Cc}\p{Cf}<>:"|?*]/gu, '_').trim()
+  // 附件可能经过压缩转换，扩展名以实际预览格式为准。
+  const stem = base.replace(/\.(?:png|jpe?g|gif|webp|heic|heif|avif)$/i, '') || 'image'
+  const filename = imageMime(base) === mime ? base : stem + '.' + (format === 'jpeg' ? 'jpg' : format)
+  const label = t('下载图片')
+  if (!getWindowNativePort()) {
+    return <a className="qn-button qn-button-ghost size-11 p-0!" aria-label={label} href={src} download={filename}>
+      <Download size={18} aria-hidden />
+    </a>
+  }
+  async function save() {
+    // 超限图片在序列化之前拦下，避免向 WebView 桥传递整份大字符串。
+    if (attachmentBytes([{ name: filename, mime, dataUrl: src }]) > MAX_NATIVE_SAVE_BYTES) {
+      toast(t('图片超过大小限制。'), { tone: 'error' })
+      return
+    }
+    setSaving(true)
+    try {
+      const base64 = src.slice(src.indexOf(',') + 1)
+      if (await callDevice<boolean>('image.save', { name: filename, mime, base64 }, 0)) {
+        toast(t('已保存图片'), { tone: 'ok' })
+      }
+    } catch (error) {
+      toast(error instanceof NativeRequestError && error.code !== 'unsupported' ? translateMessage(error.message) : t('下载失败'), { tone: 'error' })
+    } finally {
+      setSaving(false)
+    }
+  }
+  return <Button variant="ghost" className="size-11 p-0!" aria-label={label} disabled={saving} onClick={() => void save()}>
+    {saving ? <LoadingIcon size={18} /> : <Download size={18} aria-hidden />}
+  </Button>
+}
+
+export function ZoomableImage({ src, alt, error, downloadName, onBlankClick, onSwipe }: {
   src: string
   alt: string
   error: ReactNode
+  downloadName?: string
   onBlankClick?: () => void
   onSwipe?: (direction: -1 | 1) => void
 }) {
-  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [size, setSize] = useState<{ width: number; height: number } | null>()
+  const [rotation, setRotation] = useState(0)
+  const sideways = rotation % 180 !== 0
+  const width = sideways ? size?.height : size?.width
+  const height = sideways ? size?.width : size?.height
   const [zoom, setZoom] = useState<Zoom>({ percent: FIT_ZOOM })
   const stageRef = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
@@ -45,7 +95,7 @@ export function ZoomableImage({ src, alt, error, onBlankClick, onSwipe }: {
 
   useEffect(() => {
     const stage = stageRef.current
-    if (!stage || status !== 'ready') return
+    if (!stage || !size) return
     const move = (event: globalThis.TouchEvent) => {
       const start = gesture.current
       if (start?.kind !== 'pinch') return
@@ -61,7 +111,7 @@ export function ZoomableImage({ src, alt, error, onBlankClick, onSwipe }: {
     }
     stage.addEventListener('touchmove', move, { passive: false })
     return () => stage.removeEventListener('touchmove', move)
-  }, [status])
+  }, [size])
 
   useLayoutEffect(() => {
     const stage = stageRef.current
@@ -83,7 +133,7 @@ export function ZoomableImage({ src, alt, error, onBlankClick, onSwipe }: {
     gesture.current = { kind: 'multi' }
     const pinch = pinchGeometry(event.touches)
     const rect = imageRef.current?.getBoundingClientRect()
-    if (status !== 'ready' || !pinch?.distance || !rect?.width || !rect.height) return
+    if (!size || !pinch?.distance || !rect?.width || !rect.height) return
     gesture.current = { kind: 'pinch', distance: pinch.distance, percent: zoom.percent, imagePoint: {
       x: (pinch.midpoint.x - rect.left) / rect.width,
       y: (pinch.midpoint.y - rect.top) / rect.height,
@@ -116,14 +166,20 @@ export function ZoomableImage({ src, alt, error, onBlankClick, onSwipe }: {
         tabIndex={0} role="region" aria-label={t('图片查看区域')} onClick={(event) => {
           if (event.target === event.currentTarget) onBlankClick?.()
         }}>
-        {/* 图片缩放参与布局，手机可直接滑动查看超出屏幕的部分。 */}
-        <img ref={imageRef} src={src} alt={alt} draggable={false} decoding="async" hidden={status !== 'ready'}
-          className="m-auto h-auto max-h-[100cqh] w-auto max-w-[100cqw] shrink-0"
-          style={{ zoom: zoom.percent / 100 }} onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />
-        {status === 'loading' && <div className="m-auto"><Loading text={t('正在加载图片…')} /></div>}
-        {status === 'failed' && <div className="m-auto">{error}</div>}
+        {/* 外框按旋转后的宽高参与布局，避免原方向的边界撑大滚动区。 */}
+        <div className="qn-image-frame" hidden={!size} style={width && height ? {
+          width: `calc(min(${width}px, 100cqw, ${100 * width / height}cqh) * ${zoom.percent / 100})`,
+          aspectRatio: `${width} / ${height}`,
+        } : undefined}>
+          <img ref={imageRef} src={src} alt={alt} draggable={false} decoding="async"
+            style={{ height: sideways ? '100cqw' : '100%', transform: `translate(-50%, -50%) rotate(${rotation}deg)` }}
+            onLoad={({ currentTarget }) => setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })}
+            onError={() => setSize(null)} />
+        </div>
+        {size === undefined && <div className="m-auto"><Loading text={t('正在加载图片…')} /></div>}
+        {size === null && <div className="m-auto">{error}</div>}
       </div>
-      {status === 'ready' && (
+      {size && (
         <div role="group" aria-label={t('图片缩放')} className="qn-zoom-bar">
           <Button variant="ghost" aria-label={t('缩小')} className="size-11 p-0!" disabled={smaller === undefined}
             onClick={() => smaller !== undefined && setZoom({ percent: smaller })}>
@@ -137,6 +193,14 @@ export function ZoomableImage({ src, alt, error, onBlankClick, onSwipe }: {
           <Button variant="ghost" aria-label={t('适应窗口')} className="size-11 p-0!" onClick={() => setZoom({ percent: FIT_ZOOM })}>
             <Scan size={18} aria-hidden />
           </Button>
+          <Button variant="ghost" aria-label={t('顺时针旋转 90°')} className="size-11 p-0!" onClick={() => {
+            gesture.current = null
+            setRotation((angle) => (angle + 90) % 360)
+            setZoom({ percent: FIT_ZOOM })
+          }}>
+            <RotateCw size={18} aria-hidden />
+          </Button>
+          {downloadName !== undefined && <ImageDownload src={src} name={downloadName} />}
         </div>
       )}
     </div>

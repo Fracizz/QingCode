@@ -228,6 +228,18 @@ public final class PureLogicTest {
     check("image/png".equals(NativeFileRules.imageMime(new byte[] { (byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10 })), "PNG signature");
     check("image/webp".equals(NativeFileRules.imageMime("RIFF0000WEBP".getBytes(java.nio.charset.StandardCharsets.US_ASCII))), "WebP signature");
     check(NativeFileRules.imageMime(new byte[] { '<', 's', 'v', 'g', '>' }) == null, "rejects unknown image payloads");
+    byte[] preview = { (byte) 0xff, (byte) 0xd8, (byte) 0xff, 0, 1 };
+    String encoded = Base64.getEncoder().encodeToString(preview);
+    check(Arrays.equals(preview, NativeFileRules.decodePreviewImage(encoded, "image/jpeg")), "preserves preview bytes");
+    String oversizedPng = "iVBORw0KGgoA" + "A".repeat(14 * 1024 * 1024);
+    for (String invalid : new String[] { encoded, "@@", "", oversizedPng }) {
+      try {
+        NativeFileRules.decodePreviewImage(invalid, "image/png");
+        throw new AssertionError("accepted invalid preview image");
+      } catch (BridgeException expected) {
+        check("bad_request".equals(expected.code), "invalid preview image error");
+      }
+    }
     byte[] heic = { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0, 0, 0, 0, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c' };
     check(NativeFileRules.isHeif(heic, null), "HEIC major brand");
     byte[] compatible = { 0, 0, 0, 20, 'f', 't', 'y', 'p', 'a', 'b', 'c', 'd', 0, 0, 0, 0, 'm', 'i', 'f', '1' };

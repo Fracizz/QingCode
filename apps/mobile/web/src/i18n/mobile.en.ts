@@ -574,6 +574,9 @@ export default {
   '缩小': 'Zoom out',
   '放大': 'Zoom in',
   '适应窗口': 'Fit to window',
+  '顺时针旋转 90°': 'Rotate 90° clockwise',
+  '下载图片': 'Download image',
+  '已保存图片': 'Image saved',
 
   // 对话
   '对话': 'Chat',

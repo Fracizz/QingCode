@@ -229,9 +229,22 @@
   padding: 8px 4px;
 }
 
-.qn-image-stage > img {
+.qn-image-frame {
+  position: relative;
+  flex: none;
+  margin: auto;
+  container-type: inline-size;
+  overflow: clip;
   border-radius: var(--qn-radius);
   box-shadow: var(--qn-float-shadow);
+}
+
+.qn-image-frame > img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: auto;
+  max-width: none;
 }
 
 /* 图片预览的切换、缩放工具条共用同款胶囊样式。 */
@@ -248,7 +261,11 @@
   box-shadow: var(--qn-float-shadow);
 }
 
-.qn-image-stage + .qn-zoom-bar { margin-top: 10px; }
+.qn-image-stage + .qn-zoom-bar {
+  margin-top: 10px;
+  max-width: 100%;
+  gap: clamp(0px, 5vw - 16px, 4px);
+}
 .qn-zoom-bar > .qn-button { border-radius: 999px; }
 
 .qn-message-link { -webkit-touch-callout: none; }
