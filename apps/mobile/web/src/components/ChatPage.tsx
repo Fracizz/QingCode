@@ -90,6 +90,9 @@ export function ChatPage() {
   const activeId = useApp((s) => s.activeId)
   const sidebarWidth = useMobilePreferences((s) => s.chatSidebarWidth)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // 在切换列表里直接创建分支时，新对话也要露出来。
+  const threadId = useApp((s) => s.selectedThreadId)
+  useEffect(() => setDrawerOpen(false), [threadId])
   const layout = useRef<HTMLDivElement>(null)
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const closeDrawer = () => setDrawerOpen(false)

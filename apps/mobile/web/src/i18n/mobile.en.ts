@@ -1193,6 +1193,8 @@ export default {
   '下一题': 'Next',
   '第 {index} 题': 'Question {index}',
   '在终端中继续': 'Continue in terminal',
+  '从此聊天创建新分支': 'Create a new branch from this chat',
+  '请等待首轮对话结束后再创建分支': 'Wait for the first turn to finish before branching',
   '在终端中创建分支': 'Branch in terminal',
   '在终端中打开': 'Open in terminal',
   '电脑未开启手机终端，将以对话打开': 'Mobile terminals are off on the computer, so this opens as a chat',

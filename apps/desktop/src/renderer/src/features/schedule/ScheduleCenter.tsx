@@ -20,6 +20,7 @@ const REMOVED = 'removed'
 const STATUS_FILTERS: readonly { value: StatusFilter; label: string }[] = [
   { value: 'all', label: t('全部') }, { value: 'attention', label: t('需要处理') },
   { value: 'enabled', label: t('已启用') }, { value: 'paused', label: t('已暂停') },
+  { value: 'completed', label: t('已完成') },
 ]
 
 /** 主区的定时任务集中管理页：按目标分组列出所有已连接目标上的任务。 */
@@ -94,7 +95,7 @@ export function ScheduleCenter() {
       </header>
 
       {total > 0 && <div className="flex flex-wrap items-center gap-2">
-        <Segmented ariaLabel={t('状态')} value={statusFilter} onChange={setStatusFilter}
+        <Segmented className="flex max-w-full flex-wrap" ariaLabel={t('状态')} value={statusFilter} onChange={setStatusFilter}
           options={STATUS_FILTERS.map((option) => ({
             ...option, hint: String(scoped.filter((task) => matchesStatus(task, option.value)).length),
           }))} />

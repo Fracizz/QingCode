@@ -33,12 +33,17 @@ describe('clampSidebarWidth', () => {
 })
 
 describe('sideChatLayout', () => {
-  it('并排时侧聊可在 240 px 到可用宽度的四分之三间移动', () => {
-    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 1101)).toEqual({ docked: true, min: 240, max: 825, width: 600 })
+  it('并排时主聊至少保留 384 px，侧聊不超过可用宽度的四分之三', () => {
+    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 1101)).toEqual({ docked: true, min: 240, max: 717, width: 600 })
     expect(sideChatLayout(100, 1600).width).toBe(240)
     expect(sideChatLayout(1600, 1600).width).toBe(1200)
     expect(sideChatLayout(1600, 2400).width).toBe(1600)
-    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 640)).toEqual({ docked: true, min: 240, max: 480, width: 480 })
+    expect(sideChatLayout(SIDE_CHAT_DEFAULT_WIDTH, 640)).toEqual({ docked: true, min: 240, max: 256, width: 256 })
+    // 1280 和 1366 宽的窗口同时展开左栏与工具面板。
+    for (const viewport of [1280, 1366]) {
+      const available = viewport - 288 - 280
+      expect(sideChatLayout(600, available).width).toBe(available - 384)
+    }
   })
 
   it('窄工作区用浮层，并在空间继续缩小时缩小面板', () => {

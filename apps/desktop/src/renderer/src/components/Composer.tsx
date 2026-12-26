@@ -486,8 +486,8 @@ export function Composer({
               </div>
             </div>
           ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
-            {/* 首个按钮的浅底或锁定后的 Agent 图标，与占位文字、环境行左对齐。 */}
-            <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
+            {/* 按控件实际宽度决定发送按钮是否换行，避免模型选择器被挤到只剩几个字。 */}
+            <div className="flex min-w-0 grow items-center gap-1.5 empty:hidden">
               {leading}
               {inPlanMode && (terminalScope || (accessAddress && !untrusted && !noApprovals)) && (
                 // 窄终端窗保留权限菜单的计划图标，给模型名留出空间。

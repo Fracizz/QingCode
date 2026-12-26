@@ -8,7 +8,7 @@ import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../../lib/layout'
 import { prefsFor, useModels } from '../../store/models'
 import { onServerEvt } from '../workspace/serverCall'
 import { ScheduleEditor } from './ScheduleEditor'
-import { describeTime, isProjectTask, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
+import { currentOnceRun, describeTime, isProjectTask, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
 
 export function ChatSchedule({ targetId, agent, threadId, project, title, draft, skills, access, compact, contentWidthClassName }: {
   targetId: string
@@ -108,10 +108,11 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
   }
 
   const scheduled = !!task && (task.enabled || !!task.activeRun)
+  const lastRun = task && currentOnceRun(task)
   const taskStatus = task?.waitingForIdle ? t('等待空闲后发送')
     : task?.activeRun ? statuses[task.activeRun.status]
       : task?.nextRunAt != null ? describeTime(task.nextRunAt, task.cadence?.timeZone)
-        : task?.lastRun ? statuses[task.lastRun.status] : t('已暂停')
+        : lastRun ? statuses[lastRun.status] : t('已暂停')
   if (!record && !confirmation && !error && !(once && project?.trusted)) return null
   // 边距和宽度与输入框一致，宽窗口里不会贴到主区左侧。
   return <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}><div className={cn('mx-auto flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5 text-ui-sm text-qn-muted', contentWidthClassName)}>
@@ -144,7 +145,7 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
       <p className="mt-2 text-qn-muted">{t('对话空闲后最多发送一次，可以提前取消。')}</p>
       {error && <p role="alert" className="mt-2 text-qn-danger">{error}</p>}
     </Modal>}
-    {edit && project?.trusted && <ScheduleEditor projects={[project]} initialProject={project} task={task}
+    {edit && project?.trusted && <ScheduleEditor projects={[project]} initialProject={project} task={scheduled ? task : undefined}
       chatSend={{ agent, threadId, title, prompt: draft, skills, access, ...modelPrefs }}
       onClose={() => setEdit(false)} onSave={async (_, input) => {
         const saved = await scheduleCall(targetId, 'schedule.upsert', input)

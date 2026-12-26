@@ -11,13 +11,22 @@ import { ARCHIVE_ACTION_WIDTH } from '../threadSwipe'
 import { threadPreferenceKey, useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceThreadRow } from './WorkspaceHome'
 
-it.each(['codex', 'claude', 'pi'] as const)('从会话菜单为 %s 在新终端里创建分支', async (agent) => {
+it.each([
+  { agent: 'codex', mode: 'chat' },
+  { agent: 'claude', mode: 'chat' },
+  { agent: 'pi', mode: 'chat' },
+  { agent: 'codex', mode: 'running' },
+  { agent: 'claude', mode: 'running' },
+  { agent: 'pi', mode: 'exited' },
+  { agent: 'claude', mode: 'terminalOnly' },
+] as const)('列表分支按来源打开对话或终端（$agent，$mode）', async ({ agent, mode }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const dialog = HTMLDialogElement.prototype
   const dialogMethods = ['showModal', 'close'] as const
   const descriptors = dialogMethods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
   for (const method of dialogMethods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
-  const { activeId, agentSettings, eventsConnected } = useApp.getState()
+  const app = useApp.getState()
+  const forkConversation = vi.fn().mockResolvedValue(true)
   const previousLaunch = useTerminalLaunch.getState()
   const previousTerminals = useAgentTerminals.getState()
   const project = { id: 'project', targetId: 'remote', path: '/project', name: '项目', lastOpenedAt: 0 }
@@ -29,37 +38,51 @@ it.each(['codex', 'claude', 'pi'] as const)('从会话菜单为 %s 在新终端�
   const onOpen = vi.fn()
   const branchButton = () => [...host.querySelectorAll<HTMLButtonElement>('dialog button')]
     .find((button) => button.textContent === '在终端中创建分支')
-  const settings = { defaultAgent: 'codex', agents: {}, agentTerminals: true, terminalEnabled: true } as const
+  const chatButton = () => [...host.querySelectorAll<HTMLButtonElement>('dialog button')]
+    .find((button) => button.textContent === '从此聊天创建新分支')
+  const settings = { defaultAgent: 'codex', agents: {}, agentTerminals: true, terminalEnabled: true,
+    claudeDefaultView: mode === 'terminalOnly' ? undefined : 'sdk' } as const
   try {
     await act(() => {
-      useApp.setState({ activeId: 'desktop', eventsConnected: true, agentSettings: { ...settings, terminalEnabled: false } })
-      if (agent === 'claude') publishProjectTerminals('desktop', project, [{
+      useApp.setState({ activeId: 'desktop', eventsConnected: true, forkConversation, agentSettings: { ...settings, terminalEnabled: false } })
+      if (mode === 'running' || mode === 'exited') publishProjectTerminals('desktop', project, [{
         termId: 'original-terminal', cwd: project.path, shell: '/bin/sh', args: [], pid: 1,
-        backend: 'python', supportsResize: false, alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
+        backend: 'python', supportsResize: false, alive: mode === 'running', lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
         agent: { kind: agent, sessionId: thread.id },
       }])
       root.render(<WorkspaceThreadRow thread={thread} project={project} onOpen={onOpen} />)
     })
-    if (agent === 'claude') expect(host.querySelector('[aria-label="在终端中运行，点按转到终端"]')).toBeTruthy()
+    if (mode === 'running') expect(host.querySelector('[aria-label="在终端中运行，点按转到终端"]')).toBeTruthy()
     await act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click())
     expect(branchButton()).toBeUndefined()
+    expect(!!chatButton()).toBe(mode === 'chat')
     await act(() => useApp.setState({ agentSettings: { ...settings, agents: { remote: { [agent]: { enabled: false } } } } }))
-    expect(branchButton()).toBeUndefined()
+    expect(branchButton() ?? chatButton()).toBeUndefined()
     await act(() => useApp.setState({ agentSettings: settings, eventsConnected: false }))
-    expect(branchButton()?.disabled).toBe(true)
+    expect((branchButton() ?? chatButton())?.disabled).toBe(true)
     await act(() => useApp.setState({ eventsConnected: true }))
-    await act(() => branchButton()!.click())
-    expect(useTerminalLaunch.getState().request).toMatchObject({
-      desktopId: 'desktop', project, launch: { kind: agent, from: thread.id, fork: true },
-    })
-    expect(useTerminalLaunch.getState().request?.launch?.forkName)
-      .toBe(agent === 'codex' ? undefined : '历史对话（分支）')
-    expect(useTerminalLaunch.getState().request?.focus).toBeUndefined()
+    if (mode === 'chat') {
+      expect(branchButton()).toBeUndefined()
+      await act(() => chatButton()!.click())
+      expect(forkConversation).toHaveBeenCalledExactlyOnceWith({ thread, project })
+      expect(useTerminalLaunch.getState().request).toBe(previousLaunch.request)
+    } else {
+      expect(chatButton()).toBeUndefined()
+      await act(() => branchButton()!.click())
+      expect(forkConversation).not.toHaveBeenCalled()
+      expect(useTerminalLaunch.getState().request).toMatchObject({
+        desktopId: 'desktop', project, launch: { kind: agent, from: thread.id, fork: true },
+      })
+      expect(useTerminalLaunch.getState().request?.launch?.forkName)
+        .toBe(agent === 'codex' ? undefined : '历史对话（分支）')
+      expect(useTerminalLaunch.getState().request?.focus).toBeUndefined()
+    }
     expect(host.querySelector('dialog')).toBeNull()
     expect(onOpen).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
-    useApp.setState({ activeId, agentSettings, eventsConnected })
+    clearToasts()
+    useApp.setState(app)
     useTerminalLaunch.setState(previousLaunch)
     useAgentTerminals.setState(previousTerminals)
     dialogMethods.forEach((method, index) => {

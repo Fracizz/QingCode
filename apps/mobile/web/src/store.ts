@@ -22,6 +22,8 @@ import {
   createDeltaBuffer,
   emptyState,
   failActiveThreads,
+  forkThread,
+  isActiveThread,
   interruptTurn,
   interruptTurnIdOf,
   isStreamDelta,
@@ -42,11 +44,13 @@ import {
   QUOTA_ACTIVITY_EVENT,
   readConversationStoragePath,
   readEarlierPlan,
+  readLatestEndedTurnId,
   readQuotaActivity,
   readThreadHistoryPage,
   resolveServerRequest,
   retainDraftAttachments,
   sessionAccessOptions,
+  sessionStatus,
   setThreadName,
   startThread,
   stopBackgroundTask,
@@ -180,7 +184,7 @@ import { createMobileQuota, type QuotaActions, type RateLimitEntry } from './sto
 import { clearCachedHistory, clearCachedThread, readCachedHistory, saveCachedHistory, type CachedHistory } from './offlineHistory'
 import { OFFLINE_DRAFTS_KEY, OFFLINE_DRAFT_SELECTION_KEY, restoreLocalDrafts, type LocalConversationDraft, type PendingDraftSend } from './offlineDrafts'
 import { toast } from './toast'
-import { readCachedWorkspaceProject, updateWorkspaceProjects } from './workspace'
+import { readCachedWorkspaceProject, updateWorkspaceProjects, workspaceProject } from './workspace'
 import { createLocalDraftDelivery } from './store/offlineDraftDelivery'
 
 export { releaseEventStream, type FormState } from './store/desktopConnection'
@@ -390,8 +394,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   restoreConversation: (targetId: string, thread: Pick<ThreadSummary, 'agent' | 'id'>) => Promise<void>
   /** 返回 'local' 表示目标机不支持原生重命名，由调用方记在本机。 */
   renameConversation: (targetId: string, threadId: string, name: string, agent?: AgentKind) => Promise<'native' | 'local'>
-  /** 分叉并打开新会话；给出 lastTurnId 时只保留到该轮（含）。返回是否已切到新会话。 */
-  forkConversation: (lastTurnId?: string) => Promise<boolean>
+  /** 默认从当前对话分支。字符串指定截止轮次，列表入口直接指定来源对话和项目。 */
+  forkConversation: (from?: string | { thread: DiscoveredThread; project: Project }) => Promise<boolean>
   setDraftText: (text: string, images?: readonly DraftImage[]) => void
   setAccessMode: (mode: SessionAccessSelection) => void
   /** 读取当前会话轮次外仍在运行的后台任务（打开会话或重连后）。 */
@@ -3136,22 +3140,37 @@ export const useApp = create<AppState>((set, get, api) => {
       }
     },
 
-    forkConversation: async (lastTurnId) => {
+    forkConversation: async (from) => {
       const source = get()
-      const address = selectedSendAddress(source)
-      if (!address || !AGENT_CAPABILITIES[address.agent].fork) throw new Error(t('当前对话不支持创建分支'))
-      const navigation = navigationEpoch
+      const row = typeof from === 'object' ? from : undefined
+      const desktopId = source.activeId
+      if (!desktopId || (row && (row.thread.targetId !== row.project.targetId || row.thread.projectId !== row.project.id))) return false
+      const address = row
+        ? { desktopId, targetId: row.thread.targetId, agent: row.thread.agent, threadId: row.thread.id }
+        : selectedSendAddress(source)
+      if (!address || !AGENT_CAPABILITIES[address.agent].fork
+        || !mobileChatEnabled(source.agentSettings, address.targetId, address.agent)) throw new Error(t('当前对话不支持创建分支'))
+      const navigation = row ? beginNavigation() : navigationEpoch
       const epoch = desktopConnection.desktopEpoch
+      const isCurrent = () => navigation === navigationEpoch && epoch === desktopConnection.desktopEpoch
       const { targetId, agent, threadId } = address
       const session = await conversationSession(targetId, agent, epoch)
-      if (navigation !== navigationEpoch || epoch !== desktopConnection.desktopEpoch) return false
+      if (!isCurrent()) return false
+      let lastTurnId = typeof from === 'string' ? from : undefined
+      // 列表里的对话可能从未打开过。运行中的 Claude SDK 和 pi 只继承到最近结束的一轮。
+      const view = session.state.threads[threadId]
+      if (row && agent !== 'codex' && isActiveThread(sessionStatus(view, row.thread.activity))) {
+        lastTurnId = view?.turns?.findLast((turn) => turn.outcome)?.id ?? await readLatestEndedTurnId(session.rpc, threadId, isCurrent) ?? undefined
+        if (!isCurrent()) return false
+        if (!lastTurnId) throw new Error(t('请等待首轮对话结束后再创建分支'))
+      }
       // 历史由 openThread 重新读取，分支回包不带轮次，避免长会话超出手机的回包上限。
       const prefs = modelPrefsOf(source, targetId, agent, threadId)
-      const result = await session.rpc.request('thread/fork', { threadId, ...(lastTurnId ? { lastTurnId } : {}), excludeTurns: true })
-      if (navigation !== navigationEpoch || epoch !== desktopConnection.desktopEpoch) return false
+      const result = await forkThread(session.rpc, threadId, lastTurnId, { excludeTurns: true })
+      if (!isCurrent()) return false
       if (!result.thread?.id || result.thread.id === threadId) throw new Error(t('创建分支失败'))
-      notifyThreadForked(address.desktopId, targetId, agent, result.thread.id)
-      const opened = await get().openThread(result.thread.id, agent)
+      notifyThreadForked(desktopId, targetId, agent, result.thread.id)
+      const opened = await get().openThread(result.thread.id, agent, row ? workspaceProject(row.project, desktopId) : undefined)
       if (epoch === desktopConnection.desktopEpoch) {
         get().rememberThreadPrefs(targetId, agent, result.thread.id, { ...prefs, seen: undefined })
         // 读到分支历史后再记，继承来的批准记录不会被当成本次批准。

@@ -161,8 +161,8 @@ export function needsAttention(task: ScheduleSummary): boolean {
 
 /** 最近一次运行以异常结束时返回其运行 ID；这类提醒查看后即可消除。 */
 export function resultAttentionRun(task: ScheduleSummary): string | undefined {
-  const { activeRun, lastRun } = task
-  if (activeRun || !lastRun) return undefined
+  const lastRun = task.cadence?.frequency === 'once' ? currentOnceRun(task) : task.lastRun
+  if (task.activeRun || !lastRun) return undefined
   return lastRun.status === 'failed' || (lastRun.status === 'rateLimited' && (task.requiresManualResume || task.cadence?.frequency === 'once'))
     ? lastRun.id : undefined
 }
@@ -184,11 +184,46 @@ export function attentionCount(
   return count
 }
 
-export type StatusFilter = 'all' | 'attention' | 'enabled' | 'paused'
+// 同一对话重新安排时会保留历史。按任务时区核对计划分钟，避免把上一条成功记录算作本次完成。
+const minuteFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function scheduleMinute(at: number, timeZone: string): string | undefined {
+  let formatter = minuteFormatters.get(timeZone)
+  if (!formatter) {
+    try {
+      formatter = new Intl.DateTimeFormat('en-US', {
+        timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      })
+    } catch {
+      // 旧客户端可能不认识目标机的时区，仍允许用户打开编辑器调整。
+      return undefined
+    }
+    minuteFormatters.set(timeZone, formatter)
+  }
+  const parts = formatter.formatToParts(at)
+  const part = (type: string) => parts.find((item) => item.type === type)?.value
+  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')}`
+}
+
+export function currentOnceRun(task: ScheduleSummary): ScheduleRun | undefined {
+  const { cadence, lastRun } = task
+  if (cadence?.frequency !== 'once' || task.enabled || task.activeRun || lastRun?.scheduledAt == null) return undefined
+  return scheduleMinute(lastRun.scheduledAt, cadence.timeZone) === `${cadence.date} ${cadence.time}` ? lastRun : undefined
+}
+
+export function expiredOnce(task: ScheduleSummary, now: number): boolean {
+  const { cadence } = task
+  if (cadence?.frequency !== 'once' || task.enabled || task.activeRun) return false
+  const minute = scheduleMinute(now, cadence.timeZone)
+  return minute === undefined || `${cadence.date} ${cadence.time}` <= minute
+}
+
+export type StatusFilter = 'all' | 'attention' | 'enabled' | 'paused' | 'completed'
 
 export function matchesStatus(task: ScheduleSummary, filter: StatusFilter): boolean {
   if (filter === 'attention') return needsAttention(task)
   if (filter === 'enabled') return task.enabled
-  if (filter === 'paused') return !task.enabled
+  if (filter === 'completed') return currentOnceRun(task)?.status === 'succeeded'
+  if (filter === 'paused') return !task.enabled && !task.activeRun && currentOnceRun(task)?.status !== 'succeeded'
   return true
 }

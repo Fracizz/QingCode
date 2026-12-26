@@ -765,7 +765,7 @@ const FileRow = memo(function FileRow({
       </button>
       {/* 行数与操作叠在同一格，悬停时互换，行宽和行高都不变。 */}
       <span className="grid shrink-0 items-center justify-items-end">
-        <LineStats added={added} removed={removed} className="col-start-1 row-start-1 group-hover:opacity-0 group-has-focus-visible:opacity-0" />
+        <LineStats added={added} removed={removed} className="pointer-events-none col-start-1 row-start-1 group-hover:opacity-0 group-has-focus-visible:opacity-0" />
         <span className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100">
           {group !== 'staged' && (
             <IconButton label={t('暂存')} className="h-6 w-6" disabled={busy} onClick={() => onStage(file)}>

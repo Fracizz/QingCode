@@ -9,11 +9,12 @@ import { cn } from '../../lib/cn'
 import { effortLabel } from '../../lib/models'
 import { Switch } from '../settings/fields'
 import {
-  accessLabels, AGENTS, cadenceText, describeTime, formatTime, kindLabels, needsAttention, runTime, scheduleCall, scheduleError,
+  accessLabels, AGENTS, cadenceText, currentOnceRun, describeTime, expiredOnce, formatTime, kindLabels, needsAttention, runTime, scheduleCall, scheduleError,
   warmupText, type ScheduleProject,
 } from './scheduleApi'
 import { ScheduleEditor } from './ScheduleEditor'
 import { HistoryDialog, openScheduleRun } from './ScheduleHistory'
+import { ScheduleName } from './ScheduleName'
 import { ScheduleRunStatusText } from './ScheduleRunStatus'
 import { useMarkSchedulesSeen } from './scheduleSeen'
 import { useSchedules } from './scheduleStore'
@@ -110,6 +111,8 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
         const untrusted = !project?.trusted
         const { activeRun, rateLimitedUntil } = task
         const rateLimited = rateLimitedUntil !== null && rateLimitedUntil > now
+        const once = task.cadence?.frequency === 'once'
+        const lastRun = once ? currentOnceRun(task) : task.lastRun
         const warmup = warmupText((activeRun ?? task.lastRun)?.warmup)
         return (
           <article key={task.id} data-attention={needsAttention(task) || undefined}
@@ -118,7 +121,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
               <AgentIcon agent={task.agent} size={14} className={cn('h-lh', !task.enabled && 'opacity-50')} />
               <span className="sr-only">{AGENTS[task.agent]}</span>
               <div className="min-w-0">
-                <h3 className={cn('mr-2 inline wrap-anywhere font-medium', task.enabled ? 'text-qn-text' : 'text-qn-muted')}>{task.name}</h3>
+                <h3 className={cn('mr-2 inline wrap-anywhere font-medium', task.enabled ? 'text-qn-text' : 'text-qn-muted')}><ScheduleName targetId={targetId} task={task} /></h3>
                 {task.kind && task.kind !== 'prompt' && <Badge>{kindLabels[task.kind]}</Badge>}
               </div>
             </div>
@@ -135,7 +138,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                   <MessageSquare size={13} aria-hidden />{t('打开对话')}
                 </button>}
               </div>}
-              {task.waitingForIdle ? <p className="text-qn-warn">{t('等待空闲后发送')}</p> : rateLimited
+              {task.waitingForIdle ? <p className="text-qn-warn">{t('等待空闲后发送')}</p> : rateLimited && !(once && !task.enabled)
                 ? <p className="text-qn-warn" data-qn-tip={formatTime(rateLimitedUntil)}>
                   {t('额度预计于 {time} 恢复', { time: describeTime(rateLimitedUntil, undefined, now) })}
                 </p>
@@ -145,8 +148,8 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                       ? <p data-qn-tip={`${formatTime(task.nextRunAt, task.cadence?.timeZone)} ${task.cadence?.timeZone ?? ''}`.trim()}>
                         {t('下次运行 {time}', { time: describeTime(task.nextRunAt, task.cadence?.timeZone, now) })}
                       </p>
-                      : !activeRun && (task.cadence?.frequency !== 'once' || !task.lastRun) ? <p>{t('已暂停')}</p> : null}
-              {!activeRun && task.lastRun && <LastRun run={task.lastRun} now={now} onOpen={() => setHistory(task)} />}
+                      : !activeRun && (!once || !lastRun) ? <p>{t('已暂停')}</p> : null}
+              {!activeRun && lastRun && <LastRun run={lastRun} now={now} onOpen={() => setHistory(task)} />}
             </div>
 
             <div className="col-start-2 row-start-1 flex h-6 items-center justify-end gap-1 @max-[15rem]:col-span-2 @max-[15rem]:col-start-1 @max-[15rem]:row-start-4 @2xl:col-start-3">
@@ -168,12 +171,15 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                     onSelect={() => { setActionError(''); setConfirmation({ task, action: 'delete' }) }}>{t('删除')}</MenuItem>
                 </MenuContent>
               </Menu>
-              <span className="ml-1 inline-flex" data-qn-tip={task.enabled ? t('暂停') : t('启用')}>
+              {(once && lastRun) || expiredOnce(task, now) ? (
+                <IconButton size="sm" label={t('编辑定时任务')} disabled={saving || untrusted}
+                  onClick={() => setEdit(task)}><Pencil size={14} aria-hidden /></IconButton>
+              ) : <span className="ml-1 inline-flex" data-qn-tip={task.enabled ? t('暂停') : t('启用')}>
                 <Switch label={t('启用')} checked={task.enabled} disabled={saving || (untrusted && !task.enabled) ||
                   (task.cadence?.frequency === 'once' && !!activeRun)} onChange={(enabled) => {
                   void mutate(() => scheduleCall(targetId, 'schedule.setEnabled', { cwd: cwdOf(task), id: task.id, enabled }))
                 }} />
-              </span>
+              </span>}
             </div>
             {warmup && <p className="col-span-2 wrap-anywhere @2xl:col-span-3 @2xl:pl-[1.375rem]">{warmup}</p>}
           </article>
@@ -202,7 +208,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
           })
         }}>{confirmation.action === 'delete' ? t('删除') : t('立即运行')}</button>
       </div>}>
-      <p className="wrap-anywhere font-medium text-qn-text">{confirmation.task.name}</p>
+      <p className="wrap-anywhere font-medium text-qn-text"><ScheduleName targetId={targetId} task={confirmation.task} /></p>
       <p className="mt-2 text-qn-muted">{confirmation.action === 'delete'
         ? t('删除会移除任务及运行记录，已有 Agent 对话仍可在项目中查看。')
         : confirmation.task.kind === 'warmup'

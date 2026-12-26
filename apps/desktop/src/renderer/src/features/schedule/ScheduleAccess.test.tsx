@@ -9,6 +9,9 @@ import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { ScheduleTaskList } from './ScheduleTaskList'
 import { ScheduleEditor } from './ScheduleEditor'
+import { ChatSchedule } from './ChatSchedule'
+import { useCodex } from '../../store/codex'
+import { threadListKey } from '../../store/codexState'
 
 const call = vi.hoisted(() => vi.fn())
 vi.mock('../../lib/backend', () => ({ call, BackendCallError: Error }))
@@ -128,5 +131,66 @@ it('完全访问需要勾选确认后才能保存，保存时带上档位、模�
     host.remove()
     if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView)
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  }
+})
+
+it.each(['已取消', '已完成', '待发送'])('%s的定时发送只在查看待发送任务时沿用原文和时间', async (state) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const enabled = state === '待发送'
+  const existing = task({
+    chatSend: true, threadId: 'thread', prompt: '上次的任务', enabled,
+    cadence: { frequency: 'once', date: '2026-01-01', time: '00:00', timeZone: 'UTC' },
+    lastRun: state === '已完成' ? { ...running, status: 'succeeded', scheduledAt: Date.UTC(2026, 0, 1) } : undefined,
+  })
+  call.mockImplementation(async (_, params) => {
+    if (params?.method === 'schedule.capabilities') return { once: true }
+    if (params?.method === 'schedule.list') return [existing]
+    if (params?.method === 'schedule.continuation.get') return null
+    return []
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<TooltipProvider>
+      <ChatSchedule targetId="local" agent="codex" threadId="thread" draft="全新的草稿" project={project} contentWidthClassName="max-w-4xl" />
+    </TooltipProvider>))
+    const button = host.querySelector('button')!
+    expect(button.textContent).toBe(enabled ? '查看定时发送' : '定时发送')
+    await act(async () => button.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('textarea')!.value).toBe(enabled ? '上次的任务' : '全新的草稿')
+    expect(dialog.querySelector<HTMLInputElement>('input[placeholder="HH:MM"]')!.value).toBe(enabled ? '00:00' : '')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+  }
+})
+
+it('按目标、Agent 和对话识别定时任务，过期后提供编辑而非直接启用', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const scope = { targetId: 'local', cwd: '/a' }
+  const previous = useCodex.getState().threadLists
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const thread = { id: 'thread-1234', cwd: '/a', updatedAt: 123, preview: '' }
+  useCodex.setState({ threadLists: { [threadListKey(scope)]: {
+    ...scope, loading: false, error: null, threads: [
+      { ...thread, agent: 'pi', title: '其他对话' }, { ...thread, agent: 'codex', title: '检查本周变更' },
+    ],
+  } } })
+  try {
+    await act(async () => root.render(<TooltipProvider>
+      <ScheduleTaskList targetId="local" busy={false} projectOf={() => project} onChanged={() => {}}
+        tasks={[task({ chatSend: true, threadId: thread.id, name: '定时发送', enabled: false,
+          cadence: { frequency: 'once', date: '2020-01-01', time: '12:00', timeZone: 'UTC' } })]} />
+    </TooltipProvider>))
+    expect(host.querySelector('h3')?.textContent).toBe('定时发送 · 检查本周变更 #1234')
+    expect(host.querySelector('[aria-label="编辑定时任务"]')).not.toBeNull()
+    expect(host.querySelector('[role="switch"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useCodex.setState({ threadLists: previous })
   }
 })

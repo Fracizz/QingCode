@@ -19,9 +19,10 @@ import { useSettings } from '../settings/settingsStore'
 import { effortHint, effortLabel, localizeModelDescription } from '../../lib/models'
 import { AccessModeIcon } from '../access/accessIcons'
 import {
-  accessHint, accessLabels, AGENTS, dayTimesText, describeTime, kindHint, kindLabels, scheduleCall, scheduleError, weekdayName,
+  accessHint, accessLabels, AGENTS, dayTimesText, describeTime, expiredOnce, kindHint, kindLabels, scheduleCall, scheduleError, weekdayName,
   type ScheduleProject,
 } from './scheduleApi'
+import { useScheduleThreadTitle } from './ScheduleName'
 import { useScheduleModels } from './useScheduleModels'
 import { FieldName, ScheduleTimeField, scheduleTimeFormat } from './ScheduleTimeField'
 import { SchedulePrompt, useScheduleSkills } from './SchedulePrompt'
@@ -115,6 +116,8 @@ export function ScheduleEditor({ task, projects, initialProject, chatSend, onClo
   const threads = continuing ? applyThreadPrefs(threadList?.threads ?? [], threadPrefs, project?.id)
     .filter((thread) => thread.agent === agent && isSamePath(toWorkspaceRoot(cwd), toWorkspaceRoot(thread.cwd))) : []
   const selectedThread = threads.find((thread) => thread.id === threadId)
+  const listedTitle = useScheduleThreadTitle(targetId, cwd, agent, fixedChat?.threadId)
+  const chatTitle = listedTitle || chatSend?.title || (fixedChat && `#${fixedChat.threadId.slice(-4)}`)
   const [enabled, setEnabled] = useState(task?.enabled ?? !!fixedChat)
   const [piAcknowledged, setPiAcknowledged] = useState(false)
   const [model, setModel] = useState(task ? task.model ?? '' : chatSend?.model ?? '')
@@ -129,9 +132,12 @@ export function ScheduleEditor({ task, projects, initialProject, chatSend, onClo
   const accessModes = scheduleAccessModes(agent)
   // 切换 Agent 后沿用仍然支持的档位，否则回到该 Agent 的默认档位。
   const access = accessChoice && accessModes.includes(accessChoice) ? accessChoice : defaultScheduleAccess(agent)
-  const [baseCadence, setCadence] = useState<ScheduleCadence>(task?.cadence ?? {
-    frequency: fixedChat ? 'once' : 'weekdays', time: fixedChat ? '' : '09:00', timeZone: systemTimeZone(), weekday: 1,
-    date: today(),
+  const [baseCadence, setCadence] = useState<ScheduleCadence>(() => {
+    if (task?.cadence) return expiredOnce(task, Date.now()) ? { ...task.cadence, date: today(), time: '' } : task.cadence
+    return {
+      frequency: fixedChat ? 'once' : 'weekdays', time: fixedChat ? '' : '09:00', timeZone: systemTimeZone(), weekday: 1,
+      date: today(),
+    }
   })
   // 间隔只用于预热。新建时默认与五小时窗口衔接，已有的单次预热任务保持原样。
   const [intervalHours, setIntervalHours] = useState(task?.kind === 'warmup' ? task.cadence?.intervalHours ?? 0 : 5)
@@ -347,7 +353,7 @@ export function ScheduleEditor({ task, projects, initialProject, chatSend, onClo
               onValueChange={(value) => { setAccessChoice(value as ScheduleAccessMode); setFullAccessAcknowledged(false) }} />
           </Field>}
         </div>
-        {fixedChat && chatSend?.title && <Hint>{t('将发送到 {thread}', { thread: chatSend.title })}</Hint>}
+        {fixedChat && chatTitle && <Hint>{t('将发送到 {thread}', { thread: chatTitle })}</Hint>}
         {!fixedChat && continuing && project && <Field name={t('选择对话')} required>
           <Select aria-label={t('选择对话')} value={selectedThread?.id ?? ''} onValueChange={setThreadId}
             className="w-full" placeholder={t('选择当前项目的对话')} disabled={!threads.length}

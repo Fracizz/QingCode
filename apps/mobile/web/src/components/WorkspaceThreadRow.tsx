@@ -4,7 +4,7 @@ import { serverRpc as threadRequest } from '../client'
 import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
 import { Clock, Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
 import { useSyncExternalStore, useLayoutEffect, useRef, useState } from 'react'
-import { closeThreadTerminal, useSeenTerminals, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
+import { closeThreadTerminal, useSeenTerminals, useTerminalThreadExited, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { mobileChatEnabled, sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { formatListTime, friendlyError } from '../state'
@@ -90,7 +90,7 @@ type WorkspaceThreadRowProps = {
   thread: WorkspaceThread
   onOpen: () => void
   selected?: boolean
-  /** 会话所在项目，用来显示终端状态和提供终端分支入口。 */
+  /** 会话所在项目，用来显示终端状态和提供分支入口。 */
   project?: Project
 }
 
@@ -114,14 +114,18 @@ export function WorkspaceThreadRow({ thread, onOpen, selected, project }: Worksp
 
 function RemoteThreadRow({ thread, onOpen, selected = false, project }: WorkspaceThreadRowProps) {
   const desktopId = useApp((s) => s.activeId)
-  const canBranchInTerminal = useApp(({ agentSettings }) => canContinueInTerminal(agentSettings, thread.agent)
-    && agentSettings?.agents[thread.targetId]?.[thread.agent]?.enabled !== false)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const terminal = useTerminalThreadLink(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
   const hibernated = useTerminalThreadHibernated(desktopId, project?.targetId, project?.id, thread.agent, thread.id)
   // 与 openWorkspaceThread 的去向一致：没有对话入口的会话点开后在终端续接，CLI 未运行时也要标出。
   const opensInTerminal = useApp(({ agentSettings }) => !mobileChatEnabled(agentSettings, thread.targetId, thread.agent)
     && canContinueInTerminal(agentSettings, thread.agent, false))
+  const exited = useTerminalThreadExited(desktopId, thread)
+  const branchInTerminal = !!terminal || exited || opensInTerminal
+  const canBranch = useApp(({ agentSettings }) => agentSettings?.agents[thread.targetId]?.[thread.agent]?.enabled !== false
+    && (branchInTerminal ? canContinueInTerminal(agentSettings, thread.agent)
+      : AGENT_CAPABILITIES[thread.agent].fork && mobileChatEnabled(agentSettings, thread.targetId, thread.agent)))
+  const [forking, setForking] = useState(false)
   const terminalSeen = useSeenTerminals(desktopId, project?.targetId, project?.id)
   const opening = useApp(({ openingThread }) => openingThread?.desktopId === desktopId
     && openingThread.targetId === thread.targetId && openingThread.agent === thread.agent && openingThread.threadId === thread.id)
@@ -170,6 +174,23 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   const cancelPreload = useRef<(() => void) | undefined>(undefined)
   useLayoutEffect(() => () => cancelPreload.current?.(), [desktopId, thread.targetId, thread.agent, thread.id])
   const swipe = useSwipeAction(desktopId, () => { if (!opening && !archiving) onOpen() }, archive)
+
+  async function branch(project: Project) {
+    if (!desktopId || forking) return
+    setMenu(null)
+    if (branchInTerminal) {
+      launchTerminal(desktopId, project, { kind: thread.agent, from: thread.id, fork: true }, thread.title)
+      return
+    }
+    setForking(true)
+    try {
+      if (await useApp.getState().forkConversation({ thread, project })) toast(t('已创建聊天分支'))
+    } catch (error) {
+      toast(translateMessage(friendlyError(error, t('创建分支失败'))), { tone: 'error' })
+    } finally {
+      setForking(false)
+    }
+  }
 
   async function archive(confirmed = false) {
     if (archivePending.current) return
@@ -360,12 +381,9 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
                 {isUnread ? t('标记为已读') : t('标记为未读')}
               </SheetAction>
             )}
-            {project && canBranchInTerminal && (
-              <SheetAction icon={GitBranch} disabled={!eventsConnected} onClick={() => {
-                setMenu(null)
-                launchTerminal(desktopId, project, { kind: thread.agent, from: thread.id, fork: true }, thread.title)
-              }}>
-                {t('在终端中创建分支')}
+            {project && canBranch && (
+              <SheetAction icon={GitBranch} disabled={!eventsConnected || forking} onClick={() => void branch(project)}>
+                {branchInTerminal ? t('在终端中创建分支') : t('从此聊天创建新分支')}
               </SheetAction>
             )}
             {AGENT_CAPABILITIES[thread.agent].sessionStoragePath && (
