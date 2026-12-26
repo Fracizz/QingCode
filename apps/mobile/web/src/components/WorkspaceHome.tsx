@@ -2,7 +2,7 @@ import { serverRpc } from '../client'
 import { ContentResults } from '../../../../desktop/src/renderer/src/components/ContentResults'
 import { useDisplayTargets } from '../devices'
 import { threadTools, toolsKey, isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
-import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePlay, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server, type LucideIcon } from 'lucide-react'
+import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CirclePlay, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { useSyncExternalStore, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
@@ -379,15 +379,17 @@ export function WorkspaceHome() {
   }, [appliedRecency, latestRecency, manualGroups, orderedGroups, pinned])
   const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : sortByRecentUpdate ? t('切回手动排序') : t('按最近更新排序')
   const searching = query.trim().length > 0
+  // 正文命中来自目标机，不受本地标题或状态筛选限制。清空后恢复原列表。
+  const showContentResults = searchingContent && searching && threadListExpanded && !!desktopId
   const { counts: filterCounts, filterOf } = useThreadFilters(isSessions ? desktopId : null, visibleThreads)
   const threadFilter = useThreadFilterChoice((s) => isSessions && s.desktopId === desktopId ? s.filter : null)
   const selectThreadFilter = (filter: ThreadFilter | null) => useThreadFilterChoice.setState({ desktopId, filter })
   // 搜索和按状态筛选都只列出部分对话：分组全部展开，不能拖动排序。
   const narrowed = searching || threadFilter !== null
-  const groups = useMemo(() => narrowed
+  const groups = useMemo(() => narrowed && !showContentResults
     ? applyGroupOrder(groupWorkspaceThreads(threadFilter ? visibleThreads.filter((thread) => filterOf(thread) === threadFilter) : visibleThreads,
       projects, query, preferences), orderedGroups.map(workspaceGroupKey))
-    : orderedGroups, [narrowed, threadFilter, filterOf, visibleThreads, projects, query, preferences, orderedGroups])
+    : orderedGroups, [narrowed, threadFilter, filterOf, visibleThreads, projects, showContentResults, query, preferences, orderedGroups])
 
   const refresh = useCallback(async (reason: 'enter' | 'pull' | NonNullable<typeof deviceRefresh> = 'pull') => {
     if (!desktopId) return
@@ -457,44 +459,41 @@ export function WorkspaceHome() {
         <>
           {/* 新建会话从各项目分组标题的 + 进入，顶部不再放全局入口。 */}
           <div className="qn-workspace-tools">
-          {isSessions && <div className="qn-list-label qn-session-toolbar">
-            <ThreadListToggle label={threadFilter ? threadFilterLabel : t('全部对话')} count={threadCount} expanded={threadListExpanded}
-              controls={threadListId} onToggle={toggleThreadList} />
-            {desktopId && <button type="button" className="qn-workspace-sort" aria-label={sortActionLabel} aria-pressed={sortByRecentUpdate} onClick={() => {
-              if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
-              else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
-              else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
-            }}>
-              {/* 触控区保持 44px，可见部分收成胶囊；始终用文字写明当前排序，单独一个图标看不出用途。 */}
-              <span className="qn-workspace-sort-chip">
-                {sortByRecentUpdate ? <Clock size={14} aria-hidden /> : <ArrowUpDown size={14} aria-hidden />}
-                <span aria-hidden>{sortByRecentUpdate ? t('最近更新') : t('手动排序')}</span>
-                {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
-              </span>
-            </button>}
-            {/* 列表只显示一部分时隐藏，避免分不清是清全部还是只清列出的；筛出新结果时两者相同，仍保留。 */}
-            {desktopId && !searching && (!threadFilter || threadFilter === 'unread') && <MarkReadButton desktopId={desktopId} threads={listedThreads} />}
-          </div>}
-          {showSearch && <div className="qn-workspace-search">
-            <SearchField label={searchingContent ? t('搜索对话正文') : isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
-              placeholder={isSessions ? undefined : t('搜索项目或路径')} query={query} onChange={setQuery} />
-            {searchingContent ? null : isSessions ? <button type="button" className="qn-project-filter" data-active={threadFilter ? '' : undefined}
-              aria-haspopup="dialog" aria-expanded={threadFilterOpen} onClick={() => setThreadFilterOpen(true)}>
-              <span className="sr-only">{t('状态')}</span>
-              <span className="min-w-0 truncate">{threadFilterLabel}</span>
-              <ChevronDown size={16} className="shrink-0" aria-hidden />
-            </button> : <button type="button" className="qn-project-filter"
-              aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
-              <span className="sr-only">{t('主机')}</span>
-              <ProjectHostLabel target={selectedProjectTarget} compact />
-              <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
-            </button>}
-          </div>}
+            {showSearch && <div className="qn-workspace-search">
+              <SearchField label={searchingContent ? t('搜索对话正文') : isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
+                placeholder={isSessions ? (contentEnabled ? t('搜索对话') : undefined) : t('搜索项目或路径')}
+                scope={contentEnabled ? { content, onChange: setContent } : undefined} query={query} onChange={setQuery} />
+              {!isSessions && <button type="button" className="qn-project-filter"
+                aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
+                <span className="sr-only">{t('主机')}</span>
+                <ProjectHostLabel target={selectedProjectTarget} compact />
+                <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
+              </button>}
+            </div>}
+            {isSessions && !showContentResults && <div className="qn-list-label qn-session-toolbar">
+              <ThreadListToggle label={threadFilter ? threadFilterLabel : t('全部对话')} count={threadCount} expanded={threadListExpanded}
+                controls={threadListId} onToggle={toggleThreadList} />
+              {desktopId && <button type="button" className="qn-workspace-sort" aria-label={sortActionLabel} aria-pressed={sortByRecentUpdate} onClick={() => {
+                if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
+                else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
+                else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
+              }}>
+                {/* 排序始终写明当前模式，状态筛选放在工具栏末尾。 */}
+                <span className="qn-workspace-sort-chip">
+                  {sortByRecentUpdate ? <Clock size={14} aria-hidden /> : <ArrowUpDown size={14} aria-hidden />}
+                  <span aria-hidden>{sortByRecentUpdate ? t('最近更新') : t('手动排序')}</span>
+                  {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
+                </span>
+              </button>}
+              {/* 列表只显示一部分时隐藏，避免分不清是清全部还是只清列出的；筛出新结果时两者相同，仍保留。 */}
+              {desktopId && !searching && (!threadFilter || threadFilter === 'unread') && <MarkReadButton desktopId={desktopId} threads={listedThreads} />}
+              {threadListExpanded && <button type="button" className="qn-thread-filter" data-active={threadFilter ? '' : undefined}
+                aria-haspopup="dialog" aria-expanded={threadFilterOpen} onClick={() => setThreadFilterOpen(true)}>
+                <span className="sr-only">{t('按状态筛选对话')} · {threadFilterLabel}</span>
+                <SlidersHorizontal size={17} aria-hidden />
+              </button>}
+            </div>}
           </div>
-          {showSearch && contentEnabled && <div className="qn-segment mx-4 mb-2" role="group" aria-label={t('搜索范围')}>
-            <button type="button" aria-pressed={!content} onClick={() => setContent(false)}>{t('对话标题')}</button>
-            <button type="button" aria-pressed={content} onClick={() => setContent(true)}>{t('正文')}</button>
-          </div>}
           {threadFilterOpen && <ThreadFilterDialog counts={filterCounts} total={totalThreadCount} selected={threadFilter}
             onClose={() => setThreadFilterOpen(false)} onSelect={(filter) => {
               selectThreadFilter(filter)
@@ -514,7 +513,7 @@ export function WorkspaceHome() {
                 )}
               </>
             )}
-            {searchingContent && searching && desktopId ? <ContentResults key={desktopId} desktop={desktopId} query={query.trim()}
+            {showContentResults ? <ContentResults key={desktopId} desktop={desktopId} query={query.trim()}
               projects={projects} selectedTargetId={selectedTargetId} selectedProjectId={selectedProjectId}
               targets={displayTargets.map(({ id, name }) => ({ id, name, ready: connected && states[id]?.state === 'ready',
                 supported: !!tools[toolsKey(desktopId, id)]?.search }))}
@@ -607,7 +606,7 @@ export function WorkspaceHome() {
                 </Empty>
               )
             )}
-            {(!isSessions || groups.length > 0) && (
+            {!showContentResults && (!isSessions || groups.length > 0) && (
               <button type="button" className="qn-text-action" onClick={isSessions ? () => { setQuery(''); setTab('projects') } : showTargets}>
                 {isSessions ? t('从其他项目打开对话') : t('管理目标与项目')}<ChevronRight size={15} aria-hidden />
               </button>

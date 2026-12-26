@@ -90,7 +90,7 @@ export function ContentResults<P extends Project>({ desktop, targets, projects, 
     } finally { setOpening(false) }
   }
 
-  return <div className="min-w-0 px-2 py-1 text-qn-text">
+  return <div className="qn-content-results min-w-0 px-2 py-1 text-qn-text">
     <div className="qn-segment flex w-full gap-1" role="group" aria-label={t('正文搜索范围')}>
       {([['project', t('本项目')], ['target', t('本主机')], ['all', t('所有主机')]] as const).map(([value, label]) =>
         <button key={value} type="button" className="qn-button-subtle qn-button-sm flex-1" aria-pressed={scope === value}

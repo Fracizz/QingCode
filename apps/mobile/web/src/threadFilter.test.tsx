@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { threadTools, toolsKey } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -19,7 +20,7 @@ let host: HTMLDivElement
 let root: Root
 
 const titles = () => [...host.querySelectorAll('.qn-thread-title')].map((node) => node.textContent)
-const trigger = () => host.querySelector<HTMLButtonElement>('.qn-workspace-search .qn-project-filter')!
+const trigger = () => host.querySelector<HTMLButtonElement>('.qn-session-toolbar .qn-thread-filter')!
 const options = () => [...host.querySelectorAll<HTMLButtonElement>('dialog[aria-label="按状态筛选对话"] button[aria-pressed]')]
 async function pick(label: string) {
   await act(() => trigger().click())
@@ -51,6 +52,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
+  threadTools.update(toolsKey(conn.id, 'local'), undefined)
   useApp.setState(app)
   useWorkspace.setState(workspace)
   useThreadFilterChoice.setState({ desktopId: null, filter: null })
@@ -105,4 +107,41 @@ it('离开列表再回来保留筛选，换一台电脑后回到全部', async (
     useApp.setState({ activeId: 'other', connections: [conn, { ...conn, id: 'other' }] })
   })
   expect(titles()).toHaveLength(5)
+})
+
+it('按目标能力显示搜索范围，切换时保留输入，正文结果不混用标题计数和列表操作', async () => {
+  const input = host.querySelector<HTMLInputElement>('input[type="search"]')!
+  const scope = () => [...host.querySelectorAll<HTMLButtonElement>('.qn-search-scope button')]
+  const contentScope = () => host.querySelector('[aria-label="正文搜索范围"]')
+  expect(scope()).toHaveLength(0)
+  expect(input.getAttribute('aria-label')).toBe('搜索对话标题')
+  await act(() => threadTools.update(toolsKey(conn.id, 'local'), { instance: 'test', revision: 1, search: true, later: [] }))
+  expect(scope().map((button) => button.textContent)).toEqual(['标题', '正文'])
+  await pick('运行中')
+  const tap = (index: number) => act(() => {
+    scope()[index]!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  })
+  await tap(1)
+  expect(document.activeElement).toBe(input)
+  expect(contentScope()).toBeNull()
+  expect(titles()).toEqual(['运行'])
+  await act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '失败')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(contentScope()).not.toBeNull()
+  expect(host.querySelector('.qn-session-toolbar')).toBeNull()
+  expect(input.getAttribute('aria-label')).toBe('搜索对话正文')
+  await tap(0)
+  expect(input.value).toBe('失败')
+  expect(scope()[0]!.getAttribute('aria-pressed')).toBe('true')
+  expect(contentScope()).toBeNull()
+  expect(trigger().textContent).toContain('运行中')
+  expect(titles()).toEqual([])
+  await tap(1)
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="清空搜索"]')!.click())
+  expect(contentScope()).toBeNull()
+  expect(titles()).toEqual(['运行'])
+  expect(document.activeElement).toBe(input)
+  expect(scope()[1]!.getAttribute('aria-pressed')).toBe('true')
 })

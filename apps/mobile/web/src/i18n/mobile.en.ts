@@ -377,6 +377,8 @@ export default {
   '打开中…': 'Opening…',
   '对话名称': 'Chat name',
   '{title} 的对话操作': 'Chat actions for {title}',
+  '搜索对话': 'Search chats',
+  '标题': 'Title',
   '搜索对话标题': 'Search chat titles',
   '搜索项目、主机或路径': 'Search projects, hosts or paths',
   '按项目、主机或路径搜索': 'Search by project, host or path',

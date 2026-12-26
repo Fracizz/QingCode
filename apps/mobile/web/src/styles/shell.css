@@ -177,13 +177,12 @@ html { touch-action: pan-x pan-y; }
   --qn-usage-surface: #f2f5f4;
 }
 /* 直接放在灰底上的筛选、收件箱和次要操作用白底，与卡片同一层级。 */
-:root[data-theme="light"] .qn-grouped :is(.qn-project-filter:not([data-active]), .qn-workspace-sort-chip, .qn-empty-action),
+:root[data-theme="light"] .qn-grouped :is(.qn-project-filter:not([data-active]), .qn-empty-action),
 :root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary) {
   background: var(--color-qn-card);
 }
 :root[data-theme="light"] .qn-grouped :is(.qn-project-filter, .qn-empty-action):is(:active, [aria-expanded="true"]),
-:root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary):enabled:active,
-:root[data-theme="light"] .qn-grouped .qn-workspace-sort:active > .qn-workspace-sort-chip {
+:root[data-theme="light"] .qn-onboard > .qn-button:not(.qn-button-primary):enabled:active {
   background: var(--color-qn-control);
 }
 

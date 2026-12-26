@@ -56,9 +56,48 @@
   }
 }
 
-/* 共用的问答面板和排队卡片在桌面源码中，手机构建也需要生成其中的工具类。 */
+/* 共用的搜索结果、问答面板和排队卡片在桌面源码中，手机构建也需要生成其中的工具类。 */
+@source "../../../desktop/src/renderer/src/components/ContentResults.tsx";
 @source "../../../desktop/src/renderer/src/components/QuestionPanel.tsx";
 @source "../../../desktop/src/renderer/src/components/UserInputCard.tsx";
 @source "../../../desktop/src/renderer/src/components/ChatRequestCard.tsx";
 @source "../../../desktop/src/renderer/src/components/ChatQueue.tsx";
 @source "../../../desktop/src/renderer/src/features/terminal/TerminalDecision.tsx";
+
+/* 手机版单独排版双端共用的正文搜索结果，覆盖组件的桌面间距和字号。 */
+.qn-content-results { padding-inline: 0; }
+/* 搜索框已标出标题或正文。第二层范围用短下划线，保持与列表工具栏等高。 */
+.qn-content-results > .qn-segment {
+  --qn-segment-height: 44px;
+  --qn-segment-inset: 0px;
+  --qn-segment-track: transparent;
+  --qn-segment-thumb: transparent;
+}
+.qn-content-results > .qn-segment > button { position: relative; font-size: 13px; }
+.qn-content-results > .qn-segment > button[aria-pressed="true"] { color: var(--color-qn-accent); }
+.qn-content-results > .qn-segment > button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  inset-block-end: 2px;
+  width: 18px;
+  height: 3px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.qn-content-results > .qn-segment > button:disabled { color: var(--color-qn-dim); }
+
+button[data-search-result] {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+  color: var(--color-qn-text);
+}
+
+button[data-search-result] > span:first-child {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+button[data-search-result] > span + span { margin-top: 4px; }
+button[data-search-result]:active { background: var(--color-qn-control-active); }

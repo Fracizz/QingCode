@@ -172,13 +172,42 @@
   display: none;
 }
 
-.qn-search button {
+.qn-search > button {
   display: grid;
   flex: 0 0 44px;
   height: 44px;
   place-items: center;
   border-radius: inherit;
   outline-offset: -2px;
+}
+
+/* 选中底留出内边距，实际触控区覆盖搜索框整高。 */
+.qn-search > .qn-search-scope {
+  --qn-segment-thumb: transparent;
+  display: flex;
+  flex: none;
+  padding: 0 6px 0 0;
+  background: transparent;
+}
+
+.qn-search > .qn-search-scope > button {
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 13px;
+  background: transparent;
+}
+
+.qn-search-scope > button > span {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 999px;
+}
+
+.qn-search-scope > button:active > span { background: var(--qn-press); }
+.qn-search-scope > button[aria-pressed="true"] > span {
+  background: var(--color-qn-accent);
+  color: var(--color-qn-primary-text);
 }
 
 .qn-project-filter {
@@ -427,23 +456,24 @@
 .qn-session-toolbar {
   justify-content: flex-start;
   align-items: center;
-  margin-inline: 0;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin: 2px -6px 0 0;
 }
 
-.qn-session-toolbar .qn-thread-list-toggle { padding-inline: 0; }
+.qn-session-toolbar .qn-thread-list-toggle { margin-inline-end: auto; padding-inline: 0; }
 .qn-session-toolbar .qn-thread-list-toggle:active { background: transparent; }
 .qn-session-toolbar .qn-thread-list-toggle:active > svg {
   color: color-mix(in srgb, var(--color-qn-muted), var(--color-qn-text));
 }
 
-/* 按钮本身保留 44px 触控区，只绘制内部与标题文字同高的胶囊，避免高亮时出现大方块。 */
+/* 排序和全部已读保留 44px 触控区，仅在按下或键盘聚焦时标出边界。 */
 .qn-workspace-sort {
   display: grid;
   flex: none;
   place-items: center;
   min-width: 44px;
   height: 44px;
-  margin-inline-start: 4px;
   padding: 0;
   background: transparent;
   color: var(--color-qn-muted);
@@ -456,9 +486,8 @@
   justify-content: center;
   gap: 4px;
   height: 28px;
-  padding-inline: 8px 10px;
+  padding-inline: 4px;
   border-radius: 999px;
-  background: var(--color-qn-raised);
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
@@ -466,14 +495,39 @@
 }
 
 .qn-workspace-sort[aria-pressed="true"] { color: var(--color-qn-accent); }
-.qn-workspace-sort[aria-pressed="true"] > .qn-workspace-sort-chip {
+.qn-workspace-sort:active > .qn-workspace-sort-chip { background: var(--qn-press); }
+.qn-workspace-read { color: var(--color-qn-accent); }
+
+.qn-thread-filter {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--color-qn-muted);
+}
+.qn-thread-filter[data-active] {
+  color: var(--color-qn-accent);
   background: var(--color-qn-nav-selected);
 }
+.qn-thread-filter:active { background: var(--qn-press); }
 
-.qn-workspace-sort:active > .qn-workspace-sort-chip { background: var(--color-qn-control-active); }
-
-/* 一键已读靠右。 */
-.qn-workspace-read { margin-inline-start: auto; color: var(--color-qn-accent); }
+@media (max-width: 359px) {
+  .qn-workspace-read-label { display: none; }
+}
+@media (max-width: 419px) {
+  .qn-workspace-read-label:lang(en) { display: none; }
+}
+@media (max-width: 379px) {
+  .qn-workspace-sort[aria-pressed]:lang(en) .qn-workspace-sort-chip {
+    white-space: normal;
+    line-height: 1.15;
+    padding-inline: 2px;
+  }
+  .qn-workspace-sort[aria-pressed]:lang(en) .qn-workspace-sort-chip > span {
+    max-width: 60px;
+  }
+}
 
 .qn-workspace-sort-dot {
   position: absolute;
@@ -498,7 +552,8 @@
   min-width: 0;
 }
 
-.qn-workspace-tools { display: contents; }
+.qn-machine-switcher + .qn-workspace-tools:has(.qn-session-toolbar, .qn-search-scope) { margin-top: 10px; }
+.qn-workspace-tools:has(.qn-session-toolbar) + .qn-attention { margin-top: 0; }
 
 /* 待处理卡片：直接写明是哪条对话、在等什么，点一下进入处理。 */
 .qn-attention {
@@ -667,6 +722,7 @@
   -webkit-touch-callout: default;
   user-select: auto;
 }
+.qn-group-sort > .qn-sortable-item:first-child { padding-top: 0; }
 .qn-group-sort .qn-workspace-group { margin-top: 0; }
 .qn-group-sort .qn-group-title { -webkit-touch-callout: none; user-select: none; }
 .qn-group-sort > .qn-sortable-item > .qn-workspace-group > .qn-group-heading {
@@ -1043,21 +1099,19 @@ button.qn-list-row:disabled > * { opacity: 0.45; }
       align-items: center;
       column-gap: 16px;
     }
-    .qn-workspace-tools > .qn-session-toolbar { margin-bottom: 0; }
+    .qn-workspace-tools > .qn-session-toolbar { margin-top: 0; }
     .qn-workspace-tools > .qn-workspace-search { flex: 1 1 260px; min-width: 0; }
   }
 }
 
-.qn-later-picker button,
-button[data-search-result] {
+.qn-later-picker button {
   min-height: 44px;
   padding: 8px 12px;
   border-radius: 10px;
   color: var(--color-qn-text);
 }
 
-.qn-later-picker button:active,
-button[data-search-result]:active {
+.qn-later-picker button:active {
   background: var(--qn-press);
 }
 
