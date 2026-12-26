@@ -304,6 +304,44 @@ it.each([
   }
 })
 
+it('Claude 审批先于正文到达时，打开缓存和补读历史都保留请求，收到处理回执后撤下', async () => {
+  const { useApp, state, advance, close } = await setup()
+  const { saveCachedHistory } = await import('./offlineHistory')
+  const address = { targetId: 'local', agent: 'claude', threadId: 'c-demo' } as const
+  const { targetId, agent, threadId } = address
+  const thread = () => state().sessions['claude:local']?.state.threads[threadId]
+  const emit = (seq: number, msg: unknown) => state().handleGatewayEvent({
+    name: 'codex.recv', payload: { targetId, agent, seq, msg },
+  })
+  try {
+    await expect(advance(state().ensureOpen(targetId, agent))).resolves.toBe(true)
+    await expect(advance(saveCachedHistory(conn, address, {
+      id: threadId, status: 'idle', activeTurnId: null, pendingApprovals: [],
+      items: [{ id: 'cached', kind: 'user', text: '历史正文' }],
+    }, state().agentSettings?.agents.local?.claude?.runtimeId))).resolves.toBe(true)
+    const requestId = 'qn-claude-approval-1'
+    emit(10001, { id: requestId, method: 'item/commandExecution/requestApproval',
+      params: { threadId, turnId: 'active', command: 'git status' } })
+    expect(thread()?.items).toEqual([])
+    expect(thread()?.pendingApprovals).toHaveLength(1)
+    let cached: ReturnType<typeof thread>
+    const unsubscribe = useApp.subscribe(() => {
+      if (state().cachedConversation?.threadId === threadId) cached ??= thread()
+    })
+    await expect(advance(state().openThread(threadId, agent, undefined, { targetId }))).resolves.toBe(true)
+    unsubscribe()
+    expect(cached?.items[0]?.id).toBe('cached')
+    expect(cached?.pendingApprovals).toMatchObject([{ requestId }])
+    expect(cached?.activeTurnId).toBe('active')
+    expect(state().cachedConversation).toBeNull()
+    expect(thread()?.pendingApprovals).toMatchObject([{ requestId }])
+    emit(10002, { method: 'serverRequest/resolved', params: { threadId, requestId } })
+    expect(thread()?.pendingApprovals).toEqual([])
+  } finally {
+    await close()
+  }
+})
+
 it('离线显示本地历史，重连接回当前对话后立即退出缓存状态', async () => {
   const { gateway, state, advance, close } = await setup()
   const actualRpc = gateway.rpc.bind(gateway)

@@ -124,6 +124,47 @@ describe('registerDataMethods', () => {
     await writeProjects(userData, [])
   })
 
+  it('手机添加项目后通知电脑，重复添加和恢复隐藏项目时沿用保存的信任状态', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const targetId = 'ssh-test'
+    const events = vi.fn()
+    router.onEmit(events)
+    const add = (path: string, trusted: boolean) => router.invoke('mobile.projects.add', { targetId, path, trusted })
+    try {
+      const saved = await add('/work/trusted', true) as { id: string }
+      expect(saved).toMatchObject({ trusted: true })
+      await expect(add('/work/trusted/', false)).resolves.toEqual(saved)
+      await router.invoke('mobile.projects.manage', { targetId, id: saved.id, path: '/work/trusted', action: 'hide' })
+      await expect(add('/work/trusted/', false)).resolves.toMatchObject({ id: saved.id, trusted: true })
+      const untrusted = await add('D:\\Work\\Repo', false)
+      await expect(add('d:\\work\\repo\\', true)).resolves.toEqual(untrusted)
+      expect(await router.invoke('projects.list', { targetId })).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: saved.id, trusted: true }), expect.objectContaining({ path: 'D:\\Work\\Repo', trusted: false }),
+      ]))
+      expect(events.mock.calls).toEqual(Array(4).fill(['projects.changed', { targetId }]))
+    } finally {
+      await writeProjects(userData, [])
+    }
+  })
+
+  it('手机可确认信任旧项目，只修改当前路径与 id 对应的可见记录', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const targetId = 'ssh-test'
+    const path = '/work/legacy-phone'
+    const project = await router.invoke('projects.save', { targetId, path }) as { id: string; trusted: boolean }
+    const scope = { targetId, path, id: project.id }
+    try {
+      expect(project.trusted).toBe(false)
+      await expect(router.invoke('mobile.projects.manage', { ...scope, id: 'stale', action: 'trust' })).rejects.toMatchObject({ code: 'not_found' })
+      await router.invoke('mobile.projects.manage', { ...scope, action: 'trust', name: '改名', extraDirs: ['/elsewhere'] })
+      expect(await router.invoke('projects.list', { targetId })).toEqual([{ ...project, trusted: true }])
+    } finally {
+      await writeProjects(userData, [])
+    }
+  })
+
   it('导入项目组并可把成员移出项目组', async () => {
     const port = new FakePort()
     const router = new BackendRouter()

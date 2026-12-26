@@ -175,7 +175,7 @@ import type {
   TargetStateEvent,
 } from './types'
 import type { MobileServerCall } from '@qn/codex-client'
-import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, isCachedAddress, modelPrefsOf, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
+import { accessPreference, activeConnection, chatPathUntrusted, currentCwd, isCachedAddress, modelPrefsOf, selectedLocalDraftProjectTrusted, selectedSendAddress, sendKey, storedAccess, type SendAddress } from './store/chatState'
 import { createSendQueue, type SendActions } from './store/sendQueue'
 import { connectSavedTarget, createAgentSessions, disconnectedHostMessage, isRetryableSessionRecovery, isTargetDisconnected, type AgentSessionActions } from './store/agentSessions'
 import { createDesktopConnection, STORAGE_ACTIVE, STORAGE_CONNECTIONS, type DesktopConnectionActions, type FormState } from './store/desktopConnection'
@@ -184,7 +184,7 @@ import { createMobileQuota, type QuotaActions, type RateLimitEntry } from './sto
 import { clearCachedHistory, clearCachedThread, readCachedHistory, saveCachedHistory, type CachedHistory } from './offlineHistory'
 import { OFFLINE_DRAFTS_KEY, OFFLINE_DRAFT_SELECTION_KEY, restoreLocalDrafts, type LocalConversationDraft, type PendingDraftSend } from './offlineDrafts'
 import { toast } from './toast'
-import { readCachedWorkspaceProject, updateWorkspaceProjects, workspaceProject } from './workspace'
+import { readCachedWorkspaceProject, updateWorkspaceProjects, useWorkspace, workspaceProject } from './workspace'
 import { createLocalDraftDelivery } from './store/offlineDraftDelivery'
 
 export { releaseEventStream, type FormState } from './store/desktopConnection'
@@ -235,6 +235,7 @@ export type DirectoryState = {
   loading: boolean
   error: string | null
   saving: boolean
+  confirming?: boolean
 }
 
 /** 一个目标上一个 Agent 的会话通道（键 = sessionKey(targetId, agent)）。 */
@@ -362,7 +363,8 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   browseDirectory: (path: string) => Promise<void>
   closeDirectory: () => void
   toggleDirectory: (path: string) => void
-  chooseDirectory: () => Promise<void>
+  confirmDirectory: (confirming: boolean) => void
+  chooseDirectory: (trusted: boolean) => Promise<void>
   /**
    * skipFailed：后台刷新（如 turn 完成后）不重试已确认打不开的 Agent，避免反复拉起。
    * untilFirstPage：各 Agent 的首页到达就返回（下拉刷新用），其余分页在后台继续合并。
@@ -1000,11 +1002,16 @@ export const useApp = create<AppState>((set, get, api) => {
     if (!valid()) return null
     if (!memory?.items.length && !saved) return null
     const session = sessionFor(address.targetId, address.agent)
-    const current = session.state.threads[address.threadId]
-    if (!current?.items.length && saved) {
-      patchSession(key, (value) => ({ ...value, state: {
-        threads: { ...value.state.threads, [address.threadId]: saved.thread },
-      } }), session)
+    if (saved) {
+      patchSession(key, (value) => {
+        // 审批可能先于正文回放。冲刷增量后再取实时状态，不能用离线页的空请求列表覆盖它。
+        const current = value.state.threads[address.threadId]
+        if (current?.items.length) return value
+        const thread = current
+          ? { ...saved.thread, ...current, items: saved.thread.items }
+          : saved.thread
+        return { ...value, state: { threads: { ...value.state.threads, [address.threadId]: thread } } }
+      }, session)
     }
     return { ...address, syncedAt: saved?.syncedAt ?? 0, partial: saved?.partial ?? false, position: saved?.position }
   }
@@ -2141,6 +2148,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const epoch = desktopConnection.desktopEpoch
       const directory: DirectoryState = { targetId, path: '', entries: [], parent: null, drives: [], selected: [], loading: true, error: null, saving: false }
       set({ directory })
+      if (!get().agentSettings) void get().loadAgentSettings('reuse')
       try {
         const home = await serverRpc<{ path: string; drives?: string[] }>(conn, {
           targetId,
@@ -2211,12 +2219,20 @@ export const useApp = create<AppState>((set, get, api) => {
       set({ directory: { ...directory, selected, error: null } })
     },
 
-    chooseDirectory: async () => {
-      const conn = activeConnection(get())
-      const dir = get().directory
-      if (!conn || !dir?.path || dir.loading || dir.saving) return
+    confirmDirectory: (confirming) => {
+      const directory = get().directory
+      if (!directory?.path || directory.loading || directory.saving) return
+      set({ directory: { ...directory, confirming } })
+    },
+
+    chooseDirectory: async (trusted) => {
+      const state = get()
+      const conn = activeConnection(state)
+      const dir = state.directory
+      const canTrust = state.agentSettings?.projectTrustOnAdd === true
+      if (!conn || !dir?.confirming || !dir.path || dir.loading || dir.saving || (trusted && !canTrust)) return
       const { targetId } = dir
-      const fromWorkspace = get().page === 'workspace'
+      const fromWorkspace = state.page === 'workspace'
       const epoch = desktopConnection.desktopEpoch
       const pending = { ...dir, saving: true, error: null }
       set({ directory: pending })
@@ -2226,7 +2242,9 @@ export const useApp = create<AppState>((set, get, api) => {
       let failure: unknown
       for (const path of paths) {
         try {
-          const saved = await getGateway().rpc<unknown>(conn, 'projects.save', { targetId, path, hidden: false })
+          const saved = canTrust
+            ? await getGateway().rpc<unknown>(conn, 'mobile.projects.add', { targetId, path, trusted })
+            : await getGateway().rpc<unknown>(conn, 'projects.save', { targetId, path, hidden: false })
           const [project] = parseProjects([saved])
           if (!project || project.targetId !== targetId || (isRecord(saved) && saved.hidden === true)) throw new Error(t('添加项目失败'))
           added.push(project)
@@ -3079,7 +3097,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const state = get()
       const item = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
       if (item && localSelectionMatches(item) && !item.pending) {
-        if (item.agent === 'pi' || (mode !== 'default' && mode !== 'inherit' && item.project.trusted !== true)) return
+        if (item.agent === 'pi' || (mode !== 'default' && mode !== 'inherit' && !selectedLocalDraftProjectTrusted(state))) return
         void changeLocalDrafts((all) => {
           const current = all[item.id]
           if (!current || current.pending) return all
@@ -3369,6 +3387,11 @@ export const useApp = create<AppState>((set, get, api) => {
     handleGatewayEvent: (event) => {
       if (isHeartbeat(event)) return
       switch (event.name) {
+        case 'projects.changed': {
+          const { activeId } = get()
+          if (activeId) void useWorkspace.getState().loadProjects(activeId, { changed: true })
+          return
+        }
         case 'settings.defaultAgents':
           if (!get().agentSettings?.agentAuthRuntimeIds) {
             const conn = activeConnection(get())

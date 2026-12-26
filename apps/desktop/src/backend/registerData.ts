@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path'
+import { parseMobileProjectAdd } from '@qn/protocol'
 import { LOCAL_TARGET, type Project } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { detectLegacy, importLegacyData } from './legacy/importLegacy'
@@ -116,7 +117,8 @@ export function registerDataMethods(router: BackendRouter): void {
       (previous?.trusted ?? false) !== project.trusted) {
       if (project.extraDirs || previous?.extraDirs) void syncTargetExtraDirs(router, targetId, [project])
     }
-    if (hidden === false && (!previous || previous.hidden)) router.emit('projects.changed', { targetId })
+    if (previous ? previous.hidden !== project.hidden || previous.trusted !== project.trusted || previous.name !== project.name
+      : hidden === false) router.emit('projects.changed', { targetId })
     return project
   }))
 
@@ -187,8 +189,25 @@ export function registerDataMethods(router: BackendRouter): void {
     return result
   }))
 
+  router.register('mobile.projects.add', (params) => withProjectMutation(async () => {
+    const input = parseMobileProjectAdd(params)
+    if (!input) throw new RouterError('invalid_params', '项目路径或信任选择无效')
+    const { targetId, path, trusted } = input
+    const { userData } = backendConfig
+    if (!(await readTargets(userData)).some((target) => target.id === targetId)) throw new RouterError('not_found', '目标不存在')
+    const current = await readProjects(userData)
+    const existing = current.find((item) => item.targetId === targetId && comparablePath(item.path) === comparablePath(path))
+    if (existing && !existing.hidden) return existing
+    const { projects, project } = upsertProject(current, {
+      targetId, path: existing?.path ?? path, hidden: false, trusted: existing?.trusted ?? trusted,
+    }, createProjectId())
+    await writeProjects(userData, projects)
+    router.emit('projects.changed', { targetId })
+    return project
+  }))
+
   router.register('mobile.projects.manage', async ({ id, targetId, path, action }) => {
-    if (!id || !targetId || !path || (action !== 'hide' && action !== 'remove')) {
+    if (!id || !targetId || !path || (action !== 'hide' && action !== 'remove' && action !== 'trust')) {
       throw new RouterError('invalid_params', '项目操作无效')
     }
     // 在写锁内核对用户看到的项目，避免旧列表操作到同名目录下重新添加的项目。
@@ -198,7 +217,10 @@ export function registerDataMethods(router: BackendRouter): void {
           const projects = await readProjects(backendConfig.userData)
           const project = projects.find((item) => item.id === id && item.targetId === targetId && item.path === path && !item.hidden)
           if (!project) return false
-          await writeProjects(backendConfig.userData, projects.map((item) => item === project ? { ...item, hidden: true } : item))
+          if (action === 'trust' && project.trusted) return true
+          const updated = action === 'trust' ? { ...project, trusted: true } : { ...project, hidden: true as const }
+          await writeProjects(backendConfig.userData, projects.map((item) => item === project ? updated : item))
+          if (action === 'trust' && updated.extraDirs) void syncTargetExtraDirs(router, targetId, [updated])
           return true
         })
     if (!changed) throw new RouterError('not_found', '电脑上找不到该项目，请刷新项目列表')

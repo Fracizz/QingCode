@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContext } from '../registry'
-import { cancelProjectSearch, listProjectFiles, previewProjectFile, previewTempImage, readProjectFile, searchProjectFiles } from './projectFiles'
+import { cancelProjectSearch, listProjectFiles, previewProjectFile, previewTempHtml, previewTempImage, readProjectFile, searchProjectFiles } from './projectFiles'
 
 const temp: string[] = []
 afterEach(async () => {
@@ -136,6 +136,28 @@ describe('项目只读文件', () => {
     await writeFile(large, png)
     await truncate(large, 5 * 1024 * 1024 + 1)
     await expect(previewTempImage({ path: large })).rejects.toMatchObject({ code: 'too_large' })
+  })
+
+  it('临时 HTML 可在文件生成后分段预览，拒绝临时目录外的路径及链接', async () => {
+    const { root, directory } = await fixture()
+    const report = join(root, 'compare.html')
+    const head = '<h1>对比</h1>'
+    const tail = '<p>第二段</p>'
+    const offset = Buffer.byteLength(head)
+    await expect(previewTempHtml({ path: report })).rejects.toMatchObject({ code: 'not_found' })
+    await writeFile(report, head + tail)
+    const first = await previewTempHtml({ path: report, length: offset })
+    expect(first).toMatchObject({ path: report, content: head, encoding: 'utf8', length: offset, truncated: true })
+    await expect(previewTempHtml({ path: report, offset })).resolves.toMatchObject({
+      path: report, content: tail, offset, mtimeMs: first.mtimeMs, truncated: false,
+    })
+
+    await expect(previewTempHtml({ path: join(parse(root).root, 'other', 'compare.html'), root })).rejects.toMatchObject({ code: 'permission' })
+    await expect(previewTempHtml({ path: join(root, '.codex', 'auth.json') })).rejects.toMatchObject({ code: 'permission' })
+    await symlink(root, join(directory, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(previewTempHtml({ path: join(directory, 'alias', 'compare.html') })).rejects.toMatchObject({ code: 'permission' })
+    await link(report, join(root, 'hard-link.html'))
+    await expect(previewTempHtml({ path: report })).rejects.toMatchObject({ code: 'permission' })
   })
 
   it.runIf(process.platform === 'win32')('接受旧版 SFTP 形式的 Windows 项目根', async () => {

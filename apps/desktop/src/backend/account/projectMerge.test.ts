@@ -42,6 +42,21 @@ describe('项目三方合并', () => {
     expect(result.projects.find((item) => item.path === '/b')?.id).toBe('new-1')
   })
 
+  it('手机登记的项目同步给节点所属电脑，其他电脑仍需自行添加并信任', () => {
+    const nodeProjects = [remote('/phone', { trusted: true, addedFromMobile: true })]
+    const options = { addNew: false }
+    const home = round([], nodeProjects, undefined, true, options)
+    expect(home.projects).toMatchObject([{ path: '/phone', trusted: true }])
+    expect(round(home.projects, home.table, home.snapshot, true, options).ops).toEqual([])
+    const away = { ...options, owner: false }
+    const other = round([], nodeProjects, undefined, false, away)
+    expect(other.projects).toEqual([])
+    expect(round([], nodeProjects, other.snapshot, false, { ...away, adopt: ['/phone'] }).projects)
+      .toMatchObject([{ path: '/phone', trusted: false }])
+    expect(round([local('/phone')], nodeProjects, undefined, true, options).projects)
+      .toMatchObject([{ path: '/phone', trusted: false }])
+  })
+
   it('第二轮没有变化时不产生操作', () => {
     const first = round([local('/a', { trusted: true })], [remote('/b')], undefined)
     const second = round(first.projects, first.table, first.snapshot)
@@ -191,6 +206,40 @@ describe('项目三方合并', () => {
     const existing = round([local('/a')], [remote('/a', { trusted: true })], undefined)
     expect(existing.projects[0]?.trusted).toBe(false)
     expect(existing.table[0]?.trusted).toBe(true)
+  })
+
+  it('所属电脑补同步旧快照中已确认的信任，节点撤销和其他电脑仍按各自状态处理', () => {
+    const desktop = [local('/old', { trusted: true })]
+    const node = [remote('/old')]
+    const stale = [{ ...node[0]!, localTrusted: true }]
+    expect(round(desktop, node, undefined).table[0]?.trusted).toBe(true)
+    const repaired = round(desktop, node, stale)
+    expect(repaired.table[0]?.trusted).toBe(true)
+    expect(round(repaired.projects, node, repaired.snapshot).projects[0]?.trusted).toBe(false)
+    expect(round(desktop, node, stale, true, { owner: false }).table[0]?.trusted).toBe(false)
+  })
+
+  it('既有项目在手机确认信任后更新所属电脑，电脑可再次撤销', () => {
+    const initial = round([local('/old')], [remote('/old')], undefined)
+    const trusted = [remote('/old', { trusted: true, trustedFromMobile: true })]
+    const synced = round(initial.projects, trusted, initial.snapshot)
+    expect(synced.projects[0]).toMatchObject({ id: 'local:/old', trusted: true })
+    const revoke = round(initial.projects, synced.table, synced.snapshot)
+    expect(revoke.table[0]).toMatchObject({ trusted: false })
+    expect(revoke.table[0]?.trustedFromMobile).toBeUndefined()
+    expect(round(initial.projects, trusted, initial.snapshot, false, { owner: false }).projects[0]?.trusted).toBe(false)
+  })
+
+  it('直连收到手机信任后，电脑撤销不会被旧的手机确认覆盖', () => {
+    const phone = [remote('/old', { trusted: true, trustedFromMobile: true })]
+    const synced = round([local('/old')], phone, undefined, false)
+    expect(synced.projects[0]?.trusted).toBe(true)
+    const revoked = round([local('/old')], phone, synced.snapshot, false)
+    expect(revoked.projects[0]?.trusted).toBe(false)
+    expect(revoked.ops).toEqual([])
+    const writable = round(revoked.projects, phone, revoked.snapshot)
+    expect(writable.table[0]?.trusted).toBe(false)
+    expect(writable.table[0]?.trustedFromMobile).toBeUndefined()
   })
 
   it('直连会话不降级本机信任，也不反复提交', () => {

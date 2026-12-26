@@ -2,7 +2,7 @@ import { scopedThreadParams } from '../threadToolAccess'
 // 节点网关的 RouterGateway：只有 `local` 一个目标，请求经本机 IPC 交给 daemon。
 import { isAgentAuthStatus, parseCcusageReport, USAGE_REPORT_AGENTS, type AgentAuthReadings, type UsageReports } from '@qn/codex-client'
 import {
-  agentSdkSelected, isAgentKind, isPluginManagementMethod,
+  agentSdkSelected, isAgentKind, isPluginManagementMethod, parseMobileProjectAdd,
   type AgentKind, type NodeProject, type NodeProjectOp,
 } from '@qn/protocol'
 import { comparablePath, normalizeProjectPath, projectName } from '../../../../../packages/server/src/account/projects'
@@ -39,7 +39,7 @@ function localId(value: unknown): void {
 }
 
 function toProject(project: NodeProject, all: readonly NodeProject[]): Project {
-  const { groupPath, group, ...rest } = project
+  const { groupPath, group, addedFromMobile: _addedFromMobile, trustedFromMobile: _trustedFromMobile, ...rest } = project
   const parent = groupPath === undefined ? undefined
     : all.find((item) => item.group && comparablePath(item.path) === comparablePath(groupPath))
   return { ...rest, targetId: 'local', ...(group ? { group: true as const } : {}), ...(parent ? { groupId: parent.id } : {}) }
@@ -145,6 +145,17 @@ export function createNodeRouter(options: NodeRouterOptions): BackendRouter {
     const op: NodeProjectOp = { op: 'upsert', project: { ...existing, path, name, ...(input.hidden === false ? { hidden: false } : {}), lastOpenedAt: Date.now() } }
     const { projects } = await forward('node.projects.apply', { ops: [op] }) as { projects: NodeProject[] }
     const saved = projects.find((item) => comparablePath(item.path) === key)
+    if (!saved) throw new RouterError('internal', '项目保存失败')
+    return toProject(saved, projects)
+  })
+
+  router.register('mobile.projects.add', async (params) => {
+    const input = parseMobileProjectAdd(params)
+    if (!input) throw new RouterError('invalid_params', '项目路径或信任选择无效')
+    const { targetId, path, trusted } = input
+    localId(targetId)
+    const { projects } = await forward('node.projects.add', { path, trusted }) as { projects: NodeProject[] }
+    const saved = projects.find((item) => comparablePath(item.path) === comparablePath(path))
     if (!saved) throw new RouterError('internal', '项目保存失败')
     return toProject(saved, projects)
   })

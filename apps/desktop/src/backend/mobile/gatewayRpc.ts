@@ -262,7 +262,7 @@ export class MobileRpc {
         mobileGlobalAccessModes(settings)
         return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, fastHistoryRead: true, historyPreload: true, backgroundQueue: true, queueStatus: true,
           ...(this.options.operations ? { operationReceipts: true } : {}),
-          queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true,
+          queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true, projectTrustOnAdd: true, projectTrustOnEdit: true,
           // 网关支持终端对话模式（mobile.term.open 带 agent、接管同项目 Agent 终端、上传）。
           webPreview: true, agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
       }
@@ -371,8 +371,10 @@ export class MobileRpc {
         const result = await this.invokeCodex(deviceId, params)
         return sendJson(res, 200, result ?? null)
       }
+      if ((method === 'mobile.projects.add' || (method === 'mobile.projects.manage' && isRecord(params) && params.action === 'trust')) &&
+          !this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
       if (method === 'projects.save' && isRecord(params)) {
-        // 手机可以添加或访问项目，信任状态只能通过电脑管理。
+        // 兼容旧客户端和访问记录，信任选择只通过新增项目的专用入口提交。
         const { targetId, path, name } = params
         // 只有明确重新添加目录才恢复显示，打开对话时的访问记录不改变可见性。
         params = { targetId, path, name, ...(params.hidden === false ? { hidden: false } : {}) }

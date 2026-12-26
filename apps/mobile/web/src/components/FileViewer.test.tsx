@@ -6,6 +6,7 @@ import * as client from '../client'
 import { useApp, type ViewerState } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import { FileViewer } from './FileViewer'
+import { FileActionsContext, Markdown } from './MessageMarkdown'
 
 const content = '# 标题\n\n正文 **加粗**\n'
 const viewer = (path: string, line: number | null = null): ViewerState => ({
@@ -111,8 +112,8 @@ it('预览只保留安全的排版，脚本、事件和危险地址不生效，�
   }
 })
 
-it('手机分块读取超过 1 MiB 的 HTML，完整加载后显示预览', async () => {
-  const path = '/repo/report.html'
+it('手机点流式回复中的 Windows 临时 HTML 链接，分块加载完整后预览', async () => {
+  const path = 'C:/Users/me/AppData/Local/Temp/compare.html'
   const head = '<h1>Q4</h1>'.padEnd(1024 * 1024)
   const tail = '<p>end</p>'
   const base = { path, size: head.length + tail.length, mtimeMs: 2, encoding: 'utf8', binary: false }
@@ -122,12 +123,24 @@ it('手机分块读取超过 1 MiB 的 HTML，完整加载后显示预览', asyn
   useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
     host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
   useApp.setState({ selectedTargetId: 't' })
-  await useApp.getState().openFile({ path })
-  expect(read).toHaveBeenLastCalledWith(expect.anything(), {
-    targetId: 't', method: 'fs.read', params: { path, offset: head.length, length: 1024 * 1024 },
-  })
-  const { host, root } = await mount(useApp.getState().viewer!)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const actions = { cwd: 'C:/repo', openFile: useApp.getState().openFile, openDiff: vi.fn() }
   try {
+    await act(() => root.render(<>
+      <FileActionsContext.Provider value={actions}>
+        <Markdown text={`[查看对比](file:///${path})`} streaming />
+      </FileActionsContext.Provider>
+      <FileViewer />
+    </>))
+    await act(() => host.querySelector<HTMLElement>('[role="link"]')!.click())
+    expect(read).toHaveBeenNthCalledWith(1, expect.anything(), {
+      targetId: 't', method: 'fs.read', params: { path, length: 1024 * 1024, searchWorktrees: true },
+    })
+    expect(read).toHaveBeenNthCalledWith(2, expect.anything(), {
+      targetId: 't', method: 'fs.read', params: { path, offset: head.length, length: 1024 * 1024 },
+    })
     expect(host.querySelector('iframe')!.srcdoc).toContain('<p>end</p>')
     expect(host.textContent).not.toContain('加载更多')
   } finally {

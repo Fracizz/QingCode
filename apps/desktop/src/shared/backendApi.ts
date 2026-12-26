@@ -1,5 +1,5 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentConversationMode, AgentInstallSource, MobileProjectAction, MobileProjectAdd, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { ConfigExportParams, ConfigExportResult, ConfigImportParams, ConfigImportResult, ConfigOverview } from './configTransfer'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
@@ -527,7 +527,8 @@ export interface BackendMethods {
     params: { projects: Array<{ path: string; name?: string; lastUsedAt?: number }>; trusted: boolean }
     result: Project[]
   }
-  'mobile.projects.manage': { params: { targetId: string; id: string; path: string; action: 'hide' | 'remove' }; result: void }
+  'mobile.projects.add': { params: MobileProjectAdd; result: Project }
+  'mobile.projects.manage': { params: { targetId: string; id: string; path: string; action: MobileProjectAction }; result: void }
   'projects.remove': { params: { id: string }; result: void }
   'legacy.detect': { params: { path?: string }; result: LegacyDetectResult }
   'legacy.import': {

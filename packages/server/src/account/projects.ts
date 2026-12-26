@@ -61,7 +61,10 @@ export function parseStoredProjects(value: unknown): NodeProject[] {
     const key = comparablePath(fields.path)
     if (seen.has(key)) return []
     seen.add(key)
-    return [{ id, ...fields }]
+    return [{ id, ...fields,
+      ...(isRecord(item) && item.addedFromMobile === true ? { addedFromMobile: true } : {}),
+      ...(fields.trusted && isRecord(item) && item.trustedFromMobile === true ? { trustedFromMobile: true } : {}),
+    }]
   })
 }
 
@@ -100,10 +103,14 @@ export function applyProjectOps(
     }
     const key = comparablePath(op.project.path)
     const existing = table.get(key)
+    const { trustedFromMobile, ...project } = op.project
+    const trusted = keepTrust ? existing?.trusted ?? false : project.trusted
     table.set(key, {
       id: existing?.id ?? createId(),
-      ...op.project,
-      trusted: keepTrust ? existing?.trusted ?? false : op.project.trusted,
+      ...project,
+      ...(existing?.addedFromMobile ? { addedFromMobile: true } : {}),
+      ...(trusted && ((!keepTrust && trustedFromMobile) || existing?.trustedFromMobile) ? { trustedFromMobile: true } : {}),
+      trusted,
     })
   }
   if (table.size > NODE_PROJECT_LIMIT) throw new RangeError('too many projects')

@@ -81,7 +81,10 @@ export async function startNodeGateway(options: NodeGatewayOptions) {
     codexSend: (msg, agent) => client.codexSend(msg, agent),
   }
   const router = createNodeRouter({ daemon, directory: nodeDir, name: config.name, prefs: () => prefs })
-  onEvent = (name, payload) => router.emit('server.evt', { targetId: 'local', name, payload })
+  onEvent = (name, payload) => {
+    if (name === 'node.projects.changed') router.emit('projects.changed', { targetId: 'local' })
+    else router.emit('server.evt', { targetId: 'local', name, payload })
+  }
   onCodex = (seq, msg, agent, replay) => router.emit('codex.recv', {
     targetId: 'local', agent: agent === 'claude' || agent === 'pi' ? agent : 'codex', seq, msg, ...(replay ? { replay: true as const } : {}),
   })

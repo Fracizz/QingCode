@@ -1,4 +1,4 @@
-import { claudeQuotaBlocked, codexQuotaBlocked, isPathUntrusted, resolveAccessMode, t, type AccessSelection, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
+import { claudeQuotaBlocked, codexQuotaBlocked, isPathUntrusted, projectPathKey, resolveAccessMode, t, type AccessSelection, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
 import { accessPreferenceKey, accessSelectionOf, type AccessAddress, type AccessPref } from '../accessPrefs'
 import { sessionKey } from '../agents'
 import { prefsFor, type ModelPrefs } from '../models'
@@ -68,6 +68,16 @@ export function chatPathUntrusted(state: AppState, address = selectedSendAddress
   const cwd = thread?.cwd || (selected ? currentCwd(state) : '')
   return isPathUntrusted(state.projects.filter((item) => item.targetId === targetId && item.trusted === false)
     .map((item) => item.path), cwd)
+}
+
+export function selectedLocalDraftProjectTrusted(state: AppState): boolean {
+  const draft = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
+  if (!draft || draft.desktopId !== state.activeId) return false
+  const { targetId, id, path } = draft.project
+  const projects = state.projects.filter((item) => item.targetId === targetId)
+  const current = projects.find((item) => item.id === id && projectPathKey(item.path) === projectPathKey(path))
+  return (current?.trusted ?? draft.project.trusted) === true &&
+    !isPathUntrusted(projects.filter((item) => item.trusted === false).map((item) => item.path), path)
 }
 
 export function selectedAccessMode(state: AppState): SessionAccessMode {

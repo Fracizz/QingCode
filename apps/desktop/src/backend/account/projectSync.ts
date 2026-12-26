@@ -93,14 +93,14 @@ export class ProjectSync {
     if (!memberId || !account) return
     const generation = core.generation
     const owner = core.ownsProjects(account, targetId)
-    // 直连会话提交的信任值会被节点忽略。
-    const acceptsTrust = origin === 'ipc'
+    // SSH 目标使用直连加速时，权限管理仍可经 SSH 主连接提交。
+    const acceptsTrust = origin !== 'direct'
     await this.guard()
     const state = await core.store.readState()
     const saved = state.snapshots[targetId]
     // 换了节点身份后旧快照不再适用。
     const base = saved?.memberId === memberId ? saved.entries : undefined
-    const known = owner && !acceptsTrust && base ? { knownPaths: base.map((entry) => entry.path) } : undefined
+    const known = owner && origin !== 'ipc' && base ? { knownPaths: base.map((entry) => entry.path) } : undefined
     const listed = await targets.request(targetId, 'node.projects.list', known) as { projects: NodeProject[]; removedByMobile?: string[] }
     const planned = await withProjectMutation(async () => localProjectViews(await readProjects(userData), targetId))
     // 手机在节点上明确移除的项目，即使目录还在，所属电脑也不应从旧快照补回。其他电脑仍独立管理。
@@ -111,9 +111,14 @@ export class ProjectSync {
     const ops = planProjectOps({
       base, local: planned, remote: listed.projects, acceptsTrust, owner, missing, forget: projectKeys(choice?.forget ?? []),
     })
-    const applied = ops.length > 0
-      ? await targets.request(targetId, 'node.projects.apply', { ops }) as { projects: NodeProject[] }
-      : listed
+    let applied = listed
+    if (ops.length > 0) {
+      const nodeTrust = new Set(listed.projects.filter((project) => project.trusted).map((project) => keyOf(project.path)))
+      const needsSsh = origin === 'accelerated' && ops.some((op) => op.op === 'upsert' &&
+        op.project.trusted !== nodeTrust.has(keyOf(op.project.path)))
+      applied = (needsSsh ? await targets.requestAdmin(targetId, 'node.projects.apply', { ops })
+        : await targets.request(targetId, 'node.projects.apply', { ops })) as typeof listed
+    }
 
     // 以刚读取的节点表为准。只补缺少的项目，避免重复同步时把本机移出组的项目重新归组。
     const adopt = projectKeys(choice?.add ?? [])

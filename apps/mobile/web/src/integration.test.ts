@@ -21,6 +21,42 @@ import { AGENT_CAPABILITIES } from '@qn/codex-client'
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 describe('模拟网关全链路', () => {
+  it('电脑项目变化时丢弃在途旧列表，并刷新手机工作台和当前项目列表', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const conn = { id: 'project-changed', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
+    const project = { id: 'new', targetId: 'local', path: '/new', name: 'new', lastOpenedAt: Date.UTC(2026, 11, 26), trusted: true }
+    const invoke = gateway.rpc.bind(gateway)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let reads = 0
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+      if (args[1] !== 'projects.list') return invoke(...args)
+      if (++reads > 1) return [project] as never
+      await gate
+      return [] as never
+    })
+    const original = useApp.getState()
+    const workspace = useWorkspace.getState()
+    try {
+      useApp.setState({ connections: [conn], activeId: conn.id, selectedTargetId: 'local', page: 'projects', projects: [] })
+      useWorkspace.setState({ tab: 'projects', projects: {} })
+      const reading = useWorkspace.getState().loadProjects(conn.id)
+      useApp.getState().handleGatewayEvent({ name: 'projects.changed', payload: { targetId: 'local' } })
+      release()
+      await reading
+      expect(reads).toBe(2)
+      expect(useApp.getState().projects).toEqual([project])
+      expect(useWorkspace.getState().projects[conn.id]?.items).toEqual([project])
+    } finally {
+      release()
+      rpc.mockRestore()
+      useApp.setState(original, true)
+      useWorkspace.setState(workspace, true)
+    }
+  })
+
   it.each(['codex', 'claude', 'pi'] as const)('%s 首条消息先于建会话显示，回显合并，提交出错时保留草稿', async (agent) => {
     const gateway = createGateway()
     setGateway(gateway)

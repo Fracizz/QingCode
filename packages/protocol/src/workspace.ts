@@ -240,6 +240,7 @@ export interface WorkspaceMethods {
   'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string; binary?: boolean }; result: ProjectFileChunk | BinaryFileChunk }
   'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   'fs.temp.imagePreview': { params: { path: string }; result: FsReadResult }
+  'fs.temp.htmlPreview': { params: Pick<FsReadParams, 'path' | 'offset' | 'length'>; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
   /** 扫描父目录下的 Git 仓库，供添加项目组时选择；不跟随符号链接，进入仓库后不再向下 */

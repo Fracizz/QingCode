@@ -1,7 +1,7 @@
 import type { WorkspaceHandlers } from '../registry'
 import { fsCreateFile, fsDelete, fsMkdir, fsRead, fsRename, fsStat, fsWrite } from './ops'
 import { fsSearch, fsSearchCancel } from './search'
-import { cancelProjectSearch, listProjectFiles, previewProjectFile, previewTempImage, readProjectFile, searchProjectFiles } from './projectFiles'
+import { cancelProjectSearch, listProjectFiles, previewProjectFile, previewTempHtml, previewTempImage, readProjectFile, searchProjectFiles } from './projectFiles'
 import { fsFindRepos } from './repos'
 import { fsWatch } from './watch'
 
@@ -21,6 +21,7 @@ export const fsHandlers: WorkspaceHandlers = {
   'fs.project.read': readProjectFile,
   'fs.project.preview': previewProjectFile,
   'fs.temp.imagePreview': previewTempImage,
+  'fs.temp.htmlPreview': previewTempHtml,
   'fs.watch': fsWatch,
   'fs.findRepos': fsFindRepos,
 }

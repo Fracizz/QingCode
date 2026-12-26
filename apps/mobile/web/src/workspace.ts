@@ -61,6 +61,7 @@ const MAX_SESSIONS = 100
 const PROJECT_LIST_MAX_AGE_MS = 15_000
 const defaultProjects: ProjectList = { items: [], loading: false, error: false, loaded: false }
 const projectListReadAt = new WeakMap<Connection, number>()
+const changedProjectLists = new WeakSet<Connection>()
 // 同一连接对象会在 A → B → A 后继续使用，仅比较连接无法识别第一次的旧回包。
 let workspaceEpoch = 0
 
@@ -104,7 +105,7 @@ type WorkspaceState = {
   sortByRecentUpdate: Partial<Record<string, boolean>>
   /** 返回工作台或重开应用时沿用上一次应用的排序，按配对电脑保存在本机。 */
   recentProjectRecency: Partial<Record<string, ReadonlyMap<string, number>>>
-  loadProjects: (desktopId: string, options?: { refreshSettings?: boolean | 'reuse'; reuse?: boolean; targetsReady?: Promise<void> }) => Promise<void>
+  loadProjects: (desktopId: string, options?: { refreshSettings?: boolean | 'reuse'; reuse?: boolean; targetsReady?: Promise<void>; changed?: boolean }) => Promise<void>
 }
 
 const isThread = (row: unknown): row is WorkspaceThread => {
@@ -323,9 +324,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   preferences: {},
   sortByRecentUpdate: {},
   recentProjectRecency: {},
-  loadProjects: async (desktopId, { refreshSettings = false, reuse = false, targetsReady } = {}) => {
+  loadProjects: async (desktopId, { refreshSettings = false, reuse = false, targetsReady, changed } = {}) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
-    if (!connection || get().projects[desktopId]?.loading) return
+    if (!connection) return
+    if (changed) changedProjectLists.add(connection)
+    if (get().projects[desktopId]?.loading) return
+    const syncSelection = changedProjectLists.delete(connection)
     const epoch = workspaceEpoch
     const patch = (value: Partial<ProjectList>) => set((state) => ({
       projects: {
@@ -350,7 +354,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const early = known.length ? searchKnown() : undefined
     try {
       let items: Project[]
-      if (reuse && cached?.loaded && !cached.error && Date.now() - (projectListReadAt.get(connection) ?? -Infinity) < PROJECT_LIST_MAX_AGE_MS) {
+      if (reuse && !syncSelection && cached?.loaded && !cached.error && Date.now() - (projectListReadAt.get(connection) ?? -Infinity) < PROJECT_LIST_MAX_AGE_MS) {
         items = cached.items
       } else {
         patch({ loading: true, error: false })
@@ -363,9 +367,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           return
         }
         // 刷新途中增删了项目，丢弃旧快照，重新取一次完整列表。
-        if (get().projects[desktopId]?.items !== before) {
+        if (get().projects[desktopId]?.items !== before || changedProjectLists.has(connection)) {
           patch({ loading: false })
-          return get().loadProjects(desktopId, { refreshSettings })
+          return get().loadProjects(desktopId, { refreshSettings, changed: syncSelection })
         }
         const app = useApp.getState()
         items = filterWorkspaceTargets(parseProjects(data), app.activeId === desktopId ? app.targets : [])
@@ -377,6 +381,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         })) items = cached.items
         projectListReadAt.set(connection, Date.now())
         patch({ items, loading: false, loaded: true })
+        if (syncSelection && app.activeId === desktopId && app.selectedTargetId) {
+          useApp.setState({ projects: items.filter((item) => item.targetId === app.selectedTargetId) })
+        }
         if (items !== cached?.items) persistWorkspace()
       }
       if (!showsSessions()) return
@@ -896,7 +903,11 @@ export function startWorkspaceObserver(): () => void {
       }
     }
     syncViewed()
-    if (now.eventsConnected && (!before.eventsConnected || now.activeId !== before.activeId)) pullThreadsUnread()
+    if (now.eventsConnected && (!before.eventsConnected || now.activeId !== before.activeId)) {
+      pullThreadsUnread()
+      // 断线时可能错过项目信任变更。接回已打开的项目时重新读取列表。
+      if (targetId && now.activeId === before.activeId) void useWorkspace.getState().loadProjects(desktopId, { changed: true })
+    }
     if (now.targetStates !== before.targetStates || now.activeId !== before.activeId) {
       for (const [id, value] of Object.entries(now.targetStates)) {
         const wasReady = now.activeId === before.activeId && before.targetStates[id]?.state === 'ready'

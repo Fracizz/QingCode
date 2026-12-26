@@ -105,12 +105,22 @@ describe('手机 Agent 设置下发', () => {
   })
 })
 
-it('手机管理项目只允许指定主机、项目和路径，不能直接调用桌面的移除方法', () => {
+it('手机管理项目要求指定主机、项目和路径', () => {
   const params = { targetId: 'local', id: 'p', path: '/demo', action: 'hide' }
   expect(checkRpcWhitelist('mobile.projects.manage', params).ok).toBe(true)
   expect(checkRpcWhitelist('mobile.projects.manage', { ...params, action: 'remove' }).ok).toBe(true)
-  for (const bad of [{ path: '' }, { id: null }, { targetId: ' ' }, { action: 'trust' }]) {
+  expect(checkRpcWhitelist('mobile.projects.manage', { ...params, action: 'trust' }).ok).toBe(true)
+  for (const bad of [{ path: '' }, { id: null }, { targetId: ' ' }, { action: 'revoke' }]) {
     expect(checkRpcWhitelist('mobile.projects.manage', { ...params, ...bad }).ok).toBe(false)
   }
   expect(checkRpcWhitelist('projects.remove', params).ok).toBe(false)
+})
+
+it('手机添加项目要求明确的信任选择，且只转发目录、主机和信任选择', () => {
+  const params = { targetId: 'local', path: '/demo', trusted: true }
+  expect(checkRpcWhitelist('mobile.projects.add', params).ok).toBe(true)
+  for (const invalid of [{ trusted: undefined }, { trusted: 'true' }, { path: 'relative' }, { targetId: '' }]) {
+    expect(checkRpcWhitelist('mobile.projects.add', { ...params, ...invalid }).ok).toBe(false)
+  }
+  expect(forwardRpcParams({ params: { ...params, id: 'other', hidden: true, extraDirs: ['/another'] } }, 'mobile.projects.add')).toEqual(params)
 })

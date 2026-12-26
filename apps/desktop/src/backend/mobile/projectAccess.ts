@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { imageDataUrl, normalizePath, pathStyle, sandboxImagePath, sandboxRelativePath, SANDBOX_DOWNLOAD_ID, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
+import { imageDataUrl, isHtmlPath, normalizePath, pathStyle, sandboxImagePath, sandboxRelativePath, SANDBOX_DOWNLOAD_ID, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
 import type { MobileFileMethod } from '@qn/protocol'
 import { RouterError } from '../router'
 import { legacyProjectPreview } from './legacyProjectPreview'
@@ -160,17 +160,23 @@ export async function mobileProjectPreview(
   const scope = project ?? (params.encoding === 'base64' ? undefined : skillScope(requested))
   const request = (method: string, params: RecordValue) => invoke('server.req', { targetId, method, params })
   if (!scope) {
+    const html = isHtmlPath(requested) && (params.encoding === undefined || params.encoding === 'utf8')
     // 手机的看图页本来就用 base64 请求整张图，旧客户端也能通过这条路径打开。
-    if (params.encoding !== 'base64' || (params.offset !== undefined && params.offset !== 0) ||
-        !/\.(?:png|jpe?g|gif|webp)$/i.test(requested)) {
+    const image = params.encoding === 'base64' && (params.offset === undefined || params.offset === 0) &&
+      /\.(?:png|jpe?g|gif|webp)$/i.test(requested)
+    if (!html && !image) {
       throw new RouterError('forbidden', '手机只能预览已添加项目中的文件')
     }
     try {
-      const result = await request('fs.temp.imagePreview', { path: requested })
+      const result = html
+        ? await request('fs.temp.htmlPreview', { path: requested, offset: params.offset, length: params.length })
+        : await request('fs.temp.imagePreview', { path: requested })
       return isRecord(result) ? { ...result, path: requested } : result
     } catch (error) {
       if (!(error instanceof RouterError) || error.code !== 'method') throw error
-      throw new RouterError('preview_unsupported', '目标机的服务版本不支持临时图片预览，请在电脑上重新连接目标主机')
+      throw new RouterError('preview_unsupported', html
+        ? '目标机的服务版本不支持临时 HTML 预览，请在电脑上重新连接目标主机'
+        : '目标机的服务版本不支持临时图片预览，请在电脑上重新连接目标主机')
     }
   }
   const preview = async (scope: { root: string; path: string }, file: string): Promise<unknown> => {

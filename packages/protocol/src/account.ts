@@ -350,6 +350,10 @@ export type NodeProject = {
   path: string
   name: string
   trusted: boolean
+  /** 节点手机网关登记或重新添加过此目录，供所属电脑同步。 */
+  addedFromMobile?: true
+  /** 手机在节点上显式确认了项目信任，供所属电脑接收。 */
+  trustedFromMobile?: true
   hidden?: boolean
   group?: boolean
   groupPath?: string
@@ -394,8 +398,10 @@ export interface AccountNodeMethods {
   'node.prefs.put': { params: { settings: unknown }; result: { ok: true } }
   /** 直连会话可用 */
   'node.projects.list': { params: void | { knownPaths: string[] }; result: { projects: NodeProject[]; removedByMobile?: string[] } }
+  /** 节点手机网关经本机 IPC 添加项目，已有项目沿用信任。 */
+  'node.projects.add': { params: { path: string; trusted: boolean }; result: { projects: NodeProject[] } }
   /** 节点手机网关经本机 IPC 管理现有项目。 */
-  'node.projects.manage': { params: { id: string; path: string; action: 'hide' | 'remove' }; result: { ok: true } }
+  'node.projects.manage': { params: { id: string; path: string; action: 'hide' | 'remove' | 'trust' }; result: { ok: true } }
   /** 直连会话可用，但忽略其 trusted */
   'node.projects.apply': { params: { ops: NodeProjectOp[] }; result: { projects: NodeProject[] } }
   'node.enroll.listen': { params: void; result: { ok: true } }

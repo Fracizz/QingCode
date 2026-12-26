@@ -1,7 +1,8 @@
 import { PreviewContext } from '../previewContext'
 import { useDisplayTargets } from '../devices'
 import { getLocale, t, THREAD_LIST_PAGE_SIZE } from '@qn/codex-client'
-import { Globe, Archive, ArrowUp, Check, ChevronRight, Copy, Download, Ellipsis, Eye, EyeOff, FileText, Folder, FolderMinus, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
+import { Globe, Archive, ArrowUp, Check, ChevronRight, Copy, Download, Ellipsis, Eye, EyeOff, FileText, Folder, FolderMinus, Pin, PinOff, RotateCw, ShieldCheck, Terminal, X, type LucideIcon } from 'lucide-react'
+import type { MobileProjectAction } from '@qn/protocol'
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { mergeThreadSummaries } from '../agents'
 import { browserBuild } from '../browserGateway'
@@ -41,8 +42,9 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
   actions?: readonly ProjectToolAction[]
 }) {
   const preview = useContext(PreviewContext)
-  const [tool, setTool] = useState<'files' | 'menu' | 'archive' | 'hide' | 'remove' | null>(null)
+  const [tool, setTool] = useState<'files' | 'menu' | 'archive' | MobileProjectAction | null>(null)
   const online = useApp(gatewayAvailable)
+  const canTrust = useApp((s) => s.agentSettings?.projectTrustOnEdit === true)
   const desktopId = useApp((s) => s.activeId)
   const openTerminal = () => {
     setTool(null)
@@ -82,6 +84,8 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
             {preview && compact && <SheetAction icon={Globe} onClick={() => { setTool(null); preview() }}>{t('预览开发服务')}</SheetAction>}
             <SheetAction icon={Terminal} onClick={openTerminal}>{t('打开项目终端')}</SheetAction>
             <SheetAction icon={Archive} onClick={() => setTool('archive')}>{t('已归档对话')}</SheetAction>
+            {online && canTrust && project.trusted === false &&
+              <SheetAction icon={ShieldCheck} onClick={() => setTool('trust')}>{t('信任项目')}</SheetAction>}
             {manage && online && <>
               <SheetAction icon={EyeOff} onClick={() => setTool('hide')}>{t('隐藏项目')}</SheetAction>
               <SheetAction icon={FolderMinus} danger onClick={() => setTool('remove')}>{t('移除项目')}</SheetAction>
@@ -93,7 +97,7 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
           {sortable && <p className="qn-hint mt-2">{t('长按项目行可拖动排序（仅此手机）')}</p>}
         </Dialog>
       )}
-      {(tool === 'hide' || tool === 'remove') && desktopId &&
+      {(tool === 'hide' || tool === 'remove' || tool === 'trust') && desktopId &&
         <ConfirmProjectChange desktopId={desktopId} project={project} action={tool} onClose={() => setTool(null)} />}
       {tool === 'files' && <ProjectFileBrowser key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
       {tool === 'archive' && desktopId && <ArchivedConversations key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
@@ -102,7 +106,7 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
 }
 
 function ConfirmProjectChange({ desktopId, project, action, onClose }: {
-  desktopId: string; project: Project; action: 'hide' | 'remove'; onClose: () => void
+  desktopId: string; project: Project; action: MobileProjectAction; onClose: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -110,6 +114,7 @@ function ConfirmProjectChange({ desktopId, project, action, onClose }: {
   const { id, targetId, path } = project
   const host = useDisplayTargets().find((item) => item.id === targetId)?.name
   const remove = action === 'remove'
+  const trust = action === 'trust'
 
   async function confirm() {
     const app = useApp.getState()
@@ -119,11 +124,12 @@ function ConfirmProjectChange({ desktopId, project, action, onClose }: {
     setError('')
     try {
       await getGateway().rpc(conn, 'mobile.projects.manage', { targetId, id, path, action })
-      updateWorkspaceProjects(conn, [], project)
+      updateWorkspaceProjects(conn, trust ? [{ ...project, trusted: true }] : [], project)
       const current = useApp.getState()
       if (current.activeId !== desktopId || !current.connections.includes(conn)) return
-      useApp.setState({ projects: current.projects.filter((item) => item.targetId !== targetId || item.id !== id) })
-      toast(remove ? t('已移除项目') : t('已隐藏项目'), { tone: 'ok' })
+      useApp.setState({ projects: current.projects.flatMap((item) => item.targetId !== targetId || item.id !== id || item.path !== path
+        ? [item] : trust ? [{ ...item, trusted: true }] : []) })
+      toast(trust ? t('已信任项目') : remove ? t('已移除项目') : t('已隐藏项目'), { tone: 'ok' })
       onClose()
     } catch (err) {
       setBusy(false)
@@ -133,17 +139,18 @@ function ConfirmProjectChange({ desktopId, project, action, onClose }: {
   }
 
   return (
-    <Dialog title={remove ? t('移除项目') : t('隐藏项目')} onClose={() => { if (!busy) onClose() }}>
+    <Dialog title={trust ? t('信任此项目？') : remove ? t('移除项目') : t('隐藏项目')} onClose={() => { if (!busy) onClose() }}>
       <p className="wrap-anywhere font-medium">{project.name}</p>
       <p className="qn-mono mt-1 mb-3 break-all text-xs text-qn-muted">{host ?? targetId} · {path}</p>
-      <p className="mb-4 text-sm">{remove
+      <p className="mb-4 text-sm">{trust
+        ? t('只信任你了解来源的项目。信任后，可在支持的对话中选择访问模式。') : remove
         ? t('将从电脑和手机的项目列表中移除，撤销项目信任，并可能暂停相关定时任务。磁盘文件和对话记录会保留。')
         : t('电脑和手机的项目及对话列表将隐藏此项目，保留项目信任。重新添加同一目录即可恢复显示。')}</p>
       {error && <Note tone="error" message={error} />}
       <div className="flex gap-2">
         <Button className="flex-1" disabled={busy} onClick={onClose}>{t('取消')}</Button>
         <Button className="flex-1" variant={remove ? 'danger' : 'primary'} disabled={busy || !online} onClick={() => void confirm()}>
-          {busy ? t('正在处理') : remove ? t('确认移除') : t('确认隐藏')}
+          {busy ? t('正在处理') : trust ? t('信任') : remove ? t('确认移除') : t('确认隐藏')}
         </Button>
       </div>
     </Dialog>

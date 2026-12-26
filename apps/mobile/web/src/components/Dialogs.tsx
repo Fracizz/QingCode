@@ -1,6 +1,6 @@
 import { useDisplayTargets } from '../devices'
 import { t } from '@qn/codex-client'
-import { ArrowUp, ChevronRight, Folder, HardDrive, Square, SquareCheck } from 'lucide-react'
+import { ArrowUp, ChevronRight, Folder, HardDrive, ShieldQuestionMark, Square, SquareCheck } from 'lucide-react'
 import { useState } from 'react'
 import { joinPath } from '../state'
 import { useApp } from '../store'
@@ -60,11 +60,37 @@ export function DirectoryDialog() {
   const browse = useApp((s) => s.browseDirectory)
   const close = useApp((s) => s.closeDirectory)
   const toggle = useApp((s) => s.toggleDirectory)
+  const confirm = useApp((s) => s.confirmDirectory)
   const choose = useApp((s) => s.chooseDirectory)
+  const canTrust = useApp((s) => s.agentSettings?.projectTrustOnAdd === true)
   if (!directory) return null
 
+  if (directory.confirming) {
+    const paths = directory.selected.length ? directory.selected : [directory.path]
+    return (
+      <Dialog key="trust" title={paths.length === 1 ? t('信任此项目？') : t('信任这 {count} 个项目？', { count: paths.length })}
+        subtitle={targetName} onClose={() => confirm(false)} dragHandleOnly>
+        <div className="mb-3 flex items-start gap-2 text-sm text-qn-muted">
+          <ShieldQuestionMark size={18} className="mt-0.5 shrink-0 text-qn-warn" aria-hidden />
+          <p>{t('只信任你了解来源的项目。信任后，可在支持的对话中选择访问模式。已有项目沿用原信任状态。')}</p>
+        </div>
+        <div className="qn-mono qn-scroll qn-surface mb-3 max-h-[35vh] space-y-1 overflow-y-auto overscroll-y-contain break-all p-2 text-xs">
+          {paths.map((path) => <div key={path}>{path}</div>)}
+        </div>
+        {!canTrust && <p className="mb-3 text-sm text-qn-muted">{t('更新所连接的电脑或节点后，即可在手机上信任新项目。')}</p>}
+        {directory.error && <Note message={directory.error} tone="error" />}
+        <div className="flex gap-2">
+          <Button className="flex-1" disabled={directory.saving} onClick={() => confirm(false)}>{t('返回')}</Button>
+          <Button className="flex-1" disabled={directory.saving} onClick={() => void choose(false)}>{t('暂不信任')}</Button>
+          <Button className="flex-1" variant="primary" disabled={!canTrust || directory.saving} onClick={() => void choose(true)}>{t('信任')}</Button>
+        </div>
+        {directory.saving && <p role="status" className="mt-2 text-sm text-qn-muted">{t('保存中…')}</p>}
+      </Dialog>
+    )
+  }
+
   return (
-    <Dialog title={targetName ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')} onClose={close} dragHandleOnly>
+    <Dialog key="directory" title={targetName ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')} onClose={close} dragHandleOnly>
       <div className="qn-mono mb-2 break-all qn-surface p-2 text-[11px]">
         {directory.path || t('（正在读取主目录…）')}
       </div>
@@ -144,11 +170,10 @@ export function DirectoryDialog() {
         <Button
           className="flex-1"
           variant="primary"
-          disabled={!directory.path || directory.loading || directory.saving}
-          onClick={() => void choose()}
+          disabled={!directory.path || directory.loading}
+          onClick={() => confirm(true)}
         >
-          {directory.saving ? t('保存中…')
-            : directory.selected.length ? t('添加已选 {count} 项', { count: directory.selected.length }) : t('选择此目录')}
+          {directory.selected.length ? t('添加已选 {count} 项', { count: directory.selected.length }) : t('选择此目录')}
         </Button>
       </div>
     </Dialog>

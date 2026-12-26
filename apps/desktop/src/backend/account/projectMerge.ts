@@ -50,6 +50,8 @@ function view(input: ProjectView): ProjectView {
     path: input.path,
     name: input.name,
     trusted: input.trusted === true,
+    ...(input.addedFromMobile === true ? { addedFromMobile: true } : {}),
+    ...(input.trusted && input.trustedFromMobile ? { trustedFromMobile: true } : {}),
     ...(input.hidden === true ? { hidden: true } : {}),
     ...(input.group === true ? { group: true } : {}),
     ...(input.groupPath !== undefined ? { groupPath: input.groupPath } : {}),
@@ -128,11 +130,12 @@ function mergeBoth(base: SnapshotEntry | undefined, local: ProjectView, remote: 
 }
 
 /** 提交给节点的信任值。拿不准时保持节点现值或偏向不信任。 */
-function nodeTrust(base: SnapshotEntry | undefined, local: ProjectView, remote: ProjectView): boolean {
-  if (!base) return remote.trusted
+function nodeTrust(base: SnapshotEntry | undefined, local: ProjectView, remote: ProjectView, owner: boolean): boolean {
   // 别处撤销过信任时不再推回去。
-  if (base.trusted && !remote.trusted) return false
-  return local.trusted !== base.localTrusted ? local.trusted : remote.trusted
+  if (base?.trusted && !remote.trusted) return false
+  if (base && local.trusted !== base.localTrusted) return local.trusted
+  // 旧快照可能已经记下电脑的信任，但节点仍然未信任。所属电脑补同步已经确认过的信任。
+  return remote.trusted || (owner && local.trusted)
 }
 
 export type PlanInput = {
@@ -171,7 +174,7 @@ export function planProjectOps({ base, local, remote, acceptsTrust, owner, missi
     if (mine && theirs) {
       const both = mergeBoth(before, mine, theirs)
       const merged = owner ? both : keepShared(both, theirs)
-      const trusted = acceptsTrust ? nodeTrust(before, mine, theirs) : theirs.trusted
+      const trusted = acceptsTrust ? nodeTrust(before, mine, theirs, owner) : theirs.trusted
       if (modified(merged, theirs) || merged.lastOpenedAt > theirs.lastOpenedAt || trusted !== theirs.trusted) {
         upserts.push({ op: 'upsert', project: { ...merged, path: theirs.path, trusted } })
       }
@@ -263,16 +266,21 @@ export function reconcileProjects(input: ReconcileInput): ReconcileResult {
       for (const field of FIELDS) {
         if (sent && !sameField(field, now, sent)) Object.assign(merged, { [field]: now[field] })
       }
-      // 本机的信任只会被撤销，不会因为别处的信任而提升。
       const revoke = before?.trusted === true && !theirs.trusted && now.trusted
       if (revoke) revokedKeys.add(key)
-      final = view({ ...merged, trusted: now.trusted && !revoke })
+      // 只有所属电脑接收手机明确确认的信任，同时保留电脑上尚未同步的选择。
+      const trustChangedHere = !sent || sent.trusted !== now.trusted || (before && before.localTrusted !== now.trusted)
+      const trustedOnPhone = owner && theirs.trusted === true && theirs.trustedFromMobile === true && !trustChangedHere
+      final = view({ ...merged, trusted: (now.trusted || trustedOnPhone) && !revoke })
     } else if (now) {
       // 节点表里没有的继续留在本机，目录也没了才去掉。
       if (before && missing.has(key) && sent && !modified(now, sent)) removedKeys.add(key)
       else final = now
     } else if (theirs && !deletedMeanwhile) {
-      if (adopt.has(key)) final = view({ ...theirs, trusted: false, hidden: false })
+      // 手机在这个节点确认过新增，所属电脑接收同一条记录和信任选择。
+      if (owner && ((theirs.addedFromMobile && (!entry?.addedFromMobile || entry.gone)) ||
+          (theirs.trustedFromMobile && (!entry?.trustedFromMobile || entry.gone)))) final = theirs
+      else if (adopt.has(key)) final = view({ ...theirs, trusted: false, hidden: false })
       else if (!entry && addNew) final = view({ ...theirs, trusted: false })
     }
     if (final) results.set(key, final)
@@ -283,12 +291,13 @@ export function reconcileProjects(input: ReconcileInput): ReconcileResult {
         snapshot.push({ ...rest, ...(now ? {} : { absent: true as const }), gone: true })
       }
     } else {
+      // 直连也能接收手机确认的信任。记住两端已一致，避免下次同步覆盖电脑刚撤销的信任。
+      const receivedMobileTrust = owner && theirs.trustedFromMobile && final?.trusted
       snapshot.push({
         ...theirs,
         // 机器自己的电脑在同步期间移除的，下一轮还要告诉节点，先不算「移除过」。
         ...(!final && !(owner && deletedMeanwhile) ? { absent: true as const } : {}),
-        // 节点不接受信任时保留「节点已知的值」，换到可写的连接后再补提交。
-        localTrusted: !acceptsTrust ? before?.localTrusted ?? false
+        localTrusted: !acceptsTrust ? !!receivedMobileTrust || before?.localTrusted === true
           : sent && now && sent.trusted !== now.trusted ? sent.trusted : final?.trusted ?? false,
       })
     }

@@ -130,8 +130,8 @@ export type NodeProjectOp =
 事件：`node.status`（NodeStatus）、`node.projects.changed`（`{projects}`）、`node.enroll.request`（`{id, request}`，只发给声明过监听的 ipc 会话，30 秒无回复则失败）。
 
 - 项目表是 daemon 的权威数据，存 `<stateDir>/node/projects.json`，按路径归一后去重，路径大小写规则与 `projectStore.ts` 的 `comparablePath` 一致。
-- 节点网关的 `projects.list/save` 读写这张表，手机新增的项目 `trusted` 为 false。明确添加已隐藏目录会恢复显示，访问已有项目不改变可见性。
-- 手机网关的 `mobile.projects.manage` 按目标、项目 ID 和路径核对当前可见的项目。节点通过 `node.projects.manage` 隐藏或移除项目，移除记录与项目表一起保存，重新添加同一目录后清除。所属电脑同步时按原快照核对移除记录，避免目录仍在时自动把项目加回来。直连会话只能核对传入的已知路径。
+- 节点网关通过 `projects.list` 读取项目表。手机确认信任选择后，经 `mobile.projects.add` 转到本机 IPC 的 `node.projects.add`。节点写入新项目的信任状态，同一目录重新添加时沿用原信任并恢复显示。`projects.save` 仍用于最近访问和旧手机添加。
+- 手机网关的 `mobile.projects.manage` 按目标、项目 ID 和路径核对当前可见的项目。节点通过 `node.projects.manage` 隐藏、移除或确认信任已有项目。确认信任后更新同一记录，移除记录与项目表一起保存，重新添加同一目录后清除。所属电脑同步时按原快照核对移除记录，避免目录仍在时自动把项目加回来。直连会话只能核对传入的已知路径。
 - 含 Hub 设备密钥的配置文件权限为 0600。日志不得出现密钥、token、签名、加入码。
 - IPC 握手除主 token 外也接受直连授权 token。使用后者的会话按 `direct` 来源处理，沿用现有限制，供 `qn-direct` 转接使用。
 
@@ -195,7 +195,7 @@ export type AccountStatus = {
 - **选路**：带 `node` 的目标先试局域网地址（1.5 秒），再走 Hub。Hub 地址 `<id>.<IPv4>.qnhub.invalid` 拨 IP、SNI 用完整主机名。TLS 握手带 ALPN `qn-direct`，并照常固定指纹。经节点的连接每 45 秒发一次 `ping`，避免 Hub 的 2 分钟空闲断开。
 - **项目归位**：节点启用的目标以 daemon 的项目表为准。桌面保存上次同步的快照，与本地列表比较得出操作，作为 `ops` 提交，再用返回的完整列表更新本地。本机节点首次同步取并集。连接其他设备时，保留本地已添加的项目和 id，更新名称和附加目录。收到 `node.projects.changed` 时更新并发出现有的 `projects.changed`。
 - **每台电脑各管各的列表**：机器自己的电脑（目标为 `local`）决定节点表的内容，账户里只有一台电脑时，它也决定服务器的节点表。其余电脑移除、隐藏和分组只改自己的列表，不提交给节点，移除时也不停掉那边的定时任务和附加目录。名称和附加目录仍双向同步。
-  - 快照条目的 `absent` 表示本机移除过或没有添加，`gone` 表示节点表里已经没有。`absent` 的项目不会自动出现，列在 `AccountMachine.projects.available`，经 `account.chooseProjects` 加回。
+  - 所属电脑接收手机在节点登记的新项目和明确确认的项目信任。所属电脑已经确认的信任会补同步到可管理的节点，包括旧快照已记录电脑信任但节点仍为未信任的项目。SSH 目标的会话走直连加速时，信任写入经 SSH 管理通道提交。快照条目的 `absent` 表示本机移除过或没有添加，`gone` 表示节点表里已经没有。其他电脑可通过 `AccountMachine.projects.available` 和 `account.chooseProjects` 添加。
   - 节点表里没有了、本机还在用的项目保留在本机，也不写回。只剩一边还有时用 `fs.stat` 确认目录，明确不存在才两边都去掉，例如清理了独立工作区。
   - 其他设备的项目由用户手动添加。点击「同步全部项目」时，桌面调用 `account.chooseProjects`，传入目标设备的 `memberId` 和 `syncAll: true`，从它的最新项目表补齐本机缺少的项目，包括曾移除的项目和对方隐藏的项目。新添加的项目默认不信任。重复点击保留本机已有的隐藏状态和分组。旧版的自动添加偏好不再生效。
 - **设置下发**：连接就绪和设置变化时，经 ipc 来源的连接用 `node.prefs.put` 下发该目标的 Agent 路径、启用状态、对话模式、访问模式等手机网关需要的字段，不含其他目标的数据和任何凭据。手机终端开关沿用这台电脑「我的设备」页的设置，随同下发，默认关闭。

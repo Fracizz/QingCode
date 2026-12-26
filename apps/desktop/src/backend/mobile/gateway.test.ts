@@ -330,6 +330,27 @@ describe('手机网关纯逻辑', () => {
     })
   })
 
+  it('Windows 临时 HTML 的首段和续读走目标机受限预览，旧服务提示重新连接', async () => {
+    const targetId = 'win'
+    const path = 'C:\\Users\\me\\AppData\\Local\\Temp\\compare.html'
+    const invoke = vi.fn(async (method: string, _params: unknown) => method === 'projects.list'
+      ? [] : { path: 'actual', encoding: 'utf8', content: '<h1>对比</h1>' })
+    for (const offset of [undefined, 1024 * 1024]) {
+      const length = 1024 * 1024
+      await expect(mobileProjectPreview(invoke, { targetId, params: { path, offset, length, root: 'C:\\' } }))
+        .resolves.toMatchObject({ path, content: '<h1>对比</h1>' })
+      expect(invoke).toHaveBeenLastCalledWith('server.req', {
+        targetId, method: 'fs.temp.htmlPreview', params: { path, offset, length },
+      })
+    }
+    await expect(mobileProjectPreview(invoke, { targetId, params: { path, encoding: 'base64' } }))
+      .rejects.toMatchObject({ code: 'forbidden' })
+    invoke.mockResolvedValueOnce([]).mockRejectedValueOnce(new RouterError('method', '旧服务'))
+    await expect(mobileProjectPreview(invoke, { targetId, params: { path } }))
+      .rejects.toMatchObject({ code: 'preview_unsupported' })
+    expect(checkRpcWhitelist('server.req', { targetId, method: 'fs.temp.htmlPreview' })).toMatchObject({ ok: false })
+  })
+
   it('严格限制 RPC 白名单与 Bearer token', () => {
     expect(checkRpcWhitelist('targets.list', {}).ok).toBe(true)
     expect(checkRpcWhitelist('server.req', { method: 'codex.open' }).ok).toBe(true)
@@ -859,6 +880,7 @@ describe('手机网关 HTTPS 集成', () => {
     expect(agents.status).toBe(200)
     expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, historyPreload: true, backgroundQueue: true,
       queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true,
+      projectTrustOnAdd: true, projectTrustOnEdit: true,
       webPreview: true, agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' }, terminalEnabled: false })
     expect(agents.text).not.toContain('claude.exe')
 

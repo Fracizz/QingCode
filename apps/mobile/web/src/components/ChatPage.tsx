@@ -25,7 +25,7 @@ import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
-import { activeConnection, selectedSendAddress, sendKey } from '../store/chatState'
+import { activeConnection, selectedLocalDraftProjectTrusted, selectedSendAddress, sendKey } from '../store/chatState'
 import { chatTimeline, isChatVisible, replyProgressLabel } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
@@ -158,6 +158,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const accessMode = useApp(displayedAccessMode)
   const nextAccessMode = useApp(selectedAccessMode)
   const untrusted = useApp(chatPathUntrusted)
+  const localDraftTrusted = useApp(selectedLocalDraftProjectTrusted)
   const threadAccess = useApp(selectedAccessPreference)
   const accessSelection = localDraft?.access ?? localDraft?.preset?.accessMode ?? threadAccess ?? 'inherit'
   const inheritedAccessMode = useApp((s) => s.agentSettings || s.legacyAgentSettings
@@ -546,7 +547,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   ]
   const latestReply = items.findLast((item) => item.kind === 'agent' && !item.streaming && item.text.trim())
   const planBlocked = !eventsConnected || !session?.opened ? t('请先连接当前 Agent')
-    : untrusted || (localDraft && localDraft.project.trusted !== true) ? t('项目未信任')
+    : untrusted || (localDraft && !localDraftTrusted) ? t('项目未信任')
     : !session.accessSupported ? t('当前电脑或目标服务版本暂不支持对话权限覆盖。')
     : !localDraft && (!selectedThreadId || !view) ? t('请先打开对话')
     : sending || compacting || localDraft?.pending ? t('请先等待当前操作结束') : null
@@ -854,7 +855,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                   inheritedMode={inheritedAccessMode}
                   supported={session?.accessSupported === true}
                   // 运行中也可修改：手机网关在每轮发送时读取访问模式，当前这一轮不受影响。
-                  untrusted={untrusted || localDraft?.project.trusted === false} disabled={!eventsConnected || !session?.opened || sending || compacting || !!localDraft?.pending}
+                  untrusted={untrusted || (!!localDraft && !localDraftTrusted)} disabled={!eventsConnected || !session?.opened || sending || compacting || !!localDraft?.pending}
                   deferred={running}
                   onChange={setAccessMode} />
               )}

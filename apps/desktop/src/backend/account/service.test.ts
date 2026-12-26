@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accountLoginMessage, type AccountStatement, type NodeEnableParams, type NodeProject, type NodeStatus } from '@qn/protocol'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   accountIdOf, decodeRecoveryCode, generateAccountKeyPair, signAccountStatement, verifyAccountSignature,
 } from '../../../../../packages/server/src/account/crypto'
@@ -217,6 +217,7 @@ class Desktop {
   readonly router = new BackendRouter()
   readonly connected = new Set<string>()
   readonly admin = new Map<string, Machine>()
+  readonly accelerated = new Set<string>()
   /** 手机网关里的配对记录：id → 配对时间 */
   readonly pairings = new Map<string, number>()
   failUnpair = false
@@ -255,8 +256,9 @@ class Desktop {
     const targets: AccountTargets = {
       state: (id) => desktop.connected.has(id) ? 'ready' : 'idle',
       connectionRoute: (id) => !desktop.connected.has(id) ? null : id === 'local' ? 'local' : desktop.admin.has(id) ? 'ssh' : 'lan',
-      connectionOrigin: (id) => !desktop.connected.has(id) ? null : desktop.admin.has(id) ? 'ipc' : 'direct',
-      request: async (id, method, params) => (await desktop.machineOf(id)).handle(method, params, desktop.admin.has(id) ? 'ipc' : 'direct'),
+      connectionOrigin: (id) => !desktop.connected.has(id) ? null : desktop.accelerated.has(id) ? 'accelerated' : desktop.admin.has(id) ? 'ipc' : 'direct',
+      request: async (id, method, params) => (await desktop.machineOf(id)).handle(method, params,
+        desktop.admin.has(id) && !desktop.accelerated.has(id) ? 'ipc' : 'direct'),
       requestAdmin: async (id, method, params) => {
         const machine = desktop.admin.get(id)
         if (!machine) throw new RouterError('forbidden', 'ssh only')
@@ -451,6 +453,21 @@ describe('账户服务', () => {
     expect(desktop.local.prefs).toMatchObject({ terminalEnabled: true })
   })
 
+  it('SSH 目标走直连加速时，电脑端修改旧项目的信任后通过 SSH 写入节点', async () => {
+    const { world, desktop } = await office()
+    const server = world.machine('build')
+    const targetId = 'ssh-1'
+    await desktop.ssh(targetId, server)
+    await desktop.service.addMachine(targetId)
+    await desktop.addProject(targetId, '/work/old', false)
+    expect(server.projects[0]?.trusted).toBe(false)
+    const [before] = await desktop.projects(targetId)
+    desktop.accelerated.add(targetId)
+    await desktop.addProject(targetId, '/work/old', true)
+    expect(server.projects[0]?.trusted).toBe(true)
+    expect(await desktop.projects(targetId)).toMatchObject([{ id: before!.id, trusted: true }])
+  })
+
   it('SSH 加入前后同名，连接改名同步到手机名单，手动设备名优先且重启后保留', async () => {
     const { world, desktop } = await office()
     const server = world.machine('localhost')
@@ -630,6 +647,26 @@ describe('账户服务', () => {
     desktop.local.deleted.add('/work/other')
     await leave('/work/other')
     expect((await laptop.projects(auto!.id)).map((item) => item.path)).toEqual(['/work/app'])
+  })
+
+  it('所属电脑收到节点的项目变更事件后，同步手机新增的项目及信任', async () => {
+    const { desktop, laptop } = await joined()
+    const [auto] = await laptop.autoTargets()
+    laptop.connect(auto!.id)
+    await laptop.service.idle()
+    const events = vi.fn()
+    const stop = desktop.router.onEmit(events)
+    try {
+      desktop.local.projects.push({ id: 'phone', path: '/work/phone', name: 'phone', trusted: true, addedFromMobile: true, lastOpenedAt: 1 })
+      desktop.router.emit('server.evt', { targetId: 'local', name: 'node.projects.changed', payload: {} })
+      laptop.router.emit('server.evt', { targetId: auto!.id, name: 'node.projects.changed', payload: {} })
+      await Promise.all([desktop.service.idle(), laptop.service.idle()])
+      expect(await desktop.projects('local')).toMatchObject([{ path: '/work/phone', trusted: true }])
+      expect(events).toHaveBeenCalledWith('projects.changed', { targetId: 'local' })
+      expect(await laptop.projects(auto!.id)).toEqual([])
+    } finally {
+      stop()
+    }
   })
 
   it('手机移除节点项目后所属电脑不会补回，其他电脑保留自己的项目', async () => {

@@ -61,6 +61,8 @@ export type MobileAgentSettings = {
   /** 网关支持终端对话模式：带 Agent 启动终端、接管同项目 Agent 终端、上传附件。 */
   agentTerminals?: true
   webPreview?: true
+  projectTrustOnAdd?: true
+  projectTrustOnEdit?: true
   /** 按目标查询尚无对话分组的项目中正在运行的终端聊天，不触发预热。 */
   terminalChatDiscovery?: true
   /** 电脑网关会转发 `agent.forkAt`；旧网关会丢弃它，分支将继承全部历史。 */
@@ -141,6 +143,8 @@ export function parseMobileAgents(value: unknown): MobileAgentSettings | null {
     ...(value.queueStatus === true ? { queueStatus: true } : {}),
     ...(typeof value.queueSession === 'string' ? { queueSession: value.queueSession } : {}),
     ...(value.webPreview === true ? { webPreview: true } : {}),
+    ...(value.projectTrustOnAdd === true ? { projectTrustOnAdd: true } : {}),
+    ...(value.projectTrustOnEdit === true ? { projectTrustOnEdit: true } : {}),
     ...(value.agentTerminals === true ? { agentTerminals: true } : {}),
     ...(value.terminalChatDiscovery === true ? { terminalChatDiscovery: true } : {}),
     ...(value.terminalForkFromReply === true ? { terminalForkFromReply: true } : {}),

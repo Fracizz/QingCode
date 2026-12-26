@@ -236,27 +236,48 @@ const MAX_TEMP_IMAGE_BYTES = 5 * 1024 * 1024
 export async function previewTempImage(params: Record<string, unknown>): Promise<FsReadResult> {
   const requested = nativeAgentCwd(requireAbsolutePath(params.path))
   const extension = path.extname(requested).toLowerCase()
-  if (!path.isAbsolute(requested) || !/^\.(?:png|jpe?g|gif|webp)$/.test(extension)) {
+  if (!/^\.(?:png|jpe?g|gif|webp)$/.test(extension)) {
     throw new WorkspaceError('permission', '仅支持预览目标机临时目录中的图片')
   }
+  return withTempFile(requested, '仅支持预览目标机临时目录中的图片', async (handle, stat) => {
+    if (stat.size > MAX_TEMP_IMAGE_BYTES) throw new WorkspaceError('too_large', '图片超过手机预览上限')
+    const header = await readHandleRange(handle, stat.size, 0, 12)
+    if (!matchesRasterHeader(extension, header)) throw new WorkspaceError('permission', '文件内容与图片格式不匹配')
+    return previewOpenFile(handle, stat, parseReadParams({ path: requested, encoding: 'base64', length: MAX_TEMP_IMAGE_BYTES }))
+  })
+}
+
+export async function previewTempHtml(params: Record<string, unknown>): Promise<FsReadResult> {
+  const requested = nativeAgentCwd(requireAbsolutePath(params.path))
+  const denied = '仅支持预览目标机临时目录中的 HTML 文件'
+  const htmlExtension = /^\.html?$/i
+  if (!htmlExtension.test(path.extname(requested))) throw new WorkspaceError('permission', denied)
+  const read = parseReadParams({ path: requested, encoding: 'utf8', offset: params.offset, length: params.length })
+  return withTempFile(requested, denied, (handle, stat, actual) => {
+    if (!htmlExtension.test(path.extname(actual))) throw new WorkspaceError('permission', denied)
+    return previewOpenFile(handle, stat, read)
+  })
+}
+
+function withTempFile<T>(
+  requested: string, denied: string, read: (handle: FileHandle, stat: Stats, actual: string) => Promise<T>,
+): Promise<T> {
+  if (!path.isAbsolute(requested)) throw new WorkspaceError('permission', denied)
   // POSIX 上 Agent 工具可能使用 /tmp，即使目标服务配置了不同的 TMPDIR。
   const roots = process.platform === 'win32' ? [tmpdir()] : [tmpdir(), '/tmp']
   for (const root of roots) {
     if (!path.isAbsolute(root) || path.dirname(path.resolve(root)) === path.resolve(root) || !inside(root, requested)) continue
     const relative = path.relative(root, requested).split(path.sep).join('/')
     if (!relative) continue
-    return runFs(() => withProjectFile({ root, path: relative }, async (handle, stat) => {
+    return runFs(() => withProjectFile({ root, path: relative }, async (handle, stat, _version, actual) => {
       const uid = process.getuid?.()
       if ((uid !== undefined && stat.uid !== uid) || stat.nlink !== 1) {
         throw new WorkspaceError('permission', '无法访问此路径')
       }
-      if (stat.size > MAX_TEMP_IMAGE_BYTES) throw new WorkspaceError('too_large', '图片超过手机预览上限')
-      const header = await readHandleRange(handle, stat.size, 0, 12)
-      if (!matchesRasterHeader(extension, header)) throw new WorkspaceError('permission', '文件内容与图片格式不匹配')
-      return previewOpenFile(handle, stat, parseReadParams({ path: requested, encoding: 'base64', length: MAX_TEMP_IMAGE_BYTES }))
+      return read(handle, stat, actual)
     }))
   }
-  throw new WorkspaceError('permission', '仅支持预览目标机临时目录中的图片')
+  throw new WorkspaceError('permission', denied)
 }
 
 function matchesRasterHeader(extension: string, bytes: Buffer): boolean {

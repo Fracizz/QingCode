@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   ACCOUNT_ROOT_MEMBER_ID, mergeStatements, parseAccountStatements,
-  type AccountEnrollRequest, type AccountKeyRequest, type AccountStatement, type NodeLink, type NodeProject, type NodeStatus,
+  type AccountEnrollRequest, type AccountKeyRequest, type AccountStatement, type NodeLink, type NodeProject, type NodeProjectOp, type NodeStatus,
 } from '@qn/protocol'
 import { loadOrCreateCert } from '../direct/listener'
 import {
@@ -13,7 +13,7 @@ import {
 } from './autostart'
 import type { DaemonToGateway, NodeGatewayRequest, NodeGatewayState } from './control'
 import { accountIdOf, statementVerifier } from './crypto'
-import { applyProjectOps, comparablePath, parseProjectOps } from './projects'
+import { applyProjectOps, comparablePath, parseProjectFields, parseProjectOps } from './projects'
 import { NodeStore, parseGatewayConfig, type NodeConfig } from './store'
 import { GatewaySupervisor, type GatewaySupervisorOptions } from './supervisor'
 
@@ -159,6 +159,16 @@ export class NodeService {
         }
         return { projects }
       }
+      case 'node.projects.add': {
+        const fields = parseProjectFields({ path: p.path, trusted: p.trusted, lastOpenedAt: Date.now() })
+        if (!fields || typeof p.trusted !== 'boolean') throw new NodeError('params', '项目路径或信任选择无效')
+        const state = this.store.readProjects()
+        const existing = state.projects.find((project) => comparablePath(project.path) === comparablePath(fields.path))
+        const { id: _id, hidden: _hidden, ...project } = existing ?? { ...fields, id: '' }
+        return { projects: this.applyProjects([{ op: 'upsert', project: {
+          ...project, addedFromMobile: true, ...(!existing && fields.trusted ? { trustedFromMobile: true } : {}),
+        } }], false, state) }
+      }
       case 'node.projects.manage': {
         const { projects, removedByMobile } = this.store.readProjects()
         const current = projects.find((item) => item.id === p.id && item.path === p.path && !item.hidden)
@@ -169,12 +179,20 @@ export class NodeService {
           projects.splice(projects.indexOf(current), 1)
         } else if (p.action === 'hide') {
           current.hidden = true
+        } else if (p.action === 'trust') {
+          if (current.trustedFromMobile) return { ok: true }
+          current.trusted = true
+          current.trustedFromMobile = true
         } else throw new NodeError('params', '项目操作无效')
         this.store.writeProjects(projects, removedByMobile)
         this.options.broadcast('node.projects.changed', { projects })
         return { ok: true }
       }
-      case 'node.projects.apply': return { projects: this.applyProjects(p.ops, session.origin === 'direct') }
+      case 'node.projects.apply': {
+        const ops = parseProjectOps(p.ops)
+        if (!ops) throw new NodeError('params', '项目操作无效')
+        return { projects: this.applyProjects(ops, session.origin === 'direct', this.store.readProjects()) }
+      }
       case 'node.enroll.listen':
         this.listener = session.id
         if (!this.store.readState().enrollHost) this.store.writeState({ ...this.store.readState(), enrollHost: true })
@@ -355,10 +373,8 @@ export class NodeService {
     return { ok: true }
   }
 
-  private applyProjects(value: unknown, direct: boolean): NodeProject[] {
-    const ops = parseProjectOps(value)
-    if (!ops) throw new NodeError('params', '项目操作无效')
-    const { projects: current, removedByMobile } = this.store.readProjects()
+  private applyProjects(ops: readonly NodeProjectOp[], direct: boolean,
+    { projects: current, removedByMobile }: ReturnType<NodeStore['readProjects']>): NodeProject[] {
     let projects: NodeProject[]
     try {
       projects = applyProjectOps(current, ops, direct)

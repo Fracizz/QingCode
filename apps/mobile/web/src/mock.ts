@@ -111,6 +111,8 @@ type MockTurn = { id: string; status: 'inProgress' | 'completed' | 'interrupted'
 /** 本机启用 Codex / Claude / pi（pi 模拟未安装），93 上关闭 Claude。 */
 export const MOCK_AGENT_SETTINGS = {
   defaultAgent: 'codex',
+  projectTrustOnAdd: true,
+  projectTrustOnEdit: true,
   agents: {
     local: { codex: { enabled: true }, claude: { enabled: true }, pi: { enabled: true } },
     'ssh-93': { claude: { enabled: false }, pi: { enabled: false } },
@@ -550,19 +552,22 @@ export class MockNativePort implements NativePort {
         return this.projects.filter((p) => (!targetId || p.targetId === targetId) && !this.hiddenProjects.has(p.id))
       }
       case 'mobile.projects.manage': {
-        const index = this.projects.findIndex((p) => p.id === params.id && p.targetId === params.targetId && p.path === params.path)
+        const targetId = node?.platform === 'linux' ? 'ssh-93' : params.targetId
+        const index = this.projects.findIndex((p) => p.id === params.id && p.targetId === targetId && p.path === params.path && !this.hiddenProjects.has(p.id))
         if (index < 0) throw new MockError('not_found', '项目不存在')
         if (params.action === 'hide') this.hiddenProjects.add(this.projects[index]!.id)
         else if (params.action === 'remove') this.projects.splice(index, 1)
+        else if (params.action === 'trust') this.projects[index] = { ...this.projects[index]!, trusted: true }
         else throw new MockError('invalid_params', '项目操作无效')
         return null
       }
+      case 'mobile.projects.add':
       case 'projects.save': {
         const targetId = str(params.targetId)
         const path = str(params.path)
         if (!targetId || !path) throw new MockError('invalid_params', '缺少目标或路径')
         const existing = this.projects.find((p) => p.targetId === targetId && p.path === path)
-        if (existing && params.hidden === false) this.hiddenProjects.delete(existing.id)
+        if (existing && (method === 'mobile.projects.add' || params.hidden === false)) this.hiddenProjects.delete(existing.id)
         const project: Project = existing
           ? { ...existing, path, name: str(params.name, existing.name), lastOpenedAt: Date.now() }
           : {
@@ -570,6 +575,7 @@ export class MockNativePort implements NativePort {
               targetId,
               name: str(params.name) || basename(path),
               path,
+              trusted: method === 'mobile.projects.add' && params.trusted === true,
               lastOpenedAt: Date.now(),
             }
         if (!existing) this.projects.push(project)

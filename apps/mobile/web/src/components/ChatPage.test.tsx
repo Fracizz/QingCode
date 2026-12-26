@@ -660,7 +660,7 @@ it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档',
   }
 })
 
-it('Claude 新对话草稿可从 /plan 进入计划模式，项目未信任时说明原因', async () => {
+it('Claude 新对话草稿按当前项目信任判断是否允许进入计划模式', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useApp.getState()
@@ -675,7 +675,7 @@ it('Claude 新对话草稿可从 /plan 进入计划模式，项目未信任时�
     opened: true, opening: false, openError: null, lastSeq: null, accessSupported: true,
     resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
   }
-  const draft = { id: 'draft', desktopId: 'desktop', fp: 'test', project, agent, access: 'auto' } as const
+  const draft = { id: 'draft', desktopId: 'desktop', fp: 'test', project: { ...project, trusted: false }, agent, access: 'auto' } as const
   const setAccessMode = vi.fn()
   const show = (value: LocalConversationDraft) => act(() => useApp.setState({ localDrafts: { draft: value } }))
   try {
@@ -701,14 +701,18 @@ it('Claude 新对话草稿可从 /plan 进入计划模式，项目未信任时�
     }
     await submitPlan()
     expect(setAccessMode).not.toHaveBeenCalled()
-    await show({ ...draft, project: { ...project, trusted: true } })
+    await act(() => useApp.setState({ projects: [{ ...project, trusted: true }] }))
     await submitPlan()
     expect(setAccessMode).toHaveBeenCalledExactlyOnceWith('plan')
     expect(input.value).toBe('保留任务')
 
-    await show({ ...draft, project: { ...project, trusted: true }, access: 'plan', planReturn: 'auto' })
+    await show({ ...draft, access: 'plan', planReturn: 'auto' })
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="退出计划模式"]')!.click())
     expect(setAccessMode).toHaveBeenLastCalledWith('auto')
+    await act(() => useApp.setState({ projects: [{ ...project, trusted: false }] }))
+    setAccessMode.mockClear()
+    await submitPlan()
+    expect(setAccessMode).not.toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     host.remove()

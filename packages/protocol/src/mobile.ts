@@ -56,12 +56,23 @@ export const usesMobileAgentHttpReply = (method: string): boolean => agentHttpRe
 
 /** 手机网关公开的入口，项目文件和终端在网关内核对归属后再调用服务端。 */
 export const MOBILE_RPC_METHODS = [
-  'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save', 'mobile.projects.manage',
+  'targets.list', 'target.connect', 'target.disconnect', 'projects.list', 'projects.save', 'mobile.projects.add', 'mobile.projects.manage',
   'usageReports.list', 'plugins.installCcusage', 'plugins.cancelInstall',
   'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read', 'mobile.history.cancel',
   'mobile.queue.put', 'mobile.queue.status', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.operation.get',
   'mobile.account.enroll', 'mobile.preview', 'mobile.image.preview', 'mobile.linkDrop', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
 ] as const
+
+export type MobileProjectAdd = { targetId: string; path: string; trusted: boolean }
+export type MobileProjectAction = 'hide' | 'remove' | 'trust'
+
+export function parseMobileProjectAdd(value: unknown): MobileProjectAdd | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { targetId, path, trusted } = value as Partial<MobileProjectAdd>
+  if (typeof targetId !== 'string' || !targetId.trim() || typeof path !== 'string' || path.length > 4096 ||
+      path.includes('\0') || !/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path.trim()) || typeof trusted !== 'boolean') return null
+  return { targetId: targetId.trim(), path: path.trim(), trusted }
+}
 
 export const MOBILE_LINK_DROP_REASONS = [
   'peer_closed', 'interrupted', 'network_changed', 'heartbeat_timeout', 'background', 'unauthorized', 'switched',
