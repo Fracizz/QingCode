@@ -59,7 +59,7 @@ describe('限额重置后单次继续', () => {
     const cancel = (id = 'first') => service.request('schedule.continuation.cancel', { agent, threadId: THREAD, turnId: id })
     const sends = () => send.mock.calls.filter(([, request]) => request.method === 'turn/start')
     cleanUp = () => { service.stop(); runner.stop(); runner.exited(agent) }
-    return { service, receive, issued, send, sends, get, enable, cancel, changed, detach, runner }
+    return { service, receive, issued, send, sends, get, enable, cancel, changed, detach, runner, open, events }
   }
 
   beforeEach(() => {
@@ -137,6 +137,36 @@ describe('限额重置后单次继续', () => {
     expect(enable()).toMatchObject({ status: 'scheduled' })
   })
 
+  it('确认后重置时间暂时未知，其他配置不能补齐，同配置恢复时间后仍须重新确认', () => {
+    const h = setup('codex')
+    h.issued('first')
+    h.enable()
+    const quota = (resetsAt: number | null) => ({ method: 'account/rateLimits/updated',
+      params: { rateLimits: { primary: { usedPercent: 100, resetsAt } } } })
+    h.receive(quota(null))
+    expect(h.get()).toMatchObject({ status: 'available', resetsAt: null, sendAt: null })
+    h.events.receive('codex', quota(RESET / 1000), { codexHome: path.join(cwd, 'other') })
+    expect(() => h.enable()).toThrow()
+    h.receive(quota(RESET / 1000))
+    expect(h.get()).toMatchObject({ status: 'available', resetsAt: RESET, sendAt: SEND_AT })
+    expect(h.service.keepAlive).toBe(false)
+  })
+
+  it('错误与轮次结束之间的额度更新也以最晚的耗尽窗口为准', () => {
+    const { receive, get } = setup('codex')
+    const error = { codexErrorInfo: 'usageLimitExceeded' }
+    const turn = { id: 'rejected' }
+    const quota = (at: number) => receive({ method: 'account/rateLimits/updated',
+      params: { rateLimits: { primary: { usedPercent: 100, resetsAt: at / 1000 } } } })
+    receive({ method: 'turn/started', params: { threadId: THREAD, turn } })
+    quota(RESET)
+    receive({ method: 'error', params: { threadId: THREAD, turnId: turn.id, willRetry: false, error } })
+    quota(RESET + 60_000)
+    quota(RESET)
+    receive({ method: 'turn/completed', params: { threadId: THREAD, turn: { ...turn, status: 'failed', error } } })
+    expect(get()).toMatchObject({ status: 'available', resetsAt: RESET + 60_000 })
+  })
+
   it('再次限额显示新时间并要求重新开启，不能沿用旧授权', async () => {
     const { get, enable, issued, sends } = setup('codex')
     issued('first')
@@ -147,6 +177,56 @@ describe('限额重置后单次继续', () => {
     expect(() => enable()).toThrow()
     await vi.advanceTimersByTimeAsync(610_000)
     expect(sends()).toHaveLength(1)
+  })
+
+  it('同配置后续用尽的窗口推迟重置，重启后也必须按新时间重新确认', async () => {
+    const h = setup('codex')
+    h.issued('first')
+    h.enable()
+    const later = RESET + 3_600_000
+    const quota = (usedPercent: number, resetsAt: number) => ({
+      method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent, resetsAt: resetsAt / 1000 } } },
+    })
+    h.receive(quota(90, later))
+    h.receive(quota(100, RESET - 1000))
+    h.events.receive('codex', quota(100, later), { codexHome: path.join(cwd, 'other') })
+    expect(h.get()).toMatchObject({ status: 'scheduled', resetsAt: RESET })
+    h.receive(quota(100, later))
+    expect(h.get()).toMatchObject({ status: 'available', resetsAt: later, sendAt: later + 30_000 })
+    expect(() => h.enable()).toThrow()
+    h.service.stop()
+    const restarted = setup('codex')
+    await vi.advanceTimersByTimeAsync(SEND_AT - NOW)
+    expect(restarted.sends()).toHaveLength(0)
+    restarted.enable('first', later)
+    await vi.advanceTimersByTimeAsync(later - RESET)
+    expect(restarted.sends()).toHaveLength(1)
+    restarted.receive(quota(100, later + 60_000))
+    expect(restarted.get().status).toBe('sent')
+  })
+
+  it.each(['取消', '撤销信任', '归档', '未知重置时间', '推迟重置'])('宿主启动中%s，不再发送旧的继续', async (action) => {
+    const h = setup('codex')
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    h.open.mockImplementationOnce(async () => { await gate; return { initialize: null, lastSeq: 0 } })
+    h.issued('first')
+    h.enable()
+    await vi.advanceTimersByTimeAsync(SEND_AT - NOW)
+    expect(h.get().status).toBe('sending')
+    if (action === '取消') h.cancel()
+    else if (action === '撤销信任') h.service.request('schedule.pauseProject', { cwd })
+    else if (action === '归档') h.receive({ method: 'thread/archived', params: { threadId: THREAD } })
+    else h.receive({ method: 'account/rateLimits/updated', params: { rateLimits: {
+      primary: { usedPercent: 100, resetsAt: action === '推迟重置' ? (RESET + 3600_000) / 1000 : null },
+    } } })
+    release()
+    await vi.advanceTimersByTimeAsync(3600_000)
+    expect(h.sends()).toHaveLength(0)
+    expect(h.runner.busy).toBe(false)
+    if (action === '未知重置时间') expect(h.get()).toMatchObject({ status: 'available', sendAt: null })
+    else if (action === '推迟重置') expect(h.get()).toMatchObject({ status: 'available', resetsAt: RESET + 3600_000 })
+    else expect(h.get().status).toBe('cancelled')
   })
 
   it('重启保留等待，恢复后错过的安排与结果未知的发送都不会再发', async () => {

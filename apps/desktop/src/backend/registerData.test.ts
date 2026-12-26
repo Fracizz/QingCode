@@ -7,6 +7,7 @@ import { registerDataMethods } from './registerData'
 import { BackendRouter, RouterError, type WirePort } from './router'
 import { writeProjects } from './projectStore'
 import { scheduleProjectMutation, setSharedProjectCheck } from './scheduleProjects'
+import { readAppSettings, writeAppSettings } from './settings/settingsStore'
 import { readSecretStore } from './secretStore'
 import { writeTargets } from './targetStore'
 
@@ -149,6 +150,31 @@ describe('registerDataMethods', () => {
 
     for (const [index, id] of [group.id, ...members.map((member) => member.id)].entries()) {
       expect(await call(port, router, 10 + index, 'projects.remove', { id })).toMatchObject({ ok: true })
+    }
+  })
+
+  it('Claude 单次发送和限额续发只按电脑为目标保存的驱动授权', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const targetId = 'ssh-test'
+    const cwd = '/workspace/sdk'
+    const settings = await readAppSettings(userData)
+    const args = { cwd, agent: 'claude', cadence: { frequency: 'once' } }
+    await router.invoke('projects.save', { targetId, path: cwd, trusted: true })
+    const forward = vi.fn(async (params: unknown) => params)
+    try {
+      await expect(scheduleProjectMutation(targetId, 'schedule.upsert', args, forward)).resolves.toMatchObject({ claudeSdk: true })
+      for (const terminalView of ['chat', 'terminal'] as const) {
+        await writeAppSettings(userData, { ...settings, agents: { [targetId]: { claude: { enabled: true, terminalView } } } })
+        await expect(scheduleProjectMutation(targetId, 'schedule.upsert', { ...args, claudeSdk: true }, forward))
+          .rejects.toMatchObject({ code: 'forbidden' })
+        await expect(scheduleProjectMutation(targetId, 'schedule.continuation.enable', { cwd, agent: 'claude' }, forward))
+          .rejects.toMatchObject({ code: 'forbidden' })
+      }
+      expect(forward).toHaveBeenCalledOnce()
+    } finally {
+      await writeAppSettings(userData, settings)
+      await writeProjects(userData, [])
     }
   })
 

@@ -5,6 +5,8 @@ import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import type { TermAttachResult, TermExitInfo, TermInfo, TermOutputChunk } from '@qn/protocol'
+import { createTerminalKeySender, type TerminalKeyInput } from '../../../../desktop/src/renderer/src/features/terminal/terminalKeySender'
+import { TERMINAL_KEY_ENTER_DELAY_MS } from '../../../../desktop/src/shared/terminalShortcuts'
 import { copyText, getGateway } from '../client'
 import { useMobilePreferences } from '../mobilePreferences'
 import { projectRpc } from '../projectApi'
@@ -49,6 +51,7 @@ export type TerminalControls = {
   setInteractive: (interactive: boolean) => void
   write: (text: string) => Promise<boolean>
   sendKey: (value: string) => void
+  sendShortcut: (key: TerminalKeyInput) => boolean
   setFont: (size: number) => void
   scrollToBottom: () => void
   scrollToTop: () => void
@@ -232,7 +235,7 @@ export function mountTerminal(
     writeScreen(chunk.data)
     lastSeq = chunk.seq
   }
-  const write = (bytes: Uint8Array): Promise<boolean> => {
+  const write = (bytes: Uint8Array, shortcut = false): Promise<boolean> => {
     if (!status.writable || !bytes.length) return Promise.resolve(false)
     if (bytes.length > MAX_INPUT) {
       update({ error: t('单次终端输入最多 128 KiB。') })
@@ -241,7 +244,7 @@ export function mountTerminal(
     const current = generation
     const transfer = inputQueue.then(async () => {
       if (!hasCurrentGeneration(current) || !status.writable) return false
-      const result = await rpc<{ acceptedBytes: number }>('write', { data: encodeTerminalInput(bytes) })
+      const result = await rpc<{ acceptedBytes: number }>('write', { data: encodeTerminalInput(bytes), shortcut })
       if (result.acceptedBytes !== bytes.length) throw new Error(t('目标只接收了部分输入'))
       return hasCurrentGeneration(current)
     }).catch((error: unknown) => {
@@ -251,9 +254,15 @@ export function mountTerminal(
     inputQueue = transfer
     return transfer
   }
+  const keySender = createTerminalKeySender({
+    write: (text) => write(encoder.encode(text), true),
+    canWrite: () => !disposed && online && interactive && status.writable,
+    enterDelayMs: TERMINAL_KEY_ENTER_DELAY_MS,
+  })
 
   function attach() {
     if (!online || disposed || status.attaching) return
+    keySender.cancel()
     const current = ++generation
     const sinceSeq = lastSeq
     pending = []
@@ -462,6 +471,7 @@ export function mountTerminal(
     setInteractive: (next) => {
       if (interactive !== next) {
         interactive = next
+        if (!interactive) keySender.cancel()
         scheduleFit()
       }
       // 保留 onData（终端仍需应答 CLI 的协议查询），只隔离原视图的人机输入。
@@ -494,6 +504,7 @@ export function mountTerminal(
       if (!disposed && online && status.writable && info.supportsResize && !replaying) repaint(generation)
     },
     write: (text) => write(encoder.encode(text)),
+    sendShortcut: keySender.send,
     sendKey: (value) => {
       if (!interactive) return
       // 全屏程序可切到应用光标模式，快捷键与实体键盘发送相同序列。
@@ -518,6 +529,7 @@ export function mountTerminal(
       online = connected
       if (connected) attach()
       else {
+        keySender.cancel()
         ++generation
         pending = null
         update({ attaching: false, writable: false })
@@ -526,6 +538,7 @@ export function mountTerminal(
   }
   const dispose = () => {
     disposed = true
+    keySender.cancel()
     ++generation
     unsubscribe()
     observer.disconnect()

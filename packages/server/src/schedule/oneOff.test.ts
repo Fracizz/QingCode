@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScheduleInput, ScheduleRun, ScheduleSummary } from '@qn/protocol'
-import type { ScheduledExecution } from './runner'
+import type { AgentHost } from '../agentHost'
+import { ScheduleRunner, type ScheduledExecution } from './runner'
 import { ScheduleService } from './service'
 
 const AT = Date.parse('2026-11-27T09:00:00Z')
@@ -101,5 +102,35 @@ describe('单次定时发送', () => {
     expect(start).toHaveBeenCalledTimes(1)
     expect(tasks()[0]).toMatchObject({ enabled: false, nextRunAt: null })
     expect(runs(task.id)).toMatchObject([{ status: 'rateLimited' }])
+  })
+
+  it.each(['idle', 'active'])('取消已开始准备的单次发送，晚到的 %s 状态不会发送或重新启用任务', async (status) => {
+    service.stop()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const open = vi.fn(async () => { await gate; return { initialize: null, lastSeq: 0 } })
+    const send = vi.fn((_client: number, msg: { id: number; method: string }) => {
+      if (msg.method === 'thread/read' || msg.method === 'thread/resume') {
+        realRunner.receiveResponse('codex', { id: msg.id, result: {
+          thread: { id: 'thread', cwd, ephemeral: false, status: { type: status } },
+        } })
+      }
+    })
+    const host = { open, handleClientMessage: send, detach: vi.fn() } as unknown as AgentHost
+    const realRunner = new ScheduleRunner({ codex: host, claude: host, pi: host })
+    service = new ScheduleService(cwd, realRunner, vi.fn(), vi.fn())
+    const { id } = save()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(open).toHaveBeenCalledOnce()
+    const cancelled = service.request('schedule.setEnabled', { id, cwd, enabled: false })
+    expect(cancelled).toMatchObject({ enabled: false, lastRun: { status: 'interrupted' } })
+    release()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(send).not.toHaveBeenCalled()
+    expect(realRunner.busy).toBe(false)
+    restart()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(start).not.toHaveBeenCalled()
+    expect(tasks()[0]).toMatchObject({ enabled: false, nextRunAt: null })
   })
 })

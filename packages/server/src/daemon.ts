@@ -290,9 +290,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     },
     broadcastRecv(seq, msg) {
       const eventThreadId = asRecord(msg.params)?.threadId
-      const runtime = typeof eventThreadId === 'string' ? runner.runtimeForThread(agent, eventThreadId) : undefined
+      const runtime = agent === 'codex' && hosts.codex instanceof CodexHost ? hosts.codex.currentRuntime
+        : typeof eventThreadId === 'string' ? runner.runtimeForThread(agent, eventThreadId) : undefined
+      // 先撤销已过期的发送授权，再处理本次限额引起的停止。
+      if (msg.method === 'account/rateLimits/updated') limitEvents.receive(agent, msg, runtime ?? agentRuntimes[agent] ?? {})
       runner.receive(agent, msg)
-      limitEvents.receive(agent, msg, runtime ?? agentRuntimes[agent] ?? {})
+      if (msg.method !== 'account/rateLimits/updated') limitEvents.receive(agent, msg, runtime ?? agentRuntimes[agent] ?? {})
       if (msg.method === 'thread/archived' || msg.method === 'thread/deleted' ||
           (msg.method === 'item/started' && asRecord(asRecord(msg.params)?.item)?.type === 'userMessage')) {
         const threadId = asRecord(msg.params)?.threadId
@@ -356,7 +359,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       return new CodexHost(hub, { ...hostOptions, onRateLimits: (response) => {
         schedule.observeCredits(response)
         const rateLimits = asRecord(asRecord(response)?.rateLimits)
-        if (rateLimits) limitEvents.receive(agent, { method: 'account/rateLimits/updated', params: { rateLimits } }, {})
+        if (rateLimits && hosts.codex instanceof CodexHost) {
+          limitEvents.receive(agent, { method: 'account/rateLimits/updated', params: { rateLimits } }, hosts.codex.currentRuntime)
+        }
       } })
     }
     if (agent === 'pi') return createPiHost(hub, hostOptions)
@@ -735,6 +740,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           if (structured) {
             schedule.cancelProfile(agent, runtime)
             agentRuntimes[agent] = runtime
+          } else if (session.claudeSdk || p?.claudeSdk === false) {
+            // 首次只读访问可能来自其他客户端，只有明确切换模式才撤销已有授权。
+            schedule.disableClaudeSdk()
           }
           if (agent === 'claude') session.claudeSdk = sdk
           return sendOk(session, id, {
@@ -828,7 +836,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'schedule.continuation.get':
         case 'schedule.continuation.enable':
         case 'schedule.continuation.cancel':
-          if (method === 'schedule.continuation.enable' && agent === 'claude' && !session.claudeSdk) {
+          if (agent === 'claude' && !session.claudeSdk && (method === 'schedule.continuation.enable' ||
+            (method === 'schedule.upsert' && asRecord(p?.cadence)?.frequency === 'once' && p?.claudeSdk !== true))) {
             return sendErr(session, id, 'chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
           }
           return sendOk(session, id, schedule.request(method, p ?? {}))

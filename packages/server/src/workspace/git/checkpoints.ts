@@ -5,12 +5,12 @@ import { isAgentKind, type CheckpointChat, type CheckpointResult } from '@qn/pro
 import { nativeAgentCwd } from '../paths'
 import { WorkspaceError, type WorkspaceHandlers } from '../registry'
 import { CheckpointTree, digest, type Snapshot } from './checkpointTree'
-import { gitRoot } from './run'
+import { gitRoot, runGit } from './run'
 
 const MAX_AGE = 30 * 24 * 60 * 60_000
 const LIMIT = 400
 const WAIT_MS = 2000
-type Entry = CheckpointChat & Snapshot & { id: string; created: number; turnId?: string; undo?: true }
+type Entry = CheckpointChat & Snapshot & { id: string; repository: string; created: number; turnId?: string; undo?: true }
 type Book = { root: string; entries: Entry[] }
 export type PendingCheckpoint = { bind(turnId: string): Promise<void> }
 
@@ -19,6 +19,25 @@ const invalid = () => new WorkspaceError('not_found', '文件快照不完整或�
 const current = (entry: Entry) => Date.now() - entry.created <= MAX_AGE
 const sameChat = (a: CheckpointChat, b: CheckpointChat) => a.agent === b.agent && a.threadId === b.threadId
 const identifier = (id: unknown): id is string => typeof id === 'string' && !!id && id.length <= 1024
+
+// 路径可以被另一个仓库复用，子目录也可能刚变成独立仓库。每次实际查 Git，不能复用面板的根目录缓存。
+async function workspace(cwd: string) {
+  const git = await runGit(nativeAgentCwd(cwd), ['rev-parse', '--path-format=absolute', '--show-toplevel',
+    '--absolute-git-dir', '--git-common-dir'], { readOnly: true, timeoutMs: WAIT_MS })
+  const paths = git.stdout.split(/\r?\n/)
+  if (git.truncated || paths.pop() !== '' || paths.length !== 3 || !paths.every(path.isAbsolute)) throw invalid()
+  const root = path.resolve(paths[0]!)
+  // 工作区、独立 worktree 元数据和公共仓库均须相同。提交会改变 HEAD 与目录修改时间，不能用它们标识仓库。
+  const identities = await Promise.all([...new Set(paths)].map(async (dir) => {
+    const info = await fs.stat(dir, { bigint: true })
+    if (!info.isDirectory() || !info.ino) throw invalid()
+    return [dir, String(info.dev), String(info.ino), String(info.birthtimeNs)]
+  }))
+  return { root, repository: digest(JSON.stringify(identities)) }
+}
+
+// 无身份的旧快照仍按原期限清理，不将其归给恰好占用同一路径的新仓库。
+const available = (book: Book, repository: string) => book.entries.filter((item) => item.repository === repository && current(item))
 
 function address(p: Record<string, unknown>) {
   if (!isAgentKind(p.agent) || !identifier(p.threadId) || typeof p.cwd !== 'string' || !path.isAbsolute(p.cwd)) throw invalid()
@@ -95,8 +114,8 @@ export class WorktreeCheckpoints {
   /** 只等有限时间。失败或超时时不关联轮次，仍发出原请求。 */
   async prepare(chat: CheckpointChat): Promise<PendingCheckpoint | undefined> {
     if (this.restoring.size) {
-      const root = await gitRoot(chat.cwd).catch(() => undefined)
-      if (!root || this.restoring.has(root)) throw busy()
+      const location = await workspace(chat.cwd).catch(() => undefined)
+      if (!location || this.restoring.has(location.root)) throw busy()
     }
     const id = randomUUID()
     this.inFlight.add(id)
@@ -113,30 +132,32 @@ export class WorktreeCheckpoints {
 
   private async capture(chat: CheckpointChat, id: string): Promise<PendingCheckpoint | undefined> {
     if (!path.isAbsolute(nativeAgentCwd(chat.cwd))) return
-    const root = await gitRoot(chat.cwd)
+    const { root, repository } = await workspace(chat.cwd)
     if (!this.inFlight.has(id)) return
-    let pending = this.capturing.get(root)
+    let pending = this.capturing.get(repository)
     if (!pending || Date.now() - pending.since > 100) {
       const task = this.serial(root, (tree) => tree.capture(WAIT_MS))
       pending = { task, since: Date.now() }
-      this.capturing.set(root, pending)
-      const clear = () => { if (this.capturing.get(root) === pending) this.capturing.delete(root) }
+      this.capturing.set(repository, pending)
+      const clear = () => { if (this.capturing.get(repository) === pending) this.capturing.delete(repository) }
       void task.then(clear, clear)
     }
     const snapshot = await pending.task
     if (!this.inFlight.has(id)) return
     await this.serial(root, async (tree) => {
+      if ((await workspace(chat.cwd)).repository !== repository) throw invalid()
       const book = await this.read(tree)
-      book.entries.push({ ...snapshot, ...chat, id, created: Date.now() })
+      book.entries.push({ ...snapshot, ...chat, id, repository, created: Date.now() })
       await this.save(tree, book)
     })
     return {
       bind: (turnId) => this.serial(root, async (tree) => {
         const book = await this.read(tree)
-        const entry = book.entries.find((item) => item.id === id)
+        const entries = available(book, repository)
+        const entry = entries.find((item) => item.id === id)
         if (!entry || entry.turnId || !identifier(turnId)) return
         // Codex 可能把请求追加到现有轮次，不能用追加前状态覆盖轮次起点。
-        if (book.entries.some((item) => sameChat(item, chat) && item.turnId === turnId)) return
+        if (entries.some((item) => sameChat(item, chat) && item.turnId === turnId)) return
         entry.turnId = turnId
         await this.save(tree, book)
       }),
@@ -144,16 +165,17 @@ export class WorktreeCheckpoints {
   }
 
   async list(chat: CheckpointChat) {
-    const root = await gitRoot(chat.cwd)
+    const { root, repository } = await workspace(chat.cwd)
     return this.serial(root, async (tree) => {
-      const { entries } = await this.read(tree)
-      return { turnIds: entries.flatMap((entry) => current(entry) && sameChat(entry, chat) && entry.turnId && !entry.undo ? [entry.turnId] : []) }
+      const entries = available(await this.read(tree), repository)
+      return { turnIds: entries.flatMap((entry) => sameChat(entry, chat) && entry.turnId && !entry.undo ? [entry.turnId] : []) }
     })
   }
 
   /** SDK 仍由 Claude 自己恢复文件，但要避免同一 Git 工作区上与其他 Agent 同时写入。 */
   async reserveRewind(cwd: string) {
-    const root = await gitRoot(cwd).catch(() => undefined)
+    // 旧版 Git 不能生成工作区快照时，仍尽量保护 SDK 的原生回滚。
+    const root = await workspace(cwd).then((location) => location.root, () => gitRoot(cwd)).catch(() => undefined)
     if (!root) return
     this.checkIdle(root)
     if (this.restoring.has(root)) throw busy()
@@ -169,21 +191,24 @@ export class WorktreeCheckpoints {
   }
 
   async rewind(chat: CheckpointChat, turnId: string, confirmation?: string, undoId?: string): Promise<CheckpointResult> {
-    const root = await gitRoot(chat.cwd)
+    const { root, repository } = await workspace(chat.cwd)
     return this.serial(root, async (tree) => {
       if (this.restoring.has(root)) throw busy()
       this.checkIdle(root)
       const book = await this.read(tree)
-      const target = book.entries.find((entry) => current(entry) && sameChat(entry, chat) && entry.turnId === turnId &&
+      const entries = available(book, repository)
+      const target = entries.find((entry) => sameChat(entry, chat) && entry.turnId === turnId &&
         (undoId ? entry.undo && entry.id === undoId : !entry.undo))
       if (!target) throw invalid()
       const now = await tree.capture(15_000)
       const changes = await tree.preview(now, target)
-      const shared = book.entries.some((item) => current(item) && !sameChat(item, chat))
+      // 快照与预览期间也可能换库，不能把新仓库的文件登记为旧仓库的撤销点。
+      if ((await workspace(chat.cwd)).repository !== repository) throw invalid()
+      const shared = entries.some((item) => !sameChat(item, chat))
       const result = { ...changes, shared, canRewind: true }
-      const token = digest(JSON.stringify([target.id, now.tree, target.tree, shared]))
+      const token = digest(JSON.stringify([repository, target.id, now.tree, target.tree, shared]))
       if (!confirmation) {
-        const undo = !undoId && book.entries.slice().reverse().find((entry) => entry.undo && current(entry) &&
+        const undo = !undoId && entries.reverse().find((entry) => entry.undo &&
           sameChat(entry, chat) && entry.turnId === turnId)
         return { ...result, confirmation: token, ...(undo && undo.tree !== now.tree ? { undoId: undo.id } : {}) }
       }
@@ -194,8 +219,9 @@ export class WorktreeCheckpoints {
       try {
         const id = randomUUID()
         // 落盘失败绝不写工作区。撤销也先走完整预览和二次确认。
-        book.entries.push({ ...now, ...chat, id, created: Date.now(), turnId, undo: true })
+        book.entries.push({ ...now, ...chat, id, repository, created: Date.now(), turnId, undo: true })
         await this.save(tree, book, target.id)
+        if ((await workspace(chat.cwd)).repository !== repository) throw invalid()
         this.checkIdle(root)
         await tree.restore(now, target)
         return { ...result, undoId: id }

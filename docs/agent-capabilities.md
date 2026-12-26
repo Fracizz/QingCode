@@ -107,8 +107,8 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 会话累计用量 | ◐ | ✓ | ✓ | Codex 使用 `tokenUsage.total`。Claude SDK 按[官方统计口径](https://code.claude.com/docs/en/agent-sdk/cost-tracking#track-costs-in-streaming-input-mode)合并最新 `modelUsage` 的各模型计数，费用取最新 `total_cost_usd`，不跨轮相加。pi 取 `get_session_stats`。费用仅在返回估算值时显示，账号额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，百分比与 CLI 状态栏一致，按输入 token 除以自动压缩窗口计算。状态栏已转发时用它反推的窗口，否则默认在 400K 附近压缩的 1M 模型按 400K 估算（CLI 2.1.334 起），其余按内置模型窗口，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
 | 账号额度 | ◐ | ✓ | — | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server，pi 提供会话用量。 |
-| 限额重置后继续 | ◐ | ◐ | — | 目标声明 `schedule.capabilities.limitContinuation`，Codex 与 Claude SDK 的持久对话按该轮官方重置时间逐次确认。两端可取消，目标等空闲后发送一次。见 [T70](tasks/T70-resume-after-limit.md)。 |
-| 单次定时发送 | ◐ | ◐ | ◐ | 桌面目标声明 `schedule.capabilities.once` 后可在已有持久对话设置，或在提示词任务中选择运行一次。Claude SDK 与 pi 官方 RPC 支持结构化执行。见 [T76](tasks/T76-one-off-schedule.md)。 |
+| 限额重置后继续 | ◐ | ◐ | — | 目标声明 `schedule.capabilities.limitContinuation`，Codex 与 Claude SDK 的持久对话按该轮官方重置时间逐次确认。两端可取消，目标等空闲后发送一次。Codex 同一配置的耗尽窗口推迟重置后须重新确认。见 [T70](tasks/T70-resume-after-limit.md)。 |
+| 单次定时发送 | ◐ | ◐ | ◐ | 桌面目标声明 `schedule.capabilities.once` 后可在已有持久对话设置，或在提示词任务中选择运行一次。Claude 仅限 SDK，旧任务缺少驱动授权时须重新保存。pi 走官方 RPC。见 [T76](tasks/T76-one-off-schedule.md)。 |
 | 目标机历史用量报表 | ✓ | ✓ | ✓ | 桌面标题栏、主聊、侧聊和手机的用量详情按目标机和 Agent 优先读取 ccusage。读取不可用时可显示已导入的逐日 JSON。报表数据范围由目标机历史决定。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表) |
 
 表中结论来自代码与单测，没有逐项实机验证。

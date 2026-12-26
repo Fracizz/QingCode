@@ -136,6 +136,9 @@ export class CodexHost extends JsonRpcAgentHost {
 
   get hasScheduledWork(): boolean { return this.activeGoals.size > 0 }
 
+  /** 定时任务也会启动进程，额度推送对应的配置可能与上次客户端连接不同。 */
+  get currentRuntime() { return { codexHome: this.codexHome, codexPath: this.configuredPath } }
+
   busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
     const active = (id: unknown) => matches(typeof id === 'string' ? this.threadCwds.get(id) : undefined)
     return !!this.backgroundTasks || [...this.startingTurns.values()].some((item) => active(item.threadId)) ||

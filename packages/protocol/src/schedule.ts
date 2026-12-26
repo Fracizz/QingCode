@@ -226,7 +226,7 @@ export interface ScheduleMethods {
   /** 省略 cwd 时返回目标上的全部任务，包括项目已移除后遗留的任务。 */
   'schedule.list': { params: { cwd?: string }; result: ScheduleSummary[] }
   'schedule.preview': { params: { cadence: ScheduleCadence }; result: number[] }
-  'schedule.upsert': { params: ScheduleInput & { runtime?: ScheduleRuntime }; result: ScheduleSummary }
+  'schedule.upsert': { params: ScheduleInput & { runtime?: ScheduleRuntime; claudeSdk?: true }; result: ScheduleSummary }
   'schedule.setEnabled': { params: { id: string; cwd: string; enabled: boolean }; result: ScheduleSummary }
   'schedule.runNow': { params: { id: string; cwd: string }; result: { runId: string } }
   'schedule.runs': { params: { id: string; cwd: string }; result: ScheduleRun[] }

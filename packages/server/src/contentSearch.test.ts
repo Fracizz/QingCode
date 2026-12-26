@@ -79,3 +79,28 @@ it('counts repeated excerpts from the newest message even when the limit is reac
   expect(result.hits[0]).toMatchObject({ snippet: '青ABC', occurrence: 98 })
   expect(result.hits.at(-1)).toMatchObject({ snippet: '青ABC newest', occurrence: 0 })
 })
+
+it('只合并同一次 Codex 消息的两份记录，不丢弃混用格式的独有正文或重复发送', async () => {
+  const item = (text: string) => ({ type: 'response_item', payload: { type: 'message', role: 'user',
+    content: [{ type: 'input_text', text }] } })
+  const repeated = '青ABC 同一条'
+  const prefix = '青ABC ' + 'x'.repeat(200)
+  write('sessions/rollout-mixed.jsonl', [{ type: 'session_meta', payload: { id, cwd: dir } },
+    event(repeated), item(repeated), item('青ABC 只有消息'), event('青ABC 只有事件'),
+    item(repeated), event(repeated), event(repeated), item(repeated),
+    item(prefix + '结尾一'), event(prefix + '结尾二'),
+    { type: 'response_item', payload: { type: 'message', role: 'assistant',
+      content: [{ type: 'output_text', text: repeated }] } },
+    { type: 'event_msg', payload: { type: 'agent_message', message: repeated } },
+    { type: 'event_msg', payload: { type: 'agent_message', message: '青ABC 独有回复' } },
+    event(repeated), { type: 'event_msg', payload: { type: 'task_complete' } }, item(repeated),
+  ])
+  const { hits } = await page()
+  expect(hits.map(({ role, snippet, occurrence }) => [role, snippet, occurrence])).toEqual([
+    ['user', repeated, 4], ['user', '青ABC 只有消息', 0], ['user', '青ABC 只有事件', 0],
+    ['user', repeated, 3], ['user', repeated, 2],
+    ['user', prefix.slice(0, 128), 1], ['user', prefix.slice(0, 128), 0],
+    ['assistant', repeated, 0], ['assistant', '青ABC 独有回复', 0],
+    ['user', repeated, 1], ['user', repeated, 0],
+  ])
+})

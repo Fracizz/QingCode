@@ -91,6 +91,55 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 点击即开始创建，页面�
   }
 })
 
+it('手机自定义键两帧都标记为快捷键，正文被拒时不补发回车', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const project = { id: 'shortcuts', targetId: 'local', path: '/work', name: 'Work', lastOpenedAt: 1 }
+  const terminal: TermInfo = {
+    termId: 'codex', cwd: project.path, shell: 'codex', args: [], pid: 1, agent: { kind: 'codex' },
+    backend: 'python', supportsResize: false, alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1,
+  }
+  let blocked = true
+  const request = vi.mocked(projectRpc).mockImplementation(async (_project, method, params) => {
+    if (method === 'mobile.term.list') return { terminals: [terminal] }
+    if (method === 'mobile.term.attach') return { ...terminal, mode: 'replay', chunks: [] }
+    if (method === 'mobile.term.write') {
+      if (blocked) throw new Error('请先在终端选择是否恢复已暂停的目标')
+      return { acceptedBytes: atob(String(params?.data)).length }
+    }
+    return {}
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const press = () => host.querySelector<HTMLButtonElement>('[aria-label="发送 hello ↵"]')!.click()
+  const writes = () => request.mock.calls.filter(([, method]) => method === 'mobile.term.write').map(([, , params]) => params)
+  const body = { termId: 'codex', data: btoa('hello'), shortcut: true }
+  try {
+    await act(() => {
+      useApp.setState({ activeId: 'desktop', eventsConnected: true, agentSettings: {
+        agents: {}, defaultAgent: 'codex', terminalKeys: [{ name: '', text: 'hello', enter: true }],
+      } })
+      root.render(<TerminalPanel project={project} />)
+    })
+    vi.useFakeTimers()
+    await act(press)
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(writes()).toEqual([body])
+    blocked = false
+    await act(press)
+    await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+    expect(writes()).toEqual([body, body, { termId: 'codex', data: btoa('\r'), shortcut: true }])
+  } finally {
+    vi.useRealTimers()
+    await act(() => root.unmount())
+    useApp.setState(initial, true)
+    request.mockReset()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('打开时接回终端，可显式新建和切换，重开时接回上次选中的终端', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -147,7 +196,7 @@ it('打开时接回终端，可显式新建和切换，重开时接回上次选�
     expect(request).toHaveBeenCalledWith(project, 'mobile.term.attach', { termId: 'new', sinceSeq: 0 }, 'desktop')
 
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送 上方向键"]')!.click())
-    expect(request).toHaveBeenCalledWith(project, 'mobile.term.write', { termId: 'new', data: btoa('\x1bOA') }, 'desktop')
+    expect(request).toHaveBeenCalledWith(project, 'mobile.term.write', { termId: 'new', data: btoa('\x1bOA'), shortcut: false }, 'desktop')
 
     await act(() => picker().click())
     const options = [...host.querySelectorAll<HTMLButtonElement>('dialog button[aria-pressed]')]

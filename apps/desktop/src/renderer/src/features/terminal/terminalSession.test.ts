@@ -395,7 +395,7 @@ describe('桌面终端连接', () => {
 
     terminal.onInput('中')
     expect(mocked.request).toHaveBeenLastCalledWith(
-      'host', 'term.write', { termId: info.termId, data: '5Lit' },
+      'host', 'term.write', { termId: info.termId, data: '5Lit', shortcut: false },
     )
     session.dispose()
     expect(mocked.request).toHaveBeenLastCalledWith('host', 'term.detach', { termId: info.termId })
@@ -522,6 +522,28 @@ describe('桌面终端连接', () => {
 
     expect(readTerminalClipboard).toHaveBeenCalledTimes(2)
     expect(terminal.paste.mock.calls).toEqual([['中文\r\n下一行'], ['中文\r\n下一行']])
+    session.dispose()
+  })
+
+  it('桌面自定义键收到正文回执才发送标记过的回车，菜单拒绝时提示并停止', async () => {
+    vi.useFakeTimers()
+    mocked.request.mockResolvedValueOnce(replay(0, []))
+    const status = vi.fn()
+    const session = mountTerminalSession({} as HTMLElement, 'host', info, status, () => {})
+    session.setReady(true)
+    await Promise.resolve()
+    const writes = () => mocked.request.mock.calls.filter(([, method]) => method === 'term.write').map(([, , params]) => params)
+    const key = { text: 'hello', enter: true }
+    const body = { termId: info.termId, data: btoa(key.text), shortcut: true }
+    mocked.request.mockRejectedValueOnce(new Error('请先在终端选择是否恢复已暂停的目标'))
+    expect(session.sendKey(key)).toBe(true)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(writes()).toEqual([body])
+    expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ error: '请先在终端选择是否恢复已暂停的目标' }))
+    mocked.request.mockResolvedValueOnce({ acceptedBytes: 5 }).mockResolvedValueOnce({ acceptedBytes: 1 })
+    expect(session.sendKey(key)).toBe(true)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(writes()).toEqual([body, body, { termId: info.termId, data: btoa('\r'), shortcut: true }])
     session.dispose()
   })
 

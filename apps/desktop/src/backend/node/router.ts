@@ -2,7 +2,7 @@ import { scopedThreadParams } from '../threadToolAccess'
 // 节点网关的 RouterGateway：只有 `local` 一个目标，请求经本机 IPC 交给 daemon。
 import { isAgentAuthStatus, parseCcusageReport, USAGE_REPORT_AGENTS, type AgentAuthReadings, type UsageReports } from '@qn/codex-client'
 import {
-  isAgentKind, isPluginManagementMethod,
+  agentSdkSelected, isAgentKind, isPluginManagementMethod,
   type AgentKind, type NodeProject, type NodeProjectOp,
 } from '@qn/protocol'
 import { comparablePath, normalizeProjectPath, projectName } from '../../../../../packages/server/src/account/projects'
@@ -83,6 +83,9 @@ export function createNodeRouter(options: NodeRouterOptions): BackendRouter {
       if (!project) throw new RouterError('forbidden', '仅受信任的项目可以保存或运行定时任务')
       const prefs = sanitizeAppSettings(options.prefs() ?? {}).agents.local?.[args.agent]
       if (prefs?.enabled === false) throw new RouterError('forbidden', '目标中的 Agent 已停用')
+      if (args.agent === 'claude' && !agentSdkSelected('claude', prefs)) {
+        throw new RouterError('forbidden', '请在目标设置中选择 Claude SDK 对话后再安排发送')
+      }
       return forward(method, { ...args, cwd: project.path, runtime: agentRuntime(args.agent, prefs?.path, prefs?.configDir) })
     }
     const result = await forward(method, args)

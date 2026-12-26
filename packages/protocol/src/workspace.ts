@@ -531,7 +531,8 @@ export interface WorkspaceMethods {
   'term.chatInput': { params: import('./terminalChat').TerminalChatInputParams; result: import('./terminalChat').TerminalChatInputResult }
   /** 仅由用户在会话内确认「完全访问」触发；终端 id 与输出序号保持连续 */
   'term.chatRestart': { params: import('./terminalChat').TerminalChatRestartParams; result: Record<string, never> }
-  'term.write': { params: { termId: string; data: string }; result: { acceptedBytes: number } }
+  /** 自定义快捷键的正文和延迟回车都标记为 true，普通终端输入为 false。旧客户端缺省，无法区分菜单编号和快捷键。 */
+  'term.write': { params: { termId: string; data: string; shortcut?: boolean }; result: { acceptedBytes: number } }
   /** applied:false 表示后端不支持运行时改尺寸（script 兜底），尺寸保持不变 */
   'term.resize': {
     params: { termId: string; cols: number; rows: number }

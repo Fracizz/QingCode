@@ -57,8 +57,8 @@ export const terminalHandlers: WorkspaceHandlers = {
   'term.chatInput': async (p) => terminalManager().submitChatInput(parseChatInput(p)),
   'term.chatRestart': async (p) => terminalManager().restartFullAccess(parseChatRestart(p)),
   'term.write': async (p) => {
-    const { termId, data } = parseWriteParams(p)
-    return terminalManager().write(termId, data)
+    const { termId, data, shortcut } = parseWriteParams(p)
+    return terminalManager().write(termId, data, shortcut)
   },
   'term.resize': async (p, ctx) => {
     const { termId, cols, rows } = parseResizeParams(p)

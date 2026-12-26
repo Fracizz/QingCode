@@ -3,12 +3,13 @@ import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // 只记录测试输入，不保留请求头。一个脚本步骤对应一次模型请求，辅助请求不消耗步骤。
-export async function loopbackModel(steps = []) {
+export async function loopbackModel(steps = [], { manual = false } = {}) {
   const requests = []
   const blocked = []
+  let sequence = 0
   const server = http.createServer(async (req, res) => {
     if (!req.url.startsWith('/')) {
-      blocked.push('proxy')
+      if (!manual) blocked.push('proxy')
       return res.writeHead(403).end()
     }
     let body = ''
@@ -16,6 +17,7 @@ export async function loopbackModel(steps = []) {
       body += chunk
       if (body.length > 4_000_000) return res.writeHead(413).end()
     }
+    const id = 'msg_' + ++sequence
     const api = req.url.split('?')[0]
     if (api.endsWith('/count_tokens')) return res.end('{"input_tokens":12}')
     if (!/\/(messages|responses|chat\/completions)$/.test(api)) return res.writeHead(404).end()
@@ -27,7 +29,9 @@ export async function loopbackModel(steps = []) {
       last.startsWith('Generate a concise, single-line task title'))
     const prompt = auxiliary ? [] : JSON.stringify(input ?? []).match(/QN_TEST_[a-z0-9_-]+/gi) ?? []
     const step = prompt.length ? steps.shift() ?? {} : {}
-    requests.push({ api, input, prompt })
+    // 常驻联调不积累输入正文。自动测试可以卡住回复，等客户端确认断线后再放行。
+    if (!manual) requests.push({ api, input, prompt })
+    if (step.wait) await step.wait
     if (step.delay) await delay(step.delay)
     if (res.destroyed) return
     if (step.error) {
@@ -35,7 +39,6 @@ export async function loopbackModel(steps = []) {
       return res.end(JSON.stringify({ error: { type: step.error === 429 ? 'rate_limit_error' : 'api_error', message: 'fixture' } }))
     }
     const text = step.text ?? 'fixture ok'
-    const id = 'msg_' + requests.length
     const model = query.model
     const usage = { input_tokens: 12, output_tokens: 4, total_tokens: 16 }
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
@@ -69,7 +72,7 @@ export async function loopbackModel(steps = []) {
     }
     res.end()
   })
-  server.on('connect', (req, socket) => { blocked.push(req.url.split(':')[0]); socket.destroy() })
+  server.on('connect', (req, socket) => { if (!manual) blocked.push(req.url.split(':')[0]); socket.destroy() })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   return { requests, blocked, url: 'http://127.0.0.1:' + server.address().port, close() {

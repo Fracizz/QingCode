@@ -295,6 +295,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   private readonly processes = new Set<ClaudeProcess>()
   private readonly pendingCommandLists = new WeakMap<QueryLike, Promise<unknown[]>>()
   private configuredPath: string | undefined
+  private metadataOnly = false
 
   constructor(
     hub: AgentHostHub,
@@ -323,8 +324,14 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const directory = parseAgentConfigDir(options.claudeConfigDir, 'CLAUDE_CONFIG_DIR')
     const previous = this.opened ? this.currentScope() : undefined
     const explicit = typeof options.claudePath === 'string' ? options.claudePath.trim() || undefined : undefined
-    // 旧定时任务没有选择 SDK 驱动，不能在后台自动启用。
-    if (options.requireSameConfiguration) throw new AgentHostError('chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
+    if (options.requireSameConfiguration) {
+      // 旧任务没有 SDK 授权，当前目标切到终端后也不能在后台开启 SDK。
+      if (!options.scheduledClaudeSdk || this.metadataOnly) throw new AgentHostError('chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
+      if (this.opened && (this.configDir !== directory || this.configuredPath !== explicit)) {
+        throw new AgentHostError('config_dir_busy', 'Claude 当前进程使用了不同的定时任务配置')
+      }
+    }
+    this.metadataOnly = options.metadataOnly === true
     this.configDir = directory
     if (options.metadataOnly) {
       this.configuredPath = explicit

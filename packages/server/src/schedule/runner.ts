@@ -33,6 +33,8 @@ export type ScheduledExecution = {
   prompt: string
   skills?: ScheduleSkill[]
   runtime: ScheduleRuntime
+  /** 已核对驱动的单次发送或限额续发。 */
+  claudeSdk?: true
   /** 本次运行的权限档位；缺省按 Agent 的默认档位。 */
   access?: ScheduleAccessMode
   /** 模型与思考程度；为空时跟随 Agent 自身配置。 */
@@ -102,6 +104,7 @@ export class ScheduleRunner {
     private readonly claudeWarmup?: ClaudeWarmup) {}
 
   get busy(): boolean { return this.active !== undefined }
+  get preparingTaskId(): string | undefined { return this.active?.sending ? undefined : this.active?.taskId }
   get blocksUpgrade(): boolean { return !!this.active && !this.active.uncertain }
 
   blocksClientRequest(agent: AgentKind, msg: Json): boolean {
@@ -208,7 +211,8 @@ export class ScheduleRunner {
     const host = this.hosts[active.agent]
     active.deadline = setTimeout(() => this.finish(active, 'failed', 'timeout'), START_TIMEOUT).unref()
     try {
-      await host.open({ ...active.runtime, requireSameConfiguration: true })
+      await host.open({ ...active.runtime, requireSameConfiguration: true,
+        ...(active.agent === 'claude' && active.claudeSdk ? { scheduledClaudeSdk: true } : {}) })
     } catch (error) {
       this.finish(active, 'failed', error instanceof AgentHostError && error.code === 'config_dir_busy'
         ? 'profileChanged' : 'agentUnavailable')
@@ -264,7 +268,8 @@ export class ScheduleRunner {
     } catch (error) {
       if (this.active !== active) return
       if (error instanceof RequestError && asRecord(error.data).code === SCHEDULE_THREAD_BUSY) {
-        this.finish(active, 'skipped', 'threadBusy')
+        if (active.stop) this.finish(active, active.stop === 'rateLimited' ? 'rateLimited' : 'interrupted')
+        else this.finish(active, 'skipped', 'threadBusy')
       } else if (error instanceof RequestError && active.sending && active.turnId) {
         this.requestStop(active, isRateLimited(error.data) ? 'rateLimited' : 'timeout')
       } else {

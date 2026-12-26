@@ -40,6 +40,7 @@ type Task = Omit<ScheduleInput,
   threadId?: string
   realCwd: string
   runtime: ScheduleRuntime
+  claudeSdk?: true
   nextRunAt: number | null
   retryAt?: number
   runs: ScheduleRun[]
@@ -78,6 +79,8 @@ const samePath = (a: string, b: string): boolean => process.platform === 'win32'
 
 const unfinished = (run: ScheduleRun): boolean => run.status === 'running' || run.status === 'waiting'
 
+const continuationId = ({ agent, threadId, turnId }: Continuation): string => JSON.stringify([agent, threadId, turnId])
+
 const validThreadId = (id: unknown): id is string =>
   typeof id === 'string' && id.length > 0 && id.length <= 256 && !/[\s\0]/.test(id)
 
@@ -91,7 +94,7 @@ export class ScheduleService {
 
   constructor(
     stateDir: string,
-    private readonly runner: Pick<ScheduleRunner, 'busy' | 'start' | 'stop'>,
+    private readonly runner: Pick<ScheduleRunner, 'busy' | 'start' | 'stop'> & { readonly preparingTaskId?: string },
     private readonly changed: (cwd: string) => void,
     private readonly log: (message: string) => void,
     private readonly credits?: Pick<ExpiringCreditChecker, 'check'>,
@@ -137,7 +140,9 @@ export class ScheduleService {
     const tasks = this.data.tasks.filter((task) => samePath(task.cwd, cwd))
     if (method === 'schedule.list') return tasks.map((task) => this.summary(task))
     if (method === 'schedule.pauseProject') {
-      this.cancelContinuations((record) => !!record.cwd && samePath(record.cwd, cwd))
+      const inProject = (record: Continuation) => !!record.cwd && samePath(record.cwd, cwd)
+      const continuations = (this.data.continuations ?? []).filter(inProject)
+      this.cancelContinuations(inProject)
       const enabled = tasks.filter((task) => task.enabled)
       if (enabled.length) {
         const ids = new Set(enabled.map((task) => task.id))
@@ -146,7 +151,7 @@ export class ScheduleService {
             ids.has(task.id) ? { ...task, enabled: false, nextRunAt: null, retryAt: undefined } : task),
         }, cwd)
       }
-      this.runner.stop(new Set(tasks.map(({ id }) => id)))
+      this.runner.stop(new Set([...tasks.map(({ id }) => id), ...continuations.map(continuationId)]))
       return { paused: enabled.length }
     }
     const task = tasks.find(({ id }) => id === params.id)
@@ -163,6 +168,15 @@ export class ScheduleService {
         return {}
       case 'schedule.setEnabled': {
         if (typeof params.enabled !== 'boolean') throw new WorkspaceError('params', '缺少任务启用状态')
+        if (!params.enabled && task.cadence?.frequency === 'once' && task.runs.some(unfinished)) {
+          // 到点已先落盘停用。启动宿主、读会话期间仍可撤销，发出之后不能承诺取消。
+          if (this.runner.preparingTaskId !== task.id) throw new WorkspaceError('conflict', '任务正在运行，请等待结束后再编辑')
+          this.runner.stop(new Set([task.id]))
+          return this.summary(this.data.tasks.find(({ id }) => id === task.id)!)
+        }
+        if (params.enabled && task.agent === 'claude' && task.cadence?.frequency === 'once' && !task.claudeSdk) {
+          throw new WorkspaceError('conflict', '请在 Claude SDK 对话模式下重新保存单次任务')
+        }
         if (params.enabled) this.checkProject(task)
         if (params.enabled && task.cadence?.frequency === 'once' && !task.enabled) this.futureOnce(task.cadence)
         const updated = {
@@ -222,6 +236,32 @@ export class ScheduleService {
     }
   }
 
+  private pendingContinuation(record: Continuation): boolean {
+    // sending 在启动宿主前已写盘；真正发出后收到自身的 turn/started 不应撤销。
+    return record.status === 'scheduled' || (record.status === 'sending' && this.runner.preparingTaskId === continuationId(record))
+  }
+
+  /** 同一配置出现更晚或无法确定的限额时，原时间的确认失效，必须重新确认。 */
+  observeCodexLimit(resetsAt: number | null, runtime: ScheduleRuntime): void {
+    if (this.stopped || this.storageFailed) return
+    const now = this.now()
+    const targets = (this.data.continuations ?? []).filter((record) => record.agent === 'codex' &&
+      (record.status === 'available' || this.pendingContinuation(record)) &&
+      (record.sendAt === null || record.sendAt + ONE_OFF_GRACE > now) &&
+      (record.resetsAt === null ? !!record.cwd && resetsAt !== null : resetsAt === null || resetsAt > record.resetsAt) &&
+      sameScheduleRuntime('codex', record.runtime, runtime))
+    if (!targets.length) return
+    try {
+      this.commit({ ...this.data, continuations: this.data.continuations?.map((record) => targets.includes(record)
+        ? { ...record, status: 'available', resetsAt, sendAt: resetsAt === null ? null : resetsAt + CONTINUATION_RESET_LAG,
+          retryAt: undefined } : record) })
+      this.runner.stop(new Set(targets.map(continuationId)))
+      for (const target of targets) this.publishContinuation(target)
+    } catch {
+      this.failStorage()
+    }
+  }
+
   cancelConversation(agent: AgentKind, threadId: string): void {
     this.cancelContinuations((record) => record.agent === agent && record.threadId === threadId)
   }
@@ -230,15 +270,28 @@ export class ScheduleService {
     this.cancelContinuations((record) => record.agent === agent && (!runtime || !sameScheduleRuntime(agent, record.runtime, runtime)))
   }
 
+  /** 从 SDK 切回终端时撤销尚未发送的授权，重启后也不能沿用。 */
+  disableClaudeSdk(): void {
+    if (this.stopped || this.storageFailed) return
+    this.cancelProfile('claude')
+    const targets = this.data.tasks.filter((task) => task.agent === 'claude' && task.claudeSdk && task.cadence?.frequency === 'once')
+    if (!targets.length) return
+    const tasks = this.data.tasks.map((task) => targets.includes(task)
+      ? { ...task, enabled: false, nextRunAt: null, retryAt: undefined, claudeSdk: undefined } : task)
+    this.commit({ ...this.data, tasks }, ...new Set(targets.map(({ cwd }) => cwd)))
+    if (targets.some(({ id }) => id === this.runner.preparingTaskId)) this.runner.stop()
+  }
+
   private cancelContinuations(matches: (record: Continuation) => boolean): void {
     if (this.stopped || this.storageFailed) return
     const targets = (this.data.continuations ?? []).filter((record) => matches(record) &&
-      (record.status === 'scheduled' || record.status === 'available'))
+      (this.pendingContinuation(record) || record.status === 'available'))
     if (!targets.length) return
     try {
       this.write({ ...this.data, continuations: this.data.continuations?.map((record) => targets.includes(record)
         ? { ...record, status: 'cancelled', retryAt: undefined, ...(record.status === 'available' ? { hidden: true } : {}) } : record) })
       this.arm()
+      this.runner.stop(new Set(targets.map(continuationId)))
       for (const target of targets) this.publishContinuation(target)
     } catch {
       this.failStorage()
@@ -260,9 +313,10 @@ export class ScheduleService {
       return continuationSummary(current)
     }
     if (method === 'schedule.continuation.cancel') {
-      if (current && current.turnId === turnId && current.status === 'scheduled') {
+      if (current && current.turnId === turnId && this.pendingContinuation(current)) {
         const updated: Continuation = { ...current, status: 'cancelled', retryAt: undefined }
         this.putContinuation(updated)
+        this.runner.stop(new Set([continuationId(current)]))
         return continuationSummary(updated)
       }
       return current ? continuationSummary(current) : null
@@ -358,6 +412,8 @@ export class ScheduleService {
       : []
     const task: Task = {
       id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, kind, enabled, access,
+      // daemon 在保存单次任务前核对 SDK 模式。旧存储里的任务不补授权。
+      ...(agent === 'claude' && cadence?.frequency === 'once' ? { claudeSdk: true } : {}),
       ...(resetCredit ? { creditCheckAt: this.now() } : { cadence: cadence! }),
       prompt: formatScheduleSkillTokens(prompt, skills, '/'), ...(chatSend ? { chatSend: true } : {}),
       model, effort,
@@ -554,7 +610,8 @@ export class ScheduleService {
     // 先持久化已登记的发送。重启时保留结果未知，只有明确忙碌拒绝才允许再等空闲。
     this.putContinuation({ ...record, status: 'sending', retryAt: undefined })
     this.runner.start({
-      taskId: turnId, agent, kind: 'prompt', cwd: realCwd, continueThreadId: threadId,
+      taskId: continuationId(record), agent, kind: 'prompt', cwd: realCwd, continueThreadId: threadId,
+      ...(agent === 'claude' ? { claudeSdk: true } : {}),
       prompt: LIMIT_CONTINUATION_PROMPT, runtime, access: 'default',
       limited: (limitedThreadId, limitedTurnId, resetsAt) => this.recordLimit(agent, limitedThreadId, limitedTurnId, resetsAt, runtime),
       sendBlocked: () => {
@@ -633,6 +690,7 @@ export class ScheduleService {
       : { nextRunAt: scheduledAt === null ? task.nextRunAt : this.next(task) }) })
     this.runner.start({
       taskId: task.id, agent: task.agent, kind: task.kind, cwd: task.realCwd, continueThreadId: task.threadId,
+      ...(once && task.claudeSdk === true ? { claudeSdk: true } : {}),
       prompt: task.prompt, skills: task.skills, runtime: task.runtime, access,
       ...(once && scheduledAt !== null ? { sendBlocked: () => {
         const now = this.now()
@@ -649,7 +707,8 @@ export class ScheduleService {
           const current = this.data.tasks.find(({ id }) => id === task.id)
           const latest = current?.runs.find(({ id }) => id === run.id)
           if (!current || !latest || !unfinished(latest)) return false
-          if (once && scheduledAt !== null && update.status === 'skipped' && update.reason === 'threadBusy') {
+          if (once && scheduledAt !== null && update.status === 'skipped' && update.reason === 'threadBusy' &&
+            (task.agent !== 'claude' || current.claudeSdk)) {
             // 宿主明确拒绝了本次输入，可以继续等。启动回执不明或已经送达时绝不重排。
             this.deferOnce({ ...current, runs: current.runs.filter(({ id }) => id !== run.id) }, scheduledAt)
             return true

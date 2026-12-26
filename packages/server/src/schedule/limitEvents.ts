@@ -1,5 +1,5 @@
 import type { AgentKind, ScheduleRuntime } from '@qn/protocol'
-import { isRateLimited, limitReset } from './runner'
+import { isRateLimited, limitReset, sameScheduleRuntime } from './runner'
 import type { ScheduleService } from './service'
 
 type Json = Record<string, unknown>
@@ -15,10 +15,11 @@ export class LimitEvents {
   private readonly turns: Record<LimitedAgent, Map<string, Turn>> = { codex: new Map(), claude: new Map() }
   private readonly seen: Record<LimitedAgent, Set<string>> = { codex: new Set(), claude: new Set() }
   private readonly temporary: Record<LimitedAgent, Set<string>> = { codex: new Set(), claude: new Set() }
-  private codexQuota?: { at: number; resetsAt: number | null }
+  private codexQuota?: { at: number; resetsAt: number | null; runtime: ScheduleRuntime }
   private readonly awaitingCodexQuota = new Map<string, { turn: Turn; at: number }>()
 
-  constructor(private readonly schedule: Pick<ScheduleService, 'recordLimit' | 'cancelConversation'>, private readonly now = Date.now) {}
+  constructor(private readonly schedule: Pick<ScheduleService, 'recordLimit' | 'cancelConversation' | 'observeCodexLimit'>,
+    private readonly now = Date.now) {}
 
   clear(agent: AgentKind): void {
     if (agent === 'pi') return
@@ -57,10 +58,20 @@ export class LimitEvents {
       const snapshot = fields(params.rateLimits)
       const at = this.now()
       const resetsAt = limitReset(snapshot, at)
-      this.codexQuota = { at, resetsAt }
+      this.codexQuota = { at, resetsAt, runtime }
+      const exhausted = [fields(snapshot.primary), fields(snapshot.secondary)].some(({ usedPercent }) =>
+        typeof usedPercent === 'number' && usedPercent >= 100)
+      if (resetsAt !== null || exhausted || snapshot.rateLimitReachedType || snapshot.spendControlReached === true) {
+        this.schedule.observeCodexLimit(resetsAt, runtime)
+        // error 和 turn/completed 之间也可能出现更新后的窗口。
+        for (const turn of this.turns.codex.values()) {
+          if (turn.rejection !== undefined && sameScheduleRuntime('codex', turn.runtime, runtime) &&
+            (turn.rejection === null || resetsAt === null || resetsAt > turn.rejection)) turn.rejection = resetsAt
+        }
+      }
       for (const [threadId, rejected] of this.awaitingCodexQuota) {
         if (at - rejected.at > RECENT_REJECTION) this.awaitingCodexQuota.delete(threadId)
-        else if (resetsAt !== null) {
+        else if (resetsAt !== null && sameScheduleRuntime('codex', rejected.turn.runtime, runtime)) {
           this.schedule.recordLimit(agent, threadId, rejected.turn.id, resetsAt, rejected.turn.runtime)
           this.awaitingCodexQuota.delete(threadId)
         }
@@ -106,7 +117,8 @@ export class LimitEvents {
   }
 
   private resetAfterStart(agent: LimitedAgent, turn: Turn): number | null {
-    return agent === 'codex' && this.codexQuota && this.codexQuota.at >= turn.startedAt
+    return agent === 'codex' && this.codexQuota && this.codexQuota.at >= turn.startedAt &&
+      sameScheduleRuntime('codex', turn.runtime, this.codexQuota.runtime)
       ? this.codexQuota.resetsAt : null
   }
 }

@@ -523,7 +523,29 @@ describe('daemon 的 agent 分发与协议扩展', () => {
     }
   }, 15_000)
 
-  it('启用 SDK 对话也不会隐式启动 Claude 定时轮次', async () => {
+  it('Claude 单次任务要求 SDK 模式，切回终端后撤销已保存的安排', async () => {
+    const client = new Client(endpoint)
+    try {
+      await client.hello(token)
+      const date = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+      const input = {
+        cwd: root, name: '定时发送', prompt: '总结项目', enabled: true, agent: 'claude',
+        cadence: { frequency: 'once', date, time: '09:00', timeZone: 'UTC' },
+      }
+      await expect(client.req('schedule.upsert', input)).rejects.toThrow()
+      await client.req('codex.open', { agent: 'claude', claudeSdk: true })
+      const task = await client.req('schedule.upsert', input)
+      expect(task.enabled).toBe(true)
+      await client.req('codex.open', { agent: 'claude' })
+      const args = { cwd: root, id: task.id }
+      await expect(client.req('schedule.setEnabled', { ...args, enabled: true })).rejects.toThrow()
+      await client.req('schedule.delete', args)
+    } finally {
+      client.close()
+    }
+  })
+
+  it('启用 SDK 对话也不会隐式启动 Claude 周期任务', async () => {
     const client = new Client(endpoint)
     try {
       await client.hello(token)

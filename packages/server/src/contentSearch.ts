@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -163,8 +164,8 @@ async function scan(stateDir: string, roots: Roots, cwds: string[], query: strin
     let child: string | undefined
     const hits: ContentHit[] = []
     const remaining = MAX_HITS - job.count
-    // 部分 Codex 版本同时保存 event_msg 与 response_item，每个角色只认一种来源。
-    const formats = new Map<string, unknown>()
+    // 同一条 Codex 消息可能先后写入两种记录。只配对相邻的同角色同正文，保留单独出现的任一种格式。
+    let previous: { event: boolean; role: ContentHit['role']; digest: string } | undefined
     try {
       for await (const row of records(file, job)) {
         if (!id) {
@@ -192,15 +193,25 @@ async function scan(stateDir: string, roots: Roots, cwds: string[], query: strin
           if (!id || id.length > 256) break
         }
         if (row.type === 'custom-title' || row.type === 'session_info') title = scalarText(row.customTitle ?? row.name).slice(0, 100) || title
+        if (previous && (row.type === 'turn_context' || (row.type === 'event_msg' &&
+          ['task_started', 'task_complete', 'turn_aborted'].includes(scalarText(asRecord(row.payload)?.type))))) {
+          previous = undefined
+        }
         const message = searchMessage(agent, row)
         if (!message) continue
-        if (agent === 'codex') {
-          if (!formats.has(message.role)) formats.set(message.role, row.type)
-          if (formats.get(message.role) !== row.type) continue
-        }
         if (!title && message.role === 'user') title = message.text.slice(0, 90).split('\n')[0]!
         const snippet = matchExcerpt(message.text, terms)
-        if (!snippet) continue
+        if (!snippet) { previous = undefined; continue }
+        if (agent === 'codex') {
+          // 相同片段不代表整条正文相同。只保留一份摘要，避免长回复常驻内存。
+          const digest = createHash('sha256').update(message.text).digest('hex')
+          const event = row.type === 'event_msg'
+          if (previous && previous.event !== event && previous.role === message.role && previous.digest === digest) {
+            previous = undefined
+            continue
+          }
+          previous = { event, role: message.role, digest }
+        }
         // 保留最近的命中，避免百条上限截断后把较早的重复消息定位到最近一条。
         if (hits.length === remaining) { hits.shift(); job.limited = true }
         hits.push({ agent, cwd, threadId: id, title, updatedAt, role: message.role, snippet, occurrence: 0, child,

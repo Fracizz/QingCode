@@ -43,6 +43,7 @@ export interface AgentOpenOptions {
   codexBackgroundTasks?: boolean
   claudeConfigDir?: unknown
   requireSameConfiguration?: boolean
+  scheduledClaudeSdk?: true
 }
 
 export interface AgentHost {

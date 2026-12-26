@@ -290,7 +290,7 @@ interface Terminal {
   /** 原终端可能有未提交的输入，只有用户回车并确认开工才能解除保护。 */
   manualInput?: 'draft' | 'submitted'
   codexMenuTail?: string
-  pausedGoalMenu?: boolean
+  pausedGoalMenu?: 'open' | 'textRejected'
   /** 最近一次界面自动输入或改尺寸的时刻，紧随其后的输出只是重绘，不重新计时 */
   passiveAt?: number
   /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
@@ -529,8 +529,8 @@ export class TerminalManager {
     return effort && TERMINAL_EFFORT_LEVELS.includes(effort) ? { ...req, agent: { ...agent, effort } } : req
   }
 
-  write(termId: string, data: Buffer): { acceptedBytes: number } {
-    return this.writeInput(this.require(termId), data, true)
+  write(termId: string, data: Buffer, shortcut?: boolean): { acceptedBytes: number } {
+    return this.writeInput(this.require(termId), data, true, shortcut)
   }
 
   private chatTarget(params: TerminalChatReadParams) {
@@ -821,19 +821,32 @@ export class TerminalManager {
     term.chatNotify.unref?.()
   }
 
-  private writeInput(term: Terminal, data: Buffer, user: boolean): { acceptedBytes: number } {
+  private writeInput(term: Terminal, data: Buffer, user: boolean, shortcut?: boolean): { acceptedBytes: number } {
     if (!term.proc || term.closing || term.restarting) throw termError('term_exited', '终端已退出')
     if (data.byteLength === 0) return { acceptedBytes: 0 }
     if (term.proc.pendingWriteBytes() + data.byteLength > MAX_WRITE_QUEUE_BYTES) {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
     const text = data.toString('utf8')
-    // 合并提交的正文会被菜单吞掉，最后的回车反而会恢复已暂停的目标。保留单独的按键给用户选择。
+    // 快捷键的正文和回车可能分两次到达，菜单也可能在两帧之间出现。两帧都不能替用户做选择。
     if (user && term.pausedGoalMenu) {
-      if (text.length > 1 && /[\r\n]/.test(text)) throw termError('params', '请先在终端选择是否恢复已暂停的目标，再发送消息')
-      if (/^[\r\n\x1b]$/.test(text)) {
-        term.pausedGoalMenu = false
+      const reject = () => termError('params', '请先在终端选择是否恢复已暂停的目标，再发送消息')
+      if (shortcut) throw reject()
+      const enter = text === '\r' || text === '\n'
+      if (enter && term.pausedGoalMenu === 'textRejected') {
+        term.pausedGoalMenu = 'open'
+        throw reject()
+      }
+      // Codex 0.180.0 单按数字就会确认。旧客户端的数字可能来自快捷键，仍可用方向键和回车选择。
+      if (enter || text === '\x1b' || (shortcut === false && (text === '1' || text === '2'))) {
+        term.pausedGoalMenu = undefined
         term.codexMenuTail = ''
+      } else if (/^\x1b(?:\[|O)[A-D]$/.test(text)) {
+        term.pausedGoalMenu = 'open'
+      } else if (!isTerminalReply(text) && !/^[\x00-\x1f\x7f]$/.test(text)) {
+        // 旧客户端不标记快捷键，即使正文被拒也会继续补发回车。屏蔽下一次回车，方向键重新选择后放行。
+        if (!/[\r\n]/.test(text)) term.pausedGoalMenu = 'textRejected'
+        throw reject()
       }
     }
     term.activity.input(this.now())
@@ -1134,7 +1147,7 @@ export class TerminalManager {
       // ConPTY 可能在提示词或控制序列中间分帧，保留有限的尾部再去除控制序列。
       term.codexMenuTail = ((term.codexMenuTail ?? '') + text).slice(-4096)
       if (!term.pausedGoalMenu && /Resumepausedgoal\?.*Resumegoal.*Leavepaused/i.test(
-        terminalPlainText(term.codexMenuTail).replace(/\s+/g, ''))) term.pausedGoalMenu = true
+        terminalPlainText(term.codexMenuTail).replace(/\s+/g, ''))) term.pausedGoalMenu = 'open'
     }
     const seen = term.program.feed(text)
     if (seen.blocked) term.chat?.blockPicker()

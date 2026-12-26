@@ -27,6 +27,9 @@ function isDestination(destination: Destination, state: ReturnType<typeof useApp
 
 const EMPTY_ROWS: readonly WorkspaceThread[] = []
 
+// 「稍后处理」会卸载选择页。与内存草稿同寿命，只记已追加、待原生清理的分享编号。
+const pendingCleanup = new Set<string>()
+
 export function AndroidShareTarget() {
   const [items, setItems] = useState<ShareSummary[]>([])
   const [hidden, setHidden] = useState<string>()
@@ -39,7 +42,12 @@ export function AndroidShareTarget() {
   function refresh() {
     const request = ++generation.current
     void callDevice<unknown>('share.list').then((result) => {
-      if (request === generation.current) setItems(parseShareSummaries(result))
+      if (request !== generation.current) return
+      const next = parseShareSummaries(result)
+      for (const id of pendingCleanup) {
+        if (!next.some((item) => item.id === id)) pendingCleanup.delete(id)
+      }
+      setItems(next)
     }).catch(() => undefined)
   }
 
@@ -66,12 +74,16 @@ export function AndroidShareTarget() {
   }, [current])
 
   if (!supported || booting || !current) return null
-  if (hidden === current.id || page === 'form') return (
-    <div className="qn-app-banner shrink-0 border-t border-qn-border bg-qn-panel px-3">
-      <Note message={t('有待处理的分享')} actionLabel={page !== 'form' ? t('选择对话') : undefined}
-        onAction={() => setHidden(undefined)} />
-    </div>
-  )
+  if (hidden === current.id || page === 'form') {
+    const added = pendingCleanup.has(current.id)
+    return (
+      <div className="qn-app-banner shrink-0 border-t border-qn-border bg-qn-panel px-3">
+        <Note message={added ? t('已加入草稿') : t('有待处理的分享')}
+          actionLabel={page === 'form' ? undefined : added ? t('清理暂存') : t('选择对话')}
+          onAction={() => setHidden(undefined)} />
+      </div>
+    )
+  }
   return <ShareDestination key={current.id} item={current} onLater={() => setHidden(current.id)} onPair={() => {
     setHidden(current.id)
     if (!paired) useApp.getState().openAddForm()
@@ -98,7 +110,7 @@ function ShareDestination({ item, onPair, onLater, onComplete }: { item: ShareSu
   const [exceedsDraft, setExceedsDraft] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const finished = useRef(false)
+  const [cleanupOnly, setCleanupOnly] = useState(() => pendingCleanup.has(item.id))
   const operation = useRef(false)
   const lifetime = useRef<AbortController | null>(null)
   const projectList = useWorkspace((state) => desktopId ? state.projects[desktopId] : undefined)
@@ -143,7 +155,9 @@ function ShareDestination({ item, onPair, onLater, onComplete }: { item: ShareSu
     try {
       await action()
     } catch {
-      if (!lifetime.current?.signal.aborted) setError(t('无法处理这次分享，请重试。'))
+      if (lifetime.current?.signal.aborted) return
+      if (pendingCleanup.has(item.id)) setCleanupOnly(true)
+      else setError(t('无法处理这次分享，请重试。'))
     } finally {
       operation.current = false
       if (!lifetime.current?.signal.aborted) setBusy(false)
@@ -192,11 +206,12 @@ function ShareDestination({ item, onPair, onLater, onComplete }: { item: ShareSu
 
   const remove = async () => {
     if (!await callDevice<boolean>('share.remove', { id: item.id })) throw Error()
+    pendingCleanup.delete(item.id)
     onComplete()
   }
 
   const append = (textOnly: boolean) => run(async () => {
-    if (finished.current) return remove()
+    if (pendingCleanup.has(item.id)) return remove()
     if (!destination || !isDestination(destination, useApp.getState())) throw Error()
     const payload = parseSharePayload(await callDevice('share.read', { id: item.id }), item.id)
     if (!payload || lifetime.current?.signal.aborted) throw Error()
@@ -215,10 +230,18 @@ function ShareDestination({ item, onPair, onLater, onComplete }: { item: ShareSu
       }
       state.setDraftText(merged.text, merged.images)
     }
-    finished.current = true
+    pendingCleanup.add(item.id)
     await remove()
     toast(t('已加入草稿'), { tone: 'ok' })
   })
+
+  if (cleanupOnly) return (
+    <Dialog title={t('已加入草稿')} onClose={() => { if (!busy) onLater() }}>
+      {busy ? <Loading /> : <Note message={t('暂存内容未清理。重试只会清理暂存，不会重复加入草稿。')} tone="warn" />}
+      <Button variant="primary" disabled={busy} onClick={() => void run(remove)}>{t('重试清理')}</Button>
+      <Button variant="ghost" disabled={busy} onClick={onLater}>{t('稍后处理')}</Button>
+    </Dialog>
+  )
 
   const messages = [...new Set(item.issues)].flatMap((issue) => {
     switch (issue) {

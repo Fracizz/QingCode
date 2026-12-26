@@ -1,6 +1,6 @@
 # T68 真实 CLI 与假模型服务测试
 
-状态：测试工具和 Codex 暂停目标保护已实现。Windows 验收、Codex 终端外连检查仍待完成。
+测试工具和 Codex 暂停目标保护已实现。Claude 终端已在 Linux 完成隔离测试。Windows 尚未验收，Codex 终端的外连检查仍失败。
 
 现有自动化测试主要用 `packages/server/test/fake-codex.mjs` 和假 SDK 代替 Agent，验证的是我们对协议的理解。真实 CLI 的启动提示、输入框就绪时机、排队和进程生命周期只能手工验收，还会消耗额度。
 
@@ -40,9 +40,12 @@ alma `postmortem/499-a-message-pi-took-and-dropped.md` 与 `501-a-message-to-cod
 ```bash
 QN_REAL_CLI=1 QN_REPEAT=10 unshare -Urnpf --mount-proc --kill-child sh -c 'ip link set lo up && exec node packages/server/test/real-cli.mjs'
 QN_REAL_CLI=1 QN_SCENARIO=paused unshare -Urnpf --mount-proc --kill-child sh -c 'ip link set lo up && exec node packages/server/test/real-cli.mjs codex'
+QN_REAL_CLI=1 QN_SCENARIO=terminal QN_REPEAT=10 unshare -Urnpf --mount-proc --kill-child sh -c 'ip link set lo up && exec node packages/server/test/real-cli.mjs claude'
 ```
 
 - Linux 本机 Codex 0.180.0、Claude 2.1.358、pi 1.11.0 的结构化发送与重连回放各连续通过 10 次。分别运行 `stop`、`steer` 和 `queue`，核对中断、引导及上一轮结束后的下一次请求。排队用例模拟客户端在空闲时提交，客户端的真实队列另有 Vitest 覆盖。隔离重跑后无遗留测试目录和进程。
 - `wake claude` 使用实际的 ScheduleWakeup，query 和 daemon 的空闲阈值为 3 秒和 3.5 秒，设置 60 秒后唤醒。断开客户端后收到唤醒请求，重连回放两轮完成事件。未等实际 40 分钟。`extension pi`、`retry pi` 和 `terminal pi` 通过。另用 `retry-steer pi` 在 429 等待期发送第二条引导，假服务只收到一次该消息。
-- `paused codex` 在恢复暂停目标时确实出现默认选择 Resume goal 的菜单。修复前合并写入正文与回车使目标自行恢复，假服务反复收到旧提问，没收到新提问。修复后 daemon 在该菜单拒绝整条提交，单独的方向键、回车和退出键仍由用户操作。真实 PTY 已核对拒绝和无新增请求。Codex 终端仍尝试连接 raw.githubusercontent.com，被回环代理拒绝，`paused` 与 `terminal` 两项按卡片要求记为未通过。
+- Codex 0.180.0 恢复暂停目标时出现默认选中 Resume goal 的菜单。修复前快捷键把正文和回车分两次提交，CLI 吞掉正文并恢复旧目标。电脑与手机现在共用发送队列，正文获目标确认后才延迟 250 毫秒发回车。两帧都在 `term.write` 标记 `shortcut: true`，菜单在两帧之间弹出也会阻止自动回车。普通输入标记为 `false`，允许用方向键与回车、Esc 或数字选择。旧客户端缺少标记，菜单拒绝正文和紧随的回车，数字键可能来自快捷键，需用方向键和回车选择。
+- `paused codex` 在 10 次独立隔离运行中均拒绝合并提交、新版和旧版快捷键的分帧提交，假服务均无新增请求。另测向下再回车和按数字 2，选择 Leave paused 后重新发送的新提问各送达一次。Codex 0.180.0 [启动时预取公告](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/lib.rs#L1249)，[请求地址](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/tooltips.rs#L235-L242) 指向 raw.githubusercontent.com。关闭更新检查后仍有尝试，回环代理已拒绝，`paused` 与 `terminal` 两项的外连断言仍失败。
+- `terminal claude` 在临时配置目录预置空测试项目的引导状态，使用回环服务的占位值，禁用插件市场自动安装及[后台标题生成](https://code.claude.com/docs/en/env-vars#claude-code-disable-terminal-title)。同时识别版本和输入框上下分隔线，避免把选择菜单当作输入框。Claude Code 2.1.358 在 Linux 连续 10 次各收到一次提问，未记录外连。
 - 尚未完成 Windows 隔离环境与三种 CLI 的交叉验收。测试机的真实配置和账号不能用作夹具，不在正常工作机上更改网卡配置。

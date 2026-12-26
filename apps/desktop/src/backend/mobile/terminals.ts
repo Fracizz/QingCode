@@ -300,7 +300,7 @@ export class MobileTerminals {
         return req('term.chatRestart', { termId, sessionId, projectRoot: project.root, access, revision: inputRevision })
       }
       case 'mobile.term.write':
-        return req('term.write', { termId, data })
+        return req('term.write', { termId, data, shortcut: project.params.shortcut })
       case 'mobile.term.resize':
         return req('term.resize', { termId, cols, rows })
       case 'mobile.term.close':

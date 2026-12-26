@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorktreeCheckpoints } from './checkpoints'
 import { CheckpointTree, digest } from './checkpointTree'
-import { runGit } from './run'
+import { gitRoot, resetGitRootCache, runGit } from './run'
 
 let dir: string
 let cwd: string
@@ -230,4 +230,88 @@ it('Claude SDK 原生回滚与同工作区的 Git 回滚、发送互斥', async 
   expect(await store.prepare(chat('pi'))).toBeDefined()
   running = true
   await expect(store.reserveRewind(cwd)).rejects.toThrow('仍有任务')
+})
+
+it('同路径换库后拒绝旧快照、旧预览与撤销，冷启动后新仓库仍能独立保存和回滚', async () => {
+  await write('test', 'old snapshot')
+  await (await store.prepare(chat()))!.bind('first')
+  await write('test', 'new content')
+  const preview = await store.rewind(chat(), 'first')
+  const { undoId } = await store.rewind(chat(), 'first', preview.confirmation)
+  const undo = await store.rewind(chat(), 'first', undefined, undoId)
+  // 只替换 .git，工作区路径、目录和所有文件内容不变，旧的树摘要也完全一致。
+  await fs.rename(file('.git'), path.join(dir, 'old.git'))
+  await git('init', '-b', 'main')
+  await git('add', '.')
+  await expect(store.rewind(chat(), 'first', undo.confirmation, undoId)).rejects.toThrow()
+  expect(await read('test')).toBe('old snapshot')
+  await write('test', 'new content')
+  await expect(store.rewind(chat(), 'first', preview.confirmation)).rejects.toThrow()
+  expect(await read('test')).toBe('new content')
+  await write('unrelated')
+  resetGitRootCache()
+  const cold = new WorktreeCheckpoints(state, () => false)
+  await cold.clean()
+  expect(await cold.list(chat())).toEqual({ turnIds: [] })
+  await expect(cold.rewind(chat(), 'first')).rejects.toThrow()
+  await (await cold.prepare(chat()))!.bind('first')
+  await write('test', 'new edit')
+  const current = await cold.rewind(chat(), 'first')
+  expect(current.filesChanged).toEqual(['test'])
+  expect(current.undoId).toBeUndefined()
+  await cold.rewind(chat(), 'first', current.confirmation)
+  expect(await read('test')).toBe('new content')
+  expect(await read('unrelated')).toBe('unrelated')
+})
+
+it('正常提交不使快照失效，缺少身份信息的旧记录不能回滚或冒认成新快照', async () => {
+  await (await store.prepare(chat()))!.bind('t')
+  await write('test', 'changed')
+  await git('add', 'test')
+  const next = (await git('commit-tree', (await git('write-tree')).trim(), '-p', 'HEAD', '-m', 'next')).trim()
+  await git('update-ref', 'HEAD', next)
+  expect((await store.rewind(chat(), 't')).filesChanged).toEqual(['test'])
+  const bookPath = path.join(tree().dir, 'checkpoints.json')
+  const book = JSON.parse(await fs.readFile(bookPath, 'utf8'))
+  delete book.entries[0].repository
+  await fs.writeFile(bookPath, JSON.stringify(book))
+  expect(await store.list(chat())).toEqual({ turnIds: [] })
+  await expect(store.rewind(chat(), 't')).rejects.toThrow()
+  await (await store.prepare(chat()))!.bind('t')
+  expect(await store.list(chat())).toEqual({ turnIds: ['t'] })
+  expect((await store.rewind(chat(), 't')).filesChanged).toEqual([])
+})
+
+it('子目录变成独立仓库后不沿用缓存的外层根目录', async () => {
+  const sub = { ...chat(), cwd: file('sub') }
+  await fs.mkdir(sub.cwd)
+  expect(await gitRoot(sub.cwd)).toBe(cwd)
+  await (await store.prepare(sub))!.bind('outer')
+  await git('-C', sub.cwd, 'init')
+  expect(await store.list(sub)).toEqual({ turnIds: [] })
+  await expect(store.rewind(sub, 'outer')).rejects.toThrow()
+  await (await store.prepare(sub))!.bind('inner')
+  expect(await store.list(sub)).toEqual({ turnIds: ['inner'] })
+  expect(await store.list(chat())).toEqual({ turnIds: ['outer'] })
+  const release = await store.reserveRewind(sub.cwd)
+  await expect(store.prepare(sub)).rejects.toThrow('仍有任务')
+  await expect(store.rewind(sub, 'inner')).rejects.toThrow('仍有任务')
+  release!()
+})
+
+it('确认过程中换库不会写入新仓库，也不会将新仓库的状态登记为旧仓库撤销点', async () => {
+  await (await store.prepare(chat()))!.bind('t')
+  await write('test', 'manual edit')
+  const { confirmation } = await store.rewind(chat(), 't')
+  const original = CheckpointTree.prototype.preview
+  vi.spyOn(CheckpointTree.prototype, 'preview').mockImplementationOnce(async function (this: CheckpointTree, now, to) {
+    const preview = await original.call(this, now, to)
+    await fs.rename(file('.git'), path.join(dir, 'old.git'))
+    await git('init', '-b', 'main')
+    return preview
+  })
+  await expect(store.rewind(chat(), 't', confirmation)).rejects.toThrow()
+  expect(await read('test')).toBe('manual edit')
+  const book = JSON.parse(await fs.readFile(path.join(tree().dir, 'checkpoints.json'), 'utf8'))
+  expect(book.entries).toHaveLength(1)
 })

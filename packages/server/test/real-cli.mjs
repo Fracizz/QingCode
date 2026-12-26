@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { build } from 'esbuild'
+import { cliEnvironment } from './cli-environment.mjs'
 import { loopbackModel } from './loopback-model.mjs'
 
 if (process.env.QN_REAL_CLI !== '1') throw new Error('Set QN_REAL_CLI=1 in an isolated test environment')
@@ -64,7 +65,11 @@ async function terminal(client, fixture, cwd, kind, runtime, text, from) {
   const { termId } = await client.call('term.open', { cwd, cols: 120, rows: 35, agent: { kind, runtime, from } })
   let position = 0
   let output = ''
-  const write = (s) => client.call('term.write', { termId, data: Buffer.from(s).toString('base64') })
+  const write = (s, shortcut) => client.call('term.write', { termId, data: Buffer.from(s).toString('base64'), shortcut })
+  // Claude 的选择菜单也有 ❯，只认带版本信息和上下分隔线的输入框。
+  const promptReady = () => kind === 'claude'
+    ? /Claude\s+Code\s+v\d/.test(output) && /─+\s*❯\s*─+/.test(output)
+    : output.includes('›')
   try {
     const end = Date.now() + 12_000
     while (Date.now() < end) {
@@ -76,20 +81,29 @@ async function terminal(client, fixture, cwd, kind, runtime, text, from) {
         if (chunk.includes('\x1b[6n')) await write('\x1b[1;1R')
         output += chunk.replace(/\x1b\[[?<>0-9;:]*[a-zA-Z]/g, ' ')
       }
-      if (/Resume\s+paused\s+goal/i.test(output)) {
+      if (/Resume\s+paused\s+goal\?.*Resume\s+goal.*Leave\s+paused/is.test(output)) {
         const count = fixture.requests.length
         await assert.rejects(write(text + '\r'), /请先在终端选择/)
+        // 模拟快捷键的两帧，旧客户端不带标记且即使正文被拒也会补发回车。
+        for (const shortcut of [true, undefined]) {
+          await assert.rejects(write(text, shortcut), /请先在终端选择/)
+          await sleep(250)
+          await assert.rejects(write('\r', shortcut), /请先在终端选择/)
+        }
         await sleep(500)
         assert.equal(fixture.requests.length, count)
+        console.log('Paused menu rejected combined and split writes without new model requests')
         assert.deepEqual(fixture.blocked, [])
         console.log('OK paused goal protected')
         return
       }
-      if (kind === 'pi' ? output.includes('fixture') : output.includes('›') && Date.now() > end - 9000) break
+      if (!from && (kind === 'pi' ? output.includes('fixture') : promptReady() && Date.now() > end - 9000)) break
       await sleep(60)
     }
     if (from) throw new Error('Paused goal menu was not reproduced')
-    if (!(kind === 'pi' ? output.includes('fixture') : output.includes('›')) || /trust this|sign in|login required/i.test(output)) throw new Error('unready PTY')
+    if (!(kind === 'pi' ? output.includes('fixture') : promptReady()) || /trust\s+this|sign\s+in|login\s+required|custom\s+api\s+key/i.test(output)) {
+      throw new Error('unready PTY, external requests: ' + JSON.stringify(fixture.blocked))
+    }
     await sleep(500)
     await write(text)
     await sleep(250)
@@ -108,12 +122,6 @@ async function terminal(client, fixture, cwd, kind, runtime, text, from) {
 
 async function run(agent, index, mode) {
   const home = fs.mkdtempSync(file(agent + '-'))
-  const state = path.join(home, 'state')
-  const cwd = path.join(home, 'project')
-  const codexHome = path.join(home, '.codex')
-  const claudeConfigDir = path.join(home, '.claude')
-  const pi = path.join(home, '.pi', 'agent')
-  for (const dir of [state, cwd, codexHome, claudeConfigDir, pi]) fs.mkdirSync(dir, { recursive: true })
   const steering = mode === 'steer' || mode === 'retry-steer'
   const lifecycle = steering || mode === 'stop'
   const wake = mode === 'wake'
@@ -121,43 +129,18 @@ async function run(agent, index, mode) {
     : mode.startsWith('retry') ? [{ error: 429 }] : [{ delay: lifecycle ? 1800 : 250 }])
   let daemon, client
   try {
-    const { url } = fixture
-    const env = {
-      PATH: process.env.PATH, HOME: home, USERPROFILE: home, USER: 'fixture', USERNAME: 'fixture',
-      TEMP: home, TMP: home, TMPDIR: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, XDG_DATA_HOME: home,
-      APPDATA: home, LOCALAPPDATA: home, SHELL: '/bin/sh', LANG: 'C.UTF-8', TERM: 'xterm-256color',
-      CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfigDir, PI_CODING_AGENT_DIR: pi,
-      ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: 'fixture', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-      CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'false', DISABLE_AUTOUPDATER: '1', PI_SKIP_VERSION_CHECK: '1', PI_OFFLINE: '1',
-      HTTP_PROXY: url, HTTPS_PROXY: url, NO_PROXY: '127.0.0.1,localhost',
+    const { env, state, cwd, codexHome, claudeConfigDir, pi } = cliEnvironment(home, fixture.url)
+    if (agent === 'claude' && mode === 'terminal') {
+      // 仅在一次性目录预置空测试项目的引导状态。使用回环服务的占位值，不在终端代答鉴权或信任提示。
+      fs.writeFileSync(path.join(claudeConfigDir, '.claude.json'), JSON.stringify({
+        hasCompletedOnboarding: true, theme: 'dark', projects: { [cwd]: { hasTrustDialogAccepted: true } },
+      }))
+      delete env.ANTHROPIC_API_KEY
+      env.ANTHROPIC_AUTH_TOKEN = 'fixture'
+      env.CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL = '1'
+      // 标题生成会把同一条提问再提交给后台模型，干扰恰好一次的校验。
+      env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE = '1'
     }
-    for (const key of ['SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR']) if (process.env[key]) env[key] = process.env[key]
-    fs.writeFileSync(path.join(codexHome, 'config.toml'), `model = "gpt-5.4"
-model_provider = "fixture"
-check_for_update_on_startup = false
-[features]
-plugins = false
-daemon_auto_start = false
-daemon_updates = false
-in_app_updates = false
-statsig_gates = false
-apps = false
-skill_mcp_dependency_install = false
-[analytics]
-enabled = false
-[feedback]
-enabled = false
-[model_providers.fixture]
-name = "Fixture"
-base_url = "${url}/v1"
-wire_api = "responses"
-[projects.${JSON.stringify(cwd)}]
-trust_level = "trusted"
-`)
-    fs.writeFileSync(path.join(pi, 'models.json'), JSON.stringify({ providers: { fixture: {
-      baseUrl: url + '/v1', api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'fixture' }],
-    } } }))
-    fs.writeFileSync(path.join(pi, 'settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'fixture' }))
     if (agent === 'pi' && mode === 'extension') {
       fs.mkdirSync(path.join(pi, 'extensions'))
       fs.writeFileSync(path.join(pi, 'extensions', 'slow.ts'), `

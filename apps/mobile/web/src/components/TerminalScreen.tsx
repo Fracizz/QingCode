@@ -406,13 +406,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     ['Esc', '\x1b'], ['↑', '\x1b[A', t('上方向键')], ['↓', '\x1b[B', t('下方向键')], ['Enter', '\r'],
     ['←', '\x1b[D', t('左方向键')], ['→', '\x1b[C', t('右方向键')], [t('空格'), ' '], ['Tab', '\t'],
   ] as const : keys.filter(([name]) => preferredKeys.includes(name))
-  /** 电脑自定义键：先发文本，需要回车时隔 250ms 再发，与电脑端一致，避免 TUI 把回车并入同一次输入。 */
-  const sendDesktopKey = (key: MobileTerminalKey) => {
-    const current = controls.current
-    if (!current) return
-    current.sendKey(key.text)
-    if (key.enter) setTimeout(() => { if (controls.current === current) current.sendKey('\r') }, 250)
-  }
+  const sendDesktopKey = (key: MobileTerminalKey) => controls.current?.sendShortcut(key)
   const desktopKeyLabel = (key: MobileTerminalKey) => key.name || key.text
   const scrollProgram = useCallback((lines: number) => controls.current?.scrollProgram(lines), [])
   const pageProgram = (direction: -1 | 1) => controls.current?.pageProgram(direction)
