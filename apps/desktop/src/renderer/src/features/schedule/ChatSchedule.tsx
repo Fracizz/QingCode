@@ -3,12 +3,14 @@ import { useEffect, useRef, useState } from 'react'
 import { continuationConfirmation, continuationStatus, t } from '@qn/codex-client'
 import type { AgentKind, LimitContinuation, LimitContinuationChangedEvent, ScheduleAccessMode, ScheduleSkill, ScheduleSummary } from '@qn/protocol'
 import { Modal } from '../../components/ui'
+import { cn } from '../../lib/cn'
+import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../../lib/layout'
 import { prefsFor, useModels } from '../../store/models'
 import { onServerEvt } from '../workspace/serverCall'
 import { ScheduleEditor } from './ScheduleEditor'
 import { describeTime, isProjectTask, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
 
-export function ChatSchedule({ targetId, agent, threadId, project, title, draft, skills, access }: {
+export function ChatSchedule({ targetId, agent, threadId, project, title, draft, skills, access, compact, contentWidthClassName }: {
   targetId: string
   agent: AgentKind
   threadId: string
@@ -17,6 +19,8 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
   draft?: string
   skills?: ScheduleSkill[]
   access?: ScheduleAccessMode
+  compact?: boolean
+  contentWidthClassName: string
 }) {
   const cwd = project?.trusted ? project.path : undefined
   const [once, setOnce] = useState(false)
@@ -108,7 +112,9 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
     : task?.activeRun ? statuses[task.activeRun.status]
       : task?.nextRunAt != null ? describeTime(task.nextRunAt, task.cadence?.timeZone)
         : task?.lastRun ? statuses[task.lastRun.status] : t('已暂停')
-  return <div className="mx-auto flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 px-4 py-0.5 text-ui-sm text-qn-muted empty:hidden">
+  if (!record && !confirmation && !error && !(once && project?.trusted)) return null
+  // 边距和宽度与输入框一致，宽窗口里不会贴到主区左侧。
+  return <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}><div className={cn('mx-auto flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5 text-ui-sm text-qn-muted', contentWidthClassName)}>
     {record && <div className="flex flex-wrap items-center gap-2">
       <Clock3 size={14} aria-hidden />
       <span>{continuationStatus(record, now)}</span>
@@ -160,5 +166,5 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
       <p className="whitespace-pre-wrap wrap-anywhere">{task.prompt}</p>
       {error && <p role="alert" className="mt-2 text-qn-danger">{error}</p>}
     </Modal>}
-  </div>
+  </div></div>
 }

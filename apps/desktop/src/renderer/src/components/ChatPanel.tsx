@@ -600,7 +600,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           <ChatSchedule key={`schedule:${chatKey}`} targetId={currentTargetId} agent={currentAgent} threadId={currentThreadId}
             project={project && currentCwd && !untrustedCwd && isSamePath(toWorkspaceRoot(currentCwd), toWorkspaceRoot(project.path))
               ? { ...project, targetName: targets.find(({ id }) => id === currentTargetId)?.name ?? '' } : undefined}
-            draft={stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={accessMode} />}
+            draft={stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={accessMode} contentWidthClassName={contentWidthClassName} />}
         <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
         {!showDeliveryCard && backgroundTasks && (
           <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />

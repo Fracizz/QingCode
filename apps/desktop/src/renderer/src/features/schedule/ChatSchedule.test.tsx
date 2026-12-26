@@ -12,7 +12,7 @@ import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 
 // 与 SendQueue 等同级组件重复 key 时，React 切换对话会漏删旧按钮，越切越多。
-it.each(['主聊', '侧聊'])('%s反复切换对话后只保留一个定时发送按钮', async (panel) => {
+it.each(['主聊', '侧聊'])('%s反复切换对话后只保留一个定时发送按钮，并与输入框对齐', async (panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const codex = useCodex.getState()
@@ -49,6 +49,13 @@ it.each(['主聊', '侧聊'])('%s反复切换对话后只保留一个定时发�
       {panel === '主聊' ? <ChatPanel onConnect={() => {}} onAddTarget={() => {}} /> : <SideChat />}
     </TooltipProvider>))
     expect(scheduleButtons()).toHaveLength(1)
+    // 内容列和外层边距都与输入框相同，左边缘才会对齐。
+    const column = scheduleButtons()[0]!.closest('.mx-auto')!
+    const composer = host.querySelector('.qn-vt-composer')!
+    const layout = (element: Element) => [...element.classList].filter((name) => /^(max-w-|(@.*:)?px-)/.test(name))
+    expect(layout(column)).toEqual(layout(composer.firstElementChild!))
+    expect(layout(column)).not.toEqual([])
+    expect(layout(column.parentElement!)).toEqual(layout(composer))
     for (const index of [1, 2, 0]) {
       await act(async () => switchTo(index))
       expect(scheduleButtons()).toHaveLength(1)
