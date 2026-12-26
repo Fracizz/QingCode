@@ -322,7 +322,7 @@ export default {
   '跟随系统': 'System default',
   '请在系统设置中允许 QingCode 发送对话通知。': 'Allow chat notifications from QingCode in system settings.',
   '审批、登录及其他待处理事项': 'Approvals, sign-in and other requests',
-  '运行失败': 'Task failed',
+  '运行失败': 'Failed',
   '任务完成': 'Task completed',
   'Agent 主动提醒': 'Agent reminders',
   '通知类型与测试': 'Notification types and test',

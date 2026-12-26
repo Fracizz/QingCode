@@ -1,12 +1,12 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ensureRunDir, resolvePaths } from './paths'
 import { ServerUpdater, verifyServerRelease } from './serverUpdate'
-import { writeUpgradeFailure } from './serverFallback'
+import { readGoodServer, saveGoodServer, writeUpgradeFailure } from './serverFallback'
 
 const keys = generateKeyPairSync('ed25519')
 const trusted = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
@@ -36,7 +36,7 @@ beforeEach(async () => {
   ensureRunDir(paths)
   vi.stubGlobal('fetch', download.mockReset().mockRejectedValue(new Error('offline')))
   updater = new ServerUpdater({
-    trusted, paths, script: 'unused', current: { version: '1.0.0+123456789abc', builtAt: 1 },
+    trusted, paths, script: join(root, 'app', 'qn-server.cjs'), current: { version: '1.0.0+123456789abc', builtAt: 1 },
     busy: () => true, enabled: () => enabled, warn: vi.fn(),
   })
 })
@@ -90,4 +90,33 @@ it('并发请求只准备一份，重定向不会把下载带到其他主机', a
   expect(await updater.offer(release())).toEqual({ status: 'busy' })
   expect(await first).toEqual({ status: 'relay' })
   expect(download).toHaveBeenCalledOnce()
+})
+
+it('随应用安装的 ConPTY 跟着新版本目录和回退副本走，更新后终端不会变慢', async () => {
+  const app = join(root, 'app')
+  await mkdir(join(app, 'conpty', 'lib'), { recursive: true })
+  await writeFile(join(app, 'conpty', 'lib', 'index.js'), 'addon')
+  await writeFile(join(app, 'qn-server.cjs'), 'current')
+  expect(await updater.offer(release(), packed)).toEqual({ status: 'queued' })
+  expect(await readFile(join(dirname(file()), 'conpty', 'lib', 'index.js'), 'utf8')).toBe('addon')
+  expect((await readdir(dirname(file()))).sort()).toEqual(['conpty', 'qn-server.cjs'])
+
+  const { runDir } = resolvePaths(root)
+  saveGoodServer(runDir, { version: '1.0.0', script: join(app, 'qn-server.cjs'), program: process.execPath })
+  const good = readGoodServer(runDir)!.script
+  expect(await readFile(join(dirname(good), 'conpty', 'lib', 'index.js'), 'utf8')).toBe('addon')
+})
+
+it('脚本已下载但缺少 ConPTY 时补上，远端部署没有该目录时照常更新', async () => {
+  expect(await updater.offer(release(), packed)).toEqual({ status: 'queued' })
+  expect(await readdir(dirname(file()))).toEqual(['qn-server.cjs'])
+  updater.stop()
+  await mkdir(join(root, 'app', 'conpty'), { recursive: true })
+  await writeFile(join(root, 'app', 'conpty', 'package.json'), '{}')
+  updater = new ServerUpdater({
+    trusted, paths: resolvePaths(root), script: join(root, 'app', 'qn-server.cjs'), current: { version: '1.0.0+123456789abc', builtAt: 1 },
+    busy: () => true, enabled: () => true, warn: vi.fn(),
+  })
+  expect(await updater.offer(release())).toEqual({ status: 'queued' })
+  expect((await readdir(dirname(file()))).sort()).toEqual(['conpty', 'qn-server.cjs'])
 })
