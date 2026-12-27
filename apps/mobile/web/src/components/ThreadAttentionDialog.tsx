@@ -52,8 +52,8 @@ export function AttentionCard() {
   if (!row) return null
   const { entry, project, target } = row
   const waiting = Boolean(entry.approvals || entry.questions)
-  const status = entry.questions ? t('待回答') : entry.approvals ? t('待审批') : t('失败')
-  const Icon = entry.questions ? MessageCircleQuestion : entry.approvals ? ShieldAlert : CircleAlert
+  const status = entry.approvals ? t('待审批') : entry.questions ? t('待回答') : entry.interrupted ? t('已中断') : t('失败')
+  const Icon = entry.approvals ? ShieldAlert : entry.questions ? MessageCircleQuestion : CircleAlert
   const open = async () => {
     setOpening(true)
     const error = await openAttention(row)

@@ -82,6 +82,17 @@ it('按状态筛选对话，选项写明数量，待处理包含审批和失败'
   expect(titles()).toHaveLength(5)
 })
 
+it('稍后分组与会话行按同一台电脑的指纹读取，切换后不混用同名目标', async () => {
+  await act(() => threadTools.update(workspaceToolsKey(conn, 'local'), {
+    instance: 'test', revision: 1, search: true, later: [{ agent: 'codex', threadId: '空闲', at: Date.now() + 60_000 }],
+  }))
+  expect(titles()).not.toContain('空闲')
+  expect(host.textContent).toContain('稍后 · 1')
+  await act(() => useApp.setState({ connections: [{ ...conn, fp: 'new' }] }))
+  expect(titles()).toContain('空闲')
+  expect(host.textContent).not.toContain('稍后 · 1')
+})
+
 it('筛选时收起的项目也列出结果，状态变化后自动移出，并可回到全部对话', async () => {
   await act(() => host.querySelector<HTMLButtonElement>('.qn-group-title[aria-label="甲项目"]')!.click())
   expect(titles()).not.toContain('运行')

@@ -37,10 +37,10 @@ export async function dismissQuestions({ desktopId, targetId, agent, threadId }:
   cache.dismiss(attentionScope(desktopId, targetId), { agent, threadId }, questionIds)
 }
 
-export function startThreadAttention(): () => void {
+export function startThreadAttention() {
   const ready = new Map<string, string>()
   let fingerprint: string | undefined
-  const sync = (state: ReturnType<typeof useApp.getState>) => {
+  const sync = (state: ReturnType<typeof useApp.getState>, refresh?: 'missing' | 'all') => {
     const connection = state.eventsConnected && state.connections.find(({ id }) => id === state.activeId)
     const current = connection ? connection.fp : undefined
     for (const [scope, targetId] of ready) {
@@ -52,7 +52,8 @@ export function startThreadAttention(): () => void {
     if (!connection) return
     for (const [targetId, target] of Object.entries(state.targetStates)) {
       const scope = attentionScope(connection.id, targetId)
-      if (target.state !== 'ready' || ready.has(scope)) continue
+      if (target.state !== 'ready') continue
+      if (ready.has(scope) && (!refresh || (refresh === 'missing' && cache.hasSnapshot(scope)))) continue
       ready.set(scope, targetId)
       void cache.refresh(scope, () => serverRpc(connection, { targetId, method: 'thread.attention.list' }))
     }
@@ -91,11 +92,12 @@ export function startThreadAttention(): () => void {
     }
   })
   sync(useApp.getState())
-  return () => {
+  const stop = () => {
     unsubscribePreferences()
     unsubscribeAttention()
     unsubscribe()
     off()
     for (const scope of ready.keys()) cache.disconnect(scope)
   }
+  return { stop, refresh: (mode: 'missing' | 'all') => sync(useApp.getState(), mode) }
 }

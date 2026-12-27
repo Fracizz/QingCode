@@ -591,6 +591,20 @@ it('打开会话时采用 daemon 附带的用量，没带时沿用本机已有�
 })
 
 describe('跨端会话状态', () => {
+  it('中途接入只收到条目结束时沿用列表状态，收到明确的轮次状态后以实时通知为准', () => {
+    const partial = applyNotification(emptyState(), note('item/completed', {
+      threadId: 't1', turnId: 'turn', item: item('agentMessage', 'step', { text: '正在检查' }),
+    }))
+    expect(threadDisplayStatus(partial.threads, 't1', 'running')).toBe('running')
+    expect(threadDisplayStatus(partial.threads, 't1')).toBe('idle')
+    expect(sessionStatus(threadOf(partial))).toBe('idle')
+    const update = (status: Params) => applyNotification(partial, note('thread/status/changed', { threadId: 't1', status }))
+    const pending = update({ type: 'active', activeFlags: ['waitingOnApproval'] })
+    expect(threadDisplayStatus(pending.threads, 't1', 'running')).toBe('pending')
+    const idle = update({ type: 'idle' })
+    expect(threadDisplayStatus(idle.threads, 't1', 'running')).toBe('idle')
+  })
+
   it('从状态事件区分待审批、待输入和运行中', () => {
     const change = (activeFlags: string[]) => note('thread/status/changed', { threadId: 't1', status: { type: 'active', activeFlags } })
     const pending = applyNotification(emptyState(), change(['waitingOnApproval']))

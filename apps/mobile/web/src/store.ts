@@ -346,7 +346,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** Codex 找不到历史、无法打开的对话；由悬浮提示常驻显示并提供归档。 */
   missingThread: MissingThread | null
 
-  loadTargets: (reason?: 'reuse' | 'refresh') => Promise<void>
+  loadTargets: (reason?: 'reuse' | 'refresh' | 'activate') => Promise<void>
   /** known：本次连接已读到过设置就直接沿用，不等过期重读；电脑上的改动由事件通知。 */
   loadAgentSettings: (reason?: 'known' | 'reuse' | 'refresh' | 'invalidate') => Promise<void>
   loadLastAgentAuth: (targetId: string) => Promise<void>
@@ -553,7 +553,9 @@ export const syncTerminalNotifications: typeof mobileAlerts.syncTerminals = (...
 }
 
 export const useApp = create<AppState>((set, get, api) => {
-  let targetListRead: { connection: Connection; epoch: number; streamEpoch: number; expiresAt: number; pending?: Promise<void> } | undefined
+  let targetListRead: {
+    connection: Connection; epoch: number; streamEpoch: number; beforeEvents: boolean; expiresAt: number; pending?: Promise<void>
+  } | undefined
   /** 最近一次读到设置时的连接，事件流重连后失效。 */
   let agentSettingsScope: string | undefined
   let agentSettingsRead: { scope: string; expiresAt: number; pending?: Promise<void> } | undefined
@@ -1959,11 +1961,14 @@ export const useApp = create<AppState>((set, get, api) => {
       const epoch = desktopConnection.desktopEpoch
       const streamEpoch = desktopConnection.eventStreamEpoch
       const previous = targetListRead
-      if (previous?.connection === conn && previous.epoch === epoch && previous.streamEpoch === streamEpoch) {
+      // 激活电脑时事件流可能还没接通，期间的目标就绪事件不会补发。接通后重新核对，避免跳过运行中的会话。
+      const beforeEvents = reason === 'activate' && !get().eventsConnected
+      if (previous?.connection === conn && previous.epoch === epoch && previous.streamEpoch === streamEpoch &&
+        !(previous.beforeEvents && get().eventsConnected)) {
         if (previous.pending) return previous.pending
         if (reason === 'reuse' && previous.expiresAt > Date.now()) return Promise.resolve()
       }
-      const read: NonNullable<typeof targetListRead> = { connection: conn, epoch, streamEpoch, expiresAt: 0 }
+      const read: NonNullable<typeof targetListRead> = { connection: conn, epoch, streamEpoch, beforeEvents, expiresAt: 0 }
       const beforeRequest = get().targetStates
       targetListRead = read
       read.pending = (async () => {

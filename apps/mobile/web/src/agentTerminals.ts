@@ -358,12 +358,13 @@ async function syncProject(desktopId: string, project: Pick<Project, 'id' | 'tar
   if (watch.inflight || document.visibilityState === 'hidden') return
   watch.inflight = true
   const key = projectKey(desktopId, project.targetId, project.id)
-  const previous = useAgentTerminals.getState().projects[key]?.chats
+  const previous = useAgentTerminals.getState().projects[key]
   try {
     const result = await projectRpc<{ terminals?: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId)
-    if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals, project.id)
-    // 轮询发出后终端页可能刚新建或关闭终端，旧快照不能覆盖新列表。
-    if (Array.isArray(result?.terminals) && watches.get(key) === watch && useAgentTerminals.getState().projects[key]?.chats === previous) {
+    // 状态推送可能只更新 running。旧轮询不能覆盖新状态，也不能用它清除当前通知。
+    if (watches.get(key) !== watch || useApp.getState().activeId !== desktopId) return
+    if (Array.isArray(result?.terminals) && useAgentTerminals.getState().projects[key] === previous) {
+      syncTerminalNotifications(desktopId, project.targetId, result.terminals, project.id)
       publishProjectTerminals(desktopId, project, result.terminals)
     }
     void syncTitles(desktopId, project, watch)

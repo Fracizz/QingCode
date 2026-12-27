@@ -1274,7 +1274,7 @@ export function createDesktopConnection({
       // 读取本地缓存时可能已经锁屏，等回到前台由恢复流程统一接入。
       if (suspendedForBackground) return
       controller?.start(false)
-      if (routeAvailable !== false) await Promise.all([get().loadTargets(), get().loadAgentSettings()])
+      if (routeAvailable !== false) await Promise.all([get().loadTargets('activate'), get().loadAgentSettings()])
     },
 
     deactivate: () => {

@@ -307,6 +307,65 @@ it('切换后等连接就绪再刷新会话，复用激活时发起的目标与�
   expect(loadProjects).toHaveBeenCalledExactlyOnceWith(work.id, expect.objectContaining({ reuse: false, refreshSettings: 'reuse' }))
 })
 
+it.each(['codex', 'claude', 'pi'] as const)('切回设备后静默刷新 %s 运行标记，单个条目结束不代表整轮完成', async (agent) => {
+  vi.useFakeTimers()
+  const project = { id: 'p', name: '项目', targetId: 'local', path: '/work', lastOpenedAt: 0 }
+  const thread = { id: 't', projectId: project.id, targetId: project.targetId, agent,
+    title: '执行测试', preview: '', cwd: project.path, updatedAt: 1 }
+  useWorkspace.setState({ loadProjects: workspace.loadProjects, tab: 'sessions',
+    projects: { [work.id]: { items: [project], loaded: true, loading: false, error: false } },
+    threads: { [work.id]: [thread] } })
+  useApp.setState({ page: 'workspace', booting: false, init: () => () => {}, connections: pairedComputers })
+  const list = vi.fn()
+  const delayed = Promise.withResolvers<void>()
+  gateway.rpc = (async (conn, method, params) => {
+    if (conn.id !== work.id) return []
+    if (method === 'targets.list') {
+      const connected = useApp.getState().eventsConnected
+      if (!connected && list.mock.calls.length) await delayed.promise
+      return [{ id: 'local', kind: 'local', name: '本机', connectionState: connected ? 'ready' : 'connecting' }]
+    }
+    if (method === 'mobile.agents') return { agents: { local: {
+      codex: { enabled: agent === 'codex' }, claude: { enabled: agent === 'claude' }, pi: { enabled: agent === 'pi' },
+    } } }
+    if (method === 'projects.list') return [project]
+    if (method === 'codex.send') {
+      const { agent, msg } = params as { agent: string; msg: { id: string; method: string } }
+      list(agent, msg.method)
+      return { reply: { id: msg.id, result: { data: [{ ...thread, status: { type: 'active' } }] } } }
+    }
+    return {}
+  }) as Gateway['rpc']
+  await act(() => root.render(<App />))
+  const select = (index: number) => act(async () => { host.querySelectorAll<HTMLButtonElement>('.qn-machine-tab')[index]!.click() })
+  await select(0)
+  // 目标在事件流接通前就绪，手机没有收到 connecting → ready 的通知。
+  await act(() => vi.advanceTimersByTimeAsync(300))
+  expect(useApp.getState().targetStates.local?.state).toBe('connecting')
+  await act(() => useApp.setState({ eventsConnected: true }))
+  await act(() => vi.advanceTimersByTimeAsync(1))
+  expect(list.mock.calls).toEqual([[agent, 'thread/list']])
+  expect(host.querySelector('[aria-label="运行中"]')).toBeTruthy()
+  expect(host.querySelector('[aria-label="有运行中的对话"]')).toBeTruthy()
+  // 再次切回时，让接通前的查询晚于新列表返回。
+  await select(1)
+  await select(0)
+  await act(() => useApp.setState({ eventsConnected: true }))
+  await act(() => vi.advanceTimersByTimeAsync(200))
+  expect(list).toHaveBeenCalledTimes(2)
+  await act(async () => { delayed.resolve() })
+  expect(useApp.getState().targetStates.local?.state).toBe('ready')
+  const receive = (method: string, seq: number, params: object) => act(() => useApp.getState().handleGatewayEvent({
+    name: 'codex.recv', payload: { targetId: project.targetId, agent, seq, msg: { method, params: { threadId: thread.id, ...params } } },
+  }))
+  await receive('item/completed', 1, { turnId: 'turn', item: { id: 'step', type: 'agentMessage', text: '下一步' } })
+  expect(host.querySelector('[aria-label="运行中"]')).toBeTruthy()
+  expect(host.querySelector('[aria-label="有运行中的对话"]')).toBeTruthy()
+  await receive('turn/completed', 2, { turn: { id: 'turn', status: 'completed', items: [] } })
+  expect(host.querySelector('[aria-label="运行中"]')).toBeNull()
+  expect(host.querySelector('[aria-label="有运行中的对话"]')).toBeNull()
+})
+
 it('同一台电脑的配对和账户连接合成一台，优先走配对，连不上时改走账户', async () => {
   const activate = vi.fn(async () => {})
   const { accountNode, ...rest } = work

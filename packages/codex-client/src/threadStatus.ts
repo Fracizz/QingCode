@@ -88,12 +88,13 @@ export function sessionStatus(
 
 /** 会话状态包括后台任务，发送和中断仍依据当前轮次。 */
 export function sessionDisplayStatus(view?: SessionView, listed?: ThreadActivity, unread = false): SessionStatus {
-  // 后台任务可能在读取对话前到达。只有任务的视图仍借用会话列表的轮次状态。
-  const onlyBackground = view?.backgroundTasks && view.activity === undefined && view.status === 'idle' && !view.pendingApprovals.length
-  const status = sessionStatus(onlyBackground ? undefined : view, listed, unread)
+  // 中途接回时可能只收到后台任务或单个条目的完成通知。此时视图的默认 idle 不能覆盖列表里的轮次状态。
+  const latest = view?.turns?.at(-1)
+  const partial = view?.status === 'idle' && view.activity === undefined && !view.pendingApprovals.length &&
+    (view.backgroundTasks || (latest && !latest.outcome))
+  const status = sessionStatus(partial ? undefined : view, listed, unread)
   if (view?.backgroundTasks?.length && status !== 'pending' && status !== 'input') return 'running'
   if (!unread && view?.acknowledgedTurnId && isThreadOutcome(status)) {
-    const latest = view.turns?.at(-1)
     if (status === latest?.outcome && (view.acknowledgedTurnId === latest.id ||
       view.acknowledgedTurnId === latest.promptSuggestionTurnId)) return 'idle'
   }

@@ -1,30 +1,27 @@
 import { useId, useState, useSyncExternalStore } from 'react'
-import { laterAt, threadTools, toolsKey, attentionStatus, isTerminalRunning, projectThreadPreview, t } from '@qn/codex-client'
+import { laterAt, threadTools, projectThreadPreview, t } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
-import { terminalLinkOf, useAgentTerminals, useProjectTerminalSync } from '../agentTerminals'
-import { sessionKey } from '../agents'
+import { useAgentTerminals, useProjectTerminalSync } from '../agentTerminals'
 import { useMobilePreferences } from '../mobilePreferences'
 import { useApp } from '../store'
-import { attentionScope, useAttention } from '../threadAttention'
+import { useAttention } from '../threadAttention'
+import { threadListStatus } from '../threadRead'
 import type { Project } from '../types'
-import { placeWorkspaceThread, recentThreadStatus, workspaceThreadKey, type WorkspaceThread } from '../workspace'
+import { placeWorkspaceThread, workspaceThreadKey, workspaceToolsKey, type WorkspaceThread } from '../workspace'
 import { SortableList } from './SortableList'
 import { WorkspaceThreadRow } from './WorkspaceThreadRow'
 
 export function useProjectRunning(targetId: string, threads: WorkspaceThread[]): boolean {
   const desktopId = useApp((s) => s.activeId)
-  const attention = useAttention((snapshot) => desktopId ? snapshot[attentionScope(desktopId, targetId)] : undefined)
-  // 与电脑侧栏一致：终端里的 Agent 正在工作也算有运行中的对话。
-  const terminalRunning = useAgentTerminals((state) => !!desktopId && threads.some((thread) => {
-    const link = terminalLinkOf(state, desktopId, targetId, thread.projectId, thread.agent, thread.id)
-    return !!link && isTerminalRunning(link.status, link.busy)
-  }))
-  const chatRunning = useApp((s) => s.eventsConnected && s.targetStates[targetId]?.state === 'ready' && threads.some((thread) => {
-    const status = recentThreadStatus(thread, s.sessions[sessionKey(targetId, thread.agent)]?.state.threads)
-    const entry = attention?.find(({ agent, threadId }) => agent === thread.agent && threadId === thread.id)
-    return attentionStatus(entry, status) === 'running'
-  }))
-  return terminalRunning || chatRunning
+  // 与状态筛选共用判断，终端接管后不再叠加旧的对话运行状态。
+  const read = () => {
+    const app = useApp.getState()
+    return !!desktopId && app.activeId === desktopId && app.eventsConnected && app.targetStates[targetId]?.state === 'ready' &&
+      threads.some((thread) => threadListStatus(desktopId, thread) === 'running')
+  }
+  useAttention(read)
+  useAgentTerminals(read)
+  return useApp(read)
 }
 
 export function ProjectRunningDot({ id }: { id?: string }) {
@@ -73,7 +70,8 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
   useProjectTerminalSync(project)
   const previewCount = useMobilePreferences((s) => s.sessionPreviewCount)
   const [pages, setPages] = useState(0)
-  const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[toolsKey(desktopId, project.targetId)])
+  const scope = useApp((s) => workspaceToolsKey(s.connections.find(({ id }) => id === desktopId), project.targetId))
+  const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
   const [showLater, setShowLater] = useState(false)
   const later = searching ? [] : threads.filter((item) => laterAt(tools, item))
   const regular = later.length ? threads.filter((item) => !later.includes(item)) : threads

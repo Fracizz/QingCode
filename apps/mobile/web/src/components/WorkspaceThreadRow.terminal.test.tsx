@@ -87,6 +87,42 @@ it('Claude 行显示终端状态，打开时交给终端页核对当前会话', 
 
 const terminalSettings = { defaultAgent: 'codex', agents: {}, agentTerminals: true, terminalEnabled: true } as const
 
+it('终端实时待审批优先于旧的运行快照，项目圆点与会话行一致', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useApp.getState()
+  const workspace = useWorkspace.getState()
+  const conn = { id: 'desktop', host: 'localhost', port: 38500, token: '', fp: 'test', name: '电脑', desktopName: '电脑', createdAt: 0 }
+  const terminal = { termId: 'term', cwd: project.path, startedAt: 1, alive: true,
+    agent: { kind: 'claude', sessionId: thread.id }, status: { state: 'working', source: 'hook' } } as TermInfo
+  const pending = Promise.withResolvers<{ terminals: TermInfo[] }>()
+  const rpc = vi.fn(async () => pending.promise)
+  setGateway({ rpc } as unknown as Gateway)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    useApp.setState({ activeId: conn.id, connections: [conn], eventsConnected: true, page: 'workspace', agentSettings: terminalSettings,
+      targetStates: { remote: { id: 'remote', state: 'ready' } }, loadTargets: async () => {}, discoverWorkspaceSessions: async () => [] })
+    useWorkspace.setState({ tab: 'sessions', loadProjects: async () => {},
+      threads: { [conn.id]: [{ ...thread, activity: 'running' }] },
+      projects: { [conn.id]: { items: [project], loading: false, error: false, loaded: true } } })
+    publishProjectTerminals(conn.id, project, [terminal])
+    await act(() => root.render(<WorkspaceHome />))
+    expect(host.querySelector('[aria-label="有运行中的对话"]')).toBeTruthy()
+    expect(rpc).toHaveBeenCalled()
+    await act(() => deliverTerminalEvent(conn.id, { targetId: project.targetId, projectId: project.id, name: 'term.activity',
+      payload: { termId: terminal.termId, busy: false, status: { state: 'blocked', kind: 'permission', source: 'hook' } } }))
+    await act(async () => { pending.resolve({ terminals: [terminal] }) })
+    expect(host.querySelector('.qn-thread-status')?.textContent).toContain('待审批')
+    expect(host.querySelector('[aria-label="有运行中的对话"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(previous, true)
+    useWorkspace.setState(workspace, true)
+    setGateway(null)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('电脑设置还没读到时先等待，读到后直接打开终端', async () => {
   const previous = useApp.getState()
   let release!: () => void

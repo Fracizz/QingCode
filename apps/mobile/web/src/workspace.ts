@@ -64,6 +64,7 @@ const projectListReadAt = new WeakMap<Connection, number>()
 const changedProjectLists = new WeakSet<Connection>()
 // 同一连接对象会在 A → B → A 后继续使用，仅比较连接无法识别第一次的旧回包。
 let workspaceEpoch = 0
+let refreshThreadSnapshots: ((mode: 'missing' | 'all') => void) | undefined
 
 export function workspaceToolsKey(connection: Pick<Connection, 'id' | 'fp'> | undefined, targetId: string): string {
   return toolsKey(connection ? JSON.stringify([connection.id, connection.fp]) : null, targetId)
@@ -327,10 +328,17 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   loadProjects: async (desktopId, { refreshSettings = false, reuse = false, targetsReady, changed } = {}) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
     if (!connection) return
+    const epoch = workspaceEpoch
+    // 列表查询不包含未读、待审批和失败等快照。切换时补漏，下拉和重选时主动核对，不阻塞会话显示。
+    if (refreshSettings && targetsReady) void targetsReady.then(() => {
+      const app = useApp.getState()
+      if (epoch === workspaceEpoch && app.activeId === desktopId && app.eventsConnected && app.connections.includes(connection)) {
+        refreshThreadSnapshots?.(refreshSettings === 'reuse' ? 'missing' : 'all')
+      }
+    })
     if (changed) changedProjectLists.add(connection)
     if (get().projects[desktopId]?.loading) return
     const syncSelection = changedProjectLists.delete(connection)
-    const epoch = workspaceEpoch
     const patch = (value: Partial<ProjectList>) => set((state) => ({
       projects: {
         ...state.projects,
@@ -571,7 +579,7 @@ export function placeWorkspaceThread(
 }
 
 export function startWorkspaceObserver(): () => void {
-  const stopAttention = startThreadAttention()
+  const attention = startThreadAttention()
   let stop = false
   const removedDesktops = new Set<string>()
   const cachedFingerprints = new Map<string, string>()
@@ -631,7 +639,7 @@ export function startWorkspaceObserver(): () => void {
     && state.selectedThreadId === thread.id && state.selectedAgent === thread.agent
   // 未读状态以目标机 daemon 为准，电脑与手机共用：手机看过的会话，电脑上也算已读。
   // 记录哪些目标的 daemon 支持共享未读；旧版 daemon 仍按手机本地规则标记。
-  const sharedUnread = new Set<string>()
+  const sharedUnread = new Map<string, 'event' | 'list'>()
   const targetKey = (desktopId: string, targetId: string) => JSON.stringify([desktopId, targetId])
   const unreadReq = (targetId: string, request: MobileServerCall<'thread.unread.list' | 'thread.unread.set'>): Promise<unknown> => {
     const state = useApp.getState()
@@ -645,24 +653,29 @@ export function startWorkspaceObserver(): () => void {
     void unreadReq(targetId, { method: 'thread.unread.set', params: { agent, threadId, unread: false,
       ...(seen !== undefined ? { failedAt: seen } : {}) } }).catch(() => undefined)
   }
-  const readUnread = async (desktopId: string, targetId: string) => {
+  // 只在本次连接内合并未读读取。请求期间到达的事件优先于较早的快照。
+  type UnreadRead = { again: boolean; changed: Set<string> }
+  const pulling = new Map<string, UnreadRead>()
+  const readUnread = async (desktopId: string, targetId: string, read: UnreadRead) => {
     const connection = useApp.getState().connections.find((item) => item.id === desktopId)
     if (!connection || useApp.getState().activeId !== desktopId) return
     let keys: Set<string> | null
     try {
       const result = await serverRpc<{ tools?: ThreadTools }>(connection, { targetId, method: 'thread.unread.list', params: {} })
-      if (stop || !useApp.getState().connections.includes(connection)) return
-      threadTools.update(workspaceToolsKey(connection, targetId), result?.tools)
+      if (stop || pulling.get(targetKey(desktopId, targetId)) !== read || !useApp.getState().connections.includes(connection)) return
       keys = unreadKeysFromList(result)
+      if (keys) threadTools.update(workspaceToolsKey(connection, targetId), result?.tools)
     } catch {
       return
     }
     if (!keys || useApp.getState().activeId !== desktopId) return
-    sharedUnread.add(targetKey(desktopId, targetId))
+    sharedUnread.set(targetKey(desktopId, targetId), 'list')
     const state = useApp.getState()
     patchUnread(desktopId, (thread) => {
       if (thread.targetId !== targetId) return undefined
-      const unread = keys.has(unreadThreadKey(thread.agent, thread.id))
+      const key = unreadThreadKey(thread.agent, thread.id)
+      if (read.changed.has(key)) return undefined
+      const unread = keys.has(key)
       if (unread && visibleChat(state, thread)) {
         markRead(thread.targetId, thread.agent, thread.id)
         return false
@@ -670,31 +683,48 @@ export function startWorkspaceObserver(): () => void {
       return unread
     })
   }
-  // 同一目标的拉取串行执行；进行中又有变化时结束后补拉一次，避免旧结果盖掉新状态。值表示是否需要补拉。
-  const pulling = new Map<string, boolean>()
   const pullUnread = async (desktopId: string, targetId: string) => {
     const flight = targetKey(desktopId, targetId)
-    if (pulling.has(flight)) {
-      pulling.set(flight, true)
+    const pending = pulling.get(flight)
+    if (pending) {
+      pending.again = true
       return
     }
+    const read: UnreadRead = { again: false, changed: new Set() }
+    pulling.set(flight, read)
     do {
-      pulling.set(flight, false)
-      await readUnread(desktopId, targetId)
-    } while (pulling.get(flight))
+      read.again = false
+      read.changed.clear()
+      await readUnread(desktopId, targetId, read)
+      if (stop || pulling.get(flight) !== read) return
+    } while (read.again)
     pulling.delete(flight)
   }
+  const refreshSnapshots = (mode: 'missing' | 'all') => {
+    const { activeId, targetStates } = useApp.getState()
+    if (!activeId) return
+    attention.refresh(mode)
+    for (const [id, target] of Object.entries(targetStates)) {
+      const key = targetKey(activeId, id)
+      if (target.state !== 'ready' || pulling.has(key) || (mode === 'missing' && sharedUnread.get(key) === 'list')) continue
+      void pullUnread(activeId, id)
+    }
+  }
+  refreshThreadSnapshots = refreshSnapshots
   // 网关不补发连接前的事件，也不下发早已就绪的目标状态：冷启动、重连、回到前台和发现新会话时都要主动拉取。
   const pullThreadsUnread = (threads?: WorkspaceThread[]) => {
-    const { activeId, eventsConnected } = useApp.getState()
+    const { activeId, eventsConnected, targetStates } = useApp.getState()
     if (!activeId || !eventsConnected) return
     const rows = threads ?? useWorkspace.getState().threads[activeId] ?? []
     const ids = new Set(rows.map((thread) => thread.targetId))
     // 只有已归档对话的目标也需要探测正文搜索能力。
     if (!threads) {
-      for (const [id, target] of Object.entries(useApp.getState().targetStates)) if (target.state === 'ready') ids.add(id)
+      for (const [id, target] of Object.entries(targetStates)) if (target.state === 'ready') ids.add(id)
     }
-    for (const targetId of ids) void pullUnread(activeId, targetId)
+    for (const targetId of ids) {
+      const target = targetStates[targetId]
+      if (!target || target.state === 'ready') void pullUnread(activeId, targetId)
+    }
   }
   const stopNewThreads = useWorkspace.subscribe((now, before) => {
     const { activeId } = useApp.getState()
@@ -716,6 +746,13 @@ export function startWorkspaceObserver(): () => void {
     if (visible) markRead(targetId, agent, threadId)
   }
   const stopServerEvt = onServerEvt((desktopId, targetId, name, payload) => {
+    if (name === 'server.restarted') {
+      const key = targetKey(desktopId, targetId)
+      pulling.delete(key)
+      sharedUnread.delete(key)
+      if (useApp.getState().eventsConnected) void pullUnread(desktopId, targetId)
+      return
+    }
     if (name === 'thread.tools') {
       const connection = useApp.getState().connections.find((item) => item.id === desktopId)
       if (connection) threadTools.update(workspaceToolsKey(connection, targetId), payload)
@@ -723,8 +760,9 @@ export function startWorkspaceObserver(): () => void {
     if (name !== 'thread.unread') return
     const change = parseUnreadChange(payload)
     if (!change) return
-    sharedUnread.add(targetKey(desktopId, targetId))
-    if (pulling.has(targetKey(desktopId, targetId))) pulling.set(targetKey(desktopId, targetId), true)
+    const key = targetKey(desktopId, targetId)
+    if (!sharedUnread.has(key)) sharedUnread.set(key, 'event')
+    pulling.get(key)?.changed.add(unreadThreadKey(change.agent, change.threadId))
     const thread = { targetId, agent: change.agent, id: change.threadId }
     if (change.unread && visibleChat(useApp.getState(), thread)) {
       markRead(targetId, change.agent, change.threadId, change.failedAt)
@@ -839,6 +877,10 @@ export function startWorkspaceObserver(): () => void {
   })
 
   const unsubscribe = useApp.subscribe((now, before) => {
+    if (now.activeId !== before.activeId || (before.eventsConnected && !now.eventsConnected)) {
+      pulling.clear()
+      sharedUnread.clear()
+    }
     if (now.activeId !== before.activeId) {
       workspaceEpoch += 1
       const previous = before.activeId
@@ -908,12 +950,17 @@ export function startWorkspaceObserver(): () => void {
       // 断线时可能错过项目信任变更。接回已打开的项目时重新读取列表。
       if (targetId && now.activeId === before.activeId) void useWorkspace.getState().loadProjects(desktopId, { changed: true })
     }
-    if (now.targetStates !== before.targetStates || now.activeId !== before.activeId) {
+    if (now.eventsConnected && before.eventsConnected && now.activeId === before.activeId && now.targetStates !== before.targetStates) {
       for (const [id, value] of Object.entries(now.targetStates)) {
-        const wasReady = now.activeId === before.activeId && before.targetStates[id]?.state === 'ready'
-        if (value.state !== 'ready' || wasReady) continue
-        void pullUnread(now.activeId, id)
-        if (now.activeId === before.activeId) rediscoverTarget(now.activeId, id)
+        if (value.state !== 'ready') {
+          const key = targetKey(desktopId, id)
+          pulling.delete(key)
+          sharedUnread.delete(key)
+          continue
+        }
+        if (before.targetStates[id]?.state === 'ready') continue
+        void pullUnread(desktopId, id)
+        rediscoverTarget(desktopId, id)
       }
     }
     const listed = targetId && projectId && now.threads !== before.threads
@@ -954,7 +1001,8 @@ export function startWorkspaceObserver(): () => void {
   })
   return () => {
     stop = true
-    stopAttention()
+    if (refreshThreadSnapshots === refreshSnapshots) refreshThreadSnapshots = undefined
+    attention.stop()
     unsubscribe()
     stopRemoved()
     stopFork()

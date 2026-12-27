@@ -4,6 +4,7 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { NativeRequestError } from './native'
 import { useApp, type AgentSession } from './store'
+import { threadListStatus } from './threadRead'
 import type { Connection, Project, Target } from './types'
 import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, refreshWorkspaceProjectOrder, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, updateWorkspaceProjects, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
@@ -515,6 +516,94 @@ describe('最近会话的新结果标记', () => {
       useWorkspace.setState({ threads: { [conn.id]: [...rows(), thread(laptop, { id: 'later' })] } })
       await vi.waitFor(() => expect(rows()[1]?.unread).toBe(true))
       expect(rpc).toHaveBeenCalledWith(conn, 'server.req', { targetId: 'local', method: 'thread.unread.list', params: {} })
+    } finally {
+      stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it.each(['切换电脑', '重连目标', '重连网关'])('%s 后立即核对未读，旧查询不能挡住新结果或覆盖实时事件', async (scenario) => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const other = { ...conn, id: 'other' }
+    const old = Promise.withResolvers<unknown>()
+    const current = Promise.withResolvers<unknown>()
+    const read = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+      .mockRejectedValue(new Error('network'))
+    vi.spyOn(gateway, 'rpc').mockImplementation(async (connection, _, params) =>
+      connection === conn && (params as { method: string }).method === 'thread.unread.list' ? read() : {})
+    setGateway(gateway)
+    useApp.setState({ connections: [conn, other], activeId: conn.id, page: 'workspace', eventsConnected: false, targetStates: {} })
+    useWorkspace.setState({ threads: { [conn.id]: [thread(laptop)] } })
+    const stop = startWorkspaceObserver()
+    const row = () => useWorkspace.getState().threads[conn.id]![0]!
+    try {
+      useApp.setState({ eventsConnected: true })
+      if (scenario === '切换电脑') {
+        useApp.setState({ activeId: other.id })
+        useApp.setState({ activeId: conn.id })
+      } else if (scenario === '重连目标') {
+        useApp.setState({ targetStates: { local: { id: 'local', state: 'connecting' } } })
+        useApp.setState({ targetStates: { local: { id: 'local', state: 'ready' } } })
+      } else {
+        useApp.setState({ eventsConnected: false })
+        useApp.setState({ eventsConnected: true })
+      }
+      expect(read).toHaveBeenCalledTimes(2)
+      useApp.getState().handleGatewayEvent({ name: 'server.evt', payload: {
+        targetId: laptop.targetId, name: 'thread.unread', payload: { agent: 'codex', threadId: row().id, unread: true },
+      } })
+      expect(row().unread).toBe(true)
+      current.resolve({ threads: [] })
+      old.resolve({ threads: [] })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(row().unread).toBe(true)
+    } finally {
+      stop()
+      old.resolve({})
+      current.resolve({})
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it.each([true, 'reuse'] as const)('首次核对失败后补齐待审批、待回答、失败、中断和未读，已处理的状态可清除（设置刷新 %s）', async (refreshSettings) => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const ids = ['pending', 'input', 'failed', 'interrupted', 'unread']
+    const rows = ids.map((id) => thread(laptop, { id, activity: 'idle' }))
+    const attention = ids.slice(0, 4).map((threadId, at) => ({
+      agent: 'codex', threadId, at, approvals: Number(at === 0), questions: Number(at === 1), failed: at > 1, interrupted: at === 3,
+    }))
+    let phase = 'offline'
+    vi.spyOn(gateway, 'rpc').mockImplementation(async (_, method, params) => {
+      if (method === 'projects.list') return [laptop]
+      if (phase === 'offline') throw new Error('network')
+      if (phase === 'cleared') return { threads: [] }
+      return { threads: (params as { method: string }).method === 'thread.attention.list'
+        ? attention : [{ agent: 'codex', threadId: 'unread' }] }
+    })
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', targets, eventsConnected: false,
+      targetStates: { local: { id: 'local', state: 'ready' } }, sessions: {}, loadAgentSettings: async () => {},
+      discoverWorkspaceSessions: async () => [] })
+    useWorkspace.setState({ tab: 'sessions', threads: { [conn.id]: rows }, projects: {} })
+    const stop = startWorkspaceObserver()
+    const statuses = () => useWorkspace.getState().threads[conn.id]!.map((row) => threadListStatus(conn.id, row))
+    try {
+      useApp.setState({ eventsConnected: true })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      phase = 'ready'
+      await workspace.loadProjects(conn.id, { refreshSettings, targetsReady: Promise.resolve() })
+      await vi.waitFor(() => expect(statuses()).toEqual(ids), { timeout: 300 })
+      phase = 'cleared'
+      await workspace.loadProjects(conn.id, { refreshSettings: true, targetsReady: Promise.resolve() })
+      await vi.waitFor(() => expect(statuses()).toEqual(ids.map(() => 'idle')), { timeout: 300 })
     } finally {
       stop()
       useApp.setState(app)
