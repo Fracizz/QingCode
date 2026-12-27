@@ -219,7 +219,7 @@ export default {
   '{count} 个步骤': '{count} steps',
 
   // 启动页与入口
-  'QingCode Next 正在启动': 'QingCode Next is starting',
+  'QingCode 正在启动': 'QingCode is starting',
   '远程 CODEX · CLAUDE · PI 编程工作台': 'REMOTE CODING WITH CODEX · CLAUDE · PI',
   '桌面界面显示异常': 'The desktop interface failed to render',
   '重新加载界面': 'Reload interface',

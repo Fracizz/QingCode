@@ -22,9 +22,9 @@ Var QnUpdateDecoyBar
 
 LangString qnUpdateFont 1033 "Segoe UI"
 LangString qnUpdateFont 2052 "Microsoft YaHei UI"
-LangString qnUpdateTitle 1033 "Updating to QingCode Next ${VERSION}"
-LangString qnUpdateTitle 2052 "正在更新到 QingCode Next ${VERSION}"
-LangString qnUpdateHint 1033 "QingCode Next will reopen automatically."
+LangString qnUpdateTitle 1033 "Updating to QingCode ${VERSION}"
+LangString qnUpdateTitle 2052 "正在更新到 QingCode ${VERSION}"
+LangString qnUpdateHint 1033 "QingCode will reopen automatically."
 LangString qnUpdateHint 2052 "完成后会自动重新打开。"
 
 ; 逻辑像素换算为实际像素。

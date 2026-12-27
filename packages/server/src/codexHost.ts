@@ -445,7 +445,7 @@ export class CodexHost extends JsonRpcAgentHost {
       method: 'initialize',
       params: {
         // 握手版本使用固定值，避免随 QingCode 发行版本和构建哈希变化。
-        clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: '0.0.0' },
+        clientInfo: { name: 'qingcode-next', title: 'QingCode', version: '0.0.0' },
         ...(this.experimentalSuggestions || this.experimentalBackgroundTerminals ? { capabilities: { experimentalApi: true } } : {}),
       },
     })

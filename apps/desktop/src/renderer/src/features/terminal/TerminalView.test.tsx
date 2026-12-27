@@ -2390,7 +2390,9 @@ it('终端聊天足够宽时显示对话概览，可收起、定位提问，变�
 
     const toggle = () => card()!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
     await act(() => toggle().click())
-    expect(card()?.textContent).toBe('1 个文件改动1 项待处理1 项失败')
+    expect(card()?.querySelector('[aria-label="后台任务（1）"]')).toBeTruthy()
+    expect(toggle().textContent).toContain('1 个文件改动')
+    expect(toggle().textContent).toContain('1 项待处理1 项失败')
     expect(JSON.parse(localStorage.getItem('qn-layout')!).turnDeliveryCollapsed).toBe(true)
     await act(() => toggle().click())
 
@@ -2398,6 +2400,9 @@ it('终端聊天足够宽时显示对话概览，可收起、定位提问，变�
     await act(() => { width = 1200; observers.get(area)?.() })
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
+    expect(tasks()[0]?.parentElement).toBe(area)
+    await act(() => tasks()[0]!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+    expect(tasks()[0]?.textContent).toContain('启动开发服务')
     expect(host.querySelectorAll('button[aria-label="子代理"]')).toHaveLength(1)
     // 打开源代码管理后留白略窄，卡片收窄后仍放得下。
     await act(() => { width = 1435; observers.get(area)?.() })

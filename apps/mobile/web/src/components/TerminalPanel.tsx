@@ -36,7 +36,7 @@ function isTermAgent(value: unknown): value is TermAgentInfo {
 function termStatusText(item: TermInfo, finished = false): string | null {
   if (finished || item.status?.state === 'blocked' || item.status?.state === 'error') return terminalStatusLabel(item.status)
   if (!isTerminalRunning(item.status, item.busy)) return null
-  return item.status?.backgroundTasks ? terminalStatusLabel(item.status) : t('运行中')
+  return t('运行中')
 }
 
 function TerminalOption({ item, title, shell, managing, checked, selected, seen, busy, canClose, onSelect, onClose }: {
@@ -55,7 +55,7 @@ function TerminalOption({ item, title, shell, managing, checked, selected, seen,
   const swipe = useSwipeAction(item.termId, onSelect, onClose)
   const running = item.alive && isTerminalRunning(item.status, item.busy)
   const finished = item.alive && !running && !seen && item.status?.state === 'done'
-  const status = item.alive ? termStatusText(item, finished) : null
+  const status = !item.alive ? null : item.status?.backgroundTasks ? terminalStatusLabel(item.status) : termStatusText(item, finished)
   return (
     <div className="qn-thread-swipe qn-surface qn-terminal-option" {...swipe.rowProps}>
       <button type="button" className="qn-row qn-thread-content gap-3 px-3 py-2" disabled={busy}

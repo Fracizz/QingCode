@@ -115,8 +115,8 @@
 }
 
 /* ===== 对话页状态胶囊：子代理记录、任务清单与后台任务 ===== */
+.qn-chat-surface { --qn-status-dock-top: 8px; }
 .qn-status-dock {
-  --qn-status-dock-top: 8px;
   position: absolute;
   z-index: 2;
   top: var(--qn-status-dock-top);
@@ -138,7 +138,13 @@
 }
 .qn-status-dock[data-collapsed] { max-height: 44px; }
 /* 顶栏叠在对话区上方时，胶囊排在右侧按钮组正下方。 */
-.qn-chat-header + .qn-chat-surface .qn-status-dock { --qn-status-dock-top: 64px; right: 16px; }
+.qn-chat-header + .qn-chat-surface { --qn-status-dock-top: 64px; }
+.qn-chat-header + .qn-chat-surface .qn-status-dock { right: 16px; }
+/* 给右上角任务入口留一行，避免盖住首条消息。胶囊临时展开时不改变滚动位置。 */
+.qn-chat-surface > div > .qn-body:has(~ .qn-status-dock[data-state="open"][data-tasks]) {
+  padding-top: calc(var(--qn-status-dock-top) + 52px);
+  scroll-padding-top: calc(var(--qn-status-dock-top) + 52px);
+}
 .qn-status-dock[data-state="open"] { animation: qn-dock-in var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
 .qn-status-dock[data-dragging] { animation: none; transition: none; }
 /* 滑动消息时大半退到屏幕外并变淡，露出的一截仍可点。 */

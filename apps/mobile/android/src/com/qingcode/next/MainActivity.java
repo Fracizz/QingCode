@@ -159,9 +159,8 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     resumed = true;
     beginWebLaunch();
     BackgroundDownloads.get(this).resumeIfNeeded();
-    DesktopConnectionService.setBackground(false);
+    stopConnectionService();
     if (bridge != null) bridge.setEventsEnabled(true);
-    updateConnectionService();
     if (webView != null) {
       long awayMs = pausedAt < 0 ? 0 : SystemClock.elapsedRealtime() - pausedAt;
       pausedAt = -1L;
@@ -174,7 +173,16 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   @Override protected void onPause() {
     resumed = false;
     launchGuard.background(isFinishing());
-    DesktopConnectionService.setBackground(connectionServiceStarted);
+    // 趁窗口仍可见时交给前台服务。日常使用应用时由页面自己维持连接。
+    if (!isFinishing() && desktopConnectionActive && backgroundConnectionEnabled()) {
+      try {
+        startForegroundService(new Intent(this, DesktopConnectionService.class));
+        connectionServiceStarted = true;
+        DesktopConnectionService.setBackground(true);
+      } catch (IllegalStateException | SecurityException ignored) {
+        // 系统限制启动时按未开启后台连接处理，回前台再接回事件流。
+      }
+    }
     pausedAt = SystemClock.elapsedRealtime();
     // 后台连接开启时 WebView 不暂停，页面可能仍是 visible；显式通知页面把排队消息交给电脑代发。
     if (webView != null) webView.evaluateJavascript("if (typeof window.__qnPause === 'function') window.__qnPause()", null);
@@ -296,7 +304,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
 
   @Override public void setBackgroundConnectionEnabled(boolean enabled) {
     getSharedPreferences("app_preferences", MODE_PRIVATE).edit().putBoolean("background_connection", enabled).apply();
-    runOnUiThread(this::updateConnectionService);
+    if (!enabled) runOnUiThread(this::stopConnectionService);
   }
 
   @Override public boolean keepScreenOn() {
@@ -341,7 +349,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   @Override public void setDesktopConnectionActive(boolean active) {
     runOnUiThread(() -> {
       desktopConnectionActive = active;
-      updateConnectionService();
+      if (!active) stopConnectionService();
     });
   }
 
@@ -350,42 +358,23 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       if (destroyed) return;
       DesktopConnectionService.renameChannel(this);
       ProjectDownloadService.renameChannel(this);
-      if (!connectionServiceStarted) return;
-      try {
-        startForegroundService(new Intent(this, DesktopConnectionService.class));
-      } catch (IllegalStateException | SecurityException ignored) {
-        // 系统限制启动时保留旧文字，下次启动服务时更新。
-      }
     });
   }
 
-  private void updateConnectionService() {
-    if (destroyed) return;
-    Intent intent = new Intent(this, DesktopConnectionService.class);
-    if (!desktopConnectionActive || !backgroundConnectionEnabled()) {
-      if (connectionServiceStarted) {
-        stopService(intent);
-        connectionServiceStarted = false;
-        DesktopConnectionService.setBackground(false);
-        if (!resumed) {
-          if (bridge != null) bridge.setEventsEnabled(false);
-          if (webView != null) webView.onPause();
-        }
-      }
-    } else if (resumed && !connectionServiceStarted) {
-      try {
-        startForegroundService(intent);
-        connectionServiceStarted = true;
-      } catch (IllegalStateException | SecurityException ignored) {
-        // 后台启动受系统限制，回到前台后再尝试。
-      }
+  private void stopConnectionService() {
+    if (!connectionServiceStarted) return;
+    connectionServiceStarted = false;
+    DesktopConnectionService.setBackground(false);
+    if (!resumed && !destroyed) {
+      if (bridge != null) bridge.setEventsEnabled(false);
+      if (webView != null) webView.onPause();
     }
   }
 
   @Override protected void onDestroy() {
     destroyed = true;
     if (networkCallback != null) connectivity.unregisterNetworkCallback(networkCallback);
-    if (connectionServiceStarted) stopService(new Intent(this, DesktopConnectionService.class));
+    stopConnectionService();
     if (bridge != null) bridge.close();
     if (webView != null) {
       webView.removeJavascriptInterface("QnNative");

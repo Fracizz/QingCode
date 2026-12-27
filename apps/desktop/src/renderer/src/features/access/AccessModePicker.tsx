@@ -3,7 +3,7 @@ import { t, accessOptions, planAccessOption, type AccessMode, type SessionAccess
 import { AccessOptionsMenu } from './AccessMenu'
 
 export function AccessModePicker({
-  agent, mode, inheritedMode, supported, disabled, deferred = false, lockedReason, onChange,
+  agent, mode, inheritedMode, supported, disabled, deferred = false, onChange,
 }: {
   agent: AgentKind
   mode: SessionAccessSelection
@@ -12,24 +12,20 @@ export function AccessModePicker({
   disabled: boolean
   /** 当前一轮仍在运行：修改从下一轮开始生效，提示里说明。 */
   deferred?: boolean
-  /** 有值时锁定为默认档位（如项目未信任），提示里说明原因。 */
-  lockedReason?: string
   onChange: (mode: SessionAccessSelection) => void
 }) {
   const available = accessOptions[agent]
   if (!available.length) return null
-  const effectiveMode = lockedReason ? 'default' : mode === 'inherit' ? inheritedMode : mode
+  const effectiveMode = mode === 'inherit' ? inheritedMode : mode
   const current = effectiveMode === 'plan' ? planAccessOption : available.find((option) => option.mode === effectiveMode)
   if (!current) return null
-  const label = lockedReason
-    ? t('{mode}（{reason}）', { mode: current.label, reason: lockedReason })
-    : mode === 'inherit' ? t('{mode}（跟随总控）', { mode: current.label }) : current.label
+  const label = mode === 'inherit' ? t('{mode}（跟随总控）', { mode: current.label }) : current.label
   const tip = deferred
     ? t('访问模式：{mode}，修改从下一轮开始生效', { mode: label })
     : t('访问模式：{mode}', { mode: label })
 
   return (
-    <AccessOptionsMenu mode={current.mode} tip={tip} disabled={disabled || Boolean(lockedReason)}
+    <AccessOptionsMenu mode={current.mode} tip={tip} disabled={disabled}
       scope={deferred ? t('仅应用于当前对话，从下一轮开始生效。') : t('仅应用于当前对话。')}
       options={available.map((option) => {
         // 选中与总控相同的档位即恢复跟随总控，菜单只保留三档。

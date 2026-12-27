@@ -38,7 +38,7 @@ export function installRendererRecovery(window: BrowserWindow, crashLog: CrashLo
     dialogOpen = true
     const options = {
       type: 'error' as const,
-      title: 'QingCode Next',
+      title: 'QingCode',
       message: t('界面进程反复崩溃'),
       detail: t('界面进程在短时间内连续崩溃，已停止自动重载。后台会话不受影响，可重新加载界面再试。'),
       buttons: [t('重新加载'), t('退出 QingCode')],

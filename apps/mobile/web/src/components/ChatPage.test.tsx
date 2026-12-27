@@ -39,6 +39,49 @@ function stubDialogs() {
   }
 }
 
+it.each(['codex', 'claude'] as const)('手机 %s 后台任务只在右上角显示，点开可选择不同任务', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const transport = new MobileCodexTransport('local', async () => undefined)
+  const rpc = new CodexRpc(transport)
+  const key = `${agent}:local`
+  const thread: ThreadView = {
+    id: 'bg', status: 'idle', activity: 'completed', activeTurnId: null, pendingApprovals: [],
+    items: [{ kind: 'agent', id: 'reply', text: '已提交', streaming: false }],
+    backgroundTasks: [{ id: 'build', type: 'local_bash', description: '编译' },
+      { id: 'check', type: agent === 'claude' ? 'local_agent' : 'local_bash', description: '检查' }],
+  }
+  const session: AgentSession = {
+    key, agent, targetId: 'local', rpc, transport, opened: true, opening: false, openError: null, lastSeq: null,
+    backgroundTasksSupported: true, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    queueHistoryPending: new Set(), state: { threads: { bg: thread } },
+  }
+  try {
+    await act(() => {
+      useApp.setState({ selectedTargetId: 'local', selectedThreadId: thread.id, selectedAgent: agent,
+        eventsConnected: true, sessions: { [key]: session }, refreshBackgroundTasks: vi.fn() })
+      root.render(<ChatPage />)
+    })
+    expect(host.querySelector('header')?.textContent).toContain('运行中')
+    expect(host.querySelector('.qn-run-strip')).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-status-dock [aria-label="后台任务（2）"]')!.click())
+    expect(host.querySelectorAll('dialog[open] [aria-label^="查看任务 "]')).toHaveLength(2)
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看任务 检查"]')!.click())
+    expect(host.querySelector('dialog[open]')?.textContent).toContain('检查')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial)
+    rpc.dispose()
+    restoreDialogs()
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与回显之间持续可见', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

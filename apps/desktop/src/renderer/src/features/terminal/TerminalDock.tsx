@@ -20,6 +20,7 @@ import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
+import { workspaceShown } from '../agentctl/viewingConversation'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
@@ -460,7 +461,10 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const visibleKey = visibleIds.join(' ')
   const visibleDone = visibleIds.some((id) => termStatus?.[id]?.state === 'done')
   useEffect(() => {
-    if (visibleKey && visibleDone) useAgentTerminals.getState().markSeen(targetId, visibleKey.split(' '))
+    // 后台保留结果，回到窗口时由应用角标同步当前可见的终端。
+    if (visibleKey && visibleDone && (!window.qn?.setChatBadge || workspaceShown())) {
+      useAgentTerminals.getState().markSeen(targetId, visibleKey.split(' '))
+    }
   }, [targetId, visibleKey, visibleDone])
   // 分屏跟随当前标签；普通 Shell 聚焦时继续显示同组 Agent 的工作目录。
   const footerTab = activeTab?.agent ? activeTab : tabs.find((tab) => tab.agent && activeGroup?.ids.includes(tab.termId))

@@ -174,7 +174,9 @@ public final class ProjectDownloadService extends Service implements BackgroundD
   }
 
   static void createChannel(Context context, NotificationManager notifications) {
-    notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
-      NativeLocale.string(context, R.string.download_channel), NotificationManager.IMPORTANCE_LOW));
+    NotificationChannel channel = new NotificationChannel(CHANNEL,
+      NativeLocale.string(context, R.string.download_channel), NotificationManager.IMPORTANCE_LOW);
+    channel.setShowBadge(false);
+    notifications.createNotificationChannel(channel);
   }
 }

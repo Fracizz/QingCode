@@ -2421,6 +2421,9 @@ it('移到新对话的排队消息在就绪前改动过时不自动发送', asyn
 it('终端聊天列出后台任务，空闲时确认后停止，不可停止时转到终端', async () => {
   let finish!: (stopped: boolean) => void
   const stopTask = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+  const withTasks = { ...terminal, status: { state: 'done', backgroundTasks: 1 } }
+  request.mockImplementation(async (_project, method) => method === 'mobile.term.list' ? { terminals: [withTasks] }
+    : method === 'mobile.term.attach' ? { ...withTasks, mode: 'replay', chunks: [{ seq: 1, data: btoa('abc') }] } : {})
   const task = { id: 'dev', type: 'local_bash', description: '启动开发服务', startedAt: 2 }
   const view: TerminalChatState = { ...state, canStopTask: true, backgroundTasks: [task, { ...task, id: 'stale', description: '上个进程的任务', startedAt: 0 }] }
   let publish!: (next: TerminalChatState) => void
@@ -2430,7 +2433,11 @@ it('终端聊天列出后台任务，空闲时确认后停止，不可停止时�
   })
   await mount('chat')
   const find = (text: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === text)
-  await act(() => find('后台任务（1）')!.click())
+  const dock = () => host.querySelector<HTMLButtonElement>('.qn-status-dock[data-state="open"] [aria-label="后台任务（1）"]')
+  expect(host.querySelector('.qn-run-strip')).toBeNull()
+  expect(host.querySelector('.qn-chat-header')?.textContent).toContain('运行中')
+  expect(host.textContent).not.toContain('后台任务仍在运行')
+  await act(() => dock()!.click())
   expect(document.body.textContent).not.toContain('上个进程的任务')
   await act(() => document.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
   await act(() => find('停止任务')!.click())
@@ -2445,6 +2452,6 @@ it('终端聊天列出后台任务，空闲时确认后停止，不可停止时�
   expect(find('停止任务')).toBeUndefined()
   expect(find('前往终端')).toBeDefined()
   await act(() => publish({ ...view, backgroundTasks: undefined }))
-  expect(find('后台任务（1）')).toBeUndefined()
+  expect(dock()).toBeNull()
   expect(find('停止任务')).toBeUndefined()
 })

@@ -20,7 +20,7 @@ export function agentReminder(payload: unknown) {
   const body = event.body.trim().slice(0, 2000)
   if (!body) return
   const title = typeof event.title === 'string' ? event.title.trim().slice(0, 120) : ''
-  return { title, body, notification: t('Agent 发来一条提醒，请打开应用查看') }
+  return { title, body, notification: t('你有一条新提醒') }
 }
 
 type Outcome = 'done' | 'failed' | 'permission' | 'question' | 'auth' | 'attention'
@@ -30,12 +30,12 @@ type Outcome = 'done' | 'failed' | 'permission' | 'question' | 'auth' | 'attenti
 function notificationText(agent: AgentKind | undefined, outcome: Outcome): string {
   const name = { agent: agent ? agentLabel(agent) : t('终端 Agent') }
   switch (outcome) {
-    case 'done': return t('{agent} 已完成本轮任务', name)
-    case 'failed': return t('{agent} 运行出错，本轮已停止', name)
-    case 'permission': return t('{agent} 等待你审批', name)
-    case 'question': return t('{agent} 等待你回答', name)
+    case 'done': return t('{agent} 对话已完成', name)
+    case 'failed': return t('{agent} 对话出错了', name)
+    case 'permission': return t('{agent} 等你审批', name)
+    case 'question': return t('{agent} 等你回答', name)
     case 'auth': return t('{agent} 需要登录', name)
-    case 'attention': return t('{agent} 需要你处理', name)
+    case 'attention': return t('{agent} 等你处理', name)
   }
 }
 
@@ -451,6 +451,11 @@ export function createMobileChatNotifications(
         silence(alert)
       }
       return addresses
+    },
+    // 另一端读过结果后撤下对应通知。已读回执不能代替审批或回答。
+    resultRead(address: AlertAddress) {
+      const outcome = shown.get(addressKey(address))?.outcome
+      if (outcome === 'done' || outcome === 'failed') cancel(address)
     },
     opened(address: AlertAddress) { cancel(address, true) },
     disconnect(desktopId: string, targetId?: string) {

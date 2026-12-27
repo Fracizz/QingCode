@@ -28,7 +28,7 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
   function importInfo(value: string | null) {
     const info = parsePairingLink(value)
     if (!info || !isValidPairingCode(info.code)) {
-      setImportError(t('未识别到有效的 QingCode Next 连接信息。'))
+      setImportError(t('未识别到有效的 QingCode 连接信息。'))
       return
     }
     setImported({ name: info.name, fingerprint: info.fp })
@@ -107,7 +107,7 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
             if (file) void importFrom(async () => {
               const { readWebQrFile } = await import('../browserQr')
               return readWebQrFile(file, (value) => Boolean(parsePairingLink(value)))
-            }, t('二维码里没有可用的 QingCode Next 配对链接。'))
+            }, t('二维码里没有可用的 QingCode 配对链接。'))
           }} />
           <Button className="flex-1" disabled={busy} onClick={() => camera.current?.click()}>{t('扫码导入')}</Button>
         </div>

@@ -149,7 +149,7 @@ export function ConnectionsPage() {
               <li><span>2</span>{t('在「我的设备」点「添加手机」')}</li>
               <li><span>3</span>{t('5 分钟内用手机扫二维码，手机无需登录 Hub')}</li>
             </ol> : <ol className="qn-onboard-steps">
-              <li><span>1</span>{t('打开 QingCode Next，点左下角的手机图标')}</li>
+              <li><span>1</span>{t('打开 QingCode，点左下角的手机图标')}</li>
               <li><span>2</span>{t('打开「启用手机直连」，设一个配对密码并保存')}</li>
               <li><span>3</span>{canScan ? t('在「Android 配对」里点「二维码」，再用手机扫它') : t('点「复制连接信息」，再回到这里粘贴')}</li>
             </ol>}

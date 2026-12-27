@@ -370,7 +370,7 @@ it('握手使用产品名和固定版本，子进程 stderr 只记录固定摘�
   try {
     const opened = await host.open({ codexPath })
     expect(opened.initialize).toMatchObject({
-      clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: '0.0.0' },
+      clientInfo: { name: 'qingcode-next', title: 'QingCode', version: '0.0.0' },
     })
     await vi.waitFor(() => expect(logs).toContain('codex app-server 有诊断输出'))
     expect(logs.join('\n')).not.toContain('synthetic stderr marker')

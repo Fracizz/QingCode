@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { ACCOUNT_DIRECT_ALPN, accountLoginMessage, parseAccountInvite } from '@qn/protocol'
 import { accountIdOf, generateAccountKeyPair, signAccountData } from '../../src/account/crypto'
 import { SocketStream } from '../../src/socketStream'
+import { mergeAccount } from '../../../../apps/desktop/src/backend/account/roster'
 import { ServerClient } from '../../../../apps/desktop/src/backend/serverClient'
 
 export async function wait(label, read, ms = 25_000) {
@@ -67,22 +68,47 @@ export async function probe(endpoint) {
   return http(endpoint, '/probe')
 }
 
-export async function join(invite, kind) {
+export async function join(invite, kind, name = 'Test ' + kind, node) {
   const endpoint = parseAccountInvite(invite)
   assert.ok(endpoint, 'invalid invite')
   const key = generateAccountKeyPair()
-  const { memberId, accountPublicKey, statements } = await http(endpoint, '/account/enroll', {
-    kind, code: endpoint.code, name: 'Test ' + kind, publicKey: key.publicKey,
+  const enrollment = await http(endpoint, '/account/enroll', {
+    kind, code: endpoint.code, name, publicKey: key.publicKey, node,
   })
+  const { memberId, accountPublicKey, statements } = enrollment
+  const identity = { memberId, accountPublicKey, key }
+  const session = await loginAt(identity, endpoint, statements)
+  return { ...session, node: enrollment.node }
+}
+
+// 各设备用自己的成员密钥登录，目标节点的路由和证书只从验签后的名单获取。
+export async function discover(session) {
+  const { statements } = await http(session.endpoint, '/account/roster', { statements: session.statements }, session.token)
+  const account = mergeAccount(session.identity.accountPublicKey, statements)
+  return account.roster.members.filter((item) => item.kind === 'node').map((node) => ({
+    ...node,
+    login(localAddress) {
+      const endpoint = { ...node.routes[0], fp: node.fingerprint, localAddress }
+      // 同一成员再次登录会使之前的令牌失效，入口节点复用加入时的会话。
+      if (node.fingerprint === session.endpoint.fp) return { ...session, endpoint }
+      return loginAt(session.identity, endpoint, account.statements, node.id)
+    },
+  }))
+}
+
+async function loginAt(identity, endpoint, statements, targetId) {
+  const { memberId, accountPublicKey, key } = identity
   const { nonce } = await http(endpoint, '/account/challenge', { memberId })
   const signature = signAccountData(key.privateKey, accountLoginMessage({
     accountId: accountIdOf(accountPublicKey), fingerprint: endpoint.fp, memberId, nonce,
   }))
   const login = await http(endpoint, '/account/login', { memberId, nonce, signature, statements })
-  return { endpoint, memberId, token: login.token, directToken: login.directToken }
+  assert.equal(login.accountPublicKey, accountPublicKey, 'wrong account')
+  if (targetId) assert.equal(login.memberId, targetId, 'wrong node')
+  return { endpoint, memberId, identity, statements: login.statements, token: login.token, directToken: login.directToken }
 }
 
-export async function desktop(session, agent) {
+export async function desktop(session, agent, { open = false } = {}) {
   const socket = await socketFor(session.endpoint, true)
   const messages = []
   const client = await ServerClient.connect({
@@ -92,8 +118,19 @@ export async function desktop(session, agent) {
     } },
   })
   try {
-    await client.request('codex.attach', { agent, sinceSeq: 0 })
-    return { messages, close: () => client.close() }
+    if (open) await client.request('codex.open', { agent, claudeSdk: agent === 'claude' })
+    const { accessModes } = await client.request('codex.attach', { agent, sinceSeq: 0 })
+    return {
+      messages, accessModes, close: () => client.close(),
+      projects: async () => (await client.request('node.projects.list', {})).projects,
+      async send(method, params) {
+        const id = randomUUID()
+        client.codexSend({ id, method, params }, agent)
+        const reply = await wait(method, () => messages.find((msg) => msg.id === id))
+        if (reply.error) throw new Error(method + ' RPC ' + reply.error.code)
+        return reply.result
+      },
+    }
   } catch (error) {
     client.close()
     throw error

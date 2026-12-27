@@ -31,7 +31,6 @@ import { RewindDialog } from '../../components/RewindDialog'
 import { useFileCheckpoints } from '../../components/useFileCheckpoints'
 import { MessageItem, ReplyMarkdown, TurnProgress } from '../../components/MessageItem'
 import { showsRunningCommand } from '../../lib/turnGroups'
-import { BackgroundTasksPanel } from '../../components/BackgroundTasksPanel'
 import { SubagentAvatarsProvider, SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
@@ -805,7 +804,7 @@ export function TerminalChatPane({
       else handleHere()
     }}
     partial={state.hasEarlier} onQuestion={reading.jumpToEntry} subagents={subagentLauncher || undefined}
-    backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
+    backgroundTasks={backgroundTasks} />
   const conversationHeader = header && (
     <ChatMainHeaderFrame terminal project={header.project}>
       {header.onLocate ? <button type="button" onClick={header.onLocate}
@@ -835,7 +834,8 @@ export function TerminalChatPane({
       <ChatFind searchKey={searchAddress(null, targetId, agent, sessionId)} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
         header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
-        <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
+        <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} floatingTasks={showDeliveryCard ? null : backgroundTasks}
+          turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
           onSide={canSide && ready ? (quote, itemId) => void useTerminalSideChats.getState().open(sideOwner,
             { ...sideRequest(undefined, terminalForkPointAt(state, itemId)), quote }) : undefined}
@@ -950,7 +950,6 @@ export function TerminalChatPane({
           </>}
           footer={footer}
         />}>
-        {!showDeliveryCard && backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} compact={compact} contentWidthClassName={width} />}
         <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}>
           <div className={cn('mx-auto space-y-1', width)}>
             {state?.error && <ErrorNote message={state.error} actions={ready && ptyWritable && !state.writable && !waitingForUser && !showUnsupported && (

@@ -295,7 +295,7 @@ it('Android 对话通知按本机开关发送，回前台刷新授权状态，�
     await act(() => toggle.click())
     send(3)
     expect(requests.mock.calls.filter(([name]) => name === 'notifications.show')).toEqual([
-      ['notifications.show', { body: 'Codex 等待你审批' }],
+      ['notifications.show', { body: 'Codex 等你审批' }],
     ])
   } finally {
     await act(() => root.unmount())
@@ -311,14 +311,14 @@ it('Android 对话通知按本机开关发送，回前台刷新授权状态，�
   }
 })
 
-it('通知面板保存分类，权限恢复后可进行无对话内容的本机测试', async () => {
+it.each([3, 4])('通知面板保存分类，后台连接通知与对话通知独立设置（原生桥 v%s）', async (version) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const initial = useMobilePreferences.getState()
   const previousCallback = window.__qnNativeCallback
   let allowed = false
   const requests = vi.fn()
   vi.stubGlobal('QnNative', {
-    notificationVersion: () => 3,
+    notificationVersion: () => version,
     request(json: string) {
       const { id, method, params } = JSON.parse(json)
       requests(method, params)
@@ -336,11 +336,16 @@ it('通知面板保存分类，权限恢复后可进行无对话内容的本机�
   try {
     await act(() => root.render(<MobileSettings onClose={() => {}} />))
     expect(row('通知类型与测试')).toBeUndefined()
+    if (version >= 4) {
+      await act(() => row('后台连接通知').click())
+      expect(requests).toHaveBeenCalledWith('notifications.settings', { channel: 'connection' })
+      expect(requests).not.toHaveBeenCalledWith('notifications.request', expect.anything())
+    } else expect(row('后台连接通知')).toBeUndefined()
     await act(() => row('是否通知消息').click())
     await act(() => row('通知类型与测试').click())
     expect(row('发送测试通知').disabled).toBe(true)
     await act(() => row('系统通知设置').click())
-    expect(requests.mock.calls.some(([method]) => method === 'notifications.settings')).toBe(true)
+    expect(requests).toHaveBeenCalledWith('notifications.settings', {})
     allowed = true
     await act(() => { window.dispatchEvent(new Event('qn-notification-focus')) })
     expect(row('发送测试通知').disabled).toBe(false)
@@ -349,7 +354,7 @@ it('通知面板保存分类，权限恢复后可进行无对话内容的本机�
     expect(row('任务完成').getAttribute('aria-checked')).toBe('false')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences')!).mutedNotifications).toEqual(['done'])
     await act(() => row('发送测试通知').click())
-    expect(requests).toHaveBeenCalledWith('notifications.show', { category: 'test', body: '这是一条 QingCode 测试通知。' })
+    expect(requests).toHaveBeenCalledWith('notifications.show', { category: 'test', body: '测试成功，你可以收到通知了。' })
     allowed = false
     await act(() => row('发送测试通知').click())
     expect(row('发送测试通知').disabled).toBe(true)

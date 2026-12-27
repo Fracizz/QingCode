@@ -2,7 +2,7 @@ import {
   AGENT_CAPABILITIES, backgroundTaskDetails, backgroundTaskKey, backgroundTaskOutputPreview, backgroundTaskRows, backgroundTaskStatus,
   backgroundTaskTypeLabel, subagentUsageLabel, t, type AgentKind, type BackgroundTaskView, type ItemView,
 } from '@qn/codex-client'
-import { ChevronLeft, ChevronRight, Layers, Square } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { useApp } from '../store'
@@ -19,15 +19,6 @@ export type BackgroundTasksSheetState = {
   /** 当前不能在这里停止时留空，改为提供 onTerminal 入口。 */
   stop?: (task: BackgroundTaskView) => Promise<void>
   onTerminal?: () => void
-}
-
-/** 终端聊天输入框上方的后台任务入口。 */
-export function BackgroundTasksStrip({ count, onOpen }: { count: number; onOpen: () => void }) {
-  return <button type="button" className="qn-run-strip" aria-haspopup="dialog" onClick={onOpen}>
-    <Layers size={16} className="shrink-0 text-qn-accent" aria-hidden />
-    <span className="min-w-0 flex-1">{t('后台任务（{count}）', { count })}</span>
-    <ChevronRight size={15} className="shrink-0 text-qn-muted" aria-hidden />
-  </button>
 }
 
 /** 当前会话里轮次外仍在运行的后台任务。弹层关着时也要保持读取，所以与列表分开。 */

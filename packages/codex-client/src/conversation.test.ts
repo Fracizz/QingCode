@@ -25,7 +25,7 @@ import {
 } from './conversation'
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
 import { pendingSteerItem, steerOutcome } from './steerDelivery'
-import { backgroundWorkLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
+import { subagentProgressLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
 import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn, subscribeToTurnStall, turnStall, turnStallLabel } from './turnDiagnostics'
 import { groupTurns, streamingReplyId } from './turnGroups'
 
@@ -761,36 +761,37 @@ describe('子代理条目', () => {
     })
     state = update(state, 'turn/completed', { threadId: 't1', turn: { id: 'parent-turn', status: 'interrupted' } })
     expect(threadDisplayStatus(state.threads, 't1')).toBe('interrupted')
-    expect(backgroundWorkLabel(state.threads, 't1')).toBeUndefined()
+    expect(subagentProgressLabel(state.threads, 't1')).toBeUndefined()
 
     state = update(state, 'thread/started', { thread: { id: 'child', parentThreadId: 't1', status: { type: 'active' } } })
     state = update(state, 'turn/started', { threadId: 'child', turn: { id: 'child-turn', status: 'inProgress' } })
     expect(threadDisplayStatus(state.threads, 't1')).toBe('running')
-    expect(backgroundWorkLabel(state.threads, 't1')).toBe('子代理仍在处理…')
+    expect(subagentProgressLabel(state.threads, 't1')).toBe('子代理仍在处理…')
     expect(threadOf(state)).toMatchObject({ activity: 'interrupted', activeTurnId: null })
     expect(interruptTurnIdOf(threadOf(state))).toBeNull()
-    expect(backgroundWorkLabel(state.threads, 'unrelated')).toBeUndefined()
+    expect(subagentProgressLabel(state.threads, 'unrelated')).toBeUndefined()
 
     state = update(state, method, { threadId: 'child', turn: { id: 'child-turn', status: 'completed' } })
     expect(threadDisplayStatus(state.threads, 't1')).toBe('interrupted')
-    expect(backgroundWorkLabel(state.threads, 't1')).toBeUndefined()
+    expect(subagentProgressLabel(state.threads, 't1')).toBeUndefined()
   })
 
-  it('Claude 的后台任务快照提供处理提示，pi 仍按自己的轮次同步', () => {
+  it('Claude 后台任务只更新会话状态，不重复显示子会话进度，pi 仍按自己的轮次同步', () => {
     const stopped = applyNotification(emptyState(), note('turn/completed', {
       threadId: 't1', turn: { id: 'turn', status: 'interrupted' },
     }))
     const tasks = (type: string) => applyNotification(stopped, note('qingcode/backgroundTasks/snapshot', {
       threads: [{ threadId: 't1', tasks: [{ id: 'task', type, description: '核对变更' }] }],
     }))
-    expect(backgroundWorkLabel(tasks('local_agent').threads, 't1')).toBe('子代理仍在处理…')
+    expect(subagentProgressLabel(tasks('local_agent').threads, 't1')).toBeUndefined()
     const bash = tasks('local_bash')
-    expect(backgroundWorkLabel(bash.threads, 't1')).toBe('后台任务仍在运行…')
+    expect(threadDisplayStatus(bash.threads, 't1')).toBe('running')
+    expect(subagentProgressLabel(bash.threads, 't1')).toBeUndefined()
     const cleared = applyNotification(bash, note('qingcode/backgroundTasks/updated', { threadId: 't1', tasks: [] }))
-    expect(backgroundWorkLabel(cleared.threads, 't1')).toBeUndefined()
+    expect(threadDisplayStatus(cleared.threads, 't1')).toBe('interrupted')
     const piRun = applyNotification(stopped, note('turn/started', { threadId: 't1', turn: { id: 'next', status: 'inProgress' } }))
     expect(threadDisplayStatus(piRun.threads, 't1')).toBe('running')
-    expect(backgroundWorkLabel(piRun.threads, 't1')).toBeUndefined()
+    expect(subagentProgressLabel(piRun.threads, 't1')).toBeUndefined()
   })
 
   it('区分调用已返回和子代理自己的状态', () => {

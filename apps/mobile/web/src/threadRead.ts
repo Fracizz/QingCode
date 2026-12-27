@@ -3,7 +3,7 @@ import { setTerminalSeen, terminalLinkOf, terminalSeen, useAgentTerminals } from
 import { sessionKey } from './agents'
 import { serverRpc } from './client'
 import { errorCode } from './state'
-import { useApp } from './store'
+import { mobileAlerts, useApp } from './store'
 import { observedFailureAt, threadAttentionFor } from './threadAttention'
 import { toast } from './toast'
 import { patchUnread } from './workspace'
@@ -85,6 +85,13 @@ async function changeUnread(desktopId: string, threads: WorkspaceThread[], unrea
   mark(linked, !unread)
   const saved = new Set([...localOnly, ...await writeUnread(desktopId, shared, unread, clearFailure)])
   mark(linked.filter(({ thread }) => !saved.has(thread)), unread)
+  // 终端本地标记和旧版目标没有已读事件。回写失败时保留原提醒。
+  if (!unread) {
+    for (const { targetId, agent, id: threadId } of saved) mobileAlerts.resultRead({ desktopId, targetId, agent, threadId })
+    for (const { thread, termId } of linked) {
+      if (saved.has(thread)) mobileAlerts.resultRead({ desktopId, targetId: thread.targetId, projectId: thread.projectId, termId })
+    }
+  }
   return threads.filter((thread) => saved.has(thread))
 }
 

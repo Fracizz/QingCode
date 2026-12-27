@@ -1,5 +1,7 @@
-import { execFileSync } from 'node:child_process'
-import { readlinkSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, readlinkSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -40,3 +42,35 @@ it.runIf(process.platform === 'linux' && process.env.QN_SIM_NETWORK_TEST === '1'
   expect(downMs).toBeGreaterThan(400)
   expect(upMs).toBeGreaterThan(downMs * 1.4)
 }, 20_000)
+
+const simulate = fileURLToPath(new URL('../../../scripts/simulate.mjs', import.meta.url))
+
+it('拒绝未知场景，避免误跑默认送达用例', () => {
+  const result = spawnSync(process.execPath, [simulate, 'run', '--scenario', 'unknown'], { encoding: 'utf8' })
+  expect(result.status).toBe(2)
+  expect(result.stdout).toContain('--scenario delivery|mesh')
+})
+
+// 同一批设备连续运行，覆盖重复登录导致上一轮令牌失效的问题。
+it.runIf(process.platform === 'linux' && process.env.QN_SIM_MESH_TEST === '1')('Hub 双桌面互访、手机切换节点和已有 Codex 对话改权限', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qn-mesh-'))
+  try {
+    const report = join(dir, 'result.json')
+    execFileSync(process.execPath, [simulate, 'run', 'codex', '--scenario', 'mesh', '--repeat', '2', '--report', report],
+      { timeout: 150_000, killSignal: 'SIGTERM' })
+    const raw = readFileSync(report, 'utf8')
+    expect(raw).not.toMatch(/privateKey|secret|directToken|Bearer |qingcode:\/\//i)
+    const data = JSON.parse(raw)
+    expect(data).toMatchObject({ ok: true, blocked: 0 })
+    expect(data.tests).toHaveLength(2)
+    for (const [index, test] of data.tests.entries()) {
+      expect(test).toMatchObject({
+        agent: 'codex', round: index + 1, scenario: 'mesh', status: 'passed', nodes: 3, requests: 4,
+        directions: ['A->B', 'B->A', 'phone->server', 'A->server'], phone: ['B', 'A', 'server'],
+        access: { baseline: 'read-only', selection: 'auto', sandbox: 'workspace-write' },
+      })
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}, 160_000)

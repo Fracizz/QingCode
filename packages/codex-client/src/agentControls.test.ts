@@ -8,7 +8,7 @@ import {
   applyBackgroundTaskList, applyNotification, emptyState, failActiveThreads, loadThread, type ConversationState, type ItemView,
 } from './conversation'
 import type { ServerNotification } from './codex-types'
-import { backgroundWorkLabel, sessionDisplayStatus, sessionStatus } from './threadStatus'
+import { sessionDisplayStatus, sessionStatus } from './threadStatus'
 
 const task = { id: 'build', type: 'local_bash', description: '构建' }
 const notify = (state: ConversationState, method: string, params: unknown) =>
@@ -131,12 +131,12 @@ describe('后台任务', () => {
   it('唤醒摘要在两端显示本地时间，重连和刷新结果一致，旧目标没有此字段', async () => {
     const params = { threadId: 't', tasks: [], wakeup: { id: 'wake-1', count: 2, nextAt: Date.now() + 2400_000 } }
     const state = notify(emptyState(), 'qingcode/backgroundTasks/updated', params)
-    const label = backgroundWorkLabel(state.threads, 't')
+    const label = state.threads.t?.backgroundTasks?.[0]?.description
     expect(label).toMatch(/^等待下次唤醒 · 预计 .+/)
     const snapshot = notify(emptyState(), 'qingcode/backgroundTasks/snapshot', { threads: [params] })
-    expect(backgroundWorkLabel(snapshot.threads, 't')).toBe(label)
+    expect(snapshot.threads.t?.backgroundTasks?.[0]?.description).toBe(label)
     expect(await listBackgroundTasks(rpcWith(params).rpc, 't')).toEqual(state.threads.t?.backgroundTasks)
-    expect(backgroundWorkLabel(updated(state, []).threads, 't')).toBeUndefined()
+    expect(updated(state, []).threads.t?.backgroundTasks?.[0]?.description).toBeUndefined()
   })
 
   it('列表回包比期间收到的通知旧时丢弃', () => {

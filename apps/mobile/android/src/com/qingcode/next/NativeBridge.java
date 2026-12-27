@@ -260,7 +260,7 @@ public final class NativeBridge {
 
   @JavascriptInterface
   public int notificationVersion() {
-    return 3;
+    return 4;
   }
 
   @JavascriptInterface
@@ -397,7 +397,11 @@ public final class NativeBridge {
       requestNotifications(true);
       return true;
     }
-    if ("notifications.settings".equals(method)) return openNotificationSettings();
+    if ("notifications.settings".equals(method)) {
+      String channel = "connection".equals(params.optString("channel"))
+        ? DesktopConnectionService.ensureChannel(appContext) : CHAT_CHANNEL;
+      return openNotificationSettings(channel);
+    }
     if ("notifications.allowed".equals(method)) return chatNotificationsAllowed();
     if ("notifications.show".equals(method)) return showChatNotification(params, requireString(params, "body"));
     if ("notifications.pending".equals(method)) return ChatNotificationActivity.take(appContext);
@@ -560,7 +564,8 @@ public final class NativeBridge {
       // 同一批后台提醒共用一条通知，具体内容在应用内逐条展示。
       manager.notify(CHAT_CHANNEL, REMINDER_ID, builder.setOnlyAlertOnce(true).build());
     } else if (address == null) manager.notify(CHAT_CHANNEL, chatNotificationId.incrementAndGet(), builder.build());
-    else manager.notify(ChatNotificationActivity.tag(address), 1, builder.build());
+    // 相同对话沿用同一标签，审批、提问和结果互相替换。角标样式由桌面决定。
+    else manager.notify(ChatNotificationActivity.tag(address), 1, builder.setNumber(1).build());
     return true;
   }
 
@@ -746,17 +751,17 @@ public final class NativeBridge {
       new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri));
   }
 
-  private JSONObject openNotificationSettings() throws Exception {
+  private JSONObject openNotificationSettings(String channelId) throws Exception {
     String name = appContext.getPackageName();
     NotificationManager manager = appContext.getSystemService(NotificationManager.class);
     Intent app = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, name);
     Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + name));
     // 总权限被拒时，单独打开渠道页无法恢复通知。
-    if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(CHAT_CHANNEL) == null) {
+    if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(channelId) == null) {
       return openSystemSettings("系统未提供通知设置", app, details);
     }
     Intent channel = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-      .putExtra(Settings.EXTRA_APP_PACKAGE, name).putExtra(Settings.EXTRA_CHANNEL_ID, CHAT_CHANNEL);
+      .putExtra(Settings.EXTRA_APP_PACKAGE, name).putExtra(Settings.EXTRA_CHANNEL_ID, channelId);
     return openSystemSettings("系统未提供通知设置", channel, app, details);
   }
 
@@ -817,7 +822,7 @@ public final class NativeBridge {
     return clipboardOnUi(() -> {
       ClipboardManager clipboard = (ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
       if (clipboard == null) throw new BridgeException("clipboard", "系统剪贴板不可用");
-      ClipData clip = ClipData.newPlainText("QingCode Next", (String) raw);
+      ClipData clip = ClipData.newPlainText("QingCode", (String) raw);
       PersistableBundle extras = new PersistableBundle();
       extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
       clip.getDescription().setExtras(extras);

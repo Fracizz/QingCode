@@ -86,7 +86,7 @@ function PairScanner({ onResult }: { onResult: (link: string | null) => void }) 
         {ready ? <div className="qn-pair-camera-frame" aria-hidden /> : <div className="m-auto"><Loading text={t('正在打开相机…')} /></div>}
       </div>
       <p className={`mt-3 text-center text-sm ${wrongCode ? 'text-qn-warn' : 'text-qn-muted'}`} role="status">
-        {wrongCode ? t('二维码里没有可用的 QingCode Next 配对链接。') : t('将电脑上的配对二维码放入框内')}
+        {wrongCode ? t('二维码里没有可用的 QingCode 配对链接。') : t('将电脑上的配对二维码放入框内')}
       </p>
     </Dialog>
   )

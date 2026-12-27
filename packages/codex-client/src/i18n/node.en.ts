@@ -3,6 +3,7 @@
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
   '连接日志参数无效': 'Invalid connection log entry',
+  '{count} 个对话未读或待处理': '{count} unread chats or chats needing attention',
   '所选对话不支持重置后继续': 'The selected conversation does not support continuation after reset.',
   '本次限额已变化，请重新查看': 'The usage limit changed. Review the conversation again.',
   '请在目标设置中选择 Claude SDK 对话后再安排发送': 'Select Claude SDK chat in the target settings before scheduling a message.',
@@ -400,13 +401,13 @@ export default {
   '对话历史页超过手机响应上限': 'The chat history page exceeds the mobile response limit',
   '对话历史超过手机响应上限': 'The chat history exceeds the mobile response limit',
   '打开对话已取消或超时': 'Opening the chat was cancelled or timed out',
-  'QingCode Next 手机连接': 'QingCode Next mobile connection',
+  'QingCode 手机连接': 'QingCode mobile connection',
   '未命名电脑': 'Unnamed computer',
-  '在 QingCode Next 手机版「添加连接」中粘贴即可导入：':
-    'Paste into "Add connection" in QingCode Next mobile to import:',
+  '在 QingCode 手机版「添加连接」中粘贴即可导入：':
+    'Paste into "Add connection" in QingCode mobile to import:',
   // 复制给手机的整段连接信息，对应 backend/mobile/link.ts 的多行拼接。
-  'QingCode Next 手机连接\n电脑：{name}\n地址：{address}\n在 QingCode Next 手机版「添加连接」中粘贴即可导入：\n{link}':
-    'QingCode Next mobile connection\nComputer: {name}\nAddress: {address}\nPaste into "Add connection" in QingCode Next mobile to import:\n{link}',
+  'QingCode 手机连接\n电脑：{name}\n地址：{address}\n在 QingCode 手机版「添加连接」中粘贴即可导入：\n{link}':
+    'QingCode mobile connection\nComputer: {name}\nAddress: {address}\nPaste into "Add connection" in QingCode mobile to import:\n{link}',
   '手机': 'Phone',
   '连接信息太长，请使用复制导入': 'The connection info is too long for a QR code. Copy and import it instead',
   '缺少项目或目标': 'Missing project or target',
@@ -455,7 +456,7 @@ export default {
   '显示主窗口': 'Show main window',
   '重启': 'Restart',
   '退出': 'Quit',
-  'QingCode Next 仍在后台运行': 'QingCode Next is still running in the background',
+  'QingCode 仍在后台运行': 'QingCode is still running in the background',
   '可从托盘菜单打开、重启或退出。': 'Open, restart, or quit from the tray menu.',
 
   // qn-server 命令行与 daemon
@@ -990,8 +991,8 @@ export default {
   '请选择配置文件': 'Select a configuration file',
   '配置文件不能超过 32 MB': 'The configuration file must not exceed 32 MB',
   '配置文件超过 32 MB，请取消选择用量报表后重试': 'The configuration file exceeds 32 MB. Deselect usage reports and try again',
-  '这不是 QingCode Next 配置文件': 'This is not a QingCode Next configuration file',
-  '配置文件来自其他版本，请升级 QingCode Next 后重试': 'The configuration file comes from another version. Upgrade QingCode Next and try again',
+  '这不是 QingCode 配置文件': 'This is not a QingCode configuration file',
+  '配置文件来自其他版本，请升级 QingCode 后重试': 'The configuration file comes from another version. Upgrade QingCode and try again',
   '加密口令至少 8 个字符': 'The encryption passphrase must be at least 8 characters',
   '加密口令不正确，或文件中的连接已被修改': 'The encryption passphrase is incorrect, or the connections in the file were modified',
   '请至少选择一项要导出的内容': 'Select at least one item to export',

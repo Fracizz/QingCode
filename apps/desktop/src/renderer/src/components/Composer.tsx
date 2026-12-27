@@ -9,6 +9,7 @@ import { agentPlaceholder, sessionKey } from '../lib/agents'
 import { imagePlaceholder, type Attachment } from '../lib/attachments'
 import { useSetting } from '../features/settings/settingsStore'
 import { AccessModePicker } from '../features/access/AccessModePicker'
+import { ProjectTrustButton } from '../features/access/ProjectTrustButton'
 import { accessKey, getAccessSelection, planReturnSelection, type AccessAddress } from '../features/access/accessModel'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { MentionMenu } from '../features/composer'
@@ -18,6 +19,7 @@ import { ComposerShortcutBar } from '../features/composer/ComposerShortcutBar'
 import type { ComposerShortcut } from '../features/composer/shortcuts'
 import { openFile } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
+import { threadCwd } from '../store/codexState'
 import { useUi } from '../store/ui'
 import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
@@ -175,7 +177,11 @@ export function Composer({
   const planReturn = useCodex((s) => accessMode === 'plan' && accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
   const inheritedMode = resolveAccessMode(agent, useSetting((settings) => settings.general.globalAccessModes))
   const setAccessMode = useCodex((s) => s.setAccessMode)
-  const untrusted = useCwdUntrusted(targetId, root)
+  const conversationCwd = useCodex((s) => targetId && threadId ? threadCwd(s, targetId, agent, threadId) : null)
+  const rootUntrusted = useCwdUntrusted(targetId, root)
+  const conversationUntrusted = useCwdUntrusted(targetId, conversationCwd)
+  const untrustedCwd = rootUntrusted ? root : conversationUntrusted ? conversationCwd : null
+  const accessDisabled = Boolean(disabled || sending || compactionStarting)
   const accessSupported = useCodex((s) => Boolean(targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.accessModes))
   const sendingPending = useCodex((s) => Boolean(targetId && threadId && s.pendingSends[pendingSendKey({ targetId, agent, threadId })]?.[0]?.sending))
   const footerRef = useRef<HTMLDivElement>(null)
@@ -489,7 +495,7 @@ export function Composer({
             {/* 按控件实际宽度决定发送按钮是否换行，避免模型选择器被挤到只剩几个字。 */}
             <div className="flex min-w-0 grow items-center gap-1.5 empty:hidden">
               {leading}
-              {inPlanMode && (terminalScope || (accessAddress && !untrusted && !noApprovals)) && (
+              {inPlanMode && (terminalScope || (accessAddress && !untrustedCwd && !noApprovals)) && (
                 // 窄终端窗保留权限菜单的计划图标，给模型名留出空间。
                 <span role="status" className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 text-ui-sm text-qn-text',
                   terminalScope ? 'pr-2.5 @max-[28rem]:sr-only' : 'pr-1')}>
@@ -507,20 +513,22 @@ export function Composer({
                   </button>}
                 </span>
               )}
-              {accessAddress && !noApprovals && (
+              {accessAddress && !noApprovals && (untrustedCwd ? (
+                <ProjectTrustButton key={accessKey(accessAddress)} targetId={accessAddress.targetId}
+                  cwd={untrustedCwd} disabled={accessDisabled} />
+              ) : (
                 <AccessModePicker
                   key={`${accessKey(accessAddress)}:${threadId === null ? draftRevision : ''}`}
                   agent={agent}
                   mode={accessMode}
                   inheritedMode={inheritedMode}
                   supported={accessSupported}
-                  lockedReason={untrusted ? t('项目未信任') : undefined}
                   // 运行中也可修改：访问模式在每轮 turn/start 时读取，当前这一轮不受影响。
-                  disabled={Boolean(disabled || sending || compactionStarting)}
+                  disabled={accessDisabled}
                   deferred={running || sendingPending}
                   onChange={changeAccess}
                 />
-              )}
+              ))}
               {model}
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1">

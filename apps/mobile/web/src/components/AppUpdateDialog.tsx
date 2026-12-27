@@ -182,7 +182,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const message = error ?? (downloadError ? friendlyError({ message: downloadError }, t('下载或校验更新失败，请重试。')) : undefined)
 
   return (
-    <Dialog title={version ? t('QingCode Next {version} 可更新', { version }) : t('软件更新')}
+    <Dialog title={version ? t('QingCode {version} 可更新', { version }) : t('软件更新')}
       className="qn-app-update" onClose={() => setOpen(false)}>
       <div className="qn-app-update-body qn-scroll space-y-3">
         {offer && offer.version === version && <>

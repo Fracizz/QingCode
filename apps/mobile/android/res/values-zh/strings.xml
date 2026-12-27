@@ -1,7 +1,7 @@
 <resources>
     <string name="chat_notification_channel">对话通知</string>
-    <string name="desktop_connection_channel">电脑连接</string>
-    <string name="desktop_connection_title">QingCode 已开启后台连接</string>
+    <string name="desktop_connection_channel">后台连接通知</string>
+    <string name="desktop_connection_return">回到 QingCode</string>
     <string name="install_confirm_unavailable">无法打开系统安装确认，请回到应用重试</string>
     <string name="install_rejected">Android 拒绝安装此更新</string>
     <string name="download_channel">文件下载</string>
@@ -17,7 +17,9 @@
     <string name="chat_allow">允许</string>
     <string name="chat_deny">拒绝</string>
     <string name="chat_reply">回复</string>
-    <string name="chat_activity">运行中 %1$d · 待处理 %2$d</string>
+    <string name="chat_running">%1$d 个对话正在进行</string>
+    <string name="chat_pending">%2$d 个对话等你处理</string>
+    <string name="chat_activity">%2$d 个对话等你处理，另有 %1$d 个正在进行</string>
     <string name="preview_back">后退</string>
     <string name="preview_reload">刷新</string>
     <string name="preview_close">关闭</string>

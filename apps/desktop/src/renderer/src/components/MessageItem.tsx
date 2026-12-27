@@ -1,5 +1,5 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
-import { ChartNoAxesGantt, ChevronRight, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
+import { ChartNoAxesGantt, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
 import { outputSpeedLabel, type TokenSpeed } from '@qn/codex-client'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -49,10 +49,8 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFo
   )
 }
 
-export function TurnProgress({ activity, backgroundLabel, onBackground, waitDeadline, stalled, command, since }: {
-  activity?: ThreadActivity; backgroundLabel?: string; waitDeadline?: number; stalled?: string | null
-  /** 打开后台任务详情，只在显示 backgroundLabel 时可点。 */
-  onBackground?: () => void
+export function TurnProgress({ activity, subagentLabel, waitDeadline, stalled, command, since }: {
+  activity?: ThreadActivity; subagentLabel?: string; waitDeadline?: number; stalled?: string | null
   /** 正在运行的命令，压成一行。 */
   command?: string
   /** 本轮开始的时间。 */
@@ -61,7 +59,7 @@ export function TurnProgress({ activity, backgroundLabel, onBackground, waitDead
   const subscribe = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
   const waiting = useSyncExternalStore(subscribe, () => quietTurnLabel(waitDeadline))
   const paused = activity === 'input' || activity === 'pending'
-  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? backgroundLabel
+  const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? subagentLabel
   const runningCommand = message === undefined ? command : undefined
   return (
     <div className="qn-message-activity @container flex min-w-0 items-start gap-2 text-ui leading-6 text-qn-muted">
@@ -70,9 +68,6 @@ export function TurnProgress({ activity, backgroundLabel, onBackground, waitDead
       <span role="status" className={runningCommand ? 'shrink-0' : 'min-w-0 whitespace-pre-wrap wrap-anywhere'}>
         {runningCommand ? t('正在运行') : translateMessage(message ?? t('正在处理…'))}
       </span>
-      {onBackground && message !== undefined && message === backgroundLabel && <button type="button"
-        className="qn-button-subtle qn-button-quiet qn-button-xs -ml-1 inline-flex shrink-0 items-center gap-0.5 text-qn-muted"
-        onClick={onBackground}>{t('查看任务')}<ChevronRight size={12} aria-hidden /></button>}
       {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
         data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
       {since !== undefined && !paused && <TurnElapsed since={since} />}

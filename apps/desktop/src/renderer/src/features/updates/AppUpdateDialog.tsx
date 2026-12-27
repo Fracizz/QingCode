@@ -143,7 +143,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   return (
     <Modal
       icon={<Logo size={40} />}
-      title={update ? t('QingCode Next {version} 可更新', { version: update.version }) : t('软件更新')}
+      title={update ? t('QingCode {version} 可更新', { version: update.version }) : t('软件更新')}
       description={[
         currentVersion && t('当前版本 {version}', { version: currentVersion }),
         selected?.size && t('安装包 {size}', { size: formatBytes(selected.size) }),

@@ -293,9 +293,9 @@ describe('config.describe', () => {
   })
 
   it.each([
-    ['不是 JSON', 'hello', '这不是 QingCode Next 配置文件'],
-    ['其他 JSON', '{"a":1}', '这不是 QingCode Next 配置文件'],
-    ['更高版本', '{"format":"qingcode-next-config","version":2}', '配置文件来自其他版本，请升级 QingCode Next 后重试'],
+    ['不是 JSON', 'hello', '这不是 QingCode 配置文件'],
+    ['其他 JSON', '{"a":1}', '这不是 QingCode 配置文件'],
+    ['更高版本', '{"format":"qingcode-next-config","version":2}', '配置文件来自其他版本，请升级 QingCode 后重试'],
   ])('%s：给出明确错误', async (_name, text, message) => {
     backendConfig.userData = destination
     await expect(createRouter().invoke('config.describe', { text })).rejects.toThrow(message)

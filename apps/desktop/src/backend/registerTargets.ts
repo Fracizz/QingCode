@@ -81,7 +81,7 @@ function connectFailed(err: unknown): RouterError {
 
 /** 直连授权名用本机名，便于在远端 `direct status` 里辨认和撤销。 */
 function grantName(): string {
-  return `QingCode Next @ ${hostname()}`.slice(0, 80)
+  return `QingCode @ ${hostname()}`.slice(0, 80)
 }
 
 export function registerTargetMethods(

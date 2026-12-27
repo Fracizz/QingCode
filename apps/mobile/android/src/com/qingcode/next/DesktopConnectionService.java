@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.os.Build;
 import android.os.IBinder;
 
 import org.json.JSONObject;
@@ -54,7 +55,7 @@ public final class DesktopConnectionService extends Service {
       runningCount = running;
       pendingCount = pending;
       destination = address;
-      if (active != null) active.showNotification();
+      if (background && active != null) active.showNotification();
     }
   }
   private static boolean background;
@@ -115,21 +116,18 @@ public final class DesktopConnectionService extends Service {
   static void setBackground(boolean value) {
     synchronized (LOCK) {
       background = value;
-      if (active == null) return;
-      if (value) active.schedule(1);
-      else active.reset();
+      if (!value && active != null) {
+        active.reset();
+        active.stopSelf();
+        active = null;
+      }
     }
   }
 
   @Override public void onCreate() {
     super.onCreate();
-    showNotification();
+    ensureChannel(this);
     connectivity = getSystemService(ConnectivityManager.class);
-    synchronized (LOCK) {
-      active = this;
-      routeAvailable = connectivity == null || connectivity.getActiveNetwork() != null;
-      schedule(1);
-    }
     if (connectivity != null) {
       networkCallback = new ConnectivityManager.NetworkCallback() {
         @Override public void onAvailable(Network network) { updateRoute(true); }
@@ -216,39 +214,55 @@ public final class DesktopConnectionService extends Service {
   /** 切换语言后更新系统设置里可见的渠道名；渠道尚未创建时不提前创建。 */
   static void renameChannel(Context context) {
     NotificationManager notifications = context.getSystemService(NotificationManager.class);
-    if (notifications.getNotificationChannel(CHANNEL) != null) createChannel(context, notifications);
-  }
-
-  private static void createChannel(Context context, NotificationManager notifications) {
-    // 同一 id 重复创建只会更新名称，用户调整过的通知设置保持不变。
-    notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
-      NativeLocale.string(context, R.string.desktop_connection_channel), NotificationManager.IMPORTANCE_LOW));
-  }
-
-  private void showNotification() {
-    createChannel(this, getSystemService(NotificationManager.class));
-    PendingIntent openApp;
-    String title;
+    if (notifications.getNotificationChannel(CHANNEL) != null) ensureChannel(context);
     synchronized (LOCK) {
-      openApp = ChatNotificationActivity.open(this, destination);
-      title = runningCount + pendingCount > 0
-        ? String.format(NativeLocale.string(this, R.string.chat_activity), runningCount, pendingCount)
-        : NativeLocale.string(this, R.string.desktop_connection_title);
+      if (background && active != null) active.showNotification();
     }
-    Notification notification = new Notification.Builder(this, CHANNEL)
+  }
+
+  static String ensureChannel(Context context) {
+    NotificationManager notifications = context.getSystemService(NotificationManager.class);
+    // 同一 id 重复创建只会更新名称，用户调整过的通知设置保持不变。
+    NotificationChannel channel = new NotificationChannel(CHANNEL,
+      NativeLocale.string(context, R.string.desktop_connection_channel), NotificationManager.IMPORTANCE_LOW);
+    // 常驻摘要里的待处理对话已有各自的通知，不能再占一个角标。
+    channel.setShowBadge(false);
+    notifications.createNotificationChannel(channel);
+    return CHANNEL;
+  }
+
+  // 调用方持有 LOCK，确保标题和点按去向属于同一次更新。
+  private void showNotification() {
+    int title = pendingCount > 0
+      ? (runningCount > 0 ? R.string.chat_activity : R.string.chat_pending)
+      : (runningCount > 0 ? R.string.chat_running : R.string.desktop_connection_return);
+    PendingIntent openApp = ChatNotificationActivity.open(this, destination);
+    Notification.Builder builder = new Notification.Builder(this, CHANNEL)
       .setSmallIcon(R.drawable.ic_connection_notification)
-      .setContentTitle(title)
+      .setContentTitle(String.format(NativeLocale.string(this, title), runningCount, pendingCount))
       .setOnlyAlertOnce(true)
       .setContentIntent(openApp)
       .setOngoing(true)
-      .setShowWhen(false)
-      .build();
-    startForeground(1, notification);
+      .setShowWhen(false);
+    // 短暂切换应用、打开系统弹窗时，尽量避免空闲通知闪现。
+    if (Build.VERSION.SDK_INT >= 31 && runningCount == 0 && pendingCount == 0) {
+      builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED);
+    }
+    startForeground(1, builder.build());
   }
 
   @Override public int onStartCommand(Intent intent, int flags, int startId) {
-    // 运行中切换语言时 Activity 会再次启动本服务，借此刷新通知文字。
-    showNotification();
+    synchronized (LOCK) {
+      // 快速切回时 onResume 可能先到。先履行前台服务的启动约定，再结束这次启动。
+      showNotification();
+      if (!background) {
+        stopSelf(startId);
+        return START_NOT_STICKY;
+      }
+      active = this;
+      routeAvailable = connectivity == null || connectivity.getActiveNetwork() != null;
+      schedule(1);
+    }
     return START_NOT_STICKY;
   }
 

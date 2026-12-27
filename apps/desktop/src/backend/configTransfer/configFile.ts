@@ -124,10 +124,10 @@ export function parseConfigFile(source: string): ParsedConfig {
     // 统一由下面的格式错误提示，避免把文件内容带进错误消息。
   }
   if (!isRecord(raw) || raw.format !== CONFIG_FORMAT) {
-    throw new RouterError('invalid_params', '这不是 QingCode Next 配置文件')
+    throw new RouterError('invalid_params', '这不是 QingCode 配置文件')
   }
   if (raw.version !== CONFIG_VERSION) {
-    throw new RouterError('invalid_params', '配置文件来自其他版本，请升级 QingCode Next 后重试')
+    throw new RouterError('invalid_params', '配置文件来自其他版本，请升级 QingCode 后重试')
   }
   const connections = isRecord(raw.connections) ? raw.connections : undefined
   const projects = Array.isArray(raw.projects) ? normalizeProjects(raw.projects) : undefined

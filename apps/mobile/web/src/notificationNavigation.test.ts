@@ -115,7 +115,7 @@ it('对话已删除，回到工作台并说明', async () => {
   })
   taps.push({ address, revision: '', operation: 'open' })
   dispose = startNotificationNavigation()
-  await vi.waitFor(() => expect(useToasts.getState().items.some((item) => item.message === '通知对应的对话已不可用')).toBe(true))
+  await vi.waitFor(() => expect(useToasts.getState().items.some((item) => item.message === '暂时打不开这条对话')).toBe(true))
   expect(useApp.getState().page).toBe('workspace')
   expect(useApp.getState().missingThread).toBeNull()
 })

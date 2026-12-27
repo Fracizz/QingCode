@@ -12,6 +12,7 @@ import { activeConnection, displayedAccessMode, isCachedAddress, selectedAccessM
 import { closeTerminalLaunch, focusTerminal } from './terminalLaunch'
 import { toast } from './toast'
 import type { AgentKind, Connection } from './types'
+import { parseUnreadChange } from './unread'
 import { closeTopSheet, useWorkspace, workspaceProject } from './workspace'
 
 function validTap(tap: unknown): tap is AlertTap {
@@ -79,7 +80,7 @@ function unavailable() {
   state.cancelPendingNavigation()
   useApp.setState({ page: state.activeId ? 'workspace' : 'connections', selectedThreadId: null,
     selectedLocalDraftId: null, cachedConversation: null, missingThread: null, viewer: null })
-  toast(t('通知对应的对话已不可用'), { tone: 'warn' })
+  toast(t('暂时打不开这条对话'), { tone: 'warn' })
 }
 
 /** 收到通知时先核对当前配对。重连或切换电脑可以恢复去向，但不在恢复后代交旧操作。 */
@@ -126,7 +127,7 @@ async function openNotification(tap: AlertTap, action: Action, current: () => bo
   }
   mobileAlerts.opened(address)
   if (tap.operation !== 'open' && !await respond(tap, action, valid).catch(() => false)) {
-    toast(t('未能确认通知操作，请在对话中查看'), { tone: 'warn' })
+    toast(t('还不确定操作是否成功，请在对话里看一下'), { tone: 'warn' })
   }
 }
 
@@ -238,7 +239,12 @@ export function startNotificationNavigation() {
     if (!now.chatNotifications) mobileAlerts.reset()
     syncTargets(useApp.getState())
   })
-  const restart = onServerEvt((desktopId, targetId, name) => {
+  const restart = onServerEvt((desktopId, targetId, name, payload) => {
+    if (name === 'thread.unread') {
+      const change = parseUnreadChange(payload)
+      if (change && !change.unread) mobileAlerts.resultRead({ desktopId, targetId, agent: change.agent, threadId: change.threadId })
+      return
+    }
     if (name !== 'server.restarted' && name !== 'codex.exited') return
     mobileAlerts.disconnect(desktopId, targetId)
     scopes.delete(targetId)

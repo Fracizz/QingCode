@@ -41,7 +41,8 @@ import type { Project } from '../types'
 import { hasWorkspaceTitle } from '../workspace'
 import { TranscriptRows } from './ChatTranscript'
 import { canPreviewMessageImage } from './MessageMarkdown'
-import { BackgroundTasksSheet, BackgroundTasksStrip } from './BackgroundTasks'
+import { BackgroundTasksSheet } from './BackgroundTasks'
+import { TerminalTasksDock } from './StatusDock'
 import { ApprovalDock } from './PendingApprovals'
 import { RunStrip } from './RunStrip'
 import { TurnSummary } from './TurnSummary'
@@ -500,7 +501,9 @@ export function TerminalChat({
       reading={<ChatReadingArea searchKey={searchAddress(desktopId, targetId, info.agent?.kind, sessionId)} openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
         cursor={state?.historyBefore} hasEarlier={hasEarlier && !filling} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
         label={t('终端聊天')} onQuote={quote}
-        empty={empty}>
+        empty={empty && !background}
+        status={<TerminalTasksDock key={`dock:${sessionId}`} scrollRef={scrollRef} count={background?.tasks.length ?? 0}
+          open={tasksOpen} onOpen={() => setTasksOpen(true)} />}>
         <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
           lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} onReply={(text) => {
             addAnnotation(text, '')
@@ -526,7 +529,6 @@ export function TerminalChat({
       </ChatReadingArea>}
       status={<>
         {progress && <RunStrip text={progress} />}
-        {background && !blocked && <BackgroundTasksStrip count={background.tasks.length} onOpen={() => setTasksOpen(true)} />}
         {visible && tasksOpen && <BackgroundTasksSheet onClose={() => setTasksOpen(false)} state={{
           tasks: background?.tasks ?? [], items, agent: 'claude', ready,
           stopping: new Set(background?.tasks.filter((task) => background.stopping(task)).map(backgroundTaskKey)),

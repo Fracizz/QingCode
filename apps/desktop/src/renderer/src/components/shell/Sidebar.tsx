@@ -19,7 +19,6 @@ import { threadListFor, useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { mixedProjectsOf, projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
 import { hasUnseenSshFailure, sidebarTargets, useTargets } from '../../store/targets'
-import { startThreadAttention } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
 import { Collapse } from '../Collapse'
 import { LegacyBanner } from '../LegacyImport'
@@ -119,8 +118,6 @@ export function Sidebar({
   if (sshConnectionFailed) connectionsLabel.push(t('连接失败'))
   if (serverUpdatePending) connectionsLabel.push(t('Server 待更新'))
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
-  // 会话行的待处理角标从各连接同步。
-  useEffect(startThreadAttention, [])
   const listRef = useRef<HTMLDivElement>(null)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const setTargetCollapsed = (id: string, isCollapsed: boolean) =>

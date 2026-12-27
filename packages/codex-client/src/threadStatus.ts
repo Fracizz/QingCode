@@ -69,15 +69,9 @@ function hasActiveSubagent(threads: SessionThreads | undefined, threadId: string
   return parents.has(threadId)
 }
 
-export function backgroundWorkLabel(threads: SessionThreads | undefined, threadId: string | null): string | undefined {
-  if (!threadId) return undefined
-  const tasks = threads?.[threadId]?.backgroundTasks
-  if (tasks?.some(({ type }) => type === 'local_agent' || type === 'remote_agent') || hasActiveSubagent(threads, threadId)) {
-    return t('子代理仍在处理…')
-  }
-  const wakeup = tasks?.find(({ type }) => type === 'claude_wakeup')
-  if (wakeup) return wakeup.description
-  if (tasks?.length) return t('后台任务仍在运行…')
+/** 后台任务统一在右上角查看，消息区只提示仍在运行的独立子会话。 */
+export function subagentProgressLabel(threads: SessionThreads | undefined, threadId: string | null): string | undefined {
+  if (threadId && hasActiveSubagent(threads, threadId)) return t('子代理仍在处理…')
 }
 
 export function sessionStatus(

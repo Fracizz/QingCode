@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { desktop, phone, wait } from './clients.mjs'
 
-const apiPaths = { codex: '/v1/responses', claude: '/v1/messages', pi: '/v1/chat/completions' }
+export const apiPaths = { codex: '/v1/responses', claude: '/v1/messages', pi: '/v1/chat/completions' }
 
-function validate(messages, threadId, turnId, expected) {
+export function validate(messages, threadId, turnId, expected) {
   const related = messages.filter((msg) => msg.params?.threadId === threadId)
   const completed = related.filter((msg) => msg.method === 'turn/completed')
   assert.equal(completed.length, 1, 'completion count')

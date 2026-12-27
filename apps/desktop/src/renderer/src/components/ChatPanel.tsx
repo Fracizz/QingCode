@@ -7,7 +7,7 @@ import { ChatFind } from './ChatFind'
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, backgroundWorkLabel, collectSubagents, DRAFT_THREAD_ID,
+import { AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, collectSubagents, DRAFT_THREAD_ID,
   currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, runningCommand, sessionAccessOptions, t,
   canSendAfterInterruption, messageRevisionModes, messageRevisionNote, preferredTerminalView, turnOpeningMessages, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
 import { useReply } from './ReplyDraft'
@@ -44,7 +44,7 @@ import { AnnotationBar } from './AnnotationBar'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
-import { BackgroundTasksPanel, useBackgroundTasks, viewBackgroundTask } from './BackgroundTasksPanel'
+import { useBackgroundTasks } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
 import { LoadingIcon } from './LoadingIcon'
 import { ChatServiceButton } from './LocalServiceButton'
@@ -202,8 +202,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const compactionStarting = useCodex((s) => !!(chatKey && s.compacting[chatKey]))
   const compactionQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.some((item) => item.compact)))
   const view = useVisibleChatState(chatKey, visible, (s) => sessionId ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
-  const backgroundLabel = useVisibleChatState(chatKey, visible, (s) =>
-    backgroundWorkLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, currentThreadId))
+  const subagentLabel = useVisibleChatState(chatKey, visible, (s) =>
+    subagentProgressLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, currentThreadId))
   const preview = sendingMessage?.preview
   const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? noItems), preview] : view?.items ?? noItems, [preview, view?.items])
   const revisionCaps = AGENT_CAPABILITIES[currentAgent]
@@ -254,9 +254,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
   const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
     && (running ? stalled !== null || waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
-      : backgroundLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
+      : subagentLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
-  const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !interrupted
+  const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !backgroundTasks && !interrupted
   const removePendingSend = useCodex((s) => s.removePendingSend)
   const questionQueue = useCodex((s) => chatKey ? s.pendingSends[chatKey] : undefined)
   const reported = useAttention((snapshot) => messageChat ? snapshot[messageChat.targetId]
@@ -367,7 +367,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
     <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} delivery={delivery} attention={approvalAttention(approvals)}
       cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry}
-      partial={!!view?.historyCursor} subagents={launcher} backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
+      partial={!!view?.historyCursor} subagents={launcher} backgroundTasks={backgroundTasks} />
   )
   const commands = useChatCommands({
     draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId, view, items,
@@ -430,6 +430,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           if (browserPreview) closeBrowserPreview()
           openSideChat(sideChatExcerpt(items, { agent: currentAgent, text, itemId }))
         } : undefined}
+        floatingTasks={showDeliveryCard ? null : backgroundTasks}
         overlay={showDeliveryCard && (subagents
           ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
           : renderDeliveryCard())}>
@@ -459,7 +460,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           <ChatHistoryWindow history={history} disabled={confirmingCurrentThread} latest={<>
             {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              backgroundLabel={running ? undefined : backgroundLabel} onBackground={viewBackgroundTask(backgroundTasks, showDeliveryCard)} waitDeadline={waitDeadline} stalled={stalled}
+              subagentLabel={running ? undefined : subagentLabel} waitDeadline={waitDeadline} stalled={stalled}
               command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} questionRecord={questions.request} anchored />}
@@ -602,9 +603,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
               ? { ...project, targetName: targets.find(({ id }) => id === currentTargetId)?.name ?? '' } : undefined}
             draft={stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={accessMode} contentWidthClassName={contentWidthClassName} />}
         <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
-        {!showDeliveryCard && backgroundTasks && (
-          <BackgroundTasksPanel state={backgroundTasks} contentWidthClassName={contentWidthClassName} />
-        )}
         <SendQueue
           key={chatKey}
           targetId={currentTargetId}

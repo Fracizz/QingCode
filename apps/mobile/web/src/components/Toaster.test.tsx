@@ -59,7 +59,7 @@ it('Agent 主动提醒在前台只展示一次，后台返回后逐条查看，A
       receive('断线消息')
     })
     expect(host.textContent).toBe('')
-    expect(calls).toEqual([{ method: 'notifications.show', params: { body: 'Agent 发来一条提醒，请打开应用查看', category: 'reminder' } }])
+    expect(calls).toEqual([{ method: 'notifications.show', params: { body: '你有一条新提醒', category: 'reminder' } }])
     await act(() => useApp.setState({ foregroundSince: Date.now(), eventsConnected: true }))
     expect(calls.at(-1)).toEqual({ method: 'notifications.cancel', params: { category: 'reminder' } })
     expect(host.textContent).toContain('后台消息 <img>')

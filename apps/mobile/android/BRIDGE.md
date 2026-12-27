@@ -47,9 +47,11 @@
 
 ## 对话通知
 
-原生桥提供同步的 `window.QnNative.notificationVersion()` 并返回 3。版本 2 支持对话定位和按地址撤下通知。没有此方法时，对话通知仅发送正文。Android 通知和常驻任务摘要受手机对话通知开关控制。网页浏览器的 Web Push 沿用单独的配置。
+Android 桌面角标由系统管理。带地址的通知按原标签更新，每条设置 `setNumber(1)`。收到已读事件或手机成功标为已读时，仅撤下对应的完成和失败通知。后台连接与下载渠道创建时设置 `setShowBadge(false)`，不覆盖已有的系统偏好。桌面可能显示数字或圆点，实际显示还受通知权限、渠道和桌面设置影响。
 
-- `qn notify` 走已连接电脑的 `server.evt` 中的 `ui.notify`，不回放。应用内以纯文本展示标题与正文，后台在页面内存保留最近 32 条，回来后逐条查看。后台开启对话通知及「Agent 主动提醒」时调用 `notifications.show {body,category:'reminder'}`，正文固定为「Agent 发来一条提醒，请打开应用查看」或对应译文，没有标题、去向和操作。版本 3 在后台只保留一条此类通知，更新时不重复响铃，回前台撤下。手机网页不为此事件发送 Web Push。
+原生桥提供同步的 `window.QnNative.notificationVersion()` 并返回 4。版本 4 支持单独打开后台连接通知设置。版本 2 支持对话定位和按地址撤下通知。没有此方法时，对话通知仅发送正文。Android 通知和常驻任务摘要受手机对话通知开关控制。网页浏览器的 Web Push 沿用单独的配置。
+
+- `qn notify` 走已连接电脑的 `server.evt` 中的 `ui.notify`，不回放。应用内以纯文本展示标题与正文，后台在页面内存保留最近 32 条，回来后逐条查看。后台开启对话通知及「Agent 主动提醒」时调用 `notifications.show {body,category:'reminder'}`，正文固定为「你有一条新提醒」或对应译文，没有标题、去向和操作。版本 3 在后台只保留一条此类通知，更新时不重复响铃，回前台撤下。手机网页不为此事件发送 Web Push。
 - 手机本机保存静音分类。审批、登录及其他待处理事项为 `action`，待回答为 `question`，失败为 `failed`，完成为 `done`，Agent 主动提醒为 `reminder`。默认全部允许，仍需开启总开关。静音只过滤系统提醒，保留应用内消息和常驻摘要。静音时撤下对应通知并废弃旧快捷操作，重新开启时不补发。
 - `address` 为 `{desktopId,targetId,agent,threadId}`。终端使用 `{desktopId,targetId,projectId,termId,agent?,threadId?}`，只接回原终端，不从通知创建新进程。锁屏只显示固定提示和 Agent 名。路由存在应用内部的显式 Intent 中，系统通知使用不含原始标识的稳定标签。
 - `revision` 是每条提醒新分配的随机编号。原生层不持有请求内容。Android 12 起，`buttons` 为 `approval` 时提供允许和拒绝，为 `reply` 时使用 RemoteInput。按钮需要系统解锁。更早的版本只提供打开。只有非导出的 `ChatNotificationActivity` 接收操作，导出的主 Activity 不接收通知参数。
@@ -88,15 +90,15 @@
 | `account.reset` | `{}` | `{ok:true}`；删除本机账户密钥 |
 | `background.get` | `{}` | 本机后台保持连接开关，默认 `true` |
 | `background.set` | `{enabled}` | 保存并返回开关值 |
-| `background.connection` | `{active}` | 同步当前是否有选中的电脑，返回 `active`。开关开启且有电脑时，由前台 Activity 启动连接服务。 |
+| `background.connection` | `{active}` | 同步当前是否有选中的电脑，返回 `active`。开关开启且有电脑时，Activity 在 onPause 启动连接服务，onResume 停止服务并撤下常驻通知。 |
 | `battery.status` | `{}` | `{ignoring}`：本应用是否已在系统电池优化白名单中 |
 | `battery.request` | `{}` | 在前台依次尝试打开电池优化豁免页、电池优化列表页、应用详情页，返回 `{opened:true}`；都不可用时报 `unsupported` |
 | `notifications.request` | `{}` | 主动启用对话通知时请求 Android 13 及以上的通知权限，返回 `true` 表示已处理请求。 |
 | `notifications.allowed` | `{}` | 返回系统和对话通知渠道是否允许通知，授权弹窗或系统设置返回后重新读取。 |
-| `notifications.settings` | `{}` | 版本 3 在前台打开对话通知渠道设置。总权限关闭或渠道尚未创建时打开应用通知设置，系统不支持时回退到应用详情页。 |
+| `notifications.settings` | `{channel?: "connection"}` | 版本 3 起默认打开对话通知设置。版本 4 可指定 `connection` 打开独立的后台连接通知设置，首次访问会创建该渠道。总权限关闭、渠道不存在或无法直达时回退到应用通知设置或应用详情页。 |
 | `notifications.show` | `{body,category?,address?,revision?,buttons?}` | 发送本机对话状态通知，正文限 160 字符。同一地址替换上一条。版本 3 记录分类，`test` 为无去向、无操作的本机测试，重复测试只保留一条，60 秒后自动撤下。仅传正文时保持旧行为。 |
 | `notifications.cancel` | `{address}`、`{category}` 或 `{all:true}` | 按地址、分类（版本 3）或全部撤下对话通知。不影响连接、下载和更新通知。 |
-| `notifications.activity` | `{running,pending,address?}` | 连接服务常驻通知显示运行中与待处理的对话数量，优先打开一条待处理对话。两者为零时恢复连接文案。 |
+| `notifications.activity` | `{running,pending,address?}` | 连接服务常驻通知显示运行中与待处理的对话数量，优先打开一条待处理对话。只显示非零项，空闲时仅显示「回到 QingCode」。系统中隐藏后台连接通知也会隐藏数量摘要，不影响对话通知。 |
 | `notifications.pending` | `{}` | 已解锁时取出下一次通知点按，返回 `{address,revision,operation,text?}`。无去向或未解锁时返回 `null`。 |
 | `screen.get` | `{}` | 本机屏幕常亮开关，默认 `false` |
 | `screen.set` | `{enabled}` | 保存并返回屏幕常亮开关。应用窗口可见时生效。 |

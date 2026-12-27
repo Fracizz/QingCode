@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 // 仅在一次性 HOME 配置测试模型。真实 CLI 和 Hub 联调用同一份环境白名单。
-export function cliEnvironment(home, url) {
+export function cliEnvironment(home, url, { readOnly = false } = {}) {
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(url)) throw new Error('Expected loopback model')
   const state = path.join(home, 'state')
   const cwd = path.join(home, 'project')
@@ -22,7 +22,7 @@ export function cliEnvironment(home, url) {
   for (const key of ['SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR']) if (process.env[key]) env[key] = process.env[key]
   fs.writeFileSync(path.join(codexHome, 'config.toml'), `model = "gpt-5.4"
 model_provider = "fixture"
-check_for_update_on_startup = false
+${readOnly ? 'sandbox_mode = "read-only"\n' : ''}check_for_update_on_startup = false
 [features]
 plugins = false
 daemon_auto_start = false

@@ -4,7 +4,7 @@ import {
 } from '@qn/codex-client'
 import {
   ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
-  BellRing, CircleAlert, CircleCheck, MessageCircleQuestion, Settings, ShieldCheck, SlidersHorizontal,
+  BellOff, BellRing, CircleAlert, CircleCheck, MessageCircleQuestion, Settings, ShieldCheck, SlidersHorizontal,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -187,6 +187,11 @@ const notificationOptions: Record<MobileNotificationType, { icon: LucideIcon; ti
   reminder: { icon: Bell, title: t('Agent 主动提醒') },
 }
 
+function openNotificationSettings(channel?: 'connection') {
+  void callDevice('notifications.settings', channel ? { channel } : {}).catch(() =>
+    toast(t('请在系统设置中打开 QingCode 的通知设置。'), { tone: 'warn' }))
+}
+
 function NotificationSettings({ background, reportSave }: { background: boolean; reportSave: (ok: boolean) => void }) {
   const enabled = useMobilePreferences((state) => state.chatNotifications)
   const muted = useMobilePreferences((state) => state.mutedNotifications)
@@ -222,10 +227,9 @@ function NotificationSettings({ background, reportSave }: { background: boolean;
   async function testNotification() {
     setTesting(true)
     try {
-      const body = t('这是一条 QingCode 测试通知。')
+      const body = t('测试成功，你可以收到通知了。')
       const sent = await callDevice<boolean>('notifications.show', version >= 3 ? { body, category: 'test' } : { body })
       setAllowed(sent)
-      if (sent) toast(t('已发送，请查看系统通知栏。'), { tone: 'ok', key: 'notification-test' })
     } catch {
       toast(t('测试通知发送失败，请重试。'), { tone: 'error', key: 'notification-test' })
     } finally {
@@ -265,7 +269,7 @@ function NotificationSettings({ background, reportSave }: { background: boolean;
           <SettingGroup title={t('系统通知设置')}>
             {version >= 3 && (
               <button type="button" className="qn-setting-row qn-setting-link"
-                onClick={() => void callDevice('notifications.settings').catch(() => toast(t('请在系统设置中打开 QingCode 的通知设置。'), { tone: 'warn' }))}>
+                onClick={() => openNotificationSettings()}>
                 <RowIcon icon={Settings} />
                 <RowText title={t('系统通知设置')} hint={allowed === false ? blocked : t('管理通知权限、声音和振动。')} />
                 <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
@@ -561,6 +565,13 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
               <SwitchRow icon={Wifi} title={t('后台保持连接')} checked={background} disabled={savingBackground}
                 hint={t('切到后台或锁屏后保持电脑连接，继续处理已排队消息。')} onChange={(value) => void changeBackground(value)} />
             )}
+            {background && (getWindowNativePort()?.notificationVersion?.() ?? 0) >= 4 && (
+              <button type="button" className="qn-setting-row qn-setting-link" onClick={() => openNotificationSettings('connection')}>
+                <RowIcon icon={BellOff} />
+                <RowText title={t('后台连接通知')} hint={t('可在系统设置中隐藏常驻通知，不影响后台连接和对话提醒。')} />
+                <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+              </button>
+            )}
             {native && background && batteryExempt === true && (
               <div className="qn-setting-row">
                 <RowIcon icon={BatteryCharging} />
@@ -592,10 +603,10 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
         {error && <Note tone="error" message={error} />}
         {native && <TelemetrySettings />}
         <SettingGroup title={t('关于与更新')}
-          footnote={t('QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系。Agent 用量计入你自己的账号。')}>
+          footnote={t('QingCode 是第三方客户端，与 OpenAI、Anthropic 无隶属关系。Agent 用量计入你自己的账号。')}>
           <div className="qn-setting-row">
             <RowIcon icon={Info} />
-            <RowText title="QingCode Next" />
+            <RowText title="QingCode" />
             {version && <span className="qn-setting-value">{version}</span>}
           </div>
           {native && (

@@ -110,6 +110,21 @@ describe('桌面会话访问模式和配置目录', () => {
     expect(sentTurns()[1]?.params).toMatchObject({ approvalPolicy: 'never', qingcodeAccessOverride: true })
   })
 
+  it('已打开的远程对话重连时保留选择，重新打开后下一轮才应用', async () => {
+    const { send, setAccessMode } = useCodex.getState()
+    expect(await send('开始对话')).toBe(true)
+    const first = sentTurns()[0]!
+    receive({ method: 'turn/completed', params: { threadId, turn: { id: first.id, status: 'completed', items: [] } } })
+    const live = session()!
+    useCodex.setState({ sessions: { [live.key]: { ...live, opened: false } } })
+    setAccessMode(address, 0, 'auto')
+    expect(getAccessMode(useCodex.getState().access, address)).toBe('auto')
+    expect(session()?.opened).toBe(false)
+    expect(await send('重连后继续')).toBe(true)
+    expect(session()?.opened).toBe(true)
+    expect(sentTurns()[1]?.params).toMatchObject({ approvalsReviewer: 'auto_review', qingcodeAccessOverride: true })
+  })
+
   it('首条消息带入草稿权限，恢复队列时使用会话当前选择', async () => {
     const { ensureOpen, setAccessMode, send, retryPendingSend } = useCodex.getState()
     expect(await ensureOpen(targetId, agent)).toBe(true)

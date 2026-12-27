@@ -32,14 +32,14 @@ it('两台电脑同名会话分别合并，处理后撤下，不把请求内容�
   emit(request)
   emit(request, 10, 'pc2')
   expect(show()).toHaveLength(2)
-  expect(show()[0]?.params).toEqual({ category: 'action', body: 'Codex 等待你审批', revision: '1', buttons: 'approval', address })
+  expect(show()[0]?.params).toEqual({ category: 'action', body: 'Codex 等你审批', revision: '1', buttons: 'approval', address })
   expect(JSON.stringify(events)).not.toContain('private')
   expect(activity()).toMatchObject({ running: 0, pending: 2 })
   emit({ method: 'serverRequest/resolved', params: { requestId: 4 } }, 11)
   expect(cancel().map((entry) => entry.params)).toEqual([{ address }])
   expect(activity()).toMatchObject({ running: 1, pending: 1, address: { desktopId: 'pc2' } })
   emit(turn('failed'), 12)
-  expect(show().at(-1)?.params).toEqual({ address, category: 'failed', revision: '3', body: 'Codex 运行出错，本轮已停止' })
+  expect(show().at(-1)?.params).toEqual({ address, category: 'failed', revision: '3', body: 'Codex 对话出错了' })
   emit({ method: 'turn/started', params: { threadId: 'chat' } }, 13)
   expect(cancel()).toHaveLength(2)
 })
@@ -131,7 +131,7 @@ it('Claude 终端只直达原终端，列表校准不补发旧结果', () => {
   alerts.syncTerminals('pc1', 'linux', [terminal], 'project')
   expect(activity()).toEqual({ running: 1, pending: 0 })
   alerts.terminal('pc1', 'linux', 'project', { termId: 'pty', status: { state: 'blocked', kind: 'question' } })
-  expect(show().at(-1)?.params).toEqual({ category: 'question', body: 'Claude 等待你回答', revision: '1', address: {
+  expect(show().at(-1)?.params).toEqual({ category: 'question', body: 'Claude 等你回答', revision: '1', address: {
     desktopId: 'pc1', targetId: 'linux', termId: 'pty', threadId: 'claude-id', agent: 'claude', projectId: 'project',
   } })
   alerts.syncTerminals('pc1', 'linux', [{ ...terminal, status: { state: 'done' } }], 'project')
@@ -209,4 +209,17 @@ it('静音非阻塞提问后，轮次结束不覆盖待答状态，也不通过�
   expect(activity()?.pending).toBe(1)
   alerts.attention('pc1', 'linux', [])
   expect(activity()?.pending).toBe(0)
+})
+
+it.each(['completed', 'failed'])('另一端已读时撤下 %s 对话通知，保留后续的新审批和其他电脑的提醒', (status) => {
+  const { alerts, emit, cancel } = setup()
+  emit(turn(status))
+  emit(turn(status), 10, 'pc2')
+  alerts.resultRead(address)
+  expect(cancel()).toEqual([{ method: 'notifications.cancel', params: { address } }])
+  emit(request, 11)
+  alerts.resultRead(address)
+  expect(cancel()).toHaveLength(1)
+  alerts.resultRead({ ...address, desktopId: 'pc2' })
+  expect(cancel()).toHaveLength(2)
 })

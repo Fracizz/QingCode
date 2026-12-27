@@ -118,7 +118,7 @@ export default {
   '当前设备无法打开系统安装包选择界面': 'This device cannot open the system package picker',
   '系统未返回有效的 APK 文件': 'The system did not return a valid APK file',
   '此文件不是可读取的 Android 安装包': 'This file is not a readable Android package',
-  '此安装包不是 QingCode Next': 'This package is not QingCode Next',
+  '此安装包不是 QingCode': 'This package is not QingCode',
   '安装包与当前应用的签名不一致': "The package signature does not match the current app's",
   '请选择版本号高于当前应用的安装包': 'Choose a package with a higher version than the current app',
   '在系统设置允许 QingCode 安装应用后，请重试安装':

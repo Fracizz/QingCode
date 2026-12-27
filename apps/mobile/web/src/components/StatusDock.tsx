@@ -106,9 +106,7 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
     entries.push({ sheet: 'plan', icon: ListChecks, label: planLabel(plan!), caption: `${progress.done}/${progress.total}`,
       tone: running ? 'accent' : 'plain' })
   }
-  if (tasks.length) {
-    entries.push({ sheet: 'tasks', icon: Layers, label: t('后台任务（{count}）', { count: tasks.length }), caption: tasks.length, tone: 'accent' })
-  }
+  if (tasks.length) entries.push(taskEntry(tasks.length))
   const close = () => onSheetChange(null)
 
   return (
@@ -125,6 +123,21 @@ export function StatusDock({ sheet, onSheetChange, scrollRef, plan, running, sub
       {sheet === 'tasks' && <BackgroundTasksSheet state={backgroundTasks} onClose={close} />}
     </>
   )
+}
+
+function taskEntry(count: number): DockEntry {
+  return { sheet: 'tasks', icon: Layers, label: t('后台任务（{count}）', { count }), caption: count, tone: 'accent' }
+}
+
+/** 终端聊天从 CLI 记录取任务，复用普通对话的右上角入口。 */
+export function TerminalTasksDock({ count, scrollRef, open, onOpen }: {
+  count: number
+  scrollRef: RefObject<HTMLElement | null>
+  open: boolean
+  onOpen: () => void
+}) {
+  return <StatusButtons scrollRef={scrollRef} entries={count ? [taskEntry(count)] : []}
+    sheet={open ? 'tasks' : null} onSheetChange={onOpen} />
 }
 
 function StatusButtons({ scrollRef, entries, sheet, onSheetChange }: {
@@ -158,12 +171,13 @@ function StatusButtons({ scrollRef, entries, sheet, onSheetChange }: {
   if (entries.length) last.current = entries
   const shown = entries.length ? entries : last.current
   const collapsed = shown.length > 1 && !expanded
-  const primary = shown.find(urgent) ?? shown[0]
+  const tasks = shown.find((entry) => entry.sheet === 'tasks')
+  const primary = shown.find(urgent) ?? tasks ?? shown[0]
   if (!primary) return null
   return (
     <div {...handlers} className="qn-status-dock" role="group" aria-label={t('对话状态')} data-state={entries.length ? 'open' : 'closed'}
       style={position ?? undefined} data-dragging={dragging || undefined}
-      data-collapsed={collapsed || undefined} data-tucked={(tucked && !position && !dragging) || undefined}>
+      data-tasks={tasks ? true : undefined} data-collapsed={collapsed || undefined} data-tucked={(tucked && !position && !dragging) || undefined}>
       {collapsed
         ? <DockButton entry={primary} collapsed onClick={() => setExpanded(true)} />
         : shown.map((entry) => <DockButton key={entry.sheet} entry={entry}

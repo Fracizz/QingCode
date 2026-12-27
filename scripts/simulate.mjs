@@ -13,6 +13,7 @@ import { buildServerBundle } from '../packages/server/build.mjs'
 
 const { positionals: [mode, ...agents], values } = parseArgs({ allowPositionals: true, options: {
   phone: { type: 'string' }, desktop: { type: 'string' }, model: { type: 'string' },
+  scenario: { type: 'string', default: 'delivery' },
   repeat: { type: 'string', default: '1' }, report: { type: 'string' },
   port: { type: 'string', default: '0' }, 'delay-ms': { type: 'string', default: '0' }, help: { type: 'boolean' },
 } })
@@ -21,11 +22,11 @@ const port = Number(values.port)
 const delay = Number(values['delay-ms'])
 const names = ['codex', 'claude', 'pi']
 if (values.help || !['run', 'serve'].includes(mode) || agents.some((a) => !names.includes(a)) ||
-    !Number.isSafeInteger(repeat) || repeat < 1 || !Number.isInteger(port) || port < 0 || port > 65535 ||
+    !['delivery', 'mesh'].includes(values.scenario) || !Number.isSafeInteger(repeat) || repeat < 1 || !Number.isInteger(port) || port < 0 || port > 65535 ||
     !Number.isInteger(delay) || delay < 0 || delay > 60_000 ||
     (mode === 'run' ? port || delay : agents.length || repeat !== 1 || values.report)) {
   console.log('node scripts/simulate.mjs run [codex claude pi] [--repeat 1] [--report file.json]\nnode scripts/simulate.mjs serve [--port 0] [--delay-ms 0]')
-  console.log('可选 --phone PROFILE --desktop PROFILE --model PROFILE')
+  console.log('可选 --scenario delivery|mesh --phone PROFILE --desktop PROFILE --model PROFILE')
   console.log('normal | mobile | weak | extreme | intermittent | switch (仅手机)')
   console.log('自定义示例 --phone weak,rtt=300,jitter=30,loss=2,up=512,down=1000')
   process.exit(values.help ? 0 : 2)
@@ -73,7 +74,7 @@ try {
   listener.listen(port, '127.0.0.1')
   await once(listener, 'listening')
   const options = {
-    mode, delay, network, hostNet: readlinkSync('/proc/self/ns/net'), agents: agents.length ? [...new Set(agents)] : names,
+    mode, scenario: values.scenario, delay, network, hostNet: readlinkSync('/proc/self/ns/net'), agents: agents.length ? [...new Set(agents)] : names,
     repeat, port: listener.address().port,
   }
   if (mode === 'run') listener.close()

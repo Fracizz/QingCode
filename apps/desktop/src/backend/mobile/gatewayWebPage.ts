@@ -15,7 +15,7 @@ const pages = {
   503: {
     title: '手机网页版资源暂不可用',
     summary: '手机网关已响应，网页版所需的页面文件暂时无法读取。',
-    steps: '请在电脑上重启 QingCode Next 后重试。如果问题仍然存在，请更新电脑版。',
+    steps: '请在电脑上重启 QingCode 后重试。如果问题仍然存在，请更新电脑版。',
   },
 } as const
 
@@ -81,12 +81,12 @@ export function sendMobileWebPage(req: IncomingMessage, res: ServerResponse, sta
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${t(title)} · QingCode Next</title>
+  <title>${t(title)} · QingCode</title>
   <style>${styles}</style>
 </head>
 <body>
   <main>
-    <header><strong>QingCode Next</strong><span>HTTP ${status}</span></header>
+    <header><strong>QingCode</strong><span>HTTP ${status}</span></header>
     <h1>${t(title)}</h1>
     <p>${t(summary)}</p>
     <p class="steps">${t(steps)}</p>

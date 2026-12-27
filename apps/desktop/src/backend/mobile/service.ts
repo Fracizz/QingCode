@@ -68,7 +68,7 @@ export class MobileService {
   constructor(private readonly options: MobileServiceOptions) {
     this.userData = options.userData
     this.ready = options.userData.trim() !== ''
-    this.desktopName = options.desktopName?.trim() || hostname().trim() || 'QingCode Next'
+    this.desktopName = options.desktopName?.trim() || hostname().trim() || 'QingCode'
     const cipher = options.cipher ?? defaultSecretCipher()
     this.settings = new MobileSettingsStore(options.userData, cipher)
     this.deviceStore = new DeviceStore(deviceFilePath(this.settings.directory), options.now)

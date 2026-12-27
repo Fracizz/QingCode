@@ -54,7 +54,7 @@ const webAppMetadata = (): Plugin => ({
     this.emitFile({ type: 'asset', fileName: 'push-sw.js', source: readFileSync(resolve(webRoot, 'push-sw.js')) })
     this.emitFile({
       type: 'asset', fileName: 'manifest.webmanifest', source: JSON.stringify({
-        name: 'QingCode Next', short_name: 'QingCode', id: '/web/', start_url: '/web/', scope: '/web/', display: 'standalone',
+        name: 'QingCode', short_name: 'QingCode', id: '/web/', start_url: '/web/', scope: '/web/', display: 'standalone',
         icons: [
           { src: 'icon.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
           // 系统会自行裁切主屏图标，单独提供铺满的版本。

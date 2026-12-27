@@ -735,13 +735,13 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
 
   try {
     await act(() => root.render(<App />))
-    expect(host.textContent).toContain('欢迎使用 QingCode Next')
+    expect(host.textContent).toContain('欢迎使用 QingCode')
     if (option === '稍后') {
       await act(() => button(host, '稍后设置').click())
       expect(host.textContent).toContain('开始构建')
       expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
       await act(() => root.render(<App key="restart" />))
-      expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
+      expect(host.textContent).not.toContain('欢迎使用 QingCode')
       return
     }
 
@@ -788,7 +788,7 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
     }
     expect(useTargets.getState().selectedId).toBe(targetId)
     expect(useCodex.getState().currentCwd).toBe('/projects')
-    expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
+    expect(host.textContent).not.toContain('欢迎使用 QingCode')
     expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
     // 第二步准备 AI 助手：一种已安装并登录，其余未安装可一键安装。
     expect(host.querySelector('h1')?.textContent).toBe('准备 AI 助手')

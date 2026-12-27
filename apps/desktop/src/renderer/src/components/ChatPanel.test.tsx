@@ -533,10 +533,12 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     })
 
     expect(detail()).toBeNull()
-    // 消息末尾的后台任务提示可直接打开详情，交付卡片收起时先展开。
+    expect(host.textContent).not.toContain('后台任务仍在运行')
+    expect(host.textContent).not.toContain('查看任务')
     await act(() => useUi.setState({ turnDeliveryCollapsed: true }))
-    await act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === '查看任务')!.click())
-    expect(useUi.getState().turnDeliveryCollapsed).toBe(false)
+    expect(card()?.querySelector('[aria-label="后台任务（1）"]')).toBeTruthy()
+    await act(() => card()!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+    await act(() => card()!.querySelector<HTMLButtonElement>('[aria-label="查看任务 运行验证"]')!.click())
     expect(detail()?.textContent).toContain('正在检查')
     expect(detail()?.textContent?.includes('进程原始输出')).toBe(agent === 'codex')
     await act(() => detailButton('停止任务').click())
@@ -549,12 +551,14 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     await resize(1200)
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
+    expect(tasks()[0]?.parentElement).toBe(area)
     expect(detailButton('正在停止…').disabled).toBe(true)
     await resize(1600)
     expect(card()?.contains(tasks()[0]!)).toBe(true)
     await act(() => setEnabled(false))
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
+    expect(tasks()[0]?.parentElement).toBe(area)
     await act(() => finishStop(true))
     expect(detailButton('停止任务').disabled).toBe(false)
     expect(refreshBackgroundTasks).toHaveBeenCalledExactlyOnceWith(chat)
@@ -1936,6 +1940,29 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     await update((threadId) => ({ method: 'thread/closed', params: { threadId: `${threadId}-child` } }))
     expectProgress()
     expect(host.querySelector('main')?.textContent).toContain('本轮已中断')
+
+    await act(() => useCodex.setState(({ sessions }) => {
+      const session = sessions[key]!
+      const threads = Object.fromEntries(['front', 'side'].map((id) => [id, {
+        ...session.state.threads[id]!, backgroundTasks: [
+          { id: 'build', type: 'local_bash', description: id + '-build' },
+          { id: 'check', type: 'local_bash', description: id + '-check' },
+        ],
+      }]))
+      return { refreshBackgroundTasks: vi.fn(), sessions: { [key]: { ...session, state: { threads },
+        openedConfig: { directory: undefined, accessModes: true, backgroundTasks: true } } } }
+    }))
+    expectProgress()
+    for (const [selector, id] of [['main', 'front'], ['aside[aria-label="侧边对话"]', 'side']] as const) {
+      const panel = host.querySelector(selector)!
+      const tasks = panel.querySelector('section[aria-label="后台任务"]')!
+      expect(tasks.textContent).toBe('后台任务（2）')
+      await act(() => tasks.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+      expect(tasks.querySelectorAll('li')).toHaveLength(2)
+      expect(tasks.textContent).toContain(id + '-build')
+      expect(tasks.textContent).toContain(id + '-check')
+      expect(panel.textContent).not.toContain('后台任务仍在运行')
+    }
   } finally {
     await act(() => root.unmount())
     host.remove()

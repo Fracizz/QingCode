@@ -198,6 +198,8 @@
   -webkit-touch-callout: none;
   transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized), opacity var(--qn-motion-medium) var(--qn-ease-out);
 }
+/* 窄屏聊天右上角先放切换按钮，任务胶囊排在它下方。 */
+.qn-terminal-panel:has(> .qn-view-float) .qn-terminal-chat { --qn-status-dock-top: 112px; }
 .qn-view-float:has(> span) { padding-inline: 14px; }
 .qn-view-float:active { background: var(--color-qn-status-dock); }
 .qn-view-float[data-dragging] { transition: none; }

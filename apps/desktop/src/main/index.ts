@@ -38,11 +38,14 @@ addEnglishMessages(nodeMessages)
 const smoke = process.argv.includes('--smoke')
 const isDev = !app.isPackaged
 if (process.platform === 'win32' && !isDev) {
-  // 安装器沿用 Rust 的应用标识，Electron 继续读取已经发布的 Next 用户目录。
   app.setAppUserModelId('com.qingcode.app')
+}
+// Electron 默认按产品名选择目录。改显示名后继续读取原有配置、会话和浏览器存储。
+if (!app.commandLine.hasSwitch('user-data-dir')) {
   const userData = join(app.getPath('appData'), 'QingCode Next')
   mkdirSync(userData, { recursive: true })
   app.setPath('userData', userData)
+  app.setPath('sessionData', userData)
 }
 const appRoot = app.getAppPath()
 const preloadDirectory = join(appRoot, 'out', 'preload')
@@ -190,6 +193,7 @@ function createWindow(): void {
   // 进场页固定深色，Windows 窗口按钮的原生悬停底色也从深色主题起步。
   if (process.platform === 'win32') nativeTheme.themeSource = 'dark'
   const window = new BrowserWindow({
+    title: 'QingCode',
     // Windows 开发预览按内容视口对齐 1080p，避免窗口边框占用预览尺寸。
     ...(isDev && process.platform === 'win32'
       ? { width: 1920, height: 1080, useContentSize: true }
@@ -224,11 +228,15 @@ function createWindow(): void {
     // 文件预览会加载子框架，后端端口仍属于应用主文档。
     if (isMainFrame && !isSameDocument) {
       windowReady = false
+      setChatBadge(window, 0)
       // 主文档重载后 renderer 状态已重置，防休眠由新页面按需重新申请。
       keepAwake?.release()
     }
   })
-  window.webContents.on('render-process-gone', () => keepAwake?.release())
+  window.webContents.on('render-process-gone', () => {
+    keepAwake?.release()
+    setChatBadge(window, 0)
+  })
   window.webContents.on('did-finish-load', () => {
     windowReady = true
     createChannel()
@@ -247,10 +255,11 @@ function createWindow(): void {
     window.hide()
     if (!trayHintShown && process.platform === 'win32') {
       trayHintShown = true
-      tray.displayBalloon({ title: t('QingCode Next 仍在后台运行'), content: t('可从托盘菜单打开、重启或退出。'), iconType: 'info' })
+      tray.displayBalloon({ title: t('QingCode 仍在后台运行'), content: t('可从托盘菜单打开、重启或退出。'), iconType: 'info' })
     }
   })
   window.on('closed', () => {
+    if (win === window && process.platform !== 'win32') setChatBadge(window, 0)
     if (win === window) win = null
     windowReady = false
     keepAwake?.release()
@@ -280,7 +289,7 @@ function createTray(): void {
   const iconPath = isDev ? join(appRoot, 'src', 'renderer', 'public', 'icon.png') : join(appRoot, 'out', 'renderer', 'icon.png')
   const icon = nativeImage.createFromPath(iconPath)
   tray = new Tray(icon.isEmpty() ? icon : icon.resize({ width: 16, height: 16 }))
-  tray.setToolTip('QingCode Next')
+  tray.setToolTip('QingCode')
   updateTrayMenu()
   tray.on('click', showWindow)
   tray.on('double-click', showWindow)
@@ -306,6 +315,20 @@ function updateTrayMenu(): void {
 const chatNotifications = new Set<Notification>()
 const MAX_CHAT_NOTIFICATIONS = 50
 
+function setChatBadge(window: BrowserWindow, count: number, overlay?: string): void {
+  try {
+    if (process.platform !== 'win32') {
+      app.setBadgeCount(count)
+      return
+    }
+    if (window.isDestroyed()) return
+    const icon = count && overlay ? nativeImage.createFromDataURL(overlay) : null
+    window.setOverlayIcon(icon, icon ? t('{count} 个对话未读或待处理', { count }) : '')
+  } catch {
+    // 不支持角标的桌面环境仍可独立使用系统通知。
+  }
+}
+
 function registerIpc(): void {
   const updateInUse = registerAppUpdates(() => win?.webContents, smoke)
   const storage = createStorage(app.getPath('userData'), resolvePaths().stateDir, updateInUse)
@@ -326,6 +349,12 @@ function registerIpc(): void {
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)
   registerConfigFile(() => win)
+  ipcMain.on('chat:badge', (event, count: unknown, overlay: unknown) => {
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+      typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count > 0x7fffffff) return
+    if (overlay !== undefined && (typeof overlay !== 'string' || overlay.length > 8192 || !overlay.startsWith('data:image/png;base64,'))) return
+    setChatBadge(win, count, overlay)
+  })
   ipcMain.on('chat:notify', (event, body: unknown, title: unknown, link: unknown) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
       typeof body !== 'string' || !body || body.length > 160 || !Notification.isSupported()) return

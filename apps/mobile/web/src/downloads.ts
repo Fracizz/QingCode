@@ -31,10 +31,7 @@ export async function startProjectDownload(
     ...await deviceConnectionParams(connection),
     projectId: project.id, targetId: project.targetId, path: file.path, name: file.name, size: file.size,
   }, 300_000)
-  if (started) {
-    watchDownload(started.id)
-    toast(t('已开始后台下载，完成后会提醒你'))
-  }
+  if (started) watchDownload(started.id)
   return started
 }
 
