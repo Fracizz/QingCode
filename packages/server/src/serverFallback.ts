@@ -8,6 +8,7 @@ const GOOD_DIR = 'last-good'
 const GOOD_RECORD = 'last-good.json'
 const FAILURE_FILE = 'upgrade-failed.json'
 const SCRIPT_NAME = 'qn-server.cjs'
+const CONPTY_DIR = 'conpty'
 /** 同一版本启动失败后，这段时间内不再自动重试，避免反复中断可用的旧版。强制更新不受限。 */
 export const UPGRADE_RETRY_MS = 6 * 60 * 60_000
 /** 读取方会拒绝未知版本号的状态文件。新版试运行可能已迁移它们，恢复旧版时要一并还原。 */
@@ -57,6 +58,29 @@ export function readGoodServer(runDir: string): GoodServer | null {
   return { version: record.version, script, program }
 }
 
+/**
+ * 本机安装包把预编译的 ConPTY 放在脚本旁边，终端按脚本所在目录加载。脚本换目录时要一起带走，
+ * 否则会静默退回启动较慢的系统 ConPTY。远端部署没有这个目录。复制失败不影响服务启动。
+ */
+export function copyConPty(script: string, directory: string): boolean {
+  const source = path.join(path.dirname(script), CONPTY_DIR)
+  const destination = path.join(directory, CONPTY_DIR)
+  const tmp = `${destination}.${process.pid}.tmp`
+  try {
+    if (!fs.existsSync(source) || fs.existsSync(destination)) return true
+    fs.cpSync(source, tmp, { recursive: true })
+    fs.renameSync(tmp, destination)
+    return true
+  } catch {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    } catch {
+      // 残留的临时目录不会被加载。
+    }
+    return false
+  }
+}
+
 /** 保存失败只会让下次升级没有退路，不影响本次启动。 */
 export function saveGoodServer(runDir: string, server: GoodServer): void {
   if (readGoodServer(runDir)?.version === server.version) return
@@ -66,6 +90,7 @@ export function saveGoodServer(runDir: string, server: GoodServer): void {
   try {
     fs.mkdirSync(path.join(directory, dir), { recursive: true, mode: 0o700 })
     writeAtomic(path.join(directory, dir, SCRIPT_NAME), fs.readFileSync(server.script))
+    copyConPty(server.script, path.join(directory, dir))
     writeAtomic(path.join(directory, GOOD_RECORD), JSON.stringify({ version: server.version, dir, program: server.program }))
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       if (entry.isDirectory() && entry.name !== dir) fs.rmSync(path.join(directory, entry.name), { recursive: true, force: true })

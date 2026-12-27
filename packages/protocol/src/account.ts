@@ -302,6 +302,86 @@ export type AccountEnrollResult = {
 /** 早先没拿到账户密钥的电脑向另一台电脑领取。memberId 由节点按登录令牌认定，不取自请求内容 */
 export type AccountKeyRequest = { kind: 'key'; memberId: string }
 export type AccountKeyResult = { accountPrivateKey: string }
+/** 节点网关转给本机桌面处理的请求，按 kind 区分 */
+export type AccountRelayRequest = AccountEnrollRequest | AccountKeyRequest | AccountJoinRequest
+
+// 申请加入：新设备登录同一个 Hub 后提出申请，两边核对同一组数字。
+// 顺序固定为 commit → 对方随机数 → 揭示自己的随机数，转发者看不到未揭示的值，凑不出相同的数字。
+export const ACCOUNT_JOIN_TTL_MS = 10 * 60_000
+export type AccountJoinDevice = Pick<AccountEnrollRequest, 'name' | 'publicKey' | 'node'> & { member: 'phone' | 'desktop' }
+export type AccountJoinOpen = AccountJoinDevice & {
+  kind: 'open'
+  /** accountJoinCommitMessage 的 SHA-256，小写十六进制 */
+  commit: string
+  /** 以 Hub 登录 key 对 accountJoinProofMessage 计算的 HMAC-SHA256，base64url。只用来挡住陌生人，不代表可信 */
+  proof: string
+}
+export type AccountJoinReveal = { kind: 'reveal'; id: string; nonce: string }
+export type AccountJoinCancel = { kind: 'cancel'; id: string }
+export type AccountJoinRequest = AccountJoinOpen | AccountJoinReveal | AccountJoinCancel
+/** id 只有申请方知道，获准后当作加入码交给 /account/enroll */
+export type AccountJoinOpened = { id: string; name: string; nonce: string; accountPublicKey: string }
+
+const JOIN_VERSION = 'qn-account-join-v1'
+export const ACCOUNT_JOIN_PROOF_PREFIX = `${JOIN_VERSION}-proof\n`
+const JOIN_TOKEN = /^[A-Za-z0-9_-]{22,64}$/
+
+/** 各字段都不含换行，直接用换行分隔不会有歧义。 */
+export function accountJoinCommitMessage(device: AccountJoinDevice, nonce: string): string {
+  const { node } = device
+  return [`${JOIN_VERSION}-commit`, device.member, device.name, device.publicKey,
+    node?.fingerprint ?? '', node?.name ?? '', node?.platform ?? '', nonce].join('\n')
+}
+
+/** fingerprint 是接收申请的节点证书指纹。 */
+export function accountJoinProofMessage(fingerprint: string, commit: string): string {
+  return ACCOUNT_JOIN_PROOF_PREFIX + [fingerprint, commit].join('\n')
+}
+
+export function accountJoinCodeMessage(input: {
+  commit: string; nonce: string; peerNonce: string; accountPublicKey: string; fingerprint: string
+}): string {
+  return [`${JOIN_VERSION}-code`, input.commit, input.nonce, input.peerNonce, input.accountPublicKey, input.fingerprint].join('\n')
+}
+
+/** 由 accountJoinCodeMessage 的 SHA-256 得到六位验证数字。 */
+export function accountJoinCode(digestHex: string): string {
+  return String(Number.parseInt(digestHex.slice(0, 12), 16) % 1_000_000).padStart(6, '0')
+}
+
+/** 分成两组，便于核对。 */
+export const formatJoinCode = (code: string): string => `${code.slice(0, 3)} ${code.slice(3)}`
+
+/** Hub 列表里属于本人的设备。普通用户的设备都带自己的用户名；管理员能看到所有人的，自己的不带用户名。 */
+export function ownHubDevices<T extends { user?: string }>(devices: readonly T[]): T[] {
+  const own = devices.filter((device) => !device.user)
+  return own.length === 0 && new Set(devices.map((device) => device.user)).size === 1 ? [...devices] : own
+}
+
+export function parseAccountJoinRequest(value: unknown): AccountJoinRequest | null {
+  if (!isRecord(value)) return null
+  const { kind, id, nonce, member, name, publicKey, node, commit, proof } = value
+  const isToken = (item: unknown): item is string => typeof item === 'string' && JOIN_TOKEN.test(item)
+  if (kind === 'cancel') return isToken(id) ? { kind, id } : null
+  if (kind === 'reveal') return isToken(id) && isToken(nonce) ? { kind, id, nonce } : null
+  if (kind !== 'open' || (member !== 'phone' && member !== 'desktop')) return null
+  if (!isText(name, ACCOUNT_MAX_NAME_LENGTH) || !isBase64Url(publicKey, ACCOUNT_MAX_PUBLIC_KEY_LENGTH)) return null
+  if (typeof commit !== 'string' || !HEX64.test(commit) || !isToken(proof)) return null
+  const base = { kind, member, name, publicKey, commit, proof } as const
+  if (node === undefined) return base
+  if (member !== 'desktop' || !isRecord(node) || typeof node.fingerprint !== 'string' || !HEX64.test(node.fingerprint) ||
+      !isText(node.name, ACCOUNT_MAX_NAME_LENGTH) || !isText(node.platform, 32)) return null
+  return { ...base, node: { fingerprint: node.fingerprint, name: node.name, platform: node.platform } }
+}
+
+export function parseAccountJoinOpened(value: unknown): AccountJoinOpened | null {
+  if (!isRecord(value)) return null
+  const { id, name, nonce, accountPublicKey } = value
+  if (typeof id !== 'string' || !JOIN_TOKEN.test(id) || typeof nonce !== 'string' || !JOIN_TOKEN.test(nonce)) return null
+  if (!isText(name, ACCOUNT_MAX_NAME_LENGTH) || !isBase64Url(accountPublicKey, ACCOUNT_MAX_PUBLIC_KEY_LENGTH)) return null
+  return { id, name, nonce, accountPublicKey }
+}
+
 export type AccountChallengeResult = { nonce: string }
 export type AccountLoginRequest = {
   memberId: string
@@ -325,7 +405,8 @@ export type AccountRosterRequest = { statements: AccountStatement[] }
 /** lan 与登录结果同义：手机令牌长期有效，靠它刷新局域网地址。 */
 export type AccountRosterResult = { statements: AccountStatement[]; lan: string[]; links?: NodeLink[] }
 /** `/account/*` 固定的错误码；Bearer 失效沿用网关的 unauthorized。 */
-export type AccountErrorCode = 'account_revoked' | 'account_denied' | 'invalid_code' | 'forbidden' | 'unavailable'
+/** pending 与 denied 只用于申请加入：对方还没处理，或已拒绝。 */
+export type AccountErrorCode = 'account_revoked' | 'account_denied' | 'invalid_code' | 'forbidden' | 'unavailable' | 'pending' | 'denied'
 
 // ---- daemon RPC（T61 §4）----
 
@@ -381,7 +462,7 @@ export type NodeEnrollReplyParams = {
   error?: { code: string; message: string }
 }
 /** evt `node.enroll.request`，只发给声明过监听的 ipc 会话。 */
-export type NodeEnrollRequestEvent = { id: string; request: AccountEnrollRequest | AccountKeyRequest }
+export type NodeEnrollRequestEvent = { id: string; request: AccountRelayRequest }
 /** evt `node.projects.changed` */
 export type NodeProjectsChangedEvent = { projects: NodeProject[] }
 

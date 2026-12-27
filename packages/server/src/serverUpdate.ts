@@ -7,7 +7,7 @@ import { brotliDecompress } from 'node:zlib'
 import type { ServerResult } from '@qn/protocol'
 import { githubRepositoryUrl, isUpdateDownloadHost } from '../../protocol/src/appUpdates'
 import type { ServerPaths } from './paths'
-import { readGoodServer, recentUpgradeFailure, saveGoodServer } from './serverFallback'
+import { copyConPty, readGoodServer, recentUpgradeFailure, saveGoodServer } from './serverFallback'
 import { UpdateRuntime } from './updateRuntime'
 import { replaceDecision, type BuildInfo } from './versionOrder'
 
@@ -146,6 +146,7 @@ export class ServerUpdater {
           await rm(tmp, { force: true })
         }
       }
+      if (!copyConPty(this.options.script, dir)) this.options.warn('复制 ConPTY 失败，更新后终端启动会变慢') // i18n-ignore: 仅进日志
       this.pending = { info, program, script }
       this.nextAttempt = 0
       return { status: 'queued' }

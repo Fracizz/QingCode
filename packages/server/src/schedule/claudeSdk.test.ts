@@ -78,6 +78,23 @@ it.each(['once', 'continue'])('重启后通过 ClaudeBridge 将已确认的 %s �
   else expect(service.request('schedule.continuation.get', limited)).toMatchObject({ status: 'sent' })
 })
 
+it.each(['once', 'continue'])('另一客户端的只读访问不影响已确认的 %s', async (method) => {
+  await bridge.open({})
+  if (method === 'once') once()
+  else enable()
+  await bridge.open({ metadataOnly: true, keepSdkMode: true })
+  await vi.advanceTimersByTimeAsync(60_000)
+  await vi.waitFor(() => expect(prompts).toHaveLength(1))
+})
+
+it('已切到终端模式后，另一客户端的只读访问不会重新放行 SDK', async () => {
+  await bridge.open({})
+  await bridge.open({ metadataOnly: true })
+  await bridge.open({ metadataOnly: true, keepSdkMode: true })
+  await expect(bridge.open({ requireSameConfiguration: true, scheduledClaudeSdk: true }))
+    .rejects.toMatchObject({ code: 'chat_unavailable' })
+})
+
 it('终端模式、旧任务和不同的运行配置都不能在后台打开 SDK', async () => {
   const scheduled = { requireSameConfiguration: true, scheduledClaudeSdk: true } as const
   await bridge.open({})

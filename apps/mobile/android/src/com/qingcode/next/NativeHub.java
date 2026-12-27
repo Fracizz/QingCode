@@ -44,6 +44,13 @@ final class NativeHub {
     return new JSONObject().put("ok", true);
   }
 
+  /** 向电脑证明本机持有同一个 Hub 登录码，登录 key 不交给页面。 */
+  JSONObject proof(Object data) throws Exception {
+    String proof = AccountRules.joinProof(requireLogin().key, data instanceof String ? (String) data : null);
+    if (proof == null) throw new BridgeException("bad_request", "只能证明加入申请");
+    return new JSONObject().put("proof", proof);
+  }
+
   private static JSONObject devices(HubLogin login) throws Exception {
     JSONArray raw = exchange(login, "/v1/devices", null).optJSONArray("devices");
     if (raw == null) throw invalidResponse();

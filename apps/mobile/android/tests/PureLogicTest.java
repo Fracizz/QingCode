@@ -144,13 +144,21 @@ public final class PureLogicTest {
   }
 
   private static void verifyAccountRules() throws Exception {
-    for (String path : new String[] { "/account/enroll", "/account/challenge", "/account/login", "/account/roster" }) {
+    for (String path : new String[] { "/account/enroll", "/account/challenge", "/account/login", "/account/roster", "/account/request" }) {
       check(AccountRules.requestPath(path), "allows " + path);
     }
     for (String path : new String[] { null, "", "/rpc", "/account", "/account/", "/account/login/",
       "/account/login?x=1", "/account/../rpc", "/Account/login" }) {
       check(!AccountRules.requestPath(path), "rejects path " + path);
     }
+
+    // 与电脑端 HubService.loginProof 相同输入的结果。
+    String hubKey = "k".repeat(43);
+    String proofData = "qn-account-join-v1-proof\n" + "a".repeat(64) + "\n" + "b".repeat(64);
+    check("jAMX7t24qn9b_pk9tv4IiJbPsm4ZqhjMcFEz_VlYi8M".equals(AccountRules.joinProof(hubKey, proofData)), "proves a join request");
+    check(AccountRules.joinProof(hubKey, "x" + proofData) == null, "proves nothing else with the Hub key");
+    check(AccountRules.joinProof(hubKey, proofData + "x".repeat(1024)) == null, "limits the proof content");
+    check(AccountRules.joinProof(hubKey, null) == null, "requires proof content");
 
     String prefix = "qn-account-login-v1\n";
     check(AccountRules.signable(prefix + "account\nfingerprint\nmember\nnonce"), "signs login content");

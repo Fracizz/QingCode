@@ -2,27 +2,37 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { encodeWebQr } from '@qn/codex-client'
 import {
-  ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_RECOVERY_PREFIX, encodeAccountInvite, parseAccountInvite, parseStatementBody,
-  type AccountEnrollRequest, type AccountEnrollResult, type AccountInvite, type AccountKeyRequest, type AccountKeyResult, type AccountMember,
+  ACCOUNT_JOIN_TTL_MS, ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_RECOVERY_PREFIX, accountJoinProofMessage, encodeAccountInvite,
+  ownHubDevices, parseAccountInvite, parseAccountJoinRequest, parseStatementBody,
+  type AccountEnrollRequest, type AccountEnrollResult, type AccountInvite, type AccountJoinDevice, type AccountJoinRequest, type AccountKeyRequest, type AccountKeyResult, type AccountMember,
   type AccountStatement, type NodeEnableParams, type NodeStatus,
 } from '@qn/protocol'
-import type { AccountAutoCreateResult, AccountInviteInfo, Target } from '../../shared/backendApi'
+import type { AccountAutoCreateResult, AccountInviteInfo, AccountJoinTicket, Target } from '../../shared/backendApi'
 import { RouterError } from '../router'
 import {
   accountIdOf, accountPublicKeyOf, decodeRecoveryCode, encodeRecoveryCode, generateAccountKeyPair,
   isAccountPublicKey, newAccountMemberId,
 } from '../../../../../packages/server/src/account/crypto'
 import { KEY_PENDING_MESSAGE, type Account, type AccountCore, type AccountHubAccess } from './core'
-import { nodeEnroll, nodeProbe } from './nodeClient'
+import { JoinRequests, joinCode, joinCommit, newJoinToken } from './joinRequests'
+import { NodeRequestError, nodeEnroll, nodeJoinRequest, nodeProbe } from './nodeClient'
 import { hasManualName, mergeAccount, renameMember, signMember, signRevoke } from './roster'
 import type { AccountKeys } from './store'
+import type { NodeEndpoint } from './route'
 import type { AccountSync } from './sync'
 
 /** 常见做法是在公司复制、回家再粘贴，几分钟不够用。 */
 export const INVITE_TTL_MS = 24 * 60 * 60_000
 const HEX64 = /^[0-9a-f]{64}$/
+const JOIN_POLL_MS = 2_000
 
 type Prepared = { fingerprint: string; hostname: string; platform: string }
+
+/** 本机发出的加入申请。每台在线的电脑一份，先获准的生效。 */
+type JoinPeer = { endpoint: NodeEndpoint; id: string; name: string; code: string; accountPublicKey: string }
+type JoinApplication = {
+  member: AccountKeys['member']; prepared: Prepared; device: AccountJoinDevice; peers: JoinPeer[]; expiresAt: number
+}
 
 const displayName = (value: string): string =>
   value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, ACCOUNT_MAX_NAME_LENGTH) || 'QingCode'
@@ -57,7 +67,12 @@ function parseEnrollRequest(value: unknown): AccountEnrollRequest | null {
 }
 
 export class AccountMembers {
-  constructor(private readonly core: AccountCore, private readonly sync: AccountSync) {}
+  readonly requests: JoinRequests
+  private application: JoinApplication | undefined
+
+  constructor(private readonly core: AccountCore, private readonly sync: AccountSync) {
+    this.requests = new JoinRequests(() => core.deps.now())
+  }
 
   private async hubAccount(): Promise<{ hub: AccountHubAccess; address: NonNullable<ReturnType<AccountHubAccess['accountHub']>> }> {
     const hub = await this.core.deps.hub()
@@ -122,7 +137,7 @@ export class AccountMembers {
     if (await core.current()) return 'joined'
     const { hub } = await this.hubAccount()
     // 管理员登录码会列出其他用户的设备，与本人的账户无关。
-    const devices = (await hub.devices()).filter((device) => !device.user)
+    const devices = ownHubDevices(await hub.devices())
     await core.connectLocal()
     await this.status('local')
     const { fingerprint } = await this.prepare('local')
@@ -156,13 +171,107 @@ export class AccountMembers {
     throw new RouterError('invalid_params', '请粘贴加入链接或恢复码')
   }
 
-  private async joinByInvite(invite: AccountInvite, autostart: boolean): Promise<void> {
-    const { core } = this
-    await core.connectLocal()
+  private async prepareJoin(): Promise<Prepared> {
+    await this.core.connectLocal()
     if ((await this.status('local')).enabled) {
       throw new RouterError('invalid_params', '本机节点仍在运行旧账户，请先退出账户再加入')
     }
-    const prepared = await this.prepare('local')
+    return this.prepare('local')
+  }
+
+  /** 向账户里在线的电脑逐台申请。Hub 给出的地址和指纹可能被替换，靠用户核对数字发现。 */
+  async requestJoin(): Promise<AccountJoinTicket> {
+    const { core } = this
+    await this.cancelJoin()
+    await this.requireNone()
+    const { hub } = await this.hubAccount()
+    const prepared = await this.prepareJoin()
+    const devices = ownHubDevices(await hub.devices()).filter((device) => device.online && device.fingerprint !== prepared.fingerprint)
+    const member = newMemberKeys()
+    const device: AccountJoinDevice = {
+      member: 'desktop', name: displayName(core.deps.hostname()), publicKey: member.publicKey,
+      node: { fingerprint: prepared.fingerprint, name: displayName(prepared.hostname), platform: prepared.platform.slice(0, 32) },
+    }
+    const failures: NodeRequestError[] = []
+    const peers = (await Promise.all(devices.slice(0, 64).map(async ({ fingerprint, host, port }): Promise<JoinPeer[]> => {
+      const endpoint: NodeEndpoint = { fingerprint, routes: [{ host, port }] }
+      try {
+        if (!(await nodeProbe(core.deps.http, endpoint)).account) return []
+        const nonce = newJoinToken()
+        const commit = joinCommit(device, nonce)
+        const proof = hub.loginProof(accountJoinProofMessage(fingerprint, commit))
+        if (!proof) return []
+        const opened = await nodeJoinRequest(core.deps.http, endpoint, { kind: 'open', ...device, commit, proof })
+        if (!opened || !isAccountPublicKey(opened.accountPublicKey)) return []
+        await nodeJoinRequest(core.deps.http, endpoint, { kind: 'reveal', id: opened.id, nonce })
+        const { id, name, accountPublicKey } = opened
+        return [{ endpoint, id, name, accountPublicKey, code: joinCode({ commit, nonce, peerNonce: opened.nonce, accountPublicKey, fingerprint }) }]
+      } catch (error) {
+        if (error instanceof NodeRequestError) failures.push(error)
+        return []
+      }
+    }))).flat()
+    if (!peers.length) throw this.joinFailure(failures)
+    this.application = { member, prepared, device, peers, expiresAt: core.deps.now() + ACCOUNT_JOIN_TTL_MS }
+    return { peers: peers.map(({ name, code }) => ({ name, code })), expiresAt: this.application.expiresAt }
+  }
+
+  /** 服务器不处理申请，它们的回应没有参考价值，优先说明电脑那边的原因。 */
+  private joinFailure(failures: readonly NodeRequestError[]): RouterError {
+    if (failures.some((error) => error.code === 'not_found' || error.code === 'invalid_code')) {
+      return new RouterError('connect_failed', '原来的电脑版本过旧，请更新 QingCode 和 Server 后重试，或使用加入链接')
+    }
+    const refused = failures.find((error) => error.code === 'unavailable') ?? failures.find((error) => error.code === 'denied')
+    return new RouterError('connect_failed', refused?.message ?? '没有找到可以批准的电脑，请打开原来电脑上的 QingCode 并登录同一个 Hub')
+  }
+
+  /** 等任意一台电脑允许。不占用变更队列，取得结果后再由调用方串行写入。 */
+  async awaitJoin(): Promise<(autostart: boolean) => Promise<void>> {
+    const { core } = this
+    const application = this.application
+    if (!application) throw new RouterError('not_found', '加入申请已失效，请重新申请')
+    const { device, member, prepared } = application
+    let reason = '加入申请已过期，请重新申请'
+    while (application.peers.length && core.deps.now() < application.expiresAt) {
+      for (const peer of [...application.peers]) {
+        try {
+          const enrolled = await nodeEnroll(core.deps.http, peer.endpoint, {
+            code: peer.id, kind: device.member, name: device.name, publicKey: device.publicKey, ...(device.node ? { node: device.node } : {}),
+          })
+          // 用户核对的数字只对应这个账户。
+          if (enrolled.accountPublicKey !== peer.accountPublicKey) throw new NodeRequestError('节点返回了无效响应', 'invalid_response')
+          if (this.application !== application) throw new RouterError('cancelled', '已取消加入申请')
+          application.peers = application.peers.filter((item) => item !== peer)
+          await this.cancelJoin()
+          return (autostart) => this.adopt(enrolled, member, prepared, autostart)
+        } catch (error) {
+          if (this.application !== application) throw new RouterError('cancelled', '已取消加入申请')
+          if (!(error instanceof NodeRequestError)) throw error
+          // 断线和对方暂时没有回应时继续等。
+          if (['pending', 'unreachable', 'timeout', 'unavailable'].includes(error.code)) continue
+          reason = error.code === 'denied' ? '对方电脑拒绝了加入申请'
+            : error.code === 'invalid_code' ? '加入申请已失效，请重新申请' : error.message
+          application.peers = application.peers.filter((item) => item !== peer)
+        }
+      }
+      if (application.peers.length) await new Promise((resolve) => setTimeout(resolve, core.deps.joinPollMs ?? JOIN_POLL_MS))
+      if (this.application !== application) throw new RouterError('cancelled', '已取消加入申请')
+    }
+    await this.cancelJoin()
+    throw new RouterError('forbidden', reason)
+  }
+
+  /** 撤回还没处理的申请，让对方电脑上的提示一并消失。 */
+  async cancelJoin(): Promise<void> {
+    const application = this.application
+    this.application = undefined
+    await Promise.allSettled((application?.peers ?? []).map((peer) =>
+      nodeJoinRequest(this.core.deps.http, peer.endpoint, { kind: 'cancel', id: peer.id })))
+  }
+
+  private async joinByInvite(invite: AccountInvite, autostart: boolean): Promise<void> {
+    const { core } = this
+    const prepared = await this.prepareJoin()
     const member = newMemberKeys()
     const name = displayName(core.deps.hostname())
     let enrolled: AccountEnrollResult
@@ -178,6 +287,13 @@ export class AccountMembers {
     } catch (error) {
       throw new RouterError('connect_failed', error instanceof Error ? error.message : '无法加入账户')
     }
+    await this.adopt(enrolled, member, prepared, autostart)
+  }
+
+  /** 核对对方签发的成员声明，保存账户并启用本机节点。 */
+  private async adopt(enrolled: AccountEnrollResult, member: AccountKeys['member'], prepared: Prepared, autostart: boolean): Promise<void> {
+    const { core } = this
+    await this.requireNone()
     if (!isAccountPublicKey(enrolled.accountPublicKey)) throw new RouterError('invalid_response', '节点返回了无效响应')
     const { statements, roster } = mergeAccount(enrolled.accountPublicKey, enrolled.statements)
     // 回包必须用账户密钥签出本机成员，否则无法确认对方持有该账户。
@@ -435,6 +551,31 @@ export class AccountMembers {
     await this.core.deps.targets.requestAdmin('local', 'node.enroll.listen')
   }
 
+  /** 只接收登录了同一个 Hub 的设备，再交给用户核对。 */
+  private async receiveJoin(account: Account | null, request: AccountJoinRequest): Promise<unknown> {
+    if (request.kind === 'cancel') {
+      this.requests.cancel(request.id)
+      return { ok: true }
+    }
+    const fingerprint = account && this.core.member(account, account.state.localNodeId)?.fingerprint
+    if (!account?.keys.privateKey || !fingerprint) throw new RouterError('unavailable', KEY_PENDING_MESSAGE)
+    const { publicKey } = account.keys
+    if (request.kind === 'reveal') {
+      if (!this.requests.reveal(publicKey, fingerprint, request.id, request.nonce)) {
+        throw new RouterError('denied', '加入申请已失效，请重新申请')
+      }
+      return { ok: true }
+    }
+    const proof = (await this.core.deps.hub()).loginProof(accountJoinProofMessage(fingerprint, request.commit))
+    if (!proof) throw new RouterError('unavailable', '对方电脑没有登录 Hub，请在那台电脑上登录同一个 Hub 后重试')
+    if (!timingSafeEqual(digestOf(proof), digestOf(request.proof)) || !isAccountPublicKey(request.publicKey)) {
+      throw new RouterError('denied', '两台设备登录的不是同一个 Hub 账号')
+    }
+    const opened = this.requests.open(publicKey, request)
+    if (!opened) throw new RouterError('unavailable', '对方电脑暂停接收加入申请，请 10 分钟后重试，或使用加入链接')
+    return { ...opened, name: displayName(this.core.deps.hostname()), accountPublicKey: publicKey }
+  }
+
   /** 节点网关转交的加入请求。 */
   async enroll(payload: unknown): Promise<void> {
     const event = payload as { id?: unknown; request?: unknown } | null
@@ -442,7 +583,7 @@ export class AccountMembers {
     const id = event.id
     const reply = (body: Record<string, unknown>) =>
       this.core.deps.targets.requestAdmin('local', 'node.enroll.reply', { id, ...body })
-    const reject = (code: 'invalid_code' | 'unavailable', message: string) => reply({ ok: false, error: { code, message } })
+    const reject = (code: 'invalid_code' | 'unavailable' | 'pending' | 'denied', message: string) => reply({ ok: false, error: { code, message } })
     const account = await this.core.current()
     const claim = event.request as Partial<AccountKeyRequest> | null
     if (claim?.kind === 'key') {
@@ -452,15 +593,30 @@ export class AccountMembers {
       } else await reply({ ok: true, result: { accountPrivateKey: privateKey } satisfies AccountKeyResult })
       return
     }
+    const join = parseAccountJoinRequest(event.request)
+    if (join) {
+      try {
+        await reply({ ok: true, result: await this.receiveJoin(account, join) })
+      } catch (error) {
+        if (!(error instanceof RouterError)) throw error
+        await reply({ ok: false, error: { code: error.code, message: error.message } })
+      }
+      return
+    }
     const request = parseEnrollRequest(event.request)
+    const answer = account?.keys.privateKey && request ? this.requests.take(account.keys.publicKey, request) : null
+    if (answer === 'pending' || answer === 'denied') {
+      await reject(answer, answer === 'pending' ? '等待对方电脑允许' : '对方电脑拒绝了加入申请')
+      return
+    }
     const pending = account?.keys.invite
-    if (!account?.keys.privateKey || !request || !pending || this.core.deps.now() > pending.expiresAt ||
-        !timingSafeEqual(digestOf(request.code), digestOf(pending.code))) {
+    if (!account?.keys.privateKey || !request || (answer !== 'approved' && (!pending || this.core.deps.now() > pending.expiresAt ||
+        !timingSafeEqual(digestOf(request.code), digestOf(pending.code))))) {
       await reject('invalid_code', '加入码无效或已过期')
       return
     }
     // 单次使用：后续步骤失败也要重新生成。
-    await this.core.store.updateKeys(({ invite: _used, ...keys }) => keys)
+    if (answer !== 'approved') await this.core.store.updateKeys(({ invite: _used, ...keys }) => keys)
     const signer = { ...account, privateKey: account.keys.privateKey }
     const memberId = newAccountMemberId()
     const statements = [signMember(signer.privateKey, signer.keys.publicKey, {

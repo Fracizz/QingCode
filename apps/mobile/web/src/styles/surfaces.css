@@ -297,6 +297,24 @@
 
 .qn-machines-title + .qn-connection-list { margin-top: 8px; }
 
+/* 加入申请的核对数字：要隔着一段距离和电脑屏幕对照，字号放大。 */
+.qn-join-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+}
+
+.qn-join-code strong {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
 /* Hub 设备：每台一行，所有设备合成一张卡片。 */
 .qn-hub-list {
   overflow: hidden;

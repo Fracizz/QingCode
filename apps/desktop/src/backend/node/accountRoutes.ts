@@ -3,8 +3,8 @@ import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   ACCOUNT_MAX_NAME_LENGTH, ACCOUNT_MAX_PUBLIC_KEY_LENGTH, ACCOUNT_MAX_SIGNATURE_LENGTH, ACCOUNT_ROOT_MEMBER_ID,
-  accountLoginMessage, isAccountMemberId, mergeStatements, parseAccountStatements,
-  type AccountChallengeResult, type AccountEnrollRequest, type AccountKeyRequest, type AccountLoginResult, type AccountRoster,
+  accountLoginMessage, isAccountMemberId, mergeStatements, parseAccountJoinRequest, parseAccountStatements,
+  type AccountChallengeResult, type AccountEnrollRequest, type AccountLoginResult, type AccountRelayRequest, type AccountRoster,
   type AccountRosterResult, type AccountStatement, type NodeLink,
 } from '@qn/protocol'
 import {
@@ -28,7 +28,7 @@ export type AccountRoutesOptions = {
   /** 交给 daemon 合并并落盘，返回合并后的名单。 */
   merge(statements: AccountStatement[]): Promise<AccountStatement[]>
   grant(memberId: string): Promise<string>
-  enroll(request: AccountEnrollRequest | AccountKeyRequest): Promise<unknown>
+  enroll(request: AccountRelayRequest): Promise<unknown>
   /** 成员被撤销后断开它的事件流、队列和终端。 */
   disconnect(deviceId: string): void
   now?: () => number
@@ -101,6 +101,7 @@ export class AccountRoutes {
       : path === '/account/roster' ? this.roster
       : path === '/account/enroll' ? this.enroll
       : path === '/account/key' ? this.key
+      : path === '/account/request' ? this.join
       : null
     if (!route) return false
     if (req.method !== 'POST') {
@@ -222,8 +223,15 @@ export class AccountRoutes {
     await this.relay(res, request, () => { if (limited) this.recordFailure(ip) })
   }
 
+  /** 登录了同一个 Hub 的新设备申请加入。是否接受由桌面核对，这里只查格式。 */
+  private async join(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const request = parseAccountJoinRequest(await this.body(req, SMALL_BODY))
+    if (!request || (request.kind === 'open' && !isAccountPublicKey(request.publicKey))) throw invalid()
+    await this.relay(res, request)
+  }
+
   /** 交给这台机器上的桌面处理并转回结果。 */
-  private async relay(res: ServerResponse, request: AccountEnrollRequest | AccountKeyRequest, onInvalidCode?: () => void): Promise<void> {
+  private async relay(res: ServerResponse, request: AccountRelayRequest, onInvalidCode?: () => void): Promise<void> {
     if (this.enrolling >= ENROLL_CONCURRENCY) {
       sendError(res, 503, 'unavailable', '加入请求过多，请稍后重试')
       return
@@ -239,6 +247,10 @@ export class AccountRoutes {
         sendError(res, 401, 'invalid_code', message || '加入码无效或已过期')
       } else if (code === 'forbidden') {
         sendError(res, 403, 'forbidden', message || '请使用电脑上「添加电脑」生成的加入链接')
+      } else if (code === 'pending') {
+        sendError(res, 409, 'pending', message || '等待对方电脑允许')
+      } else if (code === 'denied') {
+        sendError(res, 403, 'denied', message || '对方电脑拒绝了加入申请')
       } else if (code === 'invalid_params') {
         sendError(res, 400, 'invalid_params', message || '账户请求格式不正确')
       } else {

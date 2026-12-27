@@ -697,6 +697,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const codexPath = typeof p?.codexPath === 'string' ? p.codexPath : undefined
           const claudePath = typeof p?.claudePath === 'string' ? p.claudePath : undefined
           const piPath = typeof p?.piPath === 'string' ? p.piPath : undefined
+          // 首次只读访问可能来自其他客户端，只有明确切换模式才撤销已有授权。
+          const leavesSdk = agent === 'claude' && !sdk && (session.claudeSdk === true || p?.claudeSdk === false)
           const openOptions = {
             codexPath,
             claudePath,
@@ -706,7 +708,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               codexPromptSuggestions: session.origin === 'ipc' && p?.codexPromptSuggestions === true,
               codexBackgroundTasks: session.origin === 'ipc' && p?.codexBackgroundTasks === true,
             } : {}),
-            ...(agent === 'claude' ? { claudeConfigDir: p?.claudeConfigDir, metadataOnly: !sdk } : {}),
+            ...(agent === 'claude' ? { claudeConfigDir: p?.claudeConfigDir, metadataOnly: !sdk, keepSdkMode: !sdk && !leavesSdk } : {}),
           }
           // 先校验目录，避免因无效设置中断正在运行的对话。
           const codexHome = parseAgentConfigDir(openOptions.codexHome, 'CODEX_HOME')
@@ -744,8 +746,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           if (structured) {
             schedule.cancelProfile(agent, runtime)
             agentRuntimes[agent] = runtime
-          } else if (session.claudeSdk || p?.claudeSdk === false) {
-            // 首次只读访问可能来自其他客户端，只有明确切换模式才撤销已有授权。
+          } else if (leavesSdk) {
             schedule.disableClaudeSdk()
           }
           if (agent === 'claude') session.claudeSdk = sdk

@@ -656,7 +656,8 @@ export class ScheduleService {
   private tickOnce(task: Task, at: number, now: number): void {
     if (now - at >= ONE_OFF_GRACE) {
       this.completeOnce(task, this.makeRun(task.agent, 'prompt', at, 'missed'))
-    } else if (this.blockedUntil(task.agent) || this.data.blockedUntil[task.agent] === null) {
+    } else if (this.blockedUntil(task.agent)) {
+      // 重置时间未知的标记不会过期，只用来暂停周期任务。单次发送由用户逐次确认，额度是否恢复以官方回执为准。
       this.completeOnce(task, this.makeRun(task.agent, 'prompt', at, 'rateLimited'))
     } else if (this.runner.busy) {
       this.deferOnce(task, at)

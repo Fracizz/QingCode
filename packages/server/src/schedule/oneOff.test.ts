@@ -104,6 +104,35 @@ describe('单次定时发送', () => {
     expect(runs(task.id)).toMatchObject([{ status: 'rateLimited' }])
   })
 
+  it('其他任务限额且重置时间未知时，已安排的单次发送仍会到点发送', async () => {
+    const task = save()
+    const daily = save({ threadId: undefined, chatSend: undefined, name: 'Daily',
+      cadence: { frequency: 'daily', time: '08:59', timeZone: 'UTC' } })
+    service.request('schedule.runNow', { cwd, id: daily.id })
+    start.mock.lastCall![0].update({ status: 'rateLimited' })
+    expect(tasks().find(({ id }) => id === daily.id)).toMatchObject({ enabled: false, requiresManualResume: true })
+    // 标记写入存储，重启后也不能影响单次发送。
+    restart()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(start.mock.lastCall![0]).toMatchObject({ taskId: task.id, prompt: 'Run the tests' })
+    start.mock.lastCall![0].update({ status: 'succeeded', threadId: 'thread' })
+    expect(runs(task.id)).toMatchObject([{ status: 'succeeded' }])
+    // 周期任务仍须用户手动恢复。
+    expect(tasks().find(({ id }) => id === daily.id)).toMatchObject({ enabled: false, requiresManualResume: true })
+  })
+
+  it('已知额度在计划时间之后才重置时，不联系 Agent，记为额度不足', async () => {
+    const task = save()
+    const daily = save({ threadId: undefined, chatSend: undefined, name: 'Daily',
+      cadence: { frequency: 'daily', time: '08:59', timeZone: 'UTC' } })
+    service.request('schedule.runNow', { cwd, id: daily.id })
+    start.mock.lastCall![0].update({ status: 'rateLimited' }, AT + 60 * 60_000)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(runs(task.id)).toMatchObject([{ status: 'rateLimited' }])
+  })
+
   it.each(['idle', 'active'])('取消已开始准备的单次发送，晚到的 %s 状态不会发送或重新启用任务', async (status) => {
     service.stop()
     let release!: () => void

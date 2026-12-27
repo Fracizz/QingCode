@@ -8,9 +8,13 @@ import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
 /** 账户互联里不依赖 Android 的校验规则，单独成类便于用 JDK 单测。 */
 final class AccountRules {
   static final String LOGIN_PREFIX = "qn-account-login-v1\n";
+  static final String JOIN_PROOF_PREFIX = "qn-account-join-v1-proof\n";
   static final int MAX_SIGN_BYTES = 1024;
   // 名单最多 512 条、单条 4 KiB，留出转义和签名的余量。
   static final int MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -24,13 +28,21 @@ final class AccountRules {
 
   static boolean requestPath(String path) {
     return "/account/enroll".equals(path) || "/account/challenge".equals(path)
-      || "/account/login".equals(path) || "/account/roster".equals(path);
+      || "/account/login".equals(path) || "/account/roster".equals(path) || "/account/request".equals(path);
   }
 
   /** 设备密钥只用于节点登录，页面不能借它给其他内容背书。 */
   static boolean signable(String data) {
     return data != null && data.startsWith(LOGIN_PREFIX) && data.length() <= MAX_SIGN_BYTES
       && data.getBytes(StandardCharsets.UTF_8).length <= MAX_SIGN_BYTES;
+  }
+
+  /** Hub 登录 key 只用来证明加入申请，页面不能借它给其他内容背书。不符合时返回 null。 */
+  static String joinProof(String key, String data) throws GeneralSecurityException {
+    if (data == null || !data.startsWith(JOIN_PROOF_PREFIX) || data.length() > MAX_SIGN_BYTES) return null;
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    return base64Url(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
   }
 
   static String base64Url(byte[] bytes) {

@@ -13,6 +13,7 @@ import { useMobile } from '../store/mobile'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { AccountGraph } from './AccountGraph'
+import { JoinAccount } from './AccountJoin'
 import { ComputerIcon, PhoneIcon, ServerIcon } from './deviceIcons'
 import { DeviceProjects, JoinedNotice, type ChooseProjects } from './DeviceProjects'
 import { CodeForm, ConfirmBar, DeviceRow, Disclosure, RenameForm } from './DeviceRow'
@@ -200,6 +201,23 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     }
   })
 
+  /** 加入后连上原来的电脑，列出可选的项目，等待用户手动添加。 */
+  async function openSource(source: AccountMachine | undefined) {
+    if (!source?.targetId) return
+    setJoinedFrom(source.memberId)
+    await useTargets.getState().load()
+    useTargets.getState().showInSidebar(source.targetId)
+    void useTargets.getState().connect(source.targetId)
+  }
+
+  function joinedByRequest(next: AccountStatus) {
+    setStatus(next)
+    setAccountNotice(null)
+    // 有多台电脑时不知道用户想用哪台，留给用户打开。
+    const sources = next.machines.filter((machine) => !machine.local && machine.desktopId)
+    if (sources.length === 1) void openSource(sources[0])
+  }
+
   /** 登录码、加入链接和恢复码共用一个输入框，按内容判断。 */
   function submitCode(code: string) {
     void perform(async () => {
@@ -208,14 +226,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
         setStatus(next)
         setAccountNotice(null)
         const from = parseAccountInvite(code)?.fp
-        const source = from ? next.machines.find((machine) => machine.fingerprint === from) : undefined
-        if (source?.targetId) {
-          setJoinedFrom(source.memberId)
-          await useTargets.getState().load()
-          useTargets.getState().showInSidebar(source.targetId)
-          // 先读取可选列表，等待用户手动添加。
-          void useTargets.getState().connect(source.targetId)
-        }
+        await openSource(from ? next.machines.find((machine) => machine.fingerprint === from) : undefined)
         return
       }
       hub.setStatus(await call('mobile.hubLogin', { code }))
@@ -361,6 +372,12 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       </p>
     </div>
   )
+  const otherWays = <>
+    <CodeForm key="join" label={t('加入已有账户')} hint={t('不方便在原来的电脑上点允许时，粘贴加入链接。原来的电脑已经不能用时，粘贴恢复码。')}
+      placeholder="qingcode-next://account?…" submit={t('加入')} busy={busy} onSubmit={submitCode} />
+    <button className="qn-button-subtle" type="button" disabled={busy}
+      onClick={() => update(() => call('account.create', { autostart: true }))}>{t('创建新账户')}</button>
+  </>
 
   return (
     <div className="space-y-4">
@@ -381,7 +398,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       {hub.status && !endpoint && status && (joined
         // 已经能打开其他设备了，不催用户登录。
         ? <Disclosure title={t('登录 Hub，从这台电脑添加设备')}>{loginForm(t('Hub 登录码'), t('只使用账户里已有的设备时不需要登录。'))}</Disclosure>
-        : loginForm(t('Hub 登录码或加入链接'), t('第一台电脑粘贴 Hub 登录码，会自动创建账户并开启开机自启。已有账户时，粘贴另一台电脑「添加电脑」生成的加入链接。')))}
+        : loginForm(t('Hub 登录码或加入链接'), t('粘贴 Hub 登录码。第一台电脑会自动创建账户并开启开机自启，之后的电脑在原来的电脑上点允许即可加入。没有登录码时，粘贴另一台电脑「添加电脑」生成的加入链接。')))}
       {endpoint && hub.status && <HubBar status={hub.status} devices={hub.devices} busy={busy}
         onEnabled={(enabled) => void perform(async () => hub.setStatus(await call('mobile.hubSetEnabled', { enabled })))}
         onLogout={() => void perform(async () => {
@@ -395,15 +412,20 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       {endpoint && status?.state === 'none' && (
         <section className="space-y-3" aria-label={t('账户')}>
           <p role="status" className="text-ui-sm text-qn-warn">
-            {accountNotice === 'exists' ? t('这个 Hub 上已有账户。请在原来的电脑上点「添加电脑」，再把加入链接粘贴到这里。')
+            {accountNotice === 'exists' ? t('这个 Hub 上已有账户。在原来的电脑上核对数字并允许，这台电脑就会加入。')
               : accountNotice === 'unverified' ? t('有电脑离线，无法确认这个 Hub 上是否已有账户。确定没有时再创建。')
                 : accountNotice && typeof accountNotice === 'object' ? t('未能自动创建账户：{message}', { message: accountNotice.error })
                   : t('另一台电脑上已有账户时请加入它。重复创建会让两边的设备互不相通。')}
           </p>
-          <CodeForm key="join" label={t('加入已有账户')} hint={t('粘贴加入链接。原来的电脑已经不能用时，粘贴恢复码。')}
-            placeholder="qingcode-next://account?…" submit={t('加入')} busy={busy} onSubmit={submitCode} />
-          {accountNotice !== 'exists' && <button className="qn-button-subtle" type="button" disabled={busy}
-            onClick={() => update(() => call('account.create', { autostart: true }))}>{t('创建新账户')}</button>}
+          {accountNotice === 'exists'
+            ? <>
+                <JoinAccount onJoined={joinedByRequest} />
+                <Disclosure title={t('用其他方式加入')}>{otherWays}</Disclosure>
+              </>
+            : <>
+                <button className="qn-button" type="button" disabled={busy} onClick={() => setAccountNotice('exists')}>{t('申请加入已有账户')}</button>
+                {otherWays}
+              </>}
         </section>
       )}
 

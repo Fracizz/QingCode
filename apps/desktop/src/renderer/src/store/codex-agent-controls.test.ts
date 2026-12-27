@@ -3,6 +3,7 @@ import { STEER_ECHO_GRACE_MS } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { getAccessSelection } from '../features/access/accessModel'
 import { sessionKey } from '../lib/agents'
+import { useSettings } from '../features/settings/settingsStore'
 import { pendingSendKey, useCodex } from './codex'
 import { AGENT_CAPABILITIES } from '@qn/codex-client'
 // Claude 已只在终端运行（chat=false）。本文件借 Claude 的能力组合覆盖 Codex、pi 仍在用的通用对话机制，这里临时恢复对话能力；Claude 的终端入口见 agentConversation.test.ts。
@@ -13,13 +14,17 @@ type RpcRequest = { id: string; method?: string; params: Record<string, unknown>
 const backend = vi.hoisted(() => ({
   listeners: new Set<(payload: unknown) => void>(),
   send: vi.fn<(agent: AgentKind, msg: RpcRequest) => void>(),
+  open: vi.fn<(params: unknown) => void>(),
 }))
 
 vi.mock('../lib/backend', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/backend')>(),
   call: async (method: string, params: { agent: AgentKind; msg: RpcRequest; method?: string }) => {
     if (method === 'codex.send') backend.send(params.agent, params.msg)
-    if (method === 'server.req' && params.method === 'codex.open') return { lastSeq: 0, capabilities: { chat: true, accessModes: true } }
+    if (method === 'server.req' && params.method === 'codex.open') {
+      backend.open((params as { params?: unknown }).params)
+      return { lastSeq: 0, capabilities: { chat: true, accessModes: true } }
+    }
     return { lastSeq: 0 }
   },
   on: (name: string, listener: (payload: unknown) => void) => {
@@ -83,6 +88,25 @@ beforeEach(async () => {
 })
 
 afterEach(() => { vi.useRealTimers() })
+
+it('断线期间切到终端模式，重连后明确声明离开 SDK，之后不再重复声明', async () => {
+  const key = sessionKey(targetId, 'claude')
+  const { settings } = useSettings.getState()
+  const reconnect = async () => {
+    useCodex.setState(({ sessions }) => ({ sessions: { ...sessions, [key]: { ...sessions[key]!, opened: false } } }))
+    backend.open.mockClear()
+    await useCodex.getState().ensureOpen(targetId, 'claude')
+    return backend.open.mock.lastCall![0]
+  }
+  try {
+    expect(await reconnect()).toMatchObject({ claudeSdk: true })
+    useSettings.setState({ settings: { ...settings, agents: { ...settings.agents, [targetId]: { claude: { enabled: true, terminalView: 'terminal' } } } } })
+    expect(await reconnect()).toMatchObject({ claudeSdk: false })
+    expect(await reconnect()).not.toHaveProperty('claudeSdk')
+  } finally {
+    useSettings.setState({ settings })
+  }
+})
 
 describe('撤回的引导', () => {
   const steer = async () => {
