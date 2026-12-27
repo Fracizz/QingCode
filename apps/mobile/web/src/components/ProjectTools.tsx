@@ -6,9 +6,9 @@ import type { MobileProjectAction } from '@qn/protocol'
 import { useContext, useEffect, useMemo, useState } from 'react'
 import { mergeThreadSummaries } from '../agents'
 import { browserBuild } from '../browserGateway'
-import { callDevice, getGateway } from '../client'
+import { getGateway } from '../client'
 import { copyWithFeedback } from '../clipboard'
-import { startProjectDownload, subscribeDownload } from '../downloads'
+import { cancelProjectDownload, currentDownload, startProjectDownload, subscribeDownload } from '../downloads'
 import { getWindowNativePort, NativeRequestError } from '../native'
 import { folderCrumbs, formatFileTime, parentFolder, projectRpc, type DeviceDownload, type ProjectFile, type ProjectFiles } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
@@ -311,9 +311,9 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
     if (!fileAvailable) return
     if (jobId) return subscribeDownload(jobId, setJob)
     let current = true
-    void callDevice<DeviceDownload | null>('download.status', {}).then((next) => {
-      if (current && next?.state === 'running') setJob(next)
-    }, () => undefined)
+    void currentDownload().then((next) => {
+      if (current && next) setJob(next)
+    })
     return () => { current = false }
   }, [fileAvailable, jobId])
 
@@ -348,7 +348,7 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
   }
 
   function cancelDownload() {
-    if (job) void callDevice('download.cancel', { id: job.id }).catch(() => undefined)
+    if (job) void cancelProjectDownload(job.id)
   }
 
   function fileState(file: ProjectFile): FileState {

@@ -4,9 +4,9 @@ import { AGENT_CAPABILITIES, terminalForkTitle } from '@qn/codex-client'
 import type { TermAgentLaunch, TermOpenResult } from '@qn/protocol'
 import { createContext } from 'react'
 import { create } from 'zustand'
-import { mobileChatEnabled, agentConversationMode, type MobileAgentSettings } from './agents'
+import { enabledAgents, mobileChatEnabled, agentConversationMode, type MobileAgentSettings } from './agents'
 import { projectRpc } from './projectApi'
-import { useApp } from './store'
+import { useApp, type AppState } from './store'
 import type { AgentKind, Project } from './types'
 
 export type MobileTerminalLaunch = Omit<TermAgentLaunch, 'runtime'>
@@ -114,11 +114,23 @@ export function closeTerminalLaunch(): void {
  * 新建对话的入口：terminal 表示在终端打开；fallback 表示电脑设为终端但未开启手机终端，退回对话；
  * unavailable 表示 Agent 只在终端运行（如 Claude），但电脑版本过旧或未开启手机终端，无法新建。
  */
-export function newConversationRoute(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind): 'chat' | 'terminal' | 'fallback' | 'unavailable' {
+export function newConversationRoute(settings: MobileAgentSettings | null, targetId: string, agent: AgentKind, connected = true): 'chat' | 'terminal' | 'fallback' | 'unavailable' {
   const chat = mobileChatEnabled(settings, targetId, agent)
-  if (agentConversationMode(settings, targetId, agent) !== 'terminal') return chat ? 'chat' : 'unavailable'
+  // 离线只能在本机保存普通对话草稿。
+  if (!connected || agentConversationMode(settings, targetId, agent) !== 'terminal') return chat ? 'chat' : 'unavailable'
   if (settings?.terminalEnabled === false) return chat ? 'fallback' : 'unavailable'
   return 'terminal'
+}
+
+export function singleConversationAgent(
+  { agentSettings, eventsConnected, legacyAgentSettings }: Pick<AppState, 'agentSettings' | 'eventsConnected' | 'legacyAgentSettings'>,
+  targetId: string,
+): AgentKind | undefined {
+  // 未读到设置时的 Codex 占位不能当作唯一选项，已确认的旧网关除外。
+  if (!agentSettings && !(eventsConnected && legacyAgentSettings)) return
+  const choices = enabledAgents(agentSettings, targetId).filter((agent) =>
+    newConversationRoute(agentSettings, targetId, agent, eventsConnected) !== 'unavailable')
+  return choices.length === 1 ? choices[0] : undefined
 }
 
 /**

@@ -450,10 +450,14 @@ it('截断的二进制文件从预览启动完整下载，关闭预览后仍提�
     expect(callDevice).toHaveBeenCalledWith('download.start', {
       ...address, projectId: 'p', targetId: 't', path, name: 'app.apk', size,
     }, 300_000)
+    expect(useToasts.getState().items).toContainEqual(expect.objectContaining({
+      message: '正在下载 app.apk · 0%', actionLabel: '取消下载',
+    }))
 
     await act(() => useApp.getState().closeViewer())
     await act(() => vi.advanceTimersByTimeAsync(1000))
-    expect(callDevice).toHaveBeenCalledWith('download.status', { id: 'apk' })
+    expect(callDevice).toHaveBeenCalledWith('download.status', { id: 'apk' }, 2_000)
+    expect(useToasts.getState().items.some((item) => item.actionLabel === '取消下载')).toBe(false)
     expect(useToasts.getState().items.map((item) => item.message)).toContain('已下载 app.apk，保存在 下载/QingCode')
   } finally {
     await act(() => root.unmount())

@@ -8,7 +8,7 @@ import { prefsFor, resolveSelection } from '../models'
 import { getWindowNativePort } from '../native'
 import { mergeSharedDraft, parseSharePayload, parseShareSummaries, useTerminalShareReceiver, type ShareSummary } from '../shareDraft'
 import { targetAgents, useApp } from '../store'
-import { launchTerminal, newConversationRoute, useTerminalLaunch } from '../terminalLaunch'
+import { launchTerminal, newConversationRoute, singleConversationAgent, useTerminalLaunch } from '../terminalLaunch'
 import { toast } from '../toast'
 import type { AgentKind, Project } from '../types'
 import { openWorkspaceThread, useWorkspace, workspaceProject } from '../workspace'
@@ -179,10 +179,18 @@ function ShareDestination({ item, onPair, onLater, onComplete }: { item: ShareSu
     void useApp.getState().selectProject(value.id, workspaceProject(value, desktopId))
   }
 
-  const open = (agent: AgentKind, thread?: WorkspaceThread) => run(async () => {
+  const open = (selectedAgent?: AgentKind, thread?: WorkspaceThread) => run(async () => {
     if (!project || !desktopId || !ready) return
-    const app = useApp.getState()
     const signal = lifetime.current?.signal
+    if (!selectedAgent) await useApp.getState().loadAgentSettings('reuse')
+    const app = useApp.getState()
+    if (signal?.aborted || app.activeId !== desktopId || !app.eventsConnected) return
+    const agent = selectedAgent ?? singleConversationAgent(app, project.targetId)
+    if (!agent) {
+      setChoosingAgent(true)
+      return
+    }
+    const settings = app.agentSettings
     const previous = useTerminalLaunch.getState().request
     let opened: boolean
     if (thread) opened = await openWorkspaceThread(thread, project)
@@ -311,7 +319,7 @@ function ShareDestination({ item, onPair, onLater, onComplete }: { item: ShareSu
               onClick={() => void open(agent)}>{agentLabel(agent)}</Button>)}
             <Button variant="ghost" disabled={busy} onClick={() => setChoosingAgent(false)}>{t('选择已有对话')}</Button>
           </div> : <>
-            <Button variant="primary" disabled={busy} onClick={() => setChoosingAgent(true)}>{t('新建对话')}</Button>
+            <Button variant="primary" disabled={busy} onClick={() => void open()}>{t('新建对话')}</Button>
             {threadsLoading && <Loading />}
             <div className="qn-sheet-options mt-2">{rows.map((row) => <Button key={`${row.agent}:${row.id}`} disabled={busy}
               onClick={() => void open(row.agent, row)}>{row.title || t('未命名对话')} · {agentLabel(row.agent)}</Button>)}</div>

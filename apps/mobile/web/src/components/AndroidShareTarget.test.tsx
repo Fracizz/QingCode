@@ -8,7 +8,7 @@ import { clearToasts } from '../toast'
 import { useWorkspace } from '../workspace'
 import { AndroidShareTarget } from './AndroidShareTarget'
 
-it('分享已追加但清理失败时，稍后处理和重新挂载只能重试清理，下一份分享仍需确认', async () => {
+it.each(['会话 · Codex', '新建对话'])('分享至「%s」时先确认，追加后清理失败仅重试清理，下一份分享仍需确认', async (entry) => {
   const app = useApp.getState()
   const workspace = useWorkspace.getState()
   const project = { id: 'project', targetId: 'local', name: '项目', path: '/work', lastOpenedAt: 0 }
@@ -49,6 +49,13 @@ it('分享已追加但清理失败时，稍后处理和重新挂载只能重试�
   useApp.setState({
     page: 'workspace', booting: false, activeId: 'pc', eventsConnected: true, draftText: '原稿', setDraftText, send,
     connections: [{ id: 'pc', name: '电脑', host: 'pc', port: 38500, desktopName: '电脑', fp: 'pc', createdAt: 1 }],
+    loadAgentSettings: async () => {
+      useApp.setState({ agentSettings: { defaultAgent: 'codex', agents: { local: { codex: { enabled: false } } } } })
+    },
+    openLocalDraft: async (selectedAgent) => {
+      useApp.setState({ page: 'chat', selectedAgent, selectedThreadId: null, selectedLocalDraftId: 'new' })
+      return true
+    },
     selectProject: async () => { useApp.setState({ selectedTargetId: 'local', selectedProjectId: project.id }) },
     openThread: async (selectedThreadId) => {
       useApp.setState({ page: 'chat', selectedAgent: 'codex', selectedThreadId })
@@ -72,7 +79,8 @@ it('分享已追加但清理失败时，稍后处理和重新挂载只能重试�
   const select = async () => {
     await click('电脑')
     await click('项目')
-    await click('会话 · Codex')
+    await click(entry)
+    if (entry === '新建对话') expect(host.textContent).toContain('项目 · Pi')
   }
   try {
     const [first, second] = shares.map((item) => item.id)

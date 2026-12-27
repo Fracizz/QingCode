@@ -21,6 +21,8 @@ import { MobileCodexTransport } from '../transport'
 import { closeTopSheet } from '../workspace'
 import type { LocalConversationDraft } from '../offlineDrafts'
 import { ChatPage } from './ChatPage'
+import { Toaster } from './Toaster'
+import { NativeRequestError } from '../native'
 
 function stubDialogs() {
   const dialogMethods = Object.entries({
@@ -1198,6 +1200,7 @@ it('最终回复所在分页保留工作用时和回复时间，展开后显示�
 })
 
 it('Android 点安装包链接先显示文件名和大小，取消不下载，确认后仅下载所选文件', async () => {
+  clearToasts()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const restoreDialogs = stubDialogs()
@@ -1225,7 +1228,7 @@ it('Android 点安装包链接先显示文件名和大小，取消不下载，�
     await act(() => {
       useApp.setState({ page: 'chat', connections: [conn], activeId: conn.id, selectedTargetId: 'local',
         selectedAgent: 'codex', selectedThreadId: thread.id, sessions: { [session.key]: session } })
-      root.render(<ChatPage />)
+      root.render(<><ChatPage /><Toaster /></>)
     })
     const [exe, apk] = host.querySelectorAll<HTMLElement>('[role="link"]')
     await act(() => exe!.click())
@@ -1237,17 +1240,51 @@ it('Android 点安装包链接先显示文件名和大小，取消不下载，�
     // 先点的 EXE 回包较晚时，不能替换已经选中的 APK。
     let finish!: () => void
     read.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ size: 200 * 1024 * 1024 }) }))
-    await act(() => { exe!.click(); apk!.click() })
+    await act(() => exe!.click())
+    await act(() => apk!.click())
     await act(() => finish())
     expect(dialog()?.textContent).toContain('app.apk')
     expect(device).not.toHaveBeenCalledWith('download.start', expect.anything(), expect.anything())
+    // 确认期间另一个下载占位，开始时还没有可读的快照，随后恢复进度。
+    vi.useFakeTimers()
+    const active = { id: 'existing', state: 'running', path: 'old.apk', name: 'old.apk', size: 100, written: 30, auto: true }
+    device.mockRejectedValueOnce(new NativeRequestError('请先完成或取消当前下载', 'download_busy'))
+      .mockResolvedValueOnce(null).mockResolvedValueOnce(active)
     await act(() => action('下载').click())
+    await act(() => vi.advanceTimersByTimeAsync(250))
     expect(dialog()).toBeNull()
     expect(device.mock.calls.filter(([method]) => method === 'download.start')).toEqual([
       ['download.start', expect.objectContaining({ targetId: 'local', projectId: 'qn-sandbox-download', path: 'app.apk', name: 'app.apk' }), 300_000],
     ])
+    const notice = () => host.querySelector('.qn-toast')
+    expect(notice()?.textContent).toContain('正在下载 old.apk · 30%')
+    expect(notice()?.textContent).not.toContain('请先完成或取消')
+    await act(() => notice()!.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click())
+    device.mockResolvedValueOnce({ ...active, written: 50 })
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(notice()).toBeNull()
+    // 重新点附件无需再访问电脑，取消只针对实际在下载的任务。
+    read.mockClear()
+    device.mockResolvedValueOnce({ ...active, written: 60 })
+    await act(() => apk!.click())
+    expect(read).not.toHaveBeenCalled()
+    expect(notice()?.textContent).toContain('60%')
+    expect(dialog()).toBeNull()
+    await act(() => notice()!.querySelector<HTMLButtonElement>('.qn-note-action')!.click())
+    expect(device).toHaveBeenCalledWith('download.cancel', { id: 'existing' }, 5_000)
+    expect(notice()?.textContent).toContain('正在取消下载 old.apk')
+    device.mockResolvedValueOnce({ ...active, state: 'cancelled' })
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(notice()).toBeNull()
+    await act(() => apk!.click())
+    expect(dialog()?.textContent).toContain('app.apk')
+    expect(device.mock.calls.filter(([method]) => method === 'download.start')).toHaveLength(1)
+    await act(() => action('下载').click())
+    expect(device.mock.calls.filter(([method]) => method === 'download.start')).toHaveLength(2)
   } finally {
     await act(() => root.unmount())
+    vi.useRealTimers()
+    clearToasts()
     host.remove()
     read.mockRestore()
     device.mockRestore()

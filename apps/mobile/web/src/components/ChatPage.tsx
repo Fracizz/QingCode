@@ -16,7 +16,7 @@ import { useTurnStall } from '../useTurnStall'
 import { dismissToast, toast } from '../toast'
 import { copyWithFeedback } from '../clipboard'
 import { browserBuild } from '../browserGateway'
-import { startProjectDownload } from '../downloads'
+import { currentDownload, startProjectDownload, trackDownload } from '../downloads'
 import { sandboxDownloadLocation, projectRpc } from '../projectApi'
 import { basename } from '../fileLinks'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
@@ -448,6 +448,15 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     // 快速点按多个附件时，只展示最后一次选择的文件，切换会话后忽略旧响应。
     const request = ++downloadRequest.current
     try {
+      // 先查手机本地任务，即使电脑已断开也能查看进度和取消。
+      if (!browserBuild) {
+        const current = await currentDownload()
+        if (request !== downloadRequest.current) return
+        if (current) {
+          trackDownload(current)
+          return
+        }
+      }
       const { size } = await projectRpc<{ size: number }>(location.project, 'mobile.files.read',
         { path: location.path, offset: 0, length: 1 }, activeId)
       const state = useApp.getState()
