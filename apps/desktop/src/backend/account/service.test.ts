@@ -258,6 +258,8 @@ class Desktop {
       desktop.local.listener = (payload) => desktop.service.handleEnrollRequest(payload)
     }
     const targets: AccountTargets = {
+      connectLocal: async () => { await router.invoke('target.connect', { id: 'local' }) },
+      closeInternal: () => undefined,
       state: (id) => desktop.connected.has(id) ? 'ready' : 'idle',
       connectionRoute: (id) => !desktop.connected.has(id) ? null : id === 'local' ? 'local' : desktop.admin.has(id) ? 'ssh' : 'lan',
       connectionOrigin: (id) => !desktop.connected.has(id) ? null : desktop.accelerated.has(id) ? 'accelerated' : desktop.admin.has(id) ? 'ipc' : 'direct',

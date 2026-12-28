@@ -127,7 +127,7 @@ export type DirectTargetInput = {
   token?: string
 }
 
-export type LocalTarget = { id: 'local'; kind: 'local'; name: string }
+export type LocalTarget = { id: 'local'; kind: 'local'; name: string; enabled?: boolean }
 export type Target = LocalTarget | SshTarget | DirectTarget
 
 export const LOCAL_TARGET: LocalTarget = { id: 'local', kind: 'local', name: '本机' }

@@ -22,7 +22,7 @@ export type SshTarget = {
   hasSavedSecret?: boolean
 }
 
-export type LocalTarget = { id: 'local'; kind: 'local'; name: string }
+export type LocalTarget = { id: 'local'; kind: 'local'; name: string; enabled?: boolean }
 export type DirectTarget = { id: string; kind: 'direct'; name: string; host: string; port: number; enabled?: boolean }
 export type Target = LocalTarget | SshTarget | DirectTarget
 

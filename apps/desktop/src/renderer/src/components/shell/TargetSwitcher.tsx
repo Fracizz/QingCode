@@ -211,7 +211,7 @@ export function ProjectHostPicker({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              const first = visible[0]
+              const first = visible.find((target) => !isTargetDisabled(target))
               if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229 && first) {
                 event.preventDefault()
                 run(() => onChange(first.id))
@@ -233,6 +233,7 @@ export function ProjectHostPicker({
               >
                 <button
                   type="button"
+                  disabled={isTargetDisabled(target)}
                   aria-pressed={target.id === selectedTarget?.id}
                   className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
                   onClick={() => run(() => onChange(target.id))}

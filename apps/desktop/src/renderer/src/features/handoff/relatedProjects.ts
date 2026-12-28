@@ -36,7 +36,7 @@ async function readIdentity(project: Project, cached: string[] | undefined): Pro
 export async function findRelatedProjects(source: Project, signal: AbortSignal): Promise<RelatedProjects> {
   const projects = await call('projects.list', {})
   const { targets, states } = useTargets.getState()
-  const enabled = new Set(targets.filter((target) => target.kind === 'local' || target.enabled !== false).map(({ id }) => id))
+  const enabled = new Set(targets.filter((target) => target.enabled !== false).map(({ id }) => id))
   const ready = (targetId: string) => states[targetId]?.state === 'ready'
   const candidates = projects.filter((project) => project.targetId !== source.targetId && !project.hidden && enabled.has(project.targetId))
   const cache = readCache()

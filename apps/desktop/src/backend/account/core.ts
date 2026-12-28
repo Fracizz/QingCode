@@ -11,6 +11,8 @@ import { AccountStore, type AccountKeys, type AccountState } from './store'
 
 /** TargetManager 中账户功能用到的部分。 */
 export type AccountTargets = {
+  connectLocal(): Promise<void>
+  closeInternal(): void
   state(id: string): TargetState
   connectionOrigin(id: string): 'ipc' | 'accelerated' | 'direct' | null
   connectionRoute(id: string): AccountLinkVia | null
@@ -140,7 +142,7 @@ export class AccountCore {
   /** 本机节点的管理只走 ipc，需要时先把本机连上。 */
   async connectLocal(): Promise<void> {
     if (this.deps.targets.connectionOrigin('local') === 'ipc') return
-    await this.deps.router.invoke('target.connect', { id: 'local' })
+    await this.deps.targets.connectLocal()
     if (this.deps.targets.connectionOrigin('local') !== 'ipc') {
       throw new RouterError('not_connected', '本机服务未连接，请稍后重试')
     }

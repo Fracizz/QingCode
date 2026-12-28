@@ -311,7 +311,7 @@ export function WorkspaceHome() {
     return [...byTarget].map(([targetId, target]) => ({ targetId, target, rows: pinnedFirst(orderWorkspaceProjects(
       matched.filter((item) => item.targetId === targetId), preferences?.projectOrders[targetId]), preferences?.pinnedProjects, workspaceProjectKey) }))
       .filter(({ rows, target }) => rows.length > 0 || (connected && !repairReason && !query.trim() && target &&
-        (activeProjectTarget ? target.id === activeProjectTarget : !projects.length && target.kind === 'local')))
+        (activeProjectTarget ? target.id === activeProjectTarget : !projects.length && target === displayTargets[0])))
   }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached, connected, repairReason])
   const visibleThreads = useVisibleWorkspaceThreads(threadList, projects, isSessions)
   const allGroups = useMemo(() => groupWorkspaceThreads(visibleThreads, projects, '', preferences), [visibleThreads, projects, preferences])

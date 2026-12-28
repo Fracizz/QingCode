@@ -162,12 +162,12 @@ export function parseTargets(value: unknown): Array<Target & TargetListState> {
     if (!id) continue
     const name = text(entry.name) || id
     const status = isTargetState(entry.connectionState) ? { connectionState: entry.connectionState } : {}
+    const enabled = typeof entry.enabled === 'boolean' ? { enabled: entry.enabled } : {}
     if (entry.kind === 'local' || id === 'local') {
       // 本机目标名是电脑端常量；其他目标名由用户填写，原样显示。
-      targets.push({ id: 'local', kind: 'local', name: translateMessage(name), ...status })
+      targets.push({ id: 'local', kind: 'local', name: translateMessage(name), ...status, ...enabled })
       continue
     }
-    const enabled = typeof entry.enabled === 'boolean' ? { enabled: entry.enabled } : {}
     if (entry.kind === 'direct') {
       const host = text(entry.host)
       const port = number(entry.port, 0)

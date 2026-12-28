@@ -75,6 +75,9 @@ export class AccountService {
     this.timer.unref?.()
     this.background(async () => {
       if (await this.core.current()) {
+        if ((await this.core.targets()).some((target) => target.kind === 'local' && target.enabled === false)) {
+          this.background(() => this.core.connectLocal())
+        }
         await this.projects.guard()
         await this.serial(() => this.members.syncSshNames())
       }
@@ -88,6 +91,7 @@ export class AccountService {
     clearInterval(this.timer)
     setSharedProjectCheck(undefined)
     for (const dispose of this.disposers.splice(0)) dispose()
+    this.deps.targets.closeInternal()
   }
 
   /** 等后台工作做完，供测试使用。 */
@@ -381,9 +385,14 @@ export class AccountService {
     await this.publish()
   }
 
-  private onEvent(name: string, payload: unknown): void {
+  onEvent(name: string, payload: unknown): void {
     if (!isRecord(payload)) return
-    if (name === 'target.state' && typeof payload.id === 'string') {
+    if (name === 'target.enabled' && payload.id === 'local') {
+      if (payload.enabled) this.deps.targets.closeInternal()
+      this.background(async () => {
+        if (await this.core.current()) await this.core.connectLocal()
+      })
+    } else if (name === 'target.state' && typeof payload.id === 'string') {
       const id = payload.id
       if (payload.state !== 'ready') {
         if (this.ready.delete(id)) this.background(() => this.publish())

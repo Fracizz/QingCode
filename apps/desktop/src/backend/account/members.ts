@@ -897,6 +897,7 @@ export class AccountMembers {
   /** 清掉本机的账户数据和自动添加的连接。 */
   async forget(): Promise<void> {
     this.core.generation++
+    this.core.deps.targets.closeInternal()
     await this.core.store.clear()
     this.core.onRosterChanged()
   }

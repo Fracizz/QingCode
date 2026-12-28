@@ -614,6 +614,8 @@ it.runIf(executable)('登录同一个 Hub 的新电脑和手机申请加入，�
       router.register('target.connect', () => router.emit('target.state', { id: 'local', state: 'ready' }))
       const only = (id: string) => id === 'local'
       const targets: AccountTargets = {
+        connectLocal: async () => { await router.invoke('target.connect', { id: 'local' }) },
+        closeInternal: () => undefined,
         state: (id) => only(id) ? 'ready' : 'idle',
         connectionOrigin: (id) => only(id) ? 'ipc' : null,
         connectionRoute: (id) => only(id) ? 'local' : null,

@@ -4,7 +4,6 @@ import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { decodeDirectCode, isPluginManagementMethod, previewEndpoint } from '@qn/protocol'
 import {
-  LOCAL_TARGET,
   type SshTarget,
   type BackendEvent,
   type BackendEvents,
@@ -62,7 +61,7 @@ function readCredentials(params: Record<string, unknown>): TargetCredentials {
 const DEFAULT_DIRECT_LISTEN = '47390'
 
 function assertTargetEnabled(target: Target | undefined): void {
-  if (target && target.kind !== 'local' && target.enabled === false) {
+  if (target?.enabled === false) {
     throw new RouterError('target_disabled', '目标已禁用，请在电脑的连接设置中启用。')
   }
 }
@@ -146,7 +145,6 @@ export function registerTargetMethods(
     return withTargetMutation(backendConfig.userData, async (current, write) => {
       const target = current.find((item) => item.id === id)
       if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
-      if (target.kind === 'local') throw new RouterError('invalid_params', '只有远程目标支持此设置')
       if ((target.enabled !== false) === enabled) return
       await write(current.map((item) => item.id === id ? { ...target, enabled } : item))
       if (!enabled) {
@@ -181,7 +179,6 @@ export function registerTargetMethods(
         })
       })
     }
-    if (id === LOCAL_TARGET.id) return connect(LOCAL_TARGET)
 
     const attempt = Symbol()
     connecting.set(id, attempt)

@@ -27,7 +27,7 @@ export type ConnectCredentials = {
 type TargetsState = {
   targets: Target[]
   selectedId: string
-  /** 侧栏里铺开的目标（本机始终显示，不在列表里），用户可同时操作多个远程连接。 */
+  /** 侧栏里铺开的目标（本机启用时自动显示，不在列表里），用户可同时操作多个远程连接。 */
   sidebarIds: string[]
   sidebarOrder: string[]
   states: Record<string, TargetStateEvent>
@@ -41,8 +41,8 @@ type TargetsState = {
   error: string | null
   notice: string | null
   load: () => Promise<void>
-  /** conversationTargetId：上次对话所在目标。启动时本就会自动连接的 SSH 主机直接切过去，不受 restoreLast 限制。 */
-  connectOnStartup: (restoreLast: boolean, conversationTargetId?: string) => void
+  /** 返回能否恢复上次对话。启动时本就会自动连接的 SSH 主机直接切过去，不受 restoreLast 限制。 */
+  connectOnStartup: (restoreLast: boolean, conversationTargetId?: string) => boolean
   select: (id: string) => void
   showInSidebar: (id: string) => void
   hideFromSidebar: (id: string) => void
@@ -103,6 +103,15 @@ function saveSidebarIds(key: string, ids: string[]): void {
 export function sidebarTargets(targets: Target[], sidebarIds: string[], selectedId: string): Target[] {
   return targets.filter((target) => !isTargetDisabled(target)
     && (target.id === 'local' || target.id === selectedId || sidebarIds.includes(target.id)))
+}
+
+// 本机停用时优先沿用已就绪的连接。选中待连接主机不代表同意自动拨号。
+function fallbackTarget(targets: Target[], states: TargetsState['states'], exclude?: string): string {
+  const available = targets.filter((target) => target.id !== exclude && !isTargetDisabled(target))
+  return (available.find((target) => states[target.id]?.state === 'ready')
+    ?? available.find((target) => isTargetBusy(states[target.id]?.state ?? 'idle'))
+    ?? available.find((target) => target.kind === 'ssh' && allowsStartup(target) && !needsSshPassword(target))
+    ?? available[0])?.id ?? LOCAL_TARGET.id
 }
 
 export function needsSshPassword(target: Target | undefined): boolean {
@@ -205,7 +214,12 @@ export const useTargets = create<TargetsState>((set, get) => ({
         revision = targetRevision
         targets = await call('targets.list')
       }
-      set((state) => ({ targets, loaded: true, error: null, states: mergeTargetListStates(state.states, beforeRequest, targets) }))
+      set((state) => {
+        const states = mergeTargetListStates(state.states, beforeRequest, targets)
+        const selected = targets.find((target) => target.id === state.selectedId)
+        const selectedId = isTargetDisabled(selected) ? fallbackTarget(targets, states) : state.selectedId
+        return { targets, loaded: true, error: null, states, selectedId }
+      })
     } catch (err) {
       set({ error: friendlyError(err, t('加载目标列表失败')) })
     }
@@ -223,7 +237,8 @@ export const useTargets = create<TargetsState>((set, get) => ({
       set({ selectedId: last.id })
       if ((states[last.id]?.state ?? 'idle') === 'idle' && !needsSshPassword(last)) void connect(last.id, undefined, true)
     }
-    if ((states[LOCAL_TARGET.id]?.state ?? 'idle') === 'idle') void connect(LOCAL_TARGET.id)
+    const local = targets.find((target) => target.id === LOCAL_TARGET.id)
+    if (!isTargetDisabled(local) && (states[LOCAL_TARGET.id]?.state ?? 'idle') === 'idle') void connect(LOCAL_TARGET.id)
 
     // 当前目标独立启动，已展开到侧栏的 SSH 目标优先占用后台名额。
     const byId = new Map(targets.map((target) => [target.id, target]))
@@ -242,6 +257,9 @@ export const useTargets = create<TargetsState>((set, get) => ({
       }
     }
     for (let slot = 0; slot < STARTUP_BACKGROUND_CONNECTIONS && startupQueue.size; slot++) void next()
+    // 仅因本机停用而选中的主机不能绕过手动连接偏好。
+    return conversationTargetId === get().selectedId && (conversationTargetId === LOCAL_TARGET.id
+      ? !isTargetDisabled(local) : last?.id === conversationTargetId && !needsSshPassword(last))
   },
 
   select: (id) => {
@@ -265,7 +283,11 @@ export const useTargets = create<TargetsState>((set, get) => ({
     const sidebarIds = get().sidebarIds.filter((item) => item !== id)
     set({ sidebarIds })
     saveSidebarIds(SIDEBAR_KEY, sidebarIds)
-    if (get().selectedId === id) get().select('local')
+    const { selectedId, targets, states, select } = get()
+    if (selectedId === id) {
+      const local = targets.find((target) => target.id === LOCAL_TARGET.id)
+      select(isTargetDisabled(local) ? fallbackTarget(targets, states, id) : LOCAL_TARGET.id)
+    }
   },
 
   moveSidebarTarget: (id, anchorId, placement) => {
@@ -433,6 +455,7 @@ function allowsStartup(target: Target): boolean {
 }
 
 function applyEnabled(id: string, enabled: boolean): void {
+  const resumeLocal = enabled && id === LOCAL_TARGET.id && isTargetDisabled(useTargets.getState().targets.find((item) => item.id === id))
   if (!enabled) {
     startupQueue.delete(id)
     connecting.delete(id)
@@ -440,17 +463,21 @@ function applyEnabled(id: string, enabled: boolean): void {
   useTargets.setState((state) => {
     const index = state.targets.findIndex((target) => target.id === id)
     const target = state.targets[index]
-    if (!target || target.kind === 'local' || (target.enabled !== false) === enabled) return state
+    if (!target || (target.enabled !== false) === enabled) return state
     const targets = [...state.targets]
     targets[index] = { ...target, enabled }
-    return enabled ? { targets } : {
-      targets,
+    const selected = targets.find((item) => item.id === state.selectedId)
+    const selectedId = isTargetDisabled(selected) ? fallbackTarget(targets, state.states) : state.selectedId
+    return enabled ? { targets, selectedId } : {
+      targets, selectedId,
       states: { ...state.states, [id]: { id, state: 'idle' } },
       connectErrors: omitKey(state.connectErrors, id),
       dismissedSidebarErrors: omitKey(state.dismissedSidebarErrors, id),
       seenErrors: omitKey(state.seenErrors, id),
     }
   })
+  // 本机没有单独的连接按钮。其他窗口重新启用时也要恢复，不切走当前远程主机。
+  if (resumeLocal) void useTargets.getState().connect(id)
 }
 
 function upsertTarget(targets: Target[], target: SshTarget | DirectTarget): Target[] {

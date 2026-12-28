@@ -9,7 +9,8 @@ import { useChatBadgePreference } from '../settings/chatBadgePreference'
 import { filterSettings } from '../settings/settingsModel'
 import { useSettings } from '../settings/settingsStore'
 import { useAgentTerminals } from '../terminal/agentTerminals'
-import { badgeOverlay, createBadgeCounter, startChatBadge } from './chatBadge'
+import { badgeOverlay } from './badgeOverlay'
+import { createBadgeCounter, startChatBadge } from './chatBadge'
 import { readingThread } from './viewingConversation'
 
 vi.mock('../../lib/backend', () => ({ on: () => () => {}, call: vi.fn(async () => ({})) }))
@@ -38,7 +39,20 @@ afterEach(() => {
   send.mockClear()
 })
 
+it('角标默认关闭，有未读对话时也只在手动开启后显示', async () => {
+  expect(useChatBadgePreference.getState().enabled).toBe(false)
+  useThreadPrefs.getState().setUnread('local', 'pi:a', true)
+  stop = startChatBadge()
+  await Promise.resolve()
+  expect(send.mock.calls).toEqual([[0, undefined]])
+  useChatBadgePreference.getState().setEnabled(true)
+  await Promise.resolve()
+  expect(localStorage.getItem('qn-chat-badge')).toBe('on')
+  expect(send).toHaveBeenLastCalledWith(1, undefined)
+})
+
 it('关闭消息通知也可显示角标，关闭角标立即清零，重开按当前未读数恢复', async () => {
+  useChatBadgePreference.getState().setEnabled(true)
   expect(filterSettings('角标').itemIds).toContain('chatBadge')
   expect(useSettings.getState().settings.general.chatNotifications).toBe(false)
   useThreadPrefs.getState().replaceUnread('local', ['codex:a', 'claude:a', 'pi:a'])
@@ -84,6 +98,7 @@ it('同名跨主机分开计数，同一对话的失败、审批、提问和终�
 })
 
 it('最小化时选中的对话仍未读，真正查看后清除，离开不重复显示同一待办', async () => {
+  useChatBadgePreference.getState().setEnabled(true)
   useCodex.setState({ currentTargetId: 'local', currentThreadId: 'a', currentAgent: 'claude' })
   expect(readingThread(useCodex.getState(), chat)).toBe(false)
   useThreadPrefs.getState().setUnread('local', 'claude:a', true)
@@ -106,6 +121,7 @@ it('最小化时选中的对话仍未读，真正查看后清除，离开不重�
 })
 
 it('切换角标不会改写手动标记的未读状态', async () => {
+  useChatBadgePreference.getState().setEnabled(true)
   useCodex.setState({ currentTargetId: 'local', currentThreadId: 'a', currentAgent: 'claude' })
   vi.mocked(document.hasFocus).mockReturnValue(true)
   stop = startChatBadge()
@@ -115,11 +131,38 @@ it('切换角标不会改写手动标记的未读状态', async () => {
   expect(useThreadPrefs.getState().byTarget.local?.unread).toEqual({ 'claude:a': true })
 })
 
-it('Windows 角标使用紧凑数字，超过两位显示 99+', () => {
-  const fillText = vi.fn()
-  const canvas = { beginPath() {}, arc() {}, fill() {}, fillText }
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvas as unknown as CanvasRenderingContext2D)
-  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,abc')
-  for (const total of [1, 25, 99, 100]) badgeOverlay(total)
-  expect(fillText.mock.calls.map(([text]) => text)).toEqual(['1', '25', '99', '99+'])
+it('Windows 角标直接绘制 16px 图标，超过 99 时保留两个 9，另画加号', () => {
+  vi.stubGlobal('Path2D', class { constructor(readonly path: string) {} })
+  const fill = vi.fn()
+  const fillRect = vi.fn()
+  const translate = vi.fn()
+  const scale = vi.fn()
+  const ctx = { beginPath() {}, arc() {}, save() {}, translate, scale, restore() {}, fill, fillRect }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+  const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,abc')
+  const render = (count: number) => {
+    fill.mockClear()
+    fillRect.mockClear()
+    translate.mockClear()
+    scale.mockClear()
+    badgeOverlay(count)
+    return fill.mock.calls.filter(([glyph]) => glyph).map(([glyph]) => glyph.path)
+  }
+  expect(badgeOverlay(0)).toBeUndefined()
+  expect(encode).not.toHaveBeenCalled()
+  const [nine] = render(9)
+  expect(nine).toBeTruthy()
+  expect(encode.mock.contexts[0]).toMatchObject({ width: 16, height: 16 })
+  const two = render(2)
+  const five = render(5)
+  expect(render(25)).toEqual([...two, ...five])
+  expect(render(99)).toEqual([nine, nine])
+  expect(fillRect).not.toHaveBeenCalled()
+  expect(render(100)).toEqual([nine, nine])
+  expect(fillRect).toHaveBeenCalledTimes(2)
+  // 5 单位宽的字形缩放后，和下一个字符之间至少保留一整列底色。
+  const [first, second] = translate.mock.calls.map(([x]) => x)
+  const [sx, nextSx] = scale.mock.calls.map(([x]) => x)
+  expect(second - (first + 5 * sx)).toBeGreaterThanOrEqual(1)
+  for (const [x] of fillRect.mock.calls) expect(x - (second + 5 * nextSx)).toBeGreaterThanOrEqual(1)
 })

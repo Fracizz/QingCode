@@ -104,7 +104,7 @@ it('重启按实际对话优先于旧的目标选择，直连目标遵循恢复�
   startup(false, direct.id)
   expect(useTargets.getState().selectedId).toBe(LOCAL_TARGET.id)
   expect(connect.mock.calls).toEqual([['local'], ['local']])
-  startup(true, direct.id)
+  expect(startup(true, direct.id)).toBe(true)
   expect(useTargets.getState().selectedId).toBe(direct.id)
   expect(connect).toHaveBeenCalledWith(direct.id, undefined, true)
 })
@@ -120,6 +120,39 @@ it('已禁用的主机跳过上次目标恢复、后台连接和手动连接', a
   await useTargets.getState().connect(target.id)
   expect(useTargets.getState().selectedId).toBe('local')
   expect(backend.call).not.toHaveBeenCalled()
+})
+
+it('本机禁用时只按原偏好连接 SSH，不恢复本机对话或给手动主机拨号', async () => {
+  const remote: SshTarget = { id: 'ssh', kind: 'ssh', host: 'host', name: '开发机', username: 'user', port: 22, auth: { kind: 'agent' } }
+  const manual = { ...remote, id: 'manual', autoConnectOnStartup: false }
+  backend.call.mockReset().mockResolvedValueOnce([{ ...LOCAL_TARGET, enabled: false }, manual, remote])
+  const connect = vi.fn(async () => undefined)
+  useTargets.setState({ connect })
+  await useTargets.getState().load()
+  expect(useTargets.getState().connectOnStartup(true, 'local')).toBe(false)
+  expect(useTargets.getState().selectedId).toBe(remote.id)
+  expect(connect).toHaveBeenCalledExactlyOnceWith(remote.id, undefined, true)
+  await expect(restoreTargetConnection('local', true)).resolves.toBe(false)
+  useTargets.getState().hideFromSidebar(remote.id)
+  expect(useTargets.getState().selectedId).toBe(manual.id)
+  useTargets.setState({ targets: [{ ...LOCAL_TARGET, enabled: false }, manual] })
+  expect(useTargets.getState().connectOnStartup(false, manual.id)).toBe(false)
+  expect(connect).toHaveBeenCalledOnce()
+})
+
+it('仅有本机时仍能停用和重新启用，不再自动连接禁用的本机', async () => {
+  const connect = vi.fn(async () => undefined)
+  backend.call.mockReset()
+  useTargets.setState({ targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } }, connect })
+  await useTargets.getState().setEnabled('local', false)
+  const disabled = useTargets.getState()
+  expect(disabled.states.local?.state).toBe('idle')
+  expect(sidebarTargets(disabled.targets, [], disabled.selectedId)).toEqual([])
+  disabled.connectOnStartup(false)
+  expect(connect).not.toHaveBeenCalled()
+  await disabled.setEnabled('local', true)
+  expect(connect).toHaveBeenCalledExactlyOnceWith('local')
+  expect(sidebarTargets(useTargets.getState().targets, [], 'local')).toHaveLength(1)
 })
 
 it('SSH 连接失败的侧栏红点：查看后或关闭自动连接即熄灭，再次失败重新提醒', () => {

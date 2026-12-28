@@ -15,27 +15,9 @@ import { useChatBadgePreference } from '../settings/chatBadgePreference'
 import { useSettingsDialog } from '../settings/dialogState'
 import { pendingTerminalOrderKey, useAgentTerminals } from '../terminal/agentTerminals'
 import { isTerminalDockExpanded, useTerminalDock } from '../terminal/dockState'
+import { badgeOverlay } from './badgeOverlay'
 import { mainThread } from './openNotification'
 import { isViewingChat, isViewingTerminal } from './viewingConversation'
-
-// Windows 任务栏最终按 16px 显示。以两倍尺寸绘制，较大的数字用 99+。
-export function badgeOverlay(count: number): string | undefined {
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 32
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-  const colors = getComputedStyle(document.documentElement)
-  ctx.fillStyle = colors.getPropertyValue('--color-qn-danger-button').trim()
-  ctx.beginPath()
-  ctx.arc(16, 16, 16, 0, 2 * Math.PI)
-  ctx.fill()
-  ctx.fillStyle = colors.getPropertyValue('--color-qn-danger-button-text').trim()
-  ctx.font = `bold ${count < 10 ? 24 : count < 100 ? 20 : 16}px "Segoe UI", sans-serif`
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(count > 99 ? '99+' : String(count), 16, 16, 28)
-  return canvas.toDataURL()
-}
 
 // 已看过的待办仍留在侧栏。只在本次待办发生变化时再次计入角标。
 export function createBadgeCounter() {

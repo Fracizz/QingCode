@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { encodeDirectCode, PROJECT_BRIDGE } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import type { SavedSecret, SshTarget } from '../shared/backendApi'
+import { accountTargetAccess } from './account/targetAccess'
+import { connectLocalTarget } from './localTarget'
 import { backendConfig } from './config'
 import { connectDirectTarget } from './directTarget'
 import { registerDataMethods } from './registerData'
@@ -15,6 +17,7 @@ import { readTargets, writeTargets } from './targetStore'
 import type { LinkHooks } from './types'
 
 vi.mock('./sshTarget', () => ({ connectSshTarget: vi.fn(), runRemoteServerCommands: vi.fn(), testSshTarget: vi.fn() }))
+vi.mock('./localTarget', () => ({ connectLocalTarget: vi.fn() }))
 vi.mock('./directTarget', () => ({ connectDirectTarget: vi.fn() }))
 vi.mock('./secretStore', async (importOriginal) => ({
   ...await importOriginal<typeof import('./secretStore')>(), loadSecret: vi.fn(), updateSecret: vi.fn(),
@@ -55,6 +58,56 @@ describe('registerTargetMethods', () => {
       }
     } finally {
       backendConfig.userData = originalUserData
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('禁用本机只断开工作区，账户 IPC 不会使工作区恢复就绪或影响 SSH', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-local-disabled-'))
+    const previous = backendConfig.userData
+    backendConfig.userData = userData
+    const router = new BackendRouter()
+    const workspace = registerTargetMethods(router)
+    const events = vi.fn()
+    const account = accountTargetAccess(workspace, events, vi.fn())
+    const local = vi.mocked(connectLocalTarget)
+    const ssh = vi.mocked(connectSshTarget)
+    const close = vi.fn()
+    const remoteClose = vi.fn()
+    local.mockImplementation(async () => ({ request: vi.fn(), codexSend: vi.fn(), close }))
+    ssh.mockResolvedValue({ request: vi.fn(), codexSend: vi.fn(), close: remoteClose })
+    const id = 'local'
+    try {
+      await writeTargets(userData, [{ id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22,
+        username: 'user', auth: { kind: 'agent' } }])
+      await router.invoke('target.connect', { id: 'remote' })
+      await router.invoke('target.connect', { id })
+      const disabling = router.invoke('target.setEnabled', { id, enabled: false })
+      await expect(router.invoke('target.connect', { id, startup: true })).rejects.toMatchObject({ code: 'target_disabled' })
+      await disabling
+      expect(close).toHaveBeenCalledOnce()
+      expect(local).toHaveBeenCalledOnce()
+      await account.connectLocal()
+      expect(events).toHaveBeenCalledWith('target.state', expect.objectContaining({ id, state: 'ready' }))
+      expect(account.connectionOrigin(id)).toBe('ipc')
+      expect(workspace.connectionOrigin(id)).toBeNull()
+      expect(await router.invoke('targets.list', undefined)).toContainEqual({
+        id, kind: 'local', name: '本机', enabled: false, connectionState: 'idle',
+      })
+      await expect(router.invoke('target.connect', { id })).rejects.toMatchObject({ code: 'target_disabled' })
+      expect(workspace.getState('remote')).toBe('ready')
+      expect(remoteClose).not.toHaveBeenCalled()
+      await router.invoke('target.setEnabled', { id, enabled: true })
+      account.closeInternal()
+      await router.invoke('target.connect', { id })
+      expect(workspace.getState(id)).toBe('ready')
+      expect(account.connectionOrigin(id)).toBe('ipc')
+    } finally {
+      account.closeInternal()
+      workspace.shutdown()
+      local.mockReset()
+      ssh.mockReset()
+      backendConfig.userData = previous
       await rm(userData, { recursive: true, force: true })
     }
   })

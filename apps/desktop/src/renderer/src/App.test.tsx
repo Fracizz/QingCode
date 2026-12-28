@@ -975,6 +975,42 @@ it('从「我的设备」打开另一台设备时切过去并连接，添加项�
   }
 })
 
+it('唯一的本机已禁用时可以从欢迎页进入连接设置并恢复', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalDialog = useSettingsDialog.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const connect = vi.fn(async () => undefined)
+  try {
+    useTargets.setState({ targets: [{ ...LOCAL_TARGET, enabled: false }], loaded: true, states: {},
+      selectedId: 'local', load: async () => {}, connect })
+    useCodex.setState({ currentTargetId: 'local', currentThreadId: null, currentCwd: null })
+    await act(() => root.render(<App />))
+    const settings = [...host.querySelectorAll<HTMLButtonElement>('.qn-welcome button')]
+      .find((button) => button.textContent === '连接设置')
+    expect(settings).toBeTruthy()
+    await act(() => settings!.click())
+    await act(() => vi.dynamicImportSettled())
+    expect(useSettingsDialog.getState().section).toBe('connections')
+    expect(connect).not.toHaveBeenCalled()
+    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="启用连接 本机"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(() => toggle.click())
+    expect(connect).toHaveBeenCalledExactlyOnceWith('local')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    useSettingsDialog.setState(originalDialog, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更新', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -1086,6 +1122,19 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     await act(() => findButton(remoteRow!, '断开')!.click())
     expect(call).toHaveBeenCalledWith('target.disconnect', { id: remote.id })
     expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)
+
+    const localSwitch = localRow!.querySelector<HTMLButtonElement>('[role="switch"]')!
+    expect(localSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(() => localSwitch.click())
+    expect(call).toHaveBeenCalledWith('target.setEnabled', { id: 'local', enabled: false })
+    expect(localSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(localRow!.textContent).toContain('已禁用')
+    expect(findButton(localRow!, '强制更新 Server')).toBeUndefined()
+    expect(useTargets.getState().selectedId).toBe(direct.id)
+    expect(useTargets.getState().states[direct.id]?.state).toBe('ready')
+    await act(() => localSwitch.click())
+    expect(connect).toHaveBeenLastCalledWith('local')
+    expect(useTargets.getState().selectedId).toBe(direct.id)
 
     await act(() => findButton(directRow!, '断开')!.click())
     expect(call).toHaveBeenCalledWith('target.disconnect', { id: direct.id })

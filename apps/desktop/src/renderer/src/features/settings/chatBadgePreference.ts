@@ -5,9 +5,9 @@ const KEY = 'qn-chat-badge'
 
 function readEnabled(): boolean {
   try {
-    return localStorage.getItem(KEY) !== 'off'
+    return localStorage.getItem(KEY) === 'on'
   } catch {
-    return true
+    return false
   }
 }
 
@@ -18,7 +18,7 @@ export const useChatBadgePreference = create<{ enabled: boolean; setEnabled(enab
     try {
       localStorage.setItem(KEY, enabled ? 'on' : 'off')
     } catch {
-      // 存储不可写时仍允许关闭本次运行的角标。
+      // 存储不可写时，开关仍在本次运行中生效。
     }
   },
 }))

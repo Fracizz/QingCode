@@ -3516,7 +3516,7 @@ export const useApp = create<AppState>((set, get, api) => {
           const { id, enabled } = payload
           const needsRead = targetListRead?.pending || !get().targets.some((target) => target.id === id)
           targetListRead = undefined
-          const update = (target: Target): Target => target.kind !== 'local' && target.id === id ? { ...target, enabled } : target
+          const update = (target: Target): Target => target.id === id ? { ...target, enabled } : target
           set((state) => {
             const errors = { ...state.targetErrors }
             delete errors[id]

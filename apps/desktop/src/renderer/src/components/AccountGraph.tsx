@@ -11,7 +11,7 @@ const HUB_ROW = 44
 
 type LinkKind = 'direct' | 'hub' | 'local' | 'unknown'
 type GraphDevice = { id: string; name: string; self: boolean; client?: AccountClient; machine?: AccountMachine }
-type GraphLink = { key: string; from: string; to: string; kind: LinkKind; via?: AccountLinkVia; path: string; startY: number; endY: number; sameSide: boolean; self: boolean; active: boolean }
+type GraphLink = { key: string; from: string; to: string; kind: LinkKind; via?: AccountLinkVia; path: string; startY: number; midY: number; endY: number; sameSide: boolean; self: boolean; active: boolean }
 
 const kindOf = (via: AccountLinkVia | undefined): LinkKind =>
   via === 'lan' ? 'direct' : via === 'hub' ? 'hub' : via ? 'local' : 'unknown'
@@ -46,11 +46,14 @@ export function graphLinks([left, right]: [GraphDevice[], GraphDevice[]], width 
     if (!source || source.device === target) return []
     const { x: x1, y: y1 } = source
     const bend = x1 === x2 ? 0.4 : 0.5
+    // 同行连线略微下垂，二次曲线的控制点偏移量是中点下垂量的两倍。
+    const sag = y1 === y2 ? Math.min(width * 0.05, 14) : 0
     return [{
       key: `${source.device.id}:${target.id}`, from: source.device.id, to: target.id, kind: kindOf(link.via), via: link.via,
       self: source.device.client?.self === true, active: link.chatActive === true,
-      startY: y1, endY: y2, sameSide: x1 === x2,
-      path: `M${x1} ${y1}C${toward(x1, bend)} ${y1} ${toward(x2, bend)} ${y2} ${x2} ${y2}`,
+      startY: y1, midY: (y1 + y2) / 2 + sag, endY: y2, sameSide: x1 === x2,
+      path: sag ? `M${x1} ${y1}Q${width / 2} ${y1 + 2 * sag} ${x2} ${y2}`
+        : `M${x1} ${y1}C${toward(x1, bend)} ${y1} ${toward(x2, bend)} ${y2} ${x2} ${y2}`,
     }]
   }))
 }
@@ -171,12 +174,11 @@ export function AccountGraph({ clients, machines }: { clients: AccountClient[]; 
   const rows = Math.max(left.length, right.length)
   const hubs = links.filter((link) => link.kind === 'hub')
   const hub = hubs[0]
-  const mid = hub ? (hub.startY + hub.endY) / 2 : 0
   // 单条 Hub 线直接标注在线上，多条在中间汇合。中间已有其他线路经过时放到底部，避免看成也经 Hub。
   const several = hubs.length > 1 || hub?.sameSide === true
-  const middle = several ? rows * ROW / 2 : mid
+  const middle = several ? rows * ROW / 2 : hub?.midY ?? 0
   const below = !!hub && links.some((link) =>
-    link.kind !== 'hub' && Math.abs((link.startY + link.endY) / 2 - middle) < 28)
+    link.kind !== 'hub' && Math.abs(link.midY - middle) < 28)
   const hubY = below ? rows * ROW + HUB_ROW / 2 : middle
   const valid = (id: string | null) => [...left, ...right].some((device) => device.id === id)
   const focus = valid(selected) ? selected : valid(hover) ? hover : null

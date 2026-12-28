@@ -90,7 +90,7 @@ export function setSshDirect(
   const { direct: _old, ...rest } = current
   const next: SshTarget = direct ? { ...rest, direct } : rest
   const list = targets.map((t) => (t.id === id ? next : t))
-  return { targets: normalizeTargets(list.filter((t) => t.kind !== 'local')), target: next }
+  return { targets: normalizeTargets(list), target: next }
 }
 
 function parseDirectTarget(x: unknown): DirectTarget | null {
@@ -117,7 +117,9 @@ function parseRemoteTarget(x: unknown): SshTarget | DirectTarget | null {
 // 本机目标永远存在且排在首位；无效或损坏的条目直接忽略。
 export function normalizeTargets(raw: unknown): Target[] {
   const items = Array.isArray(raw) ? raw : []
-  const result: Target[] = [LOCAL_TARGET]
+  // 本机的身份固定，磁盘只可覆盖启用状态。
+  const disabled = items.some((item) => isRecord(item) && item.id === LOCAL_TARGET.id && item.kind === 'local' && item.enabled === false)
+  const result: Target[] = [disabled ? { ...LOCAL_TARGET, enabled: false } : LOCAL_TARGET]
   const seen = new Set<string>([LOCAL_TARGET.id])
   for (const item of items) {
     const target = parseRemoteTarget(item)
@@ -129,11 +131,8 @@ export function normalizeTargets(raw: unknown): Target[] {
 }
 
 export function serializeTargets(targets: readonly Target[]): string {
-  // 经 parseSshTarget 白名单重建，避免把上游附带的密码等字段写回磁盘。
-  const stored = targets
-    .filter((t) => t.kind !== 'local')
-    .map((t) => parseRemoteTarget(t))
-    .filter((t): t is SshTarget | DirectTarget => t !== null)
+  // 白名单重建，默认启用的本机沿用旧格式，不占用条目。
+  const stored = normalizeTargets(targets).filter((target) => target.kind !== 'local' || target.enabled === false)
   return JSON.stringify(stored, null, 2) + '\n'
 }
 
@@ -166,7 +165,7 @@ export function upsertTarget(
   const existing = list.findIndex((t) => t.id === id)
   if (existing >= 0) list[existing] = next
   else list.push(next)
-  return { targets: normalizeTargets(list.filter((t) => t.kind !== 'local')), target: next }
+  return { targets: normalizeTargets(list), target: next }
 }
 
 export function upsertDirectTarget(
@@ -194,11 +193,11 @@ export function upsertDirectTarget(
   const existing = list.findIndex((t) => t.id === id)
   if (existing >= 0) list[existing] = next
   else list.push(next)
-  return { targets: normalizeTargets(list.filter((t) => t.kind !== 'local')), target: next }
+  return { targets: normalizeTargets(list), target: next }
 }
 
 export function removeTarget(targets: readonly Target[], id: string): Target[] {
-  return normalizeTargets(targets.filter((t) => t.kind !== 'local' && t.id !== id))
+  return normalizeTargets(targets.filter((t) => t.kind === 'local' || t.id !== id))
 }
 
 export function createTargetId(): string {

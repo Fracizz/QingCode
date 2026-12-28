@@ -144,13 +144,14 @@ export default function App() {
   const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string; name?: string; mode?: CreateProjectMode; members?: string[] } | null>(null)
   const [savingProject, setSavingProject] = useState(false)
   const [projectSaveError, setProjectSaveError] = useState<string | null>(null)
-  const projectTarget = targets.find(({ id }) => id === projectDraft?.targetId)
+  const projectTarget = targets.find((target) => target.id === projectDraft?.targetId && !isTargetDisabled(target))
   const [projectHostId, setProjectHostId] = useState<string | null>(null)
   const projectHost = targets.find(({ id }) => id === projectHostId)
   const projectConnection = projectHost ? states[projectHost.id] : undefined
   const localProjects = useProjects((s) => s.byTarget[LOCAL_TARGET.id])
   const [firstRunComplete, setFirstRunComplete] = useState(readFirstRunComplete)
-  const showFirstRun = !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
+  const localDisabled = isTargetDisabled(targets.find((target) => target.id === LOCAL_TARGET.id))
+  const showFirstRun = !localDisabled && !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
     && targets.every(({ kind }) => kind === 'local') && localProjects && !localProjects.loading
     && !localProjects.error && localProjects.projects.length === 0
   // 引导进行中的步骤：选好位置后进入「准备 AI 助手」。远程路线保存连接后仍停在第一步，直到选好目录。
@@ -266,9 +267,8 @@ export default function App() {
       const navigated = selectedTargetDuringStartup.current
       const restoreLast = loaded && settings.general.restoreLastTargetOnStartup && !navigated
       const conversation = navigated ? null : readLastConversation()
-      useTargets.getState().connectOnStartup(restoreLast, conversation?.targetId)
-      // 目标已删除、已禁用或不自动连接时不会被选中，保持原来的启动页面。
-      if (conversation && useTargets.getState().selectedId === conversation.targetId) void restoreLastConversation(conversation)
+      const canRestore = useTargets.getState().connectOnStartup(restoreLast, conversation?.targetId)
+      if (conversation && canRestore) void restoreLastConversation(conversation)
       stopTracking = trackLastConversation()
     })
     void useLegacy.getState().detectNow()
@@ -642,7 +642,7 @@ export default function App() {
             onAddProject={(trigger) => {
               projectTrigger.current = trigger
               setProjectSaveError(null)
-              setProjectDraft({ targetId: LOCAL_TARGET.id, path: '' })
+              setProjectDraft({ targetId: localDisabled ? selectedId : LOCAL_TARGET.id, path: '' })
             }}
             onMobile={() => openSettings('mobile')}
             onRemoteConnections={() => openSettings('connections')}

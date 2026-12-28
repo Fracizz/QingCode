@@ -70,6 +70,8 @@
   --color-qn-danger-button: #bb2b32;
   --color-qn-danger-button-text: #ffffff;
   --color-qn-danger-button-active: color-mix(in srgb, var(--color-qn-danger-button), var(--color-qn-danger-button-text) 8%);
+  --color-qn-taskbar-badge: #50e6bf;
+  --color-qn-taskbar-badge-text: #071c19;
   --color-qn-archive: #842536;
   --color-qn-archive-active: #982c3e;
   --color-qn-archive-text: #ffffff;
@@ -2020,9 +2022,21 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
 }
 
 .qn-atomic-host {
+  --qn-composer-line-height: 1.7;
   font-family: var(--qn-composer-font-family, inherit);
   font-size: var(--qn-composer-font-size, 15px);
-  line-height: 1.7;
+  line-height: var(--qn-composer-line-height);
+}
+
+/* 标签旁没有文字时，Chromium 从占位图顶端画光标。按正文的半行距下移，和文字光标一样向下取整。 */
+.qn-atomic-host .cm-editor .cm-widgetBuffer {
+  line-height: normal;
+  margin-block-start: round(down, (var(--qn-composer-line-height) * 1em - 1lh) / 2, 1px);
+}
+
+.qn-atomic-host .qn-user-attachment {
+  margin-inline: 4px;
+  max-inline-size: calc(100% - 8px);
 }
 
 /* 行首的引用标签去掉左外边距，与上方附件缩略图和下方控件左缘对齐；CodeMirror 可能在组件前插入光标占位图。 */

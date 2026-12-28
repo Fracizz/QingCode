@@ -18,6 +18,7 @@ import {
 import { removeSecret, updateSecret } from './secretStore'
 import { isDirectInput, validateDirectInput } from './directInput'
 import { validateTargetInput } from './targetInput'
+import { accountTargetAccess } from './account/targetAccess'
 import { registerAccountMethods } from './registerAccount'
 import { registerConfigTransferMethods } from './registerConfigTransfer'
 import { registerDataMethods } from './registerData'
@@ -107,14 +108,11 @@ const mobile = registerMobileMethods(router, {
 })
 registerSettingsMethods(router)
 registerConfigTransferMethods(router)
-const account = registerAccountMethods(router, { targets: {
-  state: (id) => targetManager.getState(id),
-  connectionOrigin: (id) => targetManager.connectionOrigin(id),
-  connectionRoute: (id) => targetManager.connectionRoute(id),
-  request: (id, method, params) => targetManager.request(id, method, params),
-  requestAdmin: (id, method, params) => targetManager.requestAdmin(id, method, params),
-  updateTarget: (target) => targetManager.updateTarget(target),
-}, hub: mobile.hub, pairings: mobile.pairings })
+const account: ReturnType<typeof registerAccountMethods> = registerAccountMethods(router, {
+  targets: accountTargetAccess(targetManager, (name, payload) => account.onEvent(name, payload),
+    (payload) => account.handleEnrollRequest(payload)),
+  hub: mobile.hub, pairings: mobile.pairings,
+})
 router.registerNotImplemented(notImplemented)
 
 function adaptPort(port: Electron.MessagePortMain): WirePort {

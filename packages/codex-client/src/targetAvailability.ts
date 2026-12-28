@@ -1,5 +1,5 @@
-type TargetAvailability = { kind: 'local' } | { kind: 'ssh' | 'direct'; enabled?: boolean }
+type TargetAvailability = { kind: 'local' | 'ssh' | 'direct'; enabled?: boolean }
 
 export function isTargetDisabled(target: TargetAvailability | undefined): boolean {
-  return target !== undefined && target.kind !== 'local' && target.enabled === false
+  return target?.enabled === false
 }

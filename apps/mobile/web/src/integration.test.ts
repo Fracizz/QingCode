@@ -661,6 +661,12 @@ describe('模拟网关全链路', () => {
     await state().connect('ssh-93', {})
     expect(disabledRpc.mock.calls.some(([, method]) => method === 'target.connect')).toBe(false)
     expect(state().notice).toContain('目标已禁用')
+    state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'local', enabled: false } })
+    state().requestConnect('local')
+    await state().connect('local', {})
+    expect(state().targets.find((target) => target.id === 'local')?.enabled).toBe(false)
+    expect(disabledRpc.mock.calls.some(([, method]) => method === 'target.connect')).toBe(false)
+    state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'local', enabled: true } })
     disabledRpc.mockRestore()
     state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'ssh-93', enabled: true } })
 

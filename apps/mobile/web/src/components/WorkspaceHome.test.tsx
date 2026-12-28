@@ -196,6 +196,11 @@ it('工作台和切换对话隐藏已禁用主机的项目，重新启用后恢�
     await act(() => useApp.setState({ targets: targets(true), cachedQuotaTargets: [] }))
     expect(home()).toContain('禁用主机项目')
     expect(switcher()).toContain('禁用主机项目对话')
+    await act(() => useApp.setState({ targets: targets(true).map((target) =>
+      target.kind === 'local' ? { ...target, enabled: false } : target) }))
+    expect(home()).not.toContain('可用项目')
+    expect(switcher()).not.toContain('可用项目对话')
+    expect(home()).toContain('禁用主机项目')
   } finally {
     await act(() => root.unmount())
     useApp.setState(app)

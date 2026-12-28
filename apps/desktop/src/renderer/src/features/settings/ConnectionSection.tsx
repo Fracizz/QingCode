@@ -42,7 +42,7 @@ function AutoConnectCheckbox({ target }: { target: SshTarget }) {
   )
 }
 
-function ConnectionEnabledSwitch({ target }: { target: SshTarget | DirectTarget }) {
+function ConnectionEnabledSwitch({ target }: { target: Target }) {
   const save = useTargets((state) => state.setEnabled)
   const [saving, setSaving] = useState(false)
   const enabled = !isTargetDisabled(target)
@@ -169,7 +169,7 @@ function SavedConnections({
                 <p className="mt-0.5 wrap-anywhere whitespace-pre-wrap text-ui-sm text-qn-muted select-text">{target.note}</p>
               )}
             </div>
-            {target.kind !== 'local' && <ConnectionEnabledSwitch target={target} />}
+            <ConnectionEnabledSwitch target={target} />
             {target.kind === 'ssh' && <AutoConnectCheckbox target={target} />}
             {target.kind !== 'local' && (connected || busy || onConnectTarget) && (
               <button

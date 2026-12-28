@@ -492,6 +492,7 @@ export default {
   '直连': 'Direct',
   '直连加速': 'Direct acceleration',
   '这台电脑': 'This computer',
+  '连接设置': 'Connection settings',
   '强制更新 Server': 'Force update Server',
   'Server 待更新': 'Server update pending',
   '强制更新 Server？': 'Force update Server?',

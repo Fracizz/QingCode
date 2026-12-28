@@ -46,6 +46,12 @@ describe('parseTargets / parseProjects', () => {
     expect(parseTargets({ data: [] })).toEqual([])
   })
 
+  it('保留本机禁用状态，旧网关仍默认启用', () => {
+    const local = { id: 'local', kind: 'local', name: '本机' }
+    expect(parseTargets([{ ...local, enabled: false }])).toEqual([{ ...local, enabled: false }])
+    expect(parseTargets([local])).toEqual([local])
+  })
+
   it('透传电脑上是否已保存密码', () => {
     const targets = parseTargets([
       { id: 'a', kind: 'ssh', name: 'a', host: 'h', port: 22, username: 'u', auth: { kind: 'password' }, hasSavedSecret: true, enabled: false },
