@@ -70,8 +70,6 @@
   --color-qn-danger-button: #bb2b32;
   --color-qn-danger-button-text: #ffffff;
   --color-qn-danger-button-active: color-mix(in srgb, var(--color-qn-danger-button), var(--color-qn-danger-button-text) 8%);
-  --color-qn-taskbar-badge: #50e6bf;
-  --color-qn-taskbar-badge-text: #071c19;
   --color-qn-archive: #842536;
   --color-qn-archive-active: #982c3e;
   --color-qn-archive-text: #ffffff;

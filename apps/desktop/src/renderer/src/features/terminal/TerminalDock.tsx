@@ -20,6 +20,7 @@ import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
+import { isDesktopWorkbench } from '../../lib/webWorkbench'
 import { workspaceShown } from '../agentctl/viewingConversation'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
@@ -461,8 +462,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const visibleKey = visibleIds.join(' ')
   const visibleDone = visibleIds.some((id) => termStatus?.[id]?.state === 'done')
   useEffect(() => {
-    // 后台保留结果，回到窗口时由应用角标同步当前可见的终端。
-    if (visibleKey && visibleDone && (!window.qn?.setChatBadge || workspaceShown())) {
+    // 后台保留结果，回到窗口时再将可见终端标为已读。
+    if (visibleKey && visibleDone && (!isDesktopWorkbench() || workspaceShown())) {
       useAgentTerminals.getState().markSeen(targetId, visibleKey.split(' '))
     }
   }, [targetId, visibleKey, visibleDone])

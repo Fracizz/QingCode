@@ -5,8 +5,6 @@ import {
 import { Select } from '../../components/primitives'
 import { AUTO_ARCHIVE_DAYS, isAutoArchiveDays, isSettingsSendKey } from '../../../../shared/backendApi'
 import { useFiles } from '../files/filesStore'
-import { isWebWorkbench } from '../../lib/webWorkbench'
-import { useChatBadgePreference } from './chatBadgePreference'
 import { ComposerShortcutsSetting } from './ComposerShortcutsSetting'
 import { RUNNING_SEND_SETTING_OPTIONS, useRunningSend } from './runningSend'
 import { useSettings } from './settingsStore'
@@ -37,7 +35,6 @@ const runningSendHints = {
 }
 
 export function GeneralSection({ visible }: { visible: (itemId: string) => boolean }) {
-  const badge = useChatBadgePreference()
   const general = useSettings((state) => state.settings.general)
   const update = useSettings((state) => state.update)
   const runningSend = useRunningSend((state) => state.preference)
@@ -77,12 +74,6 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
         <SettingRow {...settingText('chatNotifications')} controlClassName="sm:w-auto">
           <Switch label={settingText('chatNotifications').title} checked={general.chatNotifications}
             onChange={(chatNotifications) => void update({ general: { chatNotifications } })} />
-        </SettingRow>
-      )}
-
-      {!isWebWorkbench() && visible('chatBadge') && (
-        <SettingRow {...settingText('chatBadge')} controlClassName="sm:w-auto">
-          <Switch label={settingText('chatBadge').title} checked={badge.enabled} onChange={badge.setEnabled} />
         </SettingRow>
       )}
 

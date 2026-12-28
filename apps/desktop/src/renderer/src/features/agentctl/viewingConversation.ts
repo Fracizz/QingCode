@@ -1,5 +1,6 @@
 // 判断用户是否正看着通知对应的对话：窗口在前台，且该对话、侧聊或终端就显示在界面上。
 // 拿不准时按没看到处理，宁可多提醒一次。
+import { isDesktopWorkbench } from '../../lib/webWorkbench'
 import { useBrowserPreview } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
 import { currentSideChat, isMainChat, viewingThread, type ChatAddress, type CodexState } from '../../store/codexState'
@@ -17,7 +18,7 @@ export function workspaceShown(): boolean {
 
 // 窗口最小化或切到设置页后，选中的会话仍挂载，不能提前向其他设备回写已读。
 export function readingThread(state: CodexState, chat: ChatAddress): boolean {
-  return typeof window !== 'undefined' && window.qn?.setChatBadge ? isViewingChat(chat, state) : viewingThread(state, chat)
+  return isDesktopWorkbench() ? isViewingChat(chat, state) : viewingThread(state, chat)
 }
 
 export function isViewingChat(chat: ChatAddress, state = useCodex.getState()): boolean {

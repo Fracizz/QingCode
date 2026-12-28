@@ -32,7 +32,6 @@ import { registerLocalFileOpen } from './localFileOpen'
 import { createCrashLog, createPowerControl, installRendererRecovery, registerChildProcessLogging } from './reliability'
 import { BackendRestartThrottle } from './restartGuard'
 import { dimColor, parseScrim } from './windowChrome'
-import { setTaskbarOverlay } from './taskbarOverlay'
 
 addEnglishMessages(nodeMessages)
 
@@ -229,14 +228,12 @@ function createWindow(): void {
     // 文件预览会加载子框架，后端端口仍属于应用主文档。
     if (isMainFrame && !isSameDocument) {
       windowReady = false
-      setChatBadge(window, 0)
       // 主文档重载后 renderer 状态已重置，防休眠由新页面按需重新申请。
       keepAwake?.release()
     }
   })
   window.webContents.on('render-process-gone', () => {
     keepAwake?.release()
-    setChatBadge(window, 0)
   })
   window.webContents.on('did-finish-load', () => {
     windowReady = true
@@ -260,7 +257,6 @@ function createWindow(): void {
     }
   })
   window.on('closed', () => {
-    if (win === window && process.platform !== 'win32') setChatBadge(window, 0)
     if (win === window) win = null
     windowReady = false
     keepAwake?.release()
@@ -316,20 +312,6 @@ function updateTrayMenu(): void {
 const chatNotifications = new Set<Notification>()
 const MAX_CHAT_NOTIFICATIONS = 50
 
-function setChatBadge(window: BrowserWindow, count: number, overlay?: string): void {
-  try {
-    if (process.platform !== 'win32') {
-      app.setBadgeCount(count)
-      return
-    }
-    if (window.isDestroyed()) return
-    const icon = count && overlay ? nativeImage.createFromDataURL(overlay) : null
-    setTaskbarOverlay(window, icon, icon ? t('{count} 个对话未读或待处理', { count }) : '')
-  } catch {
-    // 不支持角标的桌面环境仍可独立使用系统通知。
-  }
-}
-
 function registerIpc(): void {
   const updateInUse = registerAppUpdates(() => win?.webContents, smoke)
   const storage = createStorage(app.getPath('userData'), resolvePaths().stateDir, updateInUse)
@@ -350,12 +332,6 @@ function registerIpc(): void {
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)
   registerConfigFile(() => win)
-  ipcMain.on('chat:badge', (event, count: unknown, overlay: unknown) => {
-    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-      typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count > 0x7fffffff) return
-    if (overlay !== undefined && (typeof overlay !== 'string' || overlay.length > 8192 || !overlay.startsWith('data:image/png;base64,'))) return
-    setChatBadge(win, count, overlay)
-  })
   ipcMain.on('chat:notify', (event, body: unknown, title: unknown, link: unknown) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
       typeof body !== 'string' || !body || body.length > 160 || !Notification.isSupported()) return

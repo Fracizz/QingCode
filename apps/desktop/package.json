@@ -55,8 +55,5 @@
     "tailwindcss": "^4.3.5",
     "vite": "^8.3.8",
     "zustand": "^5.1.0"
-  },
-  "optionalDependencies": {
-    "@koromix/koffi-win32-x64": "3.5.1"
   }
 }

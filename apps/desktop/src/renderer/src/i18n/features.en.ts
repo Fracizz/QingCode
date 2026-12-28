@@ -665,8 +665,6 @@ export default {
   '{days} 天': '{days} days',
   '跟随系统': 'System default',
   '发送快捷键': 'Send shortcut',
-  '应用图标角标': 'App icon badge',
-  '在应用图标上显示未读和待处理的对话数。仅在这台电脑上生效，关闭后仍可接收消息通知。': 'Show the number of unread chats and chats needing attention on this computer. Turning this off keeps your notification settings unchanged.',
   '对话完成、失败或需要审批、回答时发送系统通知。窗口在前台且侧栏已标出新结果时，完成不再通知。': 'Get system notifications when a turn finishes, fails, or needs approval or an answer. Finished turns do not notify while the window is in front and the sidebar already marks the new result.',
   '设置对话输入框的发送和换行按键。': 'Choose the send and newline keys for the message box.',
   '输入框快捷标签': 'Composer shortcuts',

@@ -460,13 +460,6 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     description: t('对话完成、失败或需要审批、回答时发送系统通知。窗口在前台且侧栏已标出新结果时，完成不再通知。'),
     keywords: ['消息通知', '提醒', '审批', '回答', 'notifications', 'approval', 'alert'], // i18n-ignore: 双语搜索关键词
   },
-  ...isWebWorkbench() ? [] : [{
-    id: 'chatBadge',
-    section: 'general' as const,
-    title: t('应用图标角标'),
-    description: t('在应用图标上显示未读和待处理的对话数。仅在这台电脑上生效，关闭后仍可接收消息通知。'),
-    keywords: ['角标', '任务栏', '未读', '数字', 'badge', 'taskbar', 'dock'], // i18n-ignore: 双语搜索关键词
-  }],
   {
     id: 'sendKey',
     section: 'general',

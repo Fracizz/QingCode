@@ -124,7 +124,6 @@ contextBridge.exposeInMainWorld('qn', {
   setTheme: (theme: string, scrim: number): void => ipcRenderer.send('app:setTheme', theme, scrim),
   setLocale: (locale: 'zh' | 'en'): void => ipcRenderer.send('app:setLocale', locale),
   showChatNotification: (body: string, title?: string, link?: string): void => ipcRenderer.send('chat:notify', body, title, link),
-  setChatBadge: (count: number, overlay?: string): void => ipcRenderer.send('chat:badge', count, overlay),
   onChatNotificationClick: (listener: (link: string) => void): void => {
     ipcRenderer.on('chat:notification-click', (_event, link: string) => listener(link))
   },

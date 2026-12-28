@@ -5,7 +5,6 @@ import { call, on } from '../lib/backend'
 import { useTargets } from './targets'
 
 const cache = createThreadAttentionCache()
-export const threadAttention = { subscribe: cache.subscribe, getSnapshot: cache.getSnapshot }
 
 export function observedFailureAt(targetId: string, agent: AgentKind, threadId: string): number | undefined {
   return cache.getSnapshot()[targetId]?.find((entry) => entry.agent === agent && entry.threadId === threadId)?.failedAt

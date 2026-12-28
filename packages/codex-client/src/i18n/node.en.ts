@@ -3,7 +3,6 @@
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
   '连接日志参数无效': 'Invalid connection log entry',
-  '{count} 个对话未读或待处理': '{count} unread chats or chats needing attention',
   '所选对话不支持重置后继续': 'The selected conversation does not support continuation after reset.',
   '本次限额已变化，请重新查看': 'The usage limit changed. Review the conversation again.',
   '请在目标设置中选择 Claude SDK 对话后再安排发送': 'Select Claude SDK chat in the target settings before scheduling a message.',

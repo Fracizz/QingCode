@@ -23,16 +23,12 @@ extraResources:
       - '**/*'
       - '!node-runtime/**'
 
-# Windows 角标和 ssh2 的原生模块放在 asar 外。
+# ssh2 的可选原生模块（cpu-features）不能在 asar 内加载。
 asarUnpack:
-  - '**/node_modules/@koromix/koffi-win32-x64/**'
   - '**/node_modules/ssh2/**'
   - '**/node_modules/cpu-features/**'
 
 win:
-  extraResources:
-    - from: build/koffi-LICENSE.txt
-      to: licenses/koffi-LICENSE.txt
   target:
     - target: nsis
       arch:

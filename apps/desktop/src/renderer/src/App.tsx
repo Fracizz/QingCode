@@ -28,7 +28,7 @@ import { scanProjectRepos } from './lib/projectGroups'
 import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
 import { startThreadAttention } from './store/threadAttention'
-import { startChatBadge } from './features/agentctl/chatBadge'
+import { trackVisibleResults } from './features/agentctl/visibleResults'
 import { installAgentUiEvents } from './features/agentctl/agentUiEvents'
 import { QuickOpen } from './features/explorer'
 import { isSamePath } from './features/explorer/treeModel'
@@ -92,9 +92,8 @@ function WorkspaceSideChat({ visible, onConnect }: { visible: boolean; onConnect
  * ├ Sidebar：目标切换 / 新会话 / 项目→会话树 / 底部入口与品牌 │ Main：会话顶栏 + 消息流 + 输入框 ┤
  */
 export default function App() {
-  // 侧栏收起后，任务栏角标仍需跟踪跨设备处理的审批和提问。
   useEffect(startThreadAttention, [])
-  useEffect(startChatBadge, [])
+  useEffect(trackVisibleResults, [])
   const entered = useBootSplash()
   // 错峰入场只在启动时播一次；之后侧栏等分区重新挂载（收起再展开）不再重播。
   const [entranceDone, setEntranceDone] = useState(false)

@@ -33,7 +33,6 @@ declare global {
       storage?: import('../../shared/storage').StorageApi
       /** title 为对话标题，缺省时显示应用名；link 为对话位置，点击通知时原样交回。 */
       showChatNotification(body: string, title?: string, link?: string): void
-      setChatBadge?(count: number, overlay?: string): void
       onChatNotificationClick?(listener: (link: string) => void): void
       smokeDone(): void
       requestPort(): void
