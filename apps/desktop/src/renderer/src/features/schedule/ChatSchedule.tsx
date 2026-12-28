@@ -8,7 +8,7 @@ import { SIDE_CHAT_CONTENT_PADDING_CLASS } from '../../lib/layout'
 import { prefsFor, useModels } from '../../store/models'
 import { onServerEvt } from '../workspace/serverCall'
 import { ScheduleEditor } from './ScheduleEditor'
-import { currentOnceRun, describeTime, isProjectTask, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
+import { describeTime, isProjectTask, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
 
 export function ChatSchedule({ targetId, agent, threadId, project, title, draft, skills, access, compact, contentWidthClassName }: {
   targetId: string
@@ -24,7 +24,8 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
 }) {
   const cwd = project?.trusted ? project.path : undefined
   const [once, setOnce] = useState(false)
-  const [task, setTask] = useState<ScheduleSummary>()
+  // undefined 表示还在查，null 表示没有安排。已有待发消息时不能先闪出新建入口。
+  const [task, setTask] = useState<ScheduleSummary | null>()
   const [record, setRecord] = useState<LimitContinuation | null>(null)
   const [confirmation, setConfirmation] = useState<LimitContinuation>()
   const [edit, setEdit] = useState(false)
@@ -52,7 +53,7 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
       void scheduleCall(targetId, 'schedule.list', { cwd }).then((tasks) => {
         if (!disposed && request === revision) {
           setTask(tasks.find((item) => item.chatSend && item.agent === agent && item.threadId === threadId &&
-            isProjectTask(item, { path: cwd })))
+            isProjectTask(item, { path: cwd })) ?? null)
         }
       }, () => undefined)
     }
@@ -108,12 +109,12 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
   }
 
   const scheduled = !!task && (task.enabled || !!task.activeRun)
-  const lastRun = task && currentOnceRun(task)
+  const showSchedule = once && project?.trusted && task !== undefined && (scheduled || !!draft?.trim())
   const taskStatus = task?.waitingForIdle ? t('等待空闲后发送')
     : task?.activeRun ? statuses[task.activeRun.status]
       : task?.nextRunAt != null ? describeTime(task.nextRunAt, task.cadence?.timeZone)
-        : lastRun ? statuses[lastRun.status] : t('已暂停')
-  if (!record && !confirmation && !error && !(once && project?.trusted)) return null
+        : undefined
+  if (!showSchedule && !record && !confirmation && !error && !edit && !cancelling) return null
   // 边距和宽度与输入框一致，宽窗口里不会贴到主区左侧。
   return <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}><div className={cn('mx-auto flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5 text-ui-sm text-qn-muted', contentWidthClassName)}>
     {record && <div className="flex flex-wrap items-center gap-2">
@@ -124,12 +125,12 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
       {record.status === 'scheduled' && <button type="button" className="qn-button-subtle qn-button-xs" disabled={pending}
         onClick={() => void changeContinuation(null)}>{t('取消')}</button>}
     </div>}
-    {once && project?.trusted && <>
+    {showSchedule && <>
       <button type="button" className="qn-button-subtle qn-button-xs inline-flex items-center gap-1.5" disabled={!!task?.activeRun}
         onClick={() => { setError(''); setEdit(true) }}>
         <CalendarClock size={14} aria-hidden />{scheduled ? t('查看定时发送') : t('定时发送')}
       </button>
-      {task && <span>{taskStatus}</span>}
+      {scheduled && taskStatus && <span>{taskStatus}</span>}
       {task?.enabled && !task.activeRun && <button type="button" className="qn-button-subtle qn-button-xs"
         onClick={() => { setError(''); setCancelling(true) }}>{t('取消定时发送')}</button>}
     </>}

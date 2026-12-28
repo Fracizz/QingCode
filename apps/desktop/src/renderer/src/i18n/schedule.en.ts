@@ -19,6 +19,8 @@ export default {
   '正在加载定时任务…': 'Loading scheduled tasks…',
   '当前项目没有定时任务': 'No scheduled tasks in this project',
   '运行记录': 'Run history',
+  '标记为已处理': 'Mark as handled',
+  '已处理': 'Handled',
   '暂无运行记录': 'No runs yet',
   '立即运行': 'Run now',
   '下次运行 {time}': 'Next run {time}',

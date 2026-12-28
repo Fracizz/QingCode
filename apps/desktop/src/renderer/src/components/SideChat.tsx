@@ -454,7 +454,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         {visible && side.forked && !side.expired && sideThreadId && targetState === 'ready' &&
           <ChatSchedule key={`schedule:${chatKey}`} targetId={sideTargetId} agent={agent} threadId={sideThreadId} title={chatTitle}
             project={scheduleProject ? { ...scheduleProject, targetName: targets.find(({ id }) => id === sideTargetId)?.name ?? '' } : undefined}
-            draft={stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={resolveAccessMode(agent, accessDefaults, accessMode)}
+            draft={editing ? undefined : stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={resolveAccessMode(agent, accessDefaults, accessMode)}
             compact contentWidthClassName={contentWidthClassName} />}
           <SendQueue key={chatKey || undefined} targetId={sideTargetId} agent={agent} threadId={sideThreadId} running={running}
             resumeDisabled={side.expired || side.ending} editingId={editing?.id} onEdit={queueEdit.begin} compact

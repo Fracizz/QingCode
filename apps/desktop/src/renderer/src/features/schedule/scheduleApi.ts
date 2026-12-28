@@ -155,11 +155,13 @@ export function isProjectTask(task: Pick<ScheduleSummary, 'cwd'>, project: Pick<
  * 需要用户处理的任务：等待审批或提问、最近一次运行失败，
  * 以及额度耗尽且缺少重置时间、必须手动重新启用的任务。
  */
-export function needsAttention(task: ScheduleSummary): boolean {
-  return task.activeRun?.status === 'waiting' || resultAttentionRun(task) !== undefined
+export function needsAttention(task: ScheduleSummary, handled?: readonly string[]): boolean {
+  if (task.activeRun?.status === 'waiting') return true
+  const id = resultAttentionRun(task)
+  return id !== undefined && !(task.lastRun?.status === 'failed' && handled?.includes(id))
 }
 
-/** 最近一次运行以异常结束时返回其运行 ID；这类提醒查看后即可消除。 */
+/** 最近一次运行以异常结束时返回其运行 ID；查看后只清除侧栏角标。 */
 export function resultAttentionRun(task: ScheduleSummary): string | undefined {
   const lastRun = task.cadence?.frequency === 'once' ? currentOnceRun(task) : task.lastRun
   if (task.activeRun || !lastRun) return undefined
@@ -220,8 +222,8 @@ export function expiredOnce(task: ScheduleSummary, now: number): boolean {
 
 export type StatusFilter = 'all' | 'attention' | 'enabled' | 'paused' | 'completed'
 
-export function matchesStatus(task: ScheduleSummary, filter: StatusFilter): boolean {
-  if (filter === 'attention') return needsAttention(task)
+export function matchesStatus(task: ScheduleSummary, filter: StatusFilter, handled?: readonly string[]): boolean {
+  if (filter === 'attention') return needsAttention(task, handled)
   if (filter === 'enabled') return task.enabled
   if (filter === 'completed') return currentOnceRun(task)?.status === 'succeeded'
   if (filter === 'paused') return !task.enabled && !task.activeRun && currentOnceRun(task)?.status !== 'succeeded'

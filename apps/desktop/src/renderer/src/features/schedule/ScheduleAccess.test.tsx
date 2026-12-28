@@ -152,9 +152,17 @@ it.each(['已取消', '已完成', '待发送'])('%s的定时发送只在查看�
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
-    await act(async () => root.render(<TooltipProvider>
-      <ChatSchedule targetId="local" agent="codex" threadId="thread" draft="全新的草稿" project={project} contentWidthClassName="max-w-4xl" />
+    const render = (draft: string) => act(async () => root.render(<TooltipProvider>
+      <ChatSchedule targetId="local" agent="codex" threadId="thread" draft={draft} project={project} contentWidthClassName="max-w-4xl" />
     </TooltipProvider>))
+    await render('')
+    if (enabled) {
+      expect(host.textContent).toContain('查看定时发送')
+      expect(host.textContent).toContain('取消定时发送')
+    } else {
+      expect(host.childElementCount).toBe(0)
+    }
+    await render('全新的草稿')
     const button = host.querySelector('button')!
     expect(button.textContent).toBe(enabled ? '查看定时发送' : '定时发送')
     await act(async () => button.click())
@@ -164,6 +172,35 @@ it.each(['已取消', '已完成', '待发送'])('%s的定时发送只在查看�
   } finally {
     await act(() => root.unmount())
     host.remove()
+  }
+})
+
+it('任务列表迟到时不闪出新建入口，清空草稿也不隐藏额度恢复操作', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const list = Promise.withResolvers<ScheduleSummary[]>()
+  call.mockImplementation(async (_, params) => {
+    if (params?.method === 'schedule.capabilities') return { once: true }
+    if (params?.method === 'schedule.list') return list.promise
+    if (params?.method === 'schedule.continuation.get') {
+      return { status: 'available', turnId: 'turn', resetsAt: 123, sendAt: 123 }
+    }
+    return []
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const render = (draft: string) => act(async () => root.render(
+    <ChatSchedule targetId="local" agent="claude" threadId="thread" draft={draft} project={project} contentWidthClassName="max-w-4xl" />
+  ))
+  try {
+    await render('新消息')
+    expect(host.textContent).not.toContain('定时发送')
+    await act(async () => { list.resolve([]) })
+    expect(host.textContent).toContain('定时发送')
+    await render('')
+    expect(host.textContent).not.toContain('定时发送')
+    expect(host.textContent).toContain('重置后继续')
+  } finally {
+    await act(() => root.unmount())
   }
 })
 

@@ -1,4 +1,4 @@
-import { ChevronRight, History, MessageSquare, MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, History, MessageSquare, MoreHorizontal, Pencil, Play, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import { defaultScheduleAccess, scheduleAccessModes, type ScheduleRun, type ScheduleSummary } from '@qn/protocol'
@@ -16,7 +16,7 @@ import { ScheduleEditor } from './ScheduleEditor'
 import { HistoryDialog, openScheduleRun } from './ScheduleHistory'
 import { ScheduleName } from './ScheduleName'
 import { ScheduleRunStatusText } from './ScheduleRunStatus'
-import { useMarkSchedulesSeen } from './scheduleSeen'
+import { useMarkSchedulesSeen, useScheduleSeen } from './scheduleSeen'
 import { useSchedules } from './scheduleStore'
 
 type Confirmation = { task: ScheduleSummary; action: 'runNow' | 'delete' }
@@ -68,7 +68,10 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
   onChanged: () => void
 }) {
   const list = useRef<HTMLDivElement>(null)
-  useMarkSchedulesSeen(list, targetId, tasks, useSchedules((state) => state.byTarget[targetId]?.tasks))
+  const all = useSchedules((state) => state.byTarget[targetId]?.tasks)
+  const handled = useScheduleSeen((state) => state.handled[targetId])
+  const markHandled = useScheduleSeen((state) => state.markHandled)
+  useMarkSchedulesSeen(list, targetId, tasks, all)
   const [edit, setEdit] = useState<ScheduleSummary>()
   const [history, setHistory] = useState<ScheduleSummary>()
   const [confirmation, setConfirmation] = useState<Confirmation>()
@@ -113,9 +116,11 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
         const rateLimited = rateLimitedUntil !== null && rateLimitedUntil > now
         const once = task.cadence?.frequency === 'once'
         const lastRun = once ? currentOnceRun(task) : task.lastRun
+        const attention = needsAttention(task, handled)
+        const failed = !activeRun && lastRun?.status === 'failed'
         const warmup = warmupText((activeRun ?? task.lastRun)?.warmup)
         return (
-          <article key={task.id} data-attention={needsAttention(task) || undefined}
+          <article key={task.id} data-attention={attention || undefined}
             className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-3 py-3 text-ui-sm text-qn-muted @2xl:grid-cols-[minmax(0,1fr)_18rem_6rem] @2xl:grid-rows-[auto_1fr] @2xl:gap-x-6 @2xl:px-4">
             <div className="flex min-w-0 items-start gap-2 text-ui @max-[15rem]:col-span-2">
               <AgentIcon agent={task.agent} size={14} className={cn('h-lh', !task.enabled && 'opacity-50')} />
@@ -149,7 +154,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                         {t('下次运行 {time}', { time: describeTime(task.nextRunAt, task.cadence?.timeZone, now) })}
                       </p>
                       : !activeRun && (!once || !lastRun) ? <p>{t('已暂停')}</p> : null}
-              {!activeRun && lastRun && <LastRun run={lastRun} now={now} onOpen={() => setHistory(task)} />}
+              {!activeRun && lastRun && <LastRun run={lastRun} handled={failed && !attention} now={now} onOpen={() => setHistory(task)} />}
             </div>
 
             <div className="col-start-2 row-start-1 flex h-6 items-center justify-end gap-1 @max-[15rem]:col-span-2 @max-[15rem]:col-start-1 @max-[15rem]:row-start-4 @2xl:col-start-3">
@@ -164,6 +169,8 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                 </MenuTrigger>
                 <MenuContent align="end" className="min-w-36">
                   <MenuItem icon={<History size={14} />} onSelect={() => setHistory(task)}>{t('运行记录')}</MenuItem>
+                  {failed && attention && <MenuItem key={lastRun.id} icon={<Check size={14} />}
+                    onSelect={() => markHandled(targetId, task, all ?? tasks)}>{t('标记为已处理')}</MenuItem>}
                   <MenuItem icon={<Pencil size={14} />} disabled={saving || untrusted || !!activeRun}
                     onSelect={() => setEdit(task)}>{t('编辑')}</MenuItem>
                   <MenuSeparator />
@@ -227,11 +234,11 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
 }
 
 /** 上次运行的结果，点开即是运行记录。 */
-function LastRun({ run, now, onOpen }: { run: ScheduleRun; now: number; onOpen: () => void }) {
+function LastRun({ run, handled, now, onOpen }: { run: ScheduleRun; handled: boolean; now: number; onOpen: () => void }) {
   const at = runTime(run)
   return <button type="button" onClick={onOpen} data-qn-tip={t('运行记录')}
-    className="group -mx-1.5 flex max-w-[calc(100%+0.75rem)] items-start gap-1 rounded-md px-1.5 text-left outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover">
-    <ScheduleRunStatusText run={run} suffix={at === null ? undefined : describeTime(at, undefined, now)} />
+    className="qn-button-subtle qn-button-sm qn-button-quiet -mx-2.5 -my-1 flex max-w-[calc(100%+1.25rem)] items-start gap-1 text-left text-qn-muted">
+    <ScheduleRunStatusText run={run} handled={handled} suffix={at === null ? undefined : describeTime(at, undefined, now)} />
     <span className="grid h-lh shrink-0 place-items-center"><ChevronRight size={13} aria-hidden /></span>
   </button>
 }

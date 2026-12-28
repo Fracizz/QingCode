@@ -12,7 +12,7 @@ import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 
 // 与 SendQueue 等同级组件重复 key 时，React 切换对话会漏删旧按钮，越切越多。
-it.each(['主聊', '侧聊'])('%s反复切换对话后只保留一个定时发送按钮，并与输入框对齐', async (panel) => {
+it.each(['主聊', '侧聊'])('%s仅有文字草稿时显示新建入口，切换对话后不残留且与输入框对齐', async (panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const codex = useCodex.getState()
@@ -29,6 +29,11 @@ it.each(['主聊', '侧聊'])('%s反复切换对话后只保留一个定时发�
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const scheduleButtons = () => [...host.querySelectorAll('button')].filter((button) => button.textContent === '定时发送')
+  const typeDraft = (value: string) => act(async () => {
+    const area = host.querySelector('.qn-vt-composer textarea')!
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value)
+    area.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  })
   try {
     useTargets.setState({ targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
     useProjects.setState({
@@ -48,6 +53,10 @@ it.each(['主聊', '侧聊'])('%s反复切换对话后只保留一个定时发�
     await act(async () => root.render(<TooltipProvider>
       {panel === '主聊' ? <ChatPanel onConnect={() => {}} onAddTarget={() => {}} /> : <SideChat />}
     </TooltipProvider>))
+    expect(scheduleButtons()).toHaveLength(0)
+    await typeDraft('   \n')
+    expect(scheduleButtons()).toHaveLength(0)
+    await typeDraft('明早继续')
     expect(scheduleButtons()).toHaveLength(1)
     // 内容列和外层边距都与输入框相同，左边缘才会对齐。
     const column = scheduleButtons()[0]!.closest('.mx-auto')!
@@ -58,8 +67,12 @@ it.each(['主聊', '侧聊'])('%s反复切换对话后只保留一个定时发�
     expect(layout(column.parentElement!)).toEqual(layout(composer))
     for (const index of [1, 2, 0]) {
       await act(async () => switchTo(index))
+      if (index !== 0) expect(scheduleButtons()).toHaveLength(0)
+      await typeDraft(`草稿 ${index}`)
       expect(scheduleButtons()).toHaveLength(1)
     }
+    await typeDraft('')
+    expect(scheduleButtons()).toHaveLength(0)
     expect(consoleError.mock.calls.filter(([message]) => String(message).includes('same key'))).toEqual([])
   } finally {
     await act(() => root.unmount())

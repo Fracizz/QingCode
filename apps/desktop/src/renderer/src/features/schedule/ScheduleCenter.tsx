@@ -12,6 +12,7 @@ import { useTargets } from '../../store/targets'
 import { Segmented } from '../settings/fields'
 import { matchesStatus, needsAttention, scheduleCall, type StatusFilter } from './scheduleApi'
 import { ScheduleEditor } from './ScheduleEditor'
+import { useScheduleSeen } from './scheduleSeen'
 import { useSchedules } from './scheduleStore'
 import { ScheduleTaskList } from './ScheduleTaskList'
 import { useScheduleProjects } from './useScheduleProjects'
@@ -28,6 +29,7 @@ export function ScheduleCenter() {
   const targets = useTargets((state) => state.targets)
   const states = useTargets((state) => state.states)
   const byTarget = useSchedules((state) => state.byTarget)
+  const handled = useScheduleSeen((state) => state.handled)
   const load = useSchedules((state) => state.load)
   const { visible, trusted, projectOf } = useScheduleProjects()
   const currentTargetId = useCodex((state) => state.currentTargetId)
@@ -58,16 +60,18 @@ export function ScheduleCenter() {
       const project = projectOf(target.id, task)
       return projectFilter === REMOVED ? !project : projectFilter === 'all' || project?.id === projectFilter
     })
-    const tasks = inProject.filter((task) => matchesStatus(task, statusFilter)).sort((a, b) => {
+    const handledIds = handled[target.id]
+    const tasks = inProject.filter((task) => matchesStatus(task, statusFilter, handledIds)).sort((a, b) => {
       // 需处理的在前，项目已移除的遗留任务在后，其余按项目名和任务名排序。
       const pa = projectOf(target.id, a)
       const pb = projectOf(target.id, b)
-      return Number(needsAttention(b)) - Number(needsAttention(a)) || Number(!pa) - Number(!pb) ||
+      return Number(needsAttention(b, handledIds)) - Number(needsAttention(a, handledIds)) || Number(!pa) - Number(!pb) ||
         (pa?.name ?? a.cwd).localeCompare(pb?.name ?? b.cwd) || a.name.localeCompare(b.name)
     })
     return { target, entry, inProject, tasks, busy: all.some((task) => task.activeRun) }
   })
-  const scoped = sections.flatMap(({ inProject }) => inProject)
+  const countStatus = (filter: StatusFilter) => sections.reduce((sum, { target, inProject }) =>
+    sum + inProject.filter((task) => matchesStatus(task, filter, handled[target.id])).length, 0)
   const total = sections.reduce((sum, { entry }) => sum + (entry?.tasks?.length ?? 0), 0)
   const shown = sections.reduce((sum, { tasks }) => sum + tasks.length, 0)
   const refreshing = ready.some((target) => byTarget[target.id]?.loading)
@@ -97,7 +101,7 @@ export function ScheduleCenter() {
       {total > 0 && <div className="flex flex-wrap items-center gap-2">
         <Segmented className="flex max-w-full flex-wrap" ariaLabel={t('状态')} value={statusFilter} onChange={setStatusFilter}
           options={STATUS_FILTERS.map((option) => ({
-            ...option, hint: String(scoped.filter((task) => matchesStatus(task, option.value)).length),
+            ...option, hint: String(countStatus(option.value)),
           }))} />
         <Select aria-label={t('项目')} value={projectFilter} onValueChange={setProjectFilter} groups={projectGroups}
           className="w-56 max-w-full" />
